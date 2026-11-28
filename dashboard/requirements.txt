@@ -27,7 +27,7 @@ pyarrow==26.0.1
 pydeck==0.9.3
 python-dateutil==4.0.0
 python-multipart==0.0.34
-PyYAML==6.0.3
+PyYAML==6.0.4
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.9.1
