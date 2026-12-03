@@ -1,4 +1,5 @@
-"""Internal: the ledger of a study, the one durable record of its trials; nothing of any strategy.
+"""Internal: the ledger of a study, the one durable record of its trials; of its strategy, only
+which state it committed (:mod:`._checkpoint` keeps that state).
 
 Every study directory holds ``trials.jsonl`` (:data:`LEDGER_NAME`): one JSON object per line, each
 an *event*, numbered by ``seq`` from 0. Only the process that holds the study's lock writes it,
@@ -9,22 +10,34 @@ removes it before it appends. :func:`read_ledger` reads it, strictly and without
 
 The events, each with exactly these keys besides ``seq`` and ``event``:
 
-- ``study`` (``study``, ``strategy``): the first line, naming the study the ledger belongs to
-  and committing to the strategy it was made with (the SHA-256 of what ``study.json`` records
-  of it), so that a strategy changed afterwards is refused, not run or read as the study's;
+- ``study`` (``study``, ``strategy``, ``states``): the first line, naming the study the ledger
+  belongs to and committing to the strategy it was made with (the SHA-256 of what ``study.json``
+  records of it), so that a strategy changed afterwards is refused, not run or read as the
+  study's; ``states`` says whether that strategy keeps a state of its own, which the ledger then
+  commits (``state``, below), or is made again from the ledger's events alone;
 - ``session`` (``started``): a session opened the study to run trials; the trials a later
   session ends are ``recovered``;
-- ``proposed`` (``trial``, ``values``, ``proposal``): trial ``trial`` (numbered from 0, in
-  order) with the values the strategy proposed for the searched parameters, checked, and what the
-  strategy noted of it; the trial runs from here on;
-- ``malformed`` (``trial``, ``values``, ``proposal``, ``message``): a proposal that is no
-  candidate of the study, with the values it gave (plain JSON, as given), ended as it is made;
+- ``proposed`` (``trial``, ``values``, ``proposal``, ``state``): trial ``trial`` (numbered from
+  0, in order) with the values the strategy proposed for the searched parameters, checked, and
+  what the strategy noted of it; the trial runs from here on;
+- ``malformed`` (``trial``, ``values``, ``proposal``, ``message``, ``state``): a proposal that is
+  no candidate of the study, with the values it gave (plain JSON, as given), ended as it is made;
 - ``selected`` (``trial``, ``selected``): the best trial of the study of the level below that a
   running trial stands for (``study``, ``trial``, the ``values`` it adds), once;
 - one ending of a running trial: ``recorded`` (``trial``, ``status`` of its record, ``record``:
   its ``id`` and ``sha256``), ``rejected`` (``trial``, ``by``, ``message``), ``unscored``
   (``trial``, ``message``), ``interrupted`` (``trial``) or ``error`` (``trial``, ``message``);
-- ``exhausted``: the strategy has nothing more to propose; no trial is proposed after it.
+- ``exhausted`` (``state``): the strategy has nothing more to propose; no trial is proposed after
+  it;
+- ``state`` (``state``): the state of a strategy that keeps one, once it took every event before
+  this one; only in the ledger of such a strategy.
+
+``proposed``, ``malformed`` and ``exhausted`` are the strategy's *decisions*. Their ``state`` is
+the SHA-256 of the state the strategy had when it decided (after ``propose`` returned, before it
+was told the decision was kept), or ``null`` in the ledger of a strategy that keeps none: a
+decision and the state that made it are kept by one line, so neither is ever kept without the
+other. The last event that names a state is the study's *committed* state
+(:attr:`Ledger.committed`).
 
 What the trial's values rest on is its record, ``trial-NNNNNN/summary.json``, which the ledger
 names by id and SHA-256: the ledger says which trials there are and how each ended, the records
@@ -55,17 +68,18 @@ ENDINGS = ("recorded", "rejected", "unscored", "interrupted", "error")
 """How a running trial ends, as an event."""
 
 _KEYS: Mapping[str, tuple[str, ...]] = {
-    "study": ("study", "strategy"),
+    "study": ("study", "strategy", "states"),
     "session": ("started",),
-    "proposed": ("trial", "values", "proposal"),
-    "malformed": ("trial", "values", "proposal", "message"),
+    "proposed": ("trial", "values", "proposal", "state"),
+    "malformed": ("trial", "values", "proposal", "message", "state"),
     "selected": ("trial", "selected"),
     "recorded": ("trial", "status", "record"),
     "rejected": ("trial", "by", "message"),
     "unscored": ("trial", "message"),
     "interrupted": ("trial",),
     "error": ("trial", "message"),
-    "exhausted": (),
+    "exhausted": ("state",),
+    "state": ("state",),
 }
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -122,12 +136,16 @@ class Entry:
 @dataclass(frozen=True, slots=True)
 class Ledger:
     """What a ledger holds: the study it belongs to, the sessions that opened it (their start
-    times), every trial by number, and whether the strategy was exhausted."""
+    times), every trial by number, and whether the strategy was exhausted; whether the strategy
+    keeps a state of its own (``states``), and the one committed last, as the ``seq`` of the
+    event that names it and its SHA-256 (``committed``; ``None`` before the first)."""
 
     study: str
     sessions: tuple[str, ...]
     entries: tuple[Entry, ...]
     exhausted: bool
+    states: bool = False
+    committed: tuple[int, str] | None = None
 
 
 @dataclass(slots=True)
@@ -137,10 +155,12 @@ class _State:
     the number of the next event: the lines so far, the study's own first one among them."""
 
     study: str
+    states: bool
     sessions: list[str] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
     exhausted: bool = False
     seq: int = 1
+    committed: tuple[int, str] | None = None
 
     def apply(self, event: Mapping[str, Any], where: str) -> None:
         """Add ``event`` as the next; raise :class:`OptimizationError` (``where`` names the
@@ -162,10 +182,19 @@ class _State:
         if not self.sessions:
             raise OptimizationError(f"{where}: {kind} before any session opened the study")
         session = len(self.sessions) - 1
+        state = self._state(event["state"], kind, where) if "state" in keys else None
+        if kind == "state":
+            if state is None:
+                raise OptimizationError(
+                    f"{where} commits a state of a strategy that keeps none (states: false)"
+                )
+            self.committed = (event["seq"], state)
+            return
         if kind == "exhausted":
             if self.exhausted:
                 raise OptimizationError(f"{where}: the strategy was exhausted already")
             self.exhausted = True
+            self._commit(event["seq"], state)
             return
         number = event["trial"]
         if isinstance(number, bool) or not isinstance(number, int):
@@ -187,11 +216,13 @@ class _State:
                 ending = Ending("malformed", session, seq, message=message)
                 entry = Entry(number, session, values, proposal, seq, None, ending)  # type: ignore[arg-type]
                 self.entries.append(entry)
+                self._commit(seq, state)
                 return
             bad = [k for k, v in values.items() if isinstance(v, (Mapping, tuple)) or v is None]
             if bad:
                 raise OptimizationError(f"{where}: {', '.join(bad)} have no scalar values")
             self.entries.append(Entry(number, session, values, proposal, seq))  # type: ignore[arg-type]
+            self._commit(seq, state)
             return
         if not 0 <= number < len(self.entries):
             raise OptimizationError(f"{where}: there is no trial {number}")
@@ -227,8 +258,34 @@ class _State:
             ending = Ending(kind, session, seq, message=_text(event["message"], where))
         self.entries[number] = replace(entry, ending=ending)
 
+    def _state(self, value: object, kind: object, where: str) -> str | None:
+        """The ``state`` of a decision or a ``state`` event: a SHA-256 in the ledger of a
+        strategy that keeps a state, ``null`` in that of one that keeps none."""
+        if not self.states:
+            if value is not None and kind != "state":
+                raise OptimizationError(
+                    f"{where} names a state, but the study's strategy keeps none (states: false)"
+                )
+            return None
+        if not isinstance(value, str) or not _SHA256.fullmatch(value):
+            raise OptimizationError(
+                f"{where}: {value!r} names no state of the strategy, which keeps one (states: true)"
+            )
+        return value
+
+    def _commit(self, seq: int, state: str | None) -> None:
+        if state is not None:
+            self.committed = (seq, state)
+
     def snapshot(self) -> Ledger:
-        return Ledger(self.study, tuple(self.sessions), tuple(self.entries), self.exhausted)
+        return Ledger(
+            self.study,
+            tuple(self.sessions),
+            tuple(self.entries),
+            self.exhausted,
+            self.states,
+            self.committed,
+        )
 
 
 def _text(value: object, where: str) -> str:
@@ -265,8 +322,13 @@ def _replay(data: bytes, path: Path, study: str, strategy: str) -> tuple[_State,
     if not lines:
         raise NotSetUpError(f"{path} holds no event: the study was never set up completely")
     head = _parse(lines[0], 0, path)
-    if set(head) != {"seq", "event", "study", "strategy"} or head["event"] != "study":
+    if set(head) != {"seq", "event", *_KEYS["study"]} or head["event"] != "study":
         raise OptimizationError(f"{path.name} line 1 does not name the ledger's study")
+    if not isinstance(head["states"], bool):
+        raise OptimizationError(
+            f"{path.name} line 1 does not say whether the strategy keeps a state: "
+            f"{head['states']!r}"
+        )
     if head["study"] != study:
         raise OptimizationError(
             f"{path} is the ledger of the study {head['study']!r}, not of {study!r}"
@@ -277,7 +339,7 @@ def _replay(data: bytes, path: Path, study: str, strategy: str) -> tuple[_State,
             f"{path.name} commits to the strategy {str(head['strategy'])[:12]}..., study.json "
             f"records {strategy[:12]}...; a study runs and reads with the strategy it began with"
         )
-    state = _State(study)
+    state = _State(study, head["states"])
     for index, line in enumerate(lines[1:], start=1):
         state.apply(_parse(line, index, path), f"{path.name} line {index + 1}")
     return state, end
@@ -324,17 +386,18 @@ class LedgerWriter:
         self._broken: str | None = None
 
     @classmethod
-    def create(cls, directory: Path, study: str, strategy: str) -> LedgerWriter:
+    def create(cls, directory: Path, study: str, strategy: str, *, states: bool) -> LedgerWriter:
         """The ledger of a new study, made with its first line, which commits to the strategy
-        whose digest is ``strategy``."""
+        whose digest is ``strategy`` and says whether it keeps a state of its own (``states``)."""
         path = directory / LEDGER_NAME
         try:
             descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL, 0o644)
         except OSError as exc:
             raise OptimizationError(f"cannot create {path}: {exc.strerror or exc}") from None
-        writer = cls(path, descriptor, _State(study))
+        writer = cls(path, descriptor, _State(study, states))
+        head = {"seq": 0, "event": "study", "study": study, "strategy": strategy, "states": states}
         try:
-            writer._write(_line({"seq": 0, "event": "study", "study": study, "strategy": strategy}))
+            writer._write(_line(head))
         except BaseException:  # a resume goes on from what reached the disk, if anything did
             writer.close()
             raise
@@ -387,6 +450,16 @@ class LedgerWriter:
         return self._state.exhausted
 
     @property
+    def states(self) -> bool:
+        """Whether the study's strategy keeps a state of its own, which the ledger commits."""
+        return self._state.states
+
+    @property
+    def committed(self) -> tuple[int, str] | None:
+        """The ``seq`` of the event that names the state committed last, and its SHA-256."""
+        return self._state.committed
+
+    @property
     def session_number(self) -> int:
         """The number of the session writing (from 0)."""
         return len(self._state.sessions) - 1
@@ -403,10 +476,21 @@ class LedgerWriter:
         self._append({"event": "session", "started": started})
 
     def proposed(
-        self, number: int, values: Mapping[str, Scalar], proposal: Mapping[str, Json]
+        self,
+        number: int,
+        values: Mapping[str, Scalar],
+        proposal: Mapping[str, Json],
+        state: str | None = None,
     ) -> None:
-        event = {"event": "proposed", "trial": number, "values": dict(values), "proposal": proposal}
-        self._append(event)
+        self._append(
+            {
+                "event": "proposed",
+                "trial": number,
+                "values": dict(values),
+                "proposal": proposal,
+                "state": state,
+            }
+        )
 
     def malformed(
         self,
@@ -414,6 +498,7 @@ class LedgerWriter:
         values: Mapping[str, Json],
         proposal: Mapping[str, Json],
         message: str,
+        state: str | None = None,
     ) -> None:
         event = {
             "event": "malformed",
@@ -421,6 +506,7 @@ class LedgerWriter:
             "values": values,
             "proposal": proposal,
             "message": message,
+            "state": state,
         }
         self._append(event)
 
@@ -442,8 +528,13 @@ class LedgerWriter:
     def error(self, number: int, message: str) -> None:
         self._append({"event": "error", "trial": number, "message": message})
 
-    def exhaust(self) -> None:
-        self._append({"event": "exhausted"})
+    def exhaust(self, state: str | None = None) -> None:
+        self._append({"event": "exhausted", "state": state})
+
+    def state(self, state: str) -> None:
+        """Commit the state of a strategy that keeps one (its SHA-256), once it took every event
+        so far."""
+        self._append({"event": "state", "state": state})
 
     def _append(self, event: dict[str, Any]) -> None:
         if self._broken is not None:

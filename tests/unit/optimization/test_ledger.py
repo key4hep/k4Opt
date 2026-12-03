@@ -25,7 +25,7 @@ RECORD = {"id": "r0", "sha256": "a" * 64}
 
 def written(directory: Path) -> LedgerWriter:
     """A ledger with a session, two trials (one recorded, one running) and a third rejected."""
-    writer = LedgerWriter.create(directory, STUDY, STRATEGY)
+    writer = LedgerWriter.create(directory, STUDY, STRATEGY, states=False)
     writer.session("2026-11-19T10:00:00+00:00")
     writer.proposed(0, {"radius": 300.0}, {"point": 0})
     writer.recorded(0, "valid", RECORD)
@@ -60,13 +60,16 @@ def test_a_ledger_reads_back_as_it_was_written(tmp_path: Path) -> None:
     assert not ledger.exhausted and not any(e.recovered for e in ledger.entries)
     # one line per event, numbered, compact: what a person reads with any tool
     assert [e["seq"] for e in events(tmp_path)] == list(range(7))
-    head = {"seq": 0, "event": "study", "study": STUDY, "strategy": STRATEGY}
+    head = {"seq": 0, "event": "study", "study": STUDY, "strategy": STRATEGY, "states": False}
     assert events(tmp_path)[0] == head  # the study, and the strategy it was made with
+    # a strategy that keeps no state of its own commits none
+    assert ledger.committed is None and not ledger.states
+    assert all(e["state"] is None for e in events(tmp_path) if "state" in e)
 
 
 def test_a_ledger_says_in_which_order_trials_were_proposed_and_ended(tmp_path: Path) -> None:
     # two at once, the second ending first, then a proposal that is no candidate
-    writer = LedgerWriter.create(tmp_path, STUDY, STRATEGY)
+    writer = LedgerWriter.create(tmp_path, STUDY, STRATEGY, states=False)
     writer.session("2026-11-19T10:00:00+00:00")
     writer.proposed(0, {"radius": 300.0}, {})
     writer.proposed(1, {"radius": 400.0}, {})
@@ -86,6 +89,7 @@ def test_a_ledger_says_in_which_order_trials_were_proposed_and_ended(tmp_path: P
         "values": {"radius": 700.0, "depth": [1]},
         "proposal": {"why": "far"},
         "message": "outside the bounds",
+        "state": None,
     }
 
 
@@ -280,5 +284,102 @@ def test_a_new_ledger_is_never_made_over_another(tmp_path: Path) -> None:
     written(tmp_path).close()
     before = (tmp_path / LEDGER_NAME).read_bytes()
     with pytest.raises(OptimizationError, match="cannot create"):
-        LedgerWriter.create(tmp_path, STUDY, STRATEGY)
+        LedgerWriter.create(tmp_path, STUDY, STRATEGY, states=False)
     assert (tmp_path / LEDGER_NAME).read_bytes() == before
+
+
+# --- the ledger of a strategy that keeps a state of its own ------------------------------------
+
+STATE_A, STATE_B = "b" * 64, "c" * 64  # the SHA-256 of two states the strategy committed
+
+
+def stateful(directory: Path) -> LedgerWriter:
+    """The ledger of a strategy that keeps a state: two decisions, each with the state that made
+    it, the state it had once told of the first, and its search ended."""
+    writer = LedgerWriter.create(directory, STUDY, STRATEGY, states=True)
+    writer.session("2026-12-03T10:00:00+00:00")
+    writer.proposed(0, {"radius": 300.0}, {}, STATE_A)
+    writer.state(STATE_B)  # told it was kept
+    writer.malformed(1, {"radius": 900.0}, {}, "outside the bounds", STATE_B)
+    writer.recorded(0, "valid", RECORD)
+    writer.exhaust(STATE_A)
+    return writer
+
+
+def test_a_ledger_commits_the_state_of_a_strategy_that_keeps_one(tmp_path: Path) -> None:
+    writer = stateful(tmp_path)
+    assert writer.committed == (6, STATE_A)
+    writer.state(STATE_B)
+    writer.close()
+    ledger = read_ledger(tmp_path, STUDY, STRATEGY)
+    assert ledger == writer.ledger
+    assert ledger.states and ledger.exhausted and ledger.committed == (7, STATE_B)
+    assert events(tmp_path)[0]["states"] is True
+    assert [(e["event"], e.get("state")) for e in events(tmp_path)[2:]] == [
+        ("proposed", STATE_A),
+        ("state", STATE_B),
+        ("malformed", STATE_B),
+        ("recorded", None),  # an ending is no decision: the strategy commits after it is told
+        ("exhausted", STATE_A),
+        ("state", STATE_B),
+    ]
+
+
+def test_a_stateful_ledger_before_its_first_decision_has_nothing_committed(
+    tmp_path: Path,
+) -> None:
+    """Interrupted before its strategy decided anything: a ledger that says its strategy keeps a
+    state, but committed none yet, which is not the ledger of a strategy that keeps none."""
+    writer = LedgerWriter.create(tmp_path, STUDY, STRATEGY, states=True)
+    writer.session("2026-12-03T10:00:00+00:00")
+    writer.close()
+    ledger = read_ledger(tmp_path, STUDY, STRATEGY)
+    assert ledger.states and ledger.committed is None and not ledger.entries
+
+
+STATES_BROKEN = {
+    "no states in the head": (_edit(0, states=None), "does not say whether the strategy keeps"),
+    "a decision without its state": (_edit(2, state=None), "None names no state"),
+    "a state that is no SHA-256": (_edit(3, state="short"), "'short' names no state"),
+    "a state of a strategy that keeps none": (
+        _edit(0, states=False),
+        "names a state, but the study's strategy keeps none",
+    ),
+    "a decision without the key": (
+        lambda lines: lines[2].pop("state"),
+        "is no event of a study's ledger",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(STATES_BROKEN))
+def test_a_stateful_ledger_that_does_not_hold_up_is_refused(tmp_path: Path, case: str) -> None:
+    stateful(tmp_path).close()
+    change, message = STATES_BROKEN[case]
+    lines = events(tmp_path)
+    change(lines)
+    rewrite(tmp_path, lines)
+    with pytest.raises(OptimizationError, match=message):
+        read_ledger(tmp_path, STUDY, STRATEGY)
+
+
+def test_a_state_event_is_refused_in_the_ledger_of_a_strategy_that_keeps_none(
+    tmp_path: Path,
+) -> None:
+    writer = written(tmp_path)
+    before = (tmp_path / LEDGER_NAME).read_bytes()
+    for write in (
+        lambda: writer.state(STATE_A),
+        lambda: writer.proposed(3, {"radius": 1.0}, {}, STATE_A),
+        lambda: writer.exhaust(STATE_A),
+    ):
+        with pytest.raises(OptimizationError, match="keeps none"):
+            write()
+        assert writer.writable
+    assert (tmp_path / LEDGER_NAME).read_bytes() == before
+    (tmp_path / "s").mkdir()
+    stated = LedgerWriter.create(tmp_path / "s", STUDY, STRATEGY, states=True)
+    stated.session("2026-12-03T10:00:00+00:00")
+    with pytest.raises(OptimizationError, match="names no state"):
+        stated.proposed(0, {"radius": 1.0}, {})  # a decision of a stateful strategy names one
+    stated.close()

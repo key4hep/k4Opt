@@ -149,7 +149,7 @@ def open_ledger(
     its ledger (nothing ran in it)."""
     study, strategy = document["id"], strategy_digest(document["strategy"])
     if not resume:
-        return LedgerWriter.create(directory, study, strategy), False
+        return LedgerWriter.create(directory, study, strategy, states=False), False
     try:
         return LedgerWriter.open(directory, study, strategy)
     except NotSetUpError:
@@ -159,7 +159,7 @@ def open_ledger(
                 "without it"
             ) from None
     (directory / LEDGER_NAME).unlink(missing_ok=True)  # not one line of it was written
-    return LedgerWriter.create(directory, study, strategy), False
+    return LedgerWriter.create(directory, study, strategy, states=False), False
 
 
 class Tree:
