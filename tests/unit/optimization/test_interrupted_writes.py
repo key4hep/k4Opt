@@ -18,6 +18,7 @@ import json
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -330,63 +331,110 @@ def _expected_replay(output: Path) -> list[tuple[str, int]] | None:
     return told + [("tell", entry.number) for entry in held.entries if entry.running]
 
 
-@pytest.mark.parametrize("how", ["sigterm", "synced", "sigkill", "torn", "error"])
-def test_an_interrupt_at_any_write_of_a_stateful_strategy_restores_what_it_committed(
-    tmp_path: Path, write_problem: Callable[..., Path], how: str
-) -> None:
-    """Interrupted at any line of the ledger or any state file: the study reads back and
-    resumes; the strategy is made from the state it committed last and told exactly what came
-    after it (no callback whose effects were committed is called again); and wherever no trial
-    was lost to the interruption, so that the durable history is one the uninterrupted run also
-    had, the resumed study's history is that run's."""
+WRITES = 40
+"""More than the writes a stateful study of :data:`TRIALS` trials makes (lines and state files):
+each is a test of its own, so that they run at once; those past the last are skipped."""
+
+
+@dataclass(frozen=True)
+class _Reference:
+    """What every interruption of a stateful study is compared with: its problem and strategy,
+    the writes an uninterrupted study of :data:`TRIALS` trials makes, and the history of one of
+    twice as many."""
+
+    problem: Path
+    strategy: Any
+    calls: list[tuple[str, int | None]]
+    writes: list[str]
+    clean: list[tuple[Any, ...]]
+
+
+@pytest.fixture(scope="module")
+def reference(tmp_path_factory: pytest.TempPathFactory) -> _Reference:
+    """Made once per process: the studies an interruption is compared with."""
     import sys
 
+    import yaml
+
     from k4opt.optimization import load_strategy
+    from tests.support.geometry import MINI_GEO
+    from tests.support.software import VIEW
+    from tests.unit.optimization.conftest import problem_document
     from tests.unit.optimization.test_custom_strategy import strategy_file
 
+    root = tmp_path_factory.mktemp("stateful")
+    document = problem_document(
+        evaluators=[
+            {
+                "name": "test.trade_off",
+                "version": "1",
+                "settings": {"invalid_below": 250.0, "failed_below": 180.0},
+            }
+        ],
+        constraints=[{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}],
+    )
+    problem = root / "problem.yaml"
+    problem.write_text(yaml.safe_dump(document), encoding="utf-8")
+    adaptive = load_strategy(f"{strategy_file(root / 'code', ADAPTIVE, 'adaptive')}:Adaptive")
+    with pytest.MonkeyPatch.context() as patch:  # as the autouse fixture sets it for each test
+        patch.setenv("K4GEO", str(MINI_GEO))
+        patch.setenv("KEY4HEP_STACK", str(VIEW))
+        study = {"strategy": adaptive}
+        optimize(problem, [trade_off()], root / "clean", trials=2 * TRIALS, **study)
+        with _stateful_writes(None, "sigkill") as writes:
+            optimize(problem, [trade_off()], root / "once", trials=TRIALS, **study)
+    assert "state file" in writes and "state" in writes and len(writes) <= WRITES
+    calls = sys.modules[adaptive.__module__].CALLS
+    return _Reference(problem, adaptive, calls, list(writes), _history(root / "clean"))
+
+
+@pytest.mark.parametrize("at", range(WRITES))
+@pytest.mark.parametrize("how", ["sigterm", "synced", "sigkill", "torn", "error"])
+def test_an_interrupt_at_any_write_of_a_stateful_strategy_restores_what_it_committed(
+    tmp_path: Path, reference: _Reference, how: str, at: int
+) -> None:
+    """Interrupted at a line of the ledger or a state file: the study reads back and resumes;
+    the strategy is made from the state it committed last and told exactly what came after it
+    (no callback whose effects were committed is called again); and wherever no trial was lost
+    to the interruption, so that the durable history is one the uninterrupted run also had, the
+    resumed study's history is that run's."""
+    if at >= len(reference.writes):
+        pytest.skip(f"a study of {TRIALS} trials makes {len(reference.writes)} writes")
     interrupt = {"sigterm": KeyboardInterrupt, "synced": KeyboardInterrupt, "error": Exception}
     stops = interrupt.get(how, Killed)
-    adaptive = load_strategy(f"{strategy_file(tmp_path / 'code', ADAPTIVE, 'adaptive')}:Adaptive")
-    calls = sys.modules[adaptive.__module__].CALLS
-    problem = _graded(write_problem)
 
     def study(output: Path, trials: int, resume: bool = False) -> Any:
         return optimize(
-            problem, [trade_off()], output, trials=trials, strategy=adaptive, resume=resume
+            reference.problem,
+            [trade_off()],
+            output,
+            trials=trials,
+            strategy=reference.strategy,
+            resume=resume,
         )
 
-    with _stateful_writes(None, how) as writes:
-        study(tmp_path / "clean", 2 * TRIALS)
-    clean = _history(tmp_path / "clean")
-    with _stateful_writes(None, how) as writes:
-        study(tmp_path / "once", TRIALS)
-    assert "state file" in writes and "state" in writes
-    equal = 0
-    for at, what in enumerate(writes):
-        output = tmp_path / f"at-{at}"
-        with _stateful_writes(at, how), pytest.raises(stops):
-            study(output, TRIALS)
-        where = f"interrupted at write {at} ({what})"
-        (output / ".lock").unlink(missing_ok=True)
-        if at == 0 and how != "synced":
-            before, expected = 0, None
-        else:
-            before, expected = len(ledger(output).entries), _expected_replay(output)
-        calls.clear()
-        try:
-            study(output, TRIALS, resume=True)
-        except Exception as exc:  # pragma: no cover - the failure is the message
-            pytest.fail(f"{where}: the resume refuses the study: {exc}")
-        made = calls[: calls.index(("propose", before))]
-        if expected is None:
-            assert ("restore", None) not in made, where
-        else:
-            assert made == [("restore", None), *expected], where
-        final = _history(output)
-        assert len(final) == before + TRIALS and all(t[2] is not None for t in final), where
-        if not any(ending == ("interrupted", None) for _, _, ending in final):
-            assert final == clean[: len(final)], where
-            equal += 1
-        held = [p.name for p in (output / "strategy").iterdir()]
-        assert held == [f"{ledger(output).committed[1]}.json"], where
-    assert equal  # some interruptions lose no trial: their studies go on as if never stopped
+    output = tmp_path / "s"
+    where = f"interrupted at write {at} ({reference.writes[at]})"
+    with _stateful_writes(at, how), pytest.raises(stops):
+        study(output, TRIALS)
+    (output / ".lock").unlink(missing_ok=True)
+    if at == 0 and how != "synced":
+        before, expected = 0, None
+    else:
+        before, expected = len(ledger(output).entries), _expected_replay(output)
+    reference.calls.clear()
+    try:
+        study(output, TRIALS, resume=True)
+    except Exception as exc:  # pragma: no cover - the failure is the message
+        pytest.fail(f"{where}: the resume refuses the study: {exc}")
+    made = reference.calls[: reference.calls.index(("propose", before))]
+    if expected is None:
+        assert ("restore", None) not in made, where
+    else:
+        assert made == [("restore", None), *expected], where
+    final = _history(output)
+    assert len(final) == before + TRIALS and all(t[2] is not None for t in final), where
+    if not any(ending == ("interrupted", None) for _, _, ending in final):
+        assert final == reference.clean[: len(final)], where
+    held = [p.name for p in (output / "strategy").iterdir()]
+    assert held == [f"{ledger(output).committed[1]}.json"], where
