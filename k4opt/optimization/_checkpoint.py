@@ -82,9 +82,12 @@ def encode(strategy: Any) -> tuple[bytes, str]:
             f"the strategy could not checkpoint its state: {type(exc).__name__}: {exc}"
         ) from exc
     plain = freeze(state, "its state", OptimizationError)
-    data = json.dumps(
-        {"schema": SCHEMA, "state": thaw(plain)}, separators=(",", ":"), allow_nan=False
-    ).encode()
+    try:
+        data = json.dumps(
+            {"schema": SCHEMA, "state": thaw(plain)}, separators=(",", ":"), allow_nan=False
+        ).encode()
+    except (ValueError, TypeError, RecursionError) as exc:  # an integer of too many digits
+        raise OptimizationError(f"the strategy's state cannot be written as JSON: {exc}") from exc
     if len(data) > LIMIT:
         raise OptimizationError(
             f"the strategy's state takes {len(data)} bytes of JSON, more than a study keeps of it "

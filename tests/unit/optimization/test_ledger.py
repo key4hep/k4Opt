@@ -402,3 +402,35 @@ def test_a_state_committed_as_a_resume_tells_the_strategy_took_the_events_before
     writer.state(STATE_A, observed=8)  # took the session too: it is no observation
     writer.close()
     assert read_ledger(tmp_path, STUDY, STRATEGY).committed == (8, STATE_A)
+
+
+def test_a_ledger_whose_entry_may_not_be_durable_is_synced_before_it_is_appended_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session that made the ledger stopped as its entry in the study directory was synced
+    (an I/O error): a later session syncs that entry before it appends anything, and appends
+    nothing while it cannot."""
+    import errno
+
+    from k4opt.optimization import _ledger
+
+    synced: list[Path] = []
+
+    def broken(directory: Path) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_ledger, "sync_directory", broken)
+        with pytest.raises(OptimizationError, match=r"cannot make .* durable: Input/output"):
+            LedgerWriter.create(tmp_path, STUDY, STRATEGY, states=False)
+        assert (tmp_path / LEDGER_NAME).is_file()  # its header was written
+        before = (tmp_path / LEDGER_NAME).read_bytes()
+        with pytest.raises(OptimizationError, match=r"cannot open .*: Input/output error"):
+            LedgerWriter.open(tmp_path, STUDY, STRATEGY)
+        assert (tmp_path / LEDGER_NAME).read_bytes() == before
+    monkeypatch.setattr(_ledger, "sync_directory", synced.append)
+    writer, _ = LedgerWriter.open(tmp_path, STUDY, STRATEGY)
+    assert synced == [tmp_path]  # before anything is appended
+    writer.session("2026-12-04T10:00:00+00:00")
+    writer.close()
+    assert read_ledger(tmp_path, STUDY, STRATEGY).sessions == ("2026-12-04T10:00:00+00:00",)

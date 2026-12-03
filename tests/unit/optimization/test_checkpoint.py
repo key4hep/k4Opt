@@ -69,6 +69,8 @@ STATEFUL = """
                 return WAITING
             self.proposals += 1
             radius = round(100.0 + 500.0 * self.rng.random(), 9)
+            if CONTROL.get("malformed") == trial:  # outside the domain: no candidate
+                radius = 900.0
             self._after("propose", trial)
             return Proposal({"radius": radius})
 
@@ -109,6 +111,8 @@ STATEFUL = """
                 state["bad"] = float("nan")
             elif bad == "object":
                 state["bad"] = object()
+            elif bad == "digits":  # an integer JSON does not write
+                state["bad"] = 10**5000
             elif bad == "credential":  # put together here: no source reads as a secret
                 state["bad"] = {"api" + "_key": "sk-ant-api03-" + "a1b2c3d4" * 4}
             return state
@@ -388,7 +392,7 @@ def test_a_strategy_with_one_of_checkpoint_and_restore_is_refused_as_it_is_loade
         load_strategy(f"{path}:Half")
 
 
-@pytest.mark.parametrize("bad", ["set", "nan", "object", "credential", "raise", "large"])
+@pytest.mark.parametrize("bad", ["set", "nan", "object", "credential", "raise", "large", "digits"])
 def test_a_state_that_cannot_be_kept_stops_the_study_before_the_decision_is_kept(
     tmp_path: Path,
     write_problem: Callable[..., Path],
@@ -408,6 +412,7 @@ def test_a_state_that_cannot_be_kept_stops_the_study_before_the_decision_is_kept
         "credential": "looks like it holds",
         "raise": "could not checkpoint its state: RuntimeError: no state now",
         "large": "more than a study keeps of it \\(100\\)",
+        "digits": "trade-.*: the strategy's state cannot be written as JSON",
     }[bad]
     with pytest.raises(OptimizationError, match=message):
         run(problem, output, stateful, 2)
@@ -872,3 +877,29 @@ def test_a_file_k4opt_did_not_write_in_the_state_directory_is_left_as_it_is(
     run(problem, output, stateful, 1, resume=True)
     held = sorted(path.name for path in (output / DIRECTORY).iterdir())
     assert held == sorted([f"{ledger(output).committed[1]}.json", "notes.txt"])
+
+
+def test_a_malformed_proposal_is_one_event_of_two_calls_told_again_together(
+    tmp_path: Path, write_problem: Callable[..., Path], stateful: Any
+) -> None:
+    """A state is committed per event of the ledger: a malformed proposal is one event, which
+    the strategy takes by two calls (``proposed``, then ``tell``) and commits after both. Stopped
+    halfway through its ``tell``, a resume tells it both again, from the state the decision
+    named, and nothing else."""
+    problem, output = write_problem(), tmp_path / "s"
+    stateful.CONTROL.update(malformed=1, halfway=["tell", 1], how="error")
+    with pytest.raises(OptimizationError, match="halfway through tell 1"):
+        run(problem, output, stateful, 3)
+    (decision,) = [e for e in events(output) if e["event"] == "malformed"]
+    assert ledger(output).committed == (decision["seq"], decision["state"])
+    cursor_consistent(output)
+    stateful.CONTROL.clear()
+    run(problem, output, stateful, 1, resume=True)
+    assert since_restore(stateful)[:4] == [
+        ("restore", None),
+        ("proposed", 1),
+        ("tell", 1),
+        ("propose", 2),
+    ]
+    _complete(output)
+    assert [t.status for t in load_study(output).trials] == ["valid", "malformed", "valid"]

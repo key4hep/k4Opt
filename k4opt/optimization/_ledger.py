@@ -424,7 +424,8 @@ class LedgerWriter:
     def open(cls, directory: Path, study: str, strategy: str) -> tuple[LedgerWriter, bool]:
         """The ledger of a study that has one, made with the strategy whose digest is
         ``strategy``, to append to, and whether a line cut short was removed from its end first
-        (what a process killed as it wrote it left)."""
+        (what a process killed as it wrote it left); its entry in ``directory`` is synced first
+        (:class:`OptimizationError` if that fails)."""
         path = directory / LEDGER_NAME
         try:
             descriptor = os.open(path, os.O_RDWR | os.O_APPEND)
@@ -440,10 +441,13 @@ class LedgerWriter:
             if cut:
                 os.ftruncate(descriptor, end)
                 os.fsync(descriptor)
+            # the session that made it may have stopped before its entry was synced: nothing is
+            # appended to a ledger whose entry may not be durable
+            sync_directory(directory)
         except BaseException as exc:
             os.close(descriptor)
             if isinstance(exc, OSError):
-                raise OptimizationError(f"cannot read {path}: {exc.strerror or exc}") from None
+                raise OptimizationError(f"cannot open {path}: {exc.strerror or exc}") from None
             raise
         return cls(path, descriptor, state), cut
 
