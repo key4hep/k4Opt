@@ -141,12 +141,19 @@ class StudyContext:
 
 
 class Strategy(Protocol):
-    """A strategy of one study, made for it whenever it opens, then told every proposal and
-    ending its ledger holds, in order. It may say ``exhausted`` (a ``bool`` attribute or property,
-    asked after each proposal kept, each ending told and once it was told the ledger; asking it
-    changes nothing) when it will never propose again, so that the study knows at once; without
-    it, it says so by answering :data:`EXHAUSTED`. One that keeps a state of its own is also
-    :class:`Checkpointing`."""
+    """A strategy of one study, made for it whenever it opens. It is one of two kinds:
+
+    - *replay-only* (these three methods alone): made again from the ledger, it is told every
+      proposal and ending the ledger holds, in order, whenever the study opens, so it must
+      remember only what ``proposed`` and ``tell`` tell it, and decide in ``propose``;
+    - *checkpoint-capable* (also :class:`Checkpointing`): the study commits its state with each
+      decision and after each call, and when the study opens gives it the state committed last
+      (``restore``) and tells it only what the ledger holds after it.
+
+    It may say ``exhausted`` (a ``bool`` attribute or property, asked after each proposal kept,
+    each ending told and once the study opened; asking it changes nothing) when it will never
+    propose again, so that the study knows at once; without it, it says so by answering
+    :data:`EXHAUSTED`."""
 
     def propose(self, trial: int) -> Proposal | Answer:
         """A proposal for trial ``trial``, or :data:`WAITING` or :data:`EXHAUSTED`: decided, not

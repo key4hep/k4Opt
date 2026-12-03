@@ -72,6 +72,15 @@ class OpenStudy:
     def record(self, number: int) -> Path:
         return self.directory / trial_directory(number) / SUMMARY_NAME
 
+    def detach(self) -> None:
+        """Tell the strategy nothing more, and commit nothing more of its state, for the rest of
+        the session: something stopped it, perhaps the strategy itself halfway through a call,
+        so its state may hold part of a call, and no state it has now may claim to have taken
+        what the ledger holds. The trials still to be ended are kept in the ledger all the same
+        (:func:`close_interrupted`); the next session tells them to the strategy it makes from
+        the state committed before."""
+        self.strategy = None
+
     def unchanged(self) -> None:
         """Refuse to go on with a strategy of one's own whose code or files changed since the
         session began (:meth:`~._custom.Custom.changed`): what it decided from them (that it is
@@ -100,12 +109,14 @@ class OpenStudy:
         keep(sha256)
         self._settled(previous, sha256)
 
-    def commit(self, *, changed_only: bool = False) -> None:
+    def commit(self, *, observed: int | None = None, changed_only: bool = False) -> None:
         """Commit the state of a strategy that keeps one, now that it took what it was told
         (a ``state`` event, written even if the state is the same: the strategy is not told it
-        again), or, ``changed_only``, after a call that kept nothing (``WAITING``), whose state
-        is committed only if it changed. Nothing for a strategy that keeps no state."""
-        if self.states is None:
+        again): every event the ledger holds, or as a resume tells it what came after its last
+        state, those before event ``observed``. ``changed_only``, after a call that kept nothing
+        (``WAITING``), the state is committed only if it changed. Nothing for a strategy that
+        keeps no state, or one that was detached (:meth:`detach`)."""
+        if self.states is None or self.strategy is None:
             return
         self.unchanged()  # what it learnt from what changed is not committed
         previous = self.ledger.committed
@@ -116,7 +127,7 @@ class OpenStudy:
             self._write(data, sha256, previous)
         else:
             sha256 = self._save(previous)
-        self.ledger.state(sha256)
+        self.ledger.state(sha256, observed)
         self._settled(previous, sha256)
 
     def _encode(self) -> tuple[bytes, str]:
@@ -203,8 +214,8 @@ def constraint_values(assessment: Assessment) -> dict[str, float]:
 def _tell(study: OpenStudy, result: TrialResult) -> None:
     """Tell the study's strategy how trial ``result.number`` ended, once the ledger holds it,
     and commit the state it then has, if it keeps one."""
-    if study.strategy is None:  # recovered before the strategy is made: it is told them then
-        return
+    if study.strategy is None:  # recovered before it is made, or ended after it was detached:
+        return  # the strategy a session makes is told it then
     record = study.record(result.number) if result.record is not None else None
     told = feedback(result, record)
     try:
@@ -247,8 +258,10 @@ def replay(study: OpenStudy, results: Sequence[TrialResult], since: int = 0) -> 
     strategy that ran all along was told them: each proposal (malformed ones too) with
     ``proposed``, each ending with ``tell``, how trial ``n`` ended being ``results[n]``
     (:func:`check_trials`, after :func:`recover`). A malformed proposal is proposed and ended at
-    once. Returns how many calls it was told. Raises :class:`OptimizationError` for a strategy
-    that cannot take them: it cannot go on with the study."""
+    once. A strategy that keeps a state commits it after each event it took, as one that runs
+    does: a resume stopped while it tells them tells the next one only the events after it.
+    Returns how many calls it was told. Raises :class:`OptimizationError` for a strategy that
+    cannot take them: it cannot go on with the study."""
     assert study.strategy is not None
     events: list[tuple[int, int, int]] = []  # seq, proposed (0) before ended (1), number
     for entry in study.ledger.ledger.entries:
@@ -256,14 +269,15 @@ def replay(study: OpenStudy, results: Sequence[TrialResult], since: int = 0) -> 
             events.append((entry.seq, 0, entry.number))
         if entry.ending is not None and entry.ending.seq >= since:
             events.append((entry.ending.seq, 1, entry.number))
-    for _, ended, number in sorted(events):
+    events.sort()
+    for index, (seq, ended, number) in enumerate(events):
         try:
-            if not ended:
+            if ended:
+                result = results[number]
+                record = study.record(number) if result.record is not None else None
+                study.strategy.tell(number, feedback(result, record))
+            else:
                 study.strategy.proposed(number, proposal(study, number))
-                continue
-            result = results[number]
-            record = study.record(number) if result.record is not None else None
-            study.strategy.tell(number, feedback(result, record))
         except OptimizationError:
             raise
         except Exception as exc:
@@ -271,6 +285,8 @@ def replay(study: OpenStudy, results: Sequence[TrialResult], since: int = 0) -> 
                 f"{study.document['name']}: the strategy could not be made from the study's "
                 f"trials: trial {number}: {type(exc).__name__}: {exc}"
             ) from exc
+        if index + 1 == len(events) or events[index + 1][0] != seq:  # took all of event seq
+            study.commit(observed=seq + 1)
     return len(events)
 
 
@@ -370,7 +386,8 @@ def settle(
         if isinstance(outcome, Rejected):
             return reject(study, number, outcome)
         return report(study, number)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt:  # perhaps as the strategy was told: it is told nothing more
+        study.detach()
         with contextlib.suppress(Exception):  # one that cannot be kept is left to --resume
             close_interrupted(study, number, output)
         raise

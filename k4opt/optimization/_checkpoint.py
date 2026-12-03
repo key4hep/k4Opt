@@ -10,9 +10,10 @@ SHA-256 (:class:`StateFiles`), so that an event never names a state that is not 
 no event names was never committed, and is removed.
 
 The files are the study's private copy of what the strategy chose to keep: in ``strategy/`` of
-the study directory (:data:`DIRECTORY`), readable by their owner alone, named by their SHA-256,
-each ``{"schema": ..., "state": ...}`` as compact JSON. Only the one committed last is kept, and
-only a resume reads it: reading a study back, its JSON form and a publication never do.
+the study directory (:data:`DIRECTORY`, reserved for k4opt), readable by their owner alone, named
+by their SHA-256, each ``{"schema": ..., "state": ...}`` as compact JSON. Only the one committed
+last is kept, and only a resume reads it: reading a study back, its JSON form and a publication
+never do.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,10 @@ SCHEMA = "k4opt.strategy-state/1"
 
 LIMIT = 16 * 1024 * 1024
 """The most bytes of JSON a strategy's state may take: what it needs to go on, not a log."""
+
+_OURS = re.compile(r"[0-9a-f]{64}\.json|\.[0-9a-f]{64}\.json\.[0-9a-f]{16}\.tmp")
+"""What k4opt writes in :data:`DIRECTORY`: a state named by its SHA-256, and the hidden copy
+:func:`~k4opt.jsonio.replace` stages it in."""
 
 METHODS = ("checkpoint", "restore")
 """What a strategy that keeps a state of its own has, both."""
@@ -102,24 +108,29 @@ class StateFiles:
         self.directory = study / DIRECTORY
         self._warn = warn
         self._said = False
+        self._durable = False  # whether this session made the directory's own entry durable
 
     def path(self, sha256: str) -> Path:
         return self.directory / f"{sha256}.json"
 
     def write(self, data: bytes, sha256: str) -> None:
         """Write the state whose bytes are ``data`` and make it durable, before an event names
-        it: its directory (made readable by its owner alone, and its entry synced, the first
-        time), the file (staged, synced, renamed) and its entry."""
+        it: its directory (readable by its owner alone) and that directory's entry in the study,
+        the first time a session writes (a session before may have been killed between making
+        the directory and syncing its entry), then the file (staged, synced, renamed) and its
+        entry. Raises :class:`OptimizationError` if any of it may not be durable (a full disk,
+        an I/O error): no event may then name the state, and the state committed before stays."""
         try:
-            if not self.directory.is_dir():
+            if not self._durable:
                 self.directory.mkdir(mode=0o700, exist_ok=True)
                 sync_directory(self.study)
+                self._durable = True
             replace(self.path(sha256), data, private=True)
+            sync_directory(self.directory)
         except OSError as exc:
             raise OptimizationError(
                 f"cannot keep the strategy's state in {self.directory}: {exc.strerror or exc}"
             ) from exc
-        sync_directory(self.directory)
 
     def read(self, sha256: str) -> Any:
         """The state committed as ``sha256``, as plain JSON. Raises :class:`OptimizationError` if
@@ -155,9 +166,11 @@ class StateFiles:
         self._unlink(self.path(sha256))
 
     def prune(self, keep: str | None) -> None:
-        """Remove every file of the directory but the state ``keep`` (the one committed last):
-        states a killed process wrote but committed nothing with, or that it committed before,
-        and the staged copies of an interrupted write."""
+        """Remove the files k4opt wrote in the directory but the state ``keep`` (the one
+        committed last): states a killed process wrote but committed nothing with, or that it
+        committed before, and the staged copies of an interrupted write. A file of any other
+        name is left as it is: the directory is k4opt's, but what it does not know it does not
+        delete."""
         try:
             names = os.listdir(self.directory)
         except FileNotFoundError:
@@ -166,7 +179,7 @@ class StateFiles:
             self._say(self.directory, exc)
             return
         for name in names:
-            if keep is None or name != f"{keep}.json":
+            if _OURS.fullmatch(name) and name != f"{keep}.json":
                 self._unlink(self.directory / name)
 
     def _unlink(self, path: Path) -> None:

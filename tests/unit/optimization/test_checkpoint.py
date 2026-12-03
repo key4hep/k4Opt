@@ -31,8 +31,10 @@ from tests.unit.optimization.test_custom_strategy import COMPASS, SETTINGS, stra
 
 STATEFUL = """
     import json
+    import os
     import random
     import secrets
+    import signal
 
     from k4opt.optimization import EXHAUSTED, WAITING, Proposal
 
@@ -66,16 +68,20 @@ STATEFUL = """
                 self.rng.random()  # what it does as it waits draws too
                 return WAITING
             self.proposals += 1
-            return Proposal({"radius": round(100.0 + 500.0 * self.rng.random(), 9)})
+            radius = round(100.0 + 500.0 * self.rng.random(), 9)
+            self._after("propose", trial)
+            return Proposal({"radius": radius})
 
         def proposed(self, trial, proposal):
             self._called("proposed", trial)
             self.open.append(trial)
+            self._after("proposed", trial)
 
         def tell(self, trial, feedback):
             self._called("tell", trial)
-            self.open.remove(trial)
             self.told.append(trial)
+            self._after("tell", trial)  # halfway: told, but still open
+            self.open.remove(trial)
             if self.noisy:
                 self.noise.append(secrets.token_hex(8))
 
@@ -120,10 +126,21 @@ STATEFUL = """
         def _called(self, kind, trial):
             CALLS.append((kind, trial, None))
             if CONTROL.get("fail") == [kind, trial]:
+                del CONTROL["fail"]
                 raise ValueError(f"cannot take {kind} {trial}")
             if CONTROL.get("die") == [kind, trial]:
                 CONTROL["dead"] = True
                 raise Died(f"as it was called: {kind} {trial}")
+
+        def _after(self, kind, trial):
+            \"\"\"Fail halfway through a call, its state changed in part: by an error of its
+            own, or SIGTERM, which a study turns into an interrupt.\"\"\"
+            want = CONTROL.get("halfway")  # a trial of None: the first call of the kind
+            if want is not None and want[0] == kind and want[1] in (trial, None):
+                del CONTROL["halfway"]
+                if CONTROL.get("how") == "sigterm":
+                    os.kill(os.getpid(), signal.SIGTERM)
+                raise ValueError(f"halfway through {kind} {trial}")
 """
 
 CONSTANT = """
@@ -238,6 +255,30 @@ def committed(output: Path) -> dict[str, Any]:
     held = json.loads((output / DIRECTORY / f"{at[1]}.json").read_bytes())
     assert held["schema"] == SCHEMA
     return held["state"]  # type: ignore[no-any-return]
+
+
+def cursor_consistent(output: Path) -> dict[str, Any]:
+    """The state committed last, checked against what its ledger says it took: the trials it
+    proposed (one more, for a state a decision names: it proposed that one too), those it was
+    told ended, in the order they ended, and those still open; nothing of a call that failed or
+    was interrupted, and nothing it was not told."""
+    held, lines = ledger(output), events(output)
+    assert held.committed is not None
+    since, sha256 = held.committed
+    state = committed(output)
+    deciding = lines[since] if since < len(lines) else {}
+    decision = deciding.get("event") in ("proposed", "malformed") and deciding["state"] == sha256
+    took = [e for e in held.entries if e.seq < since]
+    ended = sorted(
+        (e for e in held.entries if e.ending is not None and e.ending.seq < since),
+        key=lambda e: e.ending.seq,  # type: ignore[union-attr]
+    )
+    assert state["proposals"] == len(took) + decision, (since, state)
+    assert state["told"] == [e.number for e in ended], (since, state)
+    assert sorted(state["open"]) == sorted(
+        e.number for e in took if e.ending is None or e.ending.seq >= since
+    ), (since, state)
+    return state
 
 
 def since_restore(module: Any) -> list[tuple[str, int | None]]:
@@ -578,13 +619,15 @@ def test_a_strategy_that_fails_as_it_is_told_on_a_resume_leaves_what_the_session
     stateful.CONTROL["fail"] = ["tell", 1]  # as the resume tells it trial 1 was interrupted
     with pytest.raises(OptimizationError, match="cannot take tell 1"):
         run(problem, output, stateful, 1, resume=True)
-    # the session and the trial it recovered are kept: true whatever the strategy does
-    assert [e["event"] for e in events(output)][-2:] == ["session", "interrupted"]
-    first = restored(stateful)
+    assert since_restore(stateful)[:3] == [("restore", None), ("proposed", 1), ("tell", 1)]
+    # the session and the trial it recovered are kept, true whatever the strategy does, and
+    # what it took before it failed is committed: proposed(1), not tell(1)
+    assert [e["event"] for e in events(output)][-3:] == ["session", "interrupted", "state"]
+    assert cursor_consistent(output)["open"] == [1]
     stateful.CONTROL.clear()
     run(problem, output, stateful, 1, resume=True)
-    assert restored(stateful) == first  # the same committed state, told the same again
-    assert since_restore(stateful)[:3] == [("restore", None), ("proposed", 1), ("tell", 1)]
+    assert since_restore(stateful)[:3] == [("restore", None), ("tell", 1), ("propose", 2)]
+    cursor_consistent(output)
 
 
 def test_a_state_directory_that_cannot_be_made_stops_the_study_before_its_first_decision(
@@ -689,3 +732,143 @@ def test_a_study_reads_back_without_its_strategy_or_its_state(
         code, shown, err = cli(*argv)
         assert code == 0, err
         assert marker not in shown
+
+
+# --- a strategy that fails, or is interrupted, while trials run at once -------------------------
+
+
+def _complete(output: Path) -> None:
+    """Every trial the ledger holds ended was told, once, in the order they ended."""
+    state = cursor_consistent(output)
+    held = ledger(output)
+    since = held.committed[0]
+    assert all(entry.ending is not None for entry in held.entries)
+    assert all(e.seq < since and e.ending.seq < since for e in held.entries)  # it took all
+    assert state["open"] == [] and len(state["told"]) == len(held.entries)
+
+
+@pytest.mark.parametrize("how", ["error", "sigterm"])
+@pytest.mark.parametrize("kind", ["propose", "proposed", "tell"])
+def test_a_strategy_stopped_halfway_through_a_call_commits_nothing_of_it(
+    tmp_path: Path, write_problem: Callable[..., Path], stateful: Any, kind: str, how: str
+) -> None:
+    """Three trials at once; the strategy fails (or SIGTERM comes) halfway through a call, its
+    state changed in part, while other trials run. The trials under way are kept, with their
+    records or as interrupted, but the strategy is told nothing more, and nothing of its state
+    is committed: no state may claim to have taken what it did not. Resumed, it is made from
+    the state committed before and told everything after, once."""
+    problem, output = write_problem(), tmp_path / "s"
+    trial = {"propose": 2, "proposed": 1, "tell": None}[kind]  # the first trial to end
+    stateful.CONTROL.update(halfway=[kind, trial], how=how)
+    stops = KeyboardInterrupt if how == "sigterm" else OptimizationError
+    with pytest.raises(stops):
+        run(problem, output, stateful, 6, workers=3, batch=3)
+    last = stateful.CALLS[-1]
+    assert last[0] == kind  # told nothing after it
+    state = cursor_consistent(output)
+    if kind == "tell":
+        assert last[1] not in state["told"] and last[1] in state["open"]
+    if kind == "propose":
+        assert state["proposals"] == 2
+    stateful.CONTROL.clear()
+    stateful.CALLS.clear()
+    run(problem, output, stateful, 2, workers=3, batch=3, resume=True)
+    restarted = since_restore(stateful)
+    if kind != "propose":  # the call that failed is made again, from the state before it
+        assert restarted[1] == last[:2]
+    _complete(output)
+
+
+@pytest.mark.parametrize("what", ["file", "directory"])
+def test_a_state_that_cannot_be_made_durable_after_feedback_is_never_named(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    stateful: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
+) -> None:
+    """The state after a ``tell`` cannot be written, or its directory not synced (an I/O error,
+    not a filesystem that cannot sync a directory): the study stops, no event names that state,
+    and the state committed before stays, and is what a resume restores."""
+    import errno
+
+    import k4opt.jsonio
+
+    problem, output = write_problem(), tmp_path / "s"
+    fsync, replace = os.fsync, k4opt.jsonio.replace
+    failed: list[str] = []
+
+    def broken() -> bool:
+        if failed or not stateful.CALLS or stateful.CALLS[-1][0] != "tell":
+            return False
+        failed.append(str(stateful.CALLS[-1]))
+        return True
+
+    def synced(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode) and broken():
+            raise OSError(errno.EIO, "Input/output error")
+        fsync(descriptor)
+
+    def replaced(path: Path, text: Any, private: bool = False) -> None:
+        if broken():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        replace(path, text, private)
+
+    with monkeypatch.context() as patch:
+        if what == "directory":
+            patch.setattr(k4opt.jsonio.os, "fsync", synced)
+        else:
+            patch.setattr(_checkpoint, "replace", replaced)
+        with pytest.raises(OptimizationError, match="cannot keep the strategy's state"):
+            run(problem, output, stateful, 6, workers=3, batch=3)
+    assert failed
+    before = ledger(output).committed
+    state = cursor_consistent(output)
+    assert (output / DIRECTORY / f"{before[1]}.json").is_file()  # never removed
+    stateful.CONTROL.clear()
+    run(problem, output, stateful, 1, workers=3, batch=3, resume=True)
+    assert restored(stateful) == state
+    _complete(output)
+
+
+def test_a_resume_stopped_as_it_tells_what_came_after_goes_on_from_what_it_took(
+    tmp_path: Path, write_problem: Callable[..., Path], stateful: Any
+) -> None:
+    """A resume tells the strategy what the ledger kept after its last state one event after
+    another, committing each: stopped again and again as it does, each resume tells only what
+    the one before did not take."""
+    problem, output = write_problem(), tmp_path / "s"
+    stateful.CONTROL.update(halfway=["tell", None], how="error")
+    with pytest.raises(OptimizationError):
+        run(problem, output, stateful, 3, workers=3, batch=3)
+    held = ledger(output)
+    since = held.committed[0]
+    owed = [
+        e.number
+        for e in sorted(held.entries, key=lambda e: e.ending.seq)  # type: ignore[union-attr]
+        if e.ending is not None and e.ending.seq >= since
+    ]
+    # the one it failed on, and those the stop ended (as many as had started), none told
+    assert len(owed) >= 2
+    for failing, after in zip(owed[1:], owed[:-1], strict=True):
+        stateful.CONTROL["fail"] = ["tell", failing]
+        with pytest.raises(OptimizationError, match=f"cannot take tell {failing}"):
+            run(problem, output, stateful, 1, workers=3, batch=3, resume=True)
+        assert cursor_consistent(output)["told"][-1] == after
+        assert since_restore(stateful)[1] == ("tell", after)  # not what an earlier one took
+    stateful.CONTROL.clear()
+    run(problem, output, stateful, 1, workers=3, batch=3, resume=True)
+    assert since_restore(stateful)[1] == ("tell", owed[-1])  # told only what it had not taken
+    _complete(output)
+
+
+def test_a_file_k4opt_did_not_write_in_the_state_directory_is_left_as_it_is(
+    tmp_path: Path, write_problem: Callable[..., Path], stateful: Any
+) -> None:
+    problem, output = write_problem(), tmp_path / "s"
+    run(problem, output, stateful, 1)
+    (output / DIRECTORY / "notes.txt").write_text("mine")
+    (output / DIRECTORY / f"{'0' * 64}.json").write_text("{}")  # a state no line names
+    run(problem, output, stateful, 1, resume=True)
+    held = sorted(path.name for path in (output / DIRECTORY).iterdir())
+    assert held == sorted([f"{ledger(output).committed[1]}.json", "notes.txt"])

@@ -29,15 +29,18 @@ The events, each with exactly these keys besides ``seq`` and ``event``:
   (``trial``, ``message``), ``interrupted`` (``trial``) or ``error`` (``trial``, ``message``);
 - ``exhausted`` (``state``): the strategy has nothing more to propose; no trial is proposed after
   it;
-- ``state`` (``state``): the state of a strategy that keeps one, once it took every event before
-  this one; only in the ledger of such a strategy.
+- ``state`` (``state``, ``observed``): the state of a strategy that keeps one, once it took every
+  event before event ``observed`` (this one's own ``seq`` as it goes; an earlier one as a resume
+  tells it, one event after another, what the ledger kept since its last state); only in the
+  ledger of such a strategy.
 
 ``proposed``, ``malformed`` and ``exhausted`` are the strategy's *decisions*. Their ``state`` is
 the SHA-256 of the state the strategy had when it decided (after ``propose`` returned, before it
 was told the decision was kept), or ``null`` in the ledger of a strategy that keeps none: a
 decision and the state that made it are kept by one line, so neither is ever kept without the
 other. The last event that names a state is the study's *committed* state
-(:attr:`Ledger.committed`).
+(:attr:`Ledger.committed`), with the events it took: those before the decision, or before
+``observed``.
 
 What the trial's values rest on is its record, ``trial-NNNNNN/summary.json``, which the ledger
 names by id and SHA-256: the ledger says which trials there are and how each ended, the records
@@ -79,7 +82,7 @@ _KEYS: Mapping[str, tuple[str, ...]] = {
     "interrupted": ("trial",),
     "error": ("trial", "message"),
     "exhausted": ("state",),
-    "state": ("state",),
+    "state": ("state", "observed"),
 }
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -137,8 +140,8 @@ class Entry:
 class Ledger:
     """What a ledger holds: the study it belongs to, the sessions that opened it (their start
     times), every trial by number, and whether the strategy was exhausted; whether the strategy
-    keeps a state of its own (``states``), and the one committed last, as the ``seq`` of the
-    event that names it and its SHA-256 (``committed``; ``None`` before the first)."""
+    keeps a state of its own (``states``), and the one committed last (``committed``; ``None``
+    before the first): the ``seq`` of the first event it did not take yet, and its SHA-256."""
 
     study: str
     sessions: tuple[str, ...]
@@ -188,7 +191,16 @@ class _State:
                 raise OptimizationError(
                     f"{where} commits a state of a strategy that keeps none (states: false)"
                 )
-            self.committed = (event["seq"], state)
+            observed = event["observed"]
+            since = 0 if self.committed is None else self.committed[0]
+            if isinstance(observed, bool) or not isinstance(observed, int):
+                raise OptimizationError(f"{where}: {observed!r} is no event of the ledger")
+            if not since <= observed <= event["seq"]:
+                raise OptimizationError(
+                    f"{where} commits a state that took the events before {observed}, but the "
+                    f"state before it took those before {since}, and this is event {event['seq']}"
+                )
+            self.committed = (observed, state)
             return
         if kind == "exhausted":
             if self.exhausted:
@@ -398,10 +410,14 @@ class LedgerWriter:
         head = {"seq": 0, "event": "study", "study": study, "strategy": strategy, "states": states}
         try:
             writer._write(_line(head))
-        except BaseException:  # a resume goes on from what reached the disk, if anything did
+            sync_directory(directory)  # its entry, before anything is built on it
+        except BaseException as exc:  # a resume goes on from what reached the disk, if anything did
             writer.close()
+            if isinstance(exc, OSError):
+                raise OptimizationError(
+                    f"cannot make {path} durable: {exc.strerror or exc}"
+                ) from None
             raise
-        sync_directory(directory)
         return writer
 
     @classmethod
@@ -456,7 +472,8 @@ class LedgerWriter:
 
     @property
     def committed(self) -> tuple[int, str] | None:
-        """The ``seq`` of the event that names the state committed last, and its SHA-256."""
+        """The state committed last: the ``seq`` of the first event it did not take yet, and its
+        SHA-256."""
         return self._state.committed
 
     @property
@@ -531,10 +548,13 @@ class LedgerWriter:
     def exhaust(self, state: str | None = None) -> None:
         self._append({"event": "exhausted", "state": state})
 
-    def state(self, state: str) -> None:
+    def state(self, state: str, observed: int | None = None) -> None:
         """Commit the state of a strategy that keeps one (its SHA-256), once it took every event
-        so far."""
-        self._append({"event": "state", "state": state})
+        before ``observed`` (every event so far, by default)."""
+        seq = self._state.seq
+        self._append(
+            {"event": "state", "state": state, "observed": seq if observed is None else observed}
+        )
 
     def _append(self, event: dict[str, Any]) -> None:
         if self._broken is not None:

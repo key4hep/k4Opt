@@ -289,7 +289,9 @@ def _stateful_writes(at: int | None, how: str) -> Iterator[list[str]]:
     def write_state(self: StateFiles, data: bytes, sha256: str) -> None:
         def torn() -> None:
             self.directory.mkdir(mode=0o700, exist_ok=True)
-            (self.directory / f".{sha256}.json.0123.tmp").write_bytes(data[: len(data) // 2])
+            (self.directory / f".{sha256}.json.0123456789abcdef.tmp").write_bytes(
+                data[: len(data) // 2]
+            )
 
         interrupt("state file", lambda: state(self, data, sha256), torn)
 

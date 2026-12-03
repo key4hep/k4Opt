@@ -315,6 +315,7 @@ def test_a_ledger_commits_the_state_of_a_strategy_that_keeps_one(tmp_path: Path)
     assert ledger == writer.ledger
     assert ledger.states and ledger.exhausted and ledger.committed == (7, STATE_B)
     assert events(tmp_path)[0]["states"] is True
+    assert [e["observed"] for e in events(tmp_path) if e["event"] == "state"] == [3, 7]
     assert [(e["event"], e.get("state")) for e in events(tmp_path)[2:]] == [
         ("proposed", STATE_A),
         ("state", STATE_B),
@@ -345,6 +346,11 @@ STATES_BROKEN = {
         _edit(0, states=False),
         "names a state, but the study's strategy keeps none",
     ),
+    "a state that took less than the one before": (
+        _edit(3, observed=1),
+        "took the events before 1, but the state before it took those before 2",
+    ),
+    "a state that took events still to come": (_edit(3, observed=9), "and this is event 3"),
     "a decision without the key": (
         lambda lines: lines[2].pop("state"),
         "is no event of a study's ledger",
@@ -383,3 +389,16 @@ def test_a_state_event_is_refused_in_the_ledger_of_a_strategy_that_keeps_none(
     with pytest.raises(OptimizationError, match="names no state"):
         stated.proposed(0, {"radius": 1.0}, {})  # a decision of a stateful strategy names one
     stated.close()
+
+
+def test_a_state_committed_as_a_resume_tells_the_strategy_took_the_events_before_its_own(
+    tmp_path: Path,
+) -> None:
+    """A resume tells the strategy the events after its last state one at a time, and commits
+    each: such a state took the events before ``observed``, not every event before its line."""
+    writer = stateful(tmp_path)  # committed: (6, STATE_A), at the decision that it is exhausted
+    writer.session("2026-12-04T10:00:00+00:00")
+    writer.state(STATE_B, observed=6)  # took nothing new: as before
+    writer.state(STATE_A, observed=8)  # took the session too: it is no observation
+    writer.close()
+    assert read_ledger(tmp_path, STUDY, STRATEGY).committed == (8, STATE_A)

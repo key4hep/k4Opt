@@ -213,7 +213,7 @@ class Tree:
         nothing. Then the session begins in its ledger, the trials it left running are recovered
         (``progress``), the strategy is told every proposal and ending the ledger holds, in order
         (:func:`~._trials.replay`; for one that keeps a state, those after the state it
-        committed, and then what it took is committed and the states it no longer needs
+        committed, each committed as it took it, and then the states it no longer needs
         removed), and each trial that stands for a study of the level below is opened again."""
         results: list[TrialResult] = []
         if resume:
@@ -236,8 +236,7 @@ class Tree:
         if resume:
             results = recover(study, results, progress)
         study.strategy = made
-        if replay(study, results, since):
-            study.commit()  # what it was told is not told again
+        replay(study, results, since)  # each event it took committed, if it keeps a state
         if study.states is not None:
             committed = study.ledger.committed
             study.states.prune(None if committed is None else committed[1])
@@ -499,9 +498,17 @@ class Tree:
         node.exhausted = True
 
     def close(self) -> None:
-        """Nothing runs any more: end the trials still under way as interrupted, in number order
-        (one that cannot be is left running for a resume, as a parent trial is), and close the
-        ledgers of the studies below."""
+        """Nothing runs any more: end the trials still under way as interrupted, or kept with
+        the record each published, in number order (one that cannot be is left running for a
+        resume, as a parent trial is), and close the ledgers of the studies below.
+
+        Trials are under way here only when something stopped the run, which may be a strategy
+        that failed halfway through a call, or was interrupted in one: no strategy is told
+        anything any more, nor is its state committed (:meth:`~._trials.OpenStudy.detach`). What
+        the ledger keeps here, a resume tells the strategy, made from the state it committed
+        before."""
+        for node in self._nodes.values():
+            node.study.detach()
         for node in self._nodes.values():
             for number in sorted(node.in_flight):
                 with contextlib.suppress(Exception):  # one that cannot be ended: --resume

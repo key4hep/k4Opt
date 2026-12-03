@@ -4,6 +4,7 @@ directory durable (:func:`sync_directory`)."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -81,18 +82,22 @@ def replace(path: Path, text: str | bytes, private: bool = False) -> None:
         staged.unlink(missing_ok=True)
 
 
+UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})
+"""What ``fsync`` of a directory gives where the filesystem cannot sync one at all (POSIX:
+``EINVAL`` for a file that does not support synchronization): nothing is lost by it."""
+
+
 def sync_directory(directory: Path) -> None:
-    """Make the entries just created, renamed or removed in ``directory`` durable, where the
-    system allows it: fsync of the directory, which a local filesystem honors; on AFS and EOS,
-    where directory operations reach the server as they are made, it may be refused, and an
-    error is ignored."""
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
+    """Make the entries just created, renamed or removed in ``directory`` durable: fsync of the
+    directory, which local filesystems, AFS and EOS all accept (measured on lxplus). A
+    filesystem that cannot sync a directory at all (:data:`UNSUPPORTED`) is no error; any other
+    failure, to open the directory or to sync it (``EIO``, ``ENOSPC``, ``EDQUOT``), means the
+    entries may not be durable, and raises :class:`OSError`, so that nothing is built on them."""
+    descriptor = os.open(directory, os.O_RDONLY)
     try:
         os.fsync(descriptor)
-    except OSError:
-        pass
+    except OSError as exc:
+        if exc.errno not in UNSUPPORTED:
+            raise
     finally:
         os.close(descriptor)
