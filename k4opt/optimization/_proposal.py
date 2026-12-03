@@ -10,19 +10,22 @@ proposal (:meth:`Strategy.proposed`, malformed ones too, with the values as the 
 and how each trial ended (:meth:`Strategy.tell`, with :class:`Feedback`), in the order the ledger
 kept them.
 
-A strategy is made for a study whenever the study opens, and told every proposal and ending its
-ledger holds, in the order they were written (:func:`~k4opt.optimization._trials.replay`): the
-very calls a strategy that ran all along received, so that what it learnt in an earlier session
-it learns again, and holds nothing the ledger does not. A strategy decides in ``propose``, which is
-never replayed, and remembers in ``proposed`` and ``tell``: what it decides that it could not
-decide again from those calls (a random draw, a model's answer, a batch) belongs in the note of
-its proposal, which the ledger keeps.
+A strategy is made for a study whenever the study opens, and is one of two kinds
+(:class:`Strategy`). A *replay-only* strategy is told every proposal and ending its ledger holds,
+in the order they were written (:func:`~k4opt.optimization._trials.replay`): the very calls a
+strategy that ran all along received, so that what it learnt in an earlier session it learns
+again, and holds nothing the ledger does not. It decides in ``propose``, which is never replayed,
+and remembers in ``proposed`` and ``tell``: what it decides that it could not decide again from
+those calls (a random draw, a model's answer, a batch) belongs in the note of its proposal, which
+the ledger keeps.
 
-A strategy whose state those calls cannot make again (a random number generator it draws from as
-it proposes, a model it adapts, what an agent remembers), or whose calls give another state when
-made again, hands its state to the study instead (:class:`Checkpointing`): the study commits it
-with each decision and after each call, and makes the strategy from the state it committed last,
-told only what came after (:mod:`._checkpoint`).
+A *checkpoint-capable* strategy (:class:`Checkpointing`), one whose state those calls cannot make
+again (a random number generator it draws from as it proposes, a model it adapts, what an agent
+remembers) or whose calls give another state when made again, hands its state to the study
+instead: the study commits it with each decision and after each call (:mod:`._checkpoint`), and
+makes the strategy from the state it committed last, told only the ledger's events after it,
+each committed as it is taken. Once something stops a session, no strategy is told anything more
+in it (:meth:`~k4opt.optimization._trials.OpenStudy.detach`).
 
 What it is told of a trial is what the study holds of it: its status, and for a valid one the
 objective values and the normalized margin of each limit (``margin / scale``), computed from its
