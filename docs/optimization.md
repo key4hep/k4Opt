@@ -296,8 +296,9 @@ No trial is ever told a value no evaluation produced.
 A strategy is told every proposal the ledger kept (`proposed`, with the values as the ledger holds
 them) and how each trial ended (`tell`), in the order the ledger kept them: with several
 [workers](#trials-at-once---workers), trials end in another order than their numbers. Whenever a
-study opens, a resume included, the strategy is made anew and told every proposal and ending its
-ledger holds, in the order they were written: the very calls a strategy that ran all along got.
+study opens, a resume included, a strategy that keeps no state of its own (a *replay-only* one)
+is made anew and told every proposal and ending its ledger holds, in the order they were written:
+the very calls a strategy that ran all along got.
 `propose` is never called for a trial the ledger holds. So a strategy that decides in `propose`,
 and changes its state only in `proposed` and `tell`, goes on after an interruption exactly where it
 was.
@@ -326,6 +327,11 @@ object (NaN, an object), more than 64 KiB of them, or something that looks like 
 stops the study, as an exception of the strategy does; trials under way end as interrupted, or
 kept with their record, and `--resume` goes on.
 
+Once something stops the study (an exception of the strategy, a trial that breaks the evaluation
+contract, Ctrl-C or SIGTERM, perhaps halfway through a call of the strategy), the strategy is
+told nothing more and none of its state is committed: the trials still under way are kept in the
+ledger, with their records or as interrupted, and the next session tells the strategy of them.
+
 ### A strategy that keeps a state of its own: `checkpoint` and `restore`
 
 Some strategies cannot be made again from the calls they were told: one that draws from a random
@@ -350,8 +356,9 @@ class MyStatefulStrategy:
 ```
 
 [`examples/strategies/evolution.py`](../examples/strategies/evolution.py) is a complete one, a
-(1+1) evolution strategy whose generator advances as it proposes, by draws its proposals do not
-show. A class with one of the two methods and not the other is refused as it is loaded.
+(1+1) evolution strategy (one offspring at a time: with more workers, the others wait) whose
+generator advances as it proposes, by draws its proposals do not show. A class with one of the two
+methods and not the other is refused as it is loaded.
 
 **What the study does with it.** k4opt asks for the state after every call it makes of the
 strategy and commits it through the ledger:
@@ -365,14 +372,16 @@ strategy and commits it through the ledger:
   happens, so that what the strategy was told is never told again.
 
 A resume makes the strategy (`Class(context, **settings)`), gives it the state committed last
-(`restore`), then tells it only what the ledger holds after that state: what it was told but had
-not committed when the study stopped, and the trials the resume itself ends. `propose` is never
+(`restore`), then tells it only what the ledger holds after that state, one event after another,
+committing the state after each: the call it had made but not committed when the study stopped,
+the trials the study kept as it stopped (told nothing then), and those the resume itself ends.
+A resume stopped as it tells them tells the next only what it did not take. `propose` is never
 asked again for a trial the ledger holds.
 
 | | k4opt guarantees | k4opt does not guarantee |
 | --- | --- | --- |
 | the committed state | the strategy gets exactly the state committed last (its bytes checked by SHA-256), or the resume is refused, saying why; never an older one, never one no line names, never replay in its place | that `checkpoint` holds everything the strategy needs: that is the strategy's |
-| what it is told again | every observation after the committed state, in the order the ledger holds them, none left out; at most the one call that was under way, or done but not yet committed, when the study stopped | — |
+| what it is told after a stop | every observation after the committed state, in the order the ledger holds them, none left out, each once more at most: the one call under way, or done but not committed, when the study (or a resume) stopped is made again; what the study kept as it stopped is told for the first time | — |
 | a call made again | — | that it does what it did the first time: a `tell` that asks a remote model, or draws at random, may come to another state; that state rests on the committed one and the ledger's events, not on what was lost. What a call does outside (an API call, its cost) happens again: nothing is done exactly once |
 | future proposals | a deterministic strategy, given the same history, proposes what an uninterrupted one would | anything of a strategy that is not deterministic: restoring an agent's memory does not make a remote model answer the same. A study reproduces the evaluation of the candidates it recorded, not its strategy's future choices |
 
@@ -386,7 +395,10 @@ what the strategy needs to go on; a transcript belongs in files of the strategy'
 
 **Where it is kept.** In the study directory, `strategy/<sha256>.json`, readable by its owner
 alone (on AFS, the directory's access list decides instead); only the state committed last is
-kept. It is the study's private copy: `k4opt study`, `load_study`, the JSON form, the dashboard
+kept. `strategy/` is k4opt's: put nothing there (k4opt removes only the files it writes there).
+Each state file, and the directory's entry, is synced to disk before a line names it; a filesystem
+that cannot sync a directory at all is no error, but any other failure (an I/O error, a full disk)
+stops the study, and no line names the state, nor is the one committed before removed. It is the study's private copy: `k4opt study`, `load_study`, the JSON form, the dashboard
 and a publication never read or publish it, and need neither it nor the strategy's code. Like a
 note, it is checked for credentials only as far as patterns and key names go: a key that is
 encoded, split, or under an innocent name passes, and a false alarm stops the study, so a
@@ -397,7 +409,7 @@ cannot take refuses the resume before the session writes anything (a line a kill
 short is removed, as by any session); the study cannot be made from the ledger alone, so it is
 not. A strategy that fails as it is told what came after the state stops the resume after the
 session began and ended the trials it found running; those lines are true whatever the strategy
-does, and the next resume tells it them again from the same state.
+does, what it took before it failed is committed, and the next resume tells it the rest.
 
 ### Settings, files and credentials
 
@@ -603,7 +615,9 @@ k4opt optimize examples/problem/cld-ecal-granularity.yaml \
   are, and each is ended as `interrupted`, in number order.
 - **Each trial is kept once and told once.** The ledger holds how a trial ended before the
   strategy hears of it; a strategy that fails as it is told stops the study, with the trial
-  kept, and the next session makes the strategy anew from the ledger, never telling it twice.
+  kept, and is told nothing more in that session; the next session makes the strategy anew
+  from the ledger (or from the state it committed, telling it again only the call it did not
+  commit).
 
 **Reproducibility.** A grid proposes the same candidates whatever N. With Optuna and one worker
 (or inline), a seed proposes the same candidates as ever. With more, what the sampler proposes
@@ -794,7 +808,7 @@ the same proposals again. A grid needs no seed: it goes on from its next point.
 
 **Ctrl-C and SIGTERM** (`systemctl --user stop`, a batch system ending a job) stop the study
 cleanly. Each running trial is `interrupted`, or is kept with its record if one was published
-just before; ddsim is killed, with any process it started, and so are the worker processes; the
+just before (the strategy is told of them by the next session, not this one); ddsim is killed, with any process it started, and so are the worker processes; the
 lock is removed; the command exits 1 and says how to resume. A study killed outright (SIGKILL)
 takes its worker processes with it (Linux), and a resume ends the trials it left running.
 Wherever an interruption falls, even within a write to the ledger, the study stays readable and
@@ -882,7 +896,8 @@ or 6, it is kept, and the next session's strategy learns it from the ledger. No 
 kept twice, or told a value its record does not hold, and no strategy is told what the ledger
 does not hold: a strategy keeps nothing of its own to fall out of step with the ledger, and the
 state one of its own keeps is what the ledger committed, never ahead of it. A
-strategy that fails as it is told (6) stops the study with the trial kept; a nested trial's
+strategy that fails as it is told (6) stops the study with the trial kept, and is told nothing
+more until a resume makes it again; a nested trial's
 selection is kept before its selected candidate is evaluated again, and checked again on every
 resume.
 
@@ -893,10 +908,11 @@ recorded with the trial), with *waiting* (nothing until a trial under way ended)
 the ledger kept (*proposed*: the values as the ledger holds them, also those of a malformed one)
 and how each trial ended (*tell*): the trial's status, and for a valid one its objective values,
 the normalized margin of each limit and its feasibility, all from the checked record, the trial
-as `load_study` reads it back, and where the record is. When a study opens, the strategy is made
-anew and told every proposal and ending the ledger holds, in the order they were written (by
-`seq`): the very calls a strategy that ran all along got, also when trials ended in another order
-than their numbers. A proposal the ledger cannot keep as given (no proposal at all, values or a
+as `load_study` reads it back, and where the record is. When a study opens, a replay-only
+strategy is made anew and told every proposal and ending the ledger holds, in the order they were
+written (by `seq`): the very calls a strategy that ran all along got, also when trials ended in
+another order than their numbers; one that keeps a state of its own is given the state it
+committed last and told only the events after it. A proposal the ledger cannot keep as given (no proposal at all, values or a
 note that are no plain JSON object, more than 64 KiB of them, or something that looks like a
 credential) is no trial: it stops the study, and `--resume` goes on. A strategy executes nothing,
 changes no objective or limit, and keeps no trial; k4opt checks every proposal against the
