@@ -31,6 +31,7 @@ from k4opt.credentials import suspected
 from k4opt.errors import CodeLoadError
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
 from k4opt.hashing import file_identity
+from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization.errors import OptimizationError
 from k4opt.usercode import changed_code, load_class, source_of
@@ -48,12 +49,15 @@ _SOURCE = ("bytes", "sha256", "helpers", "executed", "revision")
 def load_strategy(reference: str) -> type:
     """The strategy class that ``reference`` names, ``FILE.py:Class`` or
     ``package.module:Class``, loaded and identified as :func:`k4opt.usercode.load_class` loads
-    any class of the user's code; :class:`OptimizationError` if it cannot be, or has no
-    ``propose``, ``proposed`` or ``tell``."""
+    any class of the user's code; :class:`OptimizationError` if it cannot be, has no
+    ``propose``, ``proposed`` or ``tell``, or has one of ``checkpoint`` and ``restore`` without
+    the other (:func:`~._checkpoint.capable`)."""
     try:
-        return load_class(reference, "strategy", METHODS)
+        strategy = load_class(reference, "strategy", METHODS)
     except CodeLoadError as exc:
         raise OptimizationError(str(exc)) from exc
+    capable(strategy)  # both checkpoint and restore, or neither
+    return strategy
 
 
 def declared_files(strategy: type) -> tuple[str, ...]:

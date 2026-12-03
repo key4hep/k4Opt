@@ -18,6 +18,12 @@ never replayed, and remembers in ``proposed`` and ``tell``: what it decides that
 decide again from those calls (a random draw, a model's answer, a batch) belongs in the note of
 its proposal, which the ledger keeps.
 
+A strategy whose state those calls cannot make again (a random number generator it draws from as
+it proposes, a model it adapts, what an agent remembers), or whose calls give another state when
+made again, hands its state to the study instead (:class:`Checkpointing`): the study commits it
+with each decision and after each call, and makes the strategy from the state it committed last,
+told only what came after (:mod:`._checkpoint`).
+
 What it is told of a trial is what the study holds of it: its status, and for a valid one the
 objective values and the normalized margin of each limit (``margin / scale``), computed from its
 record, checked (:func:`~k4opt.optimization._trials.feedback`); never a value no evaluation
@@ -34,7 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from k4opt.credentials import suspected
 from k4opt.evaluation import Scalar
@@ -137,9 +143,10 @@ class StudyContext:
 class Strategy(Protocol):
     """A strategy of one study, made for it whenever it opens, then told every proposal and
     ending its ledger holds, in order. It may say ``exhausted`` (a ``bool`` attribute or property,
-    asked after each proposal kept, each ending told and once it was told the ledger) when it will
-    never propose again, so that the study knows at once; without it, it says so by answering
-    :data:`EXHAUSTED`."""
+    asked after each proposal kept, each ending told and once it was told the ledger; asking it
+    changes nothing) when it will never propose again, so that the study knows at once; without
+    it, it says so by answering :data:`EXHAUSTED`. One that keeps a state of its own is also
+    :class:`Checkpointing`."""
 
     def propose(self, trial: int) -> Proposal | Answer:
         """A proposal for trial ``trial``, or :data:`WAITING` or :data:`EXHAUSTED`: decided, not
@@ -153,6 +160,27 @@ class Strategy(Protocol):
 
     def tell(self, trial: int, feedback: Feedback) -> None:
         """Trial ``trial`` ended as ``feedback`` says."""
+        ...
+
+
+class Checkpointing(Protocol):
+    """A strategy that keeps a state of its own, which its ledger's events cannot make again: it
+    has both methods, besides those of a :class:`Strategy`.
+
+    ``checkpoint`` is asked after every call the study makes of the strategy (and its
+    ``exhausted``), so it must change nothing and be quick; ``restore`` is called once, on the
+    strategy just made for the study (``Class(context, **settings)``), before any other call,
+    with the state as plain JSON (``json.loads`` gives it: lists, not tuples; keys are text).
+    What the state holds, and in which form, is the strategy's own; k4opt checks that it is
+    plain JSON, small enough and holds nothing that looks like a credential, keeps it privately
+    and never publishes it."""
+
+    def checkpoint(self) -> object:
+        """All the strategy needs to go on as it is, as plain JSON; without side effects."""
+        ...
+
+    def restore(self, state: Any) -> None:
+        """Become the strategy whose ``checkpoint()`` gave ``state``."""
         ...
 
 

@@ -507,3 +507,37 @@ def test_a_snapshot_larger_than_a_reader_reads_is_never_written(
     with pytest.raises(PublicationError, match=r"would be \d+ bytes, more than the 1000"):
         publish(results, tmp_path / "pub")
     assert not (tmp_path / "pub").exists()
+
+
+def test_the_state_a_strategy_keeps_is_never_published(tmp_path: Path) -> None:
+    """What a strategy of one's own keeps privately (``checkpoint``) is the study's to resume
+    with: neither the snapshot, the software sheet nor anything an offer lists holds it."""
+    import sys
+    import uuid
+
+    import yaml
+
+    from k4opt.optimization import load_strategy
+    from tests.unit.optimization.conftest import problem_document
+    from tests.unit.optimization.test_checkpoint import STATEFUL
+    from tests.unit.optimization.test_custom_strategy import strategy_file
+
+    path = strategy_file(tmp_path / "code", STATEFUL, "stateful_published")
+    stateful = load_strategy(f"{path}:Stateful")
+    control = sys.modules[stateful.__module__].CONTROL
+    marker = control["marker"] = f"private-{uuid.uuid4().hex}"  # in no source
+    problem = tmp_path / "problem.yaml"
+    problem.write_text(yaml.safe_dump(problem_document()), encoding="utf-8")
+    try:
+        optimize(problem, [trade_off()], tmp_path / "s", trials=2, strategy=stateful)
+    finally:
+        control.clear()
+    kept = [p.read_bytes() for p in (tmp_path / "s" / "strategy").iterdir()]
+    assert any(marker.encode() in data for data in kept)  # kept privately
+    results = load_study(tmp_path / "s")
+    held = offer(results)
+    assert marker not in json.dumps(thaw(results.to_dict()))
+    assert marker not in repr(held) and f"{tmp_path / 's' / 'strategy'}" not in repr(held)
+    publish(results, tmp_path / "pub")
+    published = files(tmp_path / "pub")
+    assert published and not [name for name, data in published.items() if marker.encode() in data]

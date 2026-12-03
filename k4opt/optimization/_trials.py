@@ -16,6 +16,10 @@ told twice, since a strategy is made anew whenever the study opens and told ever
 ending the ledger holds, in the order they were written (:func:`replay`), and one the ledger does
 not hold ended is settled again by the next session, from its record. Each gives the trial as
 :func:`~k4opt.optimization.load_study` reads it back.
+
+A strategy that keeps a state of its own (:mod:`._checkpoint`) commits it as it goes
+(:meth:`OpenStudy.decided`, :meth:`OpenStudy.commit`): with each decision, and once it took what
+it was told; it is made from the state it committed last and told only what came after.
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ from typing import Any
 from k4opt.errors import K4OptError
 from k4opt.execution import Rejected, RunOutcome
 from k4opt.frozen import Json
+from k4opt.optimization._checkpoint import StateFiles, encode
+from k4opt.optimization._custom import Custom
 from k4opt.optimization._keep import Keeper
 from k4opt.optimization._ledger import Ending, Entry, LedgerWriter
 from k4opt.optimization._proposal import Feedback, Proposal, Strategy
@@ -47,7 +53,9 @@ type Progress = Callable[[TrialResult], None]
 @dataclass(slots=True)
 class OpenStudy:
     """A study opened to run trials: its directory, ``study.json``, scope and ledger; its
-    strategy once made; and what the trials' records are checked against as they come."""
+    strategy once made, the strategy of one's own the session runs it with (``custom``) and,
+    for a strategy that keeps a state of its own, where its states are kept (``states``); and
+    what the trials' records are checked against as they come."""
 
     directory: Path
     document: Mapping[str, Any]
@@ -56,11 +64,81 @@ class OpenStudy:
     warn: Warn
     keeper: Keeper | None = None  # what keeps, for a rerun, what each trial's stages read
     strategy: Strategy | None = None
+    custom: Custom | None = None
+    states: StateFiles | None = None
     # what each reference only candidates name read, and the first trial that read it
     read: dict[str, tuple[int, object]] = field(default_factory=dict)
 
     def record(self, number: int) -> Path:
         return self.directory / trial_directory(number) / SUMMARY_NAME
+
+    def unchanged(self) -> None:
+        """Refuse to go on with a strategy of one's own whose code or files changed since the
+        session began (:meth:`~._custom.Custom.changed`): what it decided from them (that it is
+        exhausted, what it learnt as it was told a trial, the state it would commit) is no part
+        of the study. The trials the ledger kept stay; a resume with what the study was made
+        with goes on from them."""
+        changed = [] if self.custom is None else self.custom.changed()
+        if changed:
+            raise OptimizationError(
+                f"{self.document['name']}: the strategy is asked nothing more: "
+                f"{', '.join(changed)} changed since the session began, so what it decides from "
+                "them would be no part of the study; resume the study with the strategy it was "
+                "made with"
+            )
+
+    def decided(self, keep: Callable[[str | None], None]) -> None:
+        """Keep a decision of the strategy, an event ``keep`` writes, with the state that made
+        it: the state's file written and synced first, then the event that names it (``keep``
+        is given its SHA-256, or ``None`` for a strategy that keeps no state), so that the
+        ledger never holds the one without the other."""
+        if self.states is None:
+            keep(None)
+            return
+        previous = self.ledger.committed
+        sha256 = self._save(previous)
+        keep(sha256)
+        self._settled(previous, sha256)
+
+    def commit(self, *, changed_only: bool = False) -> None:
+        """Commit the state of a strategy that keeps one, now that it took what it was told
+        (a ``state`` event, written even if the state is the same: the strategy is not told it
+        again), or, ``changed_only``, after a call that kept nothing (``WAITING``), whose state
+        is committed only if it changed. Nothing for a strategy that keeps no state."""
+        if self.states is None:
+            return
+        self.unchanged()  # what it learnt from what changed is not committed
+        previous = self.ledger.committed
+        if changed_only:
+            data, sha256 = self._encode()
+            if previous is not None and previous[1] == sha256:
+                return
+            self._write(data, sha256, previous)
+        else:
+            sha256 = self._save(previous)
+        self.ledger.state(sha256)
+        self._settled(previous, sha256)
+
+    def _encode(self) -> tuple[bytes, str]:
+        try:
+            return encode(self.strategy)
+        except OptimizationError as exc:
+            raise OptimizationError(f"{self.document['name']}: {exc}") from exc
+
+    def _save(self, previous: tuple[int, str] | None) -> str:
+        data, sha256 = self._encode()
+        self._write(data, sha256, previous)
+        return sha256
+
+    def _write(self, data: bytes, sha256: str, previous: tuple[int, str] | None) -> None:
+        assert self.states is not None
+        if previous is None or previous[1] != sha256:  # the committed one is on disk already
+            self.states.write(data, sha256)
+
+    def _settled(self, previous: tuple[int, str] | None, sha256: str) -> None:
+        """The state ``sha256`` is committed: the one committed before is no longer needed."""
+        if self.states is not None and previous is not None and previous[1] != sha256:
+            self.states.remove(previous[1])
 
 
 # --- what a strategy is told -----------------------------------------------------------------
@@ -123,7 +201,8 @@ def constraint_values(assessment: Assessment) -> dict[str, float]:
 
 
 def _tell(study: OpenStudy, result: TrialResult) -> None:
-    """Tell the study's strategy how trial ``result.number`` ended, once the ledger holds it."""
+    """Tell the study's strategy how trial ``result.number`` ended, once the ledger holds it,
+    and commit the state it then has, if it keeps one."""
     if study.strategy is None:  # recovered before the strategy is made: it is told them then
         return
     record = study.record(result.number) if result.record is not None else None
@@ -135,6 +214,7 @@ def _tell(study: OpenStudy, result: TrialResult) -> None:
             f"trial {result.number}: the strategy could not take how it ended: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
+    study.commit()
 
 
 def proposal(study: OpenStudy, number: int) -> Proposal:
@@ -144,8 +224,10 @@ def proposal(study: OpenStudy, number: int) -> Proposal:
     return Proposal(entry.values, entry.proposal)
 
 
-def told_proposed(study: OpenStudy, number: int) -> None:
-    """Tell the study's strategy the ledger kept its proposal of trial ``number``."""
+def told_proposed(study: OpenStudy, number: int, commit: bool = True) -> None:
+    """Tell the study's strategy the ledger kept its proposal of trial ``number``, and commit
+    the state it then has, if it keeps one (unless ``commit`` is false: it is told more of the
+    same event first)."""
     assert study.strategy is not None
     try:
         study.strategy.proposed(number, proposal(study, number))
@@ -154,20 +236,25 @@ def told_proposed(study: OpenStudy, number: int) -> None:
             f"trial {number}: the strategy could not take its proposal as kept: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
+    if commit:
+        study.commit()
 
 
-def replay(study: OpenStudy, results: Sequence[TrialResult]) -> None:
-    """Tell the study's strategy, just made, every proposal and ending its ledger holds, in the
-    order they were written (by ``seq``), as a strategy that ran all along was told them: each
-    proposal (malformed ones too) with ``proposed``, each ending with ``tell``, how trial ``n``
-    ended being ``results[n]`` (:func:`check_trials`, after :func:`recover`). A malformed
-    proposal is proposed and ended at once. Raises :class:`OptimizationError` for a strategy
+def replay(study: OpenStudy, results: Sequence[TrialResult], since: int = 0) -> int:
+    """Tell the study's strategy, just made, every proposal and ending its ledger holds from
+    event ``since`` on (every one, for a strategy that keeps no state; those after the state it
+    committed last, for one that does), in the order they were written (by ``seq``), as a
+    strategy that ran all along was told them: each proposal (malformed ones too) with
+    ``proposed``, each ending with ``tell``, how trial ``n`` ended being ``results[n]``
+    (:func:`check_trials`, after :func:`recover`). A malformed proposal is proposed and ended at
+    once. Returns how many calls it was told. Raises :class:`OptimizationError` for a strategy
     that cannot take them: it cannot go on with the study."""
     assert study.strategy is not None
     events: list[tuple[int, int, int]] = []  # seq, proposed (0) before ended (1), number
     for entry in study.ledger.ledger.entries:
-        events.append((entry.seq, 0, entry.number))
-        if entry.ending is not None:
+        if entry.seq >= since:
+            events.append((entry.seq, 0, entry.number))
+        if entry.ending is not None and entry.ending.seq >= since:
             events.append((entry.ending.seq, 1, entry.number))
     for _, ended, number in sorted(events):
         try:
@@ -184,6 +271,7 @@ def replay(study: OpenStudy, results: Sequence[TrialResult]) -> None:
                 f"{study.document['name']}: the strategy could not be made from the study's "
                 f"trials: trial {number}: {type(exc).__name__}: {exc}"
             ) from exc
+    return len(events)
 
 
 # --- the endings of a trial --------------------------------------------------------------------
@@ -265,8 +353,8 @@ def malform(
     ending = Ending("malformed", session, seq, message=message)
     entry = Entry(number, session, values, note, seq, None, ending)  # type: ignore[arg-type]
     result, _ = trial_result(study.directory, study.document, study.scope, entry, {})
-    study.ledger.malformed(number, values, note, message)
-    told_proposed(study, number)
+    study.decided(lambda state: study.ledger.malformed(number, values, note, message, state))
+    told_proposed(study, number, commit=False)  # proposed and ended at once: committed after both
     _tell(study, result)
     return result
 

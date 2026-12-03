@@ -356,11 +356,11 @@ def told(monkeypatch: pytest.MonkeyPatch) -> Told:
         study = "top" if parent is None else f"{parent['study']}:{parent['trial']}"
         return Recording(real(recorded, scope, **given), scope.level, study)
 
-    def replay(study: Any, results: Any) -> None:
+    def replay(study: Any, results: Any, since: int = 0) -> int:
         strategy, calls = study.strategy, []
         strategy.replayed = calls
         try:
-            replaying(study, results)
+            return int(replaying(study, results, since))
         finally:
             strategy.replayed = None
             log.opened.append((strategy.level, strategy.study, calls))

@@ -64,8 +64,9 @@ def publish(path: Path, text: str | bytes, private: bool = False) -> None:
         staged.unlink(missing_ok=True)
 
 
-def replace(path: Path, text: str, private: bool = False) -> None:
-    """Write ``text`` (UTF-8) as :func:`publish` does, then move it over ``path``, which may exist.
+def replace(path: Path, text: str | bytes, private: bool = False) -> None:
+    """Write ``text`` (UTF-8, or the bytes as they are) as :func:`publish` does, then move it over
+    ``path``, which may exist.
 
     A reader of ``path`` sees the file before or after, whole, never a part of either: the rename
     is atomic within the directory (also on EOS and AFS), and the bytes are on disk before it. A
