@@ -149,6 +149,9 @@ before the catalog, and a reader never meets a catalog entry whose snapshot is n
 
 The study keeps privately what a rerun needs ([software](software.md#what-a-rerun-needs)).
 What of it leaves the machine is decided here. Recording is automatic; **publishing is not**.
+The state a strategy of one's own keeps (`strategy/` of the study,
+[optimization](optimization.md#a-strategy-that-keeps-a-state-of-its-own-checkpoint-and-restore))
+is never offered or published: it is the study's to resume with, not what a rerun needs.
 
 Local code is approved in **units**, each published whole or not at all: which files of it a rerun
 needs is never guessed, since what is compiled in is never read at run time.
