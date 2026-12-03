@@ -43,6 +43,7 @@ from typing import Any
 
 from k4opt.evaluation import Scalar
 from k4opt.frozen import Json, freeze
+from k4opt.jsonio import sync_directory
 from k4opt.optimization.errors import OptimizationError
 
 LEDGER_NAME = "trials.jsonl"
@@ -337,7 +338,7 @@ class LedgerWriter:
         except BaseException:  # a resume goes on from what reached the disk, if anything did
             writer.close()
             raise
-        _sync_directory(directory)
+        sync_directory(directory)
         return writer
 
     @classmethod
@@ -498,17 +499,3 @@ def _plain(value: object) -> object:
     if isinstance(value, Mapping):
         return dict(value)
     raise TypeError(f"{type(value).__name__} is not JSON")
-
-
-def _sync_directory(directory: Path) -> None:
-    """Make a new file's entry in ``directory`` durable, where the system allows it."""
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)

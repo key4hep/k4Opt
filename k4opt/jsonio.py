@@ -1,6 +1,6 @@
 """Publish complete files (JSON records, exports) atomically: without replacing an existing
-destination (:func:`publish`), or, for the one file that is rewritten (a publication's catalog),
-replacing it whole (:func:`replace`)."""
+destination (:func:`publish`), or replacing it whole (:func:`replace`); and make a new entry of a
+directory durable (:func:`sync_directory`)."""
 
 from __future__ import annotations
 
@@ -78,3 +78,20 @@ def replace(path: Path, text: str, private: bool = False) -> None:
         os.replace(staged, path)
     finally:
         staged.unlink(missing_ok=True)
+
+
+def sync_directory(directory: Path) -> None:
+    """Make the entries just created, renamed or removed in ``directory`` durable, where the
+    system allows it: fsync of the directory, which a local filesystem honors; on AFS and EOS,
+    where directory operations reach the server as they are made, it may be refused, and an
+    error is ignored."""
+    try:
+        descriptor = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
