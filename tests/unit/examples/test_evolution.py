@@ -103,3 +103,23 @@ def test_a_study_stopped_and_resumed_goes_on_as_if_never_stopped(
     study(tmp_path / "s", 5, resume=True)
     candidates = [t.candidate for t in load_study(tmp_path / "s").trials]
     assert candidates == [t.candidate for t in load_study(tmp_path / "clean").trials]
+
+
+@pytest.mark.parametrize(
+    "steps", [{"sigma": 0.0}, {"min_sigma": 0.0}, {"min_sigma": 0.3}, {"sigma": 0.8}]
+)
+def test_steps_that_are_no_fractions_of_a_range_are_refused(
+    evolution: Any, steps: dict[str, float]
+) -> None:
+    with pytest.raises(ValueError, match=r"0 < min_sigma < sigma <= 0\.5"):
+        evolution(context(), **SETTINGS | steps)
+
+
+def test_it_proposes_one_offspring_at_a_time(evolution: Any) -> None:
+    from k4opt.optimization import WAITING, Proposal
+
+    strategy = evolution(context(), **SETTINGS)
+    first = strategy.propose(0)
+    assert isinstance(first, Proposal)
+    strategy.proposed(0, first)
+    assert strategy.propose(1) is WAITING  # the next is drawn from what this one shows

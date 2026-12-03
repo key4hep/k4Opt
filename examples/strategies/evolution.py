@@ -2,12 +2,13 @@
 study searches.
 
 It keeps a center, the best point measured so far (the middle of the domain at first), and draws
-each proposal around it from a random number generator of its own: one Gaussian step per
+one offspring from it at a time from a random number generator of its own: one Gaussian step per
 parameter, ``sigma`` times the parameter's range, reflected once at a bound and clipped, an
-integer parameter rounded. A trial that improves on the center moves the center there and
-widens the step; one that does not narrows it (the one-fifth rule: the step holds still when one
-trial in five succeeds). It never compares a trial without a measured value, or one that misses a
-limit, and ends its search once the step is below ``min_sigma`` and nothing is under way.
+integer parameter rounded. It proposes the next only once the last ended (it answers ``WAITING``
+meanwhile, so with more workers the others stay idle): a trial that improves on the center moves
+the center there and widens the step, one that does not narrows it (the one-fifth rule: the step
+holds still when one trial in five succeeds). It never compares a trial without a measured value,
+or one that misses a limit, and ends its search once the step is below ``min_sigma``.
 
 Its generator advances as it proposes, by draws the proposals' values do not show, so a strategy
 made again from the study's ledger alone would draw its first steps again after a resume. It
@@ -55,6 +56,11 @@ class OnePlusOne:
         labels = [o.label for o in study.objectives]
         if objective is not None and objective not in labels:
             raise ValueError(f"objective {objective!r} is none of {labels}")
+        if not 0 < min_sigma < sigma <= 0.5:
+            raise ValueError(
+                f"sigma {sigma} and min_sigma {min_sigma} are no steps: give "
+                "0 < min_sigma < sigma <= 0.5 (fractions of each range)"
+            )
         self.index = labels.index(objective) if objective is not None else 0
         self.sign = 1 if study.objectives[self.index].direction == "minimize" else -1
         self.parameters = study.parameters
@@ -69,8 +75,10 @@ class OnePlusOne:
         self.open: dict[int, dict[str, Any]] = {}  # trial -> point, under way
 
     def propose(self, trial: int) -> Proposal | Answer:
+        if self.open:  # one offspring at a time: the next is drawn from what this one shows
+            return WAITING
         if self.sigma < self.min_sigma:
-            return WAITING if self.open else EXHAUSTED
+            return EXHAUSTED
         if not self.started:
             self.started = True
             return Proposal(dict(self.center), {"sigma": self.sigma})
