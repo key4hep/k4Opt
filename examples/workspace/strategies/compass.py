@@ -25,10 +25,11 @@ It decides in ``propose`` and remembers in ``proposed`` and ``tell``, so that a 
 from its ledger (a resume) tells it everything it was told before, in the same order, and it goes
 on exactly where it was::
 
-    k4opt optimize examples/workspace/problems/cld-ecal-granularity.yaml \\
-      --strategy examples/workspace/strategies/compass.py:CompassSearch \\
-      --strategy-settings examples/workspace/strategies/compass.yaml \\
-      --trials 12 --workers 2 --output runs/cld-ecal-compass
+    k4opt optimize examples/workspace/studies/cld-pi0-compass.yaml \\
+      --trials 12 --workers 2 --output runs/cld-pi0-compass
+
+A study names it as its strategy (``strategy: {implementation: strategies/compass.py:CompassSearch,
+settings: ...}``); the settings are the keyword arguments below.
 """
 
 from __future__ import annotations

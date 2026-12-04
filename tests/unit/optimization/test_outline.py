@@ -294,7 +294,9 @@ def test_explain_of_a_problem_says_what_one_candidate_runs(
     lines = out.splitlines()
     assert lines[0] == "Evaluate a candidate of cld-pi0:"
     assert "  ECAL cell size: continuous mm, default: the geometry's value" in lines
-    assert any(line.startswith("  runs ") and "varies with ECAL cell size" in line for line in lines)
+    assert any(
+        line.startswith("  runs ") and "varies with ECAL cell size" in line for line in lines
+    )
     code, out, err = command("explain", str(PROBLEM), "--trials", "3")
     assert (code, out) == (1, "") and "--trials is a study's" in err
 

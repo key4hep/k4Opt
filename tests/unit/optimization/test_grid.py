@@ -52,9 +52,7 @@ def test_the_grid_takes_each_value_of_the_finite_domains() -> None:
     assert [type(v) for v in values[RADIUS]] == [float, float]  # a continuous one's floats
     choices = two_parameters(type="categorical", choices=["b", "a"], bounds=None)
     assert grid_values(scope_of(choices, radius={"choices": [200.0]}))["world"] == ["b", "a"]
-    subset = grid_values(
-        scope_of(choices, radius={"choices": [200.0]}, world={"choices": ["a"]})
-    )
+    subset = grid_values(scope_of(choices, radius={"choices": [200.0]}, world={"choices": ["a"]}))
     assert subset == {RADIUS: [200.0], "world": ["a"]}  # a categorical one's subset
 
 
@@ -146,7 +144,8 @@ def test_a_grid_does_not_go_on_from_trials_that_are_not_its_points(
     grid = {RADIUS: [150.0, 250.0, 350.0]}
     optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
     left_running(output, problem, values={RADIUS: 300.0}, note={"point": 1})
-    with pytest.raises(OptimizationError, match=r"trial 1 of the study is not point 1 of its grid"):
+    # its value is not one of the grid's: refused as a trial of the study, before the grid is asked
+    with pytest.raises(OptimizationError, match=r"trial 1 was proposed with radius: 300\.0 is not"):
         optimize_problem(problem, [trade_off()], output, more=1, resume=True)
 
 
@@ -271,7 +270,7 @@ def test_a_grid_changed_after_the_study_began_neither_reads_back_nor_resumes(
     message = "records another strategy than the one the study was made with"
     with pytest.raises(OptimizationError, match=message):
         load_results(output)
-    with pytest.raises(OptimizationError, match=message):
+    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
         optimize_problem(problem, [trade_off()], output, more=2, resume=True)
     assert tree_digest(output) == before
 

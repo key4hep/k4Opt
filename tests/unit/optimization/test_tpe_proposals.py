@@ -17,11 +17,10 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import load_results
-from k4opt.problem import load_problem
+from k4opt.optimization import load_results, load_study
 from tests.support.evaluators import trade_off
 from tests.support.stack import alive, eventually
-from tests.support.studies import optimize_problem
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import PROBE, evaluator_from
 
 optuna = pytest.importorskip("optuna")
@@ -60,9 +59,9 @@ def driven(problem: Path, output: Path, seed: int) -> dict[int, dict[str, Any]]:
     from k4opt.optimization._optuna import CONSTANT_LIAR, STARTUP_TRIALS, search_space
     from k4opt.optimization._strategy import session_seed
 
-    spec = load_problem(problem)
-    space = search_space(spec)
-    directions = [objective.direction for objective in spec.objectives]
+    study = load_study(problem.with_name(f"{problem.stem}.study.yaml"))
+    space = search_space(study.problem, study.domains(0))
+    directions = [objective.direction for objective in study.objectives]
     trials = {trial.number: trial for trial in load_results(output).trials}
 
     def outcome(number: int) -> tuple[list[float] | None, dict[str, float]]:
@@ -152,9 +151,11 @@ def test_tpe_proposes_as_its_ledger_drives_it_with_trials_ending_out_of_order_an
     monkeypatch.setenv("PYTEST_K4OPT_PROBE", json.dumps(told))
     output, seed = tmp_path / "s", 5
     reference = f"{tmp_path / 'evaluators' / 'probe.py'}:Probe"
+    study = write_study(problem, strategy="optuna", settings={"seed": seed})
+    given = f"test.trade_off={reference}"
     command = [
-        *(sys.executable, "-m", "k4opt", "optimize", str(problem), "--evaluator", reference),
-        *("--output", str(output), "--trials", "14", "--seed", str(seed), "--workers", "2"),
+        *(sys.executable, "-m", "k4opt", "optimize", str(study), "--evaluator", given),
+        *("--output", str(output), "--trials", "14", "--workers", "2"),
     ]
     process = subprocess.Popen(
         command,

@@ -12,14 +12,14 @@ import pytest
 
 from k4opt.cli import main
 from k4opt.execution import Activity
-from k4opt.frozen import FrozenMap
+from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.optimization._render import BAR_WIDTH, Progress, trial_line
 from k4opt.optimization._show import render_results, render_trial
-from k4opt.problem import parse_problem
 from k4opt.problem.plan import Kind, TaskId
 from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
 from tests.support.evaluators import TRADE_OFF
+from tests.support.studies import recorded_parts, write_study
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -250,7 +250,15 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
 
     def optimize(output: str) -> tuple[int, str]:
         out = Terminal()
-        argv = ["optimize", str(problem), "--evaluator", TRADE_OFF, "--trials", "2"]
+        study = write_study(problem, settings={"seed": 1})
+        argv = [
+            "optimize",
+            str(study),
+            "--evaluator",
+            f"test.trade_off={TRADE_OFF}",
+            "--trials",
+            "2",
+        ]
         code = main([*argv, "--output", str(tmp_path / output)], stdout=out, stderr=io.StringIO())
         return code, out.getvalue()
 
@@ -295,7 +303,7 @@ def test_a_running_study_cannot_send_the_terminal_a_control_sequence() -> None:
 def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None:
     esc = "\x1b[2J"  # clears the screen, were it printed as it is
     evaluator = "test.trade_off"  # an evaluator name holds no control character
-    spec = parse_problem(
+    spec, parts = recorded_parts(
         problem_document(
             objectives=[("analysis", f"a{esc}", "minimize")],
             constraints=[{"stage": "analysis", "metric": f"a{esc}", "max": 1, "unit": f"mm{esc}"}],
@@ -323,6 +331,7 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
     metric = FrozenMap({"stage": "analysis", "metric": f"a{esc}", "unit": f"mm{esc}"})
     document = FrozenMap(
         {
+            **{key: freeze(value, key, ValueError) for key, value in parts.items()},
             "strategy": FrozenMap({"name": f"optuna{esc}"}),
             "implementations": FrozenMap({evaluator: FrozenMap({"metrics": (metric,)})}),
         }

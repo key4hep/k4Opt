@@ -24,7 +24,7 @@ from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from k4opt.problem.plan import evaluator_task
 from k4opt.record import RecordedTask
-from tests.support.studies import flat_study
+from tests.support.studies import split, study_of
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
 COMPASS = (
@@ -46,8 +46,9 @@ def compass() -> Any:
 def context(**parameter: Any) -> StudyContext:
     """The context of a study of the trade-off problem, its radius declared as ``parameter``
     says (a continuous one in [100, 600] by default)."""
-    document = problem_document(parameter=parameter or None)
-    return StudyContext.of(StudyScope.of(flat_study(parse_problem(document))), "a-study")
+    problem, study = split(problem_document(parameter=parameter or None))
+    searched = study_of(parse_problem(problem), study["optimization"])
+    return StudyContext.of(StudyScope.of(searched), "a-study")
 
 
 def ended(number: int, radius: float, measure: Measure) -> Feedback:
@@ -137,7 +138,7 @@ def test_an_integer_parameter_takes_integers_and_a_categorical_one_is_refused(
 ) -> None:
     proposed = radii(drive(compass(context(type="integer", bounds=[1, 9])), lambda r: -r))
     assert all(float(radius).is_integer() for radius in proposed) and max(proposed) == 9
-    with pytest.raises(ValueError, match="numeric parameters only"):
+    with pytest.raises(ValueError, match="it searches parameters in bounds only"):
         compass(context(type="categorical", choices=[100.0, 200.0]))
 
 

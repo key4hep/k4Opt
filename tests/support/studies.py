@@ -86,9 +86,7 @@ def split(
         return found
 
     if levels is None:
-        top: dict[str, Any] = {
-            "parameters": {n: d for n, d in domains.items() if n not in held}
-        }
+        top: dict[str, Any] = {"parameters": {n: d for n, d in domains.items() if n not in held}}
     else:
         top = level(levels)
     top["objectives"] = problem.pop("objectives", [])
@@ -161,7 +159,7 @@ def proposed(output: str | os.PathLike[str]) -> int:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        count += isinstance(event, dict) and event.get("event") == "proposed"
+        count += isinstance(event, dict) and event.get("event") in ("proposed", "malformed")
     return count
 
 
@@ -429,11 +427,22 @@ def study_of(
     strategy = StrategySpec("optuna") if stated is None else _strategy(stated, root or Path("/"))
     level, objectives, constraints = _top(raw, problem)
     held, pending = _effective(problem, level, _fixed(problem, dict(fixed or {}), "fixed"))
-    study = StudySpec(
-        problem, level, objectives, constraints, strategy, held, pending=pending
-    )
+    study = StudySpec(problem, level, objectives, constraints, strategy, held, pending=pending)
     _check(study)
     return study
+
+
+def recorded_parts(document: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """The problem of the one-document study ``document`` and what ``study.json`` records of its
+    study (``optimization`` and ``scope``), for a :class:`~k4opt.optimization.StudyResults` a test
+    makes by hand."""
+    from k4opt.optimization._scope import StudyScope
+    from k4opt.problem import parse_problem
+
+    problem, study = split(document)
+    spec = parse_problem(problem)
+    searched = study_of(spec, study["optimization"])
+    return spec, {"optimization": searched.recorded(), "scope": StudyScope.of(searched).to_dict()}
 
 
 def budget(trials: int, resume: bool) -> dict[str, int]:

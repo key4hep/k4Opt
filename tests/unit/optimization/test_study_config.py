@@ -51,8 +51,7 @@ def nested() -> dict[str, Any]:
     return {
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
-        "optimization": optimization()
-        | {"inner": {"parameters": {"threshold": CUT}, "trials": 5}},
+        "optimization": optimization() | {"inner": {"parameters": {"threshold": CUT}, "trials": 5}},
     }
 
 
@@ -136,8 +135,9 @@ def test_what_a_study_does_not_search_is_fixed_or_at_the_problems_default(
         "fixed: threshold is neither searched by a level, fixed by the study nor given a default "
         "by the problem: fix it, or search it",
     )
-    assert dict(parse(flat(parameters={"ecal_cell_size": CELLS}) | {"fixed": {"threshold": 0.3}})
-                .fixed) == {"threshold": 0.3}
+    assert dict(
+        parse(flat(parameters={"ecal_cell_size": CELLS}) | {"fixed": {"threshold": 0.3}}).fixed
+    ) == {"threshold": 0.3}
 
 
 def test_a_search_domain_is_an_interval_or_a_set_of_values_the_parameter_takes(
@@ -155,10 +155,15 @@ def test_a_search_domain_is_an_interval_or_a_set_of_values_the_parameter_takes(
     assert study.domains(0)["ecal_cell_size"] == Domain(choices=(4, 5.5))
     every = parse(flat(parameters={"physics": {}}) | {"fixed": {"threshold": 0.3}})
     assert every.domains(0)["physics"] == Domain(choices=("FTFP_BERT", "QGSP_BERT"))
-    subset = parse(flat(parameters={"physics": {"choices": ["QGSP_BERT"]}}) | {"fixed": {"threshold": 0.3}})
+    subset = parse(
+        flat(parameters={"physics": {"choices": ["QGSP_BERT"]}}) | {"fixed": {"threshold": 0.3}}
+    )
     assert subset.domains(0)["physics"] == Domain(choices=("QGSP_BERT",))
     for searched, message in (
-        ({"physics": {"choices": ["QBBC"]}}, "optimization.parameters.physics.choices[0]: not a value it takes"),
+        (
+            {"physics": {"choices": ["QBBC"]}},
+            "optimization.parameters.physics.choices[0]: not a value it takes",
+        ),
         ({"physics": {"bounds": [0, 1]}}, "a categorical parameter is searched by its choices"),
         ({"threshold": {}}, "a continuous parameter needs bounds: [low, high] or choices: [...]"),
         ({"threshold": {"bounds": [1.0, 0.1]}}, "optimization.parameters.threshold.bounds"),
@@ -197,9 +202,7 @@ def test_an_inner_objective_may_be_any_metric_and_stays_out_of_the_top_criteria(
     assert study.all_objectives == (*study.objectives, inner)
 
 
-def test_an_inner_objective_is_named_by_metric_or_label(
-    parse: Any, nested: dict[str, Any]
-) -> None:
+def test_an_inner_objective_is_named_by_metric_or_label(parse: Any, nested: dict[str, Any]) -> None:
     nested["optimization"]["objectives"].append(
         {"stage": "simulation", "metric": "a.mean", "direction": "maximize"}
     )
@@ -436,7 +439,9 @@ def test_a_study_reads_no_code_of_its_problem_or_strategy(
     import io
 
     out, err = io.StringIO(), io.StringIO()
-    for argv in (["explain", str(tmp_path / "study.yaml"), "--trials", "2"],
-                 ["explain", str(tmp_path / "problem.yaml")]):
+    for argv in (
+        ["explain", str(tmp_path / "study.yaml"), "--trials", "2"],
+        ["explain", str(tmp_path / "problem.yaml")],
+    ):
         assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
     assert not sentinel.exists()

@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("optuna")
 
 from k4opt import jsonio
-from k4opt.frozen import FrozenMap
+from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
@@ -28,12 +28,11 @@ from k4opt.optimization import (
 from k4opt.optimization._export import columns, export, to_csv
 from k4opt.optimization._show import LABEL, render_results, render_trial
 from k4opt.optimization._study import portable
-from k4opt.problem import parse_problem
 from k4opt.record import Assessment, ObjectiveValue
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import cell_count, trade_off
-from tests.support.studies import optimize_problem
+from tests.support.studies import optimize_problem, recorded_parts
 from tests.unit.optimization.conftest import RADIUS, evaluator_from, problem_document, summary
 
 
@@ -192,13 +191,17 @@ def test_the_samples_name_the_objective_and_time_columns_and_the_lines_of_show(
 def test_column_names_stay_distinct_whatever_the_stages_and_metrics_are_called() -> None:
     named = [("analysis", "count"), ("analysis", "count:unit"), ("analysis/x", "y")]
     named += [("analysis", "x/y"), ("analysis", "50%"), ("analysis", "cells\x1b[2J")]  # all valid
-    spec = parse_problem(problem_document(objectives=[(s, m, "minimize") for s, m in named]))
+    spec, parts = recorded_parts(
+        problem_document(objectives=[(s, m, "minimize") for s, m in named])
+    )
     measured = tuple(
         ObjectiveValue("test.trade_off", s, m, "minimize", float(i), unit=f"u{i}")
         for i, (s, m) in enumerate(named)
     )
     trial = TrialResult(0, "valid", {RADIUS: 300.0}, Assessment(measured, (), True))
-    study = StudyResults("s", "id", "now", spec, FrozenMap({}), (trial,), (0,), Path("s"))
+    document = freeze(parts, "study.json", ValueError)
+    assert isinstance(document, FrozenMap)
+    study = StudyResults("s", "id", "now", spec, document, (trial,), (0,), Path("s"))
     header = columns(study)
     assert len(set(header)) == len(header)
     escaped = ["analysis/count", "analysis/count%3Aunit", "analysis%2Fx/y", "analysis/x%2Fy"]

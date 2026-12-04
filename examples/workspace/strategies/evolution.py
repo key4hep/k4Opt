@@ -16,15 +16,11 @@ hands its state to the study instead (``checkpoint``), which commits it with eac
 after each call, and gives it back when the study is resumed (``restore``): it goes on with the
 next draws of its generator::
 
-    k4opt optimize examples/workspace/problems/cld-ecal-granularity.yaml \\
-      --strategy examples/workspace/strategies/evolution.py:OnePlusOne \\
-      --strategy-settings examples/workspace/strategies/evolution.yaml \\
-      --trials 12 --output runs/cld-ecal-evolution
-    # stopped (Ctrl-C) after a few trials; then, with the same strategy and settings:
-    k4opt optimize examples/workspace/problems/cld-ecal-granularity.yaml \\
-      --strategy examples/workspace/strategies/evolution.py:OnePlusOne \\
-      --strategy-settings examples/workspace/strategies/evolution.yaml \\
-      --trials 6 --output runs/cld-ecal-evolution --resume
+    k4opt optimize examples/workspace/studies/cld-pi0-evolution.yaml \\
+      --trials 12 --output runs/cld-pi0-evolution
+    # stopped (Ctrl-C) after a few trials; then, the study unchanged, to 18 trials in all:
+    k4opt optimize examples/workspace/studies/cld-pi0-evolution.yaml \\
+      --trials 18 --output runs/cld-pi0-evolution --resume
 """
 
 from __future__ import annotations

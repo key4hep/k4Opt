@@ -25,7 +25,7 @@ from k4opt.frozen import same_json
 from k4opt.optimization import OptimizationError, load_results
 from tests.support import stack
 from tests.support.stack import alive, eventually
-from tests.support.studies import optimize_problem
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import RADIUS, STRATEGY_KWARGS, Told, endings, evaluator_from
 
 GRID = {"strategy": "grid", "grid": {RADIUS: [150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 450.0]}}
@@ -432,14 +432,17 @@ def test_an_interrupt_as_a_record_is_synced_leaves_the_trials_still_running_to_t
 
 
 def _optimize(problem: Path, output: Path, evaluator: str, *extra: str) -> list[str]:
+    """``k4opt optimize`` in a new process of a grid study (radius 150 to 300) of the
+    one-document study ``problem``, with ``evaluator`` for ``test.trade_off``."""
+    study = write_study(problem, grid={RADIUS: [150.0, 200.0, 250.0, 300.0]})
     return [
         sys.executable,
         "-m",
         "k4opt",
         "optimize",
-        str(problem),
+        str(study),
         "--evaluator",
-        evaluator,
+        f"test.trade_off={evaluator}",
         "--output",
         str(output),
         *extra,
@@ -459,8 +462,7 @@ def test_an_interrupted_parallel_study_stops_everything_and_resumes_with_other_j
     waiting = held(marks, "trial-000000", "trial-000001")
     environment = gate(monkeypatch, marks, gate=2, **{"await": waiting})
     reference = f"{tmp_path / 'evaluators' / 'gated.py'}:Probe"
-    grid = ("--strategy", "grid", "--grid", f"{RADIUS}=150,200,250,300")
-    command = _optimize(problem, output, reference, "--trials", "4", *grid, "--workers", "2")
+    command = _optimize(problem, output, reference, "--trials", "4", "--workers", "2")
     process = subprocess.Popen(
         command,
         cwd=REPOSITORY,

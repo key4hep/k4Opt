@@ -21,12 +21,13 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import K4OptError
 from k4opt.cli import main
 from k4opt.optimization import OptimizationError, load_results, load_strategy
 from k4opt.optimization._custom import Custom
 from tests.support.evaluators import TRADE_OFF, candidate_check, cell_count, trade_off
 from tests.support.stack import alive, eventually
-from tests.support.studies import optimize_problem
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, PROBE, RADIUS, endings, evaluator_from
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -157,9 +158,10 @@ def test_the_compass_search_searches_by_what_it_measured_and_ends_by_itself(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem, output = write_problem(evaluators=[INVALID_BELOW]), tmp_path / "s"
-    strategy = f"{COMPASS}:CompassSearch"
-    argv = ("--evaluator", TRADE_OFF, "--strategy", strategy, "--strategy-settings", str(SETTINGS))
-    code, _, err = cli("optimize", str(problem), *argv, "--trials", "30", "--output", str(output))
+    settings = yaml.safe_load(SETTINGS.read_text())
+    study = write_study(problem, strategy=f"{COMPASS}:CompassSearch", settings=settings)
+    argv = ("--evaluator", f"test.trade_off={TRADE_OFF}")
+    code, _, err = cli("optimize", str(study), *argv, "--trials", "30", "--output", str(output))
     assert code == 0, err
     study = load_results(output)
     assert study.exhausted and len(study.trials) < 30  # it ended by itself
@@ -265,12 +267,12 @@ def test_a_reopened_strategy_is_told_every_call_again_in_order_after_the_study_w
     monkeypatch.setenv("PYTEST_K4OPT_PROBE", json.dumps(told))
     monkeypatch.setenv("PYTEST_STRATEGY_LOG", str(log))
     code = strategy_file(tmp_path / "code", RECORDER)
-    settings = tmp_path / "settings.yaml"
-    settings.write_text(yaml.safe_dump({"radii": [150.0, 200.0, 250.0, 300.0, 350.0, 400.0]}))
+    radii = {"radii": [150.0, 200.0, 250.0, 300.0, 350.0, 400.0]}
+    study = write_study(problem, strategy=f"{code}:Recorder", settings=radii)
+    probed = f"test.trade_off={tmp_path / 'evaluators' / 'probe.py'}:Probe"
     command = [
-        *(sys.executable, "-m", "k4opt", "optimize", str(problem)),
-        *("--evaluator", f"{tmp_path / 'evaluators' / 'probe.py'}:Probe", "--output", str(output)),
-        *("--strategy", f"{code}:Recorder", "--strategy-settings", str(settings)),
+        *(sys.executable, "-m", "k4opt", "optimize", str(study)),
+        *("--evaluator", probed, "--output", str(output)),
         *("--trials", "6", "--workers", "2"),
     ]
     process = subprocess.Popen(
@@ -308,7 +310,7 @@ def test_a_reopened_strategy_is_told_every_call_again_in_order_after_the_study_w
         resume=True,
         workers=2,
         strategy=load_strategy(f"{code}:Recorder"),
-        strategy_settings=yaml.safe_load(settings.read_text()),
+        strategy_settings=radii,
     )
     after = [json.loads(line) for line in log.read_text().splitlines()][len(live) :]
     reopened = after[: after.index(["proposed", 4, {RADIUS: 350.0}])]
@@ -576,9 +578,6 @@ def test_what_cannot_run_a_strategy_of_ones_own_is_refused_before_anything_is_cr
     refusing = load_strategy(f"{tmp_path / 'code' / 'broken.py'}:Refusing")
     problem, output = write_problem(), tmp_path / "s"
 
-    class Unloaded:
-        def propose(self, trial: int) -> Any: ...
-
     cases: list[tuple[dict[str, Any], str]] = [
         (
             {"strategy": recorder, "strategy_settings": {"radii": [1], "nope": 2}},
@@ -586,23 +585,10 @@ def test_what_cannot_run_a_strategy_of_ones_own_is_refused_before_anything_is_cr
         ),
         ({"strategy": recorder}, r"cannot be made with the settings none.*radii"),
         ({"strategy": refusing}, "could not be made for the study: ValueError: this study is not"),
-        (
-            {"strategy": recorder, "strategy_settings": {"radii": object()}},
-            "no plain JSON|unsupported",
-        ),
-        ({"strategy": recorder, "strategy_settings": [("radii", [1])]}, "a JSON object by name"),
-        ({"strategy": recorder, "strategy_settings": False}, "a JSON object by name"),
-        (
-            {"strategy": recorder, "strategy_settings": {"radii": [1]}, "seed": 3},
-            "--seed seeds Optuna's sampler; a strategy of one's own takes a seed in its settings",
-        ),
-        ({"strategy": recorder, "grid": {RADIUS: [300.0]}}, "--grid gives the values of the grid"),
-        ({"strategy": "grid", "strategy_settings": {}}, "--strategy-settings gives the settings"),
-        ({"strategy": "annealing"}, "'annealing' is none of optuna, grid, nor FILE.py:Class"),
-        ({"strategy": Unloaded}, "its source is not identified; load it with load_strategy"),
+        ({"strategy": recorder, "strategy_settings": {"radii": [1], "seed": 3}}, "unexpected"),
     ]
     for kwargs, message in cases:
-        with pytest.raises(OptimizationError, match=message):
+        with pytest.raises(K4OptError, match=message):
             optimize_problem(problem, [trade_off()], output, trials=1, **kwargs)
         assert not output.exists(), kwargs
 
@@ -640,7 +626,7 @@ def test_a_problem_with_inner_levels_is_refused_for_a_strategy_of_ones_own(
     }
     path.write_text(yaml.safe_dump(document))
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
-    with pytest.raises(OptimizationError, match="runs a problem without inner levels, for now"):
+    with pytest.raises(K4OptError, match="runs a study without inner levels, for now"):
         optimize_problem(
             path,
             [cell_count(), trade_off()],
@@ -669,8 +655,7 @@ def test_a_resume_is_given_the_same_strategy_and_settings_or_refused(
         return optimize_problem(problem, [trade_off()], output, more=1, resume=True, **kwargs)
 
     cases: list[tuple[dict[str, Any], str]] = [
-        ({}, "it was made with a strategy of its own, Recorder: give it again"),
-        ({"strategy": "optuna"}, "leave out --strategy, --grid and --seed"),
+        ({"strategy": "optuna"}, "it was made with the strategy Recorder, not optuna"),
         (
             {"strategy": recorder, "strategy_settings": {"radii": [500.0]}},
             r"its strategy's settings are \{'radii': \[200\.0, 300\.0, 400\.0\]\}, not",

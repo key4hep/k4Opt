@@ -78,7 +78,7 @@ def test_an_integer_parameter_takes_integers_and_a_categorical_one_is_refused(
 ) -> None:
     proposed = radii(drive(evolution(context(type="integer", bounds=[1, 9]), **SETTINGS), abs))
     assert all(float(radius).is_integer() and 1 <= radius <= 9 for radius in proposed)
-    with pytest.raises(ValueError, match="numeric parameters only"):
+    with pytest.raises(ValueError, match="it searches parameters in bounds only"):
         evolution(context(type="categorical", choices=[100.0, 200.0]), **SETTINGS)
 
 

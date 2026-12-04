@@ -196,8 +196,8 @@ def test_optuna_proposes_what_a_sampler_that_held_the_study_all_along_would(
     optuna = pytest.importorskip("optuna")
     from optuna.trial import TrialState, create_trial
 
-    from k4opt.optimization._optuna import CONSTANT_LIAR, STARTUP_TRIALS, search_space, session_seed
     from k4opt.optimization import load_study
+    from k4opt.optimization._optuna import CONSTANT_LIAR, STARTUP_TRIALS, search_space, session_seed
 
     settings = {"invalid_below": 250.0}  # some trials without values: FAIL for TPE
     problem = write_problem(
