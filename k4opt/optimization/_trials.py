@@ -304,20 +304,9 @@ def report(study: OpenStudy, number: int) -> TrialResult:
     Raises :class:`OptimizationError`, before anything is kept, for a record that does not hold
     up."""
     entry = study.ledger.entry(number)
-    result, warnings = record_of(
-        study.directory,
-        study.document,
-        study.scope,
-        number,
-        entry.values,
-        study.read,
-        entry.selected,
+    result, warnings = checked_record(
+        study.directory, study.document, study.scope, entry, study.read
     )
-    if study.scope.nested and entry.selected is None:
-        raise OptimizationError(
-            f"trial {number} has a record, but selected no trial of its study of the level below"
-        )
-    feedback(result, study.record(number))  # what the strategy is told holds up, as floats
     for warning in warnings:
         study.warn(warning)
     if study.keeper is not None:  # what its stages read, before anything of it can change
@@ -328,6 +317,32 @@ def report(study: OpenStudy, number: int) -> TrialResult:
     result = replace(result, recovered=study.ledger.entry(number).recovered)
     _tell(study, result)
     return result
+
+
+def checked_record(
+    directory: Path,
+    document: Mapping[str, Any],
+    scope: StudyScope,
+    entry: Entry,
+    read: dict[str, tuple[int, object]],
+) -> tuple[TrialResult, list[str]]:
+    """The trial ``entry`` of the study ``document`` describes in ``directory`` as its
+    ``summary.json`` holds it, with the warnings of its record, checked as :func:`report` keeps
+    it: against the study and the earlier trials (``read``), a trial whose trials stand for a
+    study of the level below having selected one, and what its strategy will be told holding up.
+    Writes nothing, so that a resume checks a record before anything of the study changes.
+    Raises :class:`OptimizationError`."""
+    result, warnings = record_of(
+        directory, document, scope, entry.number, entry.values, read, entry.selected
+    )
+    if scope.nested and entry.selected is None:
+        raise OptimizationError(
+            f"trial {entry.number} has a record, but selected no trial of its study of the level "
+            "below"
+        )
+    record = directory / trial_directory(entry.number) / SUMMARY_NAME
+    feedback(result, record)  # what the strategy is told holds up, as floats
+    return result, warnings
 
 
 def _end(study: OpenStudy, number: int, kind: str, **told: str) -> TrialResult:

@@ -1,10 +1,11 @@
 """The nested example with the real ddsim and k4run (needs the Key4hep stack and Optuna): for each
-ECAL cell size, a study of Pandora's ECAL hit threshold, whose best trial is reconstructed again on
-new events.
+ECAL cell size Optuna proposes, a grid of Pandora's ECAL hit thresholds, whose best trial is
+reconstructed again on new events.
 
 Skipped without ``$K4GEO``, ``$CLDCONFIG``, ``ddsim``, ``k4run``, ``podio`` or Optuna. Two cell
-sizes of three tuning trials each on a few 50 GeV neutral pions, the second after a resume, in a
-copy of the example workspace; about five minutes, mostly ddsim and k4run.
+sizes, each with a grid of three thresholds, on a few 50 GeV neutral pions: the first run killed
+during its grid, then resumed, then a second cell size after another resume, in a copy of the
+example workspace; about five minutes, mostly ddsim and k4run.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import pytest
 
 from k4opt.cli import main
 from k4opt.k4run import properties
+from k4opt.optimization import _tree as tree
 from k4opt.optimization import load_results
 from k4opt.problem.candidate import replicate_seed
 from tests.support.geometry import CLD_COMPACT
@@ -29,7 +31,8 @@ from tests.support.workspaces import copy_workspace, edit, replace
 pytestmark = pytest.mark.integration
 
 EVENTS = 6
-TUNING = 3
+THRESHOLDS = [0.1, 0.5, 2.0]
+TUNING = len(THRESHOLDS)
 SEED = 42  # the simulation's, and the reconstruction's
 PANDORA = "MyDDMarlinPandora_10ns.Parameters"
 THRESHOLD = f"{PANDORA}[ECalMipThreshold]"
@@ -48,8 +51,10 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
     replace(root / "samples" / "pi0.yaml", "events: 200", f"events: {EVENTS}")
 
-    def tuning(study: dict[str, Any]) -> None:
-        study["optimization"]["inner"]["trials"] = TUNING
+    def tuning(study: dict[str, Any]) -> None:  # a smaller grid, every point of it
+        study["optimization"]["inner"]["parameters"]["ecal_mip_threshold"] = {"values": THRESHOLDS}
+        assert study["optimization"]["inner"]["strategy"] == {"name": "grid"}
+        assert "trials" not in study["optimization"]["inner"]
 
     return edit(root / "studies" / "cld-pi0-nested.yaml", tuning)
 
@@ -68,20 +73,45 @@ def record(study: Path, number: int) -> dict[str, Any]:
 
 
 def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
-    study: Path, tmp_path: Path
+    study: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     output = tmp_path / "nested"
-    first = optimize(study, output, "--trials", "1", "--workers", "4")
-    assert first.startswith("For each ECAL cell size (1 trial):"), first
+    settle, ended = tree.settle, []
+
+    def killed(opened: Any, *args: Any) -> Any:  # Ctrl-C as the grid's second trial ended
+        if opened.scope.level == 1:
+            ended.append(1)
+            if len(ended) == 2:
+                raise KeyboardInterrupt
+        return settle(opened, *args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tree, "settle", killed)
+        out, err = io.StringIO(), io.StringIO()
+        command = ["optimize", str(study), "--output", str(output), "--trials", "1"]
+        assert main([*command, "--workers", "4"], stdout=out, stderr=err) == 1
+    first = out.getvalue()
+    assert first.splitlines()[:2] == [
+        f"grid of level 1: {TUNING} points: ecal_mip_threshold 0.1, 0.5, 2.0",
+        "For each ECAL cell size (1 trial of optuna, seed 42):",
+    ], first
     assert "simulation 2 · reconstruction 4 · pi0 4 · readout 1" in first, first
-    resumed = optimize(study, output, "--trials", "2", "--resume", "--workers", "4")
+    assert "--resume" in err.getvalue()
+    # the grid goes on from where it was, within the same inner study
+    resumed = optimize(study, output, "--trials", "1", "--resume", "--workers", "4")
     assert "For each" not in resumed, resumed
+    optimize(study, output, "--trials", "2", "--resume", "--workers", "4")
     results = load_results(output)
     assert len(results.trials) == 2
+    top = json.loads((output / "study.json").read_text())
+    assert top["strategy"]["name"] == "optuna"
+    assert top["optimization"]["inner"]["strategy"] == {"name": "grid", "inherited": False}
     for trial in results.trials:
         inner, selected = trial.inner, trial.selected
         assert inner is not None and selected is not None, trial.message
-        assert len(inner.trials) == TUNING
+        assert len(inner.trials) == TUNING and inner.exhausted
+        assert [t.candidate["ecal_mip_threshold"] for t in inner.trials] == THRESHOLDS
+        assert inner.document["strategy"]["points"] == TUNING
         assert inner.scope.fixed == {"ecal_cell_size": trial.candidate["ecal_cell_size"]}
         assert selected["values"] == {"ecal_mip_threshold": trial.candidate["ecal_mip_threshold"]}
         # the trial's record: the best threshold, reconstructed on new events

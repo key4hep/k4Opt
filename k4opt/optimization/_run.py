@@ -26,7 +26,6 @@ from typing import Any, Literal
 from k4opt.errors import ConfigError
 from k4opt.execution import Activity, EvaluationSession, Implementations
 from k4opt.frozen import same_json
-from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._identity import (
@@ -53,8 +52,8 @@ from k4opt.optimization._strategy import (
     resolve,
 )
 from k4opt.optimization._study import LOCK_NAME, new_document, read_study, write_study
-from k4opt.optimization._tree import Tree, open_ledger
-from k4opt.optimization._trials import OpenStudy, Progress, Warn
+from k4opt.optimization._tree import Tree
+from k4opt.optimization._trials import Progress, Warn
 from k4opt.optimization.errors import OptimizationError
 from k4opt.program import Observation
 from k4opt.workspace import check_belongs
@@ -314,43 +313,37 @@ def _run_study(
         else:
             _refuse_used(directory, LOCK_NAME)  # again, now that no one else can start here
             write_study(directory, document)
-        states = custom is not None and capable(custom.strategy)
-        ledger, cut = open_ledger(directory, document, resume, states)
+        keeper = Keeper(directory, warn)
+        tree = Tree(
+            session,
+            directory,
+            document,
+            scope,
+            total,
+            identity,
+            check,
+            progress,
+            warn,
+            resume,
+            keeper=keeper,
+            customs=customs,
+            strategy=made,
+        )
         try:
-            if cut:
-                warn(f"{ledger.path}: a line a killed process cut short was removed")
-            had = len(ledger.ledger.entries)
+            had = len(tree.ledger.ledger.entries)
             if resume and had >= total:
                 warn(
                     f"the study has {had} trials, as many as the {total} asked for or more: only "
                     "the trials an interrupted session left are finished"
                 )
-            keeper = Keeper(directory, warn)
-            # before any trial runs, or a resume recovers one
-            keeper.open(identity, {level: each.kept() for level, each in customs.items()})
-            opened = OpenStudy(
-                directory, document, scope, ledger, warn, keeper=keeper, custom=custom
-            )
-            tree = Tree(
-                session,
-                opened,
-                total,
-                identity,
-                check,
-                progress,
-                warn,
-                resume,
-                customs=customs,
-                strategy=made,
-            )
             if resume:  # every record of every level held up: their stages serve, wherever
                 session.reuse([directory], resumed=True)
             _run_trials(tree, session, activity)
             # read back as load_results reads it: with the problem study.json records, whose
             # titles a resume with other titles leaves as they were
-            return results_of(directory, document, recorded_scope(document), ledger.ledger)
+            return results_of(directory, document, recorded_scope(document), tree.ledger.ledger)
         finally:
-            ledger.close()
+            tree.ledger.close()
 
 
 def _silent(warning: str) -> None:

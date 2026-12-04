@@ -261,7 +261,7 @@ def level_differences(recorded: object, study: StudySpec) -> list[str]:
             )
             continue
         if now.get("name") == CUSTOM:
-            changed = _custom.record_differences(before, now)
+            changed = _custom.record_differences(before, now) + _seeds(before, now)
         else:
             changed = _differs(before, now)
         found += [f"{where(level)}: {change}" for change in changed]
@@ -270,6 +270,15 @@ def level_differences(recorded: object, study: StudySpec) -> list[str]:
 
 def _kind(record: Mapping[str, Any]) -> str:
     return str(record.get("class") if record.get("name") == CUSTOM else record.get("name"))
+
+
+def _seeds(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
+    """Why two records of a level's strategy that draws random numbers seed it otherwise: its
+    effective seed, given or drawn, is the method's, from which each of its studies derives its
+    own."""
+    if before.get("seed") == now.get("seed"):
+        return []
+    return [f"its seed is {before.get('seed')!r}, not {now.get('seed')!r}"]
 
 
 def _differs(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
@@ -281,8 +290,7 @@ def _differs(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
             f"the study was made with Optuna {before.get('version')}, this is Optuna "
             f"{now.get('version')}: install optuna=={before.get('version')} to resume it"
         )
-    if before.get("seed") != now.get("seed") and "seed" in now:
-        found.append(f"its seed is {before.get('seed')!r}, not {now.get('seed')!r}")
+    found += _seeds(before, now)
     rest = [key for key in dict.fromkeys([*before, *now]) if key not in ("version", "seed")]
     a, b = method({k: before.get(k) for k in rest}), method({k: now.get(k) for k in rest})
     if not same_json(a, b):
@@ -314,9 +322,10 @@ def node_record(
 def node_differences(level: object, node: object, scope: StudyScope) -> list[str]:
     """Why the strategy a study records (``node``, of ``scope``) is not the one its level's record
     (``level``) gives it: another kind, or for Optuna another version, sampler or seed, or
-    distributions of other parameters; for the grid other values or points; for a class of one's
-    own another method or seed. Each said for a person; none if it is. Needs no strategy: a study
-    read back is checked as a resume checks it."""
+    distributions other than the study's search domains make (:func:`distributions`); for the
+    grid other values or points; for a class of one's own another method or seed. Each said for
+    a person; none if it is. Needs no strategy: a study read back is checked as a resume checks
+    it."""
     try:
         level = check_level_record(level)
     except ValueError as exc:
@@ -347,10 +356,44 @@ def node_differences(level: object, node: object, scope: StudyScope) -> list[str
     found_ = {"version": node.get("version"), "sampler": node.get("sampler")}
     if not same_json(found_, expected):
         return [f"its sampler {thaw(found_)!r} is not its level's ({expected!r})"]
-    searched = sorted(node.get("distributions") or {})
-    if searched != sorted(scope.searched):
-        return [f"its sampler searches {searched}, not {list(scope.searched)}"]
+    expected = distributions(scope)
+    if not same_json(node.get("distributions"), expected):
+        return [
+            f"its sampler searches {thaw(node.get('distributions'))!r}, not the study's search "
+            f"domains ({expected!r})"
+        ]
     return []
+
+
+def distributions(scope: StudyScope) -> dict[str, Any]:
+    """The distribution Optuna's sampler draws each parameter the study of ``scope`` searches
+    from, as ``study.json`` records it (Optuna's JSON of it: :func:`_optuna.search_space`), made
+    without Optuna, so that a study read back is checked against its search domains: a range
+    uniformly (an integer one every integer in it), values one of them, as the study gives
+    them."""
+    kinds = {p.name: p.kind for p in scope.spec.parameters}
+    found: dict[str, Any] = {}
+    for name, domain in scope.domains.items():
+        if domain.values is not None:
+            found[name] = {
+                "name": "CategoricalDistribution",
+                "attributes": {"choices": list(domain.values)},
+            }
+            continue
+        assert domain.range is not None
+        low, high = domain.range
+        if kinds[name] == "integer":
+            attributes: dict[str, Any] = {
+                "log": False,
+                "step": 1,
+                "low": int(low),
+                "high": int(high),
+            }
+            found[name] = {"name": "IntDistribution", "attributes": attributes}
+        else:
+            attributes = {"step": None, "low": float(low), "high": float(high), "log": False}
+            found[name] = {"name": "FloatDistribution", "attributes": attributes}
+    return found
 
 
 def _name(recorded: object) -> str:

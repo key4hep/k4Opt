@@ -38,6 +38,11 @@ SEEN = {
 
 @pytest.fixture
 def nested(write_problem: Callable[..., Path]) -> Path:
+    """The problem of :func:`nested_problem`."""
+    return nested_problem(write_problem)
+
+
+def nested_problem(write_problem: Callable[..., Path]) -> Path:
     """The radius of the geometry at the top, compared by the cells of the simulation; for each
     radius, three trials of the setting ``x`` of ``test.candidate_check``, tuned by its metric
     ``seen``, which no objective of the problem names, and which reads no stage."""
@@ -595,8 +600,12 @@ def test_an_inner_study_whose_making_was_cut_short_is_no_error_and_is_made_on_re
     simulation.install(monkeypatch)
     output = tmp_path / "s"
 
-    def stopping(*args: Any) -> Any:
-        raise Stop
+    opening = tree.open_ledger
+
+    def stopping(directory: Path, document: Any, *args: Any) -> Any:
+        if document["scope"]["level"] > 0:  # the inner study's: its study.json written
+            raise Stop
+        return opening(directory, document, *args)
 
     with monkeypatch.context() as patched:
         patched.setattr(tree, "open_ledger", stopping)  # its study.json written, no ledger

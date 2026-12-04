@@ -95,6 +95,7 @@ from k4opt.optimization._trials import (
     Progress,
     Warn,
     check_trials,
+    checked_record,
     close_interrupted,
     malform,
     recover,
@@ -174,9 +175,11 @@ def open_ledger(
 @dataclass(slots=True)
 class _Validated:
     """A study of the tree, read and checked before anything of the tree is written: where it is,
-    its ``study.json``, scope and ledger as read (``None`` for one still to create), its strategy
-    made and given the state it committed (``states``, and ``since``: the ``seq`` of the first
-    event it is still to be told), its trials as they read back (``results``, ``read``: what
+    its ``study.json``, scope and ledger as read (``None`` for one that has none yet), whether it
+    goes on (``resumed``: its ledger is opened as a resume opens one, whatever is left of it) or
+    is still to create (``created``: its directory and ``study.json`` are made first), its
+    strategy made and given the state it committed (``states``, and ``since``: the ``seq`` of the
+    first event it is still to be told), its trials as they read back (``results``, ``read``: what
     reference-only candidates read), and the studies of the level below its running trials stand
     for, likewise (``children``, by trial)."""
 
@@ -184,36 +187,59 @@ class _Validated:
     document: Mapping[str, Any]
     scope: StudyScope
     ledger: Ledger | None
+    resumed: bool
     strategy: Strategy
     states: StateFiles | None
     since: int
     results: list[TrialResult]
     read: dict[str, tuple[int, object]] = field(default_factory=dict)
     children: dict[int, _Validated] = field(default_factory=dict)
-    # true for a study of the level below that is still to create (its directory, its files)
-    new: bool = False
+    created: bool = False
+
+
+def read_study_ledger(directory: Path, document: Mapping[str, Any]) -> Ledger | None:
+    """The ledger of the study ``document`` describes in ``directory``, read without writing
+    anything (a line a killed process cut short left out); ``None`` if the process that made the
+    study stopped before its ledger held a line (nothing ran in it). Raises
+    :class:`OptimizationError` for a study that has trials but no ledger, and for a ledger that
+    does not hold up."""
+    try:
+        return read_ledger(directory, document["id"], strategy_digest(document["strategy"]))
+    except NotSetUpError:
+        if trial_directories(directory) or (directory / INNER_NAME).exists():
+            raise OptimizationError(
+                f"{directory} has trials, but no ledger that holds them; the study cannot go on "
+                "without it"
+            ) from None
+        return None
 
 
 class Tree:
-    """The studies of a run under ``root`` (its study, opened by the caller), evaluated in
+    """The studies of a run under the study ``document`` describes in ``directory`` (of
+    ``scope``; its ``study.json`` written, and its lock held, by the caller), evaluated in
     ``session``. ``identity`` is the session's, ``check`` refuses to resume a study of the level
-    below with it; ``progress`` is told each trial of the root as it ends, those a resume
-    recovers first. ``customs`` holds the strategy of one's own of each level that runs one
-    (by level), and ``strategy`` is the root's, if the caller made it already (a new study's,
-    made before anything of it was created).
+    below with it; ``progress`` is told each trial of the top study as it ends, those a resume
+    recovers first. ``customs`` holds the strategy of one's own of each level that runs one (by
+    level), and ``strategy`` is the top study's, if the caller made it already (a new study's,
+    made before anything of it was created). ``keeper`` keeps what the session runs with (and
+    the code of the strategies of one's own), once the tree holds up.
 
-    The tree is opened in two phases, so that one that does not hold up changes nothing: every
-    study of it is read and checked first, its strategy made and given the state it committed
-    (:meth:`_validate`), with nothing written and no ledger of a study below opened to write;
-    then, from the top down, each ledger is opened, the session begins in it, and what an
-    earlier session left is recovered and told its strategy (:meth:`_commit`). Whatever fails
-    while the tree opens closes every ledger it opened; no trial is proposed before the whole
-    tree is open."""
+    The tree is opened in two phases, the top study as each below it, so that one that does not
+    hold up changes nothing: every study of it is read and checked first, its trials to their
+    records (those an earlier session left running too), its strategy made and given the state it
+    committed (:meth:`_validate`), with nothing written and no ledger opened to write; then, from
+    the top down, each ledger is opened (a line a killed process cut short removed), the session
+    begins in it, and what an earlier session left is recovered and told its strategy
+    (:meth:`_commit`). Whatever fails while the tree, or a study added to it, opens closes every
+    ledger it opened; no trial is proposed before the whole tree is open. A study that ended is
+    released at once: the run holds its open studies, however many it made."""
 
     def __init__(
         self,
         session: EvaluationSession,
-        root: OpenStudy,
+        directory: Path,
+        document: Mapping[str, Any],
+        scope: StudyScope,
         trials: int,
         identity: Mapping[str, Any],
         check: Check,
@@ -221,6 +247,7 @@ class Tree:
         warn: Warn,
         resume: bool = False,
         *,
+        keeper: Keeper,
         customs: Mapping[int, Custom] | None = None,
         strategy: Strategy | None = None,
     ) -> None:
@@ -231,22 +258,31 @@ class Tree:
         self._warn = warn
         self._customs = dict(customs or {})
         self._nodes: dict[str, _Node] = {}
-        self._writers: list[LedgerWriter] = []  # of the studies below the top, as they open
+        self._opened: list[LedgerWriter] | None = None  # while studies open: their ledgers
+        with self._opening():
+            ledger = read_study_ledger(directory, document) if resume else None
+            validated = self._validate(directory, document, scope, ledger, resume, made=strategy)
+            kept = {level: custom.kept() for level, custom in self._customs.items()}
+            self._root = self._commit(validated, trials, progress, keeper=keeper, keeps=kept)
+
+    @property
+    def ledger(self) -> LedgerWriter:
+        """The ledger of the top study, which the caller closes once the run ended."""
+        return self._root.study.ledger
+
+    @contextlib.contextmanager
+    def _opening(self) -> Iterator[None]:
+        """Open studies: every ledger opened meanwhile is closed if anything fails."""
+        opened: list[LedgerWriter] = []
+        self._opened = opened
         try:
-            validated = self._validate(
-                root.directory,
-                root.document,
-                root.scope,
-                root.ledger.ledger,
-                resume,
-                made=strategy,
-            )
-            root.read.update(validated.read)
-            self._root = self._commit(validated, trials, progress, study=root)
+            yield
         except BaseException:
-            for writer in self._writers:
+            for writer in opened:
                 writer.close()
             raise
+        finally:
+            self._opened = None
 
     def _validate(
         self,
@@ -254,21 +290,22 @@ class Tree:
         document: Mapping[str, Any],
         scope: StudyScope,
         ledger: Ledger | None,
-        resume: bool,
+        resumed: bool,
         made: Strategy | None = None,
     ) -> _Validated:
         """Read and check the study ``document`` describes in ``directory`` (of ``scope``, whose
-        trials ``ledger`` holds; ``None`` for a study still to create) and the studies below it
-        that its running trials stand for, writing nothing: for a resumed study, every trial
-        checked to its record and every study of the level below to its own (as
-        :func:`~k4opt.optimization.load_results` checks them); its strategy made (``made``, if
-        it was made already) and, if it keeps a state of its own, given the state it committed
-        last (:func:`~._checkpoint.restored`). Raises :class:`OptimizationError`, naming the
-        study, for one that does not hold up."""
+        trials ``ledger`` holds; ``None`` for one that has none yet; ``resumed`` for one that goes
+        on) and the studies below it that its running trials stand for, writing nothing: every
+        trial checked to its record, one an earlier session left running with a record as a
+        resume will keep it, and every study of the level below to its own (as
+        :func:`~k4opt.optimization.load_results` checks them); its strategy made (``made``, if it
+        was made already) and, if it keeps a state of its own, given the state it committed last
+        (:func:`~._checkpoint.restored`). Raises :class:`OptimizationError`, naming the study, for
+        one that does not hold up."""
         name = document["name"]
         results: list[TrialResult] = []
         read: dict[str, tuple[int, object]] = {}
-        if resume and ledger is not None:
+        if ledger is not None:
             if scope.nested:
                 results_of(directory, document, scope, ledger)
             results = check_trials(directory, document, scope, ledger, read)
@@ -280,7 +317,7 @@ class Tree:
                     study=document["id"],
                     custom=self._customs.get(scope.level),
                 )
-            if ledger is None:  # its ledger is made with the study: nothing to restore
+            if ledger is None:  # its ledger is made anew: nothing to restore
                 states = StateFiles(directory, self._warn) if capable(made) else None
                 since = 0
             else:  # refused before anything is written: a strategy made otherwise than it was
@@ -288,15 +325,15 @@ class Tree:
         except OptimizationError as exc:
             raise OptimizationError(f"{name}: {exc}") from exc
         validated = _Validated(
-            directory, document, scope, ledger, made, states, since, results, read
+            directory, document, scope, ledger, resumed, made, states, since, results, read
         )
-        if ledger is None or not scope.nested:
-            return validated
-        for entry in ledger.entries:
-            # a trial left running with a record is ended by it (recover); without, it stands
-            # for a study of the level below, which the run goes on with
-            record = directory / trial_directory(entry.number) / SUMMARY_NAME
-            if entry.running and not record.is_file():
+        for entry in [] if ledger is None else ledger.entries:
+            if not entry.running:
+                continue
+            if (directory / trial_directory(entry.number) / SUMMARY_NAME).is_file():
+                # kept with its record once the session began (recover): checked as it will be
+                checked_record(directory, document, scope, entry, dict(read))
+            elif scope.nested:  # it stands for a study of the level below, which goes on
                 validated.children[entry.number] = self._child(
                     directory, document, scope, entry.number, entry.values
                 )
@@ -312,10 +349,10 @@ class Tree:
     ) -> _Validated:
         """The study of the level below that trial ``number`` (proposed with ``values``) of the
         study ``document`` describes in ``directory`` (of ``scope``) stands for, read and checked
-        (:meth:`_validate`): one made before,
-        checked to be the one the trial stands for, of the study's identity, optimization,
-        strategies and scope (``check``); or one still to create, whose strategy is made first,
-        so that a strategy that cannot be made creates nothing."""
+        (:meth:`_validate`): one made before (its ``study.json`` written, whatever its ledger
+        holds), checked to be the one the trial stands for, of the study's identity,
+        optimization, strategies and scope (``check``); or one still to create, whose strategy is
+        made first, so that a strategy that cannot be made creates nothing."""
         above = scope
         scope = StudyScope.of(
             above.study,
@@ -335,25 +372,14 @@ class Tree:
                     f"trial {number} stands for"
                 )
             self._check(document, self._identity, scope)
-            try:
-                ledger: Ledger | None = read_ledger(
-                    directory, document["id"], strategy_digest(document["strategy"])
-                )
-            except NotSetUpError:
-                if trial_directories(directory) or (directory / INNER_NAME).exists():
-                    raise OptimizationError(
-                        f"{directory} has trials, but no ledger that holds them; the study cannot "
-                        "go on without it"
-                    ) from None
-                ledger = None  # the process that made it stopped before its ledger: none ran
-            validated = self._validate(directory, document, scope, ledger, resume=True)
-            return validated
+            ledger = read_study_ledger(directory, document)
+            return self._validate(directory, document, scope, ledger, resumed=True)
         level = scope.study.levels[scope.level].strategy.record
         assert level is not None  # the study is resolved before its tree opens
         strategy = node_record(level, scope, self._customs.get(scope.level))
         document = new_document(scope, self._identity, strategy, study_id, optimization)
-        validated = self._validate(directory, document, scope, None, resume=False)
-        validated.new = True
+        validated = self._validate(directory, document, scope, None, resumed=False)
+        validated.created = True
         return validated
 
     def _commit(
@@ -362,48 +388,52 @@ class Tree:
         budget: int,
         progress: Progress,
         counting: Literal["outcomes", "numbers"] = "numbers",
-        study: OpenStudy | None = None,
         keeper: Keeper | None = None,
+        keeps: Mapping[int, Mapping[str, Any]] | None = None,
     ) -> _Node:
-        """The node of the study ``validated`` holds, opened to run (``study``, the root, which
-        the caller opened; else made here: created if it is ``new``, its ledger opened), with
+        """The node of the study ``validated`` holds, opened to run: created if it is still to
+        create, its ledger opened (as a resume opens one, for a study that goes on), with
         ``budget`` the total of trials it runs to, counted as ``counting`` says: by ``numbers``,
         every trial the study has, however it ended, interrupted ones too (a run of the top level
         goes to so many trials); by ``outcomes``, those that ran or go on, not those an
         interruption stopped (a study of a level below runs its budget of trials, as its level's
-        method says). The session begins in its ledger, the trials it left running are recovered
-        (``progress``), its strategy (made and restored already) is told every proposal and
-        ending the ledger holds after the state it committed, in order (:func:`~._trials.replay`;
-        for one that keeps a state, each committed as it took it, and then the states it no
-        longer needs removed), and the studies its running trials stand for are opened so, each
-        in turn."""
-        resume = validated.ledger is not None
-        if study is None:
-            directory, document = validated.directory, validated.document
-            if validated.new:
-                try:
-                    directory.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    raise OptimizationError(f"cannot create {directory}: {exc}") from exc
-                write_study(directory, document)
-            writer, cut = open_ledger(directory, document, resume, validated.states is not None)
-            self._writers.append(writer)
-            if cut:
-                self._warn(f"{writer.path}: a line a killed process cut short was removed")
-            study = OpenStudy(
-                directory,
-                document,
-                validated.scope,
-                writer,
-                self._warn,
-                keeper=keeper,
-                custom=self._customs.get(validated.scope.level),
-                read=validated.read,
-            )
+        method says). Of the top study (``keeps`` given: the strategies of one's own, by level),
+        ``keeper`` keeps what the session runs with before anything is recovered. The session
+        begins in its ledger, the trials it left running are recovered (``progress``), its
+        strategy (made and restored already) is told every proposal and ending the ledger holds
+        after the state it committed, in order (:func:`~._trials.replay`; for one that keeps a
+        state, each committed as it took it, and then the states it no longer needs removed),
+        and the studies its running trials stand for are opened so, each in turn."""
+        assert self._opened is not None  # within _opening
+        directory, document = validated.directory, validated.document
+        if validated.created:
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise OptimizationError(f"cannot create {directory}: {exc}") from exc
+            write_study(directory, document)
+        writer, cut = open_ledger(
+            directory, document, validated.resumed, validated.states is not None
+        )
+        self._opened.append(writer)
+        if cut:
+            self._warn(f"{writer.path}: a line a killed process cut short was removed")
+        if keeper is not None and keeps is not None:  # before a trial runs, or one is recovered
+            keeper.open(self._identity, keeps)
+        study = OpenStudy(
+            directory,
+            document,
+            validated.scope,
+            writer,
+            self._warn,
+            keeper=keeper,
+            custom=self._customs.get(validated.scope.level),
+            read=validated.read,
+        )
         study.states = validated.states
         study.ledger.session(now())
         results = validated.results
-        if resume:
+        if validated.ledger is not None:
             results = recover(study, results, progress)
         study.strategy = validated.strategy
         replay(study, results, validated.since)  # each event it took committed, if it keeps one
@@ -447,8 +477,9 @@ class Tree:
         (:meth:`_child`), then created and opened (:meth:`_attach`)."""
         parent = node.study
         values = parent.ledger.entry(number).values
-        validated = self._child(parent.directory, parent.document, parent.scope, number, values)
-        self._attach(node, number, validated)
+        with self._opening():
+            validated = self._child(parent.directory, parent.document, parent.scope, number, values)
+            self._attach(node, number, validated)
 
     def requests(self) -> Iterator[RunRequest | Wait]:
         """The candidates of the tree, each when a slot would otherwise be idle."""
@@ -663,8 +694,6 @@ class Tree:
         for node in self._nodes.values():
             if node is not self._root:
                 node.study.ledger.close()
-        for writer in self._writers:  # those of studies that ended, or never opened whole
-            writer.close()
 
 
 def _quiet(result: TrialResult) -> None:
