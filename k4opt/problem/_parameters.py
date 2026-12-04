@@ -170,8 +170,8 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
 
 
 def _choices(raw: object, path: str) -> tuple[str | bool | Number, ...]:
-    """A list of values at ``path`` (a parameter's choices, a study's values): one or more, all of one kind (strings, booleans or
-    numbers), none twice."""
+    """A list of values at ``path`` (a parameter's choices, a study's values): one or more, all
+    of one kind (strings, booleans or numbers), none twice."""
     items = _sequence(raw, path)
     if not items:
         raise _fail(path, "must list at least one value")

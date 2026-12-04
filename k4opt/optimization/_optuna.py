@@ -11,9 +11,9 @@ anywhere loses nothing of it. ``study.json`` records the sampler, its seed and t
 (:func:`config`); a resume needs the same, and the same version of Optuna.
 
 Each parameter becomes one distribution (:func:`search_space`): continuous uniformly in its
-range, integer every integer in it, one searched in values (categorical or not) one of them. A trial is told its
-objective values and the normalized margin of each limit as its constraint value; one without
-values (invalid, failed, rejected, ...) is FAIL, which TPE ignores.
+range, integer every integer in it, one searched in values (categorical or not) one of them. A
+trial is told its objective values and the normalized margin of each limit as its constraint
+value; one without values (invalid, failed, rejected, ...) is FAIL, which TPE ignores.
 """
 
 from __future__ import annotations
@@ -66,8 +66,8 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
     A parameter searched in a range is sampled uniformly in it, with no log scale and no step;
     the ends of a continuous range must be floats exactly, and so must its width; an integer range
     must stay within 2**53, below which the sampler's floats hold every integer. A parameter
-    searched in values (categorical, or a finite set of numbers) takes one of them, as the study gives
-    them: a whole number stays the integer it is, which no float rounds into its neighbor.
+    searched in values (categorical, or a finite set of numbers) takes one of them, as the study
+    gives them: a whole number stays the integer it is, which no float rounds into its neighbor.
     """
     space: dict[str, BaseDistribution] = {}
     for parameter in spec.parameters:
