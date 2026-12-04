@@ -12,15 +12,17 @@ import json
 from pathlib import Path
 
 from k4opt.problem import load_problem
-from k4opt.record import Assessment, peak_memory
+from k4opt.record import CheckedRecord, peak_memory
 
 summary = json.loads(Path("runs/7mm/summary.json").read_text())
-assessment = Assessment.from_summary(load_problem("problem.yaml"), summary)
-assessment.feasible  # True, False or None (not assessed)
+record = CheckedRecord.from_summary(load_problem("problem.yaml"), summary)
+record.assessment.feasible  # True, False or None (not assessed)
+record.measurements  # every measurement of each valid evaluation, by MetricRef
+record.tasks["gamma_10gev/simulation"].elapsed_seconds  # each task, as it ended
 peak_memory(summary)  # by task label, PeakMemory(process, program)
 ```
 
-**A record is checked before anything trusts it.** `Assessment.from_summary(spec, summary)`
+**A record is checked before anything trusts it.** `CheckedRecord.from_summary(spec, summary)`
 checks the record against its problem: its form, that it was made for this problem and
 candidate (with the seeds of its `replicate`: 0, or the replicate of the candidate it was
 evaluated on, see [execution](execution.md); and judged by the criteria of its `level`: 0, or
@@ -34,6 +36,43 @@ rules, and the same words, a live session uses (`k4opt.problem.contract`), so a 
 only where a live evaluation would have accepted it. It reads the record alone: neither the
 evaluators nor any file the record names is needed, and none of `k4opt.execution` is imported. A
 record that does not hold up raises `RecordError`, which says which part is at fault.
+
+## Reading a record back: `CheckedRecord` and its tasks
+
+`CheckedRecord.from_summary(spec, summary)` is the one reading of a record: what a study keeps
+of each trial, what its strategy is told and what `load_study` reads back
+([optimization](optimization.md)) all come from it.
+
+| `CheckedRecord` | |
+| --- | --- |
+| `status`, `message` | the candidate's, from its required tasks |
+| `represents_candidate` | `False` when a required stage a parameter reaches was supplied (`--input`): the record is then no evaluation of its candidate, and its `assessment.feasible` is `None` whatever its status |
+| `assessment` | recomputed from the measurements ([below](#assessment-objectives-limits-and-feasibility)) |
+| `tasks` | each task of its plan as it is read back (`RecordedTask`), by label, in plan order |
+| `elapsed_seconds` | the wall time of the whole evaluation |
+| `measurements` | every measurement of each `valid` evaluation, by `MetricRef` |
+| `diagnostics` | the tasks that are not required and did not succeed, in plan order |
+
+A `RecordedTask` is one task as the record holds it, checked:
+
+| `RecordedTask` | |
+| --- | --- |
+| `id` | the task: its `kind` (`geometry`, `stage`, `evaluator`), `name`, `sample` and `label` (`gamma_10gev/simulation`, `gamma_10gev/calo.photon`, `readout`) |
+| `status` | `done`, `failed` or `blocked` for the geometry and a stage; `valid`, `invalid`, `failed` or `blocked` for an evaluation |
+| `required` | whether the candidate's status is decided by it; otherwise it is a diagnostic |
+| `message` | why it did not succeed (`not run: gamma_10gev/simulation failed` for a blocked one) |
+| `elapsed_seconds`, `memory` | the wall time and peak memory (`PeakMemory`: `process`, `program`, in bytes) it records; `None` where it records none, never 0 |
+| `reused` | a stage whose output another stage with its signature made: it ran nothing |
+| `measurements` | an evaluation's own `Measurement`s (`stage`, `metric`, `value`, `unit`, `uncertainty`), as it returned them, whatever its status |
+
+**Measurements, objectives and constraints.** A measurement is anything an evaluation returned;
+an objective or a constraint is a measurement the problem names. `measurements` holds those of
+the `valid` evaluations alone, by `MetricRef` (`[sample/]evaluator/stage/metric`), objectives,
+constraints and every other metric alike, also in a candidate that is `invalid` or `failed`
+because of another task, and of a valid diagnostic. What an `invalid` or `failed` evaluation
+still returned is recorded, its declared units checked, but it is only in its task, next to its
+status: like an objective value, it never stands for a measurement of the candidate. A metric
+that was not measured is absent, an uncertainty that was not given is `None`: neither is 0.
 
 ## Assessment: objectives, limits and feasibility
 
@@ -63,7 +102,7 @@ always that of the comparison (a value nearer zero than any float is the smalles
 sign, never zero), and each is `null` if it does not fit in a float (the verdict stays exact). An infeasible candidate is a complete evaluation with real
 objective values; it is only outside the limits.
 
-`Assessment.from_summary(spec, summary)` recomputes the assessment of a `summary.json` as read
+`CheckedRecord.from_summary(spec, summary)` recomputes the assessment of a `summary.json` as read
 back: which tasks are required, from the problem; the candidate's status and message from its
 required tasks', and its diagnostics from the others; each objective and constraint value from
 the own measurements of the evaluation it names. The record's `implementations` must be the evaluators
@@ -91,7 +130,8 @@ binding whose evaluator declares metrics declares those named of it, and a const
 declares a unit is in the unit of its metric. Each file a task made is named by its reference
 and by a path relative to the run directory, in the task's own directory: the output of a stage
 that ran and is `done`, with `sha256` `null`, and the artifacts of an evaluation, each with its
-SHA-256, those its evaluator declares and, for a `valid` one, every one of them. It raises
+SHA-256, those its evaluator declares and, for a `valid` one, every one of them. Each time it
+records is a number of seconds and each peak memory a number of bytes. It raises
 `RecordError` if the record is malformed or breaks one of those rules, was made for another
 problem (its definition differs, other than in `name`), or if its `status`, `message`,
 `required`, `diagnostics`, `represents_candidate`, `metrics` or `assessment` disagree with that

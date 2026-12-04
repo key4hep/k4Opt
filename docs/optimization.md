@@ -213,7 +213,10 @@ and constraints.
 
 [`examples/strategies/compass.py`](../examples/strategies/compass.py) is a complete one, compass
 search: it measures the middle of the domain, then all its neighbors one step away at once,
-moves to the best of them if it improves, and halves the step otherwise.
+moves to the best of them if it improves, and halves the step otherwise. With `resolution` and
+`prefer` it also weighs a measurement other than its objective: angular residuals within 0.05
+mrad of each other count as equal, and among them fewer fired cells win, read from what each
+trial [measured](#what-a-strategy-is-told-of-a-trial).
 
 ```bash
 k4opt optimize examples/problem/cld-ecal-granularity.yaml \
@@ -279,17 +282,75 @@ What it is given, `StudyContext`, read-only:
 | `objectives` | the objectives, each with its `label`, `direction` and `title`, in the order of `Feedback.values` |
 | `constraints`, `limits` | the constraints, and the name of each of their limits (`label:min`, `label:max`), as `Feedback.constraints` names them |
 
-What it is told of each trial, `Feedback`:
+### What a strategy is told of a trial
+
+`tell(trial, feedback)` gets a `Feedback`:
 
 | Field | |
 | --- | --- |
 | `status` | `valid`, `invalid`, `failed`, `rejected`, `malformed`, `interrupted`, `error` or `unscored` ([Trials and their outcomes](#trials-and-their-outcomes)) |
 | `values` | the objective values of a valid trial, floats, in the order of `study.objectives`; `None` for any other |
 | `constraints`, `feasible` | the normalized margin of each limit (zero or below when satisfied) and whether all are satisfied, of a valid trial; nothing for any other |
-| `result` | the trial as `load_study` reads it back: its candidate, the assessment of its record (objectives with their unit and uncertainty, each limit with its margin), its diagnostics and times. An invalid or failed trial has a record, assessed without objectives; a rejected, malformed or interrupted one none |
-| `record`, `message` | the trial's `summary.json`, with every measurement, and why a trial without values ended as it did |
+| `result` | the trial as `load_study` reads it back (a `TrialResult`, without the study of a level below): its candidate, the assessment of its record, its tasks and their measurements (below) |
+| `record`, `message` | the trial's `summary.json`, which `result` holds checked, so that a strategy need not read it; and why a trial without values ended as it did |
 
-No trial is ever told a value no evaluation produced.
+`feedback.result` holds everything the trial's record says, checked as the study checked the
+record ([`CheckedRecord`](record.md#reading-a-record-back-checkedrecord-and-its-tasks)), never
+a value no evaluation produced:
+
+```python
+def tell(self, trial, feedback):
+    result = feedback.result
+    for ref, m in result.measurements.items():  # every valid evaluation's, named or not
+        ref.label, ref.sample, ref.evaluator, ref.stage, ref.metric, m.value, m.unit, m.uncertainty
+    hits = result.measurement("gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells")
+    if hits is None:  # not measured, or not by a valid evaluation: never 0
+        ...
+    for objective in result.assessment.objectives or ():  # a valid trial's, in problem order
+        objective.label, objective.direction, objective.value, objective.unit, objective.uncertainty
+    for limit in result.assessment.limits if result.assessment else ():
+        limit.name, limit.limit, limit.value, limit.margin, limit.normalized, limit.satisfied
+    for label, task in result.tasks.items():  # gamma_10gev/simulation, gamma_10gev/calo.photon
+        task.status, task.required, task.message, task.elapsed_seconds, task.memory
+        task.measurements  # an evaluation's own, whatever its status
+```
+
+- **`measurements`** are those of the trial's `valid` evaluations, by `MetricRef`: its
+  `label` is `[sample/]evaluator/stage/metric` (`gamma_10gev/calo.photon/simulation/...`, or
+  `significance/analysis/expected_significance` for a combined evaluator of the candidate), so
+  the same metric of two samples or two bindings is two measurements. They are the objectives,
+  the constrained metrics and every other metric the evaluators returned: a strategy can learn
+  from a hit count, a containment or an efficiency the problem does not name.
+- **Objectives and constraints** are measurements the problem names and judges: `values`,
+  `constraints` and `feasible` for a valid trial, and in `result.assessment` each objective with
+  its direction, unit and uncertainty, each limit with its bound, the value judged, its margin
+  in the metric's unit and in units of its scale (`normalized`, what `constraints` holds). A
+  measurement is never an objective value unless the problem names it, and its presence never
+  makes a trial valid or feasible.
+- **`tasks`** are each task of the record, by label, in plan order: `status` (`done`, `failed`,
+  `blocked` for the geometry and a stage; `valid`, `invalid`, `failed`, `blocked` for an
+  evaluation), `required` (`False`: a [diagnostic](#trials-and-their-outcomes)), `message`, the
+  recorded `elapsed_seconds` and peak `memory` (`process`, `program`, in bytes; `None` where none
+  is recorded), `reused` for a stage that took another's output, and an evaluation's own
+  `measurements` as it returned them. `result.stage_seconds` and `result.diagnostics` are read
+  from them.
+- **A missing value is absent.** A metric not measured is not in `measurements`, an
+  uncertainty not given is `None`, a time or memory not recorded is `None`: none of them is 0.
+
+What each kind of trial holds:
+
+| The trial | `tasks` | `measurements` | `assessment` | `values` |
+| --- | --- | --- | --- | --- |
+| `valid`, feasible or not | every task | every valid evaluation's, its diagnostics' included | objectives, judged limits, `feasible` | yes |
+| `invalid` or `failed` | every task, with how each ended | those of the evaluations that were valid; what an invalid or failed one still returned is in its task only | limits unjudged, no objectives | none |
+| `rejected`, `malformed`, `interrupted`, `unscored`, `error` | none: there is no record | none | none | none |
+
+**The same, whenever it is told.** What a strategy is told of a trial is read from the record the
+ledger names, its SHA-256 checked, and from nothing else: no evaluator, artifact, environment or
+memory of the session. Told live, told again when the study opens (a replay-only strategy), told
+after the state a checkpointing strategy committed, or read back by `load_study`, it is the same
+trial, also when trials end out of order with several workers; the ledger holds no measurement,
+only which record each trial has.
 
 ### Decide in `propose`, remember in `proposed` and `tell`
 
@@ -509,6 +570,11 @@ constraint values. TPE takes every trial without values as a failure, which it i
 region that is always invalid or rejected can be proposed again. Treating invalidity as a
 constraint would be a scientific choice, and it is not made.
 
+An invalid or failed trial still has its record: a strategy is told what its valid evaluations
+measured, and in its tasks what an invalid or failed one returned with its status
+([What a strategy is told of a trial](#what-a-strategy-is-told-of-a-trial)), without any of it
+becoming an objective value.
+
 A rejected trial has no record: nothing of its candidate was created. What the study keeps of it
 is in its ledger: the required evaluation whose `check` rejected it (`gamma_10gev/calo.photon`),
 or the required reconstruction whose job refused an argument a parameter sets
@@ -569,7 +635,7 @@ rejects is a finding about that candidate.
   session or an earlier one;
 - it was made from the candidate alone (no supplied stage);
 - its assessment holds up when recomputed from its raw measurements
-  ([`Assessment.from_summary`](record.md#assessment-objectives-limits-and-feasibility)).
+  ([`CheckedRecord.from_summary`](record.md#assessment-objectives-limits-and-feasibility)).
 
 Only then does the ledger keep the trial with its record, and only then is the strategy told.
 This is also how a resume finishes a trial that an interrupted session left with a record, so a
@@ -985,7 +1051,7 @@ Every trial the ledger keeps with a record must still have it, with the bytes wh
 ledger names and the id it names, made for this trial of this study with its candidate,
 evaluators, software, k4opt code and files, with the status the ledger holds, and its assessment
 must recompute from its raw measurements
-([`Assessment.from_summary`](record.md#assessment-objectives-limits-and-feasibility)). A
+([`CheckedRecord.from_summary`](record.md#assessment-objectives-limits-and-feasibility)). A
 rejection must be by a task that can reject, and nothing of a rejected or malformed candidate may
 exist. A record that is missing or does not hold up, a ledger that does not hold together, or a
 study that was never set up makes the read fail, with the trial and file named: nothing is
@@ -1028,6 +1094,9 @@ JSON, never 0 or NaN, and a float keeps all its digits.
 | `message` | why the trial is invalid, failed or an error |
 | `diagnostics` | how many of its diagnostics did not succeed; empty without a record |
 
+The columns are those the problem decides; what else the evaluators measured, which their code
+decides, is in the JSON export (each trial's `tasks`).
+
 In a column name, a `%`, `/`, `:` or control character within a name from the problem (a
 parameter reference, a stage or metric name) is percent-escaped (`%25`, `%2F`, `%3A`, `%1B`), so
 each column names one thing and the header holds nothing a terminal would run:
@@ -1065,9 +1134,12 @@ either (warnings go to stderr).
       "candidate": {"ecal_cell_size": 9.797885082295046},
       "assessment": {"feasible": true, "objectives": [], "limits": []},
       "elapsed_seconds": 291.3,
-      "stage_seconds": {"gamma_10gev/generation": 0.4, "gamma_10gev/simulation": 280.2},
       "message": null,
-      "diagnostics": [],
+      "tasks": {
+        "geometry": {"status": "done", "required": true, "message": null, "elapsed_seconds": 2.1, "peak_memory_bytes": {"process": 210000000, "program": null}, "reused": false, "measurements": []},
+        "gamma_10gev/simulation": {"status": "done", "required": true, "message": null, "elapsed_seconds": 280.2, "peak_memory_bytes": {"process": 95000000, "program": 1400000000}, "reused": false, "measurements": []},
+        "gamma_10gev/calo.photon": {"status": "valid", "required": true, "message": null, "elapsed_seconds": 6.0, "peak_memory_bytes": {"process": 180000000, "program": null}, "reused": false, "measurements": [{"stage": "simulation", "metric": "ecal_barrel.angular_residual", "value": 3.1, "unit": "mrad", "uncertainty": 0.06}]}
+      },
       "record": {"id": "7a2aca36-...", "sha256": "a22d51..."},
       "pareto": true
     }
@@ -1078,9 +1150,12 @@ either (warnings go to stderr).
 A trial's `assessment` is the one its `summary.json` holds (`null` without a record): each
 objective as `stage`, `metric`, `value`, `unit` and `uncertainty`, and each limit as `stage`,
 `metric`, `bound`, `limit`, `unit`, `value`, `uncertainty`, `margin`, `scale`, `normalized` and
-`satisfied`. Its
-`diagnostics` are those of the record: each diagnostic that did not succeed, as `task`, `status`
-and `message`. `record` identifies the trial's `summary.json` by its id and SHA-256; the record
+`satisfied`. Its `tasks` are those of the record, by label (in plan order; a reader may give them
+in any order): each with its `status`, whether it is `required` (a diagnostic is not), its
+`message`, its recorded `elapsed_seconds` and `peak_memory_bytes`, whether it `reused` another
+stage's output, and an evaluation's own `measurements`, whatever its status: every metric it
+returned, not only those the objectives and constraints name, also of an invalid or failed
+evaluation. A trial without a record has none. `record` identifies the trial's `summary.json` by its id and SHA-256; the record
 itself stays in the study directory, at `trial-NNNNNN/summary.json` (`NNNNNN` the trial's
 number). A trial without a record holds the values the study fixes and those its strategy
 proposed (none of a malformed proposal), and a trial with a record every parameter. `exhausted`
@@ -1098,13 +1173,28 @@ from k4opt.optimization import StudyResults
 study = StudyResults.from_dict(json.loads(Path("results.json").read_text()))
 ```
 
-It checks the form, not the measurements, whose records it does not hold: the identity digest of
-`study` (so its problem definition is the study's), each trial's status, outcome, candidate
-(each value in its parameter's domain, as a live evaluation checks it), assessment and record
-against the problem and each other, every limit judged again on the value it records (its
-margin, normalized margin and verdict must be exactly those, and the trial's feasibility theirs),
-and the outcome counts and the Pareto front, recomputed. What does not hold up
-raises `OptimizationError`. `load_study` checks each record in full before any of it is exported.
+It checks what the form holds with the code that checks a record, and never more than a record is
+checked, so that whatever `load_study` reads back also reads back from its JSON form. What does
+not hold up raises `OptimizationError`.
+
+| Checked | `load_study` (the records) | `StudyResults.from_dict` (the JSON form) |
+| --- | --- | --- |
+| the identity digest of `study.json`, its strategy and build | yes | yes |
+| each record is the one the ledger names (id, SHA-256), made for this study and trial, with its stack, code and files | yes | no: the form holds no record, only its id and SHA-256 |
+| the candidate: types, domains, fixed values | yes, and its key and configuration | yes |
+| stage definitions, settings, collections, roles, signatures, file hashes, what each task reads, where a reused output came from | yes | no |
+| the tasks are those of the plan of the trial's level, each `required` as the plan says; a reused one is a stage that is `done` | yes | yes (any order of their keys) |
+| each task is `blocked` exactly when a task it reads did not succeed, by those, with that message | yes | yes |
+| a diagnostic whose `check()` declined the candidate measured nothing | yes | no: the form holds no work directory |
+| measurements: finite, each metric once, none of a blocked task, a stage or the geometry; declared units; a valid evaluation carries what the problem and the roles reading it need; constraint units | yes | yes, against the declarations `study.json` keeps |
+| the trial's status and message, from its required tasks | yes | yes |
+| the assessment, judged again from the measurements | yes | yes (a study's trials represent their candidates) |
+| times and peak memories well formed | yes | yes |
+| outcome counts, Pareto front, the link to the study of each trial's level below | yes | yes |
+
+So the JSON form holds together and is judged as k4opt judges, but only the study directory
+shows that its measurements were made as they say; `load_study` checks each record in full before
+any of it is exported.
 
 ## Python API
 
@@ -1154,7 +1244,11 @@ trial.status, trial.outcome, trial.candidate, trial.message, trial.recovered
 for m in trial.assessment.objectives:  # None for a trial without a valid result
     print(m.stage, m.metric, m.value, m.unit, m.uncertainty)
 trial.assessment.limits  # each Limit: value, limit, margin, scale, normalized, satisfied
+trial.measurements  # every measurement of its valid evaluations, by MetricRef
+trial.measurement("gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells")  # or None
+trial.tasks  # each task of its record, by label: status, time, memory, its own measurements
 trial.elapsed_seconds, trial.stage_seconds  # recorded times, stages by label
+trial.diagnostics  # the tasks that are not required and did not succeed
 trial.record, trial.sha256, study.record_path(trial)  # the summary.json it was read from
 
 data = study.to_dict()  # the JSON form, plain data without locations; study.to_json() as text
