@@ -7,6 +7,10 @@ on:
   pull_request:
     branches:
       - main
+  # every night against the newest Key4hep nightly, which changes under an unchanged main
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -67,8 +71,10 @@ jobs:
           files: junit.xml
           report_type: test_results
 
-  # The integration tests against $K4GEO and the programs of the stack. They spend their time in
-  # ddsim and k4run, so they run in shards of about equal time, split by pytest-split from
+  # The integration tests against $K4GEO and the programs of the stack. Not required on main, so
+  # that a pull request merges once lint, unit and dashboard pass; they run on every pull request,
+  # push to main and night, and a failure is fixed after. They spend their time in ddsim and k4run,
+  # so they run in shards of about equal time, split by pytest-split from
   # tests/integration/durations.json (see CONTRIBUTING.md): every test is in exactly one shard.
   integration:
     name: integration (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -106,19 +112,6 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: junit.xml
           report_type: test_results
-
-  # The check the ruleset of main requires: the unit tests and every integration shard passed
-  test:
-    if: ${{ always() }}
-    needs: [unit, integration]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require the unit tests and every integration shard to pass
-        env:
-          UNIT: ${{ needs.unit.result }}
-          INTEGRATION: ${{ needs.integration.result }}
-        run: test "${UNIT}" = success && test "${INTEGRATION}" = success
 
   # The publication, visualization and dashboard outside the Key4hep stack, as the dashboard's
   # container runs them, and the container itself: built, started as an arbitrary user, probed.

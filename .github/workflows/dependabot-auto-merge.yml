@@ -1,5 +1,5 @@
 # Dependabot's pull requests merge by themselves once the checks main requires have passed
-# (the ruleset "Require CI on main": lint, test and dashboard), as in key4hep/k4Bench.
+# (the ruleset "Require CI on main": lint, unit and dashboard), as in key4hep/k4Bench.
 name: Dependabot auto-merge
 
 on: pull_request
