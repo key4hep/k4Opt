@@ -15,6 +15,7 @@ import pytest
 
 from k4opt.k4run import K4runError, dry_run, job_files, reconstruct
 from k4opt.k4run.run import _key_options
+from k4opt.xmlio import Edit, identity
 from tests.support.stack import install_k4run
 
 
@@ -385,3 +386,116 @@ def test_a_link_that_leads_nowhere_is_refused_as_a_copy_could_not_follow_it(
         options={"options": "reco.py", "directory": str(config)},
     )
     assert done.error is None and sorted(job_files(done.cwd)) == ["reco.py"]
+
+
+SETTINGS = "PandoraSettingsCLD/Settings.xml"
+CUT = "/pandora/algorithm/Cut"
+
+
+@pytest.fixture
+def settled(tmp_path: Path) -> Iterator[Path]:
+    """A job's directory, read-only as on CVMFS, holding XML settings that the job reads."""
+    directory = tmp_path / "Settled"
+    (directory / "PandoraSettingsCLD").mkdir(parents=True)
+    (directory / "CLDReconstruction.py").write_text("# the job\n")
+    xml = '<pandora>\n  <algorithm type = "A">\n    <Cut>1.5</Cut>\n  </algorithm>\n</pandora>\n'
+    (directory / SETTINGS).write_text(xml)
+    for path in (directory / "PandoraSettingsCLD", directory):
+        for file in path.iterdir():
+            if file.is_file():
+                file.chmod(stat.S_IRUSR)
+        path.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    yield directory
+    for path in (directory, directory / "PandoraSettingsCLD"):
+        path.chmod(stat.S_IRWXU)
+
+
+def run_edited(job: Path, sim: Path, workdir: Path, edits: list[Edit], **sources: Any) -> Any:
+    return reconstruct(
+        files=[job / "CLDReconstruction.py"],
+        directory=job,
+        compact=Path("/geo/CLD.xml"),
+        input_file=sim,
+        workdir=workdir,
+        options={"options": "CLDReconstruction.py", "directory": str(job)},
+        edits=edits,
+        sources=sources.get("sources"),
+    )
+
+
+def test_the_job_reads_its_values_from_its_edited_copy_and_the_source_stays(
+    monkeypatch: pytest.MonkeyPatch, settled: Path, sim: Path, tmp_path: Path
+) -> None:
+    install_k4run(monkeypatch, read=[SETTINGS])
+    before = (settled / SETTINGS).read_bytes()
+    first = run_edited(settled, sim, tmp_path / "a", [Edit(SETTINGS, CUT, "2.75")])
+    second = run_edited(settled, sim, tmp_path / "b", [Edit(SETTINGS, CUT, "0.5")])
+    assert first.error is None and second.error is None
+    assert (settled / SETTINGS).read_bytes() == before  # never written, though writable for none
+    assert "<Cut>2.75</Cut>" in (tmp_path / "a" / "job" / SETTINGS).read_text()
+    assert "<Cut>0.5</Cut>" in (tmp_path / "b" / "job" / SETTINGS).read_text()  # each its own
+    assert "<Cut>2.75</Cut>" in (tmp_path / "a" / "k4run.stdout.log").read_text()  # as it ran
+    (edit,) = first.edits
+    assert edit.to_dict() == {
+        "file": SETTINGS,
+        "xpath": CUT,
+        "location": "/pandora/algorithm/Cut",
+        "attribute": None,
+        "line": 3,
+        "old_value": "1.5",
+        "new_value": "2.75",
+    }
+    prepared = (tmp_path / "a" / "job" / SETTINGS).read_bytes()
+    assert first.edited == {SETTINGS: {"source": identity(before), "prepared": identity(prepared)}}
+
+
+def test_an_edit_that_cannot_be_made_fails_the_run_before_k4run_starts(
+    monkeypatch: pytest.MonkeyPatch, settled: Path, sim: Path, tmp_path: Path
+) -> None:
+    install_k4run(monkeypatch)
+    found = run_edited(settled, sim, tmp_path / "a", [Edit(SETTINGS, "//Nope", "1")])
+    assert found.argv == () and found.edits == () and found.edited == {}
+    assert "cannot prepare the reconstruction" in str(found.error)
+    assert "'//Nope' selects nothing" in str(found.error)
+    other = {SETTINGS: {"bytes": 1, "sha256": "0" * 64}}
+    found = run_edited(settled, sim, tmp_path / "b", [Edit(SETTINGS, CUT, "1")], sources=other)
+    assert "the copy is not the file that was identified" in str(found.error)
+    assert found.argv == ()
+
+
+def test_a_job_that_changes_a_file_k4opt_prepared_for_it_fails(
+    monkeypatch: pytest.MonkeyPatch, settled: Path, sim: Path, tmp_path: Path
+) -> None:
+    install_k4run(monkeypatch, write={SETTINGS: "<pandora/>"})
+    found = run_edited(settled, sim, tmp_path / "a", [Edit(SETTINGS, CUT, "2")])
+    assert found.returncode == 0 and found.edits  # it ran, prepared as it should
+    assert f"the job changed {SETTINGS}, which k4opt prepared for it" in str(found.error)
+
+
+def test_a_dry_run_prepares_the_job_as_its_run_does(
+    monkeypatch: pytest.MonkeyPatch, settled: Path, sim: Path, tmp_path: Path
+) -> None:
+    install_k4run(monkeypatch)
+    options = {"options": "CLDReconstruction.py", "directory": str(settled)}
+    edits = [Edit(SETTINGS, CUT, "3.0")]
+    said = dry_run(
+        files=[settled / "CLDReconstruction.py"],
+        directory=settled,
+        compact=Path("/geo/CLD.xml"),
+        workdir=tmp_path / "dry",
+        options=options,
+        edits=edits,
+    )
+    assert said is None
+    run_edited(settled, sim, tmp_path / "run", edits)
+    for name in ("job/" + SETTINGS, "job/CLDReconstruction.py"):
+        assert (tmp_path / "dry" / name).read_bytes() == (tmp_path / "run" / name).read_bytes()
+    said = dry_run(
+        files=[settled / "CLDReconstruction.py"],
+        directory=settled,
+        compact=Path("/geo/CLD.xml"),
+        workdir=tmp_path / "bad",
+        options=options,
+        edits=[Edit(SETTINGS, "//Cut/@x", "1")],
+    )
+    assert said is not None and "cannot prepare the dry run" in said
