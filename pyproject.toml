@@ -83,6 +83,10 @@ pythonpath = ["."]
 # share test basenames (e.g. test_cli.py) without __init__.py files.
 addopts = "-ra --tb=short --strict-markers --strict-config --import-mode=importlib --disable-plugin-autoload -p pytest_cov"
 filterwarnings = ["error"]
+# A test's tmp_path is removed as it passes, by the worker that ran it, so that no run spends its
+# start deleting, one file after another, what the studies of an earlier run left (millions of
+# files: trials, geometries, kept software); a failed test's is kept, as the last 3 runs' are.
+tmp_path_retention_policy = "failed"
 markers = [
     "integration: needs a k4geo tree (K4GEO from the Key4hep stack, or K4GEO_DIR)",
 ]
