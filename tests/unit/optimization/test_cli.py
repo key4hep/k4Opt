@@ -132,6 +132,16 @@ def test_a_study_that_cannot_start_or_go_on_exits_1(
     assert err.startswith("k4opt: error: ") and "no study to resume" in err
 
 
+def test_a_binding_given_twice_is_refused_before_anything_runs(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    study, output = seeded(write_problem()), tmp_path / "s"
+    code, out, err = optimize(study, "--evaluator", GIVEN, "--output", str(output))
+    assert (code, out) == (1, "")
+    assert "--evaluator: 'test.trade_off' is given twice" in err
+    assert not output.exists()
+
+
 def test_workers_run_trials_at_once_and_are_no_part_of_the_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:

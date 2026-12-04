@@ -12,8 +12,9 @@ a document. Neither changes the problem, which means the same whichever study ru
 evaluate`` evaluates one, into a trial directory of the study, and the study keeps each trial in
 its ledger as the trial's ``summary.json`` holds it, then tells the strategy. The strategy is
 Optuna's TPE sampler by default (``optuna``, imported only when a study runs with it), a grid of
-given values (``grid``), which needs nothing besides k4opt, or a strategy of one's own: a class
-with ``propose``, ``proposed`` and ``tell`` (:class:`Strategy`), made for the study with a
+every point of the study's finite search domains (``grid``), which needs nothing besides k4opt,
+or a strategy of one's own: a class with ``propose``, ``proposed`` and ``tell``
+(:class:`Strategy`), made for the study with a
 :class:`StudyContext` and its settings, which proposes :class:`Proposal` values (or answers
 :data:`WAITING` or :data:`EXHAUSTED`) and is told each trial's :class:`Feedback`. A study keeps
 everything it is made with in ``study.json``, its trials in its own ledger whatever the strategy,
@@ -24,13 +25,13 @@ against a reference trial for at least so much of others. See ``docs/optimizatio
 
 Typical use::
 
-    from k4opt.optimization import load_results, load_study, optimize
+    from k4opt.optimization import Rule, load_results, load_study, optimize, trade_offs
 
-    study = load_study("studies/cld-pi0-flat.yaml")  # its problem, strategy and budget
-    report = optimize(study, "runs/cld-pi0-flat", workers=8)
+    study = load_study("studies/cld-pi0-explore.yaml")  # its problem, strategy and budget
+    report = optimize(study, "runs/cld-pi0-explore", workers=8)
     report.pareto  # the trials on the Pareto front of the feasible valid ones
 
-    results = load_results("runs/cld-pi0-flat")  # later, anywhere the directory is
+    results = load_results("runs/cld-pi0-explore")  # later, anywhere the directory is
     results.trial(12).assessment.objectives  # each with its value, unit and uncertainty
     results.trial(12).measurements  # every measurement of its valid evaluations, by MetricRef
     trade_offs(results, 12, [Rule("gamma/calo.photon/simulation/res", "worsen", 0.05)]).matches

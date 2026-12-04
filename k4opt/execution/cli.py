@@ -6,9 +6,9 @@
 
 A thin wrapper over :func:`k4opt.execution._command.run_candidate`, or with ``--dry-run``
 :func:`~k4opt.execution._command.preview_candidate`; :func:`register` plugs it into the top-level
-``k4opt`` command (:mod:`k4opt.cli`). Exit code 0 only for a ``valid`` candidate, feasible or not,
-whatever its diagnostics gave, or one ``--dry-run`` checked; 1 for a candidate that is not valid
-or that an evaluator rejected (nothing is created for it).
+``k4opt`` command (:mod:`k4opt.cli`). Exit code 0 only for a ``valid`` candidate (a standalone
+evaluation: every evaluation required, no criteria judged) or one ``--dry-run`` checked; 1 for a
+candidate that is not valid or that an evaluator rejected (nothing is created for it).
 """
 
 from __future__ import annotations
@@ -33,11 +33,8 @@ from k4opt.frozen import Json
 from k4opt.problem.models import FileDestination, GeometryDestination, StageDestination
 from k4opt.problem.plan import Kind
 from k4opt.program import OBSERVATIONS
-from k4opt.record.assess import Limit
 from k4opt.record.write import peak_memory
 from k4opt.terminal import size
-
-_FEASIBLE = {True: "yes", False: "no", None: "not assessed"}
 
 
 def evaluator_class(text: str) -> tuple[str, type[EvaluatorProtocol]]:
@@ -184,16 +181,6 @@ def workers(text: str) -> int | str:
         ) from None
 
 
-def _limit(limit: Limit) -> str:
-    """``calo.photon/simulation/x.rms <= 1.0: violated, margin 0.25 [mrad]``."""
-    unit = f" [{limit.unit}]" if limit.unit else ""
-    text = f"{limit.label} {'<=' if limit.bound == 'max' else '>='} {limit.limit}"
-    if limit.satisfied is None:
-        return f"{text}: not assessed{unit}"
-    margin = "" if limit.margin is None else f", margin {limit.margin:.6g}"
-    return f"{text}: {'satisfied' if limit.satisfied else 'violated'}{margin}{unit}"
-
-
 def _value(value: object, unit: object) -> str:
     """A parameter's value as the candidate gives it, with the parameter's unit."""
     return f"{value!r}" + (f" {unit}" if isinstance(unit, str) else "")
@@ -291,8 +278,7 @@ def _report(outcome: RunOutcome, out: TextIO) -> None:
             name = f"{task.id.name} ({name})"
         if task.id.sample is not None:
             name = f"{name} on {task.id.sample}"
-        diagnostic = "" if task.required else " (diagnostic)"
-        print(f"evaluator:   {name}: {result.status}{diagnostic}", file=out)
+        print(f"evaluator:   {name}: {result.status}", file=out)
         if task.id.sample is None and (roles := evaluations[task.id.name]["roles"]):
             reads = "; ".join(f"{role} {', '.join(items)}" for role, items in roles.items())
             print(f"roles:       {reads}", file=out)
@@ -300,10 +286,6 @@ def _report(outcome: RunOutcome, out: TextIO) -> None:
             error = "" if m.uncertainty is None else f" +- {m.uncertainty:.6g}"
             unit = f" [{m.unit}]" if m.unit else ""
             print(f"metric:      {m.stage}/{m.metric} = {m.value:.6g}{error}{unit}", file=out)
-    if outcome.assessment is not None:  # a standalone evaluation is judged by no criteria
-        for limit in outcome.assessment.limits:
-            print(f"limit:       {_limit(limit)}", file=out)
-        print(f"feasible:    {_FEASIBLE[outcome.assessment.feasible]}", file=out)
     for sample, (read, requested) in outcome.events.items():
         print(f"events:      {sample}: {read} of {requested}", file=out)
     stages = candidate.plan.of(Kind.STAGE)

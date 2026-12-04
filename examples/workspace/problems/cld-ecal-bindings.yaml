@@ -1,8 +1,8 @@
 # What a parameter can vary: the cell size of the CLD ECAL barrel (the detector), the range cut of
 # the simulation (its conditions) and the threshold above which a cell fires (how the observable
 # is computed), measured on photons of 10 and 50 GeV. Each parameter is a scientific quantity
-# with its domain (type, bounds, unit) and its targets: the software settings that receive its
-# value, named as each piece of software names them, never matched by name:
+# with its type, unit and targets (where it is searched is a study's): the software settings that
+# receive its value, named as each piece of software names them, never matched by name:
 #
 #   ecal_cell_size  targets the geometry constant ECal_cell_size
 #   range_cut       targets the ddsim option physics.rangecut of both samples

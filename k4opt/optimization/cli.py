@@ -26,7 +26,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from k4opt.execution.cli import evaluator_class, workers
+from k4opt.execution.cli import evaluator_class, given_classes, workers
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
@@ -226,7 +226,7 @@ def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
 
 
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    implementations = dict(args.evaluator)
+    implementations = given_classes(args.evaluator)
     study = load_study(args.study)
     if args.resume:
         known = trials_of(args.output)

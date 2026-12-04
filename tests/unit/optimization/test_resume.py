@@ -179,6 +179,35 @@ def test_a_study_of_two_bindings_of_one_implementation_resumes(
     assert record["evaluations"]["strict"]["settings"]["used"]["invalid_below"] == 250.0
 
 
+def test_two_classes_that_declare_the_same_name_and_version_are_kept_apart(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    """Two bindings, each of a class of its own that declares ``test.trade_off`` version 1: the
+    study and its records keep the two apart by binding and class, never merged by what they
+    declare, and a resume with the classes swapped is refused."""
+    twin_file = tmp_path / "twin.py"
+    twin_file.write_text(
+        "from tests.support.trade_off import TradeOff\n\n\nclass Twin(TradeOff):\n"
+        '    """The same declaration, another class."""\n'
+    )
+    original, twin = trade_off(), load_evaluator(f"{twin_file}:Twin")
+    assert (twin.name, twin.version) == (original.name, original.version)
+    problem, output = two_bindings(write_problem), tmp_path / "s"
+    run(problem, output, 1, seed=3, evaluators={"test.trade_off": original, "strict": twin})
+    study = json.loads((output / "study.json").read_text())
+    implementations = study["implementations"]
+    assert [(b, i["name"], i["class"]) for b, i in implementations.items()] == [
+        ("test.trade_off", "test.trade_off", "TradeOff"),
+        ("strict", "test.trade_off", "Twin"),
+    ]
+    assert summary(output, 0)["implementations"] == implementations
+    before = tree_digest(output)
+    swapped = {"test.trade_off": twin, "strict": original}
+    with pytest.raises(OptimizationError, match="cannot resume"):
+        run(problem, output, 1, resume=True, evaluators=swapped)
+    assert tree_digest(output) == before
+
+
 @pytest.mark.parametrize("change", sorted(BINDING_CHANGES))
 def test_a_study_does_not_resume_when_one_binding_changes(
     tmp_path: Path, write_problem: Callable[..., Path], change: str
