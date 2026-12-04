@@ -169,7 +169,7 @@ def test_a_stage_option_is_checked_at_both_ends_and_at_every_choice(doc: dict[st
     spec = problem(doc, unit="GeV", targets={"generation": "energy"})
     check(spec, {"range": [1, 100]})
     check(spec, {"values": [10, 50]})
-    for raw, end in (({"range": [-1, 100]}, "bound -1"), ({"values": [10, 0]}, "choice 0")):
+    for raw, end in (({"range": [-1, 100]}, "end -1"), ({"values": [10, 0]}, "value 0")):
         with pytest.raises(
             ProblemConfigError,
             match=re.escape(f"parameters.x: at its {end}, samples.gamma.generation.energy.value"),
@@ -202,5 +202,5 @@ def test_the_problem_alone_checks_no_domain(doc: dict[str, Any]) -> None:
         doc, type="categorical", choices=["gamma", "-e"], targets={"generation": "particle"}
     )
     check(spec, {"values": ["gamma"]})
-    with pytest.raises(ProblemConfigError, match="at its choice '-e'"):
+    with pytest.raises(ProblemConfigError, match="at its value '-e'"):
         check(spec, {})

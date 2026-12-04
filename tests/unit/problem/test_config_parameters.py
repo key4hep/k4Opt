@@ -371,12 +371,12 @@ def test_a_value_must_fit_its_target(
     [
         (
             {"range": [0, 10]},
-            "parameters.energy: at its bound 0, samples.gamma.generation.energy.value: must be "
+            "parameters.energy: at its end 0, samples.gamma.generation.energy.value: must be "
             "positive, got 0",
         ),
         (
             {"type": "integer", "range": [-3, 3]},
-            "parameters.energy: at its bound -3, samples.gamma.generation.energy.value",
+            "parameters.energy: at its end -3, samples.gamma.generation.energy.value",
         ),
     ],
 )
@@ -396,7 +396,7 @@ def test_each_value_of_a_finite_domain_is_checked_where_it_goes(doc: dict[str, A
         doc,
         "energy",
         {"values": [5.0, -1.0]},
-        "parameters.energy: at its choice -1.0, samples.gamma.generation.energy.value: must be "
+        "parameters.energy: at its value -1.0, samples.gamma.generation.energy.value: must be "
         "positive",
     )
     searched(doc, "energy", {"values": [5.0, 50.0]})
@@ -411,7 +411,7 @@ def test_each_choice_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
             doc,
             "p",
             domain,
-            "parameters.p: at its choice '-e', samples.gamma.generation.particle: must be a "
+            "parameters.p: at its value '-e', samples.gamma.generation.particle: must be a "
             "particle",
         )
     searched(doc, "p", {"values": ["gamma"]})
