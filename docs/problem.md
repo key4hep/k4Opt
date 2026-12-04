@@ -1,34 +1,46 @@
 # Problem specification (draft `k4opt.problem/v1alpha1`)
 
 > **Status: draft.** The file format below can be loaded and statically validated by
-> `k4opt.problem` (see [Validation and Python API](#validation-and-python-api)). One
-> vertical slice is implemented: `k4opt evaluate` runs a single candidate through the stages of
-> each of its samples (a particle gun or an event file, then `ddsim`) once and measures it with
-> each evaluator you name, for example the one in `examples/evaluators` (see [evaluators](evaluators.md));
-> before it simulates, it checks that every declared objective and constraint is a metric of the
-> evaluation it names, and afterwards it judges the candidate against the constraints. From
-> Python, an `EvaluationSession` evaluates many candidates of a problem the same way
-> ([evaluation](execution.md#evaluating-candidates-evaluationsession)). Everything else is
-> **proposed, not implemented**: no evaluator registry, no analysis stage. An optimizer
-> searches the parameters with `k4opt optimize` ([optimization](optimization.md)).
-> Parsing a file alone does not check that its evaluators, metrics or geometry targets exist.
-> Everything here may change.
+> `k4opt.problem` (see [Validation and Python API](#validation-and-python-api)). `k4opt evaluate`
+> runs a single candidate through the stages of each of its samples (a particle gun or an event
+> file, `ddsim`, a `k4run` reconstruction) once and measures it with each evaluator the problem
+> binds, for example those in `examples/workspace/evaluators` (see [evaluators](evaluators.md)).
+> From Python, an `EvaluationSession` evaluates many candidates of a problem the same way
+> ([evaluation](execution.md#evaluating-candidates-evaluationsession)). What to optimize of a
+> problem (the parameters searched and their search domains, the objectives and constraints) is a
+> **study's**, a file of its own that `k4opt optimize` runs ([optimization](optimization.md#study-files)).
+> No evaluator registry, no analysis stage. Parsing a file alone does not check that its
+> evaluators, metrics or geometry targets exist. Everything here may change.
 
 k4opt aims to standardize **optimization problems, measurement definitions and evaluation
 records**. It does not replace the Key4hep tools that do the work (`ddsim`, `k4run`, ...).
 The physicist decides which parameters, ranges, objectives and constraints are
 scientifically meaningful; k4opt records them precisely and reproducibly.
 
-**How to read this page.** Everything you write is in `geometry`, `parameters`,
-`samples`, `evaluators`, `objectives` and `constraints` ([Key reference](#key-reference)). Evaluation
-records, provenance and identities ([Concepts](#concepts-and-boundaries-future),
-[Identity](#identity-and-provenance)) describe what k4Opt will record and are not part of the file.
+A **problem** says what can be evaluated and how it is measured: the parameters a candidate
+gives values to and what each sets, the events each candidate is measured on, and the
+evaluators that measure it. A **study** says what to optimize of it, and how: which parameters
+it searches in which domains, which it holds, by which objectives and constraints the candidates
+are judged, and the strategy and budget ([optimization](optimization.md#study-files)). Many
+studies can share one problem: changing a range or an objective changes no problem, and none of
+its measurements. A problem evaluated alone (`k4opt evaluate`) is judged by nothing but its
+workflow.
 
-The example is [`examples/problem/cld-ecal-granularity.yaml`](../examples/problem/cld-ecal-granularity.yaml),
-run with the example evaluator [`calo_photon.py`](../examples/evaluators/calo_photon.py) (see
-[evaluators](evaluators.md)). It asks how fine the ECAL barrel cells of CLD should be: finer
-cells measure the direction of a photon better, but every photon fires more cells, and each cell
-is a readout channel. What a scan of it finds is in [evaluators](evaluators.md#the-example-study).
+**How to read this page.** Everything you write in a problem is in `geometry`, `parameters`,
+`samples`, `stages` and `evaluators` ([Key reference](#key-reference)), in files of a
+[workspace](#workspaces-and-composed-files). The objectives and constraints a study writes name
+metrics of the problem's evaluations ([Objectives and constraints](#objectives-and-constraints)).
+Evaluation records, provenance and identities ([Concepts](#concepts-and-boundaries-future),
+[Identity](#identity-and-provenance)) describe what k4Opt records and are not part of the file.
+
+The example is [`examples/workspace/problems/cld-ecal-granularity.yaml`](../examples/workspace/problems/cld-ecal-granularity.yaml),
+measured by the example evaluator
+[`calo_photon.py`](../examples/workspace/evaluators/calo_photon.py) (see
+[evaluators](evaluators.md)), and searched by the study
+[`studies/cld-ecal-granularity.yaml`](../examples/workspace/studies/cld-ecal-granularity.yaml).
+It asks how fine the ECAL barrel cells of CLD should be: finer cells measure the direction of a
+photon better, but every photon fires more cells, and each cell is a readout channel. What a scan
+of it finds is in [evaluators](evaluators.md#the-example-study).
 
 ```yaml
 schema_version: k4opt.problem/v1alpha1
@@ -40,8 +52,8 @@ parameters:
   # CLD uses 5.1 mm; 20 mm is about the width of a photon shower
   ecal_cell_size:
     type: continuous
-    bounds: [2.5, 20.0]
     unit: mm
+    default: geometry  # CLD's value, from ECal_cell_size in its compact XML
     # what it varies: the constant ECal_cell_size of the geometry, written as <value>*mm
     targets:
       geometry: ECal_cell_size
@@ -50,8 +62,7 @@ parameters:
 # ddsim, which simulates the photons
 samples:
   gamma_10gev:
-    generation:
-      executor: gun
+    generation:  # the particle gun, a generation's default executor
       particle: gamma
       energy:
         value: 10
@@ -62,15 +73,14 @@ samples:
         theta: [80, 100]
         phi: [0, 360]
         unit: deg
-    simulation:
-      executor: ddsim
+    simulation:  # ddsim, a simulation's default executor
       events: 1000
       seed: 42
       physics.list: FTFP_BERT  # any ddsim option, named as in `ddsim --help`
 
 evaluators:
-  - name: calo.photon
-    version: "1"
+  calo.photon:  # the binding: what objectives, tasks and records call this evaluation
+    implementation: evaluators/calo_photon.py:CaloPhoton  # relative to the workspace root
     stage: simulation
     collections:
       hits: ECalBarrelCollection
@@ -79,14 +89,21 @@ evaluators:
       threshold:
         value: 70
         unit: keV
+```
 
-objectives:
-  - stage: simulation
-    metric: ecal_barrel.angular_residual
-    direction: minimize
-  - stage: simulation
-    metric: ecal_barrel.fired_cells
-    direction: minimize
+Its study searches the cell size between 2.5 and 20 mm, by the angular residual and the number
+of fired cells:
+
+```yaml
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 20.0]}
+  objectives:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
+    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
+  trials: 30
 ```
 
 ## What each part means
@@ -96,7 +113,7 @@ comparable.
 
 | Concept | Where | Who decides | Example |
 | --- | --- | --- | --- |
-| Scientific choices | `parameters`, `objectives`, `constraints` | the physicist | vary `ECal_cell_size` in 2.5-20 mm, minimize the photon's angular residual and the number of fired cells (and, optionally, limit a metric) |
+| Scientific choices | the problem's `parameters`; a study's search domains, `objectives` and `constraints` | the physicist | `ECal_cell_size` is a length in mm (CLD's 5.1 mm by default); a study varies it in 2.5-20 mm, minimizes the photon's angular residual and the number of fired cells (and, optionally, limits a metric) |
 | Samples | `samples`: each sample's stages, with their executors, `events`, `seed`, the gun or a `file`, written in the sample or completed from the shared `stages` | the physicist, checked by k4opt; shared by every evaluator that measures the sample | `gamma_10gev`: 1000 photons of 10 GeV, seed 42 |
 | Evaluator inputs | `evaluators[*].collections`, `.settings` | each evaluator's contract, filled by the physicist | the hits in `ECalBarrelCollection`, a threshold of 70 keV |
 | Executor options | the other keys of a stage, such as `physics.list` | the physicist, validated by the tool | `physics.list: FTFP_BERT` |
@@ -104,8 +121,15 @@ comparable.
 | Measured results | evaluation records | the evaluator | `angular_residual = 0.90 ± 0.03 mrad` |
 | Provenance | evaluation records | k4opt records | resolved versions, geometry fingerprint, argv |
 
-The user-facing YAML combines the first five in one file for convenience. Internally they
-stay separate (see [Identity](#identity-and-provenance)).
+A problem file holds the first five but the search: what a candidate is and how it is
+measured; a study adds what to search and what is better. Internally they stay separate (see
+[Identity](#identity-and-provenance)).
+
+**What the problem leaves out.** How a candidate is evaluated beyond its own workflow (an
+evaluation protocol: replicates, validation on other events, systematics) and software that
+depends on the candidate (a calibration made for each geometry) belong neither to the problem nor
+to a study's strategy: a protocol will be a part of its own, and the problem names only what each
+candidate runs.
 
 ## Key reference
 
@@ -120,10 +144,57 @@ stay separate (see [Identity](#identity-and-provenance)).
 | `parameters` | yes | The quantities that vary between candidates. |
 | `stages` | no | Stages every sample starts from, so that samples say only what differs. |
 | `samples` | no | The events a candidate is measured on: named samples, each with the stages that make its data, each stage run by an executor or given as a file. Not needed when no evaluator reads a stage. |
-| `evaluators` | yes | Who measures a candidate: which stage each reads, of which samples. |
-| `objectives` | yes | What to minimize or maximize; one or more. |
-| `constraints` | no | Hard limits on measured quantities. |
-| `optimization` | no | The levels of a nested optimization: which parameters each searches, and how an inner level picks its best trial ([`optimization`](#optimization)). |
+| `evaluators` | yes | Who measures a candidate: a mapping from each binding to its implementation, the stage it reads and of which samples. |
+
+A problem has no `objectives`, `constraints` or search ranges: they are a
+[study's](optimization.md#study-files), so that many studies of one problem compare.
+
+### Workspaces and composed files
+
+Every path a problem or a study names locally is relative to its **workspace root**, never to
+the current directory or to the file that names it: the nearest directory above the file's real
+location (symlinks resolved) that holds an empty file `.k4opt-root`, or, without one, the file's
+own directory. So a problem, a study and an evaluator side by side need no marker
+([`examples/standalone/`](../examples/standalone/)), and a workspace of many
+([`examples/workspace/`](../examples/workspace/), marked by its `.k4opt-root`) names
+`evaluators/pfo_pi0.py` from every file in it, whichever subdirectory the file is in:
+
+```text
+examples/workspace/
+├── .k4opt-root
+├── evaluators/pfo_pi0.py, ecal_channels.py, ...
+├── parameters/cld/geometry.yaml, pandora.yaml     fragments of problems
+├── samples/pi0.yaml
+├── problems/cld-pi0.yaml, ...
+├── strategies/compass.py, compass.yaml
+└── studies/cld-pi0-explore.yaml, cld-pi0-nested.yaml, ...
+```
+
+A local reference has no `..` component: a file reaches nothing above its root. Data elsewhere,
+such as a stage's `file`, a reconstruction's `directory` or `data`, may also be absolute or start
+with `~` or `$VARIABLE`. The configuration a root reads (included fragments, evaluator and
+strategy files) must belong to it: a symlink to a fragment or code of another workspace is
+refused, since its references were written for another root; data may be symlinked anywhere.
+The root is found once per load, from the entry file; neither its location nor its marker is
+part of any identity, so a workspace can move.
+
+A problem or a study can be made of several files. `!include PATH` stands for the content of the
+file `PATH` (relative to the root), and `!join [A, B, ...]` for its items joined: lists one after
+another, or mappings side by side, a key in two of them being an error:
+
+```yaml
+parameters: !join
+  - !include parameters/cld/geometry.yaml
+  - !include parameters/cld/pandora.yaml
+samples: !include samples/pi0.yaml
+```
+
+Nothing is overridden or merged deeper, and nothing is executed: an included file is YAML data,
+validated with the rest once composed. Includes are followed to any depth but not in a cycle, a
+YAML alias may not refer to a value that holds it, and a composed document holds at most a
+million values (aliases expanded). An error names the file and line a value was written in, and
+the includes that lead there. `k4opt problem resolve PROBLEM` prints the composed problem as one
+YAML document, as k4opt reads it.
 
 ### `geometry`
 
@@ -134,20 +205,22 @@ the job of `k4opt.geometry`, not of this component.
 ### `parameters`
 
 `parameters` maps a name to a parameter, in the order the problem lists them. A parameter is a
-scientific quantity: its **domain** says how it varies (`type`, `bounds` or `choices`, `unit`),
-and its **targets** say which software settings receive its value. The name is what identifies
-it everywhere else: a candidate maps each name to a value (`k4opt evaluate --param
-ecal_cell_size=6.0`), and records, study reports, exports and the optimizer key the values by it.
-It starts with a lowercase letter and holds only lowercase letters, digits and `_`, at most 64
-characters. The optimizer searches the domain alone and never sees the targets. An optional
-[`title`](#titles) is what figures and the dashboard show instead of the name.
+scientific quantity: its `type` (and a categorical one's `choices`) and `unit` say which values
+exist, an optional `default` is its reference value, and its **targets** say which software
+settings receive its value. Which values a study searches, its *search domain*, is the study's
+([optimization](optimization.md#study-files)). The name is what identifies it everywhere else: a
+candidate maps each name to a value (`k4opt evaluate --param ecal_cell_size=6.0`), and records,
+study reports, exports and the strategy key the values by it. It starts with a lowercase letter
+and holds only lowercase letters, digits and `_`, at most 64 characters. A strategy searches the
+domain alone and never sees the targets. An optional [`title`](#titles) is what figures and the
+dashboard show instead of the name.
 
 ```yaml
 parameters:
   ecal_cell_size:
     type: continuous
-    bounds: [2.5, 20.0]
     unit: mm
+    default: geometry                   # CLD's value, as the geometry holds it
     targets:
       geometry: ECal_cell_size          # the geometry's constant
       evaluators:
@@ -159,21 +232,34 @@ and k4opt never relates them by their spelling: `ecal_cell_size` (the problem's 
 `ECal_cell_size` (a DD4hep constant) and `cell_size` (a setting of the evaluator `readout`) are
 the same physical quantity only because the parameter says so.
 
-Domain. `type` is one of:
+Values. `type` is one of:
 
-| `type` | Required keys | Meaning |
+| `type` | Required keys | Takes |
 | --- | --- | --- |
-| `continuous` | `bounds: [low, high]` | real value, bounds inclusive |
-| `integer` | `bounds: [low, high]` | integer value, bounds inclusive |
+| `continuous` | none | a real number |
+| `integer` | none | an integer |
 | `categorical` | `choices: [...]` | one of the listed values |
 
-`bounds` must be two finite numbers with `low < high` (integer parameters: integers; a
-boolean or a string is never a number). `choices` must be a non-empty list of unique strings,
-or of unique booleans, or of unique finite numbers, not a mixture. `bounds`, `choices` and
-`unit` are not interchangeable: `choices` goes with `categorical` only, and a categorical
-parameter has no `unit`. `unit` names the unit of the numbers in `bounds`; k4Opt never infers a
-unit from a textual XML expression such as `5.1*mm`, and never evaluates DD4hep expressions.
-Bounds belong to the *search space*: they are distinct from measurement constraints.
+`choices` must be a non-empty list of unique strings, or of unique booleans, or of unique finite
+numbers, not a mixture; they are the values that exist, and a study searches all of them or a
+subset. `choices` goes with `categorical` only, and a categorical parameter has no `unit`. A
+boolean or a string is never a number. `unit` names the unit of the parameter's numbers (its
+default, a study's domain, a candidate's value); k4Opt never infers a unit from a textual XML
+expression such as `5.1*mm`, and never evaluates DD4hep expressions. A problem has no numeric
+bounds: what a destination cannot take is refused by its checks (below), and a geometry that
+cannot be built fails its evaluation. The ranges a study searches are not measurement
+constraints either.
+
+Default. An optional `default` is the parameter's reference value, the one a candidate takes
+unless it gives one: `k4opt evaluate` without `--param` evaluates the defaults, and a study takes
+the default of each parameter it neither searches nor fixes. It must be a value of the parameter
+(its type, one of its choices, written exactly as below). `default: geometry`, for a continuous or
+integer parameter with a geometry target, is the value the geometry holds there, read from its
+(first) geometry target when the problem is loaded with its geometry: a plain number in the
+parameter's unit (`5.1*mm` for a parameter in mm), else it is refused with what to write instead
+(an expression, or another unit, is not converted). A record holds it as the number it is.
+Without a default, every candidate must give the parameter a value. A default is never taken
+from software files other than the geometry.
 
 Targets. `targets` maps each kind of target to what the value goes to there; a kind takes one
 target, or a list of them when the parameter sets several of that kind:
@@ -183,7 +269,7 @@ target, or a list of them when the parameter sets several of that kind:
 | `geometry` | a constant by its name (`ECal_cell_size`), or any other attribute by the canonical reference `k4opt geometry inspect` prints (`InnerTrackerBarrel.layer[id=1].rphi_layout.nphi`) | a DD4hep expression: `6.0*mm` with a `unit`, the bare number without, `true`/`false`, a string as it is |
 | a stage, `generation`, `simulation` or `reconstruction` | an option of that stage: the option alone (`physics.rangecut`) in a problem with one sample, otherwise `{option: physics.rangecut, samples: [gamma, pion]}` | as the stage's executor reads the option (below) |
 | a stage that runs from a copy of a directory (`reconstruction`) | a value in an XML file of that directory: `{file: PATH, xpath: EXPRESSION}`, with `samples` as for an option ([below](#values-in-files-of-a-stage)) | the value's text: the number, `true`/`false`, a string as it is |
-| `evaluators` | a mapping from an evaluator binding (its `as`, or its `name`) to the setting that receives the value, or to a list of them | `{value: v, unit: u}` with a `unit`, as a problem writes a quantity; the value alone without one |
+| `evaluators` | a mapping from an evaluator binding (its key under `evaluators`) to the setting that receives the value, or to a list of them | `{value: v, unit: u}` with a `unit`, as a problem writes a quantity; the value alone without one |
 
 ```yaml
 targets:
@@ -199,8 +285,9 @@ targets:
 ```
 
 A stage target names its samples wherever the problem has several: k4opt never guesses which
-one a parameter means. Options and values in files of one stage mix in one list. An evaluator binding is named whole (`calo.photon`), never split at a dot;
-where several entries share the binding on different samples, the setting is set in each.
+one a parameter means. Options and values in files of one stage mix in one list. An evaluator
+binding is named whole (`calo.photon`), never split at a dot; where a binding measures samples
+with settings of their own, the setting is set in each.
 
 The options of a stage a parameter can set, and how each is written:
 
@@ -218,8 +305,8 @@ option that names a file (`physics.pdgfile`, identified once per session, not pe
 flag (ddsim cannot switch one off) and an option that takes a list; for k4run, `options`,
 `directory`, `geometry` and `input` (which job runs, identified once per session) and the
 arguments k4opt sets. A stage given as a `file:` is not run, so no parameter can set an option
-of it. Whether the job takes a value a parameter sets is the job's to say: each end of the
-parameter's domain is tried before anything runs (`k4run --dry-run`, below).
+of it. Whether the job takes a value a parameter sets is the job's to say: each end of a study's
+search domain is tried before anything runs (`k4run --dry-run`, below).
 
 An evaluator setting is a target only if the evaluator's implementation **declares** it in its
 `settings`, of a kind the parameter's values fit; an evaluator that declares no settings takes
@@ -246,22 +333,25 @@ attribute are refused when it is loaded). A target the problem also writes is re
 gun of a sample whose `energy` a parameter sets has no `energy` of its own, nor may the shared
 `stages` give it one, and a setting a parameter sets is not in the entry's `settings`. A value
 written there would read as used, yet no candidate would use it. So the problem holds what it
-declares and nothing else: no value of a parameter, no placeholder. Its stages are checked in two
+declares and nothing else: its targets hold no value (the parameter's `default` is the
+parameter's, not a target's), no placeholder. Its stages are checked in two
 phases. Each stage is first read on its own; once the parameters are known, its executor checks
 it with the options parameters set *pending*: a required one (the gun's `energy`) may be missing,
-and every option the stage gives is checked in full. Then each such option is checked at each end
-of its parameter's domain (both bounds, or every choice), written in as a candidate would write
-it: `bounds: [0, 50]` on an `energy` is refused at `0`, since the gun takes a positive energy.
-Every settable option's check decides a value by an interval or a set, so the ends decide every
-value between them. Each candidate's stages, complete, are checked again before anything is
-created, and `k4opt evaluate --dry-run` shows what a candidate sets
+and every option the stage gives is checked in full. When a study is read, each such option is
+checked at each end of the study's search domain of its parameter (both bounds, or every
+choice), written in as a candidate would write it: `bounds: [0, 50]` on an `energy` is refused at
+`0`, since the gun takes a positive energy. Every settable option's check decides a value by an
+interval or a set, so the ends decide every value between them. Each candidate's stages,
+complete, are checked again before anything is created, so a value given to `k4opt evaluate` is
+checked as it is, and `k4opt evaluate --dry-run` shows what a candidate sets
 ([execution](execution.md#k4opt-evaluate)).
 
 Precision. A candidate's values are exact: its key holds the exact decimal of each number. A
 target that reads its value as text (the geometry, a stage option) has it evaluated as a
-double, so its parameter's domain must hold only numbers a double holds exactly (integer bounds
-within 2⁵³, numeric choices and continuous bounds that are doubles), and a candidate value that
-is not one is refused: no record says a value the tool rounded. An evaluator `Quantity` setting
+double, so its parameter's choices and default, and every study's search domain of it, must hold
+only numbers a double holds exactly (integer bounds within 2⁵³, numeric choices and continuous
+bounds that are doubles), and a candidate value that is not one is refused: no record says a
+value the tool rounded. An evaluator `Quantity` setting
 receives a float, the exact value scaled and then rounded once (the record keeps both, as
 written and as received); one that would be infinite, or zero or subnormal although it is not
 zero, is refused. A `float` or `int` setting receives the value unchanged.
@@ -279,14 +369,13 @@ or, ending in `/@name`, the attribute:
 parameters:
   photon_cone_separation:
     type: continuous
-    bounds: [50.0, 1000.0]
+    default: 250.0
     targets:
       reconstruction:
         file: PandoraSettingsCLD/PandoraSettingsDefault.xml
         xpath: //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
   clustering_distance:          # an attribute; in one of several samples, with an option too
     type: continuous
-    bounds: [1.0, 10.0]
     targets:
       reconstruction:
         - {file: Settings/Clustering.xml, xpath: /settings/Clustering/@distance, samples: [pion]}
@@ -352,12 +441,13 @@ The last is the easiest to misuse. An objective that the varied definition itsel
 "optimized" without a better detector: minimizing the number of cells above a threshold while
 varying that threshold favors simply raising it. k4opt records what each parameter targets and
 what each objective measures, but whether the objectives and constraints make the search
-scientifically meaningful is the physicist's to decide;
-[`cld-ecal-bindings.yaml`](../examples/problem/cld-ecal-bindings.yaml) varies a threshold and,
-for that reason, does not minimize the number of fired cells.
+scientifically meaningful is the physicist's to decide; the study
+[`cld-ecal-bindings.yaml`](../examples/workspace/studies/cld-ecal-bindings.yaml) varies a
+threshold and, for that reason, does not minimize the number of fired cells.
 
-[`cld-ecal-bindings.yaml`](../examples/problem/cld-ecal-bindings.yaml) is a runnable example with
-a target of each kind on two samples, with the command that previews a candidate of it.
+[`problems/cld-ecal-bindings.yaml`](../examples/workspace/problems/cld-ecal-bindings.yaml) is a
+runnable example with a target of each kind on two samples, with the command that previews a
+candidate of it.
 
 For the example: the checked k4geo description has `ECal_cell_size = 5.1*mm`. The constant
 is used for the `CartesianGridXY` cell size of both `ECalBarrel_o2_v01_03.xml` and
@@ -369,8 +459,9 @@ study evaluates only barrel hits.
 The events a candidate is measured on. `samples` maps a name to a sample, in the order the
 problem lists them, which is the order records and reports follow. A sample name is a label:
 lowercase letters, digits and `_`, starting with a letter, at most 64 characters
-(`gamma_10gev`), so that no two names differ only in case. Objectives, constraints and records
-refer to a sample by it, and a run directory holds each sample's work in `samples/<name>`.
+(`gamma_10gev`), so that no two names differ only in case. A study's objectives and
+constraints, and records, refer to a sample by it, and a run directory holds each sample's work
+in `samples/<name>`.
 
 A sample maps a stage to how it is made, and may also have `properties` (below) and a
 [`title`](#titles). Its stage keys may be in any order:
@@ -381,10 +472,12 @@ A sample maps a stage to how it is made, and may also have `properties` (below) 
 | `simulation` | `generation`, the candidate geometry | `ddsim` | an EDM4hep file, unless a parameter reaches the stage (see below) |
 | `reconstruction` | every event of `simulation`, the candidate geometry | `k4run`: a Gaudi job, such as CLD's reconstruction | an EDM4hep file, unless a parameter reaches the stage |
 
-Each stage has exactly one of `executor` (k4opt runs it for each candidate) and `file` (its output
-exists; a relative path is read from the directory of the problem file, and the path, size and
-SHA-256 of the file are recorded). A stage given as a file takes no other keys. An executor
-takes only its own keys:
+A stage is run by its `executor` (k4opt runs it for each candidate) or given as a `file` (its
+output exists; a relative path is read from the [workspace root](#workspaces-and-composed-files),
+and the path, size and SHA-256 of the file are recorded), not both. A stage that names neither is
+run by its stage type's default executor, the one in the table: `gun`, `ddsim`, `k4run`. Writing
+it out (`executor: ddsim`) gives the same stage, and the problem as k4opt records it always names
+it. A stage given as a file takes no other keys. An executor takes only its own keys:
 
 - `gun`: the particle gun, `particle`, `energy`, `direction` and an optional `vertex`
   ([ddsim](ddsim.md#particle-gun-generation-executor-gun)). It has no `events` or `seed`: the
@@ -541,17 +634,32 @@ samples:
 Each sample takes the shared stages as follows:
 
 - a sample that defines no such stage takes the shared one as it is;
-- a sample stage without `executor` or `file` completes the shared one key by key: its keys win,
-  a nested value (an `energy`, a `direction`) replaces the shared one whole, and nothing is
-  removed;
-- a sample stage that names `executor` or `file` replaces the shared one; none of its keys are
-  taken.
+- a sample stage completes the shared one key by key: its keys win, a nested value (an `energy`,
+  a `direction`) replaces the shared one whole, and nothing is removed. Naming the shared stage's
+  executor (or the default executor, where the shared stage names none) changes nothing;
+- a sample stage that gives a `file`, names another executor than the shared one's, or says
+  `inherit: false` replaces the shared one: none of its keys are taken, and the sample's stage
+  stands alone (run by its default executor unless it names one).
 
-A shared stage names `executor` or `file`, like any stage; a shared `file` takes no other keys,
-and a sample cannot complete it, only replace it. Every sample takes every shared stage, so a
-sample that does not use one (an event file that nothing simulates, next to a shared
-`simulation`) is an error; define that stage in the samples that use it instead. A shared stage
-that every sample replaces is an error too, and so is `stages` without `samples`.
+A shared stage is run by an executor (its default unless it names one) or given as a `file`, like
+any stage; a shared `file` takes no other keys, and a sample cannot complete it, only replace it
+(`inherit: false`, or a `file` of its own). `inherit` takes only `false`, and only in a sample's
+stage that has a shared one. Every sample takes every shared stage, so a sample that does not
+use one (an event file that nothing simulates, next to a shared `simulation`) is an error; define
+that stage in the samples that use it instead. A shared stage that every sample replaces is an
+error too, and so is `stages` without `samples`.
+
+With the shared stages above:
+
+```yaml
+samples:
+  gamma_10gev:
+    generation: {energy: {value: 10, unit: GeV}}
+    simulation: {seed: 42}                              # completes stages.simulation
+  gamma_quick:
+    generation: {energy: {value: 10, unit: GeV}}
+    simulation: {inherit: false, events: 100, seed: 7}  # ddsim with these keys alone
+```
 
 A stage is checked once completed, as if it had been written out in the sample. An error names
 both places: `samples.gamma_10gev.simulation (completing stages.simulation): missing required key
@@ -560,19 +668,25 @@ both places: `samples.gamma_10gev.simulation (completing stages.simulation): mis
 
 `stages` is only a way of writing samples. The normalized problem in records and studies holds
 each sample written out in full and no `stages`, so writing the samples out in full or sharing
-their stages gives the same problem and the same study.
+their stages gives the same problem and the same study; so does naming a default executor or
+leaving it out.
 
 ### `evaluators`
 
-Who measures a candidate: one or more evaluators. Each entry:
+Who measures a candidate: a mapping from each **binding** to the evaluator it binds and how.
+The binding is the one name of that evaluation everywhere: a study's objectives and constraints
+name it, parameter targets set its settings, and a run's record and its directory in a run are
+named after it. Letters, digits, `.`, `_` and `-`, starting with a letter or digit, and the
+bindings of a problem differ also when the case of their letters is ignored (a file system may
+fold it); not `geometry` or a stage type (`generation`, `simulation`, `reconstruction`): a run's
+record names those steps beside the evaluators. Each entry:
 
 | Key | Meaning |
 | --- | --- |
-| `name` | Logical name of a versioned evaluator, e.g. `calo.photon`. It must equal the `name` of an evaluator that `k4opt evaluate --evaluator` loads. Letters, digits, `.`, `_` and `-`, starting with a letter or digit. |
-| `as` | Optional. The name of this binding of the evaluator, `name` when not given. Objectives and constraints name a binding, and so do a run's record and the evaluator's directory in a run, so a binding name means one evaluator, and the names of a problem's bindings differ also when the case of their letters is ignored (a file system may fold it). The same grammar as `name`; not `geometry` or a stage type (`generation`, `simulation`, `reconstruction`): a run's record names those steps beside the evaluators. Needed only to bind an evaluator a second time on a sample. |
-| `version` | Version of that evaluator's contract. A string. |
-| `stage` | The pipeline stage it reads. Required when the evaluator reads one, and absent when it reads none (a cost model working from the parameters alone needs no stage). It must equal the evaluator's own `stage`, so the problem file shows what each evaluator reads. |
-| `samples` | The samples whose `stage` it measures, each on its own: one evaluation per sample, each with its own result. May be left out when the problem has one sample; an evaluator without a `stage` measures the candidate, once, and has none. The problem as k4opt records it always lists them. |
+| `implementation` | Where its class is: `FILE.py:Class`, a file of the [workspace](#workspaces-and-composed-files) (relative to its root, belonging to it), or `package.module:Class`, imported as Python imports it. Optional: a binding without one is given its class when the problem is evaluated (`k4opt evaluate --evaluator BINDING=FILE.py:Class`, `implementations={binding: cls}`), and a class given for a binding that names its own is refused. Reading, explaining or resolving a problem imports nothing; evaluating it executes the file. Several bindings may name one implementation. |
+| `version` | Optional. The version the problem expects of the implementation's contract, a string: a class that declares another is refused. The implementation's name, version, metrics and stage are its class's to declare, and the record keeps them per binding. |
+| `stage` | The pipeline stage it reads. Required when the evaluator reads one, and absent when it reads none (a cost model working from the parameters alone needs no stage). It must equal the evaluator's own `stage`, so the problem file shows what each evaluator reads, without importing it. |
+| `samples` | The samples whose `stage` it measures, each on its own: one evaluation per sample, each with its own result. A list, or a mapping from each sample to `settings` and `collections` of its own, merged key by key over the binding's (below). May be left out when the problem has one sample; an evaluator without a `stage` measures the candidate, once, and has none. The problem as k4opt records it always lists them. |
 | `collections` | The collection of the stage's file that each role the evaluator declares reads, such as `hits: ECalBarrelCollection`. Roles with a default (`particles`, read from `MCParticles`) may be left out. Only with a `stage`. |
 | `roles` | For a combined evaluator: named references to evaluations or stage files of samples. Mutually exclusive with `stage`, `samples` and `collections`; see below. |
 | `settings` | Optional. Evaluator-defined, semantically meaningful inputs (a threshold, a cut, ...). |
@@ -580,9 +694,12 @@ Who measures a candidate: one or more evaluators. Each entry:
 | `timeout` | Optional. Seconds each evaluation of this binding may take, its evaluator's creation included; the problem's `timeout` when not given ([Time limits](#time-limits)). |
 
 **Required evaluations and diagnostics.** The candidate's status is decided by its required
-evaluations alone: those whose metrics an objective or a constraint names, those of an entry
-marked `required: true`, and everything they read (the stages of their samples, the evaluations
-a combined evaluator reads, the geometry). Every other evaluation is a *diagnostic*: it runs once
+evaluations alone: in a study, those whose metrics an objective or a constraint of the study
+names, those of an entry marked `required: true`, and everything they read (the stages of their
+samples, the evaluations a combined evaluator reads, the geometry). A problem evaluated alone
+(`k4opt evaluate`, an `EvaluationSession` opened without criteria) has no objectives: there every
+evaluation is required, and the candidate is valid when all succeed. In a study, every other
+evaluation is a *diagnostic*: it runs once
 per candidate like any other, and its result is recorded, but a diagnostic that fails, is
 invalid or is blocked leaves the candidate's status, its objectives and its feasibility as they
 are. So does a stage that only diagnostics read, such as the simulation of a sample measured by
@@ -593,15 +710,16 @@ without an objective or constraint of its own, an overlap check say, therefore n
 `required: true`:
 
 ```yaml
-- name: geometry.overlaps
-  version: "1"
-  required: true        # no objective reads it, but an invalid result must make the candidate invalid
+evaluators:
+  overlaps:
+    implementation: evaluators/overlaps.py:Overlaps
+    required: true      # no objective reads it, but an invalid result must make the candidate invalid
 ```
 
 `required: false` is refused: an evaluation is already optional unless something needs it.
-`k4opt evaluate` and `k4opt optimize` list the diagnostics when they start, and the record of
-each candidate lists its `required` tasks and each diagnostic that did not succeed
-(`diagnostics`).
+`k4opt optimize` lists the diagnostics when it starts, and the record of each candidate lists
+its `required` tasks and each diagnostic that did not succeed (`diagnostics`); a standalone
+evaluation has none.
 
 **One set of stages per sample, several evaluators.** The stages of a sample run once per
 candidate, however many evaluators read them (see [Stages](evaluation.md#stages)). An evaluator's
@@ -610,14 +728,13 @@ threshold; they may select among the events of a sample but never change how the
 made. Evaluators that need other events, event counts or seeds measure another sample.
 
 **Bindings.** Each entry binds an evaluator to the problem with its own `collections` and
-`settings`. One evaluator may be bound several times, each binding with a name of its own
-(`as`): two thresholds of `calo.photon` read one simulation and are measured separately. The
-evaluator is given once on the command line, however often the problem binds it, and every
-evaluation, of every sample, gets an instance of its own. Two bindings with the same
+`settings`. One evaluator may be bound several times, each binding with a name of its own: two
+thresholds of `calo.photon` read one simulation and are measured separately. Every evaluation,
+of every binding and every sample, gets an instance of its own. Two bindings with the same
 `collections` and `settings` (their defaults filled in) on one sample measure the same twice;
-that is a warning, not an error. Two entries may share a binding name to measure other samples
-with other settings: they bind the same evaluator, version and stage, on samples that are not
-the same.
+that is a warning, not an error. One binding may measure samples with settings of their own:
+`samples` is then a mapping, and each sample's `settings` and `collections` are merged key by
+key over the binding's (its keys win).
 
 ```yaml
 samples:
@@ -631,34 +748,51 @@ samples:
     simulation: {executor: ddsim, events: 500, seed: 43, physics.list: FTFP_BERT}
 
 evaluators:
-  - name: calo.photon               # one binding, measuring both samples
-    version: "1"
+  calo.photon:                      # one binding, measuring both samples
+    implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     samples: [gamma_10gev, gamma_50gev]
     collections: {hits: ECalBarrelCollection}
     settings: {threshold: {value: 70, unit: keV}}
-  - name: calo.photon               # the same code, a second configuration on one sample
-    as: photon_200kev
-    version: "1"
+  photon_200kev:                    # the same code, a second configuration on one sample
+    implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     samples: [gamma_10gev]
     collections: {hits: ECalBarrelCollection}
     settings: {threshold: {value: 200, unit: keV}}
+```
 
-objectives:
-  - {sample: gamma_10gev, evaluator: calo.photon, stage: simulation,
-     metric: ecal_barrel.angular_residual, direction: minimize}
-  - {sample: gamma_50gev, stage: simulation,          # the one evaluator of the sample
-     metric: ecal_barrel.angular_residual, direction: minimize}
-constraints:
-  - {evaluator: photon_200kev, stage: simulation,     # the one sample of the evaluator
-     metric: ecal_barrel.fired_cells, max: 150, unit: "1"}
+and a study judging them:
+
+```yaml
+optimization:
+  objectives:
+    - {sample: gamma_10gev, evaluator: calo.photon, stage: simulation,
+       metric: ecal_barrel.angular_residual, direction: minimize}
+    - {sample: gamma_50gev, stage: simulation,          # the one evaluator of the sample
+       metric: ecal_barrel.angular_residual, direction: minimize}
+  constraints:
+    - {evaluator: photon_200kev, stage: simulation,     # the one sample of the evaluator
+       metric: ecal_barrel.fired_cells, max: 150, unit: "1"}
 ```
 
 Each sample is simulated once; there are three evaluations, `gamma_10gev/calo.photon`,
-`gamma_10gev/photon_200kev` and `gamma_50gev/calo.photon`.
+`gamma_10gev/photon_200kev` and `gamma_50gev/calo.photon`. With a threshold per sample instead,
+one binding is enough:
 
-**Metrics and their evaluations.** Every objective and constraint names the evaluation that
+```yaml
+evaluators:
+  calo.photon:
+    implementation: evaluators/calo_photon.py:CaloPhoton
+    stage: simulation
+    collections: {hits: ECalBarrelCollection}
+    settings: {threshold: {value: 70, unit: keV}}
+    samples:
+      gamma_10gev: {}                                       # 70 keV
+      gamma_50gev: {settings: {threshold: {value: 100, unit: keV}}}
+```
+
+**Metrics and their evaluations.** Every objective and constraint of a study names the evaluation that
 measures its metric: the binding (`evaluator`) and, for an evaluator that reads a stage, the
 sample it measures (`sample`). Either may be left out where the problem leaves one choice: the
 sample of an evaluator that measures only one, the evaluator of a sample that only one measures,
@@ -669,20 +803,21 @@ or `evaluator/stage/metric` for an evaluator of the candidate (a `%` or `/` with
 percent-escaped, so the stage `analysis/x` with the metric `y` is `e/analysis%2Fx/y` and never
 the stage `analysis` with the metric `x/y`; the last two parts are always stage and metric). If the
 evaluator declares its `metrics` ([evaluation](evaluation.md#writing-an-evaluator)), the metric
-must be among them and a constraint's `unit` must be the unit it declares; `k4opt evaluate`
-checks this before anything is created. An evaluator that declares none is checked when its
+must be among them and a constraint's `unit` must be the unit it declares; a session checks
+this before anything is created. An evaluator that declares none is checked when its
 result arrives. `stage` on a metric only classifies it: an evaluator may report `analysis`
 metrics without an analysis stage. An evaluator reads the files of its stage and of the stages
 before it.
 
-**Evaluator.** `name` and `version` are the label of a measurement contract. The
-evaluator owns the metric definitions and the interpretation of the stage outputs. k4opt ships
-none: the physicist writes one (the example is
-[`calo_photon.py`](../examples/evaluators/calo_photon.py)) and names it on
-the command line, `k4opt evaluate --evaluator FILE.py:Class` (once per evaluator, however many
-entries bind it), whose `name`, `version` and `stage` must equal those of each entry that binds
-it. A registry that resolves the label itself
-is deferred.
+**Evaluator.** The `name` and `version` its class declares are the label of a measurement
+contract. The evaluator owns the metric definitions and the interpretation of the stage outputs.
+k4opt ships none: the physicist writes one (the example is
+[`calo_photon.py`](../examples/workspace/evaluators/calo_photon.py)) and names it in the
+problem, `implementation: evaluators/calo_photon.py:CaloPhoton`, or gives it when evaluating,
+`--evaluator calo.photon=FILE.py:Class`. What its class declares (name, version, stage, metrics,
+artifacts, roles), and the class itself, is recorded per binding, so two classes that declare the
+same name and version stay two implementations. A registry that resolves the label itself is
+deferred.
 
 **Collections.** The roles an evaluator reads and the type of each belong to its contract, and
 the roles of its entry are checked against them before anything runs; a collection name the
@@ -706,9 +841,8 @@ declares, and the run records both. In the example:
 **Combined evaluators.** A candidate-level binding may read several samples through roles:
 
 ```yaml
-- name: calo.separation
-  as: pi0_rejection
-  version: "1"
+pi0_rejection:
+  implementation: evaluators/separation.py:Separation
   roles:
     signal: {sample: gamma_50gev, evaluator: calo.shower_shape}
     background: {sample: pi0_50gev, evaluator: calo.shower_shape}
@@ -732,20 +866,74 @@ makes it `invalid`.
 
 A combined result belongs to its binding, with no sample, for example
 `pi0_rejection/analysis/background_rejection`. The full
-[photon/pi0 example](../examples/problem/cld-ecal-pi0-rejection.yaml) runs with gun samples.
+[photon/pi0 example](../examples/workspace/problems/cld-ecal-pi0-rejection.yaml) runs with gun samples.
 Combining process yields for a physics sensitivity needs appropriate input event files and
 reconstruction; k4opt performs no implicit arithmetic across samples.
 
+### Titles
+
+A parameter and a sample of a problem, and an objective and a constraint of a study, may have a
+`title`: one line of text that
+figures, the pipeline graph and the dashboard show instead of the name (or, of an objective or a
+constraint, the metric). Units are added to it where a value is shown (`ECAL cell size [mm]`), so
+a title holds none. It is plain text: Greek letters and other Unicode characters show everywhere,
+LaTeX does not. Without one, the name is shown. The name stays what identifies the thing
+everywhere else: `--param`, records, exports and the optimizer never read a title.
+
+```yaml
+parameters:
+  ecal_cell_size:
+    title: ECAL cell size
+    # type, unit, default, targets as above
+
+samples:
+  gamma_10gev:
+    title: 10 GeV γ
+    # its stages
+```
+
+and in a study:
+
+```yaml
+optimization:
+  objectives:
+    - sample: gamma_10gev
+      metric: ecal_barrel.angular_residual
+      title: Angular residual
+      direction: minimize
+```
+
+A title is one line: a line break, also one at its end (as a YAML `|` block leaves), is refused.
+An objective's title names what is measured, not the sample it is measured on: the sample has
+a title of its own. Where two objectives (or two constraints) would be called alike, a figure adds
+the sample (`Angular residual · 10 GeV γ`), and where even that is alike, the whole label; two
+parameters titled alike are each called by the title and the name (`Cell size
+(ecal_barrel_size)`). An objective and a constraint on one metric are each called by their own
+title ([`names`](visualization.md#names)). A title is no part of the problem's identity, nor of
+the study's criteria: a study whose problem or study file gained or changed titles resumes, and
+keeps its records. A study shows the titles it and its problem had when the study was made (its
+`study.json` is written once), also the results a resume with other titles returns.
+
+## Objectives and constraints
+
+A study judges the candidates of a problem by `objectives` and `constraints`, written under its
+`optimization` ([optimization](optimization.md#study-files)); a problem has none. Each names a
+metric of an evaluation of the problem (a binding, and the sample it measures), and is read
+against the problem's bindings when the study is read, without importing an evaluator. They
+change no measurement: a study of other objectives reuses the same stages, and every candidate's
+assessment is computed from its own measurements by the criteria it was judged by, which its
+record holds ([record](record.md)).
+
 ### `objectives`
 
-A non-empty list. Each item:
+A non-empty list, the study's `optimization.objectives`. Each item:
 
 | Key | Meaning |
 | --- | --- |
 | `sample` | The sample the metric is measured on, for an evaluator that reads a stage; none for one that measures the candidate. It may be left out when the evaluator measures one sample. |
-| `evaluator` | The binding that measures the metric (its `as`, or its `name`). It may be left out when the sample (or, without one, the problem) has one evaluation, and an error lists the choices otherwise. The problem as k4opt records it, in every run and study, always names both. |
+| `evaluator` | The binding that measures the metric (its key under the problem's `evaluators`). It may be left out when the sample (or, without one, the problem) has one evaluation, and an error lists the choices otherwise. The criteria as k4opt records them, in every record and study, always name both. |
 | `stage` | Scientific classification of the measurement: `simulation`, `reconstruction`, `geometry` or `analysis`. It is not a request to run a particular pipeline step (that is the evaluator's `stage`), and it does not create separate problem types. |
-| `metric` | Metric name defined by the selected evaluator and version, e.g. `ecal_barrel.angular_residual` (measured by `calo.photon`). The part before the dot names what is measured (here the ECAL barrel); collection names appear only in `collections`. |
+| `metric` | Metric name defined by the binding's evaluator, e.g. `ecal_barrel.angular_residual` (measured by `calo.photon`). The part before the dot names what is measured (here the ECAL barrel); collection names appear only in `collections`. |
 | `title` | Optional: what figures and the dashboard call the metric ([titles](#titles)). |
 | `direction` | `minimize` or `maximize`. |
 
@@ -756,9 +944,9 @@ combined (priorities, weights, scalarization) is deferred.
 
 ### `constraints`
 
-Optional hard limits on measured quantities. Each item has `sample`, `evaluator`, `stage`,
+Optional hard limits on measured quantities, the study's `optimization.constraints`. Each item has `sample`, `evaluator`, `stage`,
 `metric` and an optional `title` as above, plus `min` and/or `max` (inclusive), `unit` where the
-metric has one, and `scale` where the problem has constraints on more than one metric (below).
+metric has one, and `scale` where the study has constraints on more than one metric (below).
 
 A constraint is judged on the central value of the measurement: `max` is satisfied when the
 value is at most the limit, `min` when it is at least the limit, and equality satisfies both.
@@ -772,11 +960,12 @@ scientifically motivated constraints of its own: whether a candidate is physical
 is the researcher's responsibility. For instance, a requirement on the photon direction:
 
 ```yaml
-constraints:
-  - stage: simulation
-    metric: ecal_barrel.angular_residual
-    max: 1.0
-    unit: mrad
+optimization:
+  constraints:
+    - stage: simulation
+      metric: ecal_barrel.angular_residual
+      max: 1.0
+      unit: mrad
 ```
 
 A limit such as this needs a baseline measurement before it means anything; in the
@@ -789,111 +978,20 @@ units or magnitudes: 2 mrad and 300 cells. `scale` is a characteristic size of t
 positive number in the unit of its limits, and an optimizer is told the margin in units of it,
 `margin / scale`, which is dimensionless. Choose it as the amount by which a violation starts
 to matter, or the spread of the metric over the search space: it says how a violation of one
-constraint weighs against a violation of another, which is a scientific choice the problem
+constraint weighs against a violation of another, which is a scientific choice the study
 states, never one k4opt makes. Once the constraints name two or more metrics, every constraint
 needs a `scale`; with one, it may be left out and counts as 1, which cannot change how its
 violations rank. It changes no verdict (a limit is satisfied or not by the physical comparison)
 and both the margin and the normalized margin are recorded
 ([assessment](record.md#assessment-objectives-limits-and-feasibility)). The scales are part of
-the problem, so of a study's identity.
-
-```yaml
-constraints:
-  - {stage: simulation, metric: ecal_barrel.angular_residual, max: 1.0, unit: mrad, scale: 0.2}
-  - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, max: 5.0e+7, unit: "1", scale: 1.0e+6}
-```
-
-### `optimization`
-
-Optional: a *nested* optimization, for when the best setting of some parameters depends on others.
-For each ECAL cell size, say, the reconstruction is tuned anew, and the cell sizes are then compared
-each at its best ([the example](../examples/nested/cld-pi0-nested.yaml)):
+the study's criteria, so a resume needs the same.
 
 ```yaml
 optimization:
-  parameters: [ecal_cell_size]            # the top level searches these
-  inner:                                  # for each of its candidates, a study of these:
-    parameters: [ecal_mip_threshold]
-    trials: 12                            # trials of each such study
-    objective: pi0.resolved               # what picks its best trial
+  constraints:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, max: 1.0, unit: mrad, scale: 0.2}
+    - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, max: 5.0e+7, unit: "1", scale: 1.0e+6}
 ```
-
-Each parameter is declared once, under `parameters`, and listed in the `parameters` of exactly one
-level. `inner` holds the next level down, and may hold another `inner` in turn. Without `inner`, or
-without the block, the problem is an ordinary one: one study searches every parameter.
-
-| Key | Where | Meaning |
-| --- | --- | --- |
-| `parameters` | every level | The parameters the level searches; the levels above fix theirs. |
-| `trials` | inner levels | How many trials each study of the level runs before its best is chosen. It changes what the level above measures (the best of 20 is not the best of 200), so it is part of the problem. The top level's budget is the run's: `k4opt optimize --trials`. |
-| `objective` | inner levels | Picks the best (feasible) trial of each study of the level: an objective of the problem, by its metric or its label, or any metric an evaluator of the problem measures, as a mapping with `sample`, `evaluator`, `stage`, `metric` and `direction`, as an objective has. It may be left out when the problem has one objective, which then picks. |
-
-**What judges a candidate at each level.** The top level is judged by the problem's `objectives`
-(one or several: a Pareto front) and `constraints`; an inner level by its `objective` and the
-problem's `constraints`. A metric only an inner level names stays out of the top level's front:
-tune the tracking for its efficiency, say, and compare detectors on their sensitivity and cost.
-Every evaluation measures whatever any level names of it; which evaluations are required (decide
-the candidate's status) follows from the level's own criteria.
-
-**What runs at each level.** At the top, every evaluation runs, and those its criteria do not read
-are diagnostics, recorded but deciding nothing. At a level below, only what its criteria and the
-evaluators marked `required: true` read runs, with the stages they read: its studies run many
-trials each, and an expensive analysis only the top level reads would otherwise run in every one
-of them. In the ECAL study, say, the readout cost only the top level compares is not computed in
-the inner trials, while the reconstruction the threshold reaches is, in each of them, on a simulation
-made once per geometry, every other trial reusing it.
-An evaluation runs as a whole: one that measures both a cheap metric an inner level reads and an
-expensive one only the top reads runs whole at the inner level too, so split such work into two
-evaluators to keep the expensive part at the top.
-
-**New events.** The best trial of each inner study is evaluated once more on new events (its seeds
-derived, [replicates](execution.md#k4opt-evaluate)) before its level above is told it, since the
-best of many trials on the same events looks better than it is. So every sample must make its events
-from its seeds: a stage given as a `file` (HepMC generation, a given simulation) is refused under
-`inner`. A reconstruction's random numbers are new only if it has a `seed`
-([k4run](k4run.md#random-numbers)); `k4opt problem explain` warns of one that has none.
-
-`k4opt problem explain PROBLEM --trials N` says all this for a problem, and at most what it runs if
-every stage succeeds, with nothing run and no Key4hep needed ([optimization](optimization.md#what-a-study-will-do-k4opt-problem-explain)).
-[Nested studies](optimization.md#nested-studies) says how they run, resume and read back.
-
-### Titles
-
-A parameter, a sample, an objective and a constraint may have a `title`: one line of text that
-figures, the pipeline graph and the dashboard show instead of the name (or, of an objective or a
-constraint, the metric). Units are added to it where a value is shown (`ECAL cell size [mm]`), so
-a title holds none. It is plain text: Greek letters and other Unicode characters show everywhere,
-LaTeX does not. Without one, the name is shown. The name stays what identifies the thing
-everywhere else: `--param`, records, exports and the optimizer never read a title.
-
-```yaml
-parameters:
-  ecal_cell_size:
-    title: ECAL cell size
-    # type, bounds, unit, targets as above
-
-samples:
-  gamma_10gev:
-    title: 10 GeV γ
-    # its stages
-
-objectives:
-  - sample: gamma_10gev
-    metric: ecal_barrel.angular_residual
-    title: Angular residual
-    direction: minimize
-```
-
-A title is one line: a line break, also one at its end (as a YAML `|` block leaves), is refused.
-An objective's title names what is measured, not the sample it is measured on: the sample has
-a title of its own. Where two objectives (or two constraints) would be called alike, a figure adds
-the sample (`Angular residual · 10 GeV γ`), and where even that is alike, the whole label; two
-parameters titled alike are each called by the title and the name (`Cell size
-(ecal_barrel_size)`). An objective and a constraint on one metric are each called by their own
-title ([`names`](visualization.md#names)). A title is no part of the problem's identity: a study
-whose problem gained or changed titles resumes, and keeps its records. A study shows the titles
-its problem had when the study was made (its `study.json` is written once), also the results a
-resume with other titles returns.
 
 ## Time limits
 
@@ -909,7 +1007,7 @@ samples:
   gamma_10gev:
     simulation: {executor: ddsim, events: 1000, seed: 42, timeout: 7200}
 evaluators:
-  - {name: calo.photon, version: "1", stage: simulation, timeout: 600}
+  calo.photon: {implementation: evaluators/calo_photon.py:CaloPhoton, stage: simulation, timeout: 600}
 ```
 
 The limits are part of the problem, so of a study's identity: a study is judged under one set of
@@ -923,7 +1021,7 @@ fixed limit of 10 minutes in a worker.
 
 ## Metrics are defined by the evaluator
 
-A metric name alone does not make two studies measure the same thing. The evaluator and
+A metric name alone does not make two studies measure the same thing. The evaluator and its
 version must define each metric precisely: meaning, unit, estimator, event selection and
 thresholds, and the uncertainty and statistical conventions. For the example, the evaluator
 defines a fired cell (a deposit of at least 70 keV), the measured direction (from the photon's
@@ -937,13 +1035,14 @@ all to tell nearby showers apart in particle flow, which needs reconstruction.
 They are named so the YAML sections have a clear home. The evaluator contract (`Evaluator`,
 `EvaluationRequest`, `EvaluationResult`, `Measurement`, `EvaluationRecord`) is implemented in
 `k4opt.evaluation`, see [evaluation.md](evaluation.md), and `k4opt evaluate` evaluates one
-candidate with the evaluators named on the command line; from Python, an `EvaluationSession`
+candidate with the evaluators the problem binds; from Python, an `EvaluationSession`
 evaluates many, one after another. A registry, a `Run` that records a campaign and a store of
-records do not exist yet, and `load_problem()` neither resolves nor runs an evaluator.
+records do not exist yet, and `load_problem()` neither imports nor runs an evaluator.
 
 | Concept | Role |
 | --- | --- |
-| `Problem` | The scientific definition: parameters, objectives, constraints. It does not change when the stack or the executor options change. |
+| `Problem` | The scientific definition of what is evaluated: parameters (types, choices, defaults, targets), samples, evaluator bindings. It does not change when the stack or the executor options change, nor when a study searches it otherwise. |
+| `Study` | What to optimize of a problem: search domains, held values, objectives, constraints, levels, strategy and budget ([optimization](optimization.md#study-files)). |
 | `Evaluator` | A curated, versioned component. Receives a candidate configuration and the outputs of the stages of a sample it reads, returns measurements with uncertainties, a status and provenance; the stages run the Key4hep tools. |
 | `EvaluationRecord` | One evaluator's result for one candidate in one context. Parameter variations belong here: one unchanged problem evaluates many candidate geometries. |
 | `Run` | One execution session producing records, for example one optimization campaign or one manual scan. |
@@ -970,16 +1069,31 @@ adjudicate the user's scientific choices.
 
 ## Identity and provenance
 
-Three identities are kept separate, even though the draft YAML shows them in one file:
+Four identities are kept separate:
 
-1. **Problem identity**: parameters (domains and targets), objectives, constraints; not the
-   problem's `name` or any [title](#titles), which only name things for a reader.
-2. **Evaluation context identity**: everything that can change what a measurement means
-   for the same candidate: the [software](software.md) it ran on, geometry, the
-   evaluators' names, versions, `collections` and `settings`, and each sample's stages: their
-   executors, `events`, `seed`, the gun or file, and the exact executor options. Changing the nightly or a ddsim
-   option does not change the problem, but it **does** change the context.
-3. **Run identity**: one execution session.
+1. **Problem identity**: parameters (types, choices, defaults and targets), the workflow of each
+   sample, the evaluator bindings with their settings, collections and roles; not the problem's
+   `name` or any [title](#titles), which only name things for a reader, and not where its
+   implementations or its workspace are.
+2. **Study configuration**: the search domains, the values held (defaults included), the
+   objectives and constraints with their scales, the levels with their budgets and objectives;
+   the strategy is recorded beside it. A resume compares both with the study's own
+   ([optimization](optimization.md#resuming-a-study)); none of them is part of a stage's
+   signature, so studies of one problem share stages.
+3. **Evaluation context identity**: everything that can change what a measurement means
+   for the same candidate: the [software](software.md) it ran on, geometry, each binding's
+   implementation (its class, the name and version it declares, its source), `collections` and
+   `settings`, and each sample's stages: their executors, `events`, `seed`, the gun or file, and
+   the exact executor options. Changing the nightly or a ddsim option does not change the
+   problem, but it **does** change the context.
+4. **Run identity**: one execution session.
+
+A problem and a study each have three representations: the runtime models, with their locations
+(`ProblemSpec`, `StudySpec`, which know their workspace); what `summary.json` and `study.json`
+record (no top budget, no location) and a resume compares (no titles either); and the portable
+form a study's JSON export and a publication hold, which also leaves out where each
+implementation, workspace and source file is (the files a study was composed of are named
+relative to their workspace).
 
 Four versions identify different things and are never substituted for one another; all
 are recorded in provenance:
@@ -988,7 +1102,7 @@ are recorded in provenance:
 | --- | --- |
 | `schema_version` | how the problem YAML is interpreted |
 | the software's `id` | the build of the stack (DD4hep, Geant4, EDM4hep, k4geo, ...), the system and the variables ([software](software.md)) |
-| `evaluators[*].version` | the definition and implementation of an evaluation procedure and its metrics |
+| an evaluator's `version` | the definition and implementation of an evaluation procedure and its metrics, as its class declares it (`evaluators.<binding>.version` only checks it) |
 | geometry fingerprint | the exact materialized detector input |
 
 A candidate is identified by the problem's definition and its key (each parameter's name, kind
@@ -998,48 +1112,60 @@ against it ([record](record.md)). The geometry fingerprint identifies the geomet
 candidates that differ only in a ddsim option or an evaluator setting share it, and differ in
 their key and in what they configure.
 
-A bare evaluator `version: "1"` is fine for this proposal, but it must eventually resolve to
+A bare evaluator version `"1"` is fine for this proposal, but it must eventually resolve to
 a precise implementation revision (for example a release of the package that ships the
 evaluator), and that revision is what the record stores.
 
 Provenance recorded per evaluation: `k4opt evaluate` writes the geometry snapshot fingerprint,
 each attribute the candidate changed (with its parameter, file, locator and values), what the
 geometry's external references read (see [Fingerprint](geometry.md#fingerprint)), each
-evaluator's identity, version, stage,
+binding's implementation (its class, the name, version and stage it declares), its
 settings and the import-time SHA-256 of the file defining its class, the executed `ddsim`
 command (which holds the options in
 order), the size and SHA-256 of every given or supplied file and of the files options name, the
 k4opt version with the SHA-256 of its code, and the active stack to `summary.json`
 ([evaluators](execution.md#k4opt-evaluate)).
-The normalized problem definition is kept in the summary, so later edits to the YAML cannot
-change the parameter domains, objectives or constraints recorded for an earlier run.
+The normalized problem definition is kept in the summary, and so are the criteria the
+candidate was judged by (`null` for a standalone evaluation), so later edits to the YAML cannot
+change the parameters, objectives or constraints recorded for an earlier run.
 The resolved versions of the individual Key4hep packages are not recorded yet.
 
-A candidate is checked against the parameter domains above before it is evaluated, by
-`k4opt evaluate` and the internal bridge behind it that produces an `EvaluationRecord`; see
-[Evaluation contract](evaluation.md#problem-evaluator-record).
+A candidate is checked against the parameters' values (each a value of its parameter) before
+it is evaluated, by `k4opt evaluate` and the internal bridge behind it that produces an
+`EvaluationRecord`; see [Evaluation contract](evaluation.md#problem-evaluator-record). A study's
+search domains are a study's check: a strategy's proposal outside them is refused, while a value
+given to `k4opt evaluate` may lie anywhere its parameter allows. Intrinsic validity (the
+problem's), domain membership (the study's) and feasibility (the constraints') are three checks,
+made in three places.
 
 ## Validation and Python API
 
 `k4opt.problem` turns a file into immutable, typed models. `load_problem(path)` is the
-complete loading operation: it validates the YAML **and** resolves its geometry. It locates
+complete loading operation: it composes the file in its
+[workspace](#workspaces-and-composed-files) (the root found from the file, or given as `root`),
+validates it **and** resolves its geometry. It locates
 `geometry` in the active k4geo tree (`$K4GEO` for a relative path), discovers the
 geometry catalog once, including reachable XML includes, and resolves every
 `geometry` target of a parameter against it, each to an attribute of its own. It fails with a clear error if the geometry
 cannot be located or read, or if a target is missing, malformed or ambiguous. The result is
-the declarative problem alone; an evaluation session keeps the discovered geometry and the
-resolved targets, whose current XML values stay raw text (`5.1*mm`).
+the declarative problem alone; `resolve_problem(path)` keeps what it resolved (the workspace
+root, the files the problem was composed of, the discovered geometry, the attribute each
+parameter sets, and each default, `default: geometry` read from it), as an evaluation session
+does. The resolved targets' current XML values stay raw text (`5.1*mm`).
 
-`parse_problem(data)` only validates an already-decoded specification. It is pure: it
-touches neither the file system nor a geometry tree and needs no Key4hep installation.
+`read_problem(path)` composes and validates a file without reading its geometry, as a study and
+`k4opt explain` read their problem: no Key4hep is needed, and a geometry target that does not
+resolve is not noticed. `parse_problem(data)` only validates an already-decoded specification.
+It is pure: it touches neither the file system nor a geometry tree and needs no Key4hep
+installation. None of them imports an evaluator.
 
 ```python
 from k4opt.problem import load_problem, parse_problem
 
-problem = load_problem("problem.yaml")  # UTF-8 YAML file; geometry and targets resolved
-problem.parameters[0].bounds  # (2.5, 20.0)
+problem = load_problem("problems/cld-ecal-granularity.yaml")  # geometry and targets resolved
+problem.parameters[0].unit, problem.parameters[0].geometry_default  # ("mm", True)
 problem.samples["gamma_10gev"].stages["simulation"].options  # {"physics.list": "FTFP_BERT"}
-problem.objectives[0].label  # "gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual"
+problem.evaluators[0].binding, problem.evaluators[0].implementation  # "calo.photon", "evaluators/..."
 data = problem.to_dict()  # plain JSON-compatible data, a fresh copy each call
 assert parse_problem(data) == problem  # parse already-decoded data, no file needed
 ```
@@ -1047,72 +1173,82 @@ assert parse_problem(data) == problem  # parse already-decoded data, no file nee
 `$K4GEO` must point at the intended installed geometry tree: the geometry comes from the active
 environment, whose build every record names ([software](software.md)), and a resolved target is no
 proof that it is physically valid. The
-[CLD example](../examples/problem/cld-ecal-granularity.yaml) loads only where a suitable CLD
-geometry is installed.
+[CLD example](../examples/workspace/problems/cld-ecal-granularity.yaml) loads only where a
+suitable CLD geometry is installed.
 
 A target that exists in several reachable files cannot be selected in `v1alpha1`, which has
 no per-file disambiguator; loading reports every candidate instead of choosing one.
 
-What is checked, with the location of the first problem in the message
-(`parameters.ecal_cell_size.bounds: low must be smaller than high, ...`):
+What is checked, with the location of the first problem in the message, and the file and line
+for a value of an included file (`parameters.ecal_cell_size.default: ... (in
+parameters/cld/geometry.yaml, line 12)`):
 
 - `schema_version` is exactly `k4opt.problem/v1alpha1`; unknown keys are rejected in every
   section the schema defines (not inside an evaluator's `settings`), as are wrong types.
-- `samples`: at least one, each named as above; every key of a sample is a stage type with
-  exactly one of `executor` (one the stage allows) and `file`; the particle gun's keys and the
+- `samples`: at least one, each named as above; every key of a sample is a stage type with at
+  most one of `executor` (one the stage allows; its default without) and `file`; the particle gun's keys and the
   ddsim options are checked as they will be passed on ([ddsim](ddsim.md)); `events` (a positive
   integer, required by ddsim) and `seed` (an integer) only where the executor takes them; and
   each sample's stages fit together and fit the evaluators that measure it (see
   [`samples`](#samples)).
-- Identifiers (`name`, `entry`, evaluator names and versions, `stage`, `metric`, units, ...)
+- Identifiers (`name`, `entry`, bindings and versions, `stage`, `metric`, units, ...)
   are non-empty strings and are never trimmed or changed. `name` is optional and defaults to
   the file name when loaded from a file.
-- `evaluators` lists at least one evaluator, each with `name` and `version` and optionally the
-  `stage` it reads, the `samples` it measures (each once, each a sample of the problem; only with
-  a `stage`) and its binding name `as`; names are made of letters, digits, `.`, `_` and `-`,
-  starting with a letter or digit; a binding name names one evaluator, version and stage, binds
-  a sample once, and differs from the others whatever the case of its letters. `collections`
-  maps roles to non-empty collection names and needs a `stage`.
+- `evaluators` binds at least one evaluator, each by a binding made of letters, digits, `.`,
+  `_` and `-`, starting with a letter or digit, that differs from the others whatever the case
+  of its letters; optionally with its `implementation` (`FILE.py:Class`, a workspace reference,
+  or `package.module:Class`; checked as written, never imported), an expected `version`, the
+  `stage` it reads and the `samples` it measures (each once, each a sample of the problem; only
+  with a `stage`). `collections` maps roles to non-empty collection names and needs a `stage`.
   Booleans are not numbers anywhere.
+- `parameters`: a `default` is a value of its parameter; `default: geometry` only for a numeric
+  parameter with a geometry target, and a plain number in its unit where the geometry holds it
+  (checked when the problem is loaded with its geometry).
+- Local paths (an `!include`, an `implementation`, a stage's `file`, a reconstruction's
+  `directory`, `options` and `data`) are workspace references: relative without `..`, or, for
+  data, absolute, `~` or `$VARIABLE`.
 - `settings` may hold any nested data made of `null`, booleans, numbers, strings, lists and
   mappings with string keys. Non-finite numbers, dates, binary data, sets and
   self-referencing YAML aliases are rejected, because they could not be recorded.
-- Objectives have a `minimize`/`maximize` direction and at least one is required. A
+- A study's objectives have a `minimize`/`maximize` direction and at least one is required. A
   constraint has `min` and/or `max`, with `min <= max`. Each names an evaluation of the problem
   (a binding and the sample it measures), or leaves out what the problem leaves one choice for.
   Duplicate parameters, objectives (same `sample`, `evaluator`, `stage` and `metric`) and
   constraints (the same) are rejected; an objective and a constraint
-  may name the same metric.
+  may name the same metric. They are checked when the study is read.
 - Duplicate YAML mapping keys, non-string keys, YAML tags that construct Python objects,
   invalid UTF-8 and unreadable files are reported as `ProblemConfigError`.
 
 What is not checked: that the Key4hep version is installed or matches the active geometry,
 that the evaluator, its settings or the metrics are defined, that units are consistent, that
-ddsim knows an option's name and value (it reports that when it starts), and that bounds or
-limits make scientific sense.
+ddsim knows an option's name and value (it reports that when it starts), and that a study's
+domains or limits make scientific sense.
 There is no fingerprint of a problem yet.
 
 ## Deferred
 
 Out of scope until later increments: evaluating many candidates from the command line (`k4opt
 evaluate` takes one; an `EvaluationSession` takes many from Python); the evaluator registry (the
-evaluator is named on the command line) and metric metadata beyond units; an analysis stage;
+problem names each implementation's file or module) and metric metadata beyond units; an
+analysis stage;
 steering files for ddsim (refused until they can be captured, as a reconstruction's directory
 is); a problem fingerprint; a multi-objective strategy beyond the Pareto front; samples entering
 at any stage, and chained combined evaluators; branches of the stages (truth and pattern-
 recognition tracking as two reconstructions of one simulation); a reconstruction of part of the
 events, or on several threads (a Gaudi Hive job counts as one processor); a parameter with a
 unit that sets a reconstruction option, a nested setting, a file option, `events`, `seed` or
-`numberOfThreads`; derived parameters and transforms (a log scale); a named baseline
-candidate (an evaluation of the unmodified geometry is the natural baseline for validating
-bounds and constraint limits: it would be a candidate like any other, configured as every
-candidate is, which is why a target holds no value of its own); a problem without a
-geometry.
+`numberOfThreads`; derived parameters and transforms (a log scale); numeric bounds of a
+parameter's own (its values are limited by what its destinations take, and a study's domain);
+conditional search spaces and a language of constraints between parameters; evaluation
+protocols (replicates, validation, systematics) and software built for each candidate; a problem
+without a geometry. The defaults are the baseline: `k4opt evaluate` without `--param` evaluates
+them, a candidate like any other, configured as every candidate is, which is why a target holds
+no value of its own.
 
 ## Unresolved choices
 
-- **Value and unit composition.** `unit: mm` is declared next to numeric bounds, while the
-  XML holds `5.1*mm`. `k4opt evaluate` writes `<value>*<unit>` for a fixed list of DD4hep
+- **Value and unit composition.** `unit: mm` is declared for the parameter's numbers, while the
+  XML holds `5.1*mm` (`default: geometry` reads only a plain number in that unit). `k4opt evaluate` writes `<value>*<unit>` for a fixed list of DD4hep
   units; whether more units, or a check against the unit of the original XML expression, are
   needed is open.
 - **Quantity notation in `settings` and stages.** The convention is a number with an explicit
@@ -1125,4 +1261,4 @@ geometry.
   on a measurement with an uncertainty. k4opt compares the central value and records the
   uncertainty next to it, the same for every optimizer. Whether satisfaction should instead be
   required at some confidence is undecided: such a rule would depend on the number of events,
-  and it belongs in the problem so that results stay comparable across optimizers.
+  and it belongs in the study's criteria so that results stay comparable across strategies.

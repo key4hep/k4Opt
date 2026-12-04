@@ -1,13 +1,16 @@
 """Problem component: the declarative definition of a detector optimization problem.
 
 Reads and strictly validates a ``k4opt.problem/v1alpha1`` YAML document into immutable,
-typed models: the parameters (each a domain, and the destinations its value is written into: an
-attribute of the geometry, an option of a stage, a setting of an evaluator), the named
-``samples`` a candidate is measured on (each with its
-pipeline stages, each stage run by an executor or given as a file), the ``evaluators`` (named
-bindings of evaluator implementations, each measuring its samples or the candidate, or combining
-the evaluations of several samples by role, :class:`Reference`) and the
-objectives and constraints, each on a metric of one evaluation (:class:`MetricRef`).
+typed models: the parameters (each of a kind, with an optional reference value, ``default``, and
+the destinations its value is written into: an attribute of the geometry, an option of a stage, a
+value in a file of a stage, a setting of an evaluator), the named ``samples`` a candidate is
+measured on (each with its pipeline stages, each stage run by an executor or given as a file),
+and the ``evaluators`` (bindings of evaluator implementations, keyed by binding, each measuring
+its samples or the candidate, or combining the evaluations of several samples by role,
+:class:`Reference`). What to optimize of a problem is a study's (:mod:`k4opt.optimization`): the
+search domains (:class:`Domain`, :mod:`k4opt.problem.domains`) and the objectives and constraints,
+each on a metric of one evaluation (:class:`MetricRef`), read against a problem by
+:func:`k4opt.problem.config.objectives_of` and :func:`~k4opt.problem.config.constraints_of`.
 A problem file may be composed of several (``!include``, ``!join``: :func:`k4opt.yamlio.compose`),
 and every relative path it names is relative to its workspace root (:mod:`k4opt.workspace`).
 ``load_problem`` also resolves the geometry and every geometry destination in the active k4geo
@@ -20,7 +23,7 @@ Typical use::
     from k4opt.problem import load_problem
 
     problem = load_problem("problem.yaml")
-    print(problem.parameters[0].bounds, problem.parameters[0].targets, problem.evaluators[0].name)
+    print(problem.parameters[0].default, problem.parameters[0].targets, problem.bindings)
     data = problem.to_dict()  # plain JSON-compatible data
 
 Candidates of a problem are evaluated by :class:`k4opt.execution.EvaluationSession`, and what

@@ -13,7 +13,10 @@ import pytest
 import yaml
 
 from k4opt.problem import ProblemConfigError, parse_problem
+from k4opt.problem.config import objectives_of
 from tests.support.problems import two_samples
+
+SHOWER = "calo.single_particle_shower"
 
 Write = Callable[..., Path]
 EXAMPLE = (
@@ -41,6 +44,19 @@ def reject(data: object, message: str) -> None:
     """Assert that ``data`` is refused with ``message`` (a literal fragment)."""
     with pytest.raises(ProblemConfigError, match=re.escape(message)):
         parse_problem(data)
+
+
+def objective(**owner: str) -> dict[str, str]:
+    """A study's objective ``a.rms`` of the simulation, of the evaluation ``owner`` names."""
+    return owner | {"stage": "simulation", "metric": "a.rms", "direction": "minimize"}
+
+
+def refused(doc: dict[str, Any], objectives: list[dict[str, str]], message: str) -> None:
+    """Assert that a study's ``objectives`` of the problem ``doc`` are refused with
+    ``message``."""
+    spec = parse_problem(doc)
+    with pytest.raises(ProblemConfigError, match=re.escape(message)):
+        objectives_of(spec, objectives)
 
 
 # --- stages ----------------------------------------------------------------------------
@@ -91,7 +107,7 @@ def test_a_generation_file_replaces_the_gun(doc: dict[str, Any]) -> None:
 
 def test_an_evaluator_may_read_only_the_generation(doc: dict[str, Any]) -> None:
     del doc["samples"]["gamma"]["simulation"]
-    doc["evaluators"][0]["stage"] = "generation"
+    doc["evaluators"][SHOWER]["stage"] = "generation"
     assert list(parse_problem(doc).samples["gamma"].stages) == ["generation"]
 
 
@@ -122,12 +138,9 @@ def test_parsing_never_runs_a_subprocess(
             "samples.gamma.simulation: must be a mapping, got str",
         ),
         (
-            lambda s: s["simulation"].pop("executor"),
-            "samples.gamma.simulation: needs exactly one of 'executor' (k4opt runs it) and 'file'",
-        ),
-        (
             lambda s: s["generation"].update(file="zh.hepmc"),
-            "samples.gamma.generation: needs exactly one",
+            "samples.gamma.generation: needs one of 'executor' (k4opt runs it; the stage's default "
+            "without either) and 'file' (its output exists)",
         ),
         (
             lambda s: s.update(generation={"file": "zh.hepmc", "particle": "e-"}),
@@ -223,13 +236,14 @@ def test_stage_errors(
     ("edit", "message"),
     [
         (
-            lambda d: d["evaluators"][0].update(stage="analysis"),
-            "evaluators[0].stage: must be one of ['generation', 'simulation', 'reconstruction'], "
+            lambda d: d["evaluators"][SHOWER].update(stage="analysis"),
+            f"evaluators.{SHOWER}.stage: must be one of ['generation', 'simulation', "
+            "'reconstruction'], "
             "got 'analysis'",
         ),
         (
             lambda d: d["samples"]["gamma"].pop("simulation"),
-            "evaluators[0].stage: sample gamma defines no simulation stage; add "
+            f"evaluators.{SHOWER}.stage: sample gamma defines no simulation stage; add "
             "samples.gamma.simulation",
         ),
         (
@@ -248,12 +262,12 @@ def test_stage_errors(
             "use k4opt evaluate --input gamma/simulation=FILE",
         ),
         (
-            lambda d: d["evaluators"][0].update(stage="generation"),
+            lambda d: d["evaluators"][SHOWER].update(stage="generation"),
             "samples.gamma.simulation: is not used: no evaluator of the sample reads it, no "
             "role, and no stage that runs",
         ),
         (
-            lambda d: d["evaluators"][0].pop("stage"),
+            lambda d: d["evaluators"][SHOWER].pop("stage"),
             "samples.gamma: is measured by no evaluator; list it in the samples of one, have a "
             "role read one of its stages, or remove it",
         ),
@@ -272,14 +286,13 @@ def test_the_stages_fit_together_and_fit_the_evaluators(
 def test_an_evaluator_measures_each_sample_it_lists(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
     doc["samples"] = dict(reversed(list(doc["samples"].items())))  # the document's order is kept
-    doc["objectives"].append({"sample": "pion", "stage": "simulation", "metric": "a.rms"})
-    doc["objectives"][-1]["direction"] = "maximize"
     problem = parse_problem(doc)
     assert list(problem.samples) == ["pion", "gamma"]
     assert problem.samples["pion"].stages["generation"].options["particle"] == "pi-"
     assert problem.evaluators[0].samples == ("gamma", "pion")
     # the same metric of one evaluator on two samples: two objectives, not a duplicate
-    assert [o.label for o in problem.objectives] == [
+    found = objectives_of(problem, [objective(sample="gamma"), objective(sample="pion")])
+    assert [o.label for o in found] == [
         "gamma/calo.single_particle_shower/simulation/a.rms",
         "pion/calo.single_particle_shower/simulation/a.rms",
     ]
@@ -316,31 +329,31 @@ def test_a_sample_name_may_have_64_characters(doc: dict[str, Any]) -> None:
         (lambda d: d["samples"].update(gamma={}), "samples.gamma: must define its stages"),
         (lambda d: d["samples"].update(gamma="ddsim"), "samples.gamma: must be a mapping"),
         (
-            lambda d: d["evaluators"][0].update(samples=["pion"]),
-            "evaluators[0].samples[0]: the problem has no sample 'pion'; its samples are gamma",
+            lambda d: d["evaluators"][SHOWER].update(samples=["pion"]),
+            f"evaluators.{SHOWER}.samples[0]: the problem has no sample 'pion'; its samples are "
+            "gamma",
         ),
         (
-            lambda d: d["evaluators"][0].update(samples=["gamma", "gamma"]),
-            "evaluators[0].samples[1]: 'gamma' is listed twice",
+            lambda d: d["evaluators"][SHOWER].update(samples=["gamma", "gamma"]),
+            f"evaluators.{SHOWER}.samples[1]: 'gamma' is listed twice",
         ),
         (
-            lambda d: d["evaluators"][0].update(samples=[]),
-            "evaluators[0].samples: must list at least one sample",
+            lambda d: d["evaluators"][SHOWER].update(samples=[]),
+            f"evaluators.{SHOWER}.samples: must list at least one sample",
         ),
         (
-            lambda d: d["evaluators"][0].update(samples="gamma"),
-            "evaluators[0].samples: must be a list, got str",
+            lambda d: d["evaluators"][SHOWER].update(samples="gamma"),
+            f"evaluators.{SHOWER}.samples: must be a list, got str",
         ),
         (
-            lambda d: d["evaluators"].append(
-                {"name": "cost", "version": "1", "samples": ["gamma"]}
-            ),
-            "evaluators[1].samples: an evaluator measures samples at the stage it reads; add "
+            lambda d: d["evaluators"].update(cost={"samples": ["gamma"]}),
+            "evaluators.cost.samples: an evaluator measures samples at the stage it reads; add "
             "that stage, or remove samples to measure the candidate",
         ),
         (
             lambda d: d.pop("samples"),
-            "evaluators[0]: it reads the simulation stage of a sample, but the problem has no "
+            f"evaluators.{SHOWER}: it reads the simulation stage of a sample, but the problem has "
+            "no "
             "samples",
         ),
     ],
@@ -354,10 +367,11 @@ def test_sample_errors(
 
 def test_an_evaluator_of_several_samples_must_list_those_it_measures(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
-    del doc["evaluators"][0]["samples"]
+    del doc["evaluators"][SHOWER]["samples"]
     reject(
         doc,
-        "evaluators[0]: the problem has the samples gamma, pion; add samples: with those this "
+        f"evaluators.{SHOWER}: the problem has the samples gamma, pion; add samples: with those "
+        "this "
         "evaluator measures",
     )
 
@@ -366,11 +380,11 @@ def test_every_sample_is_measured_and_has_the_stage_its_evaluators_read(
     doc: dict[str, Any],
 ) -> None:
     doc = two_samples(doc)
-    doc["evaluators"][0]["samples"] = ["gamma"]
+    doc["evaluators"][SHOWER]["samples"] = ["gamma"]
     reject(doc, "samples.pion: is measured by no evaluator")
-    doc["evaluators"][0]["samples"] = ["gamma", "pion"]
+    doc["evaluators"][SHOWER]["samples"] = ["gamma", "pion"]
     del doc["samples"]["pion"]["simulation"]
-    reject(doc, "evaluators[0].stage: sample pion defines no simulation stage")
+    reject(doc, f"evaluators.{SHOWER}.stage: sample pion defines no simulation stage")
 
 
 def test_the_stages_of_each_sample_are_checked_on_their_own(doc: dict[str, Any]) -> None:
@@ -382,51 +396,84 @@ def test_the_stages_of_each_sample_are_checked_on_their_own(doc: dict[str, Any])
     reject(doc, "samples.pion.generation.seed: gun runs inside samples.pion.simulation")
 
 
-def test_one_binding_may_measure_samples_with_other_settings(doc: dict[str, Any]) -> None:
+def test_one_binding_may_measure_samples_with_settings_of_their_own(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
-    first = doc["evaluators"][0]
-    first["samples"] = ["gamma"]
-    doc["evaluators"].append(first | {"samples": ["pion"], "settings": {"collection": "Other"}})
-    doc["objectives"].append(
-        {"sample": "pion", "stage": "simulation", "metric": "a.rms", "direction": "maximize"}
-    )
+    entry = doc["evaluators"][SHOWER]
+    entry["collections"] = {"hits": "ECalBarrelCollection"}
+    # each sample's own merged key by key over the binding's: pion has another collection, and
+    # gamma, like a third with nothing of its own, the binding's
+    entry["samples"] = {
+        "gamma": None,
+        "pion": {"settings": {"threshold": 2}, "collections": {"hits": "Other"}},
+    }
     problem = parse_problem(doc)
-    assert [(e.binding, e.samples) for e in problem.evaluators] == [
-        ("calo.single_particle_shower", ("gamma",)),
-        ("calo.single_particle_shower", ("pion",)),
+    assert [
+        (e.binding, e.samples, dict(e.settings), dict(e.collections)) for e in problem.evaluators
+    ] == [
+        (
+            SHOWER,
+            ("gamma",),
+            {"collection": "ECalBarrelCollection"},
+            {"hits": "ECalBarrelCollection"},
+        ),
+        (
+            SHOWER,
+            ("pion",),
+            {"collection": "ECalBarrelCollection", "threshold": 2},
+            {"hits": "Other"},
+        ),
     ]
-    assert [o.sample for o in problem.objectives] == ["gamma", "pion"]
-    assert parse_problem(problem.to_dict()) == problem
+    assert problem.bindings == (SHOWER,)  # one binding: one name in tasks, records and metrics
+    found = objectives_of(problem, [objective(sample="gamma"), objective(sample="pion")])
+    assert [o.evaluator for o in found] == [SHOWER, SHOWER]
+    data: Any = problem.to_dict()
+    assert data["evaluators"][SHOWER]["samples"] == {
+        "gamma": {
+            "settings": {"collection": "ECalBarrelCollection"},
+            "collections": {"hits": "ECalBarrelCollection"},
+        },
+        "pion": {
+            "settings": {"collection": "ECalBarrelCollection", "threshold": 2},
+            "collections": {"hits": "Other"},
+        },
+    }
+    assert parse_problem(data) == problem
+    # samples alike in what they are given are one entry, listed as samples are
+    entry["samples"] = {"gamma": {}, "pion": {}}
+    (alike,) = parse_problem(doc).evaluators
+    assert alike.samples == ("gamma", "pion")
+    assert parse_problem(doc) == parse_problem(
+        doc | {"evaluators": {SHOWER: entry | {"samples": ["gamma", "pion"]}}}
+    )
 
 
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("samples", "message"),
     [
+        ({}, f"evaluators.{SHOWER}.samples: must name at least one sample"),
+        ({"neutron": {}}, f"evaluators.{SHOWER}.samples.neutron: the problem has no sample"),
         (
-            {"samples": ["pion", "gamma"]},
-            "evaluators[1]: 'calo.single_particle_shower' is already bound to gamma by "
-            "evaluators[0]; name this one with as:",
+            {"gamma": {"stage": "simulation"}},
+            f"evaluators.{SHOWER}.samples.gamma: unknown key(s) ['stage']",
         ),
         (
-            {"version": "2"},
-            "evaluators[1]: 'calo.single_particle_shower' binds calo.single_particle_shower "
-            "version '1' at the simulation stage in evaluators[0], and one binding name binds "
-            "one implementation, version and stage; name this one with as:",
+            {"gamma": {"settings": [1]}},
+            f"evaluators.{SHOWER}.samples.gamma.settings: must be a mapping",
         ),
-        ({"stage": "generation"}, "one binding name binds one implementation, version and stage"),
-        (
-            {"name": "calo.other", "as": "calo.single_particle_shower"},
-            "binds calo.single_particle_shower version '1'",
-        ),
+        ({"gamma": "x"}, f"evaluators.{SHOWER}.samples.gamma: must be a mapping"),
     ],
 )
-def test_a_binding_named_twice_binds_one_implementation_on_other_samples(
-    doc: dict[str, Any], change: dict[str, Any], message: str
+def test_what_a_sample_of_a_binding_gives_of_its_own(
+    doc: dict[str, Any], samples: object, message: str
 ) -> None:
     doc = two_samples(doc)
-    doc["evaluators"][0]["samples"] = ["gamma"]
-    doc["evaluators"].append(doc["evaluators"][0] | {"samples": ["pion"]} | change)
+    doc["evaluators"][SHOWER]["samples"] = samples
     reject(doc, message)
+
+
+def test_only_an_evaluator_of_a_stage_has_samples_of_their_own(doc: dict[str, Any]) -> None:
+    doc["evaluators"]["cost"] = {"samples": {"gamma": {}}}
+    reject(doc, "evaluators.cost.samples: an evaluator measures samples at the stage it reads")
 
 
 @pytest.mark.parametrize(
@@ -449,39 +496,35 @@ def test_an_objective_names_a_sample_its_evaluator_measures(
     doc: dict[str, Any], owner: dict[str, str], message: str
 ) -> None:
     doc = two_samples(doc)
-    doc["evaluators"][0]["samples"] = ["gamma"]
-    doc["evaluators"].append({"name": "cost", "version": "1"})
-    doc["evaluators"].append(
-        {"name": "calo.other", "version": "1", "stage": "simulation", "samples": ["pion"]}
-    )
-    doc["objectives"][0] = {"stage": "simulation", "metric": "a.rms", "direction": "minimize"}
-    doc["objectives"][0] |= {"evaluator": "calo.single_particle_shower"} | owner
-    reject(doc, message)
+    doc["evaluators"][SHOWER]["samples"] = ["gamma"]
+    doc["evaluators"]["cost"] = {}
+    doc["evaluators"]["calo.other"] = {"stage": "simulation", "samples": ["pion"]}
+    refused(doc, [objective(**({"evaluator": SHOWER} | owner))], message)
 
 
 def test_an_objective_may_leave_out_what_the_problem_leaves_one_choice_for(
     doc: dict[str, Any],
 ) -> None:
     doc = two_samples(doc)
-    doc["evaluators"][0]["samples"] = ["gamma"]
-    doc["evaluators"].append(
-        {"name": "calo.other", "version": "1", "stage": "simulation", "samples": ["pion"]}
-    )
-    doc["evaluators"].append({"name": "cost", "version": "1"})
-    objective = {"stage": "simulation", "metric": "a.rms", "direction": "minimize"}
-    doc["objectives"] = [
-        objective | {"sample": "pion"},  # the sample's only evaluator
-        objective | {"evaluator": "calo.single_particle_shower"},  # the evaluator's only sample
-        objective | {"evaluator": "cost"},  # an evaluator of the candidate: no sample
-    ]
+    doc["evaluators"][SHOWER]["samples"] = ["gamma"]
+    doc["evaluators"]["calo.other"] = {"stage": "simulation", "samples": ["pion"]}
+    doc["evaluators"]["cost"] = {}
     problem = parse_problem(doc)
-    assert [(o.sample, o.evaluator) for o in problem.objectives] == [
+    found = objectives_of(
+        problem,
+        [
+            objective(sample="pion"),  # the sample's only evaluator
+            objective(evaluator=SHOWER),  # the evaluator's only sample
+            objective(evaluator="cost"),  # an evaluator of the candidate: no sample
+        ],
+    )
+    assert [(o.sample, o.evaluator) for o in found] == [
         ("pion", "calo.other"),
-        ("gamma", "calo.single_particle_shower"),
+        ("gamma", SHOWER),
         (None, "cost"),
     ]
-    assert [o.label for o in problem.objectives][2] == "cost/simulation/a.rms"
-    assert parse_problem(problem.to_dict()) == problem
+    assert found[2].label == "cost/simulation/a.rms"
+    assert objectives_of(problem, [o.to_dict() for o in found]) == found
 
 
 @pytest.mark.parametrize(
@@ -509,12 +552,8 @@ def test_an_ambiguous_objective_is_refused_with_the_choices(
     doc: dict[str, Any], owner: dict[str, str], message: str
 ) -> None:
     doc = two_samples(doc)
-    tight = doc["evaluators"][0] | {"as": "tight", "samples": ["gamma"]}
-    doc["evaluators"].append(tight)
-    doc["constraints"][0]["evaluator"] = "tight"
-    doc["objectives"][0] = {"stage": "simulation", "metric": "a.rms", "direction": "minimize"}
-    doc["objectives"][0] |= owner
-    reject(doc, message)
+    doc["evaluators"]["tight"] = doc["evaluators"][SHOWER] | {"samples": ["gamma"]}
+    refused(doc, [objective(**owner)], message)
 
 
 # --- shared stages ---------------------------------------------------------------------
@@ -563,16 +602,53 @@ def test_a_sample_takes_a_shared_stage_it_does_not_define(doc: dict[str, Any]) -
     assert parse_problem(doc).samples["pion"].properties == {"process": "pi-"}
 
 
-def test_a_stage_naming_executor_or_file_replaces_the_shared_one(doc: dict[str, Any]) -> None:
+def test_a_stage_naming_the_shared_executor_completes_the_shared_one(doc: dict[str, Any]) -> None:
+    # the executor written or left to the stage's default: one definition, everywhere
     doc = shared(doc)
+    implicit = parse_problem(doc)
+    for stages in (doc["stages"], *doc["samples"].values()):
+        for name, stage in stages.items():
+            stage.setdefault("executor", "gun" if name == "generation" else "ddsim")
+    assert parse_problem(doc) == implicit
+    del doc["stages"]["simulation"]["executor"]  # written in the samples alone
+    assert parse_problem(doc) == implicit
     doc["samples"]["pion"]["simulation"] = {"executor": "ddsim", "events": 10, "seed": 3}
+    pion = parse_problem(doc).samples["pion"].stages["simulation"]
+    assert pion.options == {"physics.list": "FTFP_BERT"}  # taken from stages.simulation
+    assert (pion.events, pion.seed) == (10, 3)
+
+
+def test_inherit_false_or_a_file_replaces_the_shared_stage(doc: dict[str, Any]) -> None:
+    doc = shared(doc)
+    doc["samples"]["pion"]["simulation"] = {"inherit": False, "events": 10, "seed": 3}
     doc["samples"]["pion"]["generation"] = {"file": "events/pion.hepmc"}
     problem = parse_problem(doc)
     pion = problem.samples["pion"].stages
     assert pion["simulation"].options == {}  # physics.list is not taken from stages.simulation
-    assert (pion["simulation"].events, pion["simulation"].seed) == (10, 3)
+    assert (pion["simulation"].executor, pion["simulation"].events) == ("ddsim", 10)
     assert pion["generation"].file == "events/pion.hepmc"
     assert problem.samples["gamma"].stages["simulation"].options == {"physics.list": "FTFP_BERT"}
+    # parse-time only: what a sample's stage is, not how it was written
+    assert "inherit" not in problem.to_dict()["samples"]["pion"]["simulation"]  # type: ignore[index]
+    assert parse_problem(problem.to_dict()) == problem
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (True, "inherit: must be false (to define the stage here alone); without it, it completes"),
+        ("no", "inherit: must be false"),
+    ],
+)
+def test_inherit_takes_false_alone(doc: dict[str, Any], value: object, message: str) -> None:
+    doc = shared(doc)
+    doc["samples"]["pion"]["simulation"]["inherit"] = value
+    reject(doc, f"samples.pion.simulation.{message}")
+
+
+def test_inherit_needs_a_shared_stage(doc: dict[str, Any]) -> None:
+    doc["samples"]["gamma"]["simulation"]["inherit"] = False
+    reject(doc, "samples.gamma.simulation.inherit: there is no stages.simulation to inherit from")
 
 
 def test_a_nested_value_replaces_the_shared_one_whole(doc: dict[str, Any]) -> None:
@@ -603,7 +679,7 @@ def takes_shared_simulation(doc: dict[str, Any]) -> None:
 def replaces_simulation(doc: dict[str, Any]) -> None:
     """Every sample of ``doc`` defines a simulation of its own."""
     for sample in doc["samples"].values():
-        sample["simulation"] = {"executor": "ddsim", "events": 5, "seed": 5}
+        sample["simulation"] = {"inherit": False, "events": 5, "seed": 5}
 
 
 def has_no_generation(doc: dict[str, Any]) -> None:
@@ -654,8 +730,8 @@ def test_the_checked_in_examples_share_their_stages(
             "stages: unknown key(s) ['analysis']",
         ),
         (
-            lambda d: d["stages"]["simulation"].pop("executor"),
-            "stages.simulation: needs exactly one of 'executor' and 'file'",
+            lambda d: d["stages"]["simulation"].update(file="events.edm4hep.root"),
+            "stages.simulation: a stage given as a file is not run, so it takes no ['executor'",
         ),
         (
             lambda d: d["stages"]["simulation"].update(executor="geant4"),
@@ -674,15 +750,14 @@ def test_the_checked_in_examples_share_their_stages(
             "stages.simulation: is not used: every sample replaces it",
         ),
         (
-            # a partial stage with nothing to complete
+            # a partial stage with nothing to complete: what it lacks of its default executor
             lambda d: d["stages"].pop("simulation"),
-            "samples.gamma.simulation: needs exactly one of 'executor' (k4opt runs it) and 'file' "
-            "(its output exists), or a stages.simulation for it to complete",
+            "samples.gamma.simulation: missing required key 'events': how many events ddsim runs",
         ),
         (
             lambda d: d["stages"].update(generation={"file": "a.hepmc"}),
             "samples.gamma.generation: stages.generation gives a file, which takes no other keys; "
-            "define the whole stage here, with executor: or file:",
+            "define the whole stage here, with inherit: false",
         ),
         # a key still missing after completion names both places
         (
@@ -776,9 +851,7 @@ def test_a_shared_stage_a_sample_does_not_use_says_where_it_comes_from(
     # zh reads an event file; nothing simulates it, yet it takes stages.simulation
     doc["stages"]["simulation"]["seed"] = 1
     doc["samples"]["zh"] = {"generation": {"file": "events/zh.hepmc"}}
-    doc["evaluators"].append(
-        {"name": "test.file_size", "version": "1", "stage": "generation", "samples": ["zh"]}
-    )
+    doc["evaluators"]["test.file_size"] = {"stage": "generation", "samples": ["zh"]}
     reject(
         doc,
         "samples.zh.simulation (from stages.simulation): is not used: no evaluator of the sample "

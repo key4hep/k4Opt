@@ -856,7 +856,7 @@ class EvaluationSession:
             values=values,
             reference=reference,
             replicate=request.replicate,
-            judging=request.judging,
+            judging=prepared.judging,  # the one the session settled: a study's, by default
         )
 
     def _checked(self, run: _Run, outcome: TaskOutcome | None, result: TaskResult) -> None:

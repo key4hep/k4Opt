@@ -14,9 +14,7 @@ import pytest
 
 pytest.importorskip("plotly")
 
-from k4opt.frozen import FrozenMap
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.optimization._results import pareto_front
 from k4opt.problem import parse_problem
 from k4opt.record import Assessment, Limit, ObjectiveValue
 from k4opt.visualization import (
@@ -26,7 +24,9 @@ from k4opt.visualization import (
     color_choices,
     trials_figure,
 )
+from tests.support.studies import split
 from tests.unit.optimization.conftest import RADIUS, problem_document
+from tests.unit.visualization.conftest import made_results
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 EVALUATOR = "test.trade_off"
@@ -46,9 +46,8 @@ def study_of(
     limits = (
         [] if constraint is None else [{"stage": "analysis", "metric": "m0", "max": constraint}]
     )
-    spec = parse_problem(
-        problem_document(objectives=objectives, constraints=limits, parameter=parameter)
-    )
+    document = problem_document(objectives=objectives, constraints=limits, parameter=parameter)
+    spec = parse_problem(split(document)[0])
     results = []
     for number, (outcome, values) in enumerate(trials):
         status = "valid" if outcome in ("feasible", "infeasible") else outcome
@@ -84,9 +83,7 @@ def study_of(
         results.append(
             TrialResult(number, status, candidate, assessment, record="r", sha256="0" * 64)
         )
-    return StudyResults(
-        "trade-0", "id", "now", spec, FrozenMap({}), tuple(results), pareto_front(results, spec)
-    )
+    return made_results(document, results, "trade-0")
 
 
 def traces(figure: Any) -> dict[str, Any]:

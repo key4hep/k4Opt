@@ -25,11 +25,20 @@ from k4opt.evaluation import (
     load_evaluator,
 )
 from k4opt.execution import EvaluationSession
+from k4opt.problem import Constraint, Criteria, Objective
+from k4opt.problem.plan import Judging
 from k4opt.record import CheckedRecord, RecordError
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 RADIUS = "radius"
 ECHO = ("analysis", "candidate.first_value")
+# what a study judges a candidate by: the echoed value as its objective, limited in ``1``
+JUDGING = Judging(
+    Criteria(
+        (Objective("test.echo", *ECHO, "minimize"),),
+        (Constraint("test.echo", *ECHO, max=500, unit="1"),),
+    )
+)
 ECHOED = "evaluations/test.echo"  # the work of the test.echo binding in a record
 DECLARED = "implementations/test.echo"  # what its implementation declares, in a record
 
@@ -67,9 +76,8 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def problem_file(tmp_path: Path) -> Path:
-    """The radius as the parameter, ``test.echo`` its only evaluator, its metric the objective
-    and constrained in ``1``."""
-    metric = {"evaluator": "test.echo", "stage": ECHO[0], "metric": ECHO[1]}
+    """The radius as the parameter, ``test.echo`` its only evaluator, of version 1
+    (:data:`JUDGING` judges it)."""
     data = {
         "schema_version": "k4opt.problem/v1alpha1",
         "name": "contract",
@@ -81,13 +89,10 @@ def problem_file(tmp_path: Path) -> Path:
                     "evaluators": {"test.echo": "x"},
                 },
                 "type": "continuous",
-                "bounds": [100.0, 600.0],
                 "unit": "mm",
             }
         },
-        "evaluators": [{"name": "test.echo", "version": "1"}],
-        "objectives": [metric | {"direction": "minimize"}],
-        "constraints": [metric | {"max": 500, "unit": "1"}],
+        "evaluators": {"test.echo": {"version": "1"}},  # the version it expects of the class
     }
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(data))
@@ -157,10 +162,10 @@ def test_a_record_is_refused_with_the_words_a_live_session_refuses_it_with(
     variant = type("Echo", (Echo,), declared)
     with (
         pytest.raises(EvaluationContractError) as live,
-        EvaluationSession.open(problem_file, [variant]) as session,
+        EvaluationSession.open(problem_file, [variant], judgings=[JUDGING]) as session,
     ):
         session.evaluate({RADIUS: 450.0}, tmp_path / "live")
-    with EvaluationSession.open(problem_file, [Echo]) as session:
+    with EvaluationSession.open(problem_file, [Echo], judgings=[JUDGING]) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "recorded")
         spec = session.spec
     summary = json.loads(outcome.summary_path.read_text())
@@ -190,7 +195,7 @@ def test_a_record_is_read_back_without_its_implementation(
         f"        return EvaluationResult.valid([Measurement(*{ECHO!r}, value, '1')])\n"
     )
     loaded = load_evaluator(f"{source}:Echo")
-    with EvaluationSession.open(problem_file, [loaded]) as session:
+    with EvaluationSession.open(problem_file, [loaded], judgings=[JUDGING]) as session:
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
         spec = session.spec
     for name in [name for name, m in sys.modules.items() if m is sys.modules[loaded.__module__]]:

@@ -19,10 +19,11 @@ from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.problem.plan import GEOMETRY
 from tests.support import stack
-from tests.support.evaluators import cell_count, worker_probe
 from tests.support.stack import alive, eventually
 from tests.unit.execution.test_parallel import (  # noqa: F401 - mini_k4geo is a fixture
+    GAMMA_CELLS,
     RADIUS,
+    classes_of,
     mini_k4geo,
     probe,
     verified,
@@ -54,8 +55,11 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
         problem = limited(
             write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
         )
-        implementations = [cell_count(), worker_probe()]
-        opened.append(EvaluationSession.open(problem, implementations, workers=workers))  # type: ignore[arg-type]
+        opened.append(
+            EvaluationSession.open(
+                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=workers
+            )
+        )
         return opened[-1]
 
     yield open_
@@ -70,8 +74,7 @@ def limited(
     """``problem`` with these time limits (none where ``None``)."""
     doc = yaml.safe_load(problem.read_text())
     if evaluator is not None:
-        (entry,) = [e for e in doc["evaluators"] if e.get("as") == "p"]
-        entry["timeout"] = evaluator
+        doc["evaluators"]["p"]["timeout"] = evaluator
     if simulation is not None:
         doc["samples"]["gamma"]["simulation"]["timeout"] = simulation
     if default is not None:

@@ -32,7 +32,8 @@ def split(
     """The problem and the study a test's one-document notation stands for: a problem document
     that also holds what a study says (each parameter's ``bounds``, the ``objectives`` and
     ``constraints``, an ``optimization`` block of levels that list their parameters, evaluators
-    as a list with ``name``/``as``/``version``), split as a user writes them. ``strategy`` (a name
+    as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
+    writes them. ``strategy`` (a name
     or a reference), its ``settings``, ``grid`` values (finite domains of those parameters) and
     ``fixed`` values are the study's; without levels, the study searches every parameter not
     fixed. Returns ``(problem, study)`` documents; the study's ``problem`` is left to the
@@ -53,7 +54,6 @@ def split(
             entry = dict(entry)
             binding = entry.pop("as", None) or entry["name"]
             entry.pop("name", None)
-            entry.pop("version", None)
             if binding in mapping:  # one binding on other samples: samples with their own
                 first = mapping[binding]
                 listed = first.pop("samples", [])
@@ -143,6 +143,28 @@ def write_study(
     return study_path
 
 
+def bindings_of(document: Mapping[str, Any], implementations: Any) -> Any:
+    """``implementations`` (classes) by the binding of the one-document study ``document`` that
+    each implements: every binding (``as``) of an entry whose ``name`` is the class's, but those
+    that name their own implementation. A class no entry names is given for its own name (which
+    the problem refuses); a mapping is the caller's already."""
+    if isinstance(implementations, Mapping):
+        return implementations
+    evaluators = document.get("evaluators")
+    if not isinstance(evaluators, list):
+        return list(implementations)
+    found: dict[str, Any] = {}
+    for cls in implementations:
+        named = [
+            entry.get("as") or entry["name"]
+            for entry in evaluators
+            if entry.get("name") == cls.name and "implementation" not in entry
+        ]
+        for binding in named or [cls.name]:
+            found.setdefault(binding, cls)
+    return found
+
+
 def optimize_problem(
     problem: str | os.PathLike[str],
     implementations: Sequence[Any],
@@ -176,17 +198,20 @@ def optimize_problem(
         named = str(source_of(strategy).get("reference"))
     path = Path(problem)
     study_file = path.with_name(f"{path.stem}.study.yaml")
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
     given = named is not None or settings or grid is not None or fixed is not None
     if rest.get("resume") and not given and study_file.is_file():
-        # the study as it was made, with its problem as the test writes it now
-        kept = study_file.read_text(encoding="utf-8")
+        # the study as the test writes it now, with the strategy it was made with
+        kept = yaml.safe_load(study_file.read_text(encoding="utf-8"))["optimization"]
         write_study(path)
-        study_file.write_text(kept, encoding="utf-8")
+        now = yaml.safe_load(study_file.read_text(encoding="utf-8"))
+        if "strategy" in kept:
+            now["optimization"]["strategy"] = kept["strategy"]
+        study_file.write_text(yaml.safe_dump(now, sort_keys=False), encoding="utf-8")
     else:
         study_file = write_study(path, strategy=named, settings=settings, grid=grid, fixed=fixed)
-    return optimize(
-        load_study(study_file), output, trials=trials, implementations=implementations, **rest
-    )
+    bound = bindings_of(document, implementations)
+    return optimize(load_study(study_file), output, trials=trials, implementations=bound, **rest)
 
 
 # what each radius gives with invalid_below 200, failed_below 150 and the limit a <= 400
@@ -333,14 +358,51 @@ def study_beside(
     return load_study(directory / "study.yaml")
 
 
-def flat_study(problem: Any, fixed: Mapping[str, Any] | None = None) -> Any:
+def flat_study(
+    problem: Any,
+    fixed: Mapping[str, Any] | None = None,
+    domains: Mapping[str, Mapping[str, Any]] | None = None,
+) -> Any:
     """The flat study of the problem ``problem`` (a :class:`~k4opt.problem.ProblemSpec`) that
-    holds ``fixed`` and searches every other parameter."""
+    holds ``fixed`` and searches every other parameter, each in its domain of ``domains`` (as a
+    study writes one: ``{bounds: [...]}``, ``{choices: [...]}``), a categorical one in all its
+    choices by default."""
     from k4opt.optimization import Level, StudySpec
+    from k4opt.problem.domains import domain_of
 
     held = dict(fixed or {})
-    names = tuple(p.name for p in problem.parameters if p.name not in held)
-    return StudySpec(problem, Level(names), fixed=held)
+    given = dict(domains or {})
+    searched = {
+        p.name: domain_of(p, given.get(p.name), f"optimization.parameters.{p.name}")
+        for p in problem.parameters
+        if p.name not in held
+    }
+    return StudySpec(problem, Level(searched), fixed=held)
+
+
+def study_of(
+    problem: Any,
+    optimization: Mapping[str, Any],
+    fixed: Mapping[str, Any] | None = None,
+    root: Path | None = None,
+) -> Any:
+    """The study of the problem ``problem`` (a :class:`~k4opt.problem.ProblemSpec`, in memory)
+    whose ``optimization`` and ``fixed`` are as a study file writes them, checked as
+    :func:`~k4opt.optimization.load_study` checks them; it names no file, so it is inspected, not
+    run. A strategy file of one's own is read against ``root``."""
+    from k4opt.optimization import StrategySpec, StudySpec
+    from k4opt.optimization._config import _check, _effective, _fixed, _strategy, _top
+
+    raw = dict(optimization)
+    stated = raw.pop("strategy", None)
+    strategy = StrategySpec("optuna") if stated is None else _strategy(stated, root or Path("/"))
+    level, objectives, constraints = _top(raw, problem)
+    held, pending = _effective(problem, level, _fixed(problem, dict(fixed or {}), "fixed"))
+    study = StudySpec(
+        problem, level, objectives, constraints, strategy, held, pending=pending
+    )
+    _check(study)
+    return study
 
 
 def budget(trials: int, resume: bool) -> dict[str, int]:

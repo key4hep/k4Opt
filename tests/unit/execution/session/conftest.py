@@ -16,6 +16,8 @@ from k4opt.evaluation import Quantity
 from k4opt.execution import RunOutcome
 from k4opt.execution._command import run_candidate as _run_candidate
 from k4opt.geometry import GeometrySource
+from k4opt.problem import Criteria, Objective
+from k4opt.problem.plan import Judging
 from tests.support import simulation
 from tests.support.evaluators import (
     CELL_COUNT,
@@ -53,31 +55,32 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
+    """A problem of the mini geometry's radius, measured by ``test.cell_count`` on ``gamma``: no
+    criteria, so a candidate evaluated alone is judged by its workflow (:data:`CELLS` judges it
+    as a study would)."""
     doc["geometry"] = MINI_COMPACT
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
             "type": "continuous",
-            "bounds": [100.0, 600.0],
             "unit": "mm",
         }
     }
     doc["samples"]["gamma"]["simulation"].update(events=3, seed=5)
-    doc["evaluators"] = [
-        {
-            "name": "test.cell_count",
-            "version": "1",
-            "stage": "simulation",
-            "collections": {"hits": COLLECTION},
-        }
-    ]
-    doc["objectives"] = [
-        {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
-    ]
-    del doc["constraints"]
+    doc["evaluators"] = {
+        "test.cell_count": {"stage": "simulation", "collections": {"hits": COLLECTION}}
+    }
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
+
+
+CELLS = Judging(
+    Criteria(
+        (Objective("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),)
+    )
+)
+"""How a study judges a candidate of :func:`problem_file`: by its mean hit cells, minimized."""
 
 
 @pytest.fixture

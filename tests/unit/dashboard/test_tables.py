@@ -3,6 +3,7 @@ headed by the names a reader knows the values by."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -129,6 +130,7 @@ def test_parameters_titled_alike_each_keep_a_column_of_their_own() -> None:
 
 
 def test_no_column_takes_the_place_of_another_whatever_the_titles(tmp_path: Path) -> None:
+    from k4opt.frozen import freeze, thaw
     from k4opt.optimization import StudyResults
     from k4opt.problem import parse_problem
 
@@ -137,13 +139,16 @@ def test_no_column_takes_the_place_of_another_whatever_the_titles(tmp_path: Path
     results = load_results(mixed_study(tmp_path / "s"))
     document = results.problem.to_dict()
     document["parameters"]["radius"]["title"] = "Message"  # a fixed column's heading
-    document["objectives"][0]["title"] = "b"  # the other objective's metric, in another unit
-    document["objectives"][1]["title"] = "a"
-    document["constraints"][0]["title"] = "b"
     spec = parse_problem(document)
-    titled = StudyResults(
-        results.name, results.id, results.created, spec, results.document, results.trials, ()
-    )
+    study = thaw(results.document)
+    assert isinstance(study, dict)
+    optimization = study["optimization"]  # the study's titles, as study.json records them
+    optimization["objectives"][0]["title"] = "b"  # the other objective's metric, another unit
+    optimization["objectives"][1]["title"] = "a"
+    optimization["constraints"][0]["title"] = "b"
+    held = freeze(study, "study", ValueError)
+    assert isinstance(held, Mapping)
+    titled = StudyResults(results.name, results.id, results.created, spec, held, results.trials, ())
     rows = tables.trials(titled)
     count = len(rows[0])
     assert count == len(tables.trials(results)[0])  # every column kept
@@ -155,10 +160,9 @@ def test_no_column_takes_the_place_of_another_whatever_the_titles(tmp_path: Path
 
 
 def test_a_heading_still_alike_after_its_whole_name_is_numbered() -> None:
-    from k4opt.frozen import FrozenMap
-    from k4opt.optimization import StudyResults, TrialResult
-    from k4opt.problem import parse_problem
+    from k4opt.optimization import TrialResult
     from tests.unit.optimization.conftest import RADIUS, problem_document
+    from tests.unit.visualization.conftest import made_results
 
     import tables
 
@@ -168,9 +172,8 @@ def test_a_heading_still_alike_after_its_whole_name_is_numbered() -> None:
     document = problem_document(objectives=[("analysis", f"a ({RADIUS})", "minimize")])
     document["parameters"][RADIUS]["title"] = title
     document["objectives"][0]["title"] = title
-    spec = parse_problem(document)
     trial = TrialResult(0, "valid", {RADIUS: 300.0}, record="r")
-    results = StudyResults("s", "id", "now", spec, FrozenMap({}), (trial,), ())
+    results = made_results(document, [trial])
     (row,) = tables.trials(results)
     assert len(row) == 3 + 1 + 1 + 2  # the fixed columns, the parameter, the objective
     assert row[f"{title} ({RADIUS})"] == 300.0  # the parameter's, the first column of the two

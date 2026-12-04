@@ -495,13 +495,13 @@ def _check_setting(
     if destination.evaluator not in bindings:
         raise _fail(
             path,
-            f"the problem has no evaluator {destination.evaluator!r} (a binding: its as:, or its "
-            f"name); its evaluators are {', '.join(bindings)}",
+            f"the problem has no evaluator {destination.evaluator!r} (a key of its evaluators); "
+            f"its evaluators are {', '.join(bindings)}",
         )
-    for index, entry in enumerate(evaluators):
+    for entry in evaluators:
         if entry.binding == destination.evaluator and destination.setting in entry.settings:
             raise _fail(
-                f"evaluators[{index}].settings.{destination.setting}",
+                f"evaluators.{entry.binding}.settings.{destination.setting}",
                 f"is set by parameters.{item.name}; leave it out here",
             )
 

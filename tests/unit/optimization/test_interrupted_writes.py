@@ -124,7 +124,9 @@ def _study(problem: Path, output: Path, kind: str, name: str, strategy: str, **k
         else:
             pytest.importorskip("optuna")
             kwargs["seed"] = 2
-    return optimize_problem(problem, _evaluators(kind), output, trials=TRIALS, **kwargs)
+    # a resume goes to as many more trials than the study has, interrupted ones included
+    total = {"more": TRIALS} if kwargs.get("resume") else {"trials": TRIALS}
+    return optimize_problem(problem, _evaluators(kind), output, **total, **kwargs)
 
 
 def _accounted(output: Path, strategy: str, name: str, before: int, where: str) -> None:

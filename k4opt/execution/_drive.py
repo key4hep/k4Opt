@@ -93,7 +93,7 @@ class _Run:
     reference: object = None
     signatures: dict[TaskId, Mapping[str, Json]] = field(default_factory=dict)
     replicate: int = 0  # the request's: the seeds its stages were configured with
-    judging: Judging | None = None  # the request's: what it is evaluated for
+    judging: Judging | None = None  # what it is evaluated for, as its preflight settled it
     relies: set[str] = field(default_factory=set)
 
 

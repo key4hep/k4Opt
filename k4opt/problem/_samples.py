@@ -326,28 +326,28 @@ def _check_pipeline(
     evaluator, and every stage of a sample is used, by an evaluator that measures it or by a
     stage that runs.
     """
-    for index, evaluator in enumerate(evaluators):
+    for evaluator in evaluators:
         if evaluator.collections and evaluator.stage is None:
             raise _fail(
-                f"evaluators[{index}].collections",
+                f"evaluators.{evaluator.binding}.collections",
                 "collections are read from the file of the stage the evaluator reads; add its "
                 "stage",
             )
         for sample in evaluator.samples:
             if evaluator.stage not in samples[sample].stages:
                 raise _fail(
-                    f"evaluators[{index}].stage",
+                    f"evaluators.{evaluator.binding}.stage",
                     f"sample {sample} defines no {evaluator.stage} stage; add "
                     f"samples.{sample}.{evaluator.stage}",
                 )
     read: dict[str, list[str]] = {name: [] for name in samples}  # the stages roles read, by sample
-    for index, evaluator in enumerate(evaluators):
+    for evaluator in evaluators:
         for role, items in evaluator.roles.items():
             for item in items:
                 if item.stage is None:
                     continue
                 stages = samples[item.sample].stages
-                where = f"evaluators[{index}].roles.{role}"
+                where = f"evaluators.{evaluator.binding}.roles.{role}"
                 if item.stage not in stages:
                     raise _fail(
                         where,

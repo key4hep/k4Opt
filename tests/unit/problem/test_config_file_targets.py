@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 
 from k4opt.optimization._outline import level_costs
-from k4opt.problem import ProblemConfigError, parse_problem
+from k4opt.problem import Domain, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
+from k4opt.problem.domains import check_domains
 from k4opt.problem.models import FileDestination, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.xmlio import Edit
@@ -33,12 +34,9 @@ def reco(doc: dict[str, Any]) -> dict[str, Any]:
     """``doc`` whose evaluator reads a reconstruction, and a parameter ``cone`` that sets a value
     in its Pandora settings."""
     doc["samples"]["gamma"]["reconstruction"] = dict(CLD)
-    doc["evaluators"][0]["stage"] = "reconstruction"
-    for item in (*doc["objectives"], *doc["constraints"]):
-        item["stage"] = "reconstruction"
+    doc["evaluators"]["calo.single_particle_shower"]["stage"] = "reconstruction"
     doc["parameters"]["cone"] = {
         "type": "continuous",
-        "bounds": [100.0, 500.0],
         "targets": {"reconstruction": {"file": FILE, "xpath": CONE}},
     }
     return doc
@@ -88,11 +86,11 @@ def test_a_candidate_writes_its_values_as_edits_of_the_stage(reco: dict[str, Any
 @pytest.mark.parametrize(
     ("domain", "value", "text"),
     [
-        ({"type": "integer", "bounds": [1, 10]}, 3, "3"),
+        ({"type": "integer"}, 3, "3"),
         ({"type": "categorical", "choices": [True, False]}, True, "true"),
         ({"type": "categorical", "choices": ["fast", "<slow & safe>"]}, "<slow & safe>", None),
         ({"type": "categorical", "choices": [0.5, 2]}, 2, "2"),
-        ({"type": "continuous", "bounds": [0.0, 1.0]}, 0.1, "0.1"),
+        ({"type": "continuous"}, 0.1, "0.1"),
     ],
 )
 def test_each_kind_of_value_is_written_as_its_text(
@@ -136,7 +134,6 @@ def test_a_value_in_a_file_of_one_sample_reaches_that_sample_alone(reco: dict[st
 def test_one_parameter_sets_the_geometry_an_option_and_a_file(reco: dict[str, Any]) -> None:
     reco["parameters"]["cone"] = {
         "type": "continuous",
-        "bounds": [4.0, 8.0],
         "targets": {
             "geometry": "ECal_cell_size",
             "reconstruction": ["cms", {"file": FILE, "xpath": CONE}],
@@ -207,15 +204,10 @@ def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
     reco: dict[str, Any],
     tmp_path: Path,
 ) -> None:
-    objective = {
-        "evaluator": reco["evaluators"][0]["name"],
-        "stage": "reconstruction",
-        "metric": reco["objectives"][0]["metric"],
-        "direction": "minimize",
-    }
     optimization = {
-        "parameters": ["ecal_cell_size"],
-        "inner": {"parameters": ["cone"], "trials": 5, "objective": objective},
+        "parameters": {"ecal_cell_size": {"bounds": [4.0, 8.0]}},
+        "objectives": [{"stage": "reconstruction", "metric": "a.rms", "direction": "minimize"}],
+        "inner": {"parameters": {"cone": {"bounds": [100.0, 500.0]}}, "trials": 5},
     }
     study = study_beside(tmp_path, reco, optimization)
     costs = {task.label: count for task, count in level_costs(study, trials=4).items()}
@@ -228,7 +220,6 @@ def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, 
     """No double is assumed of what reads the file: an integer beyond 2**53 is its digits."""
     reco["parameters"]["cone"] = {
         "type": "integer",
-        "bounds": [0, 2**60],
         "targets": reco["parameters"]["cone"]["targets"],
     }
     problem = parse_problem(reco)
@@ -240,4 +231,6 @@ def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, 
         reco["parameters"]["cone"]["targets"]["reconstruction"],
         "cms",
     ]
-    reject(reco, "cannot hold every integer beyond 2**53")
+    problem = parse_problem(reco)
+    with pytest.raises(ProblemConfigError, match=re.escape("cannot hold every integer beyond")):
+        check_domains(problem, {"cone": Domain(bounds=(0, 2**60))})

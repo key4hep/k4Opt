@@ -270,7 +270,7 @@ def differences(recorded: Mapping[str, Any], custom: Custom) -> list[str]:
     if not same_json(recorded.get("settings"), now["settings"]):  # 1, 1.0 and true differ
         found.append(
             f"its strategy's settings are {thaw(recorded.get('settings'))!r}, not "
-            f"{now['settings']!r} (give the same --strategy-settings)"
+            f"{now['settings']!r} (the study must give the recorded settings)"
         )
     then_files = thaw(recorded.get("files"))
     then_files = then_files if isinstance(then_files, Mapping) else {}

@@ -52,7 +52,7 @@ def needs_optuna(what: str) -> Iterator[None]:
             raise
         raise OptimizationError(
             f"{what} needs Optuna, which is not installed: pip install 'optuna>=5.0,<6' "
-            "(or k4opt[optimize]); --strategy grid needs no Optuna"
+            "(or k4opt[optimize]); a grid (strategy: {name: grid}) needs no Optuna"
         ) from exc
 
 
@@ -96,14 +96,14 @@ def differences(recorded: object, scope: StudyScope, custom: Custom | None = Non
     if name == _custom.NAME:
         if custom is None:
             return [
-                f"it was made with a strategy of its own, {recorded.get('class')}: give it again, "
-                "with its settings (--strategy FILE.py:Class --strategy-settings FILE)"
+                f"it was made with a strategy of its own, {recorded.get('class')}: the study must "
+                "state it again, with its settings (optimization.strategy.implementation)"
             ]
         return _custom.differences(recorded, custom)
     if custom is not None:
         return [
-            f"it was made with the strategy {name}, not one of its own: leave out --strategy and "
-            "--strategy-settings"
+            f"it was made with the strategy {name}, not one of its own: the study must state "
+            f"{name} (optimization.strategy.name)"
         ]
     if name == _grid.NAME:
         return _grid.differences(recorded, scope)

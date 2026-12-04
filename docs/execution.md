@@ -12,15 +12,29 @@ what is evaluated, the [problem](problem.md).
 ## `k4opt evaluate`
 
 ```bash
-k4opt evaluate examples/problem/cld-ecal-granularity.yaml \
-  --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
+k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \
   --param ecal_cell_size=10.0 \
   --output runs/cld-ecal-10mm
 ```
 
-`--evaluator FILE.py:Class` (or `package.module:Class`) names an evaluator; give it once for each
-evaluator the problem's `evaluators` name, in any order, however many entries bind it. The file is executed as ordinary Python
-([`load_evaluator`](evaluation.md#loading-an-evaluator)), so name only code you trust.
+Each binding of the problem's `evaluators` is measured by the class its entry names
+(`implementation:`, a file of the problem's workspace or a module). `--evaluator
+BINDING=FILE.py:Class` (or `BINDING=package.module:Class`, repeatable) gives the class of a
+binding whose entry names none, a file relative to the current directory; one given for a binding
+that names its own, or for no binding of the problem, is refused. The file is executed as
+ordinary Python ([`load_evaluator`](evaluation.md#loading-an-evaluator)), so name only code you
+trust.
+
+`--param NAME=VALUE` gives a parameter its value; a parameter not given takes its `default`
+([problem](problem.md#parameters); `default: geometry`, the value the geometry holds), and one
+without a default must be given. Without any `--param`, the command evaluates the problem's
+defaults: its reference candidate. A value need only be one of its parameter: a study's search
+domain plays no part here.
+
+A problem evaluated alone is judged by nothing but its workflow: it has no objectives or
+constraints (a study's), so every evaluation is required, the candidate is `valid` when every task
+succeeded, there are no diagnostics, and its record holds `criteria: null` and `assessment:
+null`, with every measurement of every evaluation.
 
 `--input SAMPLE/STAGE=FILE` (repeatable) uses an existing file as the output of a stage of a
 sample instead of running it, to try an evaluator on a simulation made earlier, say:
@@ -63,12 +77,11 @@ is written, not that the installed ddsim knows it: a misspelt `physics.rangecuut
 run, and ddsim refuses it when it starts, which fails the simulation. A reconstruction's job is
 asked, though: opening the session dry-runs `k4run` with its arguments, so a misspelt argument
 of the job refuses the problem before anything runs ([k4run](k4run.md#the-dry-run)). For
-[`cld-ecal-bindings.yaml`](../examples/problem/cld-ecal-bindings.yaml), a target of each kind on
-two samples:
+[`cld-ecal-bindings.yaml`](../examples/workspace/problems/cld-ecal-bindings.yaml), a target of
+each kind on two samples:
 
 ```text
-$ k4opt evaluate examples/problem/cld-ecal-bindings.yaml \
-    --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
+$ k4opt evaluate examples/workspace/problems/cld-ecal-bindings.yaml \
     --param ecal_cell_size=8.0 --param range_cut=0.5 --param cell_threshold=70 --dry-run
 Candidate
 
@@ -122,10 +135,10 @@ Python, an [`EvaluationSession`](#evaluating-candidates-evaluationsession)
 evaluates many candidates of a problem the same way.
 `--param NAME=VALUE` names a parameter of the problem file and is repeated for each of
 them. `--output` must not exist. Before anything is created, the candidate
-(keys, types, bounds), the supplied inputs, the evaluators (each one the problem names given
-once, with its version and the stage it reads, and no other), the settings and collections of
-each binding, the stages of each sample, and the metrics the objectives and constraints name of
-each evaluation (see [problem](problem.md#evaluators)) are validated; an error exits with status 1 and creates
+(keys, types, the values its parameters take), the supplied inputs, the evaluators (each binding's
+class, declaring the version the entry expects, if it expects one, and the stage it reads), the
+settings and collections of each binding and the stages of each sample (see
+[problem](problem.md#evaluators)) are validated; an error exits with status 1 and creates
 nothing. A collection that ddsim is not expected to write for the geometry is printed as a
 warning (`k4opt: warning: ...`, with the closest expected name) before anything runs, and so
 are two bindings that measure the same twice on a sample and two samples written alike; the run
@@ -149,15 +162,17 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
    it are `blocked`, not called; the others still are, those of the other samples too. An evaluator whose stage's file lacks a
    collection it declares, or holds it with another type, is `failed` without being called: the
    message lists what the file holds;
-3. the candidate is [assessed](record.md#assessment-objectives-limits-and-feasibility)
-   against the objectives and constraints, and `<output>/summary.json` (`k4opt.run/1`) is
-   written. Every path it holds of a file in `<output>` is relative to `<output>`, so the
+3. a candidate evaluated for criteria (a study's) is
+   [assessed](record.md#assessment-objectives-limits-and-feasibility) against its objectives and
+   constraints, and `<output>/summary.json` (`k4opt.run/1`) is written. Every path it holds of a file in `<output>` is relative to `<output>`, so the
    directory can be moved or archived
    ([details](evaluation.md#artifacts-and-the-files-of-a-run)):
    - `id`, the record's own identity (a UUID), and `run`, what it was made for: `null` for
      `k4opt evaluate`, a study and trial when an optimizer asks for it;
    - `problem`: the original path and name plus `definition`, the normalized problem loaded
-     for this run, including parameter domains, objective directions and constraint limits;
+     for this run (parameters with their types, choices, defaults and targets, samples, bindings);
+   - `criteria`: the objectives and constraints it was judged by (`null` for a standalone
+     evaluation), and `diagnosed`, whether the evaluations they do not read ran as diagnostics;
    - `status` and `message` of the candidate ([how they follow from its tasks'](#how-a-candidate-is-evaluated)),
      the `required` tasks that decide them (by label: `geometry`, `gamma_10gev/simulation`,
      `gamma_10gev/calo.photon`), the `diagnostics` that did not succeed (each with its `task`,
@@ -165,17 +180,18 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
      `represents_candidate`, which stages were
      `supplied` with `--input` (`gamma_10gev/simulation`), and the `warnings` printed before the
      run;
-   - `metrics`: every objective and constraint metric, named by its `evaluator` (a binding),
+   - `metrics`: every objective and constraint metric of its criteria (none without), named by its `evaluator` (a binding),
      `sample` (`null` for an evaluator of the candidate), `stage`, `metric` and `label`
      (`gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells`), and its value, unit and
      uncertainty, which are `null` unless that evaluation's result is `valid`;
-   - `assessment`: the objective values in the problem's order, each with its metric and
-     direction, each bound of each constraint
+   - `assessment` (`null` without criteria): the objective values in the criteria's order, each
+     with its metric and direction, each bound of each constraint
      (`limits`, with the value, its margin to the limit and whether it is `satisfied`), and
      whether the candidate is `feasible` (`true`, `false`, or `null` when it is not assessed:
      not `valid`, or not made from the candidate);
-   - `implementations`, each evaluator the problem binds once, by name, in the order it first
-     binds them: version, the stage it reads, its source identity (`source`: path, size and
+   - `implementations`, the implementation of each binding, by binding in problem order (two
+     bindings of one class say the same): the `name`, version and stage its class declares, its
+     `class` (the `Class` of `FILE.py:Class`), its source identity (`source`: path, size and
      SHA-256 of the file defining its class, taken at import, the SHA-256 of each module it
      imports from beside it (`helpers`, checked before and after each candidate), whether they
      are the bytes `executed`, and the
@@ -230,28 +246,25 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
      to be irrelevant, with their `id`: [software](software.md)).
 
 The command prints the candidate's values, its status, each evaluation's status and metrics with their
-uncertainty (a binding named with `as` beside its evaluator, and the sample it measures:
-`photon_200kev (calo.photon 1) on gamma_10gev`), each limit with its verdict and margin, whether
-the candidate is feasible, the events of each sample, the fingerprint and the paths. For the 10 mm candidate of the
-[example study](evaluators.md#the-example-study), with the
-[1 mrad constraint](problem.md#constraints) added to the problem (abridged, values rounded):
+uncertainty (a binding named beside the evaluator its class declares, and the sample it measures:
+`photon_200kev (calo.photon 1) on gamma_10gev`), the events of each sample, the fingerprint and
+the paths. For the 10 mm candidate of the [example study](evaluators.md#the-example-study)
+(abridged, values rounded):
 
 ```text
 candidate:   ecal_cell_size = 10.0 mm
 status:      valid
 evaluator:   calo.photon 1 on gamma_10gev: valid
 metric:      simulation/ecal_barrel.angular_residual = 0.946 +- 0.034 [mrad]
-limit:       gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual <= 1.0: satisfied, margin -0.054 [mrad]
-feasible:    yes
 events:      gamma_10gev: 1000 of 1000
 ```
 
-The exit status is 0 for a `valid` candidate, feasible or not; otherwise the message (each
-required task that is not `done` or `valid`, with its status and reason) goes to stderr and the
-exit status is 1. An evaluation that no objective, constraint or required evaluator reads is a
-diagnostic ([problem](problem.md#evaluators)): the command lists the diagnostics on stderr before
-anything runs, marks each in its line (`calo.occupancy 1 on zz: failed (diagnostic)`) and warns
-of each one that did not succeed, but a diagnostic never changes the status or the exit status.
+The exit status is 0 for a `valid` candidate; otherwise the message (each task that is not
+`done` or `valid`, with its status and reason) goes to stderr and the exit status is 1. A
+candidate evaluated for a study's criteria (in a study, or through an `EvaluationSession` opened
+with them) is judged as [the study](optimization.md#trials-and-their-outcomes) judges it: there
+an evaluation that no objective, constraint or required evaluator reads is a diagnostic
+([problem](problem.md#evaluators)), whose result never changes the candidate's status.
 
 The summary is published only after it has been completely serialized and closed. A failed
 write leaves no partial `summary.json`, and an existing file is never overwritten. Filesystem
@@ -260,13 +273,13 @@ an unwritable summary is reported as a run error with the run directory for diag
 
 Several evaluators measure one candidate in the same run and share its simulation. For example,
 next to the example evaluator, an evaluator of your own that needs no simulation, say a readout
-cost computed from the cell size (`my_cost.py` and `my.readout_cost` are illustrative):
+cost computed from the cell size (`my_cost.py` and `readout_cost` are illustrative):
 
 ```yaml
 # samples as in the example
 evaluators:
-  - name: calo.photon
-    version: "1"
+  calo.photon:
+    implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     collections:
       hits: ECalBarrelCollection
@@ -274,26 +287,17 @@ evaluators:
       threshold:
         value: 70
         unit: keV
-  - name: my.readout_cost  # reads no stage
-    version: "1"
-
-objectives:
-  - evaluator: calo.photon  # on the one sample
-    stage: simulation
-    metric: ecal_barrel.angular_residual
-    direction: minimize
-  - evaluator: my.readout_cost  # of the candidate
-    stage: analysis
-    metric: ecal.readout_cost
-    direction: minimize
+  readout_cost: {}  # reads no stage; its class is given on the command line
 ```
 
 ```bash
-k4opt evaluate problem.yaml \
-  --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
-  --evaluator my_cost.py:ReadoutCost \
+k4opt evaluate problem.yaml --evaluator readout_cost=my_cost.py:ReadoutCost \
   --param ecal_cell_size=10.0 --output runs/cost-10mm
 ```
+
+and a study may then weigh one against the other, `{evaluator: calo.photon, stage: simulation,
+metric: ecal_barrel.angular_residual, direction: minimize}` and `{evaluator: readout_cost, stage:
+analysis, metric: ecal.readout_cost, direction: minimize}`.
 
 An evaluator that needs other events, another event count or seed measures another sample of the
 same problem ([problem](problem.md#samples)); each sample is simulated once per candidate, on the
@@ -307,26 +311,33 @@ for one ([evaluators](#k4opt-evaluate)). It knows no optimizer: a scan by hand, 
 script and an optimization library call it the same way, with candidates given as values.
 
 ```python
-from k4opt.evaluation import load_evaluator
 from k4opt.execution import EvaluationSession, Rejected
 
-session = EvaluationSession.open(
-    "examples/problem/cld-ecal-granularity.yaml",
-    [load_evaluator("examples/evaluators/calo_photon.py:CaloPhoton")],
-)
+session = EvaluationSession.open("examples/workspace/problems/cld-ecal-granularity.yaml")
 for size in (5.0, 7.0, 10.0):
     outcome = session.evaluate({"ecal_cell_size": size}, f"runs/scan/{size}mm")
     if isinstance(outcome, Rejected):  # an evaluator's check() rejected it: nothing was created
         print(size, outcome)
         continue
-    print(size, outcome.candidate.status, outcome.assessment.feasible)
+    print(size, outcome.candidate.status)
 ```
+
+`EvaluationSession.open(problem, implementations=(), *, root=None, judgings=(), domains=None,
+fixed=None, inputs=None, workers="inline", observe="files")`: `implementations` gives the class
+of each binding whose entry names none (`{binding: cls}`, or classes, each for the binding named
+as the evaluator it declares); `root` the workspace root, found from the file without it;
+`judgings` what the candidates are evaluated for (`Judging(criteria, diagnostics)` of
+`k4opt.problem.plan`: a study's levels, the first the default of a request), and without them
+each candidate is a standalone evaluation, every evaluation required; `domains` and `fixed` a
+study's search domains and held values, at whose edges the reconstructions are dry-run when the
+session opens. `session.defaults` holds the reference value of each parameter that has one
+(`default: geometry` read from the geometry) and `session.root` the workspace root.
 
 | Once, when the session opens | For every candidate, in `check()` and `evaluate()` |
 | --- | --- |
-| load the problem file (later edits to it do not reach the session) and discover the geometry | check the candidate against the parameter domains |
-| bind the evaluator classes by what each class declares, without creating any; check the stages of each sample they read and their settings and collections; decide who measures each metric | build the request of each evaluation for this candidate and call its class's `check` with it, which may reject the candidate; check that each class still declares what it did |
-| collect the warnings about collections ddsim is not expected to write, and about what is measured or simulated twice (`session.warnings`); list the diagnostics (`session.diagnostics(level)`, and `session.notice(level)` to tell whoever starts it; level 0 by default, the top of a nested optimization) | check that every file the stages read, what the geometry's external references read, `KEY4HEP_STACK`, `K4GEO` and k4opt's code are still what they were when the session opened, and that the directories a reconstruction reads hold the same files |
+| load the problem file (later edits to it do not reach the session) and discover the geometry; read each `default: geometry` | give each parameter the candidate leaves out its default, and check each value is one of its parameter |
+| load the class of each binding its entry names, and bind the classes by what each declares, without creating any; check the stages of each sample they read and their settings and collections; decide who measures each metric the judgings name; dry-run each reconstruction at the domains' edges | build the request of each evaluation for this candidate and call its class's `check` with it, which may reject the candidate; check that each class still declares what it did |
+| collect the warnings about collections ddsim is not expected to write, and about what is measured or simulated twice (`session.warnings`); list the diagnostics of a judging (`session.diagnostics(judging)`, and `session.notice(judging)` to tell whoever starts it; the first judging by default) | check that every file the stages read, what the geometry's external references read, `KEY4HEP_STACK`, `K4GEO` and k4opt's code are still what they were when the session opened, and that the directories a reconstruction reads hold the same files |
 | record the size and SHA-256 of every file the stages read, by where the problem names it (a stage `file`, `samples.gamma_10gev.generation.file`; a file a ddsim option names; a file supplied with `inputs`, `supplied.gamma_10gev.simulation`; a file two samples read is hashed once and named for each), what the geometry's external references read ([`external_files`](geometry.md#fingerprint)), and each evaluator's source identity and declared metrics | `evaluate()` only: materialize the geometry, run the stages, create one instance of each evaluation's evaluator where it runs and call it, check again what the previous row checks, assess, write the summary |
 
 No request or evaluator instance outlives the evaluation it was made for, so an evaluator's
@@ -349,9 +360,10 @@ candidate whose values change a `ref` can name an external file the unmodified g
 must stay the same while the candidate runs and for every later candidate that names it.
 `evaluate(candidate, output, run=...)` records `run`, any JSON-compatible mapping, as the
 summary's `run` (a study and trial, say; `null` for `k4opt evaluate`). `identity()` returns what
-the session evaluates with: the problem's path and definition, the identities of the files the
-stages read, the `implementations` (the version, stage, source and declared metrics of each
-evaluator the problem binds, by name, once however often it is bound), the compact file,
+the session evaluates with: the problem's path, workspace root, the files it was composed of and
+its definition, the identities of the files the stages read, the `implementations` (the class,
+the name, version and stage it declares, source and declared metrics of the evaluator of each
+binding, by binding), the compact file,
 source root and fingerprint of the unmodified geometry and what its external references read,
 `KEY4HEP_STACK` and `K4GEO`, the `programs` and `software`, and k4opt's version, code
 SHA-256 and checkout. Each program a stage runs is found on `PATH` once, when the session opens,
@@ -385,8 +397,9 @@ candidates are proposed at once, not what runs: a stage that waits for its twin
 ([reuse](#stages-made-once-reuse)) leaves its slot to the other tasks under way, but takes in no
 further candidate, whose stages would most likely wait too, proposed before anything was learnt.
 With 4 workers and 4 candidates whose simulations are one, 3 slots may stay idle until it ends.
-A request may carry a `replicate` (above) and the `level` of a
-[nested optimization](problem.md#optimization) it is evaluated for, whose criteria judge it. A source that has nothing to give now, but may have
+A request may carry a `replicate` (above) and the `judging` it is evaluated for, one the session
+was opened with (a level of a [nested study](optimization.md#nested-studies)), whose criteria
+judge it. A source that has nothing to give now, but may have
 once a candidate under way ended (an optimizer that waits for results), gives `WAIT`
 (`from k4opt.execution import WAIT`): it is asked again only once a candidate was given back,
 and the evaluation raises `RunError` if none is under way, since none would end.
@@ -403,7 +416,7 @@ evaluate --workers`, and [`k4opt optimize --workers`](optimization.md#trials-at-
 for the trials of a study) says where:
 
 ```python
-with EvaluationSession.open(problem, [CaloPhoton], workers=4) as session:  # stops its workers
+with EvaluationSession.open(problem, workers=4) as session:  # stops its workers
     with session.evaluate_each(requests) as evaluations:
         for request, outcome in evaluations:  # in the order they end
             ...

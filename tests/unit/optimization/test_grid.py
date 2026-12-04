@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,12 +16,12 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.optimization import OptimizationError, load_results
+from k4opt.optimization import OptimizationError, StudyConfigError, load_results
 from k4opt.optimization._grid import LIMIT, Grid, grid_values
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from tests.support.evaluators import TRADE_OFF, trade_off
-from tests.support.studies import flat_study, optimize_problem
+from tests.support.studies import optimize_problem, split, study_of, write_study
 from tests.unit.optimization.conftest import RADIUS, ledger, left_running, problem_document
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -36,51 +37,49 @@ def two_parameters(**world: Any) -> dict[str, Any]:
     return document
 
 
-def test_the_grid_takes_the_values_given_and_every_choice_or_integer_by_default() -> None:
-    spec = parse_problem(two_parameters())
-    values = grid_values(StudyScope.of(flat_study(spec)), {RADIUS: [300, 150.5]})
+def scope_of(document: dict[str, Any], **domains: Any) -> StudyScope:
+    """The scope of a grid study of the one-document study ``document`` (:func:`split`) whose
+    parameters are searched in ``domains`` where given, in their bounds otherwise."""
+    problem, study = split(document)
+    searched = study["optimization"]["parameters"] | domains
+    study["optimization"]["parameters"] = searched
+    return StudyScope.of(study_of(parse_problem(problem), study["optimization"]))
+
+
+def test_the_grid_takes_each_value_of_the_finite_domains() -> None:
+    values = grid_values(scope_of(two_parameters(), radius={"choices": [300, 150.5]}))
     assert values == {RADIUS: [300.0, 150.5], "world": [1, 2, 3]}  # the given order is kept
     assert [type(v) for v in values[RADIUS]] == [float, float]  # a continuous one's floats
-    choices = parse_problem(two_parameters(type="categorical", choices=["b", "a"], bounds=None))
-    assert grid_values(StudyScope.of(flat_study(choices)), {RADIUS: [200.0]})["world"] == ["b", "a"]
-    numeric = parse_problem(two_parameters(type="categorical", choices=[2, 1.5], bounds=None))
-    # a number given for a numeric choice is that choice, as declared: 2, not 2.0
-    taken = grid_values(StudyScope.of(flat_study(numeric)), {RADIUS: [200.0], "world": [2.0]})[
-        "world"
-    ]
-    assert taken == [2] and type(taken[0]) is int
+    choices = two_parameters(type="categorical", choices=["b", "a"], bounds=None)
+    assert grid_values(scope_of(choices, radius={"choices": [200.0]}))["world"] == ["b", "a"]
+    subset = grid_values(
+        scope_of(choices, radius={"choices": [200.0]}, world={"choices": ["a"]})
+    )
+    assert subset == {RADIUS: [200.0], "world": ["a"]}  # a categorical one's subset
 
 
-@pytest.mark.parametrize(
-    ("given", "fixed", "message"),
-    [
-        ({}, {}, "radius is continuous, so the grid needs the values it takes, as radius=V1"),
-        ({RADIUS: [700.0]}, {}, r"700\.0 is outside the bounds \[100\.0, 600\.0\]"),
-        ({RADIUS: ["far"]}, {}, "expected a number"),
-        ({RADIUS: [300.0], "world": [1.5]}, {}, "expected an integer"),
-        ({RADIUS: [300.0, 300]}, {}, "takes 300 more than once"),
-        ({RADIUS: "300"}, {}, "needs a list of one value or more"),
-        ({RADIUS: [300.0], "other": [1]}, {}, "other is no parameter the study searches"),
-        ({RADIUS: [300.0], "world": [1]}, {"world": 1}, "world is fixed, so the grid does not"),
-    ],
-)
-def test_values_that_are_no_grid_of_the_study_are_refused(
-    given: dict[str, Any], fixed: dict[str, Any], message: str
-) -> None:
-    spec = parse_problem(two_parameters())
-    with pytest.raises(OptimizationError, match=message):
-        grid_values(StudyScope.of(flat_study(spec, fixed)), given)
+def test_a_grid_of_a_continuous_interval_is_refused_when_the_study_is_read() -> None:
+    problem, study = split(two_parameters())
+    study["optimization"]["strategy"] = {"name": "grid"}
+    message = "a grid takes each value of a finite domain: give the continuous parameter choices"
+    with pytest.raises(StudyConfigError, match=message):
+        study_of(parse_problem(problem), study["optimization"])
+    # the grid itself refuses it too, should a scope of another strategy reach it
+    with pytest.raises(OptimizationError, match="radius is searched in continuous bounds"):
+        grid_values(scope_of(two_parameters()))
 
 
 def test_a_grid_too_large_to_evaluate_is_refused_before_anything_is_made(
-    tmp_path: Path, write_problem: Callable[..., Path]
+    tmp_path: Path,
 ) -> None:
-    spec = parse_problem(two_parameters(bounds=[0, 10**6]))
-    with pytest.raises(OptimizationError, match=r"world has 1000001 integers in \[0, 1000000\]"):
-        grid_values(StudyScope.of(flat_study(spec)), {RADIUS: [300.0]})
+    started = time.perf_counter()
+    huge = scope_of(two_parameters(), radius={"choices": [300.0]}, world={"bounds": [0, 10**15]})
+    with pytest.raises(OptimizationError, match=r"has 1000000000000001 points \(radius 1 by world"):
+        grid_values(huge)  # sized from its domains: nothing of 10**15 values is made
+    assert time.perf_counter() - started < 5
     wide = [100.0 + n * 0.004 for n in range(LIMIT // 2)]
     with pytest.raises(OptimizationError, match=r"has 15000 points \(radius 5000 by world 3\)"):
-        grid_values(StudyScope.of(flat_study(parse_problem(two_parameters()))), {RADIUS: wide})
+        grid_values(scope_of(two_parameters(), radius={"choices": wide}))
     problem = tmp_path / "p.yaml"
     problem.write_text(yaml.safe_dump(two_parameters()))
     with pytest.raises(OptimizationError, match="more than 10000"):
@@ -186,8 +185,7 @@ def test_a_grid_with_fixed_values_searches_the_rest(tmp_path: Path) -> None:
 
 
 def test_the_grid_proposes_in_order_whatever_the_order_trials_end_in() -> None:
-    spec = parse_problem(two_parameters(bounds=[1, 2]))
-    scope = StudyScope.of(flat_study(spec))
+    scope = scope_of(two_parameters(bounds=[1, 2]), radius={"choices": [200.0, 300.0]})
     recorded = {"name": "grid", "values": {RADIUS: [200.0, 300.0], "world": [1, 2]}, "points": 4}
     grid = Grid(scope, recorded)
     proposals = []
@@ -234,14 +232,15 @@ def test_a_grid_study_runs_resumes_and_reads_back_without_optuna(
     tmp_path: Path, mixed_problem: Path
 ) -> None:
     output = tmp_path / "s"
+    study = write_study(mixed_problem, strategy="grid")
+    given = f"test.trade_off={TRADE_OFF}"
     code = f"""
 from k4opt.cli import main
 from k4opt.optimization import load_results
-from tests.support.studies import optimize_problem
-argv = ["optimize", {str(mixed_problem)!r}, "--evaluator", {TRADE_OFF!r}, "--trials", "2",
-        "--strategy", "grid", "--output", {str(output)!r}]
+argv = ["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "2",
+        "--output", {str(output)!r}]
 assert main(argv) == 0
-assert main(["optimize", {str(mixed_problem)!r}, "--evaluator", {TRADE_OFF!r}, "--trials", "3",
+assert main(["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "4",
              "--resume", "--output", {str(output)!r}]) == 0
 study = load_results({str(output)!r})
 assert [t.outcome for t in study.trials] == ["feasible", "infeasible", "invalid", "failed"]

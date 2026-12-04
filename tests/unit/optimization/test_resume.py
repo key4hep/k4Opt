@@ -81,14 +81,17 @@ def _edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
 PROBLEM_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "bounds": (
         lambda d: d["parameters"][RADIUS].update(bounds=[100.0, 500.0]),
-        "parameters changed",
+        "the study's search domains changed",
     ),
-    "direction": (lambda d: d["objectives"][0].update(direction="maximize"), "objectives changed"),
+    "direction": (
+        lambda d: d["objectives"][0].update(direction="maximize"),
+        "the study's objectives changed",
+    ),
     "limit": (
         lambda d: d.update(
             constraints=[{"stage": "analysis", "metric": "a", "max": 9, "unit": "mm"}]
         ),
-        "constraints changed",
+        "the study's constraints changed",
     ),
     "settings": (
         lambda d: d["evaluators"][0].update(settings={"invalid_below": 1}),

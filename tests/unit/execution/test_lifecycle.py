@@ -31,24 +31,17 @@ def problem(path: Path, doc: dict[str, Any]) -> Path:
     parameter = {
         "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
         "type": "continuous",
-        "bounds": [100.0, 600.0],
         "unit": "mm",
     }
     doc["parameters"] = {RADIUS: add_targets(parameter, evaluators={"test.lifecycle": "x"})}
-    doc["evaluators"] = [
-        {"name": "test.lifecycle", "version": "1"},
+    doc["evaluators"] = {
+        "test.lifecycle": {},
         # what simulates the sample, which a problem needs
-        {
-            "name": "test.cell_count",
-            "version": "1",
+        "test.cell_count": {
             "stage": "simulation",
             "collections": {"hits": "ECalBarrelCollection"},
         },
-    ]
-    doc["objectives"] = [
-        {"evaluator": "test.lifecycle", "stage": "analysis", "metric": "x", "direction": "minimize"}
-    ]
-    del doc["constraints"]
+    }
     path.write_text(yaml.safe_dump(doc))
     return path
 

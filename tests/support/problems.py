@@ -7,7 +7,9 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from k4opt.execution._schedule import Scheduler
-from k4opt.problem.plan import Plan, Task, TaskId
+from k4opt.problem import Criteria, ProblemSpec
+from k4opt.problem.config import constraints_of, objectives_of
+from k4opt.problem.plan import Judging, Plan, Task, TaskId
 from k4opt.record.results import TaskResult
 
 _BASE: dict[str, object] = {
@@ -65,6 +67,19 @@ def optimization() -> dict[str, Any]:
     """The ``optimization`` of a study of :func:`document`: its cell size in [4, 8] mm, the
     objective ``a.rms`` and the limit ``a.cells <= 100``; a fresh copy a test may change."""
     return copy.deepcopy(_STUDY)  # type: ignore[return-value]
+
+
+def judging(
+    spec: ProblemSpec,
+    objectives: object,
+    constraints: object = (),
+    *,
+    diagnostics: bool = True,
+) -> Judging:
+    """What a study of ``spec`` with these ``objectives`` and ``constraints`` (as a study's
+    ``optimization`` lists them) judges a candidate by."""
+    listed = constraints_of(spec, constraints) if constraints else ()
+    return Judging(Criteria(objectives_of(spec, objectives), listed), diagnostics)
 
 
 def document() -> dict[str, object]:

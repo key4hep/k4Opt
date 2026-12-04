@@ -92,6 +92,16 @@ def _run_trials(tree: Tree, session: EvaluationSession, activity: Watch | None =
         tree.close()
 
 
+_STUDY_PARTS = {
+    "fixed": "values held",
+    "objectives": "objectives",
+    "constraints": "constraints",
+    "parameters": "search domains",
+    "inner": "levels below the top",
+}
+"""What each part of a recorded optimization is, as a refused resume names it."""
+
+
 def check_resume(
     document: Mapping[str, Any],
     identity: Mapping[str, Any],
@@ -106,11 +116,18 @@ def check_resume(
     this k4opt would not run it with, or for a strategy of one's own, not ``custom``, the one the
     session is given; and the strategy ``asked`` for (:func:`~._strategy.requested`)."""
     found = differences(document, identity) + program_differences(document, identity)
-    if not same_json(compared_levels(document.get("optimization")), scope.study.compared()):
+    recorded, now = compared_levels(document.get("optimization")), scope.study.compared()
+    if not same_json(recorded, now):
+        changed: list[str] = []
+        if isinstance(recorded, Mapping) and isinstance(now, Mapping):
+            changed = [
+                _STUDY_PARTS.get(key, key)
+                for key in dict.fromkeys([*recorded, *now])
+                if not same_json(recorded.get(key), now.get(key))
+            ]
         found.append(
-            f"it is optimized as {document.get('optimization')!r}, not as "
-            f"{scope.study.recorded()!r} (the values held, the parameters of each level, the "
-            "budgets and objectives below the top)"
+            f"the study's {', '.join(changed) or 'optimization'} changed (it is optimized as "
+            f"{document.get('optimization')!r}, not as {scope.study.recorded()!r})"
         )
     if not same_json(document.get("scope"), scope.to_dict()):
         found.append(f"it searches with {document.get('scope')!r}, not {scope.to_dict()!r}")

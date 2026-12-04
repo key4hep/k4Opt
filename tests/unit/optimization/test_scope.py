@@ -9,12 +9,14 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import Level, OptimizationError, StudySpec
+from k4opt.optimization import OptimizationError, StudySpec
 from k4opt.optimization._scope import StudyScope
-from k4opt.problem import parse_problem
-from tests.support.problems import document
+from k4opt.problem import Domain, parse_problem
+from tests.support.problems import document, optimization
+from tests.support.studies import study_of
 
-SETTING = {"type": "continuous", "bounds": [0.1, 1.0], "unit": "GeV"}
+SETTING = {"type": "continuous", "unit": "GeV"}
+DOMAIN = {"bounds": [0.1, 1.0]}
 
 
 def nested(fixed: dict[str, Any] | None = None) -> StudySpec:
@@ -27,14 +29,20 @@ def nested(fixed: dict[str, Any] | None = None) -> StudySpec:
             "targets": {"evaluators": {"calo.single_particle_shower": name}}
         }
     spec = parse_problem(doc)
-    (objective,) = spec.objectives
-    last = Level(("cut",), 3, objective)
-    levels = Level(("ecal_cell_size",), inner=Level(("threshold",), 5, objective, last))
-    return StudySpec(spec, levels, fixed={"pitch": 0.5} if fixed is None else fixed)
+    levels = optimization() | {
+        "inner": {
+            "parameters": {"threshold": DOMAIN},
+            "trials": 5,
+            "objective": "a.rms",
+            "inner": {"parameters": {"cut": DOMAIN}, "trials": 3, "objective": "a.rms"},
+        }
+    }
+    held = {"pitch": 0.5} if fixed is None else fixed
+    return study_of(spec, levels, held)
 
 
 def test_a_flat_study_searches_every_parameter_but_those_it_fixes() -> None:
-    study = StudySpec.flat(parse_problem(document()))
+    study = study_of(parse_problem(document()), optimization())
     scope = StudyScope.of(study)
     assert (scope.level, scope.searched, dict(scope.fixed), scope.replicate) == (
         0,
@@ -42,7 +50,9 @@ def test_a_flat_study_searches_every_parameter_but_those_it_fixes() -> None:
         {},
         0,
     )
-    assert scope.criteria == study.problem.criteria
+    assert scope.domains == {"ecal_cell_size": Domain(bounds=(4.0, 8.0))}
+    assert scope.criteria == study.criteria(0)
+    assert [o.metric for o in scope.criteria.objectives] == ["a.rms"]
     assert scope.judging == study.judging(0) and scope.judging.diagnostics
     assert scope.candidate({"ecal_cell_size": 5.0}) == {"ecal_cell_size": 5.0}
 

@@ -20,14 +20,14 @@ API, command group, documentation and tests.
 | --- | --- | --- |
 | [`k4opt.geometry`](docs/geometry.md) | Discover addressable parameters of a DD4hep XML geometry, override them, materialize modified geometries | available |
 | [`k4opt.software`](docs/software.md) | Say what candidates run on, by what is there rather than where: the build of the stack (an LCG view's manifests and build time), the system and every environment variable not known to be irrelevant, as one id that a stage's signature and a study hold (`k4opt software show`) | first version |
-| [`k4opt.problem`](docs/problem.md) | Declare which parameters vary and within which bounds, what each candidate is measured on (named `samples`, each with its stages, each stage run by an executor or given as a file) and who measures it (`evaluators`). A draft specification can be loaded, validated and its geometry targets resolved (`k4opt.problem.load_problem`, against the active `$K4GEO`); a general evaluator registry and further metrics are **proposed, not yet implemented** | in progress |
+| [`k4opt.problem`](docs/problem.md) | Declare what can be evaluated and how it is measured: the parameters (type, unit, an optional reference value, what each sets), what each candidate is measured on (named `samples`, each with its stages, each stage run by an executor or given as a file) and who measures it (`evaluators`, keyed by binding, each naming its implementation). Problem files compose from fragments (`!include`, `!join`) and resolve their paths against one workspace root (`.k4opt-root`). A problem can be loaded, validated and its geometry targets resolved (`k4opt.problem.load_problem`, against the active `$K4GEO`); what to optimize of it is a study's | in progress |
 | [`k4opt.evaluation`](docs/evaluation.md) | The contract an evaluator implements (request, result, measurements, what it declares); evaluators read a pipeline stage or combine per-sample measurements and artifacts through declared roles. `load_evaluator` loads an evaluator from a file | in progress |
 | [`k4opt.execution`](docs/execution.md) | Evaluate candidates end to end: `EvaluationSession` (and `k4opt evaluate` for one candidate) materializes each candidate's geometry, runs each sample's stages once and calls every evaluator, inline or in worker processes, and publishes the candidate's record | in progress |
-| [`k4opt.record`](docs/record.md) | What a candidate's evaluation found, as its `summary.json` holds it: task results, status, measurements and the assessment against the objectives and constraints, read back and checked without the evaluators (`Assessment.from_summary`) | in progress |
+| [`k4opt.record`](docs/record.md) | What a candidate's evaluation found, as its `summary.json` holds it: task results, status, measurements, the criteria it was judged by (none for a standalone evaluation) and its assessment against them, read back and checked without the evaluators (`Assessment.from_summary`) | in progress |
 | [`k4opt.ddsim`](docs/ddsim.md) | Run `ddsim` on a prepared geometry with a particle gun or an event file: command from a sample's stages (the ddsim options written the way ddsim reads them), protected options, logs; run once per candidate and sample as its `simulation` stage, whatever number of evaluators read it | first vertical slice |
 | [`k4opt.k4run`](docs/k4run.md) | Run a Gaudi reconstruction (`k4run`, such as CLD's) from a copy of its directory on the candidate's geometry and every simulated event: the stage's options as the job's arguments, checked by the job's own dry run; the geometry, input and output it read verified from its resolved options; run once per candidate and sample as its `reconstruction` stage | reconstruction stage |
-| [examples](docs/evaluators.md) | Runnable photon-direction, photon/pi0-separation and reconstructed-pi0 (particle flow) problems with evaluators to copy from, run with `k4opt evaluate PROBLEM --evaluator FILE.py:Class [--evaluator ...] --param NAME=VALUE --output DIR`. The problem asks how fine the CLD ECAL cells should be: finer cells measure a photon's direction better (`calo.photon` measures it) but fire more readout channels. k4opt ships no evaluators | example |
-| [`k4opt.optimization`](docs/optimization.md) | Search a problem's parameters with an existing optimizer (Optuna's TPE sampler): `k4opt optimize` proposes candidates, evaluates each into a trial directory, judges them against the objectives and constraints, and resumes a study only with what it was made with; `k4opt study` (`load_study`) reads a study back, checked and unchanged, to show its trials and Pareto front or export them as CSV or JSON | first version |
+| [examples](docs/evaluators.md) | A standalone problem and study beside their evaluator (`examples/standalone/`), and a workspace (`examples/workspace/`) of photon-direction, photon/pi0-separation and reconstructed-pi0 (particle flow) problems, each with its studies and evaluators to copy from, run with `k4opt evaluate PROBLEM --param NAME=VALUE --output DIR` or `k4opt optimize STUDY --output DIR`. The first asks how fine the CLD ECAL cells should be: finer cells measure a photon's direction better (`calo.photon` measures it) but fire more readout channels. k4opt ships no evaluators | example |
+| [`k4opt.optimization`](docs/optimization.md) | Run a study: a study file names its problem and says what to optimize of it (the parameters searched and their domains, the objectives and constraints, the strategy and budget, nested levels). `k4opt optimize STUDY` proposes candidates (Optuna's TPE sampler, a grid, or a strategy of one's own), evaluates each into a trial directory, judges them against the study's criteria, and resumes a study only with what it was made with; `k4opt study` (`load_results`) reads a study back, checked and unchanged, to show its trials and Pareto front or export them as CSV or JSON | first version |
 | [`k4opt.publication`](docs/publication.md) | Publish a study as a portable, read-only snapshot without any local path (`k4opt publish STUDY --output DIR`) into a directory that can be served as static files or copied anywhere, with a catalog of its studies, and read it back from a directory or an HTTP(S) URL, checked, without Optuna | first version |
 | [`k4opt.visualization`](docs/visualization.md) | Plotly figures of a study from its results alone: `trials_figure`, the trials on two objectives or parameters as feasible, infeasible or on the Pareto front, with units and uncertainties (`k4opt[plot]`) | first version |
 | [dashboard](docs/dashboard.md) | A Streamlit app in `dashboard/` that shows the studies of a publication, with its container, CERN OpenShift manifests and a gated deploy workflow; deployed as the [live dashboard](https://k4opt-dashboard.app.cern.ch/) | first version |
@@ -81,16 +81,18 @@ FCCee/CLD/compact/CLD_o2_v09/ECalBarrel_o2_v01_03.xml  (4)
 ```
 
 name it in a problem, here
-[examples/problem/cld-ecal-granularity.yaml](examples/problem/cld-ecal-granularity.yaml):
+[examples/workspace/problems/cld-ecal-granularity.yaml](examples/workspace/problems/cld-ecal-granularity.yaml):
+what can be evaluated and how it is measured.
 
 ```yaml
+schema_version: k4opt.problem/v1alpha1
 geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml   # relative to $K4GEO
 
 parameters:
   ecal_cell_size:            # the name candidates and records use
     type: continuous
-    bounds: [2.5, 20.0]
     unit: mm
+    default: geometry        # its reference value: CLD's, 5.1 mm, as the geometry gives it
     targets:                 # what it varies: here, a constant of the geometry
       geometry: ECal_cell_size
 ```
@@ -100,19 +102,17 @@ say what each candidate is measured on, and who measures it:
 ```yaml
 samples:
   gamma_10gev:
-    generation:
-      executor: gun          # 10 GeV photons into the barrel (see the example for the keys)
-      particle: gamma
+    generation:              # the particle gun, a generation's default executor
+      particle: gamma        # 10 GeV photons into the barrel (see the example for the keys)
       # ...
-    simulation:
-      executor: ddsim
+    simulation:              # ddsim, a simulation's default executor
       events: 1000
       seed: 42
       physics.list: FTFP_BERT
 
 evaluators:
-  - name: calo.photon
-    version: "1"
+  calo.photon:               # the binding: what objectives, tasks and records call it
+    implementation: evaluators/calo_photon.py:CaloPhoton   # relative to the workspace root
     stage: simulation
     collections:
       hits: ECalBarrelCollection
@@ -125,26 +125,41 @@ evaluators:
 and evaluate one candidate (about 5 minutes on one core):
 
 ```bash
-k4opt evaluate examples/problem/cld-ecal-granularity.yaml \
-    --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
+k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \
     --param ecal_cell_size=10.0 --output runs/cld-ecal-10mm
 ```
 
-(`--dry-run` instead of `--output` shows what the candidate sets, and simulates nothing). A
-parameter can also target a stage option or an evaluator setting, or several of these:
-[cld-ecal-bindings.yaml](examples/problem/cld-ecal-bindings.yaml) varies the cell size, a ddsim
-option and the evaluator's threshold together.
+(`--dry-run` instead of `--output` shows what the candidate sets, and simulates nothing). The
+paths inside a problem are relative to its workspace root, the directory of
+[`examples/workspace/.k4opt-root`](examples/workspace/.k4opt-root), never to the current
+directory. A parameter can also target a stage option or an evaluator setting, or several of
+these: [cld-ecal-bindings.yaml](examples/workspace/problems/cld-ecal-bindings.yaml) varies the
+cell size, a ddsim option and the evaluator's threshold together.
 
-or let an optimizer search the cell size, one evaluation per trial:
+What to optimize of a problem, and how, is a study's,
+[examples/workspace/studies/cld-ecal-granularity.yaml](examples/workspace/studies/cld-ecal-granularity.yaml):
 
-```bash
-k4opt optimize examples/problem/cld-ecal-granularity.yaml \
-    --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
-    --trials 30 --seed 42 --output runs/cld-ecal-study
+```yaml
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 20.0]}   # the search domain
+  objectives:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
+    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 30
 ```
 
-(`k4opt problem explain` first says what a study would do and what it would run at most), and look
-at the results later, without running anything again:
+Let it search the cell size, one evaluation per trial:
+
+```bash
+k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --output runs/cld-ecal-study
+```
+
+(`k4opt explain` of the study first says what it would do and what it would run at most), and
+look at the results later, without running anything again:
 
 ```bash
 k4opt study show runs/cld-ecal-study      # what it optimizes, its trials and Pareto front
@@ -188,7 +203,7 @@ checks pass.
 
 Repository layout and conventions for adding a component are described in
 [CONTRIBUTING.md](CONTRIBUTING.md): `k4opt/<component>/` for code, `tests/{unit,integration}/<component>/`,
-`docs/<component>.md` and `examples/<component>/`.
+`docs/<component>.md`, and examples in `examples/standalone/` and `examples/workspace/`.
 
 ## License
 
