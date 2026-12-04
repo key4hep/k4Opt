@@ -20,3 +20,8 @@ class ConfigError(K4OptError):
 class CodeLoadError(K4OptError):
     """A class of the user's code named as ``FILE.py:Class`` or ``package.module:Class`` cannot be
     loaded, or is not known to run the source it is identified by (:mod:`k4opt.usercode`)."""
+
+
+class XmlError(K4OptError):
+    """An XML file cannot be read, or an edit of one cannot be made as it is asked
+    (:mod:`k4opt.xmlio`)."""

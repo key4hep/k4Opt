@@ -1,38 +1,16 @@
-"""Secure XML parsing and serialization helpers built on lxml.
-
-All parsing in k4opt goes through :func:`make_parser`: entities are never
-expanded, DTDs are never loaded and no network access is attempted.
-"""
+"""XML helpers of the geometry, built on lxml: parsing that reports :class:`IncludeError`, through
+the hardened parser of :mod:`k4opt.xmlio`, and the structural locators of elements."""
 
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Iterator
 from pathlib import Path
 
 from lxml import etree
 
 from k4opt.geometry.errors import IncludeError
-
-XML_DECLARATION_PREFIX = b"<?xml"
-UTF8_BOM = b"\xef\xbb\xbf"
-
-
-def make_parser() -> etree.XMLParser:
-    """Return a hardened parser that preserves comments, whitespace and CDATA."""
-    return etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        dtd_validation=False,
-        huge_tree=False,
-        remove_blank_text=False,
-        remove_comments=False,
-        remove_pis=False,
-        strip_cdata=False,
-        collect_ids=False,
-    )
+from k4opt.xmlio import make_parser
 
 
 def parse_xml_bytes(data: bytes, *, label: str) -> etree._ElementTree:
@@ -56,41 +34,6 @@ def parse_xml_file(path: Path, *, label: str | None = None) -> etree._ElementTre
     """Parse the XML file at ``path``."""
     label = label or str(path)
     return parse_xml_bytes(read_xml_file(path, label=label), label=label)
-
-
-_DECLARATION_RE = re.compile(rb"\A\s*<\?xml\s(?P<body>.*?)\?>", re.DOTALL)
-_STANDALONE_RE = re.compile(rb"standalone\s*=\s*['\"](yes|no)['\"]")
-
-
-def xml_declaration(data: bytes) -> tuple[bool, bool | None]:
-    """Sniff the prolog: (has an XML declaration, explicit ``standalone`` value or None)."""
-    if data.startswith(UTF8_BOM):
-        data = data[len(UTF8_BOM) :]
-    match = _DECLARATION_RE.match(data)
-    if match is None:
-        return False, None
-    standalone = _STANDALONE_RE.search(match.group("body"))
-    return True, None if standalone is None else standalone.group(1) == b"yes"
-
-
-def serialize_tree(
-    tree: etree._ElementTree, *, declaration: bool, standalone: bool | None = None
-) -> bytes:
-    """Serialize ``tree`` keeping its original encoding and declaration.
-
-    lxml re-serializes the whole document: comments, text, element order,
-    attribute order and namespaces are preserved, but whitespace *inside* start
-    tags and quote styles are normalized. This is syntactically equivalent XML,
-    not a byte-identical copy.
-    """
-    encoding = tree.docinfo.encoding or "UTF-8"
-    if declaration and standalone is not None:
-        data = etree.tostring(tree, encoding=encoding, xml_declaration=True, standalone=standalone)
-    else:
-        data = etree.tostring(tree, encoding=encoding, xml_declaration=declaration)
-    if not isinstance(data, bytes):  # pragma: no cover - a named encoding always yields bytes
-        raise TypeError(f"expected bytes from lxml, got {type(data).__name__}")
-    return data
 
 
 def element_locator(tree: etree._ElementTree, element: etree._Element) -> str:

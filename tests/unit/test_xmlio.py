@@ -1,0 +1,255 @@
+"""Values of XML files a program reads, located by XPath and set in a copy (``k4opt.xmlio``)."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+from k4opt.errors import XmlError
+from k4opt.xmlio import (
+    Edit,
+    apply_edits,
+    check_file,
+    check_xpath,
+    identity,
+    parse,
+    resolve,
+    shortest,
+    xml_text,
+)
+
+# what a file of CLDConfig looks like: a license header with "--" inside its comment, which XML
+# forbids and the parser of Pandora's settings (TinyXML) reads
+SETTINGS = b"""<!--
+-- Copyright (c) 2014-2024 Key4hep-Project.
+--
+  -->
+
+<!-- Pandora settings xml file -->
+
+<pandora>
+    <ShouldDisplayAlgorithmInfo>false</ShouldDisplayAlgorithmInfo>
+    <algorithm type = "PhotonReconstruction">
+        <algorithm type = "ConeClustering" description = "PhotonClusterFormation">
+            <ConeApproachMaxSeparation>250.</ConeApproachMaxSeparation>
+        </algorithm>
+        <HistogramFile>PandoraSettingsCLD/PandoraLikelihoodData9EBin.xml</HistogramFile>
+    </algorithm>
+    <algorithm type = "ConeClustering" instance = "Reclustering1">
+        <TanConeAngleFine>0.24</TanConeAngleFine>
+    </algorithm>
+    <algorithm type = "ConeClustering" instance = "Reclustering2">
+        <TanConeAngleFine>0.18</TanConeAngleFine>
+    </algorithm>
+    <Clustering distance="5.0" mode="fast"/>
+    <Mixed>1<!-- a comment -->2</Mixed>
+</pandora>
+"""
+FILE = "PandoraSettingsCLD/PandoraSettingsDefault.xml"
+CONE = (
+    "//algorithm[@type='PhotonReconstruction']/algorithm[@description='PhotonClusterFormation']"
+    "/ConeApproachMaxSeparation"
+)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    """A private copy of a job's directory, holding the settings."""
+    (tmp_path / "job" / "PandoraSettingsCLD").mkdir(parents=True)
+    (tmp_path / "job" / FILE).write_bytes(SETTINGS)
+    return tmp_path / "job"
+
+
+def test_an_element_s_text_and_an_attribute_are_located() -> None:
+    cone, distance = resolve(SETTINGS, FILE, [CONE, "/pandora/Clustering/@distance"])
+    assert (cone.location, cone.attribute, cone.value) == (
+        "/pandora/algorithm[1]/algorithm/ConeApproachMaxSeparation",
+        None,
+        "250.",
+    )
+    assert cone.line == 12
+    assert (distance.location, distance.attribute, distance.value) == (
+        "/pandora/Clustering",
+        "distance",
+        "5.0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("xpath", "message"),
+    [
+        ("//Nope", "selects nothing"),
+        (
+            "//TanConeAngleFine",
+            "selects 2 values; it must select exactly one, so say which (or name each as a target "
+            "of its own):\n  //algorithm[@instance='Reclustering1']/TanConeAngleFine\n"
+            "  //algorithm[@instance='Reclustering2']/TanConeAngleFine",
+        ),
+        ("count(//algorithm)", "computes the value 4.0"),
+        ("/pandora/ShouldDisplayAlgorithmInfo/text()", "selects text, not an element"),
+        ("/pandora/algorithm[1]", "holds more than text"),
+        ("/pandora/Mixed", "holds more than text"),
+        ("/pandora/Clustering/@nope", "selects nothing"),
+        ("x:y", "Undefined namespace prefix"),
+    ],
+)
+def test_an_expression_must_land_on_one_value_of_its_own(xpath: str, message: str) -> None:
+    with pytest.raises(XmlError, match=re.escape(message)):
+        resolve(SETTINGS, FILE, [xpath])
+
+
+def test_two_expressions_of_one_value_are_refused() -> None:
+    with pytest.raises(XmlError, match="both select /pandora/Clustering/@distance"):
+        resolve(SETTINGS, FILE, ["//Clustering/@distance", "/pandora/Clustering/@distance"])
+
+
+def test_each_value_an_expression_selects_is_told_apart_as_a_person_would() -> None:
+    tree = parse(SETTINGS, FILE)
+    cone = tree.xpath(CONE)[0]
+    assert shortest(tree, cone) == "//ConeApproachMaxSeparation"  # the only one: its tag will do
+    fine = tree.xpath("//TanConeAngleFine")
+    assert [shortest(tree, each) for each in fine] == [
+        "//algorithm[@instance='Reclustering1']/TanConeAngleFine",
+        "//algorithm[@instance='Reclustering2']/TanConeAngleFine",
+    ]
+    clustering = tree.xpath("/pandora/Clustering")[0]
+    assert shortest(tree, clustering, "mode") == "//Clustering/@mode"
+
+
+def test_a_file_with_other_errors_than_a_comment_s_hyphens_is_refused() -> None:
+    with pytest.raises(XmlError, match="not well-formed XML"):
+        parse(b"<a>1</a><b>2</b>", "two.xml")  # recovery would keep <a> alone
+    with pytest.raises(XmlError, match="not well-formed XML"):
+        parse(b"<a><b></a>", "open.xml")
+    assert parse(SETTINGS, FILE).getroot().tag == "pandora"
+
+
+def test_edits_set_values_in_the_copy_and_keep_the_rest(root: Path) -> None:
+    applied, edited = apply_edits(
+        root,
+        [
+            Edit(FILE, CONE, "300.5"),
+            Edit(FILE, "/pandora/Clustering/@distance", 'a<b&"c'),
+            Edit(FILE, "/pandora/ShouldDisplayAlgorithmInfo", "true"),
+        ],
+        {FILE: identity(SETTINGS)},
+    )
+    written = (root / FILE).read_bytes()
+    assert b"<ConeApproachMaxSeparation>300.5</ConeApproachMaxSeparation>" in written
+    assert b'distance="a&lt;b&amp;&quot;c"' in written
+    assert b"<ShouldDisplayAlgorithmInfo>true</ShouldDisplayAlgorithmInfo>" in written
+    assert b"-- Copyright (c) 2014-2024 Key4hep-Project." in written  # the comment kept
+    assert b"<TanConeAngleFine>0.18</TanConeAngleFine>" in written  # the rest too
+    assert b"<Mixed>1<!-- a comment -->2</Mixed>" in written
+    assert written.endswith(b"</pandora>\n")
+    tree = parse(written, FILE)
+    assert tree.xpath("/pandora/Clustering/@distance") == ['a<b&"c']
+    assert [each.to_dict()["old_value"] for each in applied] == ["250.", "5.0", "false"]
+    assert [each.to_dict()["new_value"] for each in applied] == ["300.5", 'a<b&"c', "true"]
+    assert edited == {FILE: {"source": identity(SETTINGS), "prepared": identity(written)}}
+
+
+def test_edits_are_located_before_any_is_made(root: Path) -> None:
+    # the second expression selects by the attribute the first changes: it still lands where it
+    # did in the file as it was
+    applied, _ = apply_edits(
+        root,
+        [
+            Edit(FILE, "/pandora/algorithm[1]/@type", "Other"),
+            Edit(FILE, "//algorithm[@type='PhotonReconstruction']/HistogramFile", "x.xml"),
+        ],
+    )
+    assert [each.location.location for each in applied] == [
+        "/pandora/algorithm[1]",
+        "/pandora/algorithm[1]/HistogramFile",
+    ]
+
+
+def test_nothing_is_written_if_an_edit_cannot_be_made(root: Path) -> None:
+    with pytest.raises(XmlError, match="selects nothing"):
+        apply_edits(root, [Edit(FILE, CONE, "1.0"), Edit(FILE, "//Nope", "2")])
+    assert (root / FILE).read_bytes() == SETTINGS
+
+
+def test_a_copy_that_is_not_the_identified_file_is_refused(root: Path) -> None:
+    other = identity(SETTINGS + b"\n")
+    with pytest.raises(XmlError, match="the copy is not the file that was identified"):
+        apply_edits(root, [Edit(FILE, CONE, "1.0")], {FILE: other})
+    assert (root / FILE).read_bytes() == SETTINGS
+
+
+def test_a_link_and_a_file_outside_the_copy_are_never_edited(root: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "original.xml"
+    outside.write_bytes(SETTINGS)
+    (root / "linked.xml").symlink_to(outside)
+    with pytest.raises(XmlError, match="no regular file"):
+        apply_edits(root, [Edit("linked.xml", CONE, "1.0")])
+    (root / "elsewhere").symlink_to(tmp_path)
+    with pytest.raises(XmlError, match="leads out of"):
+        apply_edits(root, [Edit("elsewhere/original.xml", CONE, "1.0")])
+    with pytest.raises(XmlError, match="not in"):
+        apply_edits(root, [Edit("missing.xml", CONE, "1.0")])
+    assert outside.read_bytes() == SETTINGS
+
+
+def test_the_written_file_keeps_its_mode(root: Path) -> None:
+    os.chmod(root / FILE, 0o640)
+    apply_edits(root, [Edit(FILE, CONE, "1.0")])
+    assert (root / FILE).stat().st_mode & 0o777 == 0o640
+    assert [p.name for p in (root / "PandoraSettingsCLD").iterdir()] == [Path(FILE).name]
+
+
+def test_a_declaration_and_an_encoding_are_kept(root: Path) -> None:
+    data = '<?xml version="1.0" encoding="ISO-8859-1"?>\n<a><b>é</b><c>1</c></a>\n'.encode(
+        "latin-1"
+    )
+    (root / "latin.xml").write_bytes(data)
+    apply_edits(root, [Edit("latin.xml", "/a/c", "ü")])
+    written = (root / "latin.xml").read_bytes()
+    assert written.startswith(b"<?xml version='1.0' encoding='ISO-8859-1'?>")
+    assert "<b>é</b><c>ü</c>".encode("latin-1") in written
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (True, "true"),
+        (False, "false"),
+        (3, "3"),
+        (2**60, "1152921504606846976"),
+        (250.0, "250.0"),
+        (0.1, "0.1"),
+        (1e-05, "1e-05"),
+        (1 / 3, "0.3333333333333333"),
+        ("Fast mode", "Fast mode"),
+    ],
+)
+def test_a_value_is_written_as_text_that_reads_back_exactly(value: object, text: str) -> None:
+    assert xml_text(value) == text  # type: ignore[arg-type]
+    if isinstance(value, float):
+        assert float(text) == value
+
+
+def test_a_value_xml_cannot_hold_is_refused() -> None:
+    with pytest.raises(XmlError, match="not valid in XML"):
+        xml_text("a\x00b")
+    with pytest.raises(XmlError, match="finite"):
+        xml_text(float("nan"))
+
+
+@pytest.mark.parametrize(
+    "file", ["/abs.xml", "../up.xml", "a/../b.xml", "./a.xml", "a//b.xml", "$DIR/a.xml", "~/a.xml"]
+)
+def test_a_file_is_named_plainly_inside_the_directory(file: str) -> None:
+    with pytest.raises(XmlError):
+        check_file(file)
+    assert check_file("PandoraSettingsCLD/PandoraSettingsDefault.xml")
+
+
+def test_an_expression_must_compile() -> None:
+    with pytest.raises(XmlError, match="is no XPath expression"):
+        check_xpath("/a[")
+    assert check_xpath(CONE) == CONE

@@ -45,14 +45,8 @@ from k4opt.geometry.includes import (
 )
 from k4opt.geometry.overrides import ResolvedOverride
 from k4opt.geometry.source import GeometrySource
-from k4opt.geometry.xmlio import (
-    find_by_locator,
-    parse_xml_bytes,
-    serialize_tree,
-    sha256_bytes,
-    sha256_file,
-    xml_declaration,
-)
+from k4opt.geometry.xmlio import find_by_locator, parse_xml_bytes, sha256_bytes, sha256_file
+from k4opt.xmlio import serialize_tree, xml_declaration
 
 MANIFEST_NAME = "k4opt-manifest.json"
 MANIFEST_SCHEMA = "k4opt.manifest/1"
