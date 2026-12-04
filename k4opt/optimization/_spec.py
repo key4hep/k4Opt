@@ -5,18 +5,26 @@ study) and what to optimize of it, and how: the objectives and constraints its c
 judged by, the parameters it holds at one value (``fixed``, defaults included) and its
 optimization, a tree of :class:`Level`, each searching some of the problem's parameters, each in
 a search domain (:class:`~k4opt.problem.Domain`), with a budget of trials, a level below the top
-judging its trials by an ``objective`` of its own; and the :class:`StrategySpec` that proposes the
-candidates. A flat study is a tree of one level: the hierarchy is one way of optimizing the study
-supports, not what every strategy must follow. It is made by
+judging its trials by an ``objective`` of its own, and each proposing its candidates by a strategy
+of its own (:class:`StrategySpec`). A flat study is a tree of one level: the hierarchy is one way
+of optimizing the study supports, not what every strategy must follow. It is made by
 :func:`~k4opt.optimization.load_study` from a study file, by
 :func:`~k4opt.optimization.parse_study` from a document, or read back from a study's
 ``study.json`` (then without what it would need to run: :attr:`StudySpec.runnable`).
 
 Three forms of it exist, and only these: the runtime model here (with the absolute locations
 it needs to run), what ``study.json`` records and a resume compares (:meth:`StudySpec.recorded`,
-:meth:`StudySpec.compared`: the hierarchy, without the top level's budget, which a resume may
-change, or any location; the strategy is recorded apart, location-free), and the portable form of
-a study, which keeps that record whole.
+:meth:`StudySpec.compared`: the hierarchy with the strategy of each level, without the top
+level's budget, which a resume may change, or any location), and the portable form of a study,
+which keeps that record whole.
+
+The strategy of a level is stated in a study file, or left out: the top level's is then Optuna,
+a level below takes the one of the level above it whole (``inherited``). What a study records of
+it is its *resolved* form (:attr:`StrategySpec.record`), made when the study is created
+(:func:`~k4opt.optimization._strategy.resolve`): its kind with what identifies its method (for
+Optuna its version, sampler and seed, for a class of one's own its source, settings and files)
+and how it came to be (a seed ``drawn``, a declaration ``inherited``), which is told apart from
+the method when two are compared.
 """
 
 from __future__ import annotations
@@ -41,29 +49,54 @@ from k4opt.problem.plan import Judging
 from k4opt.yamlio import Source
 
 
+OPTUNA, GRID, CUSTOM = "optuna", "grid", "custom"
+SEEDED = (OPTUNA, CUSTOM)
+"""The kinds of strategy that draw random numbers, and so take a seed."""
+
+
 @dataclass(frozen=True, slots=True)
 class StrategySpec:
-    """How the candidates of a study are proposed: a strategy k4opt has, by ``name``
-    (``optuna``, ``grid``), or a class of one's own, by ``implementation`` (``FILE.py:Class``
-    with an absolute path, or ``package.module:Class``: what loads it), made with ``settings``.
-    ``optuna`` takes ``{seed}``, ``grid`` nothing (it enumerates the finite search domains), a
-    class of one's own its own keyword arguments.
+    """How the candidates of the studies of one level are proposed: a strategy k4opt has, by
+    ``name`` (``optuna``, ``grid``), or a class of one's own, by ``implementation``
+    (``FILE.py:Class`` with an absolute path, or ``package.module:Class``: what loads it), made
+    with ``settings`` (a class of one's own's keyword arguments; k4opt's strategies take none).
+    ``seed`` is the level's seed, of a strategy that draws random numbers (Optuna, a class of
+    one's own: :attr:`seeded`), from which each study of the level derives its own
+    (:func:`~k4opt.optimization._strategy.node_seed`); a grid takes none. ``inherited`` says the
+    study file left it out at this level, which took the level above's whole.
 
-    A resume must run the very strategy the study records, of which it takes only a seed that
-    was drawn. With neither ``name`` nor ``implementation`` (a study read back from its record,
-    whose strategy is none k4opt has), it names Optuna, the default of a study file."""
+    ``record`` is its resolved form, what ``study.json`` records of the level's strategy
+    (:func:`~k4opt.optimization._strategy.resolve`): ``None`` until the study is resolved, as
+    a study file is loaded; a study read back from its record has it, and then also
+    ``name`` (its kind: ``custom`` for a class of one's own, whose ``implementation`` names no
+    location)."""
 
-    name: str | None = None
+    name: str | None = OPTUNA
     implementation: str | None = None
     settings: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
+    seed: int | None = None
+    inherited: bool = False
+    record: Mapping[str, Json] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "settings", FrozenMap(self.settings))
+        if self.record is not None:
+            object.__setattr__(self, "record", FrozenMap(self.record))
 
     @property
     def custom(self) -> bool:
         """Whether it is a strategy of one's own."""
-        return self.implementation is not None
+        return self.implementation is not None or self.name == CUSTOM
+
+    @property
+    def kind(self) -> str:
+        """``optuna``, ``grid`` or ``custom``."""
+        return CUSTOM if self.custom else str(self.name)
+
+    @property
+    def seeded(self) -> bool:
+        """Whether it draws random numbers, and so has a seed."""
+        return self.kind in SEEDED
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,19 +104,23 @@ class Level:
     """One level of a study's optimization: the ``parameters`` it searches, each in its search
     domain, by name in problem order, its budget of ``trials`` (at the top, the total a run goes
     to, which a resume may change; below, how many trials each study of the level runs for each
-    candidate of the level above, before its best is chosen by ``objective``) and the level
-    ``inner`` below it, if any."""
+    candidate of the level above, before its best is chosen by ``objective``; of a grid, every
+    point without it), the ``strategy`` that proposes its candidates and the level ``inner``
+    below it, if any."""
 
     parameters: Mapping[str, Domain]
     trials: int | None = None
     objective: Objective | None = None
     inner: Level | None = None
+    strategy: StrategySpec = field(default_factory=StrategySpec)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameters", FrozenMap(self.parameters))
 
     def recorded(self, top: bool = True) -> dict[str, object]:
-        """What ``study.json`` records of the level and those below: no budget at the top."""
+        """What ``study.json`` records of the level and those below: no budget at the top; the
+        resolved strategy of each (:attr:`StrategySpec.record`)."""
+        assert self.strategy.record is not None  # resolved before it is recorded
         data: dict[str, object] = {
             "parameters": {name: domain.to_dict() for name, domain in self.parameters.items()}
         }
@@ -91,6 +128,7 @@ class Level:
             data["trials"] = self.trials
         if self.objective is not None:
             data["objective"] = self.objective.to_dict()
+        data["strategy"] = thaw(self.strategy.record)
         if self.inner is not None:
             data["inner"] = self.inner.recorded(top=False)
         return data
@@ -101,9 +139,10 @@ def _plain(item: object) -> object:
 
 
 def _untitled(level: Mapping[str, object]) -> dict[str, object]:
-    """A recorded level without the titles of its objectives and constraints, and so each
+    """A recorded level without the titles of its objectives and constraints and without its
+    strategy (compared by :func:`~k4opt.optimization._strategy.level_differences`), and so each
     below."""
-    found = dict(level)
+    found = {key: value for key, value in level.items() if key != "strategy"}
     for key in ("objectives", "constraints"):
         items = found.get(key)
         if isinstance(items, (list, tuple)):  # plain, or frozen (a study read back)
@@ -118,21 +157,45 @@ def _untitled(level: Mapping[str, object]) -> dict[str, object]:
 
 def compared_levels(recorded: object) -> object:
     """A recorded hierarchy as two are compared: without the titles of its objectives, which only
-    name things for a reader."""
+    name things for a reader, and without the strategy of each level, which is compared by its
+    method (:func:`~k4opt.optimization._strategy.level_differences`), not by how it was stated."""
     return _untitled(recorded) if isinstance(recorded, Mapping) else recorded
+
+
+def recorded_strategies(recorded: object) -> list[object]:
+    """The strategy a recorded hierarchy records for each level, the top first (``None`` where
+    a level records none)."""
+    found: list[object] = []
+    level = recorded
+    while isinstance(level, Mapping):
+        found.append(level.get("strategy"))
+        level = level.get("inner")
+    return found
+
+
+def finite_size(kind: str, domain: Domain) -> int | None:
+    """How many values a parameter of ``kind`` takes in ``domain``: each of its values, or each
+    integer of an integer range; ``None`` for a continuous range, which holds no finite set."""
+    if domain.values is not None:
+        return len(domain.values)
+    assert domain.range is not None
+    if kind != "integer":
+        return None
+    low, high = (int(end) for end in domain.range)
+    return high - low + 1
 
 
 @dataclass(frozen=True, slots=True)
 class StudySpec:
     """A study of ``problem``: its ``optimization`` (the top :class:`Level`), the ``objectives``
-    and ``constraints`` its candidates are judged by, its ``strategy``, and the value of every
+    and ``constraints`` its candidates are judged by, and the value of every
     parameter no level searches (``fixed``, in problem order: those the study fixes and the
     problem's defaults of the others); ``name`` its name, if it has one. Every parameter is
     searched by one level or in ``fixed``.
 
     What it needs to run, and is never recorded: where the problem file is (``problem_path``)
     and the root of its workspace (``problem_root``), against which the problem's references are
-    read; the root of the study's own workspace (``root``), against which its strategy's are; and
+    read; the root of the study's own workspace (``root``), against which its strategies' are; and
     the files the study was composed of (``sources``). A study read back from its record has none
     of them, and is inspected, never run (:attr:`runnable`)."""
 
@@ -140,7 +203,6 @@ class StudySpec:
     optimization: Level
     objectives: tuple[Objective, ...] = ()
     constraints: tuple[Constraint, ...] = ()
-    strategy: StrategySpec = field(default_factory=StrategySpec)
     fixed: Mapping[str, Scalar] = field(default_factory=lambda: FrozenMap({}))
     name: str | None = None
     problem_path: Path | None = None
@@ -227,6 +289,55 @@ class StudySpec:
         """The search domain of each parameter any level searches, by name."""
         return {name: domain for level in self.levels for name, domain in level.parameters.items()}
 
+    @property
+    def strategies(self) -> tuple[StrategySpec, ...]:
+        """The strategy of each level, the top's first."""
+        return tuple(level.strategy for level in self.levels)
+
+    @property
+    def is_resolved(self) -> bool:
+        """Whether every level's strategy is resolved (:attr:`StrategySpec.record`)."""
+        return all(strategy.record is not None for strategy in self.strategies)
+
+    def resolved(self, records: list[Mapping[str, Json]]) -> StudySpec:
+        """The study with the resolved strategy of each level (``records``, the top's first:
+        :func:`~k4opt.optimization._strategy.resolve`), and the seed each records."""
+
+        def level(at: Level, index: int) -> Level:
+            record = records[index]
+            seed = record.get("seed")
+            strategy = replace(
+                at.strategy, record=record, seed=seed if isinstance(seed, int) else None
+            )
+            inner = None if at.inner is None else level(at.inner, index + 1)
+            return replace(at, strategy=strategy, inner=inner)
+
+        assert len(records) == len(self.levels)
+        return replace(self, optimization=level(self.optimization, 0))
+
+    def points(self, level: int = 0) -> int | None:
+        """How many points the grid of a study of ``level`` has: the product of the sizes of its
+        parameters' domains (:func:`finite_size`); ``None`` if one is a continuous range."""
+        kinds = {p.name: p.kind for p in self.problem.parameters}
+        total = 1
+        for name, domain in self.domains(level).items():
+            size = finite_size(kinds[name], domain)
+            if size is None:
+                return None
+            total *= size
+        return total
+
+    def budget(self, level: int) -> int | None:
+        """How many trials each study of ``level`` runs: its ``trials``, or a grid's every
+        point without them; ``None`` where the study says neither (at the top, a run is given
+        its total)."""
+        at = self.levels[level]
+        if at.trials is not None:
+            return at.trials
+        if at.strategy.kind == GRID:
+            return self.points(level)
+        return None
+
     def check_level(self, level: object) -> int:
         """``level`` as a level of the study: an integer from 0 (the top) to :attr:`depth`.
         Raises :class:`ValueError` for anything else (``True`` is no level)."""
@@ -269,8 +380,9 @@ class StudySpec:
     def recorded(self) -> dict[str, object]:
         """What ``study.json`` records of the optimization (``optimization``): the values it
         holds (``fixed``, defaults included), its objectives and constraints, each level's
-        parameters with their search domains, and below the top its budget and objective. No
-        strategy (recorded apart), no top budget, no location."""
+        parameters with their search domains and the resolved strategy of each level
+        (:meth:`resolved`), and below the top its budget and objective. No top budget, no
+        location."""
         assert not self.pending  # settled, with the problem's geometry, before it is recorded
         return {
             "fixed": thaw(self.fixed),

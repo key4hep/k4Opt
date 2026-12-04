@@ -29,15 +29,15 @@ def split(
     settings: Mapping[str, Any] | None = None,
     grid: Mapping[str, Sequence[Any]] | None = None,
     fixed: Mapping[str, Any] | None = None,
+    seed: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The problem and the study a test's one-document notation stands for: a problem document
     that also holds what a study says (each parameter's ``range``, the ``objectives`` and
     ``constraints``, an ``optimization`` block of levels that list their parameters, evaluators
     as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
-    writes them. ``strategy`` (a name
-    or a reference), its ``settings``, ``grid`` values (finite domains of those parameters) and
-    ``fixed`` values are the study's; without levels, the study searches every parameter not
-    fixed. Returns ``(problem, study)`` documents; the study's ``problem`` is left to the
+    writes them. ``strategy`` (a name or a reference), its ``settings`` and ``seed``, ``grid``
+    values (finite domains of those parameters) and ``fixed`` values are the study's; without
+    levels, the study searches every parameter not fixed. Returns ``(problem, study)`` documents; the study's ``problem`` is left to the
     caller."""
     problem = copy.deepcopy(dict(document))
     domains: dict[str, dict[str, Any]] = {}
@@ -93,12 +93,14 @@ def split(
     constraints = problem.pop("constraints", None)
     if constraints:
         top["constraints"] = constraints
-    if strategy is not None or settings or grid:
+    if strategy is not None or settings or grid or seed is not None:
         stated: dict[str, Any] = {}
         if strategy is not None and ":" in strategy:
             stated["implementation"] = strategy
         else:
             stated["name"] = strategy or ("grid" if grid else "optuna")
+        if seed is not None:
+            stated["seed"] = seed
         if settings:
             stated["settings"] = dict(settings)
         top["strategy"] = stated
@@ -119,6 +121,7 @@ def write_study(
     settings: Mapping[str, Any] | None = None,
     grid: Mapping[str, Sequence[Any]] | None = None,
     fixed: Mapping[str, Any] | None = None,
+    seed: int | None = None,
 ) -> Path:
     """The study file of the one-document study in the file ``path`` (:func:`split`): the
     problem written beside it as ``<stem>.problem.yaml``, the study as ``<stem>.study.yaml``, in
@@ -126,7 +129,9 @@ def write_study(
     file of one's own is named by its absolute path, made relative to that directory when it is
     in it, and copied into it when it is not (a study's code is of its workspace)."""
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    problem, study = split(document, strategy=strategy, settings=settings, grid=grid, fixed=fixed)
+    problem, study = split(
+        document, strategy=strategy, settings=settings, grid=grid, fixed=fixed, seed=seed
+    )
     problem_path = path.with_name(f"{path.stem}.problem.yaml")
     problem_path.write_text(yaml.safe_dump(problem, sort_keys=False), encoding="utf-8")
     study["problem"] = problem_path.name
@@ -210,15 +215,19 @@ def optimize_problem(
     if more is not None:
         trials = proposed(output) + more
     settings: dict[str, Any] = dict(strategy_settings or {})
-    if seed is not None:
-        settings["seed"] = seed
     named = strategy
     if isinstance(strategy, type):
         named = str(source_of(strategy).get("reference"))
     path = Path(problem)
     study_file = path.with_name(f"{path.stem}.study.yaml")
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    given = named is not None or settings or grid is not None or fixed is not None
+    given = (
+        named is not None
+        or settings
+        or grid is not None
+        or fixed is not None
+        or seed is not None
+    )
     if rest.get("resume") and not given and study_file.is_file():
         # the study as the test writes it now, with the strategy it was made with, the values it
         # held and the grid values it was given (values of a parameter the test gives a range)
@@ -238,7 +247,9 @@ def optimize_problem(
             now["optimization"]["strategy"] = kept["strategy"]
         study_file.write_text(yaml.safe_dump(now, sort_keys=False), encoding="utf-8")
     else:
-        study_file = write_study(path, strategy=named, settings=settings, grid=grid, fixed=fixed)
+        study_file = write_study(
+            path, strategy=named, settings=settings, grid=grid, fixed=fixed, seed=seed
+        )
     bound = bindings_of(document, implementations)
     return optimize(load_study(study_file), output, trials=trials, implementations=bound, **rest)
 

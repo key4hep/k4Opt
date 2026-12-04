@@ -205,7 +205,7 @@ def problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(problem_document()), encoding="utf-8")
-    return str(write_study(path, settings={"seed": 1}))
+    return str(write_study(path, seed=1))
 
 
 def held(tmp_path: Path, fixed: dict[str, Any], searched: dict[str, Any]) -> str:

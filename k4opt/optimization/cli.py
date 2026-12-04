@@ -35,11 +35,11 @@ from k4opt.optimization import (
 )
 from k4opt.optimization._config import is_study, load_study
 from k4opt.optimization._export import FORMATS, export
-from k4opt.optimization._grid import grid_values, size
+from k4opt.optimization._grid import level_values
+from k4opt.optimization._grid import points as points_of
 from k4opt.optimization._outline import render_outline, render_problem
 from k4opt.optimization._read import trials_of
 from k4opt.optimization._render import Progress, render_study
-from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._spec import StudySpec
 from k4opt.problem import read_problem
@@ -211,10 +211,11 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
 
 
 def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
-    """How many trials a new run of ``study`` has in all, printing the grid of a grid study."""
+    """How many trials a new run of ``study`` has in all, printing the grid of each level a grid
+    searches."""
     total = study.trials if trials is None else trials
-    if study.strategy.name == "grid":
-        points = _preview(study, out)
+    points = _preview(study, out)
+    if points is not None:
         total = points if total is None else min(total, points)
     if total is None:
         raise OptimizationError(
@@ -271,16 +272,22 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return 0
 
 
-def _preview(study: StudySpec, out: TextIO) -> int:
-    """Print the grid of each level, before anything is made: how many points, of which values;
-    refuse one that is not a grid of the study. How many points the top level has."""
-    values = grid_values(StudyScope.of(study))
-    for level in range(study.depth + 1):
-        own = [name for name in study.parameters_of(level) if name in values]
-        axes = "; ".join(f"{name} {', '.join(map(repr, values[name]))}" for name in own)
+def _preview(study: StudySpec, out: TextIO) -> int | None:
+    """Print the grid of each level a grid searches, before anything is made: how many points,
+    of which values; refuse one that is no grid. How many points the top level has, if a grid
+    searches it."""
+    top = None
+    for level, strategy in enumerate(study.strategies):
+        if strategy.kind != "grid":
+            continue
+        values = level_values(study, level)
+        axes = "; ".join(f"{name} {', '.join(map(repr, axis))}" for name, axis in values.items())
+        points = points_of(study, level)
         where = "grid" if study.depth == 0 else f"grid of level {level}"
-        print(printable(f"{where}: {size(study, values, level)} points: {axes}"), file=out)
-    return size(study, values, 0)
+        print(printable(f"{where}: {points} points: {axes}"), file=out)
+        if level == 0:
+            top = points
+    return top
 
 
 def _load(args: argparse.Namespace, err: TextIO) -> StudyResults:

@@ -39,12 +39,18 @@ from k4opt.optimization._identity import (
 )
 from k4opt.optimization._keep import Keeper
 from k4opt.optimization._lock import Lock
-from k4opt.optimization._proposal import Strategy, StudyContext
+from k4opt.optimization._proposal import Strategy
 from k4opt.optimization._read import results_of
 from k4opt.optimization._results import StudyResults, recorded_scope
 from k4opt.optimization._scope import StudyScope, check_trials
-from k4opt.optimization._spec import StrategySpec, StudySpec, compared_levels
-from k4opt.optimization._strategy import STRATEGIES, new_strategy, requested
+from k4opt.optimization._spec import StudySpec, compared_levels, recorded_strategies
+from k4opt.optimization._strategy import (
+    level_differences,
+    node_differences,
+    node_record,
+    open_strategy,
+    resolve,
+)
 from k4opt.optimization._strategy import differences as strategy_differences
 from k4opt.optimization._study import LOCK_NAME, new_document, read_study, write_study
 from k4opt.optimization._tree import Tree, open_ledger
@@ -105,14 +111,18 @@ def check_resume(
     identity: Mapping[str, Any],
     scope: StudyScope,
     warn: Warn,
-    custom: Custom | None = None,
-    asked: StrategySpec | None = None,
+    customs: Mapping[int, Custom] | None = None,
 ) -> None:
     """Refuse to resume a study with anything it compares otherwise than it was made with: its
     problem, files, code and stack (its identity), its optimization (the values it holds, its
-    levels, their budgets below the top and their objectives), its scope, and its strategy: one
-    this k4opt would not run it with, or for a strategy of one's own, not ``custom``, the one the
-    session is given; and the strategy ``asked`` for (:func:`~._strategy.requested`)."""
+    levels, their budgets below the top and their objectives), the method of each level's
+    strategy (:func:`~._strategy.level_differences`: the study's, ``scope.study``, resolved
+    against the record), its scope, and its own strategy: one this k4opt would not run it with,
+    or for a strategy of one's own, not the one the session is given for its level
+    (``customs``), or not the one its level gives it (:func:`~._strategy.node_differences`).
+    What only says where a strategy of one's own came from (the revision of its checkout) is
+    warned of, never refused."""
+    customs = customs or {}
     found = differences(document, identity) + program_differences(document, identity)
     recorded, now = compared_levels(document.get("optimization")), scope.study.compared()
     if not same_json(recorded, now):
@@ -127,11 +137,15 @@ def check_resume(
             f"the study's {', '.join(changed) or 'optimization'} changed (it is optimized as "
             f"{document.get('optimization')!r}, not as {scope.study.recorded()!r})"
         )
+    else:
+        found += level_differences(document.get("optimization"), scope.study)
     if not same_json(document.get("scope"), scope.to_dict()):
         found.append(f"it searches with {document.get('scope')!r}, not {scope.to_dict()!r}")
+    custom = customs.get(scope.level)
     found += strategy_differences(document.get("strategy"), scope, custom)
-    if asked is not None:
-        found += requested(document.get("strategy"), asked, scope)
+    levels = recorded_strategies(document.get("optimization"))
+    if scope.level < len(levels) and not found:
+        found += node_differences(levels[scope.level], document.get("strategy"), scope)
     if digest(document) != document.get("identity"):
         found.append("its study.json does not hold together (its identity digest differs)")
     if found:
@@ -141,9 +155,15 @@ def check_resume(
         )
     for warning in revision_warnings(document["implementations"], identity["implementations"]):
         warn(warning)
-    if custom is not None:
-        for warning in custom_revision_warnings(document["strategy"], custom):
-            warn(warning)
+    warned: set[str] = set()
+    for level, each in sorted(customs.items()):
+        record = levels[level] if level < len(levels) else None
+        if not isinstance(record, Mapping):
+            continue
+        for warning in custom_revision_warnings(record, each):
+            if warning not in warned:
+                warned.add(warning)
+                warn(warning)
 
 
 def optimize(
@@ -170,7 +190,7 @@ def optimize(
     total = study.trials if trials is None else trials
     if total is not None:
         check_trials(total)
-    custom = _custom(study)
+    customs = _customs(study)
     directory = Path(os.path.abspath(Path(output).expanduser()))
 
     # its workers stop with the study however it ends
@@ -193,7 +213,7 @@ def optimize(
             directory,
             study,
             trials=total,
-            custom=custom,
+            customs=customs,
             resume=resume,
             warn=warn,
             progress=progress,
@@ -201,22 +221,32 @@ def optimize(
         )
 
 
-def _custom(study: StudySpec) -> Custom | None:
-    """The strategy of one's own the study runs, if it states one, loaded and made with its
-    settings, a file setting relative to the root of the study's workspace."""
-    strategy = study.strategy
-    if strategy.implementation is None:
-        return None
-    assert study.root is not None
-    reference = strategy.implementation
-    where = reference.rpartition(":")[0]
-    if where.endswith(".py") or "/" in where:
-        try:
-            check_belongs(study.root, Path(where), f"strategy {reference}")
-        except ConfigError as exc:
-            raise OptimizationError(str(exc)) from None
-    cls = load_strategy(reference)
-    return Custom.of(cls, resolved(cls, strategy.settings, study.root))
+def _customs(study: StudySpec) -> dict[int, Custom]:
+    """The strategy of one's own of each level that states one (or inherits it), by level:
+    loaded once for each class the study names, and made with the level's settings, a file
+    setting relative to the root of the study's workspace."""
+    loaded: dict[str, type] = {}
+    found: dict[int, Custom] = {}
+    for level, strategy in enumerate(study.strategies):
+        if not strategy.custom:
+            continue
+        if strategy.inherited:
+            found[level] = found[level - 1]
+            continue
+        assert study.root is not None
+        reference = strategy.implementation
+        assert reference is not None
+        where = reference.rpartition(":")[0]
+        if where.endswith(".py") or "/" in where:
+            try:
+                check_belongs(study.root, Path(where), f"strategy {reference}")
+            except ConfigError as exc:
+                raise OptimizationError(str(exc)) from None
+        if reference not in loaded:
+            loaded[reference] = load_strategy(reference)
+        cls = loaded[reference]
+        found[level] = Custom.of(cls, resolved(cls, strategy.settings, study.root))
+    return found
 
 
 def _run_study(
@@ -225,7 +255,7 @@ def _run_study(
     study: StudySpec,
     *,
     trials: int | None,
-    custom: Custom | None,
+    customs: Mapping[int, Custom],
     resume: bool,
     warn: Warn,
     progress: Progress,
@@ -233,7 +263,6 @@ def _run_study(
 ) -> StudyResults:
     # everything that can be checked before a file is created
     session.check_limits()  # the problem's time limits can be kept where the trials run
-    scope = StudyScope.of(study)
     # the evaluators' settings were checked when the session opened
     identity: dict[str, Any] = session.identity()
     reasons = unhashed(identity)
@@ -243,7 +272,7 @@ def _run_study(
         warn(warning)
     if (notice := session.notice()) is not None:
         warn(notice)
-    asked = study.strategy
+    custom = customs.get(0)
     made: Strategy | None = None
     if resume:
         document = read_study(directory)
@@ -252,34 +281,36 @@ def _run_study(
                 f"{directory} is a study of a level below the top, which runs with the study it "
                 "belongs to; resume that study"
             )
-        total = _total(trials, document["strategy"])
+        # the study file's strategies, with the seeds the record holds where it states none
+        study = resolve(study, customs, recorded=document.get("optimization"))
+        scope = StudyScope.of(study)
+        total = _total(trials, study)
     else:
         for warning in dirty_checkouts(identity["implementations"]):
             warn(warning)
-        if custom is None:
-            name = asked.name or STRATEGIES[0]
-            seed = asked.settings.get("seed")
-            chosen = new_strategy(name, scope, seed=seed)  # type: ignore[arg-type]
-        else:
-            for warning in custom.dirty():
-                warn(warning)
-            chosen = custom.record()
+        study = resolve(study, customs)  # each level's seed drawn, where the study gives none
+        scope = StudyScope.of(study)
+        for warning in dict.fromkeys(w for each in customs.values() for w in each.dirty()):
+            warn(warning)
+        level = study.strategies[0].record
+        assert level is not None
+        chosen = node_record(level, scope, custom)
         document = new_document(scope, identity, chosen)
-        total = _total(trials, document["strategy"])  # before anything is created
+        total = _total(trials, study)  # before anything is created
         _refuse_used(directory)
         if custom is not None:  # made before anything is created: a bad setting creates nothing
-            made = custom.make(StudyContext.of(scope, document["id"]))
+            made = open_strategy(chosen, scope, study=document["id"], custom=custom)
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise OptimizationError(f"cannot create {directory}: {exc}") from exc
 
     def check(document: Mapping[str, Any], identity: Mapping[str, Any], scope: StudyScope) -> None:
-        check_resume(document, identity, scope, warn, custom)
+        check_resume(document, identity, scope, _silent, customs)  # warned of at the top
 
     with _terminate_as_interrupt(), Lock(directory):
         if resume:
-            check_resume(document, identity, scope, warn, custom, asked)
+            check_resume(document, identity, scope, warn, customs)
             recorded_scope(document)  # it holds together, and names its study and strategy
         else:
             _refuse_used(directory, LOCK_NAME)  # again, now that no one else can start here
@@ -297,7 +328,7 @@ def _run_study(
                 )
             keeper = Keeper(directory, warn)
             # before any trial runs, or a resume recovers one
-            keeper.open(identity, None if custom is None else custom.kept())
+            keeper.open(identity, {level: each.kept() for level, each in customs.items()})
             opened = OpenStudy(
                 directory, document, scope, ledger, warn, keeper=keeper, custom=custom
             )
@@ -310,7 +341,7 @@ def _run_study(
                 progress,
                 warn,
                 resume,
-                custom=custom,
+                customs=customs,
                 strategy=made,
             )
             if resume:  # every record of every level held up: their stages serve, wherever
@@ -323,12 +354,18 @@ def _run_study(
             ledger.close()
 
 
-def _total(trials: int | None, strategy: Mapping[str, Any]) -> int:
-    """The total of trials a run goes to: ``trials``, or for a grid without, its every point."""
+def _silent(warning: str) -> None:
+    """What a study below the top would warn of, the top's resume warned of already."""
+
+
+def _total(trials: int | None, study: StudySpec) -> int:
+    """The total of trials a run goes to: ``trials``, or for a grid without, its every point
+    (:meth:`~._spec.StudySpec.budget`)."""
     if trials is not None:
         return trials
-    if strategy.get("name") == "grid" and isinstance(strategy.get("points"), int):
-        return max(int(strategy["points"]), 1)
+    budget = study.budget(0)
+    if budget is not None:
+        return max(budget, 1)
     raise OptimizationError(
         "say how many trials the study runs in all: trials: in its optimization, or --trials"
     )

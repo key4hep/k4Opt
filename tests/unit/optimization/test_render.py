@@ -250,7 +250,7 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
 
     def optimize(output: str) -> tuple[int, str]:
         out = Terminal()
-        study = write_study(problem, settings={"seed": 1})
+        study = write_study(problem, seed=1)
         argv = [
             "optimize",
             str(study),
@@ -269,7 +269,7 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
     assert lines[5].startswith("study:    trade-")
 
     out, err = Terminal(), io.StringIO()  # a study that cannot start: its error, and no bar
-    study = write_study(problem, settings={"seed": 1})
+    study = write_study(problem, seed=1)
     argv = ["optimize", str(study), "--evaluator", f"test.trade_off={TRADE_OFF}", "--trials", "2"]
     argv += ["--resume"]
     code = main([*argv, "--output", str(tmp_path / "none")], stdout=out, stderr=err)

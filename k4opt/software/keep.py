@@ -214,13 +214,14 @@ def take(
     software: Software,
     identity: Mapping[str, Any],
     environment: Mapping[str, str] | None = None,
-    strategy: Mapping[str, Any] | None = None,
+    strategies: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> Taken:
     """Keep in ``directory`` (a study's :data:`DIRECTORY`) what a session that runs on
     ``software``, with the session ``identity``
     (:meth:`k4opt.execution.EvaluationSession.identity`), needs beyond what is public: see the
-    module; and of ``strategy``, a strategy of one's own (``name``, ``source`` and the ``files``
-    its settings name), its code and those files. ``environment`` is where ``KEY4HEP_STACK`` is
+    module; and of each strategy of one's own of ``strategies``, by level (``name``, ``source``
+    and the ``files`` its settings name), its code and those files, under ``strategies`` by
+    level, each whole (the bytes two share are kept once, by their content). ``environment`` is where ``KEY4HEP_STACK`` is
     read (``os.environ`` if ``None``). Never
     raises for what cannot be read or kept: it is recorded in ``problems``. Raises
     :class:`OSError` if ``directory`` cannot be written."""
@@ -239,7 +240,7 @@ def take(
         "steering": [],
         "geometry": None,
         "evaluators": {},
-        "strategy": None,
+        "strategies": {},
         "k4opt": None,
     }
     if release is not None:
@@ -261,8 +262,10 @@ def take(
     document["steering"] = _steering(store, problems, identity, release)
     document["geometry"] = _geometry(store, problems, identity)
     document["evaluators"] = _evaluators(store, problems, identity)
-    if strategy is not None:
-        document["strategy"] = _strategy(store, problems, strategy)
+    for level, strategy in sorted((strategies or {}).items()):
+        # each level's own, whole: two levels of one class may read other files; the bytes
+        # they share are kept once, by their content
+        document["strategies"][str(level)] = _strategy(store, problems, strategy)
     _declared(directory, identity, problems)
     document["problems"] = problems
     text = json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"

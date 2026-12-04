@@ -36,7 +36,7 @@ from k4opt.frozen import Json
 from k4opt.optimization._checkpoint import StateFiles, encode
 from k4opt.optimization._custom import Custom
 from k4opt.optimization._keep import Keeper
-from k4opt.optimization._ledger import Ending, Entry, LedgerWriter
+from k4opt.optimization._ledger import Ending, Entry, Ledger, LedgerWriter
 from k4opt.optimization._proposal import Feedback, Proposal, Strategy
 from k4opt.optimization._read import trial_result
 from k4opt.optimization._results import TrialResult, record_of
@@ -434,27 +434,33 @@ def close_interrupted(study: OpenStudy, number: int, output: Path) -> None:
         _end(study, number, "interrupted")
 
 
-def check_trials(study: OpenStudy) -> list[TrialResult]:
-    """Every trial of a study a session opens again, by number, as it reads back, before
-    anything changes: refuse if a trial directory belongs to no trial, or if a trial does not
-    hold up as :func:`~k4opt.optimization.load_results` checks it (its record is gone or was
-    changed, is not the one the ledger names, or is not made for it)."""
-    entries = study.ledger.ledger.entries
+def check_trials(
+    directory: Path,
+    document: Mapping[str, Any],
+    scope: StudyScope,
+    ledger: Ledger,
+    read: dict[str, tuple[int, object]],
+) -> list[TrialResult]:
+    """Every trial of the study ``document`` describes in ``directory``, which a session opens
+    again, by number, as it reads back from ``ledger``, before anything changes: refuse if a
+    trial directory belongs to no trial, or if a trial does not hold up as
+    :func:`~k4opt.optimization.load_results` checks it (its record is gone or was changed, is not
+    the one the ledger names, or is not made for it). ``read`` is filled with what each reference
+    only candidates name read (:attr:`OpenStudy.read`)."""
+    entries = ledger.entries
     known = {trial_directory(entry.number) for entry in entries}
-    stray = [name for name in trial_directories(study.directory) if name not in known]
+    stray = [name for name in trial_directories(directory) if name not in known]
     if stray:
         raise OptimizationError(
-            f"{', '.join(stray)} in {study.directory} belong(s) to no trial of the study; move "
+            f"{', '.join(stray)} in {directory} belong(s) to no trial of the study; move "
             "them out of the study directory to resume it"
         )
     results = []
     for entry in entries:
         # the trials still to come must read what the earlier candidates' own references read
-        # (``study.read``); the warnings of a record were given when it was kept
+        # (``read``); the warnings of a record were given when it was kept
         try:
-            result, _ = trial_result(
-                study.directory, study.document, study.scope, entry, study.read
-            )
+            result, _ = trial_result(directory, document, scope, entry, read)
         except OptimizationError as exc:
             raise OptimizationError(
                 f"{exc}; the study resumes only with every trial as its record holds it"
