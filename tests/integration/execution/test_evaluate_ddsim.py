@@ -27,7 +27,7 @@ from k4opt.cli import main
 from k4opt.evaluation import load_evaluator
 from k4opt.execution import EvaluationSession, Rejected
 from k4opt.problem import parse_problem
-from k4opt.record import Assessment
+from k4opt.record import CheckedRecord
 from k4opt.software import Software
 from tests.support.common import scientific
 from tests.support.evaluators import CALO_PHOTON, CELL_COUNT
@@ -223,7 +223,9 @@ def test_the_records_hold_the_assessment_their_measurements_give(
     runs: dict[str, dict[str, Any]], shared: dict[str, Any]
 ) -> None:
     for run in (*runs.values(), shared):
-        assessment = Assessment.from_summary(parse_problem(run["problem"]["definition"]), run)
+        assessment = CheckedRecord.from_summary(
+            parse_problem(run["problem"]["definition"]), run
+        ).assessment
         assert assessment.objectives is not None
         assert [m.metric for m in assessment.objectives] == [
             "ecal_barrel.angular_residual",
@@ -284,9 +286,9 @@ def test_two_samples_are_simulated_on_one_geometry_and_measured_each_on_its_own(
         for sample in (SAMPLE, "gamma_50gev")
         for metric in ("angular_residual", "fired_cells")
     ]
-    assessment = Assessment.from_summary(
+    assessment = CheckedRecord.from_summary(
         parse_problem(two_samples["problem"]["definition"]), two_samples
-    )
+    ).assessment
     assert assessment.objectives is not None and len(assessment.objectives) == 4
 
 
@@ -351,7 +353,9 @@ def test_pi0_example_combines_hashed_histograms_from_two_real_samples(
     assert len(list(root.glob("**/ddsim.json"))) == 2
     assert len(list(root.glob("**/k4opt-manifest.json"))) == 1
     assert run["evaluations"]["readout"]["status"] == "valid"
-    assert Assessment.from_summary(parse_problem(run["problem"]["definition"]), run).feasible
+    assert CheckedRecord.from_summary(
+        parse_problem(run["problem"]["definition"]), run
+    ).assessment.feasible
 
 
 def _unhashed(run: dict[str, Any]) -> dict[str, Any]:
@@ -454,7 +458,7 @@ def test_parameters_set_a_ddsim_option_and_the_gun_energy_that_ddsim_accepts(
     for event in get_reader(str(events)).get("events"):
         (primary,) = [p for p in event.get("MCParticles") if p.getGeneratorStatus() == 1]
         assert primary.getEnergy() == pytest.approx(12.0, rel=1e-6)
-    assert Assessment.from_summary(spec, outcome.summary) == outcome.assessment
+    assert CheckedRecord.from_summary(spec, outcome.summary).assessment == outcome.assessment
 
 
 def test_the_example_of_every_destination_previews_on_the_installed_geometry(
@@ -514,7 +518,7 @@ def test_a_simulation_killed_at_its_time_limit_fails_its_sample_and_the_session_
         measured = summary["samples"]["unlimited"]["evaluations"]["calo.photon"]
         assert measured["status"] == "valid"
         assert summary["status"] == "failed"  # an execution failure, recorded: no error
-        assessment = Assessment.from_summary(
+        assessment = CheckedRecord.from_summary(
             parse_problem(summary["problem"]["definition"]), summary
-        )
+        ).assessment
         assert assessment.feasible is None and assessment.objectives is None

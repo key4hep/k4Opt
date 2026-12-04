@@ -15,7 +15,7 @@ import yaml
 from k4opt.evaluation import CandidateRejected, EvaluationContractError
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome, RunRequest, _stages
 from k4opt.problem import CandidateError
-from k4opt.record import SUMMARY_NAME, Assessment, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.evaluators import candidate_check, cell_count, trade_off
 from tests.unit.execution.session.conftest import RADIUS
@@ -69,7 +69,7 @@ def test_each_level_requires_names_and_judges_its_own_criteria(
         top = evaluate(session, 0.8, tmp_path / "top", level=0)
         inner = evaluate(session, 0.8, tmp_path / "inner", level=1)
         for record in (top, inner):
-            Assessment.from_summary(session.spec, record)  # each holds up as what it says
+            CheckedRecord.from_summary(session.spec, record)  # each holds up as what it says
     assert (top["level"], inner["level"]) == (0, 1)
     assert [m["label"] for m in top["metrics"]] == [CELLS]
     assert [m["label"] for m in inner["metrics"]] == [A]
@@ -107,7 +107,7 @@ def test_a_record_judged_by_another_level_is_refused(
         with pytest.raises(
             RecordError, match=r"level is|required is|its metrics are|its plan's are"
         ):
-            Assessment.from_summary(session.spec, record)
+            CheckedRecord.from_summary(session.spec, record)
 
 
 @pytest.mark.parametrize("level", [2, -1, True])
@@ -155,7 +155,7 @@ def test_candidates_of_two_levels_in_one_evaluation_share_their_stages(
         ended = {request.run["name"]: outcome for request, outcome in evaluations}  # type: ignore[index]
         for outcome in ended.values():
             assert isinstance(outcome, RunOutcome), outcome
-            Assessment.from_summary(session.spec, dict(outcome.summary))
+            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     top, inner = (ended[name].summary for name in ("top", "inner"))
     assert len(fake.calls) == 1  # one simulation: the stages do not depend on the level
     assert inner["samples"]["gamma"]["stages"]["simulation"]["reused"]["record"] == top["id"]

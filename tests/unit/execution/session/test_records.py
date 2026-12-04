@@ -24,7 +24,7 @@ from k4opt.execution import EvaluationSession, RunError
 from k4opt.problem import load_problem
 from k4opt.problem.candidate import configure
 from k4opt.problem.plan import Kind, Task, TaskId
-from k4opt.record import SUMMARY_NAME, Assessment, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.results import TaskResult
 from k4opt.record.write import assemble
 from k4opt.software.observe import FOOTPRINT
@@ -254,13 +254,13 @@ def test_a_record_whose_tasks_disagree_with_its_plan_is_refused(
     session = EvaluationSession.open(problem_file, [cell_count(), parameter_echo()])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     data = json.loads(outcome.summary_path.read_text())
-    Assessment.from_summary(session.spec, data)  # as written, it holds up
+    CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
     # the sample's evaluation, blocked by its simulation, then the candidate's
     assert [e["status"] for e in data["samples"]["gamma"]["evaluations"].values()] == ["blocked"]
     assert [e["status"] for e in data["evaluations"].values()] == ["valid"]
     change(data, path, value)
     with pytest.raises(RecordError, match=re.escape(message)):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_blocked_evaluator_that_measured_is_refused(
@@ -274,7 +274,7 @@ def test_a_blocked_evaluator_that_measured_is_refused(
         | {"unit": "1", "uncertainty": None}
     ]
     with pytest.raises(RecordError, match="it is blocked, so it was never called, yet it measured"):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 # --- the files of a candidate: named by reference, relative to the run, hashed where claimed ---
@@ -322,7 +322,7 @@ def test_a_record_stays_true_wherever_its_run_directory_is_moved(
     moved = tmp_path / "archive" / "a"
     moved.parent.mkdir()
     shutil.move(made, moved)
-    Assessment.from_summary(session.spec, summary)  # holds up as it is
+    CheckedRecord.from_summary(session.spec, summary)  # holds up as it is
     stages = summary["samples"]["gamma"]["stages"]
     (evaluation,) = summary["samples"]["gamma"]["evaluations"].values()
     files = [
@@ -488,10 +488,10 @@ def test_a_record_whose_files_are_not_as_made_is_refused(
 ) -> None:
     session = EvaluationSession.open(problem_file, [plotting()])
     data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
-    Assessment.from_summary(session.spec, data)  # as written, it holds up
+    CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
     change(data, path, value)
     with pytest.raises(RecordError, match=re.escape(message)):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_record_with_an_artifact_name_its_reference_would_split_is_refused(
@@ -500,7 +500,7 @@ def test_a_record_with_an_artifact_name_its_reference_would_split_is_refused(
     # declaring none, the evaluator's names are checked by the record alone
     session = EvaluationSession.open(problem_file, [cell_count()])
     data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
-    Assessment.from_summary(session.spec, data)  # as written, it holds up
+    CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
     plot = {
         "ref": "gamma/test.cell_count#plot#other",
         "path": "samples/gamma/evaluators/test.cell_count/plot.json",
@@ -509,7 +509,7 @@ def test_a_record_with_an_artifact_name_its_reference_would_split_is_refused(
     }
     change(data, f"{VALID}/artifacts", {"plot#other": plot})
     with pytest.raises(RecordError, match="'plot#other' is no artifact name"):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
@@ -518,10 +518,10 @@ def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
     simulation.install(monkeypatch, returncode=2)
     session = EvaluationSession.open(problem_file, [plotting()])
     data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
-    Assessment.from_summary(session.spec, data)  # blocked: valid without its artifact is fine
+    CheckedRecord.from_summary(session.spec, data)  # blocked: valid without its artifact is fine
     change(data, f"{VALID}/workdir", "samples/gamma/evaluators/test.cell_count")
     with pytest.raises(RecordError, match="it is blocked, so it was never called, yet has a work"):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_no_summary(
@@ -603,7 +603,7 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
         "status": "blocked",
         "message": "not run: pion/simulation failed",
     }
-    assert Assessment.from_summary(session.spec, written) == outcome.assessment
+    assert CheckedRecord.from_summary(session.spec, written).assessment == outcome.assessment
 
 
 def test_the_command_exits_zero_and_warns_of_each_diagnostic_that_did_not_succeed(
@@ -642,7 +642,7 @@ def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_meas
     assert outcome.assessment.objectives is None
     written = json.loads(outcome.summary_path.read_text())
     assert written["diagnostics"] == [] and "pion/simulation" in written["required"]
-    Assessment.from_summary(session.spec, written)
+    CheckedRecord.from_summary(session.spec, written)
     code, _, err = evaluate(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "b")
     )
@@ -662,7 +662,7 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     assert (summary["represents_candidate"], summary["supplied"]) == (True, ["pion/simulation"])
     assert outcome.assessment.feasible is True  # judged: the objective's events are its own
     written = json.loads(outcome.summary_path.read_text())
-    Assessment.from_summary(load_problem(problem_file), written)
+    CheckedRecord.from_summary(load_problem(problem_file), written)
     # the same file read by a required evaluation is no evaluation of the candidate
     diagnosed(problem_file, required=True)
     outcome = run_candidate(

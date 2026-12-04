@@ -1,9 +1,9 @@
 """The assessment of a candidate: its objective values, its constraints judged, its feasibility.
 
 It depends on no optimizer: an optimizer, a dashboard and a person read the same judgment. It is
-written into ``summary.json``, and :meth:`Assessment.from_summary` recomputes it from the
+written into ``summary.json``, and :meth:`CheckedRecord.from_summary` recomputes it from the
 record's raw measurements once the record itself is checked (:mod:`k4opt.record.read`), so
-any reader can check a record before trusting it.
+any reader can check a record before trusting it, and reads back each of its tasks with it.
 
 A constraint is judged on the central value of its metric: ``max`` is satisfied when the value is
 at most the limit, ``min`` when it is at least the limit, both inclusive. The uncertainty is
@@ -20,6 +20,7 @@ from fractions import Fraction
 from typing import Literal
 
 from k4opt.evaluation import Measurement, Status
+from k4opt.frozen import FrozenMap
 from k4opt.problem.models import (
     Constraint,
     Criteria,
@@ -30,7 +31,13 @@ from k4opt.problem.models import (
 )
 from k4opt.record.errors import RecordError
 from k4opt.record.read import _Lookup, _plain, check_summary
-from k4opt.record.results import CandidateRecord
+from k4opt.record.results import (
+    CandidateRecord,
+    RecordedTask,
+    measured,
+    recorded_diagnostics,
+    valid_measurements,
+)
 
 type Bound = Literal["min", "max"]
 
@@ -170,10 +177,49 @@ class Assessment:
             "limits": [limit.to_dict() for limit in self.limits],
         }
 
+
+@dataclass(frozen=True, slots=True)
+class CheckedRecord:
+    """A run record (``summary.json``) read back and checked against its problem, and what it
+    holds: the one reading of a record (:meth:`from_summary`).
+
+    ``status`` and ``message`` are the candidate's, ``represents_candidate`` whether the record
+    may count as an evaluation of its candidate (``False`` when a required stage was supplied as a
+    file, which was not made from it: its ``assessment`` then has ``feasible`` ``None``, whatever
+    its status), ``assessment`` its judgment against the objectives and constraints of the level it
+    was made for, recomputed from its measurements, and ``elapsed_seconds`` the wall time of the
+    whole evaluation. ``tasks`` holds each task of its plan as it is read back
+    (:class:`~k4opt.record.RecordedTask`), by label, in plan order: how it ended, its time and
+    memory, and an evaluation's own measurements, whatever its status. :attr:`measurements` are
+    those of the valid evaluations alone, and :attr:`diagnostics` the tasks that are not required
+    and did not succeed. Nothing in it is mutable.
+    """
+
+    status: Status
+    message: str | None
+    represents_candidate: bool
+    assessment: Assessment
+    tasks: Mapping[str, RecordedTask]
+    elapsed_seconds: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "tasks", FrozenMap(self.tasks))
+
+    @property
+    def measurements(self) -> Mapping[MetricRef, Measurement]:
+        """Every measurement of each ``valid`` evaluation, by the reference of its metric
+        (:func:`~k4opt.record.results.valid_measurements`)."""
+        return valid_measurements(self.tasks)
+
+    @property
+    def diagnostics(self) -> tuple[RecordedTask, ...]:
+        """Each task that is not required and did not succeed, in plan order."""
+        return recorded_diagnostics(self.tasks)
+
     @classmethod
-    def from_summary(cls, spec: ProblemSpec, summary: Mapping[str, object]) -> Assessment:
-        """Recompute the assessment of a run record (``summary.json`` as read back) and check
-        the record against it.
+    def from_summary(cls, spec: ProblemSpec, summary: Mapping[str, object]) -> CheckedRecord:
+        """Read back a run record (``summary.json`` as read back), checked against ``spec``, with
+        its assessment recomputed from its measurements.
 
         The record's ``implementations`` must be those the problem binds, with its versions and
         stages, and roles that fit what the problem gives each combined evaluator (every role and no
@@ -200,19 +246,33 @@ class Assessment:
         ``invalid`` or ``failed`` task has a message, a blocked evaluator measured nothing, a
         measurement of a metric its implementation declares carries the declared unit, a binding
         whose implementation declares metrics declares those named of it, and a constraint's unit is
-        that of its metric. Raises :class:`~k4opt.record.RecordError` if the record is malformed or
+        that of its metric. Every time it records is a number of seconds, and every peak memory a
+        number of bytes. Raises :class:`~k4opt.record.RecordError` if the record is malformed or
         breaks one of those rules, was made for another problem (its definition differs other than
         in ``name``), or if its ``status``, ``message``, ``required``, ``diagnostics``,
         ``represents_candidate``, ``metrics`` or ``assessment`` disagree with the recomputation.
         """
         recorded = check_summary(spec, summary)
-        assessment = _judge(recorded.criteria, recorded.status, recorded.represents, recorded.value)
+        tasks = recorded.tasks
+        assessment = _judge(
+            recorded.criteria,
+            recorded.status,
+            recorded.represents,
+            lambda ref: measured(tasks, ref),
+        )
         if summary.get("assessment") != _plain(assessment.to_dict()):
             raise RecordError(
                 "its assessment is not the one its measurements give: "
                 f"recorded {summary.get('assessment')!r}, recomputed {assessment.to_dict()!r}"
             )
-        return assessment
+        return cls(
+            recorded.status,
+            recorded.message,
+            recorded.represents,
+            assessment,
+            tasks,
+            recorded.elapsed_seconds,
+        )
 
 
 def assess(criteria: Criteria, candidate: CandidateRecord) -> Assessment:

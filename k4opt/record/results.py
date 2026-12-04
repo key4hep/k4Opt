@@ -8,15 +8,19 @@ its required tasks alone (:func:`candidate_status`, :func:`candidate_message`); 
 required is a diagnostic, listed when it does not succeed (:func:`diagnostics`) but failing
 nothing. :class:`CandidateRecord` holds the result of every task of one candidate, which its
 ``summary.json`` is assembled from (:mod:`k4opt.record.write`) and checked against when read back
-(:mod:`k4opt.record.read`).
+(:mod:`k4opt.record.read`). :class:`RecordedTask` is a task as a record holds it, read back: how
+it ended, its times and memory, and what an evaluation measured; whatever reads tasks back (a
+record, a study's JSON form) checks how they ended against the plan with :func:`settle`, and
+takes a measurement only from a valid evaluation (:func:`measurement_of`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     Artifact,
     CandidateKey,
@@ -267,9 +271,148 @@ class CandidateRecord:
             result = self.record(ref.invocation).result
         except KeyError:
             return None
-        if result.status is not Status.VALID:
-            return None
-        return next(
-            (m for m in result.measurements if (m.stage, m.metric) == (ref.stage, ref.metric)),
-            None,
-        )
+        return measurement_of(result.status, result.measurements, ref)
+
+
+def measurement_of(
+    status: str, measurements: Iterable[Measurement], ref: MetricRef
+) -> Measurement | None:
+    """The measurement of the metric ``ref`` among the ``measurements`` of the evaluation that
+    ``ref`` names, which ended with ``status``: ``None`` unless it is ``valid``, since the values
+    an ``invalid`` or ``failed`` result still returned never stand in for a measurement; ``None``
+    if it measured no such metric. The one rule, live, from a record and from a study's JSON
+    form."""
+    if status != Status.VALID:
+        return None
+    return next((m for m in measurements if (m.stage, m.metric) == (ref.stage, ref.metric)), None)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedTask:
+    """One task of a candidate as its record holds it, read back and checked: what a strategy,
+    a reader of a study and the dashboard know of how it ran.
+
+    ``id`` names the task (its kind, name and sample; ``id.label`` is ``gamma/simulation``,
+    ``gamma/calo.photon``), ``status`` is how it ended (``done``, ``failed`` or ``blocked`` for
+    the geometry and a stage; ``valid``, ``invalid``, ``failed`` or ``blocked`` for an
+    evaluation), ``required`` whether the candidate's status is decided by it (otherwise it is a
+    diagnostic), and ``message`` why it did not succeed. ``elapsed_seconds`` and ``memory`` are
+    the wall time and peak memory it records (``None`` where it records none: a task that did not
+    run), ``reused`` marks a stage whose output another stage with its signature made, so that it
+    ran nothing. ``measurements`` are an evaluation's own, as it returned them, whatever its
+    status: those of an ``invalid`` or ``failed`` one are recorded too, though they never stand in
+    for a measurement of the candidate (:func:`measurement_of`). A missing value is absent, never
+    0.
+    """
+
+    id: TaskId
+    status: str
+    required: bool
+    message: str | None = None
+    elapsed_seconds: float | None = None
+    memory: PeakMemory | None = None
+    reused: bool = False
+    measurements: tuple[Measurement, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "measurements", tuple(self.measurements))
+
+    @property
+    def label(self) -> str:
+        """How records name the task: ``sample/name``, or ``name`` without a sample."""
+        return self.id.label
+
+    @property
+    def succeeded(self) -> bool:
+        """Whether the tasks that read it could run: it is ``done``, or ``valid``."""
+        return self.status in _SUCCEEDED
+
+    def to_dict(self) -> dict[str, object]:
+        """Plain JSON-compatible data, as a study's JSON form holds the task under its label."""
+        return {
+            "status": self.status,
+            "required": self.required,
+            "message": self.message,
+            "elapsed_seconds": self.elapsed_seconds,
+            "peak_memory_bytes": None if self.memory is None else self.memory.to_dict(),
+            "reused": self.reused,
+            "measurements": [
+                {
+                    "stage": m.stage,
+                    "metric": m.metric,
+                    "value": m.value,
+                    "unit": m.unit,
+                    "uncertainty": m.uncertainty,
+                }
+                for m in self.measurements
+            ],
+        }
+
+
+def measured(tasks: Mapping[str, RecordedTask], ref: MetricRef) -> Measurement | None:
+    """The measurement of the metric ``ref`` by the evaluation it names, among ``tasks`` (by
+    label), as :func:`measurement_of` takes it: ``None`` unless that evaluation is ``valid``."""
+    task = tasks.get(ref.invocation)
+    if task is None or task.id.kind is not Kind.EVALUATOR:
+        return None
+    return measurement_of(task.status, task.measurements, ref)
+
+
+def valid_measurements(tasks: Mapping[str, RecordedTask]) -> FrozenMap[MetricRef, Measurement]:
+    """Every measurement of each ``valid`` evaluation among ``tasks``, by the reference of its
+    metric (``[sample/]evaluator/stage/metric``), in plan order: those of a ``valid``
+    diagnostic, and of a valid evaluation of a candidate that is ``invalid`` or ``failed``
+    otherwise, included; the values an ``invalid`` or ``failed`` evaluation returned are only in
+    its task."""
+    return FrozenMap(
+        {
+            MetricRef(task.id.name, m.stage, m.metric, task.id.sample): m
+            for task in tasks.values()
+            if task.id.kind is Kind.EVALUATOR and task.status == Status.VALID
+            for m in task.measurements
+        }
+    )
+
+
+def recorded_diagnostics(tasks: Mapping[str, RecordedTask]) -> tuple[RecordedTask, ...]:
+    """Each task among ``tasks`` that is not required and did not succeed, in plan order: what
+    the candidate's status leaves out."""
+    return tuple(task for task in tasks.values() if not task.required and not task.succeeded)
+
+
+def settle(
+    plan: Plan,
+    ended: Mapping[TaskId, TaskResult],
+    error: type[K4OptError],
+    blocked_by: Mapping[TaskId, Sequence[object]] | None = None,
+) -> dict[TaskId, TaskResult]:
+    """The result of each task of ``plan``, in plan order, as ``ended`` says it ended (its
+    status and message), once it holds up against the plan: a task is ``blocked`` exactly when a
+    task it reads did not succeed, by the tasks that did not succeed themselves and with the
+    message :func:`blocked` gives, and otherwise not blocked. ``blocked_by``, where it is known
+    (a record names them), are the labels of the tasks each says blocked it. What
+    :func:`candidate_status`, :func:`candidate_message` and :func:`diagnostics` take. Raises
+    ``error`` for a task that does not hold up, such as one that ran although a stage it reads
+    failed."""
+    results: dict[TaskId, TaskResult] = {}
+    for task in plan.tasks:
+        given = ended[task.id]
+        named = [] if blocked_by is None else list(blocked_by.get(task.id, ()))
+        where = f"{task.id.kind} {task.id.label!r}"
+        expected = blocked(task, results)
+        if expected is None:
+            if given.status == Status.BLOCKED or named:
+                raise error(f"{where} is blocked, but every task it reads succeeded")
+            results[task.id] = TaskResult(task.id, given.status, given.message)
+            continue
+        causes = [cause.label for cause in expected.blocked_by]
+        if (given.status, given.message) != (Status.BLOCKED, expected.message) or (
+            blocked_by is not None and named != causes
+        ):
+            shown = "" if blocked_by is None else f"blocked by {named}, "
+            raise error(
+                f"{where} is {given.status} ({shown}message {given.message!r}), but what it "
+                f"reads makes it blocked by {causes} ({expected.message!r})"
+            )
+        results[task.id] = expected
+    return results

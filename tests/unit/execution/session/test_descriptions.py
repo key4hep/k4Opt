@@ -133,10 +133,10 @@ def test_a_record_reads_back_without_any_optimizer(
         "import json, sys\n"
         "sys.modules['optuna'] = None  # importing it fails\n"
         "from k4opt.problem import parse_problem\n"
-        "from k4opt.record import Assessment\n"
+        "from k4opt.record import CheckedRecord\n"
         "summary = json.loads(open(sys.argv[1]).read())\n"
         "spec = parse_problem(summary['problem']['definition'])\n"
-        "print(Assessment.from_summary(spec, summary).feasible)\n"
+        "print(CheckedRecord.from_summary(spec, summary).assessment.feasible)\n"
         "# nor anything that executes candidates\n"
         "assert not [name for name in sys.modules if name.startswith('k4opt.execution')]\n"
     )

@@ -23,7 +23,7 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.problem import load_problem
-from k4opt.record import Assessment
+from k4opt.record import CheckedRecord
 from tests.support.evaluators import CALO_PHOTON
 from tests.support.geometry import CLD_COMPACT
 
@@ -78,7 +78,7 @@ def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
         simulated = summary["samples"]["gamma_10gev"]["stages"]["simulation"]
         assert summary["status"] == "valid" and simulated["events_read"] == 4
         assert entry.ending is not None and entry.ending.record["id"] == summary["id"]
-        assessment = Assessment.from_summary(spec, summary)
+        assessment = CheckedRecord.from_summary(spec, summary).assessment
         assert list(trial.objectives.values()) == [m.value for m in assessment.objectives or ()]
         (size,) = entry.values.values()
         assert 2.5 <= size <= 20.0
@@ -183,7 +183,7 @@ def test_a_study_runs_trials_at_once_and_resumes_with_another_number_of_workers(
             "workers": workers,
         }
         assert summary["samples"]["gamma_10gev"]["stages"]["simulation"]["events_read"] == 4
-        Assessment.from_summary(spec, summary)
+        CheckedRecord.from_summary(spec, summary)
     shown = io.StringIO()
     assert main(["study", "show", str(output)], stdout=shown, stderr=io.StringIO()) == 0
     assert "trials:     5: 5 valid" in shown.getvalue()

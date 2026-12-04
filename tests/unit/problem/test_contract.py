@@ -25,7 +25,7 @@ from k4opt.evaluation import (
     load_evaluator,
 )
 from k4opt.execution import EvaluationSession
-from k4opt.record import Assessment, RecordError
+from k4opt.record import CheckedRecord, RecordError
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 RADIUS = "radius"
@@ -164,10 +164,10 @@ def test_a_record_is_refused_with_the_words_a_live_session_refuses_it_with(
         outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "recorded")
         spec = session.spec
     summary = json.loads(outcome.summary_path.read_text())
-    assert Assessment.from_summary(spec, summary).feasible is True  # as it was made
+    assert CheckedRecord.from_summary(spec, summary).assessment.feasible is True  # as it was made
     edit(summary)
     with pytest.raises(RecordError) as recorded:
-        Assessment.from_summary(spec, summary)
+        CheckedRecord.from_summary(spec, summary)
     assert str(recorded.value) == str(live.value)
 
 
@@ -199,5 +199,5 @@ def test_a_record_is_read_back_without_its_implementation(
     source.unlink()
     summary = json.loads(outcome.summary_path.read_text())
     assert summary["implementations"]["test.echo"]["source"]["path"] == str(source)
-    assessment = Assessment.from_summary(spec, summary)
+    assessment = CheckedRecord.from_summary(spec, summary).assessment
     assert assessment.to_dict() == summary["assessment"] and assessment.feasible is True

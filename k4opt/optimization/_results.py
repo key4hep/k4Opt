@@ -42,7 +42,7 @@ from k4opt.problem import (
     parse_problem,
 )
 from k4opt.problem.candidate import validate_value
-from k4opt.record import SUMMARY_NAME, Assessment, Limit, ObjectiveValue, RecordError
+from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, Limit, ObjectiveValue, RecordError
 from k4opt.record.assess import judge_limit
 from k4opt.record.read import seconds
 from k4opt.software import Build, SoftwareError
@@ -335,7 +335,7 @@ def record_of(
         raise OptimizationError(f"{where} has no record id")
     check_candidate_files(read, summary, number)
     try:
-        assessment = Assessment.from_summary(scope.spec, summary)
+        assessment = CheckedRecord.from_summary(scope.spec, summary).assessment
     except RecordError as exc:
         raise OptimizationError(f"{where}: {exc}") from None
     timed = {  # every time was checked by from_summary; a stage that reused an output ran nothing

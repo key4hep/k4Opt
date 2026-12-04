@@ -4,24 +4,27 @@ A candidate's evaluation ends with a :class:`CandidateRecord`: the result of eac
 plan (:class:`TaskResult`), the candidate's status and message derived from the required ones.
 It is written as the run record ``summary.json`` (:data:`SUMMARY_NAME`, schema ``k4opt.run/1``),
 with an :class:`Assessment` of the candidate against the problem's objectives and constraints
-(:class:`ObjectiveValue`, :class:`Limit`). :meth:`Assessment.from_summary` reads a record back
+(:class:`ObjectiveValue`, :class:`Limit`). :meth:`CheckedRecord.from_summary` reads a record back
 and checks it against its problem before anything trusts it, without the evaluators or any file
-it names: a record holds up only where a live evaluation would have accepted what it says.
+it names: a record holds up only where a live evaluation would have accepted what it says. It
+gives the assessment and each task of the record (:class:`RecordedTask`: how it ended, its time
+and memory, what an evaluation measured).
 :func:`peak_memory` reads back the memory its tasks took, :func:`observed_stages` what its stages
 used and :func:`unused_local` the local builds none of them read. See ``docs/record.md``.
 
 Typical use::
 
-    from k4opt.record import Assessment
+    from k4opt.record import CheckedRecord
 
     summary = json.loads(Path("runs/7mm/summary.json").read_text())
-    assessment = Assessment.from_summary(load_problem("problem.yaml"), summary)
-    assessment.feasible  # True, False or None (not assessed)
+    record = CheckedRecord.from_summary(load_problem("problem.yaml"), summary)
+    record.assessment.feasible  # True, False or None (not assessed)
+    record.measurements  # every measurement of each valid evaluation, by MetricRef
 """
 
-from k4opt.record.assess import Assessment, Limit, ObjectiveValue
+from k4opt.record.assess import Assessment, CheckedRecord, Limit, ObjectiveValue
 from k4opt.record.errors import RecordError
-from k4opt.record.results import CandidateRecord, PeakMemory, TaskResult
+from k4opt.record.results import CandidateRecord, PeakMemory, RecordedTask, TaskResult
 from k4opt.record.write import (
     SUMMARY_NAME,
     observed_stages,
@@ -34,10 +37,12 @@ __all__ = [
     "SUMMARY_NAME",
     "Assessment",
     "CandidateRecord",
+    "CheckedRecord",
     "Limit",
     "ObjectiveValue",
     "PeakMemory",
     "RecordError",
+    "RecordedTask",
     "TaskResult",
     "observed_stages",
     "peak_memory",

@@ -19,7 +19,7 @@ from k4opt.optimization import STUDY_NAME, OptimizationError, load_study, optimi
 from k4opt.optimization._render import trial_line
 from k4opt.optimization._scope import limit_names
 from k4opt.problem import load_problem
-from k4opt.record import Assessment
+from k4opt.record import CheckedRecord
 from tests.support import simulation
 from tests.support.evaluators import (
     candidate_check,
@@ -419,7 +419,7 @@ def test_the_strategy_is_told_what_the_record_on_disk_holds(
     spec = load_problem(problem)
     assert sorted(told.feedback()) == list(range(6))
     for number, feedback in told.feedback().items():
-        assessment = Assessment.from_summary(spec, summary(tmp_path / "s", number))
+        assessment = CheckedRecord.from_summary(spec, summary(tmp_path / "s", number)).assessment
         assert feedback.values == tuple(float(m.value) for m in assessment.objectives or ())
         assert feedback.constraints == {limit.name: limit.margin for limit in assessment.limits}
         assert feedback.feasible is assessment.feasible

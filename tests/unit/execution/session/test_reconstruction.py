@@ -16,7 +16,7 @@ from k4opt.evaluation import EvaluationContractError, edm4hep
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError
 from k4opt.k4run import properties
 from k4opt.problem.candidate import replicate_seed
-from k4opt.record import SUMMARY_NAME, Assessment
+from k4opt.record import SUMMARY_NAME, CheckedRecord
 from tests.support import simulation, stack
 from tests.support.evaluators import implementations, reco_cells
 from tests.support.simulation import COLLECTION, events_with
@@ -125,7 +125,7 @@ def test_a_seeded_reconstruction_draws_new_random_numbers_for_a_replicate(
         for name, replicate in (("a", 0), ("b", 1)):
             outcome = session.evaluate({RADIUS: 450.0}, tmp_path / name, replicate=replicate)
             assert outcome.candidate.status == "valid"
-            Assessment.from_summary(session.spec, outcome.summary)  # its seed checked
+            CheckedRecord.from_summary(session.spec, outcome.summary)  # its seed checked
     for name, seed in (("a", 7), ("b", replicate_seed(7, 1))):
         stage = tmp_path / name / "samples" / "gamma" / "reconstruction"
         assert f"UniqueIDGenSvc().Seed = {seed}" in (stage / "k4opt.opts.py").read_text()

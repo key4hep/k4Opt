@@ -15,7 +15,7 @@ import yaml
 
 from k4opt.execution import EvaluationSession
 from k4opt.problem import load_problem
-from k4opt.record import Assessment, RecordError
+from k4opt.record import CheckedRecord, RecordError
 from k4opt.record.read import check_summary
 from k4opt.record.signature import digest
 from tests.support import simulation
@@ -131,10 +131,10 @@ def test_a_record_whose_signature_is_not_what_it_says_is_refused(
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         data = evaluate(session, 450.0, tmp_path / "a")
-        Assessment.from_summary(session.spec, data)  # as written, it holds up
+        CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
         tamper(data)
         with pytest.raises(RecordError, match=re.escape(message)):
-            Assessment.from_summary(session.spec, data)
+            CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_record_whose_software_is_not_what_its_id_says_is_refused(
