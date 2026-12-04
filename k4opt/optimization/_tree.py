@@ -327,12 +327,14 @@ class Tree:
         validated = _Validated(
             directory, document, scope, ledger, resumed, made, states, since, results, read
         )
+        recovered = dict(read)  # what the records a resume keeps read, as recover reads them
         for entry in [] if ledger is None else ledger.entries:
             if not entry.running:
                 continue
             if (directory / trial_directory(entry.number) / SUMMARY_NAME).is_file():
-                # kept with its record once the session began (recover): checked as it will be
-                checked_record(directory, document, scope, entry, dict(read))
+                # kept with its record once the session began (recover): checked as it will be,
+                # in number order, each against the others too
+                checked_record(directory, document, scope, entry, recovered)
             elif scope.nested:  # it stands for a study of the level below, which goes on
                 validated.children[entry.number] = self._child(
                     directory, document, scope, entry.number, entry.values

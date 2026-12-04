@@ -486,3 +486,69 @@ def test_a_tree_of_strategies_is_read_explained_and_exported_without_optuna_or_i
         [sys.executable, "-c", script], capture_output=True, text=True, env=environment, check=False
     )
     assert done.returncode == 0 and done.stdout.strip() == "ok", done.stderr
+
+
+# --- the tree's lifecycle -------------------------------------------------------------------------
+
+
+def open_ledgers() -> list[str]:
+    """The ledgers this process holds open."""
+    found = []
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            target = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue
+        if target.endswith(LEDGER_NAME):
+            found.append(target)
+    return found
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_a_resume_that_fails_once_its_tree_is_open_closes_every_ledger(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import EvaluationSession
+
+    problem, output = interrupted(tmp_path, nested, monkeypatch)
+    reuse = EvaluationSession.reuse
+
+    def refusing(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("resumed"):  # what an earlier trial read changed since: after the tree
+            raise OptimizationError("an input of a stage changed")
+        return reuse(self, *args, **kwargs)
+
+    before = open_ledgers()
+    with monkeypatch.context() as patched:
+        patched.setattr(EvaluationSession, "reuse", refusing)
+        with pytest.raises(OptimizationError, match="an input of a stage changed"):
+            run(problem, output, 2, resume=True)
+    assert open_ledgers() == before  # the top's and both inner studies' closed
+    assert [t.status for t in run(problem, output, 2, resume=True).trials] == ["valid", "valid"]
+
+
+def test_the_records_a_resume_keeps_are_checked_against_each_other_before_anything_is_written(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.optimization import _tree as tree
+
+    problem, output = write_problem(), tmp_path / "s"
+    optimize_problem(
+        problem, [trade_off()], output, trials=2, strategy="grid", grid={RADIUS: [200.0, 300.0]}
+    )
+    # as a session killed after both records were published, before the ledger kept them
+    events = [json.loads(line) for line in (output / LEDGER_NAME).read_text().splitlines()]
+    kept = [e for e in events if e["event"] not in ("recorded", "exhausted")]
+    lines = [json.dumps(e | {"seq": seq}, separators=(",", ":")) for seq, e in enumerate(kept)]
+    (output / LEDGER_NAME).write_text("\n".join(lines) + "\n")
+    checked, real = [], tree.checked_record
+
+    def watched(*args: Any) -> Any:
+        checked.append((args[3].number, id(args[4])))
+        return real(*args)
+
+    monkeypatch.setattr(tree, "checked_record", watched)
+    study = optimize_problem(problem, [trade_off()], output, more=0, resume=True)
+    assert [t.status for t in study.trials] == ["valid", "valid"]
+    # both checked before the session began, in number order, against one map of what they read
+    assert [number for number, _ in checked] == [0, 1] and len({at for _, at in checked}) == 1

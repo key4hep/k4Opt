@@ -84,15 +84,13 @@ def _run_trials(tree: Tree, session: EvaluationSession, activity: Watch | None =
 
     The strategy is asked for a candidate only when a slot would otherwise be idle, and after
     every trial that ended was kept and told. Whatever stops the study first stops the
-    evaluations still running; their trials are then ended as interrupted, in number order, and
-    one that cannot be is left running for a resume to settle.
+    evaluations still running; the caller then closes the tree (:meth:`~._tree.Tree.close`),
+    which ends their trials as interrupted, in number order, and leaves one that cannot be
+    running for a resume to settle.
     """
-    try:
-        with session.evaluate_each(tree.requests(), activity=activity) as evaluations:
-            for request, result in evaluations:
-                tree.ended(request, result)
-    finally:  # nothing runs any more
-        tree.close()
+    with session.evaluate_each(tree.requests(), activity=activity) as evaluations:
+        for request, result in evaluations:
+            tree.ended(request, result)
 
 
 _STUDY_PARTS = {
@@ -342,7 +340,8 @@ def _run_study(
             # read back as load_results reads it: with the problem study.json records, whose
             # titles a resume with other titles leaves as they were
             return results_of(directory, document, recorded_scope(document), tree.ledger.ledger)
-        finally:
+        finally:  # whatever ends the run once its tree is open: nothing runs any more
+            tree.close()
             tree.ledger.close()
 
 

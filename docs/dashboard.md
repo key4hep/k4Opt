@@ -88,7 +88,8 @@ studies are read from. The pages:
     shows it across the screen, where the wheel zooms it); its parameters, objectives and
     constraints; and, folded away, what it was made with (k4opt, the Key4hep stack, the
     geometry, each evaluator's version, source hash and commit, the strategy: Optuna's sampler
-    and seed, or how many points a grid has).
+    and seed, how many points a grid has, or the class and seed of one of your own; and of a
+    nested study, the strategy of each level below).
   - **Results**: [`trials_figure`](visualization.md) with its axes and what colors it, and the
     trials on the Pareto front.
   - **Trade-offs**: asks of each objective that it improve by at least, worsen by at most (in
