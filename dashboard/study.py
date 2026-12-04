@@ -11,7 +11,6 @@ import streamlit as st
 from k4opt.errors import K4OptError
 from k4opt.optimization import StudyResults
 from k4opt.publication import CatalogEntry, PublicationUnavailableError
-from k4opt.visualization import names
 
 import data
 import labels
@@ -109,7 +108,7 @@ def _descend(top: StudyResults) -> tuple[StudyResults, list[int]]:
 def _below(top: StudyResults, path: list[int]) -> None:
     """Which study of a level below is shown: the trials that lead to it, each with the values it
     fixes, and a way back up."""
-    called = names(top.problem)
+    called = top.names
     steps, results = [], top
     for number in path:
         held = results.trial(number)

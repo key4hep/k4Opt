@@ -2,8 +2,9 @@
 
 `k4opt.record` is what the evaluation of a candidate found, as its run record `summary.json`
 (schema `k4opt.run/1`) holds it: the result of each task of the candidate's plan, the
-candidate's status and message derived from its required tasks, its measurements and an
-assessment against the problem's objectives and constraints. A session writes it once all the
+candidate's status and message derived from its required tasks, its measurements, the criteria
+it was judged by (a study's objectives and constraints, or none for a standalone evaluation) and
+its assessment against them. A session writes it once all the
 candidate's tasks ended ([execution](execution.md)); nothing else writes it, and it is never
 changed afterwards.
 
@@ -16,7 +17,9 @@ from k4opt.record import CheckedRecord, peak_memory
 
 summary = json.loads(Path("runs/7mm/summary.json").read_text())
 record = CheckedRecord.from_summary(load_problem("problem.yaml"), summary)
-record.assessment.feasible  # True, False or None (not assessed)
+summary["criteria"]  # what it was judged by: objectives and constraints, or None (standalone)
+record.assessment.feasible  # True, False or None (not assessed); record.assessment is None
+# for a standalone evaluation
 record.measurements  # every measurement of each valid evaluation, by MetricRef
 record.tasks["gamma_10gev/simulation"].elapsed_seconds  # each task, as it ended
 peak_memory(summary)  # by task label, PeakMemory(process, program)
@@ -25,9 +28,11 @@ peak_memory(summary)  # by task label, PeakMemory(process, program)
 **A record is checked before anything trusts it.** `CheckedRecord.from_summary(spec, summary)`
 checks the record against its problem: its form, that it was made for this problem and
 candidate (with the seeds of its `replicate`: 0, or the replicate of the candidate it was
-evaluated on, see [execution](execution.md); and judged by the criteria of its `level`: 0, or
-the level of a [nested optimization](problem.md#optimization) it was evaluated for, which decides
-its required tasks, its `metrics` and its assessment), what each implementation declared and each binding gave it, each task's part against
+evaluated on, see [execution](execution.md); and judged by the `criteria` it records, a study's
+at the level of a [nested study](optimization.md#nested-studies) it was evaluated for, or `null`
+for a standalone evaluation, with `diagnosed` saying whether the other evaluations ran as
+diagnostics: together they decide its required tasks, its `metrics` and its assessment), what
+each binding's implementation declared and each binding gave it, each task's part against
 the plan the problem gives (what it reads, whether and by what it is blocked, the files it made,
 named relative to the run directory in its own directory), and the candidate's status, message,
 required tasks, diagnostics and metrics recomputed from them; then it recomputes the assessment
@@ -40,14 +45,14 @@ record that does not hold up raises `RecordError`, which says which part is at f
 ## Reading a record back: `CheckedRecord` and its tasks
 
 `CheckedRecord.from_summary(spec, summary)` is the one reading of a record: what a study keeps
-of each trial, what its strategy is told and what `load_study` reads back
+of each trial, what its strategy is told and what `load_results` reads back
 ([optimization](optimization.md)) all come from it.
 
 | `CheckedRecord` | |
 | --- | --- |
 | `status`, `message` | the candidate's, from its required tasks |
 | `represents_candidate` | `False` when a required stage a parameter reaches was supplied (`--input`): the record is then no evaluation of its candidate, and its `assessment.feasible` is `None` whatever its status |
-| `assessment` | recomputed from the measurements ([below](#assessment-objectives-limits-and-feasibility)) |
+| `assessment` | recomputed from the measurements by its criteria ([below](#assessment-objectives-limits-and-feasibility)); `None` without criteria |
 | `tasks` | each task of its plan as it is read back (`RecordedTask`), by label, in plan order |
 | `elapsed_seconds` | the wall time of the whole evaluation |
 | `measurements` | every measurement of each `valid` evaluation, by `MetricRef` |
@@ -85,7 +90,8 @@ a study checks every trial's against its identity (`edits`), so reading a record
 study needs neither the job's directory nor its copy.
 
 **Measurements, objectives and constraints.** A measurement is anything an evaluation returned;
-an objective or a constraint is a measurement the problem names. `measurements` holds those of
+an objective or a constraint is a measurement a study's criteria name. Measurements are separate
+from assessments: other criteria judge the same measurements otherwise, and invalidate none. `measurements` holds those of
 the `valid` evaluations alone, by `MetricRef` (`[sample/]evaluator/stage/metric`), objectives,
 constraints and every other metric alike, also in a candidate that is `invalid` or `failed`
 because of another task, and of a valid diagnostic. What an `invalid` or `failed` evaluation
@@ -95,12 +101,13 @@ that was not measured is absent, an uncertainty that was not given is `None`: ne
 
 ## Assessment: objectives, limits and feasibility
 
-Each outcome carries an `Assessment` of the candidate, also written to the summary under
-`assessment`:
+Each outcome evaluated for criteria carries an `Assessment` of the candidate, also written to the
+summary under `assessment`; one evaluated without criteria (`k4opt evaluate`) has none, and its
+summary holds `"criteria": null` and `"assessment": null`:
 
 | Evaluation | `objectives` | `limits` | `feasible` |
 | --- | --- | --- | --- |
-| `valid`, no constraints | the measurement of each objective, in the problem's order | none | `true` |
+| `valid`, no constraints | the measurement of each objective, in the criteria's order | none | `true` |
 | `valid`, every limit satisfied | as above | each with `value`, `margin`, `scale`, `normalized`, `satisfied` | `true` |
 | `valid`, a limit violated | as above | as above | `false` |
 | `invalid` or `failed` | `null`, never a partial vector | each listed with its `scale`, `value`, `margin`, `normalized` and `satisfied` `null` | `null`: not assessed |
@@ -122,10 +129,12 @@ sign, never zero), and each is `null` if it does not fit in a float (the verdict
 objective values; it is only outside the limits.
 
 `CheckedRecord.from_summary(spec, summary)` recomputes the assessment of a `summary.json` as read
-back: which tasks are required, from the problem; the candidate's status and message from its
+back: which tasks are required, from the problem and the criteria the record holds; the
+candidate's status and message from its
 required tasks', and its diagnostics from the others; each objective and constraint value from
-the own measurements of the evaluation it names. The record's `implementations` must be the evaluators
-the problem binds, with its versions and stages; its `samples` the problem's, each with the
+the own measurements of the evaluation it names. The record's `implementations` must be one for
+each binding of the problem, by binding, each with the `name` and `class` of its implementation
+and the version and stage the problem expects; its `samples` the problem's, each with the
 evaluations of the bindings that measure it, and its `evaluations` those of the bindings that
 measure the candidate, each of the evaluator the problem binds it to, with the `settings` (as `declared`) and `collections` the
 problem gives it. What the candidate configures follows from the problem and the candidate
@@ -142,8 +151,8 @@ holds `varies`, the parameters whose values reach it (those that set it, and tho
 what it reads), which must be those the problem gives. The geometry is `done`, with its
 `compact`, `manifest`, `changes` and what its external references read, or `failed` with a
 `message` and none of those, when its worker died or ran out of time before it was made: every
-task that reads it is then `blocked` by it, and the candidate is `failed`. It checks again what a live evaluation enforces: the candidate is in the
-problem's domains and `candidate_key` is its key, an `invalid` or `failed` evaluator gives a
+task that reads it is then `blocked` by it, and the candidate is `failed`. It checks again what a live evaluation enforces: each value of the candidate is
+one of its parameter and `candidate_key` is its key, an `invalid` or `failed` evaluator gives a
 message, each measurement of a metric its evaluator declares carries the declared unit, a
 binding whose evaluator declares metrics declares those named of it, and a constraint that
 declares a unit is in the unit of its metric. Each file a task made is named by its reference

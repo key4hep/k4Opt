@@ -52,12 +52,12 @@ class Exact:
 def diagnosed(tmp_path: Path, *extra: Any) -> EvaluationSession:
     """``test.echo``, the objective (at most 500), and ``extra`` evaluators that no objective or
     constraint names: diagnostics, whose measurements are neither."""
-    data = document(
+    data = document([Echo.name, *(e.name for e in extra)])
+    by = (
         [{"evaluator": Echo.name, "metric": ECHO[1], "max": 500, "unit": "1"}],
         [(Echo.name, *ECHO)],
-        [Echo.name, *(e.name for e in extra)],
     )
-    return open_problem(tmp_path, data, Echo(), *extra)
+    return open_problem(tmp_path, data, by, Echo(), *extra)
 
 
 def read(session: EvaluationSession, value: float, output: Path) -> CheckedRecord:
@@ -117,13 +117,14 @@ def test_an_invalid_evaluation_keeps_its_values_in_its_task_and_out_of_the_measu
     assert echo.measurements == (Measurement(*ECHO, 595.0, "1"),)  # as returned, recorded
     # what the valid diagnostic measured is a measurement; the invalid evaluation's values are not
     assert list(checked.measurements) == [MetricRef(Cost.name, *COST)]
+    assert checked.assessment is not None
     assert checked.assessment.objectives is None and checked.assessment.feasible is None
 
 
 def test_the_same_metric_of_two_bindings_is_two_measurements(tmp_path: Path) -> None:
-    data = document([], [(Echo.name, *ECHO)], [Echo.name])
-    data["evaluators"].append({"name": Echo.name, "as": "echo2", "version": "1"})
-    checked = read(open_problem(tmp_path, data, Echo()), 450.0, tmp_path / "run")
+    data = document([Echo.name, "echo2"])
+    by: Any = ([], [(Echo.name, *ECHO)])
+    checked = read(open_problem(tmp_path, data, by, Echo()), 450.0, tmp_path / "run")
     assert list(checked.measurements) == [
         MetricRef(Echo.name, *ECHO),
         MetricRef("echo2", *ECHO),

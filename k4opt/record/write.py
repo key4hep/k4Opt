@@ -20,7 +20,7 @@ from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import GEOMETRY, Kind, Task, evaluations
+from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, evaluations
 from k4opt.record.assess import Assessment
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
 from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
@@ -88,15 +88,14 @@ def _evaluation(
     task: Task, result: TaskResult, entry: EvaluatorSpec, run_dir: Path
 ) -> dict[str, object]:
     """One evaluation's own part of the summary: nothing of the stages it shares, nor of its
-    implementation, which ``implementations`` records once, nor of what its roles read, which is
-    recorded by the tasks that made it."""
+    implementation, which ``implementations`` records by binding, nor of what its roles read,
+    which is recorded by the tasks that made it."""
     record = result.record
     assert record is not None  # every binding has one, a blocked one too
     outcome, request = record.result, record.request
     # what each role of an evaluation of the candidate reads, by the task that made it
     roles = {role: [item.label for item in items] for role, items in entry.roles.items()}
     return {
-        "implementation": entry.name,
         **_fragment(result),
         # as the problem writes them for this candidate (with what its parameters set), and as
         # the evaluator received them (defaults filled in, quantities in the declared unit)
@@ -125,7 +124,7 @@ def assemble(
     spec: ProblemSpec,
     values: Mapping[str, Scalar],
     candidate: CandidateRecord,
-    assessment: Assessment,
+    assessment: Assessment | None,
     run_dir: Path,
     taken: Mapping[str, Mapping[str, Json]],
     run: object,
@@ -133,7 +132,7 @@ def assemble(
     configuration: Configuration,
     execution: Mapping[str, Json],
     replicate: int = 0,
-    level: int = 0,
+    judging: Judging | None = None,
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
@@ -147,11 +146,14 @@ def assemble(
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
     evaluator's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), and the
-    ``replicate`` its seeds are of (:func:`k4opt.problem.configure`); the ``level`` of the
-    optimization it was evaluated for decides which metrics it names (its criteria:
-    :meth:`~k4opt.problem.ProblemSpec.criteria`), as the ``assessment`` and the plan's required
-    tasks were made for it.
+    ``replicate`` its seeds are of (:func:`k4opt.problem.configure`); what it is evaluated for
+    (``judging``, the problem's own by default) decides which metrics it names, as the
+    ``assessment`` and the plan were made for its criteria, and whether the problem's other
+    evaluations ran as diagnostics (:func:`~k4opt.problem.plan.judged_plan`). The record holds
+    both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
+    evaluated for.
     """
+    judged, diagnosed = judging or Judging()
     plan, results = candidate.plan, candidate.results
     environment = thaw(process["environment"])
     assert isinstance(environment, dict)
@@ -179,8 +181,10 @@ def assemble(
         "candidate_key": [list(part) for part in candidate.candidate_key],
         # 0, or the replicate whose seeds its stages ran with: the same candidate on other events
         "replicate": replicate,
-        # 0, or the level of a nested optimization it was evaluated for: what it is judged by
-        "level": level,
+        # what it is judged by (none for a standalone evaluation: every evaluation required), and
+        # whether the problem's other evaluations ran as diagnostics
+        "criteria": None if judged is None else judged.to_dict(),
+        "diagnosed": diagnosed,
         "status": candidate.status,
         "message": candidate.message,
         # the tasks the status is decided by: what the objectives, constraints and the evaluators
@@ -200,12 +204,12 @@ def assemble(
             {"evaluator": ref.evaluator, "sample": ref.sample, "stage": ref.stage}
             | {"metric": ref.metric, "label": ref.label}
             | _measurement(candidate.value(ref))
-            for ref in spec.criteria(level).references
+            for ref in (() if judged is None else judged.references)
         ],
-        # the objectives and the constraints judged, from those metrics
-        "assessment": assessment.to_dict(),
-        # each implementation once, however many bindings it has
-        "implementations": {name: thaw(entry) for name, entry in taken.items()},
+        # the objectives and the constraints judged, from those metrics; none without criteria
+        "assessment": None if assessment is None else assessment.to_dict(),
+        # the implementation of each binding: what its class declared, which class, its source
+        "implementations": {binding: thaw(entry) for binding, entry in taken.items()},
         # each sample's stages, each recorded once, and the evaluations of the sample
         "samples": {
             sample: {

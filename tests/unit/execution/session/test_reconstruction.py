@@ -45,17 +45,9 @@ def reco_file(problem_file: Path, job: Path) -> Path:
         "geometry": "compactFile",
         "cms": 91,
     }
-    doc["evaluators"] = [
-        {
-            "name": "test.reco_cells",
-            "version": "1",
-            "stage": "reconstruction",
-            "collections": {"hits": COLLECTION},
-        }
-    ]
-    doc["objectives"] = [
-        {"stage": "reconstruction", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
-    ]
+    doc["evaluators"] = {
+        "test.reco_cells": {"stage": "reconstruction", "collections": {"hits": COLLECTION}}
+    }
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
 
@@ -111,8 +103,11 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
     )
     assert argv[0] == programs["k4run"]["path"]  # the executable identified is the one run
     assert programs["ddsim"]["path"] == simulation.DDSIM
-    (metric,) = summary["metrics"]
-    assert metric["label"] == "gamma/test.reco_cells/reconstruction/ecal_barrel.mean_hit_cells"
+    (measured,) = summary["samples"]["gamma"]["evaluations"]["test.reco_cells"]["measurements"]
+    assert (measured["stage"], measured["metric"]) == (
+        "reconstruction",
+        "ecal_barrel.mean_hit_cells",
+    )
 
 
 def test_a_seeded_reconstruction_draws_new_random_numbers_for_a_replicate(
@@ -151,6 +146,7 @@ def test_a_job_that_does_not_take_its_arguments_is_refused_before_anything_runs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     install_k4run(monkeypatch, refuse="argument --cms: invalid choice: '91'")
+    # no parameter reaches the job: it is tried as the problem writes it, for any candidate
     with pytest.raises(EvaluationContractError) as raised:
         evaluate(reco_file, tmp_path / "run")
     assert str(raised.value) == (
@@ -270,7 +266,6 @@ def test_a_candidate_whose_value_the_job_does_not_take_is_rejected_before_anythi
     # the ends of the domain are taken, a value between them is not: they decide nothing
     doc["parameters"]["cms"] = {
         "type": "integer",
-        "bounds": [91, 365],
         "targets": {"reconstruction": "cms"},
     }
     reco_file.write_text(yaml.safe_dump(doc))
@@ -289,6 +284,29 @@ def test_a_candidate_whose_value_the_job_does_not_take_is_rejected_before_anythi
     assert "--cms=240" in record["samples"]["gamma"]["stages"]["reconstruction"]["argv"]
 
 
+def test_a_standalone_session_tries_the_job_with_each_candidate_s_values_not_the_defaults(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # the default is one the job refuses: a candidate evaluated alone that gives its own value
+    # is evaluated, and only one that takes the default is rejected
+    doc = yaml.safe_load(reco_file.read_text())
+    del doc["samples"]["gamma"]["reconstruction"]["cms"]
+    doc["parameters"][RADIUS]["default"] = 450.0
+    doc["parameters"]["cms"] = {
+        "type": "integer",
+        "default": 250,
+        "targets": {"reconstruction": "cms"},
+    }
+    reco_file.write_text(yaml.safe_dump(doc))
+    install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        outcome = session.evaluate({"cms": 240}, tmp_path / "a")
+        assert not isinstance(outcome, Rejected) and outcome.candidate.status == "valid"
+        rejected = session.evaluate({}, tmp_path / "b")
+    assert isinstance(rejected, Rejected) and "with cms = 250" in rejected.message
+    assert not (tmp_path / "b").exists()
+
+
 def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -296,7 +314,6 @@ def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
     doc = yaml.safe_load(reco_file.read_text())
     doc["parameters"]["cut"] = {
         "type": "continuous",
-        "bounds": [0.1, 5.0],
         "targets": {"reconstruction": key},
     }
     reco_file.write_text(yaml.safe_dump(doc))

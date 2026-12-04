@@ -1,0 +1,15 @@
+# The cheapest ECAL that still resolves the photons: fewest readout channels, subject to at
+# least 70% of the photons resolved. The same measurements as the physics study, another
+# question: a candidate below the limit is a valid measurement, only infeasible here.
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+fixed: {ecal_mip_threshold: 0.5}  # as the default: said here, so the study does not depend on it
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 30.0]}
+  objectives:
+    - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, title: Readout channels, direction: minimize}
+  constraints:
+    - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, min: 0.7}
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 20

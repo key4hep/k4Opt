@@ -13,12 +13,13 @@ import pytest
 import yaml
 
 from k4opt.frozen import thaw
-from k4opt.optimization import OptimizationError, load_study, optimize
+from k4opt.optimization import OptimizationError, load_results
 from k4opt.optimization._identity import compared, differences
 from k4opt.publication import local_paths, publish
 from tests.support import simulation
 from tests.support.evaluators import reco_cells
 from tests.support.stack import install_k4run
+from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import GUN, RADIUS, document, problem_document, summary
 
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
@@ -87,7 +88,7 @@ def run(problem: Path, output: Path, grid: dict[str, list[Any]], **more: Any) ->
     trials = 1
     for values in grid.values():
         trials *= len(values)
-    return optimize(
+    return optimize_problem(
         problem, [reco_cells()], output, trials=trials, strategy="grid", grid=grid, **more
     )
 
@@ -117,7 +118,7 @@ def test_a_study_of_values_in_files_simulates_once_and_identifies_them(
         shutil.rmtree(
             output / f"trial-{number:06d}" / "samples" / "gamma" / "reconstruction" / "job"
         )
-    loaded = load_study(output)
+    loaded = load_results(output)
     assert thaw(loaded.document["edits"]) == document(output)["edits"]
     assert not [path for _, path in local_paths(loaded) if path.startswith("/pandora")]
     publish(loaded, tmp_path / "pub")
@@ -132,7 +133,7 @@ def test_a_resume_is_refused_after_the_job_s_settings_changed(
     settings = tmp_path / "CLDConfig" / SETTINGS
     settings.write_text(XML.replace("1.5", "1.7"))
     with pytest.raises(OptimizationError, match=f"directory/{SETTINGS}"):
-        optimize(path, [reco_cells()], output, trials=3, resume=True)
+        optimize_problem(path, [reco_cells()], output, more=3, resume=True)
 
 
 def test_the_identity_holds_where_each_value_is_and_tells_another_apart() -> None:
@@ -160,7 +161,7 @@ def test_an_inner_level_that_tunes_values_in_files_shares_each_simulation(
 ) -> None:
     path = problem(tmp_path, nested=True)
     output = tmp_path / "study"
-    results = optimize(
+    results = optimize_problem(
         path,
         [reco_cells()],
         output,

@@ -20,7 +20,7 @@ from tests.support import simulation, stack
 from tests.support.evaluators import cell_count
 from tests.support.software import lcg_view, republish
 from tests.support.stack import alive, eventually
-from tests.unit.execution.session.conftest import RADIUS
+from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
 
 SIMULATION = "samples/gamma/stages/simulation"
 
@@ -353,11 +353,9 @@ def mixed(tmp_path: Path, problem_file: Path) -> Path:
     document["parameters"]["energy"] = {
         "targets": {"generation": {"option": "energy", "samples": ["pion"]}},
         "type": "continuous",
-        "bounds": [1.0, 100.0],
         "unit": "GeV",
     }
-    document["evaluators"][0]["samples"] = ["gamma", "pion"]
-    document["objectives"][0]["sample"] = "gamma"
+    document["evaluators"]["test.cell_count"]["samples"] = ["gamma", "pion"]
     problem_file.write_text(yaml.safe_dump(document))
     return problem_file
 
@@ -365,8 +363,10 @@ def mixed(tmp_path: Path, problem_file: Path) -> Path:
 def evaluated(
     problem: Path, requests: list[RunRequest], workers: int = 2, **open_: Any
 ) -> dict[str, Any]:
-    """The outcome of each request, by the name of its run directory, evaluated by ``workers``;
-    no worker is left once the session closed."""
+    """The outcome of each request, by the name of its run directory, evaluated by ``workers``
+    for :data:`BY_CELLS` (another sample's evaluation is a diagnostic); no worker is left once
+    the session closed."""
+    open_.setdefault("judgings", [BY_CELLS])
     with (
         EvaluationSession.open(problem, [cell_count()], workers=workers, **open_) as session,
         session.evaluate_each(requests) as evaluations,
@@ -479,8 +479,7 @@ def test_two_samples_alike_in_one_candidate_simulate_once_and_end_once(
 ) -> None:
     document = yaml.safe_load(problem_file.read_text())
     document["samples"]["twin"] = copy.deepcopy(document["samples"]["gamma"])
-    document["evaluators"][0]["samples"] = ["gamma", "twin"]
-    document["objectives"][0]["sample"] = "gamma"
+    document["evaluators"]["test.cell_count"]["samples"] = ["gamma", "twin"]
     problem_file.write_text(yaml.safe_dump(document))
     stack.install(monkeypatch, marks, **{"*": {"sleep": 1}})
     outcomes = evaluated(problem_file, [RunRequest({RADIUS: 450.0}, tmp_path / "a")])

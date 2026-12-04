@@ -1,0 +1,11 @@
+# Physics alone: the cell size that resolves the photons best, the threshold at CLD's default
+# (the problem's default, since this study neither searches nor fixes it).
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 10.0]}
+  objectives:
+    - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, title: π⁰ photons resolved, direction: maximize}
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 20

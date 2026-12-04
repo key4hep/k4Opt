@@ -72,10 +72,11 @@ class StageContext:
     those of a problem before any candidate. A candidate's context has its stages complete
     (:func:`~k4opt.problem.candidate.configure`) and nothing pending; only such a context runs.
 
-    ``directory`` is where a relative stage ``file`` (or a file named in an option, such as
-    ``physics.pdgfile``) is read from: the directory of the problem file, the current one if it
-    is ``None``. ``timeout`` is how many seconds a stage that runs a program (ddsim) may take
-    before the program is killed and the stage fails; ``None`` for no limit. It is the stage
+    ``root`` is where a relative stage ``file`` (or a file named in an option, such as
+    ``physics.pdgfile``) is read from: the root of the problem's workspace
+    (:mod:`k4opt.workspace`), the current directory if it is ``None``. ``timeout`` is how many
+    seconds a stage that runs a program (ddsim) may take before the program is killed and the
+    stage fails; ``None`` for no limit. It is the stage
     task's (:attr:`~k4opt.execution._tasks.TaskSpec.timeout`), never the problem's.
     ``sample`` names the sample in messages and labels. ``variables`` holds the value of each
     environment variable a path of a stage names (a reconstruction's ``$CLDCONFIG``), and the
@@ -105,7 +106,7 @@ class StageContext:
 
     stages: Mapping[str, Stage] = field(default_factory=dict)
     pending: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    directory: Path | None = None
+    root: Path | None = None
     timeout: float | None = None
     sample: str | None = None
     variables: Mapping[str, str] = field(default_factory=dict)
@@ -116,9 +117,10 @@ class StageContext:
     die_with_parent: bool = field(default=False, compare=False, repr=False)
 
     @classmethod
-    def of(cls, spec: ProblemSpec, sample: str, directory: Path | None = None) -> StageContext:
-        """The stages of the sample ``sample`` of ``spec``, as it writes them, whose file is in
-        ``directory``, with the environment variables their paths name as they are now."""
+    def of(cls, spec: ProblemSpec, sample: str, root: Path | None = None) -> StageContext:
+        """The stages of the sample ``sample`` of ``spec``, as it writes them, whose relative
+        paths are relative to the workspace ``root``, with the environment variables their paths
+        name as they are now."""
         stages = spec.samples[sample].stages
         named = {name for stage in stages.values() for name in _variables_named(stage)}
         variables = {name: os.environ[name] for name in sorted(named) if name in os.environ}
@@ -126,7 +128,7 @@ class StageContext:
             prefix = text.split("/", 1)[0]
             if prefix.startswith("~") and os.path.expanduser(prefix) != prefix:
                 variables[prefix] = os.path.expanduser(prefix)
-        return cls(stages, spec.pending(sample), directory, sample=sample, variables=variables)
+        return cls(stages, spec.pending(sample), root, sample=sample, variables=variables)
 
     def running(self, stages: Collection[str]) -> StageContext:
         """The same conditions, with the programs the ``stages`` that run (of those it has) found
@@ -163,7 +165,7 @@ class StageContext:
         return stage if self.sample is None else f"samples.{self.sample}.{stage}"
 
     def path(self, value: str, variables: bool = False) -> Path:
-        """The absolute path ``value`` stands for, a relative one taken from ``directory``; with
+        """The absolute path ``value`` stands for, a relative one taken from ``root``; with
         ``variables``, ``$NAME`` and ``${NAME}`` stand for the environment variables of
         :attr:`variables` (``$CLDCONFIG/share/CLDConfig``), one it does not hold left as written.
         A leading ``~`` or ``~user`` is the home directory :attr:`variables` holds for it, taken
@@ -178,7 +180,7 @@ class StageContext:
         path = Path(value)
         if path.is_absolute():
             return path
-        return Path(os.path.abspath((self.directory or Path.cwd()) / path))
+        return Path(os.path.abspath((self.root or Path.cwd()) / path))
 
     def files(self) -> dict[str, Path]:
         """The absolute path of every stage the problem gives as a file, by stage."""

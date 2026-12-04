@@ -1,24 +1,31 @@
-"""Command-line interface of the problem component: ``k4opt evaluate``.
+"""Command-line interface of the execution component: ``k4opt evaluate``.
 
-    k4opt evaluate PROBLEM --evaluator FILE.py:Class [--evaluator ...] [--param NAME=VALUE ...]
+    k4opt evaluate PROBLEM [--param NAME=VALUE ...] [--evaluator BINDING=FILE.py:Class ...]
         [--input SAMPLE/STAGE=FILE ...] [--replicate N] [--workers N|auto|inline]
         (--output DIR | --dry-run)
 
 A thin wrapper over :func:`k4opt.execution._command.run_candidate`, or with ``--dry-run``
 :func:`~k4opt.execution._command.preview_candidate`; :func:`register` plugs it into the top-level
-``k4opt`` command (:mod:`k4opt.cli`). Exit code 0 only for a ``valid`` candidate, feasible or not,
-whatever its diagnostics gave, or one ``--dry-run`` checked; 1 for a candidate that is not valid
-or that an evaluator rejected (nothing is created for it).
+``k4opt`` command (:mod:`k4opt.cli`). Exit code 0 only for a ``valid`` candidate (a standalone
+evaluation: every evaluation required, no criteria judged) or one ``--dry-run`` checked; 1 for a
+candidate that is not valid or that an evaluator rejected (nothing is created for it).
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.evaluation import CandidateRejected, Status, load_evaluator
+from k4opt.errors import K4OptError
+from k4opt.evaluation import (
+    CandidateRejected,
+    EvaluationContractError,
+    EvaluatorProtocol,
+    Status,
+    load_evaluator,
+)
 from k4opt.execution._command import Preview, preview_candidate, run_candidate
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
@@ -26,11 +33,34 @@ from k4opt.frozen import Json
 from k4opt.problem.models import FileDestination, GeometryDestination, StageDestination
 from k4opt.problem.plan import Kind
 from k4opt.program import OBSERVATIONS
-from k4opt.record.assess import Limit
 from k4opt.record.write import peak_memory
 from k4opt.terminal import size
 
-_FEASIBLE = {True: "yes", False: "no", None: "not assessed"}
+
+def evaluator_class(text: str) -> tuple[str, type[EvaluatorProtocol]]:
+    """``--evaluator BINDING=FILE.py:Class``: the class of a binding whose entry names no
+    implementation, loaded (the file is executed) by :func:`~k4opt.evaluation.load_evaluator`,
+    a path relative to the current directory."""
+    binding, equals, reference = text.partition("=")
+    if not equals or not binding or not reference:
+        raise argparse.ArgumentTypeError(f"{text!r}: expected BINDING=FILE.py:Class")
+    try:
+        return binding, load_evaluator(reference)
+    except K4OptError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def given_classes(
+    given: Sequence[tuple[str, type[EvaluatorProtocol]]],
+) -> dict[str, type[EvaluatorProtocol]]:
+    """The classes ``--evaluator`` gave, by binding; :class:`EvaluationContractError` for a
+    binding given twice, whose class would otherwise be the last one given."""
+    classes: dict[str, type[EvaluatorProtocol]] = {}
+    for binding, cls in given:
+        if binding in classes:
+            raise EvaluationContractError(f"--evaluator: {binding!r} is given twice")
+        classes[binding] = cls
+    return classes
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -48,13 +78,14 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     evaluate.add_argument(
         "--evaluator",
         action="append",
-        required=True,
-        metavar="FILE.py:Class",
+        default=[],
+        metavar="BINDING=FILE.py:Class",
+        type=evaluator_class,
         help=(
-            "an evaluator to measure with, a file and class or package.module:Class; repeat it "
-            "for each evaluator the problem names, whose name and version it must have, once "
-            "however often the problem binds it. The file is executed, e.g. "
-            "examples/evaluators/calo_photon.py:CaloPhoton"
+            "the class of an evaluator binding whose entry in the problem names no "
+            "implementation: the binding's name, then a file and class (relative to the current "
+            "directory) or package.module:Class (repeatable). The file is executed. A binding "
+            "whose entry names its implementation is measured by that one alone"
         ),
     )
     evaluate.add_argument(
@@ -148,16 +179,6 @@ def workers(text: str) -> int | str:
         raise argparse.ArgumentTypeError(
             f"expected a number of workers, auto or inline, got {text!r}"
         ) from None
-
-
-def _limit(limit: Limit) -> str:
-    """``calo.photon/simulation/x.rms <= 1.0: violated, margin 0.25 [mrad]``."""
-    unit = f" [{limit.unit}]" if limit.unit else ""
-    text = f"{limit.label} {'<=' if limit.bound == 'max' else '>='} {limit.limit}"
-    if limit.satisfied is None:
-        return f"{text}: not assessed{unit}"
-    margin = "" if limit.margin is None else f", margin {limit.margin:.6g}"
-    return f"{text}: {'satisfied' if limit.satisfied else 'violated'}{margin}{unit}"
 
 
 def _value(value: object, unit: object) -> str:
@@ -257,8 +278,7 @@ def _report(outcome: RunOutcome, out: TextIO) -> None:
             name = f"{task.id.name} ({name})"
         if task.id.sample is not None:
             name = f"{name} on {task.id.sample}"
-        diagnostic = "" if task.required else " (diagnostic)"
-        print(f"evaluator:   {name}: {result.status}{diagnostic}", file=out)
+        print(f"evaluator:   {name}: {result.status}", file=out)
         if task.id.sample is None and (roles := evaluations[task.id.name]["roles"]):
             reads = "; ".join(f"{role} {', '.join(items)}" for role, items in roles.items())
             print(f"roles:       {reads}", file=out)
@@ -266,9 +286,6 @@ def _report(outcome: RunOutcome, out: TextIO) -> None:
             error = "" if m.uncertainty is None else f" +- {m.uncertainty:.6g}"
             unit = f" [{m.unit}]" if m.unit else ""
             print(f"metric:      {m.stage}/{m.metric} = {m.value:.6g}{error}{unit}", file=out)
-    for limit in outcome.assessment.limits:
-        print(f"limit:       {_limit(limit)}", file=out)
-    print(f"feasible:    {_FEASIBLE[outcome.assessment.feasible]}", file=out)
     for sample, (read, requested) in outcome.events.items():
         print(f"events:      {sample}: {read} of {requested}", file=out)
     stages = candidate.plan.of(Kind.STAGE)
@@ -318,7 +335,7 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
         return 2
-    implementations = [load_evaluator(reference) for reference in args.evaluator]
+    implementations = given_classes(args.evaluator)
     if args.dry_run:
         try:
             preview = preview_candidate(

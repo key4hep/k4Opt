@@ -16,16 +16,23 @@ import pytest
 
 from k4opt.evaluation import Measurement, load_evaluator
 from k4opt.execution import EvaluationSession
-from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_study, optimize
+from k4opt.optimization import (
+    OptimizationError,
+    StudyResults,
+    TrialResult,
+    load_results,
+    load_study,
+)
 from k4opt.optimization._ledger import LedgerWriter
 from k4opt.optimization._results import OUTCOMES, pareto_front, recorded, recorded_scope
 from k4opt.optimization._study import read_study
-from k4opt.problem import parse_problem
+from k4opt.problem import Criteria, parse_problem
 from k4opt.record import Assessment, CheckedRecord
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF, cell_count, hit_energy, trade_off
 from tests.support.simulation import COLLECTION
+from tests.support.studies import budget, optimize_problem, split, study_of
 from tests.unit.optimization.conftest import (
     OUTCOME,
     RADIUS,
@@ -44,7 +51,13 @@ def run(
 ) -> Any:
     if "seed" in kwargs:
         pytest.importorskip("optuna")
-    return optimize(problem, evaluators or [trade_off()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem,
+        evaluators or [trade_off()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
+    )
 
 
 def optuna_front(study: StudyResults) -> tuple[int, ...]:
@@ -80,18 +93,18 @@ def test_a_study_reads_back_with_its_problem_and_every_trial_as_recorded(
 ) -> None:
     output = tmp_path / "s"
     report = run(mixed_problem, output, 12, seed=1)
-    study = load_study(output)
+    study = load_results(output)
     assert isinstance(study, StudyResults)
     assert (study.name, study.id, study.directory) == (report.name, report.id, output)
     (parameter,) = study.problem.parameters
     assert (parameter.name, parameter.kind) == (RADIUS, "categorical")
     assert parameter.targets[0].canonical_target == "constants.InnerTracker_Barrel_radius_1"  # type: ignore[union-attr]
     assert parameter.choices == (300, 500, 170, 120)
-    assert [(o.metric, o.direction) for o in study.problem.objectives] == [
+    assert [(o.metric, o.direction) for o in study.study.objectives] == [
         ("a", "minimize"),
         ("b", "minimize"),
     ]
-    assert [(c.metric, c.max, c.unit) for c in study.problem.constraints] == [("a", 400, "mm")]
+    assert [(c.metric, c.max, c.unit) for c in study.study.constraints] == [("a", 400, "mm")]
     assert [t.number for t in study.trials] == list(range(12))
     assert set(OUTCOME.values()) <= {t.outcome for t in study.trials}  # every way, to mean much
     for trial in study.trials:
@@ -125,7 +138,7 @@ def test_the_front_follows_every_direction_as_the_optimizer_does(
         constraints=[{"stage": "analysis", "metric": "a", "max": 450, "unit": "mm"}],
     )
     report = run(problem, tmp_path / "s", 10, seed=4)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     assert study.pareto == report.pareto == optuna_front(study)
     assert study.pareto  # something to compare
     assert all(study.trial(n).outcome == "feasible" for n in study.pareto)
@@ -144,10 +157,16 @@ def test_one_objective_has_all_its_best_trials_on_the_front(
         objectives=[("analysis", "a", "maximize")],
     )
     run(problem, tmp_path / "s", 10, seed=1)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     best = tuple(t.number for t in study.trials if t.candidate[RADIUS] == 500)
     assert len(best) > 1 and study.pareto == best
     assert study.pareto == optuna_front(study)
+
+
+def criteria_of(objectives: list[tuple[str, str, str]]) -> Criteria:
+    """The criteria of a study of :func:`problem_document`'s problem with these objectives."""
+    problem, study = split(problem_document(objectives=objectives))
+    return study_of(parse_problem(problem), study["optimization"]).criteria(0)  # type: ignore[no-any-return]
 
 
 def _trial(number: int, values: list[int], feasible: bool) -> TrialResult:
@@ -168,7 +187,7 @@ def _trial(number: int, values: list[int], feasible: bool) -> TrialResult:
 )
 def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[str, ...]) -> None:
     objectives = [("analysis", f"m{i}", d) for i, d in enumerate(directions)]
-    spec = parse_problem(problem_document(objectives=objectives))
+    criteria = criteria_of(objectives)
     rng = random.Random(len(directions))
     trials = [  # few distinct values, so many ties, and some infeasible trials that would win
         _trial(n, [rng.randrange(5) for _ in directions], rng.random() > 0.2) for n in range(400)
@@ -187,18 +206,16 @@ def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[
         n for n, p in points.items() if not any(dominates(q, p) for q in points.values())
     )
     assert len(expected) > 1  # ties stay
-    assert pareto_front(trials, spec.criteria()) == expected
+    assert pareto_front(trials, criteria) == expected
 
 
 def test_a_large_front_takes_a_sort_and_one_pass_not_a_comparison_of_every_pair() -> None:
     objectives = [("analysis", "m0", "minimize"), ("analysis", "m1", "minimize")]
-    spec = parse_problem(problem_document(objectives=objectives))
+    criteria = criteria_of(objectives)
     trials = [_trial(n, [n, -n], True) for n in range(20_000)]  # none dominates another
-    assert pareto_front(trials, spec.criteria()) == tuple(
-        range(20_000)
-    )  # all 2e8 pairs would take minutes
+    assert pareto_front(trials, criteria) == tuple(range(20_000))  # 2e8 pairs would take minutes
     tied = [_trial(n, [1, 1], True) for n in range(20_000)]
-    assert pareto_front(tied, spec.criteria()) == tuple(range(20_000))
+    assert pareto_front(tied, criteria) == tuple(range(20_000))
 
 
 def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_times(
@@ -230,7 +247,7 @@ def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_tim
     }
     problem.write_text(__import__("yaml").safe_dump(document))
     run(problem, tmp_path / "s", 2, seed=1, evaluators=[cell_count(), hit_energy()])
-    for trial in load_study(tmp_path / "s").trials:
+    for trial in load_results(tmp_path / "s").trials:
         record = summary(tmp_path / "s", trial.number)
         measured = [(m.value, m.unit, m.uncertainty) for m in trial.assessment.objectives]
         assert measured == [(m["value"], m["unit"], m["uncertainty"]) for m in record["metrics"]]
@@ -252,7 +269,7 @@ def test_a_resumed_study_reads_back_with_every_session_and_its_recovered_trial(
     run(problem, output, 2, seed=1)
     left_running(output, problem)
     report = run(problem, output, 2, resume=True)
-    study = load_study(output)
+    study = load_results(output)
     assert [(t.number, t.status, t.recovered) for t in study.trials] == [
         (0, "valid", False),
         (1, "valid", False),
@@ -290,7 +307,7 @@ def test_a_running_trial_is_shown_unchecked_and_left_running(
     # and one proposed, being evaluated
     left_running(output, problem, directory=True, values={RADIUS: 350.0}, note={"point": 1})
     before = tree_digest(output)
-    study = load_study(output)
+    study = load_results(output)
     assert [(t.status, t.record, t.assessment) for t in study.trials] == [
         ("running", None, None)
     ] * 2
@@ -320,7 +337,7 @@ def test_a_trial_that_stopped_the_study_is_an_error_without_a_result(
     broken = evaluator_from(tmp_path / "evaluators", "broken", BROKEN)
     with pytest.raises(OptimizationError, match="trial 0 stops the study"):
         run(write_problem(), tmp_path / "s", 1, seed=1, evaluators=[broken])
-    (trial,) = load_study(tmp_path / "s").trials
+    (trial,) = load_results(tmp_path / "s").trials
     assert (trial.status, trial.outcome, trial.record, trial.assessment) == (
         "error",
         "error",
@@ -352,7 +369,7 @@ def test_a_valid_record_the_ledger_could_not_keep_is_kept_on_resume(
     monkeypatch.setattr(_ledger.os, "write", write)
     # nothing more was written after the write that failed: the trial is left running
     assert endings(output) == [None]
-    assert [t.status for t in load_study(output).trials] == ["running"]
+    assert [t.status for t in load_results(output).trials] == ["running"]
     trial = run(problem, output, 1, resume=True).trials[0]
     assert (trial.status, trial.recovered) == ("valid", True)
     assert trial.record == summary(output, 0)["id"]
@@ -367,13 +384,13 @@ def test_reading_changes_nothing_and_hands_out_nothing_mutable(
     # a session at work on the study, elsewhere
     (output / ".lock").write_text('{"host": "elsewhere", "pid": 1, "started": "now"}\n')
     before = tree_digest(output)
-    study = load_study(output)
-    assert load_study(output).to_dict() == study.to_dict()
+    study = load_results(output)
+    assert load_results(output).to_dict() == study.to_dict()
     assert tree_digest(output) == before  # no lock of its own, no recovery, the lock untouched
     with pytest.raises(TypeError):
         study.document["id"] = "other"  # type: ignore[index]
     with pytest.raises(TypeError):
-        study.document["problem"]["definition"]["objectives"][0]["direction"] = "maximize"  # type: ignore[index]
+        study.document["optimization"]["objectives"][0]["direction"] = "maximize"  # type: ignore[index]
     with pytest.raises(TypeError):
         study.trials[0].candidate[RADIUS] = 1  # type: ignore[index]
     with pytest.raises(AttributeError):
@@ -393,13 +410,13 @@ def test_a_moved_study_reads_without_its_problem_evaluators_geometry_or_stack(
     copy.parent.mkdir()
     copy.write_text(Path(TRADE_OFF.partition(":")[0]).read_text())
     run(mixed_problem, tmp_path / "s", 4, seed=1, evaluators=[load_evaluator(f"{copy}:TradeOff")])
-    before = load_study(tmp_path / "s").to_dict()
+    before = load_results(tmp_path / "s").to_dict()
     shutil.move(tmp_path / "s", tmp_path / "moved")
     mixed_problem.unlink()
     shutil.rmtree(copy.parent)
     monkeypatch.delenv("K4GEO")
     monkeypatch.delenv("KEY4HEP_STACK")
-    after = load_study(tmp_path / "moved")
+    after = load_results(tmp_path / "moved")
     assert after.directory == tmp_path / "moved"
     assert after.to_dict() == before  # the JSON form names no location
 
@@ -409,9 +426,9 @@ def test_the_files_of_a_moved_study_are_found_where_its_records_now_are(
 ) -> None:
     simulation.install(monkeypatch, simulation.events_with([1, 2], [3]))
     run(sampled_problem, tmp_path / "s", 2, seed=1, evaluators=[cell_count()])
-    before = load_study(tmp_path / "s").to_dict()
+    before = load_results(tmp_path / "s").to_dict()
     shutil.move(tmp_path / "s", tmp_path / "moved")
-    after = load_study(tmp_path / "moved")
+    after = load_results(tmp_path / "moved")
     assert after.to_dict() == before
     for trial in after.trials:
         summary_path = after.record_path(trial)
@@ -444,7 +461,7 @@ def test_a_record_that_changed_or_is_gone_is_refused(
     else:
         path.write_text(path.read_text() + " ")  # the same JSON, other bytes
     with pytest.raises(OptimizationError, match=message):
-        load_study(tmp_path / "s")
+        load_results(tmp_path / "s")
 
 
 def _told(path: Path) -> dict[str, Any]:
@@ -473,9 +490,13 @@ RECORD_CHANGES: dict[str, tuple[Callable[[Path, dict[str, Any]], None], str]] = 
         lambda path, told: _rewrite(path, lambda d: d["run"].update(study="another")),
         r"was made for \{'study': 'another', 'trial': 0\}, not this trial",
     ),
-    "another level's": (
-        lambda path, told: _rewrite(path, lambda d: d.update(level=1)),
-        r"was evaluated for level 1 of a nested optimization, judged by its criteria",
+    "other criteria": (
+        lambda path, told: _rewrite(path, lambda d: d["criteria"]["objectives"].pop()),
+        r"is judged by .*; the trial asked for",
+    ),
+    "no diagnostics": (  # as a trial of a level below the top is evaluated
+        lambda path, told: _rewrite(path, lambda d: d.update(diagnosed=False)),
+        r"ran the problem's other evaluations as diagnostics \(False\); the trial asked for True",
     ),
     "another candidate's": (
         lambda path, told: _rewrite(path, lambda d: d["candidate"].update({RADIUS: 999})),
@@ -527,7 +548,10 @@ def test_a_replicate_of_the_trials_candidate_does_not_stand_in_for_its_record(
     params = dict(ledger(output).entries[0].values)
     # the same candidate, made for the same trial, on other events: a record that holds up
     replicated = tmp_path / "replicate"
-    with EvaluationSession.open(sampled_problem, [cell_count()]) as session:
+    study = load_study(sampled_problem.with_name(f"{sampled_problem.stem}.study.yaml"))
+    with EvaluationSession.open(
+        study.problem_path, [cell_count()], judgings=study.judgings
+    ) as session:
         outcome = session.evaluate(
             params, replicated, run={"study": document["id"], "trial": 0}, replicate=1
         )
@@ -545,11 +569,12 @@ STUDY_CHANGES: dict[str, tuple[Callable[[Path], None], str]] = {
         lambda path: _rewrite(path, lambda d: d.update(schema="k4opt.study/2")),
         r"schema 'k4opt\.study/2' is not 'k4opt\.study/1'",
     ),
-    "another problem": (
+    "another optimization": (
         lambda path: _rewrite(
-            path, lambda d: d["problem"]["definition"]["objectives"][0].update(direction="maximize")
+            path, lambda d: d["optimization"]["objectives"][0].update(direction="maximize")
         ),
-        r"study\.json does not hold together: its identity digest is not that of its parts",
+        # the optimization is no part of the identity: each record says what it was judged by
+        r"trial-000000/summary\.json is judged by .*; the trial asked for",
     ),
     "no strategy": (
         lambda path: _rewrite(path, lambda d: d.pop("strategy")),
@@ -558,6 +583,12 @@ STUDY_CHANGES: dict[str, tuple[Callable[[Path], None], str]] = {
     "no name": (
         lambda path: _rewrite(path, lambda d: d.pop("name")),
         r"study\.json lacks the study's id, its creation time or its name",
+    ),
+    "another problem": (
+        lambda path: _rewrite(
+            path, lambda d: d["problem"]["definition"]["parameters"]["radius"].update(unit="cm")
+        ),
+        r"study\.json does not hold together: its identity digest is not that of its parts",
     ),
     "another scope": (
         lambda path: _rewrite(path, lambda d: d["scope"].update(replicate=1)),
@@ -579,7 +610,7 @@ def test_a_study_json_that_is_missing_or_does_not_hold_together_is_refused(
     edit(tmp_path / "s" / "study.json")
     before = tree_digest(tmp_path / "s")
     with pytest.raises(OptimizationError, match=message):
-        load_study(tmp_path / "s")
+        load_results(tmp_path / "s")
     assert tree_digest(tmp_path / "s") == before
 
 
@@ -591,11 +622,11 @@ def test_a_study_without_its_ledger_is_refused_and_none_is_made(
     held = output / "trials.jsonl"
     held.unlink()
     with pytest.raises(OptimizationError, match=r"trials\.jsonl does not exist"):
-        load_study(output)
+        load_results(output)
     assert not held.exists()
     held.write_bytes(b'{"seq":0,"event":"st')  # as a process killed while it made it leaves it
     with pytest.raises(OptimizationError, match=r"holds no event: the study was never set up"):
-        load_study(output)
+        load_results(output)
     assert held.read_bytes() == b'{"seq":0,"event":"st'
 
 
@@ -605,7 +636,7 @@ def test_a_trial_directory_of_no_trial_is_warned_about_and_an_unknown_trial_refu
     output = tmp_path / "s"
     run(write_problem(), output, 2, seed=1)
     (output / "trial-000099").mkdir()
-    study = load_study(output)
+    study = load_results(output)
     assert study.warnings == (
         f"trial-000099 in {output} belongs to no trial of the study, so it is not shown",
     )

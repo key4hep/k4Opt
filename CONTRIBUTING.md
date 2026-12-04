@@ -29,7 +29,8 @@ those before it (`problem` <- `record` <- `execution` <- `optimization` <- `publ
       fixtures/<component>/      small realistic inputs
       support/                   helpers shared by tests
     docs/<component>.md          reference documentation of a component
-    examples/<component>/        copy-pastable configs
+    examples/standalone/         one problem, its study and its evaluator, side by side
+    examples/workspace/          a workspace (.k4opt-root): problems, fragments, studies, code
 
 Rules of thumb:
 

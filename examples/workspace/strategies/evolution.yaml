@@ -1,0 +1,5 @@
+# The settings of strategies/evolution.py:OnePlusOne: included by studies/cld-pi0-evolution.yaml,
+# recorded with the study, and the same again to resume it.
+seed: 7          # of the strategy's own random number generator
+sigma: 0.2       # the first step, a fraction of each parameter's range
+min_sigma: 0.01  # nothing more to propose once the step is below this

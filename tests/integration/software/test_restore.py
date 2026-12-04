@@ -32,7 +32,7 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 from k4opt.publication import offer, open_publication, publish
 from k4opt.software.readiness import ALL_AVAILABLE, REBUILD, UNVERIFIED, requirements
 from k4opt.software.source import build_id
@@ -101,7 +101,6 @@ def problem(path: Path, job: Path) -> Path:
         "parameters": {
             "ecal_cell_size": {
                 "type": "continuous",
-                "bounds": [5.0, 5.1],
                 "unit": "mm",
                 "targets": {"geometry": "ECal_cell_size"},
             }
@@ -130,16 +129,28 @@ def problem(path: Path, job: Path) -> Path:
                 },
             }
         },
-        "evaluators": [{"name": "pfo.energy", "version": "1", "stage": "reconstruction"}],
-        "objectives": [
-            {
-                "evaluator": "pfo.energy",
-                "stage": "reconstruction",
-                "metric": "pfo.energy",
-                "direction": "minimize",
-            }
-        ],
+        "evaluators": {"pfo.energy": {"stage": "reconstruction"}},
     }
+    path.write_text(yaml.safe_dump(document))
+    return path
+
+
+def study_file(problem_file: Path) -> Path:
+    """A study of one trial of ``problem_file``, beside it: its cell size in [5.0, 5.1] mm, the
+    reconstructed energy minimized."""
+    document = {
+        "schema_version": "k4opt.study/v1alpha1",
+        "problem": problem_file.name,
+        "optimization": {
+            "parameters": {"ecal_cell_size": {"bounds": [5.0, 5.1]}},
+            "objectives": [
+                {"stage": "reconstruction", "metric": "pfo.energy", "direction": "minimize"}
+            ],
+            "strategy": {"name": "optuna", "settings": {"seed": 1}},
+            "trials": 1,
+        },
+    }
+    path = problem_file.with_name("study.yaml")
     path.write_text(yaml.safe_dump(document))
     return path
 
@@ -152,8 +163,8 @@ def measured(summary: dict[str, Any]) -> float:
 
 def study(problem_file: Path, output: Path) -> dict[str, Any]:
     out, err = io.StringIO(), io.StringIO()
-    command = ["optimize", str(problem_file), "--evaluator", PFO_ENERGY, "--trials", "1"]
-    command += ["--seed", "1", "--workers", "1", "--output", str(output)]
+    command = ["optimize", str(study_file(problem_file)), "--evaluator", f"pfo.energy={PFO_ENERGY}"]
+    command += ["--workers", "1", "--output", str(output)]
     assert main(command, stdout=out, stderr=err) == 0, out.getvalue() + err.getvalue()
     summary: dict[str, Any] = json.loads((output / "trial-000000" / "summary.json").read_text())
     return summary
@@ -168,7 +179,7 @@ def rerun(
 ) -> dict[str, Any]:
     """``k4opt evaluate`` of ``candidate`` in a process of its own, in ``environment`` only."""
     command = [sys.executable, "-m", "k4opt", "evaluate", str(restored_problem)]
-    command += ["--evaluator", f"{evaluator}:PfoEnergy", "--output", str(output)]
+    command += ["--evaluator", f"pfo.energy={evaluator}:PfoEnergy", "--output", str(output)]
     command += [
         arg for name, value in candidate.items() for arg in ("--param", f"{name}={value!r}")
     ]
@@ -218,7 +229,7 @@ def test_a_restored_candidate_measures_what_it_measured(
     assert "a copy of cldconfig" in steering.identified and "1 changed" in steering.identified
     scale = next(r for r in readiness.requirements if r.label == "ecal_scale.json")
     assert "MY_ECAL_SCALE_FILE" in scale.identified and scale.available
-    results = load_study(output)
+    results = load_results(output)
     found = offer(results)  # from what the stages were really seen to read
     assert not found.findings
     release = found.release(code=True, inputs=["ecal_scale.json"])

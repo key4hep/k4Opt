@@ -13,15 +13,16 @@ import pytest
 
 pytest.importorskip("optuna")
 
-from k4opt.optimization import OptimizationError, StudyResults, load_study, optimize
+from k4opt.optimization import OptimizationError, StudyResults, load_results
 from k4opt.optimization._identity import digest
 from k4opt.optimization._study import PORTABLE, portable
 from tests.support.evaluators import trade_off
+from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import left_running
 
 
 def run(problem: Path, output: Path, trials: int) -> None:
-    optimize(problem, [trade_off()], output, trials=trials, seed=1)
+    optimize_problem(problem, [trade_off()], output, trials=trials, seed=1)
 
 
 def strings(value: object) -> list[str]:
@@ -37,7 +38,7 @@ def test_the_json_form_names_no_location_and_keeps_the_identity(
     tmp_path: Path, mixed_problem: Path
 ) -> None:
     run(mixed_problem, tmp_path / "s", 6)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     data = json.loads(study.to_json())
     held = strings(data)
     assert not [s for s in held if str(tmp_path) in s]
@@ -60,7 +61,7 @@ def test_a_study_reads_back_from_its_json_form_as_it_is(
     tmp_path: Path, mixed_problem: Path
 ) -> None:
     run(mixed_problem, tmp_path / "s", 8)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     assert {t.outcome for t in study.trials} >= {"feasible", "infeasible", "invalid", "failed"}
     back = StudyResults.from_dict(json.loads(study.to_json()))
     assert (back.name, back.id, back.created) == (study.name, study.id, study.created)
@@ -77,7 +78,7 @@ def test_the_tasks_of_a_trial_read_back_in_plan_order_whatever_the_order_of_thei
     tmp_path: Path, mixed_problem: Path
 ) -> None:
     run(mixed_problem, tmp_path / "s", 4)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     data = json.loads(study.to_json())
     for trial in data["trials"]:  # JSON gives the keys of an object no order
         tasks = reversed(list(trial["tasks"].items()))
@@ -112,7 +113,7 @@ def test_the_programs_of_the_stack_leave_by_content_and_read_back(
         },
         "k4run": None,
     }
-    data = load_study(tmp_path / "s").to_dict()
+    data = load_results(tmp_path / "s").to_dict()
     data["study"]["programs"] = kept
     back = StudyResults.from_dict(copy.deepcopy(data))
     assert back.to_dict() == data
@@ -127,7 +128,7 @@ def test_an_active_study_reads_back_with_what_its_running_trials_hold(
     problem, output = write_problem(), tmp_path / "s"
     run(problem, output, 2)
     left_running(output, problem)  # with the candidate proposed
-    study = load_study(output)
+    study = load_results(output)
     data = json.loads(study.to_json())
     data["trials"][-1]["candidate"] = {}  # nothing proposed yet: a session killed in between
     back = StudyResults.from_dict(data)
@@ -331,7 +332,7 @@ def test_a_json_form_that_does_not_hold_up_is_refused(
     tmp_path: Path, mixed_problem: Path, case: str
 ) -> None:
     run(mixed_problem, tmp_path / "s", 8)
-    data = json.loads(load_study(tmp_path / "s").to_json())
+    data = json.loads(load_results(tmp_path / "s").to_json())
     StudyResults.from_dict(copy.deepcopy(data))  # as it is, it holds up
     change, message = REFUSED[case]
     change(data)
@@ -344,7 +345,7 @@ def test_a_number_json_does_not_hold_is_refused(
     tmp_path: Path, mixed_problem: Path, value: float
 ) -> None:
     run(mixed_problem, tmp_path / "s", 4)
-    data = json.loads(load_study(tmp_path / "s").to_json())
+    data = json.loads(load_results(tmp_path / "s").to_json())
     _valid(data)["assessment"]["objectives"][0]["value"] = value
     with pytest.raises(OptimizationError, match="finite"):
         StudyResults.from_dict(data)

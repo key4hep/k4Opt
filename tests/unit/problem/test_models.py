@@ -26,16 +26,16 @@ from k4opt.problem.models import freeze, thaw
 
 def test_to_dict_is_plain_json_data(doc: dict[str, Any]) -> None:
     data = parse_problem(doc).to_dict()
-    # left out where the problem has one sample and one evaluator, always in the normalized form
-    doc["evaluators"][0]["samples"] = ["gamma"]
-    for index, item in enumerate(doc["objectives"]):
-        doc["objectives"][index] = {"sample": "gamma", "evaluator": "calo.single_particle_shower"}
-        doc["objectives"][index] |= item
-    for index, item in enumerate(doc["constraints"]):
-        doc["constraints"][index] = {"sample": "gamma", "evaluator": "calo.single_particle_shower"}
-        doc["constraints"][index] |= item
+    # left out where the problem has one sample, always in the normalized form
+    entry = doc["evaluators"]["calo.single_particle_shower"]
+    doc["evaluators"]["calo.single_particle_shower"] = {
+        "stage": entry["stage"],
+        "samples": ["gamma"],
+        "settings": entry["settings"],
+    }
     assert data == doc  # same content, same shape
-    assert list(data["objectives"][0]) == list(doc["objectives"][0])  # type: ignore[index]
+    evaluators: Any = data["evaluators"]
+    assert list(evaluators["calo.single_particle_shower"]) == ["stage", "samples", "settings"]
     assert list(data) == list(doc)  # schema order
 
     def check(value: object) -> None:
@@ -62,9 +62,9 @@ def test_mutating_the_input_does_not_change_the_spec(doc: dict[str, Any]) -> Non
     before = problem.to_dict()
     doc["samples"]["gamma"]["generation"]["particle"] = "e-"
     doc["samples"]["gamma"]["generation"]["direction"]["theta"].append(1)
-    doc["evaluators"][0]["settings"]["collection"] = "Other"
-    doc["parameters"]["ecal_cell_size"]["bounds"][0] = -1
-    doc["objectives"].clear()
+    doc["evaluators"]["calo.single_particle_shower"]["settings"]["collection"] = "Other"
+    doc["parameters"]["ecal_cell_size"]["targets"]["geometry"] = "Other"
+    doc["evaluators"].clear()
     assert problem.to_dict() == before
 
 
@@ -102,7 +102,6 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
     evaluators = [
         EvaluatorSpec(
             "e",
-            "1",
             settings=settings,
             stage="simulation",
             samples=measured,  # type: ignore[arg-type]
@@ -115,25 +114,18 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
         problem.geometry,
         problem.parameters,
         evaluators,  # type: ignore[arg-type]
-        problem.objectives,
         samples=samples,
     )
     settings["a"]["b"].append(3)
     options["action.run"].append("B")
-    evaluators.append(EvaluatorSpec("f", "1"))
+    evaluators.append(EvaluatorSpec("f"))
     measured.append("pion")
     stages.clear()
     samples.clear()
     data: Any = spec.to_dict()
-    assert data["evaluators"] == [
-        {
-            "name": "e",
-            "version": "1",
-            "stage": "simulation",
-            "samples": ["gamma"],
-            "settings": {"a": {"b": [1, 2]}},
-        }
-    ]
+    assert data["evaluators"] == {
+        "e": {"stage": "simulation", "samples": ["gamma"], "settings": {"a": {"b": [1, 2]}}}
+    }
     assert data["samples"] == {
         "gamma": {"simulation": {"executor": "ddsim", "events": 1, "action.run": ["A"]}}
     }
@@ -155,12 +147,14 @@ def test_spec_is_hashable_and_picklable(doc: dict[str, Any]) -> None:
 
 
 def test_optional_parts_are_omitted_from_to_dict(doc: dict[str, Any]) -> None:
-    for key in ("name", "constraints", "samples"):
+    for key in ("name", "samples"):
         del doc[key]
-    del doc["evaluators"][0]["settings"], doc["evaluators"][0]["stage"]
-    data = parse_problem(doc).to_dict()
-    assert "name" not in data and "constraints" not in data and "samples" not in data
-    assert data["evaluators"] == [{"name": "calo.single_particle_shower", "version": "1"}]
+    del doc["parameters"]["ecal_cell_size"]["default"]
+    doc["evaluators"]["calo.single_particle_shower"] = {}
+    data: Any = parse_problem(doc).to_dict()
+    assert "name" not in data and "samples" not in data and "timeout" not in data
+    assert "default" not in data["parameters"]["ecal_cell_size"]
+    assert data["evaluators"] == {"calo.single_particle_shower": {}}
 
 
 def test_a_stage_without_events_omits_them() -> None:
@@ -172,7 +166,6 @@ def test_canonical_target(doc: dict[str, Any]) -> None:
     doc["parameters"]["field"] = {
         "targets": {"geometry": "GlobalSolenoid.inner_field"},
         "type": "integer",
-        "bounds": [1, 2],
     }
     first, second = parse_problem(doc).parameters
     assert first.targets == (GeometryDestination("ECal_cell_size"),)
@@ -250,15 +243,16 @@ def test_aliases_below_the_limit_are_kept_and_shared_results_are_equal() -> None
 
 
 def test_alias_tower_in_a_document_parses_quickly(doc: dict[str, Any]) -> None:
-    doc["evaluators"][0]["settings"] = {"tower": _alias_tower(17)}
+    doc["evaluators"]["calo.single_particle_shower"]["settings"] = {"tower": _alias_tower(17)}
     problem = parse_problem(doc)
     assert parse_problem(doc) == problem
 
 
 def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) -> None:
-    doc["evaluators"][0]["settings"] = {"x": 1, "y": {"a": 1, "b": 2}}
+    entry = doc["evaluators"]["calo.single_particle_shower"]
+    entry["settings"] = {"x": 1, "y": {"a": 1, "b": 2}}
     first = parse_problem(doc)
-    doc["evaluators"][0]["settings"] = {"y": {"b": 2, "a": 1}, "x": 1}
+    entry["settings"] = {"y": {"b": 2, "a": 1}, "x": 1}
     second = parse_problem(doc)
     assert first == second
     assert hash(first) == hash(second)
@@ -266,14 +260,14 @@ def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) ->
     # insertion order is still what iteration and serialization show
     assert list(second.evaluators[0].settings) == ["y", "x"]
     evaluators: Any = second.to_dict()["evaluators"]
-    assert list(evaluators[0]["settings"]) == ["y", "x"]
+    assert list(evaluators["calo.single_particle_shower"]["settings"]) == ["y", "x"]
 
 
 def test_different_specs_are_still_different(doc: dict[str, Any]) -> None:
     other = copy.deepcopy(doc)
     other["samples"]["gamma"]["simulation"]["seed"] = 43
     assert parse_problem(doc) != parse_problem(other)
-    renamed = copy.deepcopy(doc)  # a name is a label, but objectives and records refer to it
+    renamed = copy.deepcopy(doc)  # a name is a label, but studies and records refer to it
     renamed["samples"] = {"photon": renamed["samples"]["gamma"]}
     assert parse_problem(doc) != parse_problem(renamed)
 

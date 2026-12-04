@@ -31,6 +31,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Override
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import (
+    Domain,
     EvaluatorSpec,
     FileDestination,
     GeometryDestination,
@@ -77,8 +78,10 @@ def _check_number(value: object, name: str) -> int | float:
 
 
 def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
-    """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: its type and domain
-    checked, as :func:`validate_candidate` checks each; :class:`CandidateError` otherwise."""
+    """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: whether the parameter
+    takes it (its kind, and for a categorical parameter its choices), as
+    :func:`validate_candidate` checks each; :class:`CandidateError` otherwise. A study's search
+    domain is checked apart (:func:`in_domain`)."""
     name = parameter.name
     if parameter.kind == "continuous":
         number = _check_number(value, name)
@@ -100,11 +103,58 @@ def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
         if not any(number == choice for choice in choices):
             raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
         return "num", _canonical_number(number)
-    assert parameter.bounds is not None
-    low, high = parameter.bounds
-    if not low <= number <= high:
-        raise CandidateError(f"{name}: {value!r} is outside the bounds [{low}, {high}]")
     return ("int" if parameter.kind == "integer" else "num"), _canonical_number(number)
+
+
+def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
+    """Raise :class:`CandidateError` unless ``value``, one ``parameter`` takes, is in the search
+    ``domain``: between its bounds, or one of its choices (of the same type: 1, 1.0 and True are
+    different values)."""
+    tag, canonical = validate_value(parameter, value)
+    name = parameter.name
+    if domain.bounds is not None:
+        low, high = domain.bounds
+        assert isinstance(value, (int, float))
+        if not low <= value <= high:
+            raise CandidateError(f"{name}: {value!r} is outside the bounds [{low}, {high}]")
+        return
+    assert domain.choices is not None
+    # the very values the study gives: 2 is no choice of [1.0, 2.0], nor 2.0 of [1, 2]
+    if not any(
+        type(choice) is type(value) and validate_value(parameter, choice) == (tag, canonical)
+        for choice in domain.choices
+    ):
+        raise CandidateError(f"{name}: {value!r} is not one of {list(domain.choices)!r}")
+
+
+def with_defaults(
+    spec: ProblemSpec,
+    candidate: Mapping[str, Scalar],
+    defaults: Mapping[str, Scalar] | None = None,
+    unsettled: Mapping[str, str] | None = None,
+) -> dict[str, Scalar]:
+    """``candidate`` with the reference value of each parameter it gives no value: from
+    ``defaults`` (:attr:`~k4opt.problem.models.ResolvedProblem.defaults`, which holds those the
+    geometry gives too), else its ``default``; a parameter without either stays missing, which
+    :func:`validate_candidate` refuses. Raises :class:`CandidateError` for a missing parameter
+    whose default is the geometry's when the geometry gives it none, with why (``unsettled``:
+    :attr:`~k4opt.problem.models.ResolvedProblem.unsettled`)."""
+    if not isinstance(candidate, Mapping):  # validate_candidate says so
+        return candidate
+    found = dict(candidate)
+    for parameter in spec.parameters:
+        if parameter.name in found:
+            continue
+        if defaults is not None and parameter.name in defaults:
+            found[parameter.name] = defaults[parameter.name]
+        elif unsettled is not None and parameter.name in unsettled:
+            raise CandidateError(
+                f"{parameter.name}: given no value, and its default is not known: "
+                f"{unsettled[parameter.name]}, or give the parameter a value"
+            )
+        elif parameter.default is not None:
+            found[parameter.name] = parameter.default
+    return found
 
 
 def validate_candidate(
@@ -122,7 +172,10 @@ def validate_candidate(
         raise CandidateError(f"candidate has unknown parameter(s): {', '.join(unknown)}")
     missing = [name for name in declared if name not in candidate]
     if missing:
-        raise CandidateError(f"candidate is missing parameter(s): {', '.join(missing)}")
+        raise CandidateError(
+            f"candidate is missing parameter(s): {', '.join(missing)}, which have no default "
+            "(give them a value, or the problem a default)"
+        )
     values: dict[str, Scalar] = {}
     key: list[tuple[str, str, str, str]] = []
     for parameter, name in zip(spec.parameters, declared, strict=True):
@@ -180,12 +233,10 @@ def _parse_value(parameter: Parameter, text: str) -> Scalar:
         # never round an unmatched value into a neighboring choice
         raise CandidateError(f"{name}: {text!r} is not one of {list(choices)!r}")
     if _INTEGER.fullmatch(text):
-        # an integer literal stays exact where float would change it (above 2**53) or overflow
-        number = _int(name, text)
-        try:
-            return float(number) if float(number) == number else number
-        except OverflowError:
-            return number
+        # an integer literal is the integer it says, as a study's choice of a continuous
+        # parameter is (1, not 1.0): the same candidate, its settings and texts, whichever way
+        # it is evaluated; exact at any size
+        return _int(name, text)
     return float(text)
 
 
@@ -221,14 +272,6 @@ def expression(value: Scalar, unit: str | None) -> str:
     if isinstance(value, str):
         return value
     return repr(value) if unit is None else f"{value!r}*{unit}"
-
-
-def edges(parameter: Parameter) -> tuple[Scalar, ...]:
-    """The ends of the domain of ``parameter``: its two bounds, or each of its choices."""
-    if parameter.bounds is not None:
-        return parameter.bounds
-    assert parameter.choices is not None
-    return parameter.choices
 
 
 def stage_value(settable: Settable, parameter: Parameter, value: Scalar) -> Json:
@@ -282,36 +325,20 @@ class Configuration:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
 
 
-def check_fixed(spec: ProblemSpec, fixed: Mapping[str, Scalar], level: int = 0) -> None:
-    """Raise :class:`CandidateError` unless a study of ``spec`` at ``level`` can give the
-    parameters ``fixed`` their value: each must be one of its level or of the levels above, not
-    of a level below, whose studies search it, and in its domain, and something must be left to
-    search."""
-    own = spec.parameters_of(level)
-    above = [name for each in spec.levels[:level] for name in each.parameters]
-    below = [name for each in spec.levels[level + 1 :] for name in each.parameters]
-    for name in fixed:
-        if name in below:
-            raise CandidateError(
-                f"fixed: {name} is searched by a level below this one (by the study of each "
-                "of its candidates), so this study does not give it a value"
-            )
-        if name not in own and name not in above:
-            raise CandidateError(
-                f"fixed: {name} is no parameter of the problem; this study searches "
-                f"{', '.join(own)}"
-            )
+def check_fixed(spec: ProblemSpec, fixed: Mapping[str, Scalar]) -> None:
+    """Raise :class:`CandidateError` unless each of ``fixed`` is a parameter of ``spec`` with a
+    value in its domain (which parameters a study may fix is the study's to say)."""
     by_name = {parameter.name: parameter for parameter in spec.parameters}
     for name, value in fixed.items():
+        if name not in by_name:
+            raise CandidateError(
+                f"fixed: {name} is no parameter of the problem; its parameters are "
+                f"{', '.join(by_name)}"
+            )
         try:
             validate_value(by_name[name], value)
         except CandidateError as exc:
             raise CandidateError(f"fixed: {exc}") from None
-    if all(name in fixed for name in own):
-        raise CandidateError(
-            "fixed: every parameter the study searches is fixed, so there is nothing to "
-            "search; evaluate the candidate with k4opt evaluate"
-        )
 
 
 REPLICATES = 2**31

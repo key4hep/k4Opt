@@ -39,7 +39,8 @@ published/
 
 **A snapshot** is the study's [JSON form](optimization.md#export-formats), byte for byte what
 `k4opt study export --format json` writes, but for a message [withheld](#what-else-is-published)
-because it looks like it holds a secret: the problem definition, every trial with its
+because it looks like it holds a secret: the problem definition, the study's configuration
+(its search domains, held values, objectives and constraints, levels), every trial with its
 candidate, objectives (values, units, uncertainties), limits (values, margins, verdicts),
 outcome, times and messages, each task of its record with **every measurement its evaluations
 returned** (not only those the objectives and constraints name: also every other metric, and
@@ -56,10 +57,11 @@ What leaves the machine with a snapshot, and what does not:
 
 | Published | Not published |
 | --- | --- |
-| the problem's definition, as written | the problem file's path |
+| the problem's definition, as written, without where its evaluators' `implementation` files are | the problem file's path, the workspaces' roots |
+| the study's configuration: domains, held values, objectives, constraints, levels; the files the study and its problem were composed of, by their names in their workspaces, with size and SHA-256 | where those files are |
 | each trial's candidate, assessment, outcome, times, message, and its tasks with every measurement they returned | the trial directories and every file in them (records, events, geometries, logs) |
 | each record's id and SHA-256, to identify it | the record's path or any link to it: the record stays in the study |
-| size and SHA-256 of every file the problem names, the evaluators' versions, source hashes and git commits, the geometry's compact file, fingerprint, targets and the hashes of what its external references read | the paths of those files, the geometry's source root, `K4GEO`, `KEY4HEP_STACK` (the build identifies the stack) |
+| size and SHA-256 of every file the problem names, the implementation of each binding (its class, declared name and version, source hashes and git commits), the geometry's compact file, fingerprint, targets and the hashes of what its external references read | the paths of those files, the geometry's source root, `K4GEO`, `KEY4HEP_STACK` (the build identifies the stack) |
 | the [software](software.md)'s `id`, build and system, the programs the stages ran (size and SHA-256 of `ddsim`, `k4run`), k4opt's version, hash and commit, and the [software sheet](#what-else-is-published) | |
 | the study's name, and its strategy: Optuna's sampler, seed and distributions, or a grid's values | the names and digests of the software's variables, which can be private, and anything of `study.json` not on the list (`PORTABLE` in `k4opt/optimization/_study.py`) |
 
@@ -310,7 +312,7 @@ peak. `k4opt publish` refuses a larger one before writing anything, and a reader
 catalog names as larger. `Cache-Control: no-cache` asks caches between for the current
 catalog; a snapshot never changes.
 
-**What is checked, and where.** `k4opt publish` publishes only what `load_study` has read and
+**What is checked, and where.** `k4opt publish` publishes only what `load_results` has read and
 checked against the records. A reader checks the published form, not the measurements, whose
 records are not published:
 
@@ -343,10 +345,10 @@ dashboard caches, and says how).
 ## Python API
 
 ```python
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 from k4opt.publication import local_paths, offer, publish
 
-results = load_study("runs/cld-ecal-study")
+results = load_results("runs/cld-ecal-study")
 local_paths(results)  # [(where, path), ...]: what k4opt publish lists
 # its CatalogEntry; nothing but the public form, and warn is told of each local path and message
 # withheld, which no offer listed

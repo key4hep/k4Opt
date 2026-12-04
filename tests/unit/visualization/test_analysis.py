@@ -11,8 +11,6 @@ import pytest
 pytest.importorskip("plotly")
 
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.optimization._results import pareto_front
-from k4opt.problem import parse_problem
 from k4opt.visualization import (
     VisualizationError,
     edf_figure,
@@ -21,6 +19,7 @@ from k4opt.visualization import (
     slice_figure,
 )
 from tests.unit.optimization.conftest import RADIUS, problem_document
+from tests.unit.visualization.conftest import made_results
 from tests.unit.visualization.test_trials import numbers, study_of, traces
 
 OUTCOMES = [
@@ -82,7 +81,6 @@ def two_parameters(trials: list[tuple[str, float, float, float]]) -> StudyResult
         "bounds": [1.0, 2.0],
         "unit": "m",
     }
-    spec = parse_problem(document)
     template = base.trials[0]
     assert template.assessment is not None
     results = []
@@ -94,7 +92,7 @@ def two_parameters(trials: list[tuple[str, float, float, float]]) -> StudyResult
         )
         assert outcome == ("feasible" if value <= 5 else "infeasible")
         results.append(TrialResult(number, "valid", {RADIUS: radius, "length": length}, assessment))
-    return replace(base, problem=spec, trials=tuple(results), pareto=pareto_front(results, spec))
+    return made_results(document, results, base.name)
 
 
 def test_a_rank_colors_the_feasible_trials_by_how_they_rank_over_each_pair() -> None:

@@ -227,18 +227,21 @@ def endings(study: Path) -> list[str | None]:
 
 
 def proposal(problem: Path) -> dict[str, Any]:
-    """Values of every parameter of ``problem``, each in its domain: a midpoint, the lower
-    integer bound, the first choice."""
-    from k4opt.problem import load_problem
+    """Values of every parameter the study of ``problem`` searches (the one-document study
+    :func:`tests.support.studies.write_study` split beside it), each in its domain: a midpoint,
+    the lower integer bound, the first choice."""
+    from k4opt.optimization import load_study
 
+    study = load_study(problem.with_name(f"{problem.stem}.study.yaml"))
+    kinds = {parameter.name: parameter.kind for parameter in study.problem.parameters}
     values: dict[str, Any] = {}
-    for parameter in load_problem(problem).parameters:
-        if parameter.choices is not None:
-            values[parameter.name] = parameter.choices[0]
+    for name, domain in study.all_domains.items():
+        if domain.choices is not None:
+            values[name] = domain.choices[0]
         else:
-            assert parameter.bounds is not None
-            low, high = parameter.bounds
-            values[parameter.name] = low if parameter.kind == "integer" else (low + high) / 2
+            assert domain.bounds is not None
+            low, high = domain.bounds
+            values[name] = low if kinds[name] == "integer" else (low + high) / 2
     return values
 
 

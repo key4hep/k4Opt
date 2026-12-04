@@ -41,7 +41,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Catalog, GeometrySource, Override
 from k4opt.hashing import Stat
 from k4opt.problem.contract import MetricKey
-from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.problem.models import Constraint, EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import Task, TaskId
 from k4opt.program import Observation
 from k4opt.record.results import PeakMemory
@@ -74,11 +74,13 @@ class Measuring:
     """What the work of an evaluation needs besides its request: the ``entry`` that binds it,
     what its implementation declared when bound (``declaration``: its results are checked
     against that, which the record holds, not against what it declares now) and the metrics the
-    roles of combined evaluators ``demanded`` of it."""
+    criteria of the session's judgings and the roles of combined evaluators ``demanded`` of it,
+    and the ``constraints`` it may be judged by, whose units its measurements must have."""
 
     entry: EvaluatorSpec
     declaration: Declaration
     demanded: tuple[MetricKey, ...] = ()
+    constraints: tuple[Constraint, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

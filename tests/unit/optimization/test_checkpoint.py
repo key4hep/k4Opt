@@ -22,10 +22,11 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import OptimizationError, _checkpoint, load_strategy, load_study, optimize
+from k4opt.optimization import OptimizationError, _checkpoint, load_results, load_strategy
 from k4opt.optimization._checkpoint import DIRECTORY, SCHEMA, StateFiles
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter
 from tests.support.evaluators import trade_off
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import RADIUS, ledger
 from tests.unit.optimization.test_custom_strategy import COMPASS, SETTINGS, strategy_file
 
@@ -198,11 +199,11 @@ def run(
     warnings: list[str] | None = None,
     **settings: Any,
 ) -> Any:
-    return optimize(
+    return optimize_problem(
         problem,
         [trade_off()],
         output,
-        trials=trials,
+        **budget(trials, resume),
         strategy=module.Stateful,
         strategy_settings=settings,
         resume=resume,
@@ -332,7 +333,7 @@ def test_an_unchanged_state_is_committed_again_without_another_file(
 ) -> None:
     constant = load_strategy(f"{strategy_file(tmp_path / 'code', CONSTANT, 'constant')}:Constant")
     problem, output = write_problem(), tmp_path / "s"
-    optimize(problem, [trade_off()], output, trials=2, strategy=constant)
+    optimize_problem(problem, [trade_off()], output, trials=2, strategy=constant)
     named = {e["state"] for e in events(output) if e["event"] in ("proposed", "state")}
     assert len(named) == 1
     assert [e["event"] for e in events(output)].count("state") == 4  # after each call it took
@@ -345,12 +346,12 @@ def test_a_strategy_that_keeps_no_state_commits_none(
     from tests.unit.optimization.conftest import STRATEGY_KWARGS
 
     problem, output = write_problem(), tmp_path / "s"
-    optimize(problem, [trade_off()], output, trials=2, **STRATEGY_KWARGS[strategy])
+    optimize_problem(problem, [trade_off()], output, trials=2, **STRATEGY_KWARGS[strategy])
     compass = load_strategy(f"{COMPASS}:CompassSearch")
     import yaml
 
     settings = yaml.safe_load(SETTINGS.read_text())
-    optimize(
+    optimize_problem(
         problem,
         [trade_off()],
         tmp_path / "c",
@@ -422,7 +423,7 @@ def test_a_state_that_cannot_be_kept_stops_the_study_before_the_decision_is_kept
     stateful.CONTROL.clear()
     monkeypatch.setattr(_checkpoint, "LIMIT", 16 * 1024 * 1024)
     run(problem, output, stateful, 1, resume=True)
-    assert [t.number for t in load_study(output).trials] == [0]
+    assert [t.number for t in load_results(output).trials] == [0]
 
 
 # --- a resume ---------------------------------------------------------------------------------
@@ -435,12 +436,12 @@ def test_a_resumed_strategy_goes_on_from_the_state_it_committed_and_is_told_noth
     uninterrupted run: resumed, the study goes on as that run did."""
     problem = write_problem()
     run(problem, tmp_path / "clean", stateful, 6, seed=9)
-    clean = [t.candidate[RADIUS] for t in load_study(tmp_path / "clean").trials]
+    clean = [t.candidate[RADIUS] for t in load_results(tmp_path / "clean").trials]
     output = tmp_path / "s"
     run(problem, output, stateful, 3, seed=9)
     stateful.CALLS.clear()
     run(problem, output, stateful, 3, seed=9, resume=True)
-    assert [t.candidate[RADIUS] for t in load_study(output).trials] == clean
+    assert [t.candidate[RADIUS] for t in load_results(output).trials] == clean
     # restored as it committed, after it was told trial 2 ended: nothing is told again
     assert since_restore(stateful)[:2] == [("restore", None), ("propose", 3)]
     assert restored(stateful)["told"] == [0, 1, 2]
@@ -466,7 +467,7 @@ def test_a_callback_whose_commit_was_lost_is_called_again_and_only_that_one(
         ("propose", 2),
     ]
     assert restored(stateful)["proposals"] == 2 and restored(stateful)["open"] == []
-    assert [t.status for t in load_study(output).trials] == ["valid", "interrupted", "valid"]
+    assert [t.status for t in load_results(output).trials] == ["valid", "interrupted", "valid"]
 
 
 def test_a_tell_killed_before_its_commit_is_told_again_from_the_state_before_it(
@@ -528,8 +529,8 @@ def test_a_study_killed_before_its_first_decision_resumes_with_the_strategy_made
     run(problem, output, stateful, 2, seed=4, resume=True)
     assert not [call for call in stateful.CALLS if call[0] == "restore"]  # nothing to restore
     run(problem, tmp_path / "clean", stateful, 2, seed=4)
-    clean = [t.candidate for t in load_study(tmp_path / "clean").trials]
-    assert [t.candidate for t in load_study(output).trials] == clean
+    clean = [t.candidate for t in load_results(tmp_path / "clean").trials]
+    assert [t.candidate for t in load_results(output).trials] == clean
 
 
 def test_a_strategy_that_keeps_a_state_or_not_otherwise_than_the_ledger_says_is_refused(
@@ -563,14 +564,14 @@ def test_after_its_search_ended_a_strategy_is_restored_and_told_what_was_under_w
         run(problem, output, stateful, 5, workers=2, limit=2, batch=2)
     run(problem, output, stateful, 5, workers=2, limit=2, batch=2, resume=True)
     assert since_restore(stateful) == [("restore", None), ("tell", lines[-2]["trial"])]
-    study = load_study(output)
+    study = load_results(output)
     assert study.exhausted and len(study.trials) == 2
     # killed as it says it is exhausted: asked again on the resume, it says so again
     output = tmp_path / "e"
     with killed(stateful, ended["seq"]):
         run(problem, output, stateful, 5, workers=2, limit=2, batch=2)
     run(problem, output, stateful, 5, workers=2, limit=2, batch=2, resume=True)
-    study = load_study(output)
+    study = load_results(output)
     assert study.exhausted and len(study.trials) == 2
 
 
@@ -657,7 +658,7 @@ def test_a_state_directory_that_cannot_be_made_stops_the_study_before_its_first_
             run(problem, output, stateful, 1)
     assert [e["event"] for e in events(output)] == ["study", "session"]
     run(problem, output, stateful, 1, resume=True)
-    assert [t.number for t in load_study(output).trials] == [0]
+    assert [t.number for t in load_results(output).trials] == [0]
 
 
 def test_a_state_that_cannot_be_removed_is_said_once_and_removed_by_the_next_session(
@@ -722,11 +723,11 @@ def test_a_study_reads_back_without_its_strategy_or_its_state(
     marker = stateful.CONTROL["marker"] = f"private-{uuid.uuid4().hex}"
     run(problem, output, stateful, 2)
     assert marker in json.dumps(committed(output))
-    before = load_study(output).to_dict()
+    before = load_results(output).to_dict()
     for path in (output / DIRECTORY).iterdir():
         path.unlink()
     (output / DIRECTORY).rmdir()
-    study = load_study(output)
+    study = load_results(output)
     assert study.to_dict() == before
     assert marker not in json.dumps(study.to_dict())
     for argv in (
@@ -902,4 +903,4 @@ def test_a_malformed_proposal_is_one_event_of_two_calls_told_again_together(
         ("propose", 2),
     ]
     _complete(output)
-    assert [t.status for t in load_study(output).trials] == ["valid", "malformed", "valid"]
+    assert [t.status for t in load_results(output).trials] == ["valid", "malformed", "valid"]

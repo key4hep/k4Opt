@@ -8,18 +8,16 @@ from __future__ import annotations
 import base64
 import shutil
 import subprocess
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 pytest.importorskip("plotly")
 
-from k4opt.frozen import FrozenMap
-from k4opt.optimization import StudyResults, TrialResult
+from k4opt.optimization import StudyResults, StudySpec, TrialResult
+from k4opt.optimization._outline import level_costs
 from k4opt.problem import ProblemSpec, names, parse_problem
-from k4opt.problem.plan import evaluator_task, level_costs, stage_task
+from k4opt.problem.plan import evaluator_task, stage_task
 from k4opt.record import RecordedTask
 from k4opt.visualization import (
     COLLAPSED,
@@ -31,8 +29,15 @@ from k4opt.visualization import (
     task_graph,
 )
 from k4opt.visualization.graph import _loop
+from tests.unit.visualization.conftest import (
+    WORKSPACE,
+    example_optimization,
+    example_problem,
+    results_of,
+    study_from,
+)
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "problem"
+EXAMPLES = WORKSPACE / "problems"
 GRAPHVIZ = pytest.mark.skipif(shutil.which("dot") is None, reason="Graphviz is not installed")
 SAMPLES = ("gamma_50gev", "pi0_50gev")
 RESIDUAL = "calo.photon/simulation/ecal_barrel.angular_residual"
@@ -48,8 +53,20 @@ def complaints(stderr: str) -> list[str]:
 
 
 def example(name: str = "cld-ecal-pi0-rejection") -> dict[str, Any]:
-    document: dict[str, Any] = yaml.safe_load((EXAMPLES / f"{name}.yaml").read_text())
-    return document
+    return example_problem(name)
+
+
+def studied(
+    name: str = "cld-ecal-pi0-rejection",
+    problem: dict[str, Any] | None = None,
+    optimization: dict[str, Any] | None = None,
+    trials: list[TrialResult] | None = None,
+) -> StudyResults:
+    """The example study ``name``, of its problem or ``problem``, by its optimization or
+    ``optimization``, with ``trials`` (none by default)."""
+    spec = parse_problem(example(name) if problem is None else problem)
+    study = study_from(spec, example_optimization(name) if optimization is None else optimization)
+    return results_of(study, trials or [])
 
 
 def edges(graph: TaskGraph, kind: str) -> dict[tuple[str, str], str | None]:
@@ -57,7 +74,8 @@ def edges(graph: TaskGraph, kind: str) -> dict[tuple[str, str], str | None]:
 
 
 def study(spec: ProblemSpec, trials: list[TrialResult]) -> StudyResults:
-    return StudyResults("pi0", "id", "now", spec, FrozenMap({}), tuple(trials), ())
+    """A study of ``spec`` made by hand, that says nothing of its optimization: shown flat."""
+    return results_of(StudySpec.flat(spec), trials)
 
 
 def trial(
@@ -79,21 +97,22 @@ def trial(
     return TrialResult(number, "valid", {"ecal_cell_size": 5.0}, record="r", tasks=held, **fields)
 
 
-def with_constraint() -> ProblemSpec:
-    """The example with its channel count a constraint, not an objective."""
-    document = example()
-    document["objectives"] = document["objectives"][:1]
-    document["constraints"] = [
+def with_constraint(trials: list[TrialResult] | None = None) -> StudyResults:
+    """The example study with its channel count a constraint, not an objective."""
+    optimization = example_optimization("cld-ecal-pi0-rejection")
+    optimization["objectives"] = optimization["objectives"][:1]
+    optimization["constraints"] = [
         {"evaluator": "readout", "stage": "geometry", "metric": "ecal_barrel.channels"}
         | {"max": 5.0e7, "unit": "1"}
     ]
-    return parse_problem(document)
+    return studied(optimization=optimization, trials=trials)
 
 
-def without_constraint() -> ProblemSpec:
-    document = example()
-    document["objectives"] = document["objectives"][:1]  # nothing needs the readout: a diagnostic
-    return parse_problem(document)
+def without_constraint(trials: list[TrialResult] | None = None) -> StudyResults:
+    optimization = example_optimization("cld-ecal-pi0-rejection")
+    # nothing needs the readout: a diagnostic
+    optimization["objectives"] = optimization["objectives"][:1]
+    return studied(optimization=optimization, trials=trials)
 
 
 def test_each_task_parameter_objective_and_constraint_is_one_node_in_order() -> None:
@@ -137,7 +156,7 @@ def test_only_the_reads_no_other_path_implies_are_edges() -> None:
 
 
 def test_a_parameter_reaches_what_it_sets_and_the_task_names_it() -> None:
-    graph = task_graph(parse_problem(example("cld-ecal-bindings")), stack=False)
+    graph = task_graph(studied("cld-ecal-bindings"), stack=False)
     samples = ("gamma_10gev", "gamma_50gev")
     assert edges(graph, "sets") == {
         ("parameter:ecal_cell_size", "geometry"): "ECal_cell_size",
@@ -148,7 +167,9 @@ def test_a_parameter_reaches_what_it_sets_and_the_task_names_it() -> None:
     assert "varies ECal_cell_size" in graph.node("geometry").details
     assert "varies physics.rangecut" in graph.node("gamma_10gev/simulation").details
     assert "varies threshold" in graph.node("gamma_50gev/calo.photon").details
-    assert graph.node("parameter:range_cut").details == ("[0.1, 1] mm",)
+    assert graph.node("parameter:range_cut").details == ("[0.1, 1] mm",)  # the study's domain
+    alone = task_graph(parse_problem(example("cld-ecal-bindings")), stack=False)
+    assert edges(alone, "sets") == edges(graph, "sets")  # the problem's, whatever is searched
 
 
 def test_a_task_several_parameters_vary_says_which_varies_what() -> None:
@@ -156,7 +177,6 @@ def test_a_task_several_parameters_vary_says_which_varies_what() -> None:
     document["parameters"]["ecal_cell_size"]["title"] = "ECAL cell size"
     document["parameters"]["ecal_depth"] = {
         "type": "continuous",
-        "bounds": [100.0, 200.0],
         "unit": "mm",
         "targets": {"geometry": "ECalBarrel_outer_radius"},
     }
@@ -174,9 +194,10 @@ def test_parameters_samples_and_measured_metrics_are_drawn_by_their_titles() -> 
     document["parameters"]["ecal_cell_size"]["title"] = "ECAL cell size"
     document["samples"]["gamma_10gev"]["title"] = "10 GeV γ"
     document["samples"]["gamma_50gev"]["title"] = "50 GeV γ"
-    for objective in document["objectives"]:
+    optimization = example_optimization("cld-ecal-bindings")
+    for objective in optimization["objectives"]:
         objective["title"] = "Angular residual"
-    graph = task_graph(parse_problem(document))
+    graph = task_graph(studied("cld-ecal-bindings", document, optimization))
     parameter = graph.node("parameter:ecal_cell_size")
     assert (
         parameter.title == "ECAL cell size" and ("parameter", "ecal_cell_size") in parameter.facts
@@ -185,15 +206,15 @@ def test_parameters_samples_and_measured_metrics_are_drawn_by_their_titles() -> 
     assert box.lines[0] == "10 GeV γ, 50 GeV γ"
     objective = graph.node(f"stack:gamma_10gev|objective:{RESIDUAL}")
     assert objective.title == "Angular residual"
-    alone = task_graph(parse_problem(document), stack=False)
+    alone = task_graph(studied("cld-ecal-bindings", document, optimization), stack=False)
     assert [box.title for box in alone.samples.values()] == ["10 GeV γ", "50 GeV γ"]
 
 
 def test_measurements_of_one_box_titled_alike_are_told_apart_by_what_they_measure() -> None:
-    document = example("cld-ecal-photon-energies")
-    for objective in document["objectives"]:
+    optimization = example_optimization("cld-ecal-photon-energies")
+    for objective in optimization["objectives"]:
         objective["title"] = "Resolution"  # both of gamma_50gev, of two metrics
-    graph = task_graph(parse_problem(document), stack=False)
+    graph = task_graph(studied("cld-ecal-photon-energies", None, optimization), stack=False)
     fired = "calo.photon/simulation/ecal_barrel.fired_cells"
     assert graph.node(f"objective:gamma_10gev/{RESIDUAL}").title == "Resolution"  # alone in it
     assert graph.node(f"objective:gamma_50gev/{RESIDUAL}").title == RESIDUAL
@@ -201,10 +222,10 @@ def test_measurements_of_one_box_titled_alike_are_told_apart_by_what_they_measur
 
 
 def test_samples_whose_objectives_are_titled_otherwise_are_not_stacked() -> None:
-    document = example("cld-ecal-bindings")
-    document["objectives"][0]["title"] = "Residual at 10 GeV"
-    document["objectives"][1]["title"] = "Residual at 50 GeV"
-    graph = task_graph(parse_problem(document))
+    optimization = example_optimization("cld-ecal-bindings")
+    optimization["objectives"][0]["title"] = "Residual at 10 GeV"
+    optimization["objectives"][1]["title"] = "Residual at 50 GeV"
+    graph = task_graph(studied("cld-ecal-bindings", None, optimization))
     assert [box.is_stack for box in graph.samples.values()] == [False, False]
     assert graph.node(f"objective:gamma_10gev/{RESIDUAL}").title == "Residual at 10 GeV"
 
@@ -233,13 +254,13 @@ def test_a_study_holds_the_times_of_each_stage_and_the_trials_a_diagnostic_faile
         trial(2, stage_seconds={"gamma_50gev/simulation": 600.0}, diagnostics=failed),
         TrialResult(3, "interrupted", {}),  # no record: says nothing of its diagnostics
     ]
-    graph = task_graph(study(without_constraint(), trials))
+    graph = task_graph(without_constraint(trials))
     simulation = graph.node("gamma_50gev/simulation")
     assert dict(simulation.seconds or {}) == {(0,): 30.0, (1,): 90.0, (2,): 600.0}
     assert simulation.median_seconds == 90.0
     assert graph.node("pi0_50gev/simulation").median_seconds is None
     assert graph.node("readout").failed == (0, 2) and graph.recorded == 3
-    dot = pipeline_graph(study(without_constraint(), trials))
+    dot = pipeline_graph(without_constraint(trials))
     assert "median 1.5 min · ran 3 times" in dot
     assert '<font point-size="10" color="#e11d48">⚠ did not succeed in 2 of 3 trials</font>' in dot
     assert "did not succeed" not in pipeline_graph(without_constraint())
@@ -248,7 +269,7 @@ def test_a_study_holds_the_times_of_each_stage_and_the_trials_a_diagnostic_faile
 def test_dot_shows_what_a_problem_names_as_it_is_but_a_backslash_in_a_tooltip() -> None:
     document = example()
     document["samples"]["gamma_50gev"]["properties"] = {"note": '<b>"x" & \\N</b>'}
-    document["evaluators"][2]["settings"]["note"] = 'say "\\G" &amp;\nthen'
+    document["evaluators"]["readout"]["settings"]["note"] = 'say "\\G" &amp;\nthen'
     dot = pipeline_graph(parse_problem(document))
     label = "note: &lt;b&gt;&quot;x&quot; &amp; \\N&lt;/b&gt;"  # an HTML-like label expands nothing
     tooltip = "setting note: say &quot;\N{REVERSE SOLIDUS OPERATOR}G&quot; &amp;amp;"
@@ -316,7 +337,7 @@ def test_the_figure_says_when_graphviz_is_missing(monkeypatch: pytest.MonkeyPatc
 
 
 def test_samples_alike_but_for_their_options_are_stacked_until_expanded() -> None:
-    spec = parse_problem(example("cld-ecal-bindings"))
+    spec = studied("cld-ecal-bindings")
     graph = task_graph(spec)
     (box,) = graph.samples.values()
     assert box.is_stack and box.members == ("gamma_10gev", "gamma_50gev")
@@ -378,7 +399,7 @@ def test_a_stage_run_by_another_has_no_time_of_its_own() -> None:
 
 
 def test_each_kind_has_its_own_color() -> None:
-    dot = pipeline_graph(parse_problem(example()))
+    dot = pipeline_graph(studied())
     line = lambda id: next(  # noqa: E731
         text
         for text in dot.splitlines()
@@ -426,12 +447,20 @@ def test_the_drawing_takes_the_colors_it_is_told() -> None:
     assert 'stroke="#dfe4ec"' in light and 'stroke="#2a313c"' in dark  # a card's frame
 
 
-NESTED = EXAMPLES.parent / "nested" / "cld-pi0-nested.yaml"
+def nested(
+    problem: Any = None, optimization: Any = None, *, fixed: dict[str, Any] | None = None
+) -> StudyResults:
+    """The nested example study (``studies/cld-pi0-nested.yaml``), its problem changed by
+    ``problem`` and its optimization by ``optimization``."""
+    document, levels = example("cld-pi0"), example_optimization("cld-pi0-nested")
+    for change, data in ((problem, document), (optimization, levels)):
+        if change is not None:
+            change(data)
+    return results_of(study_from(parse_problem(document), levels, fixed=fixed))
 
 
-def test_a_nested_problem_is_drawn_as_loops_of_what_runs_for_each_trial_of_a_level() -> None:
-    spec = parse_problem(yaml.safe_load(NESTED.read_text()))
-    graph = task_graph(spec, stack=False)
+def test_a_nested_study_is_drawn_as_loops_of_what_runs_for_each_trial_of_a_level() -> None:
+    graph = task_graph(nested(), stack=False)
     assert [(loop.level, loop.title) for loop in graph.loops] == [
         (0, "for each ECAL cell size"),
         (1, "for each Pandora ECAL hit threshold trial"),
@@ -442,18 +471,25 @@ def test_a_nested_problem_is_drawn_as_loops_of_what_runs_for_each_trial_of_a_lev
     assert loops["parameter:ecal_cell_size"] == loops["geometry"] == 0
     assert loops["pi0_50gev/simulation"] == loops["pi0_50gev/generation"] == 0
     assert loops["parameter:ecal_mip_threshold"] == loops["pi0_50gev/reconstruction"] == 1
-    assert loops["pi0_50gev/pfo.pi0"] == 1 and loops["readout"] == 0
+    assert loops["pi0_50gev/pi0"] == 1 and loops["readout"] == 0
     labels = {(e.source, e.kind): e.label for e in graph.edges}
-    assert labels["pi0_50gev/pfo.pi0", "measures"] == "best, on new events"
+    assert labels["pi0_50gev/pi0", "measures"] == "best, on new events"
     assert labels["readout", "measures"] is None  # measured for the cell size itself
     # folded, a sample is drawn in the outermost loop of its tasks
     (folded,) = [n for n in collapsed(graph, ["pi0_50gev"]).nodes if n.id.startswith("sample:")]
     assert folded.loop == 0
 
 
+def test_the_problem_of_a_nested_study_alone_draws_no_loop() -> None:
+    graph = task_graph(parse_problem(example("cld-pi0")), stack=False)
+    assert graph.loops == () and all(node.loop is None for node in graph.nodes)
+    # a standalone evaluation requires every evaluation, and nothing judges it
+    assert all(node.required for node in graph.nodes if node.kind == "evaluation")
+    assert not any(node.kind in ("objective", "constraint") for node in graph.nodes)
+
+
 def test_the_loops_nest_as_the_levels_do_and_a_sample_box_holds_its_inner_loop() -> None:
-    spec = parse_problem(yaml.safe_load(NESTED.read_text()))
-    dot = pipeline_graph(spec, stack=False)
+    dot = pipeline_graph(nested(), stack=False)
     outer, sample, inner = (
         dot.index("subgraph cluster_loop0_root"),
         dot.index("subgraph cluster_0 "),
@@ -463,88 +499,85 @@ def test_the_loops_nest_as_the_levels_do_and_a_sample_box_holds_its_inner_loop()
     assert "best, on new events" in dot and "rank=source" not in dot
 
 
-def test_a_problem_without_levels_draws_no_loop() -> None:
-    graph = task_graph(parse_problem(example()))
+def test_a_study_without_levels_draws_no_loop() -> None:
+    graph = task_graph(studied())
     assert graph.loops == () and all(node.loop is None for node in graph.nodes)
-    assert "cluster_loop" not in pipeline_graph(parse_problem(example()))
+    assert "cluster_loop" not in pipeline_graph(studied())
 
 
 @GRAPHVIZ
 def test_graphviz_lays_out_the_loops_and_the_figure_draws_each_node() -> None:
-    spec = parse_problem(yaml.safe_load(NESTED.read_text()))
+    study = nested()
     shown = subprocess.run(
-        ["dot", "-Tsvg"], input=pipeline_graph(spec), capture_output=True, text=True, check=True
+        ["dot", "-Tsvg"], input=pipeline_graph(study), capture_output=True, text=True, check=True
     )
     assert not complaints(shown.stderr) and "<svg" in shown.stdout
-    figure = pipeline_figure(spec)
+    figure = pipeline_figure(study)
     drawn = {str(item[0]) for trace in figure.data for item in (trace.customdata or ())}
-    assert {node.id for node in task_graph(spec).nodes} <= drawn
-
-
-def nested(change: Any) -> ProblemSpec:
-    document = yaml.safe_load(NESTED.read_text())
-    change(document)
-    return parse_problem(document)
+    assert {node.id for node in task_graph(study).nodes} <= drawn
 
 
 def test_an_evaluation_is_in_the_loop_of_the_deepest_level_that_runs_it() -> None:
     def diagnosed(document: dict[str, Any]) -> None:
         # a diagnostic of the reconstruction the threshold reaches, which only the top runs
-        document["evaluators"].append(
-            document["evaluators"][0] | {"as": "pfo.diagnostic", "settings": {}}
-        )
+        document["evaluators"]["pfo.diagnostic"] = document["evaluators"]["pi0"] | {"settings": {}}
 
     loops = {n.id: n.loop for n in task_graph(nested(diagnosed), stack=False).nodes}
     assert loops["pi0_50gev/reconstruction"] == 1
     assert loops["pi0_50gev/pfo.diagnostic"] == 0  # after the tuning, on its best only
 
     def required(document: dict[str, Any]) -> None:
-        document["evaluators"][1]["required"] = True  # the readout, in every inner trial too
+        document["evaluators"]["readout"]["required"] = True  # in every inner trial too
 
     loops = {n.id: n.loop for n in task_graph(nested(required), stack=False).nodes}
     assert loops["readout"] == 1 and loops["geometry"] == 0  # no inner parameter reaches either
 
 
 def test_a_stage_only_a_level_below_reaches_is_in_the_loop_of_the_level_that_runs_it() -> None:
-    def tuned_without_it(document: dict[str, Any]) -> None:
+    def reaching_the_readout(document: dict[str, Any]) -> None:
         # the cell size reaches the readout alone, the threshold the readout and the
-        # reconstruction; the inner level, tuned by the readout, does not reconstruct
-        del document["evaluators"][1]["settings"]["layers"]
+        # reconstruction
+        del document["evaluators"]["readout"]["settings"]["layers"]
         document["parameters"]["ecal_cell_size"]["targets"] = {
             "evaluators": {"readout": "cell_size"}
         }
+        document["parameters"]["ecal_cell_size"]["default"] = 5.1  # no geometry's to take
         document["parameters"]["ecal_mip_threshold"]["targets"]["evaluators"] = {
             "readout": "layers"
         }
-        document["optimization"]["inner"]["objective"] = {
+
+    def tuned_by_the_readout(levels: dict[str, Any]) -> None:
+        # the inner level, tuned by the readout, does not reconstruct
+        levels["inner"]["objective"] = {
             "evaluator": "readout",
             "stage": "geometry",
             "metric": "ecal_barrel.channels",
             "direction": "minimize",
         }
 
-    spec = nested(tuned_without_it)
-    loops = {n.id: n.loop for n in task_graph(spec, stack=False).nodes}
+    study = nested(reaching_the_readout, tuned_by_the_readout)
+    loops = {n.id: n.loop for n in task_graph(study, stack=False).nodes}
     # reconstructed once for each cell size, with the threshold its study selected
     assert loops["pi0_50gev/reconstruction"] == 0
-    assert level_costs(spec, 8)[stage_task("reconstruction", "pi0_50gev")] == 8
+    assert level_costs(study.study, 8)[stage_task("reconstruction", "pi0_50gev")] == 8
 
 
 def test_the_loop_of_a_study_names_only_what_it_searches() -> None:
-    def tuned_together(document: dict[str, Any]) -> None:
+    def with_range_cut(document: dict[str, Any]) -> None:
         document["parameters"]["range_cut"] = {
             "title": "Range cut",
             "type": "continuous",
-            "bounds": [0.1, 1.0],
             "unit": "mm",
             "targets": {"simulation": "physics.rangecut"},
         }
-        document["optimization"]["parameters"].append("range_cut")
 
-    data = yaml.safe_load(NESTED.read_text())
-    tuned_together(data)
-    spec = parse_problem(data)
-    assert task_graph(spec).loops[0].title == "for each ECAL cell size, Range cut"
-    # in a study given one cell size (--fix), the loop is over the range cut alone
-    fixed = _loop(spec, 0, 0, names(spec), None, {"ecal_cell_size": 5.1})
+    def tuned_together(levels: dict[str, Any]) -> None:
+        levels["parameters"]["range_cut"] = {"bounds": [0.1, 1.0]}
+
+    study = nested(with_range_cut, tuned_together).study
+    assert task_graph(nested(with_range_cut, tuned_together)).loops[0].title == (
+        "for each ECAL cell size, Range cut"
+    )
+    # in a study given one cell size, the loop is over the range cut alone
+    fixed = _loop(study, 0, 0, names(study.problem), None, {"ecal_cell_size": 5.1})
     assert fixed.title == "for each Range cut"

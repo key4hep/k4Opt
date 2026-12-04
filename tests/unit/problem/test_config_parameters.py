@@ -21,10 +21,11 @@ from k4opt.problem import (
     parse_problem,
 )
 from k4opt.problem.candidate import configure, validate_candidate
+from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.plan import (
     GEOMETRY,
     evaluator_task,
-    plan_tasks,
+    judged_plan,
     represents_candidate,
     stage_task,
     varied,
@@ -33,7 +34,7 @@ from tests.support.evaluators import calo_photon
 from tests.support.problems import two_samples
 
 EVALUATOR = "calo.single_particle_shower"
-EXAMPLES = Path(__file__).parents[3] / "examples" / "problem"
+EXAMPLES = Path(__file__).parents[3] / "examples" / "workspace" / "problems"
 
 
 def reject(data: object, message: str) -> None:
@@ -42,13 +43,24 @@ def reject(data: object, message: str) -> None:
         parse_problem(data)
 
 
-def add(doc: dict[str, Any], name: str, targets: object, **domain: object) -> dict[str, Any]:
-    """``doc`` with the parameter ``name``, continuous in [1, 2] unless ``domain`` says
-    otherwise, whose targets are ``targets``."""
-    numeric = domain.get("type", "continuous") != "categorical"
-    parameter = ({"type": "continuous", "bounds": [1.0, 2.0]} if numeric else {}) | domain
-    doc["parameters"][name] = parameter | {"targets": targets}
+def add(doc: dict[str, Any], name: str, targets: object, **fields: object) -> dict[str, Any]:
+    """``doc`` with the parameter ``name``, continuous unless ``fields`` say otherwise, whose
+    targets are ``targets``."""
+    doc["parameters"][name] = {"type": "continuous"} | fields | {"targets": targets}
     return doc
+
+
+def searched(doc: dict[str, Any], name: str, domain: object) -> None:
+    """Check the study's search ``domain`` of the parameter ``name`` of the problem ``doc``."""
+    spec = parse_problem(doc)
+    parameter = next(p for p in spec.parameters if p.name == name)
+    check_domains(spec, {name: domain_of(parameter, domain, f"optimization.parameters.{name}")})
+
+
+def refused(doc: dict[str, Any], name: str, domain: object, message: str) -> None:
+    """Assert that the search ``domain`` of ``name`` is refused with ``message``."""
+    with pytest.raises(ProblemConfigError, match=re.escape(message)):
+        searched(doc, name, domain)
 
 
 def energy(doc: dict[str, Any]) -> dict[str, Any]:
@@ -60,10 +72,8 @@ def energy(doc: dict[str, Any]) -> dict[str, Any]:
 def with_cost(doc: dict[str, Any]) -> dict[str, Any]:
     """``doc`` with a second evaluator, ``cost``, of the candidate, and the shower evaluator's
     settings left to the parameters."""
-    doc["evaluators"].append({"name": "cost", "version": "1"})
-    del doc["evaluators"][0]["settings"]
-    for item in (*doc["objectives"], *doc["constraints"]):
-        item["evaluator"] = EVALUATOR
+    doc["evaluators"]["cost"] = {}
+    del doc["evaluators"][EVALUATOR]["settings"]
     return doc
 
 
@@ -76,7 +86,7 @@ def targets_of(doc: dict[str, Any], name: str) -> tuple[object, ...]:
 
 def test_each_kind_of_target_reads_into_one_destination(doc: dict[str, Any]) -> None:
     doc = energy(doc)
-    del doc["evaluators"][0]["settings"]
+    del doc["evaluators"][EVALUATOR]["settings"]
     doc = add(doc, "range_cut", {"simulation": "physics.rangecut"}, unit="mm")
     add(doc, "collection", {"evaluators": {EVALUATOR: "collection"}}, type="categorical")
     doc["parameters"]["collection"]["choices"] = ["Barrel", "Endcap"]
@@ -107,7 +117,7 @@ def test_geometry_targets_are_constants_by_name_or_canonical_references(
 
 
 def test_one_parameter_reaches_the_geometry_and_an_evaluator(doc: dict[str, Any]) -> None:
-    del doc["evaluators"][0]["settings"]
+    del doc["evaluators"][EVALUATOR]["settings"]
     doc["parameters"]["ecal_cell_size"]["targets"] = {
         "geometry": "ECal_cell_size",
         "evaluators": {EVALUATOR: "collection"},
@@ -271,7 +281,8 @@ def test_a_stage_given_as_a_file_has_no_options_to_set(doc: dict[str, Any]) -> N
         ),
         (
             lambda d: add(d, "c", {"evaluators": {EVALUATOR: "collection"}}),
-            "evaluators[0].settings.collection: is set by parameters.c; leave it out here",
+            f"evaluators.{EVALUATOR}.settings.collection: is set by parameters.c; leave it out "
+            "here",
         ),
     ],
 )
@@ -291,7 +302,7 @@ def test_a_key_of_the_stage_itself_is_no_option_a_parameter_sets(
 ) -> None:
     # as an option, its definition would record the parameter's value, its run use the stage's
     reject(
-        add(doc, "k", {stage: key}, type="integer", bounds=[1, 100]),
+        add(doc, "k", {stage: key}, type="integer"),
         f"parameters.k.targets.{stage}: {key!r} is a key of the stage itself, not an option of "
         "its executor: a parameter cannot set it",
     )
@@ -335,7 +346,7 @@ def test_an_option_written_in_the_shared_stages_points_there(doc: dict[str, Any]
         ),
         (
             {"simulation": "numberOfThreads"},
-            {"type": "integer", "bounds": [1, 4]},
+            {"type": "integer"},
             "it says how many processors the simulation keeps busy",
         ),
         ({"simulation": "physics.pdgfile"}, {}, "it names a file"),
@@ -373,16 +384,37 @@ def test_a_stage_option_is_checked_at_each_end_of_the_domain(
     doc: dict[str, Any], domain: dict[str, object], message: str
 ) -> None:
     doc = energy(doc)
-    doc["parameters"]["energy"] |= domain
-    reject(doc, message)
+    doc["parameters"]["energy"] |= {key: value for key, value in domain.items() if key == "type"}
+    parse_problem(doc)  # the problem takes any energy: which it searches is a study's
+    refused(doc, "energy", {"bounds": domain["bounds"]}, message)
+    searched(doc, "energy", {"bounds": [1, 10]})
+
+
+def test_each_value_of_a_finite_domain_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
+    doc = energy(doc)
+    refused(
+        doc,
+        "energy",
+        {"choices": [5.0, -1.0]},
+        "parameters.energy: at its choice -1.0, samples.gamma.generation.energy.value: must be "
+        "positive",
+    )
+    searched(doc, "energy", {"choices": [5.0, 50.0]})
 
 
 def test_each_choice_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
     del doc["samples"]["gamma"]["generation"]["particle"]
-    reject(
-        add(doc, "p", {"generation": "particle"}, type="categorical", choices=["gamma", "-e"]),
-        "parameters.p: at its choice '-e', samples.gamma.generation.particle: must be a particle",
-    )
+    add(doc, "p", {"generation": "particle"}, type="categorical", choices=["gamma", "-e"])
+    # a study that searches every choice, or the bad one, is refused; one of the good is not
+    for domain in ({}, {"choices": ["-e"]}):
+        refused(
+            doc,
+            "p",
+            domain,
+            "parameters.p: at its choice '-e', samples.gamma.generation.particle: must be a "
+            "particle",
+        )
+    searched(doc, "p", {"choices": ["gamma"]})
 
 
 def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[str, Any]) -> None:
@@ -397,20 +429,36 @@ def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[st
 
 
 @pytest.mark.parametrize(
-    ("domain", "message"),
+    ("kind", "domain", "message"),
     [
-        ({"type": "integer", "bounds": [0, 2**53 + 2]}, "every integer beyond 2**53"),
-        ({"bounds": [0, 10**400]}, "cannot hold 1000"),
-        ({"type": "categorical", "choices": [1, 2**60 + 1]}, "cannot hold 1152921504606846977"),
+        ("integer", {"bounds": [0, 2**53 + 2]}, "every integer beyond 2**53"),
+        ("continuous", {"bounds": [0, 10**400]}, "cannot hold 1000"),
+        ("continuous", {"choices": [1.5, 2**60 + 1]}, "cannot hold 1152921504606846977"),
     ],
 )
 def test_a_number_read_as_a_double_must_be_one(
-    doc: dict[str, Any], domain: dict[str, object], message: str
+    doc: dict[str, Any], kind: str, domain: dict[str, object], message: str
 ) -> None:
     parameter = doc["parameters"]["ecal_cell_size"]
-    parameter |= domain
+    parameter["type"] = kind
+    del parameter["default"]
+    refused(doc, "ecal_cell_size", domain, message)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"type": "categorical", "choices": [1, 2**60 + 1]}, "cannot hold 1152921504606846977"),
+        ({"default": 2**60 + 1}, "cannot hold 1152921504606846977"),
+    ],
+)
+def test_a_value_the_problem_gives_must_be_a_double_where_one_is_read(
+    doc: dict[str, Any], change: dict[str, object], message: str
+) -> None:
+    parameter = doc["parameters"]["ecal_cell_size"]
+    parameter |= change
     if parameter["type"] == "categorical":
-        del parameter["bounds"], parameter["unit"]
+        del parameter["unit"], parameter["default"]
     reject(doc, message)
 
 
@@ -422,7 +470,7 @@ def mixed(doc: dict[str, Any]) -> dict[str, Any]:
     doc = energy(doc)
     doc = add(doc, "range_cut", {"simulation": "physics.rangecut"}, unit="mm")
     targets = {"evaluators": {EVALUATOR: "threshold"}}
-    return add(doc, "threshold", targets, bounds=[30.0, 150.0], unit="keV")
+    return add(doc, "threshold", targets, unit="keV")
 
 
 def test_configure_writes_each_value_where_it_goes(doc: dict[str, Any]) -> None:
@@ -448,10 +496,11 @@ def test_configure_writes_each_value_where_it_goes(doc: dict[str, Any]) -> None:
 
 def test_configure_sets_every_sample_and_entry_a_target_names(doc: dict[str, Any]) -> None:
     doc = two_samples(doc)
-    doc["evaluators"].append(doc["evaluators"][0] | {"samples": ["pion"]})
-    doc["evaluators"][0]["samples"] = ["gamma"]
-    for item in (*doc["objectives"], *doc["constraints"]):
-        item["evaluator"] = EVALUATOR
+    # the pion has a collection of its own: one binding, an entry of each sample
+    doc["evaluators"][EVALUATOR]["samples"] = {
+        "gamma": None,
+        "pion": {"settings": {"collection": "PionCollection"}},
+    }
     rangecut = {"option": "physics.rangecut", "samples": ["gamma", "pion"]}
     doc = add(doc, "cut", {"simulation": rangecut}, unit="mm")
     doc = add(doc, "t", {"evaluators": {EVALUATOR: "threshold"}})
@@ -462,10 +511,13 @@ def test_configure_sets_every_sample_and_entry_a_target_names(doc: dict[str, Any
         options = configuration.samples[sample].stages["simulation"].options
         assert options["physics.rangecut"] == "1.0*mm"
     assert [e.settings["threshold"] for e in configuration.evaluators] == [2.0, 2.0]
+    assert [e.settings["collection"] for e in configuration.evaluators] == [
+        "ECalBarrelCollection",
+        "PionCollection",
+    ]
 
 
 def test_configure_refuses_a_value_no_double_holds(doc: dict[str, Any]) -> None:
-    doc["parameters"]["ecal_cell_size"]["bounds"] = [0.0, 1e300]
     problem = parse_problem(doc)
     values, _ = validate_candidate(problem, {"ecal_cell_size": 2**60 + 1})
     with pytest.raises(CandidateError, match="cannot hold it exactly"):
@@ -516,14 +568,7 @@ def test_a_supplied_stage_represents_the_candidate_unless_a_parameter_reaches_it
     ):
         doc["parameters"] = {}
         problem = parse_problem(add(doc, "x", targets))
-        plan = plan_tasks(
-            problem.samples,
-            problem.evaluators,
-            supplied,
-            references=problem.references,
-            parameters=problem.parameters,
-        )
-        assert represents_candidate(plan) is represents
+        assert represents_candidate(judged_plan(problem, supplied=supplied)) is represents
 
 
 # --- the examples ----------------------------------------------------------------------------

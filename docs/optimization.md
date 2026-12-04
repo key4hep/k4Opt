@@ -1,23 +1,23 @@
 # Optimization: `k4opt optimize` and `k4opt study`
 
-`k4opt optimize` runs a **study** of a problem. A *strategy* proposes candidates. Each one is
+`k4opt optimize` runs a **study** of a problem: a [study file](#study-files) names its problem
+and says what to optimize of it, and how. A *strategy* proposes candidates. Each one is
 evaluated exactly as [`k4opt evaluate`](execution.md#k4opt-evaluate) evaluates one, into a
 trial directory of the study. The study keeps each trial in its own *ledger*, as that trial's
 `summary.json` holds it, read back from disk and checked, and only then tells the strategy. The
-default strategy is [Optuna](https://optuna.org)'s TPE sampler; `--strategy grid` runs a grid of
-given values instead ([strategies](#strategies-optunas-tpe-and-the-grid)), and
-`--strategy FILE.py:Class` [a strategy of your own](#a-strategy-of-your-own). k4opt is built around
-none of them: the problem file, the evaluators, the run records, the ledger and everything that reads
-a study back know nothing of Optuna, and only one module of this component
+default strategy is [Optuna](https://optuna.org)'s TPE sampler; `strategy: {name: grid}` runs
+every point of the study's finite search domains instead
+([strategies](#strategies-optunas-tpe-and-the-grid)), and `strategy: {implementation:
+FILE.py:Class}` [a strategy of your own](#a-strategy-of-your-own). k4opt is built around none of
+them: the problem file, the evaluators, the run records, the ledger and everything that reads a
+study back know nothing of Optuna, and only one module of this component
 (`k4opt/optimization/_optuna.py`) imports it. A study keeps everything it was made with in
 `study.json`, and it resumes only with exactly that. `k4opt study` reads a study back, to
 inspect and export its results ([below](#inspecting-and-exporting-a-study)), whatever proposed
 its candidates.
 
 ```bash
-k4opt optimize examples/problem/cld-ecal-granularity.yaml \
-  --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
-  --trials 30 --seed 42 --output runs/cld-ecal-study
+k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --output runs/cld-ecal-study
 ```
 
 It prints what the study will do, each trial as it ends, and the study at the end (the values here
@@ -58,14 +58,11 @@ color off.
 
 | Option | Meaning |
 | --- | --- |
-| `--evaluator FILE.py:Class` | an evaluator of the problem, as for `k4opt evaluate` (repeatable) |
-| `--trials N` | how many *new* trials this invocation runs; each counts, whatever its outcome. A grid with fewer points left ends earlier |
+| `STUDY` | the study file; the paths inside it are relative to its [workspace root](problem.md#workspaces-and-composed-files), never to the current directory |
+| `--trials N` | how many trials the study has in all once the run ends, every trial counting whatever its outcome, interrupted ones too; default: the study file's `trials`, or a grid's every point. A grid with fewer points left ends earlier |
 | `--output DIR` | the study directory: new or empty for a new study, the study's own with `--resume` |
-| `--strategy optuna\|grid\|FILE.py:Class` | what proposes the candidates: `optuna` (default), Optuna's TPE sampler; `grid`, every combination of given values, in order ([strategies](#strategies-optunas-tpe-and-the-grid)); or a class of your own, `FILE.py:Class` or `package.module:Class`, for a problem without inner levels ([your own](#a-strategy-of-your-own)). A resume keeps the study's, and is given one of its own again |
-| `--strategy-settings FILE` | the settings of a strategy of your own, a YAML mapping, passed to it by name and recorded with the study; a resume is given the same |
-| `--grid NAME=V1,V2,...` | the values the grid takes for one parameter (repeatable), each read as the parameter's kind, as `--fix` reads one; a continuous parameter needs them, a categorical one takes every choice and an integer one every integer without |
-| `--seed S` | the seed of Optuna's sampler, in [0, 2**32); one is drawn and recorded without it. It is not the simulation's seed, which stays each sample's `simulation.seed`; the grid draws nothing and refuses it |
-| `--resume` | continue the study in `DIR` (see [Resuming](#resuming-a-study)), with its strategy, seed and grid: give none of `--strategy`, `--grid` and `--seed`, but a strategy of its own and its settings again |
+| `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no `implementation`, as for `k4opt evaluate` (repeatable) |
+| `--resume` | continue the study in `DIR` (see [Resuming](#resuming-a-study)) with the same study: its problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
 | `--workers N\|auto\|inline` | run the tasks in N worker processes, up to N at once, of one trial and of several; a simulation on several threads holds as many; `auto`: as many as the processors this process may use ([Trials at once](#trials-at-once---workers)). Default 1: one trial after another, each task in turn in one worker, so that an evaluator that crashes or is killed for its memory fails only its trial; if it does so twice in a row (N + 1 worker deaths), the study stops ([execution](execution.md#execution-inline-or-in-worker-processes)), as it would for any task that cannot run. `inline`: in this process, to debug, where such a crash ends the study (`--resume` continues it). Not part of the study: a resume may give another one |
 | `--observe files\|libraries\|none` | how closely each stage's program is watched ([software](software.md#what-each-stage-used)). Default `files`: under `strace`, which another study needs to reuse an output. Not part of the study |
 
@@ -81,6 +78,90 @@ the study: a trial one of whose stages or evaluations runs longer is `failed`,
 and the study goes on. A problem that limits its evaluations needs worker processes, which the
 default of one worker provides; `--workers inline` refuses it before anything is created.
 
+## Study files
+
+A study file (`k4opt.study/v1alpha1`) names its problem and says what to optimize of it: which
+parameters are searched, each in a search domain, which are held, by what the candidates are
+judged, by which strategy, and how many trials a run goes to. The problem says what can be
+evaluated and how it is measured ([problem](problem.md)); it is the same whichever study searches
+it, so one problem serves many studies, and every stage two of them would run alike is
+[reused](#trials-at-once---workers):
+
+```yaml
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml          # relative to the workspace root, or absolute
+fixed: {ecal_mip_threshold: 0.5}        # optional; held for every trial
+optimization:
+  parameters:                           # what the study searches, each in its domain
+    ecal_cell_size: {bounds: [2.5, 30.0]}
+  objectives:
+    - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, direction: minimize}
+  constraints:                          # optional
+    - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, min: 0.7}
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 20                            # the total a run goes to
+```
+
+([`studies/cld-pi0-cost.yaml`](../examples/workspace/studies/cld-pi0-cost.yaml); the other
+studies of [`problems/cld-pi0.yaml`](../examples/workspace/problems/cld-pi0.yaml) in
+[`examples/workspace/studies/`](../examples/workspace/studies/) search it broadly or narrowly, for
+the photons or for the cost, on a grid, by a strategy of one's own, or nested.)
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `schema_version` | yes | `k4opt.study/v1alpha1` |
+| `name` | no | the study's name, the file name when not given; it names the study directory's study (`<name>-<8 hex>`) |
+| `problem` | yes | the problem file: a path relative to the study's workspace root, of the same workspace, or an absolute path, of the workspace it is in (it then means what it means loaded alone) |
+| `fixed` | no | values held for every trial, by parameter; each a value of its parameter |
+| `optimization` | yes | the top level: `parameters`, `objectives` (required), `constraints`, `strategy`, `trials`, and `inner` for a [nested study](#nested-studies) |
+
+**Search domains.** `optimization.parameters` maps each parameter the level searches to its
+domain: `bounds: [low, high]` (both included) for a continuous or integer parameter, or
+`choices: [...]`, a finite set of any parameter's values. For a categorical parameter they are
+its own choices or a subset of them, and `{}` searches all of them; for a number, a finite set is
+the representation it is searched through, which changes nothing of the problem: a continuous
+parameter searched at `choices: [2.5, 5.1, 10.0]` is still continuous. `bounds` are two finite
+numbers with `low < high` (integers for an integer parameter). Every value of a domain must be a
+value of its parameter, and is checked where the parameter sends it, when the study is read: as
+a double exactly where a destination reads one, and as an option its stage's executor takes, at
+both ends of an interval and at every value of a set ([problem](problem.md#parameters)). A domain
+is the study's search space, distinct from a constraint on a measurement.
+
+**The value of every parameter.** A parameter is searched by one level, held by `fixed`, or else
+takes the problem's `default`; one with none of them is refused, naming it, and so is one both
+searched and fixed. The values a study holds, defaults included, are its *fixed* values, each
+checked as a search domain is, before anything runs: it must be one its parameter can be written
+as wherever it goes (a particle gun's energy above zero, a double exactly where one is read).
+They are recorded in `study.json` as numbers (a `default: geometry` read from the geometry when
+the study starts):
+the study does not change when the problem's default does, it refuses to resume. Say a value in
+`fixed` to make that explicit.
+
+**Criteria.** `objectives` (one or more, a Pareto front of several) and `constraints` name
+metrics of the problem's evaluations, as [problem](problem.md#objectives-and-constraints)
+describes. They are the top level's; a level below picks its best trial by an `objective` of its
+own ([nested studies](#nested-studies)), and the constraints apply at every level.
+
+**Strategy.** `strategy` is `{name: optuna}` (the default when it is left out) with an optional
+`settings: {seed: S}` in [0, 2**32), one being drawn and recorded without it (it is not the
+simulation's seed, which stays each sample's `simulation.seed`); `{name: grid}`, which takes no
+settings; or `{implementation: FILE.py:Class, settings: {...}}` (a file of the workspace, or
+`package.module:Class`), [a strategy of your own](#a-strategy-of-your-own). Settings may come
+from a file of their own, `settings: !include strategies/compass.yaml`. The strategy is the top
+level's, and proposes the candidates of every level.
+
+**Trials.** `trials` at the top is the total a run goes to: every trial number counts, also one
+that was interrupted, so a resume of a study that has its total only finishes what an interrupted
+session left. `--trials N` overrides it; a grid without either runs every point. The top budget is
+no part of the study: a resume may give another.
+
+A study file is composed as a problem is (`!include`, `!join`) in its workspace, and reading it
+reads its problem without its geometry: `k4opt explain STUDY` needs no Key4hep, and nothing is
+imported. `study.json` records the study's configuration (`optimization`: the fixed values, the
+objectives and constraints, each level's domains and, below the top, its budget and objective)
+and the files the study and its problem were composed of (`sources`, by their names in their
+workspaces, with sizes and SHA-256).
+
 ## Strategies: Optuna's TPE and the grid
 
 A strategy proposes values for the parameters a study searches, and is told how each trial
@@ -94,70 +175,74 @@ optimization](#nested-studies) runs with the same one, for its own parameters.
 every trial that ended, so what it proposes depends on the results and, with several
 [workers](#trials-at-once---workers), on the order trials end in.
 
-**`grid`**: every combination of given values of the searched parameters, one after another,
-the last parameter varying fastest. It learns nothing, so the same grid proposes the same
-candidates in the same order whatever the trials measure, how many run at once and how often the
-study is resumed. Scan the ECAL cell size at four values:
+**`grid`**: every combination of the values of the searched parameters' finite domains, one
+after another, the last parameter varying fastest. It learns nothing, so the same grid proposes
+the same candidates in the same order whatever the trials measure, how many run at once and how
+often the study is resumed. Scan the cell size and the Pandora threshold of
+[`studies/cld-pi0-grid.yaml`](../examples/workspace/studies/cld-pi0-grid.yaml):
 
-```bash
-k4opt optimize examples/problem/cld-ecal-granularity.yaml \
-  --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
-  --strategy grid --grid ecal_cell_size=2.5,5,10,20 \
-  --trials 4 --output runs/cld-ecal-grid
+```yaml
+optimization:
+  parameters:
+    ecal_cell_size: {choices: [2.5, 5.1, 7.5, 10.0]}
+    ecal_mip_threshold: {choices: [0.1, 0.5, 1.0]}
+  objectives: [...]
+  strategy: {name: grid}
 ```
 
-Before anything runs, it prints the grid under the outline (`grid: 4 points: ecal_cell_size
-2.5, 5.0, 10.0, 20.0`; a grid per level for a nested problem).
+Before anything runs, it prints the grid under the outline (`grid: 12 points: ecal_cell_size
+2.5, 5.1, 7.5, 10.0; ecal_mip_threshold 0.1, 0.5, 1.0`; a grid per level for a nested study).
 
-| Parameter | The grid takes |
+| Domain | The grid takes |
 | --- | --- |
-| `continuous` | the values `--grid` gives, which it needs; a whole number is the float it is (`5` is `5.0`) |
-| `integer` | the values `--grid` gives, or every integer between the bounds |
-| `categorical` | the values `--grid` gives, or every choice, in the declared order |
+| `choices` | each choice as the study gives it, in its order: `5` stays the integer it is, and `5.0` the float (as `--param x=5` and `--param x=5.0` of `k4opt evaluate` give them) |
+| integer `bounds` | every integer between the bounds |
+| categorical `{}` | every choice of the parameter, in the declared order |
+| continuous `bounds` | nothing: refused when the study is read, since they hold no finite set; give `choices` |
 
-Each value is read as the parameter's kind, as `--fix` reads one, and must be in its domain;
-none may be given twice, and a fixed parameter takes none. Values with a comma (a categorical
-choice `"a,b"`) cannot be given this way; without `--grid` such a parameter takes every choice.
 A grid of more than 10 000 points for one study (an integer parameter of a wide range taken
-whole, say) is refused before anything is made: each point is a candidate to evaluate. The
-Python API takes the same as `optimize(..., strategy="grid", grid={"ecal_cell_size": [2.5, 5.0,
-10.0, 20.0]})`.
+whole, say) is refused before anything is made, its size computed from the domains' lengths
+without making a value: each point is a candidate to evaluate. The points are made one at a time,
+by their index.
 
-`--trials N` runs the next N points: a resume goes on from the next point, never proposes one
-twice, and a point whose trial was interrupted is spent, not proposed again. Once its last point
-is proposed, the study is *exhausted*, whether or not more trials were asked for: the run ends
-once its trials ended, `k4opt study show` says so, and the JSON form holds `"exhausted": true`. At an inner level of a nested problem, each study runs the level's `trials` points of its
-grid at most, and ends when it is exhausted, with fewer.
+A run goes to its total of trials (`trials`, `--trials`), or to every point without one: a resume
+goes on from the next point, never proposes one twice, and a point whose trial was interrupted is
+spent, not proposed again. Once its last point is proposed, the study is *exhausted*, whether or
+not more trials were asked for: the run ends once its trials ended, `k4opt study show` says so,
+and the JSON form holds `"exhausted": true`. At an inner level of a nested study, each study runs
+the level's `trials` points of its grid at most, and ends when it is exhausted, with fewer.
 
 `study.json` records the grid as `{"name": "grid", "values": {...}, "points": N}`: the values of
 every parameter the study and the levels below it search, and how many points the study's own
-grid has; a resume takes it from there, and refuses one that is not a grid of the study, or not
-the one the study was made with: the study's ledger commits to it
+grid has; a resume takes it from there, and refuses one that is not the grid the study's domains
+make, or not the one the study was made with: the study's ledger commits to it
 ([below](#how-a-study-is-kept-the-ledger-and-its-strategy)).
 
 ### Optuna's TPE sampler
 
-**Parameters.** Each parameter becomes one distribution, named by the parameter's name:
+**Parameters.** Each searched parameter becomes one distribution of its search domain, named by
+the parameter's name:
 
-| Parameter | Searched as | Refused when the study is made |
+| Domain | Searched as | Refused when the study is made |
 | --- | --- | --- |
-| `continuous [low, high]` | uniformly between the bounds, both included; no log scale, no step | a bound that is not exactly a float (`10**400`, `2**53 + 1`), or a range that is not finite |
-| `integer [low, high]` | every integer between the bounds | a bound beyond 2**53 in magnitude: the sampler draws integers through floats |
-| `categorical` | one of the choices, as declared (string, boolean or number) | nothing |
+| continuous `bounds: [low, high]` | uniformly between the bounds, both included; no log scale, no step | a bound that is not exactly a float (`10**400`, `2**53 + 1`), or a range that is not finite |
+| integer `bounds: [low, high]` | every integer between the bounds | a bound beyond 2**53 in magnitude: the sampler draws integers through floats |
+| `choices` (categorical, or a finite set of numbers) | one of the choices, as the study gives them (string, boolean or number; a whole number stays the integer it is, never rounded to a float) | nothing |
 
-A proposed candidate is checked against the parameter domains as any other candidate is. Its
-values are written into the geometry as they are, with nothing rounded or snapped
+A proposed candidate is checked against the study's domains, then as any other candidate is.
+Its values are written into the geometry as they are, with nothing rounded or snapped
 (`9.797885082295046*mm`).
 
-**Fixed parameters.** `--fix NAME=VALUE` (repeatable; `optimize(fixed={...})`) gives a parameter
-one value for every trial, whatever the strategy: it searches only the others, and every trial's record holds
-the complete candidate. Tune an evaluator's settings for one geometry, say: with the geometry
-fixed, the study simulates once and every trial reuses that simulation. The fixed values are part
-of the study's *scope* (below): a resume needs the same, and a value outside the parameter's
-domain, an unknown parameter, or every parameter fixed is refused before anything is created.
+**Held parameters.** A parameter the study does not search has one value for every trial,
+whatever the strategy: the study's `fixed`, or the problem's default. It searches only the
+others, and every trial's record holds the complete candidate. Tune an evaluator's settings for
+one geometry, say: with the geometry held, the study simulates once and every trial reuses that
+simulation. The held values are part of the study's *scope* (below): a resume needs the same, and
+a value that is not one of its parameter, an unknown parameter, or a parameter both searched and
+fixed is refused before anything is created.
 
-**Objectives.** A strategy is told each objective's value, in the problem's order (each with its
-`direction`, which the problem and `study.json` record). One objective and several take the same
+**Objectives.** A strategy is told each objective's value, in the study's order (each with its
+`direction`, which the study and `study.json` record). One objective and several take the same
 path. Each is named by its label,
 `sample/evaluator/stage/metric`, with the sample and the binding that measures it
 (`gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells`; `evaluator/stage/metric` for an
@@ -184,7 +269,7 @@ values. While feasible trials are scarce (early in a study, or under tight limit
 infeasible trials join the "good" trials the sampler learns from. So constraints steer the
 search toward feasibility, but they do not guarantee it. With limits on several metrics, the
 scales make that sum add like with like: a violation of 2 mrad on a scale of 0.2 mrad weighs as
-much as one of 10⁷ channels on a scale of 10⁶. The problem must give them then; with one metric,
+much as one of 10⁷ channels on a scale of 10⁶. The study must give them then; with one metric,
 only one of its limits can be violated at a time, and its scale (1 by default) changes nothing.
 
 **The sampler.** Optuna's `TPESampler`, made explicitly with its seed, 10 startup trials and
@@ -206,42 +291,41 @@ attributes) would restart that state on a resume; none of them can be chosen yet
 
 Any Python class with three methods can propose a study's candidates: a hand-written rule, a
 wrapper around SciPy or a Bayesian optimizer, or an agent that asks a language model. k4opt does
-all the rest as for its own strategies: it checks each proposal against the parameters' domains,
+all the rest as for its own strategies: it checks each proposal against the study's domains,
 evaluates it, keeps the trial, decides when to ask, resumes the study and reads it back. The
-strategy proposes candidates; it changes nothing of how they are judged, the problem's objectives
+strategy proposes candidates; it changes nothing of how they are judged, the study's objectives
 and constraints.
 
-[`examples/strategies/compass.py`](../examples/strategies/compass.py) is a complete one, compass
+[`examples/workspace/strategies/compass.py`](../examples/workspace/strategies/compass.py) is a
+complete one, compass
 search: it measures the middle of the domain, then all its neighbors one step away at once,
 moves to the best of them if it improves, and halves the step otherwise. With `resolution` and
 `prefer` it also weighs a measurement other than its objective: angular residuals within 0.05
 mrad of each other count as equal, and among them fewer fired cells win, read from what each
 trial [measured](#what-a-strategy-is-told-of-a-trial).
 
+A study names it, with its settings
+([`studies/cld-pi0-compass.yaml`](../examples/workspace/studies/cld-pi0-compass.yaml)):
+
+```yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 10.0]}
+    ecal_mip_threshold: {bounds: [0.1, 4.0]}
+  objectives: [...]
+  strategy:
+    implementation: strategies/compass.py:CompassSearch   # relative to the workspace root
+    settings: !include strategies/compass.yaml            # or a mapping written here
+  trials: 20
+```
+
 ```bash
-k4opt optimize examples/problem/cld-ecal-granularity.yaml \
-  --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
-  --strategy examples/strategies/compass.py:CompassSearch \
-  --strategy-settings examples/strategies/compass.yaml \
-  --trials 12 --workers 2 --output runs/cld-ecal-compass
+k4opt optimize examples/workspace/studies/cld-pi0-compass.yaml --workers 2 \
+  --output runs/cld-pi0-compass
 ```
 
-or from Python:
-
-```python
-from k4opt.evaluation import load_evaluator
-from k4opt.optimization import load_strategy, optimize
-
-report = optimize(
-    "examples/problem/cld-ecal-granularity.yaml",
-    [load_evaluator("examples/evaluators/calo_photon.py:CaloPhoton")],
-    "runs/cld-ecal-compass",
-    trials=12,
-    workers=2,
-    strategy=load_strategy("examples/strategies/compass.py:CompassSearch"),
-    strategy_settings={"step": 0.25, "min_step": 0.02},
-)
-```
+or from Python, `optimize("examples/workspace/studies/cld-pi0-compass.yaml",
+"runs/cld-pi0-compass", workers=2)`.
 
 ### The class
 
@@ -263,10 +347,11 @@ class MyStrategy:
         ...
 ```
 
-`load_strategy("FILE.py:Class")` (or `"package.module:Class"`) loads and identifies it as
+A study loads it when it runs, as `load_strategy("FILE.py:Class")` (or
+`"package.module:Class"`) does, and identifies it as
 [an evaluator is loaded](evaluation.md#loading-an-evaluator): the file is executed as ordinary
-Python, so name only code you trust. It is made for the study as `Class(study, **settings)` and
-must say what it needs of the settings by its keyword arguments: one it does not take refuses the
+Python, so name only code you trust. Reading or explaining the study imports nothing. It is
+made for the study as `Class(study, **settings)` and must say what it needs of the settings by its keyword arguments: one it does not take refuses the
 study before anything is created. An optional `exhausted` attribute says, after each proposal and
 each trial it was told, that it will never propose again (a search that ended with its last
 result is kept so, whether or not more trials were asked for); answering `EXHAUSTED` says the same
@@ -277,8 +362,9 @@ What it is given, `StudyContext`, read-only:
 | Field | |
 | --- | --- |
 | `study` | the study's id, the same whenever it opens: to name what the strategy keeps elsewhere, or to derive a seed |
-| `parameters` | the parameters it searches, in problem order, as the problem declares them: `name`, `kind` (`continuous`, `integer`, `categorical`), `bounds` or `choices`, `unit`, `title`, `targets` |
-| `fixed` | the values every trial has (`--fix`) |
+| `parameters` | the parameters it searches, in problem order, as the problem declares them: `name`, `kind` (`continuous`, `integer`, `categorical`), a categorical one's `choices`, `unit`, `title`, `targets` |
+| `domains` | the search domain of each, by name: a `Domain` with `bounds` (low, high) or `choices`, what the study searches; a proposal outside it is malformed |
+| `fixed` | the values every trial has: those the study holds, the problem's defaults of the others and, below the top, those of the trial it was started for |
 | `objectives` | the objectives, each with its `label`, `direction` and `title`, in the order of `Feedback.values` |
 | `constraints`, `limits` | the constraints, and the name of each of their limits (`label:min`, `label:max`), as `Feedback.constraints` names them |
 
@@ -291,7 +377,7 @@ What it is given, `StudyContext`, read-only:
 | `status` | `valid`, `invalid`, `failed`, `rejected`, `malformed`, `interrupted`, `error` or `unscored` ([Trials and their outcomes](#trials-and-their-outcomes)) |
 | `values` | the objective values of a valid trial, floats, in the order of `study.objectives`; `None` for any other |
 | `constraints`, `feasible` | the normalized margin of each limit (zero or below when satisfied) and whether all are satisfied, of a valid trial; nothing for any other |
-| `result` | the trial as `load_study` reads it back (a `TrialResult`, without the study of a level below): its candidate, the assessment of its record, its tasks and their measurements (below) |
+| `result` | the trial as `load_results` reads it back (a `TrialResult`, without the study of a level below): its candidate, the assessment of its record, its tasks and their measurements (below) |
 | `record`, `message` | the trial's `summary.json`, which `result` holds checked, so that a strategy need not read it; and why a trial without values ended as it did |
 
 `feedback.result` holds everything the trial's record says, checked as the study checked the
@@ -306,7 +392,7 @@ def tell(self, trial, feedback):
     hits = result.measurement("gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells")
     if hits is None:  # not measured, or not by a valid evaluation: never 0
         ...
-    for objective in result.assessment.objectives or ():  # a valid trial's, in problem order
+    for objective in result.assessment.objectives or ():  # a valid trial's, in the study's order
         objective.label, objective.direction, objective.value, objective.unit, objective.uncertainty
     for limit in result.assessment.limits if result.assessment else ():
         limit.name, limit.limit, limit.value, limit.margin, limit.normalized, limit.satisfied
@@ -320,12 +406,12 @@ def tell(self, trial, feedback):
   `significance/analysis/expected_significance` for a combined evaluator of the candidate), so
   the same metric of two samples or two bindings is two measurements. They are the objectives,
   the constrained metrics and every other metric the evaluators returned: a strategy can learn
-  from a hit count, a containment or an efficiency the problem does not name.
-- **Objectives and constraints** are measurements the problem names and judges: `values`,
+  from a hit count, a containment or an efficiency the study does not name.
+- **Objectives and constraints** are measurements the study names and judges: `values`,
   `constraints` and `feasible` for a valid trial, and in `result.assessment` each objective with
   its direction, unit and uncertainty, each limit with its bound, the value judged, its margin
   in the metric's unit and in units of its scale (`normalized`, what `constraints` holds). A
-  measurement is never an objective value unless the problem names it, and its presence never
+  measurement is never an objective value unless the study names it, and its presence never
   makes a trial valid or feasible.
 - **`tasks`** are each task of the record, by label, in plan order: `status` (`done`, `failed`,
   `blocked` for the geometry and a stage; `valid`, `invalid`, `failed`, `blocked` for an
@@ -348,7 +434,7 @@ What each kind of trial holds:
 **The same, whenever it is told.** What a strategy is told of a trial is read from the record the
 ledger names, its SHA-256 checked, and from nothing else: no evaluator, artifact, environment or
 memory of the session. Told live, told again when the study opens (a replay-only strategy), told
-after the state a checkpointing strategy committed, or read back by `load_study`, it is the same
+after the state a checkpointing strategy committed, or read back by `load_results`, it is the same
 trial, also when trials end out of order with several workers; the ledger holds no measurement,
 only which record each trial has.
 
@@ -416,7 +502,7 @@ class MyStatefulStrategy:
         self.center = state["center"]
 ```
 
-[`examples/strategies/evolution.py`](../examples/strategies/evolution.py) is a complete one, a
+[`examples/workspace/strategies/evolution.py`](../examples/workspace/strategies/evolution.py) is a complete one, a
 (1+1) evolution strategy (one offspring at a time: with more workers, the others wait) whose
 generator advances as it proposes, by draws its proposals do not show. A class with one of the two
 methods and not the other is refused as it is loaded.
@@ -459,7 +545,7 @@ alone (on AFS, the directory's access list decides instead); only the state comm
 kept. `strategy/` is k4opt's: put nothing there (k4opt removes only the files it writes there).
 Each state file, and the directory's entry, is synced to disk before a line names it; a filesystem
 that cannot sync a directory at all is no error, but any other failure (an I/O error, a full disk)
-stops the study, and no line names the state, nor is the one committed before removed. It is the study's private copy: `k4opt study`, `load_study`, the JSON form, the dashboard
+stops the study, and no line names the state, nor is the one committed before removed. It is the study's private copy: `k4opt study`, `load_results`, the JSON form, the dashboard
 and a publication never read or publish it, and need neither it nor the strategy's code. Like a
 note, it is checked for credentials only as far as patterns and key names go: a key that is
 encoded, split, or under an innocent name passes, and a false alarm stops the study, so a
@@ -482,9 +568,10 @@ What a strategy is given has three roles, which a study records differently:
 | files | a prompt template the settings name | by bytes and SHA-256 under `strategy.files`; the class names those settings in a `files` attribute (`files = ("prompt",)`), each must be given (`null` for no file: a file a default would read is identified by nothing), and the class is given each as an absolute path |
 | credentials | an API key | nowhere |
 
-`--strategy-settings FILE` is a YAML mapping, read strictly (a key given twice is refused), and a
-file a setting names is relative to it; from Python, `strategy_settings` is a JSON object, and a
-relative file is relative to the current directory. The files and the strategy's code are checked
+The settings are the study's `strategy.settings`, a mapping by name (written in the study, or
+`!include`d from a file of the workspace), and a file a setting names is relative to the study's
+workspace root (without a `..` component), or absolute or under `~` for one elsewhere; an
+environment variable is not read. The files and the strategy's code are checked
 again after each call whose outcome the study keeps: a proposal, a trial it was told (it may read
 its prompt then), an answer that it is exhausted. One that changed stops the study, and nothing
 the strategy decided from it is kept: neither the proposal nor that its search ended.
@@ -511,27 +598,27 @@ its class, the source it was loaded from as an evaluator's is identified (the fi
 local modules it imports, and the commit of its checkout), its settings and its files, without
 where any of them is; the [ledger](#how-a-study-is-kept-the-ledger-and-its-strategy) commits to
 it. The study keeps a private copy of the code and the files, with where they were, in its
-[`software/`](software.md) directory. A resume is given the same strategy and settings again
-(`--strategy FILE.py:Class --strategy-settings FILE`): k4opt never runs code because a study file
-names it. It is refused, saying what differs, for another class, another file or module it
-imports, other settings or another file's content; the strategy's checkout at another commit only
-warns. `k4opt study`, `load_study`, the JSON form and the dashboard need none of it.
+[`software/`](software.md) directory. A resume runs the class the study file names, with the
+settings it gives: k4opt never runs code because a `study.json` names it. It is refused, saying
+what differs, for another class, another file or module it imports, other settings or another
+file's content; the strategy's checkout at another commit only warns. `k4opt study`,
+`load_results`, the JSON form and the dashboard need none of it.
 
-A strategy of one's own runs a problem without inner levels for now; choosing a strategy per level
+A strategy of one's own runs a study without inner levels for now; choosing a strategy per level
 (yours for the geometry, Optuna's below it, say) is still to come.
 
-## What a study will do: `k4opt problem explain`
+## What a study will do: `k4opt explain`
 
-`k4opt problem explain` prints what a new study does, as the study itself does before it starts,
-with the same `--trials` and `--fix`. It reads the problem file alone, so it needs neither evaluators
-nor Key4hep: nothing runs, nothing is written, and the geometry is not read, so a geometry target
-that does not resolve is noticed only when the study starts. The levels of a
-[nested study](#nested-studies) read as loops, each with its budget and what picks its best trial,
-and the last line says at most how many times each stage and each evaluation runs, over all samples
-and levels:
+`k4opt explain STUDY` prints what a new run of the study does, as the run itself does before it
+starts, with the same `--trials`. It reads the study and its problem alone, so it needs neither
+evaluators nor Key4hep: nothing runs, nothing is imported or written, and the geometry is not
+read, so a geometry target that does not resolve is noticed only when the study starts. The
+levels of a [nested study](#nested-studies) read as loops, each with its budget and what picks
+its best trial, and the last line says at most how many times each stage and each evaluation
+runs, over all samples and levels:
 
 ```bash
-k4opt problem explain examples/nested/cld-pi0-nested.yaml --trials 8
+k4opt explain examples/workspace/studies/cld-pi0-nested.yaml
 ```
 
 ```text
@@ -539,7 +626,20 @@ For each ECAL cell size (8 trials):
   tune Pandora ECAL hit threshold: 12 trials maximizing π⁰ photons resolved
   evaluate the best again on new events (seed 42 → 506952155)
 compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)
-at most, if every stage succeeds: simulation 16 · reconstruction 104 · pfo.pi0 104 · readout 8
+at most, if every stage succeeds: simulation 16 · reconstruction 104 · pi0 104 · readout 8
+```
+
+`k4opt explain PROBLEM` prints what evaluating one candidate of a problem runs: each parameter
+with its default, and each task with the parameters it varies with:
+
+```text
+Evaluate a candidate of cld-pi0:
+  ECAL cell size: continuous mm, default: the geometry's value
+  Pandora ECAL hit threshold: continuous, default 0.5
+  runs pi0_50gev/simulation (varies with ecal_cell_size)
+  runs pi0_50gev/reconstruction (varies with ecal_cell_size and ecal_mip_threshold)
+  runs pi0_50gev/pi0 (varies with ecal_cell_size and ecal_mip_threshold)
+  runs readout (varies with ecal_cell_size)
 ```
 
 An evaluation runs for every trial. A stage runs only for what it is made from, since trials reuse it
@@ -584,12 +684,12 @@ trial: a rejection by a diagnostic, or with a trial directory, is not one k4opt 
 A **malformed** proposal is a fault of the strategy, not a finding about a candidate: k4opt
 checks every proposal before anything of it is made, keeps it as a trial with the reason
 (`the strategy proposed a value outside the study's domain: ecal_cell_size: 40.0 is outside the
-bounds [2.5, 20.0]`), tells the strategy, and goes on. It counts among `--trials`, has no
+bounds [2.5, 20.0]`), tells the strategy, and goes on. It counts among the trials, has no
 directory, and its candidate holds only the values the study fixes. Neither built-in strategy
 proposes one; a strategy of another kind can.
 
 The record's status is decided by its required evaluations: those an objective or constraint
-reads, those marked `required: true`, and what they read
+of the study reads, those marked `required: true`, and what they read
 ([problem](problem.md#evaluators)). A diagnostic that fails, is invalid or is blocked leaves a
 `valid` trial with its values; the study lists the diagnostics when it starts, the
 trial's line ends with `(1 diagnostic did not succeed)`, and `study trial` shows each one.
@@ -658,9 +758,8 @@ so only N/T of them run, each with its memory once. Every trial's record holds t
 each of its tasks.
 
 ```bash
-k4opt optimize examples/problem/cld-ecal-granularity.yaml \
-  --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
-  --trials 32 --seed 42 --workers 8 --output runs/cld-ecal-study
+k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --trials 32 --workers 8 \
+  --output runs/cld-ecal-study
 ```
 
 - **The strategy is asked for a candidate only when a slot would otherwise be idle**, and only
@@ -719,15 +818,22 @@ keeps its geometry and its EDM4hep file.
 
 `study.json` holds:
 
-- the study's `id`, creation time and `name` (`<problem name>-<8 hex>`, its whole id for a study
+- the study's `id`, creation time and `name` (`<study name>-<8 hex>`, its whole id for a study
   below the top);
-- the problem's path and normalized definition;
+- the problem's path, its workspace root, the files it was composed of, and its normalized
+  definition;
+- `optimization`: the study's configuration, the values it holds (defaults included), its
+  objectives and constraints, each level's parameters with their search domains and, below the
+  top, the level's budget and objective; `sources`, each file the study and its problem were
+  composed of, by its name in its workspace, with its size and SHA-256; `workspaces`, where the
+  study's and the problem's roots are (locations, never compared);
 - the path, size and SHA-256 of every file the problem names, by where it names it
   (`samples.<sample>.<stage>.file`, `samples.<sample>.simulation.<option>` for a file a ddsim
   option names);
-- `implementations`: each evaluator the problem binds, once however many entries bind it, by
-  name: its version, the stage it reads, its source identity, declared metrics and declared
-  artifacts and roles;
+- `implementations`: the evaluator of each binding of the problem, by binding (bindings that
+  share a class repeat its entry): the name and version it declares, its `class`, the stage it
+  reads, its source identity, declared metrics and declared artifacts and roles; two classes that
+  declare the same name and version stay two entries;
 - the compact file, source root and fingerprint of the unmodified geometry, and the path and
   SHA-256 of each file its external references read (`${DD4hepINSTALL}/...`, `${K4GEO}/...`,
   absolute paths);
@@ -756,13 +862,79 @@ refuses resume, just as changing evaluator settings does. A failed or invalid up
 blocks the combined evaluation; when an objective or constraint reads it, the candidate is
 `failed` or `invalid`, with no partial objective vector.
 
+`study.json` is one of three representations of a study. `StudySpec` is what a run uses, with
+where its problem, its workspaces and its files are; `study.json` records the study's definition
+and identity, as a resume compares them (without titles), and where it was made; the
+[JSON form](#export-formats), what a publication holds, is `study.json` without any location:
+no path of the problem, its files or its implementations, no workspace, and each source by its
+name in its workspace.
+
 ## Nested studies
 
-A problem with an [`optimization` block](problem.md#optimization) with `inner` levels runs as a tree
-of studies, in one session, with the same `k4opt optimize` (`--trials` is the budget of the top
-level). For each trial of a level, a study of the level below searches its parameters with the
-trial's values fixed, with the strategy of the top (a grid of the values given for its
-parameters, or Optuna seeded from the trial). Once it ran its `trials`, or its strategy is
+A nested study is for when the best setting of some parameters depends on others. For each ECAL
+cell size, say, the reconstruction is tuned anew, and the cell sizes are then compared each at
+its best ([`studies/cld-pi0-nested.yaml`](../examples/workspace/studies/cld-pi0-nested.yaml)):
+
+```yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 10.0]}     # the top level searches these
+  objectives: [...]
+  trials: 8
+  inner:                                      # for each of its trials, a study of these:
+    parameters:
+      ecal_mip_threshold: {bounds: [0.1, 4.0]}
+    trials: 12                                # trials of each such study
+    objective: pi0.resolved                   # what picks its best trial
+```
+
+Each searched parameter is listed in the `parameters` of exactly one level, with its domain.
+`inner` holds the next level down, and may hold another `inner` in turn. Without `inner`, the
+study is flat: one level searches its parameters.
+
+| Key | Where | Meaning |
+| --- | --- | --- |
+| `parameters` | every level | The parameters the level searches, each in its domain; the levels above fix theirs. |
+| `trials` | every level; required below the top | How many trials each study of the level runs before its best is chosen. It changes what the level above measures (the best of 20 is not the best of 200), so it is part of the study's configuration. The top level's is the run's total, which `--trials` overrides. |
+| `objective` | inner levels | Picks the best (feasible) trial of each study of the level: an objective of the study, by its metric or its label, or any metric an evaluator of the problem measures, as a mapping with `sample`, `evaluator`, `stage`, `metric` and `direction`, as an objective has. It may be left out when the study has one objective, which then picks. |
+| `strategy` | the top only | A strategy per level is still to come; the top's proposes the candidates of every level. |
+
+**What judges a candidate at each level.** The top level is judged by the study's `objectives`
+(one or several: a Pareto front) and `constraints`; an inner level by its `objective` and the
+study's `constraints`. A metric only an inner level names stays out of the top level's front:
+tune the tracking for its efficiency, say, and compare detectors on their sensitivity and cost.
+Every evaluation measures whatever any level names of it; which evaluations are required (decide
+the candidate's status) follows from the level's own criteria.
+
+**What runs at each level.** At the top, every evaluation runs, and those its criteria do not read
+are diagnostics, recorded but deciding nothing. At a level below, only what its criteria and the
+evaluators marked `required: true` read runs, with the stages they read: its studies run many
+trials each, and an expensive analysis only the top level reads would otherwise run in every one
+of them. In the ECAL study, say, the readout cost only the top level compares is not computed in
+the inner trials, while the reconstruction the threshold reaches is, in each of them, on a
+simulation made once per geometry, every other trial reusing it. An evaluation runs as a whole:
+one that measures both a cheap metric an inner level reads and an expensive one only the top
+reads runs whole at the inner level too, so split such work into two evaluators to keep the
+expensive part at the top.
+
+**New events.** The best trial of each inner study is evaluated once more on new events (its seeds
+derived, [replicates](execution.md#k4opt-evaluate)) before its level above is told it, since the
+best of many trials on the same events looks better than it is. So every sample must make its
+events from its seeds: a problem with a stage given as a `file` (HepMC generation, a given
+simulation) is refused for a study with `inner` levels. A reconstruction's random numbers are new
+only if it has a `seed` ([k4run](k4run.md#random-numbers)); `k4opt explain` warns of one that has
+none.
+
+**One methodology among others.** A hierarchy of levels, each tuning its own parameters for the
+level above, is one way of searching a problem that k4opt supports, not an assumption the rest of
+k4opt makes: a problem knows nothing of levels, a flat study has one, and a future strategy may
+search all parameters at once, or in another order, without a change to the problem or to how a
+candidate is evaluated and recorded.
+
+The study runs as a tree of studies, in one session, with the same `k4opt optimize` (the top
+level's total is the run's). For each trial of a level, a study of the level below searches its
+parameters with the trial's values fixed, with the strategy of the top (the grid of its
+parameters' domains, or Optuna seeded from the trial). Once it ran its `trials`, or its strategy is
 exhausted, its best feasible trial by its `objective` (the
 lowest number among equals) is *selected*, and that candidate is evaluated once more, on new events
 (its seeds derived: [replicate](execution.md#k4opt-evaluate) = the levels below), for the level's
@@ -797,13 +969,14 @@ runs/nested/
   trials share may be gone). This decides when trials are proposed, so it changes what a
   learning strategy proposes, never how a candidate is evaluated.
 - **Interrupted** at any point, the run goes on with `--resume`, from what is stored. Before
-  anything new runs, it reads the tree as `load_study` does, and refuses one that does not hold
-  up. A trial of a level above stays running, its study of the level below is resumed (`--trials 0` adds no new
-  trial of the top), its selection is made or checked again, and a selection that no longer is the
+  anything new runs, it reads the tree as `load_results` does, and refuses one that does not hold
+  up. A trial of a level above stays running, its study of the level below is resumed (a
+  resume to as many trials as the top study has adds no new trial of the top), its selection is
+  made or checked again, and a selection that no longer is the
   study's best stops the run. What an interrupted evaluation of the new events left in a trial
   directory is moved to `inner/interrupted-trial-NNNNNN-*`. A study of a level below is resumed
   through its top study alone, whose lock covers the tree.
-- `load_study` reads the tree: `trial.inner` is the study of the level below, `trial.selected` the
+- `load_results` reads the tree: `trial.inner` is the study of the level below, `trial.selected` the
   trial chosen and the values it adds, each link checked (the study was started for this trial,
   with its values and the strategy the trial's study gives it: the grid values of its
   parameters, or the same sampler seeded from the trial; it ran all its trials or its strategy
@@ -818,17 +991,20 @@ N` of the winner (`N` above the number of inner levels) gives an independent che
 
 ## Resuming a study
 
-`k4opt optimize ... --resume --output DIR --trials N` runs `N` more trials of the study in
-`DIR`. A study resumes only with what it was made with, compared by content and never by
-location. Moving the problem directory, an evaluator file, the k4geo tree or the study
-directory itself is fine: a trial's record names the files of its run directory relative to it
-([Artifacts and the files of a run](evaluation.md#artifacts-and-the-files-of-a-run)).
+`k4opt optimize STUDY --resume --output DIR [--trials N]` goes on with the study in `DIR` until
+it has `N` trials in all (the study file's `trials` without `--trials`), every trial number
+counting, interrupted ones too: a resume to as many as it has only finishes what an interrupted
+session left. A study resumes only with what it was made with, compared by content and never by
+location. Moving the workspace, the problem directory, an evaluator file, the k4geo tree or the
+study directory itself is fine: a trial's record names the files of its run directory relative
+to it ([Artifacts and the files of a run](evaluation.md#artifacts-and-the-files-of-a-run)).
 
 | Part | Compared: must be equal | Recorded only |
 | --- | --- | --- |
-| problem | its definition, but not its `name` | the path of the file |
+| problem | its definition (parameters with their types, choices, defaults and targets, samples, bindings and settings), but not its `name` or titles | the path of the file, its workspace root and the files it was composed of |
+| study | its configuration: the values held (defaults included), the objectives and constraints with their scales, each level's parameters with their domains and, below the top, its budget and objective; not its titles, nor the top's total | the files it was composed of, its workspace root |
 | files the problem names | size and SHA-256 of each | their paths |
-| evaluators | each one the problem binds: name, version, SHA-256 of the source file (one without a hash, or whose hash is not known to be of the code that runs, `executed: false`, cannot make a study) and of the modules it imports from beside it (`helpers`), the metrics it declares with their units and the artifacts it declares (read from its class, where an evaluator declares them) | path, the reference it was loaded by, whether the bytes were `executed`, the git revision (a change warns) |
+| evaluators | the implementation of each binding: its `class`, the name and version it declares, SHA-256 of the source file (one without a hash, or whose hash is not known to be of the code that runs, `executed: false`, cannot make a study) and of the modules it imports from beside it (`helpers`), the metrics it declares with their units and the artifacts it declares (read from its class, where an evaluator declares them) | path, the reference it was loaded by, whether the bytes were `executed`, the git revision (a change warns) |
 | geometry | the fingerprint of the unmodified geometry, which covers every reachable file below its root, the attribute each geometry target of the parameters resolves to (its file below the root, locator, attribute and unmodified value; every trial's record must change exactly those) and the SHA-256 of each file its external references read (`null` for one that names no file) | compact path, source root, the paths the external references resolve to, `K4GEO` |
 | values in files of a stage | where each value a parameter sets in a file of a stage lies (`edits`: parameter, sample, stage, file relative to the directory, expression, location, attribute, line, value; every trial's record must set exactly those); the files themselves are among the files the problem names | |
 | software | its `id` (the build of the stack, the system and every variable not known to be irrelevant: [software](software.md)), its build and its system; every trial's record must have run on the same | `KEY4HEP_STACK` |
@@ -842,14 +1018,18 @@ ddsim and k4run are Python scripts: the same script with another `PYTHONPATH` (a
 layered over the release) runs other code, so any difference in the software refuses a resume,
 naming the variable or the build. **Resume a study the way it was started**: a login shell and a
 bare service unit differ in dozens of variables, and each refusal names them. A resume is refused,
-with what changed, for any difference in it. It is also refused for `--strategy`, `--grid` or
-`--seed` with `--resume` (a study keeps its strategy, grid and seed; one of its own is given again,
-with its settings, and compared), for a recorded strategy (sampler, seed, startup trials,
-distributions; a grid's values; the class, source, settings and files of one of its own) other
-than the one this k4opt would run the study with, and for a directory that holds no `study.json`; using a study
-directory without `--resume` is refused too. A changed Optuna version (for a study of its
-strategy) and changed k4opt code have no override: install the recorded Optuna version, and run
-a long campaign from a k4opt checkout of its own.
+with what changed, for any difference in it. It is also refused for a study file whose strategy
+is not the recorded one: it must name the same strategy (`optuna` when it names none) and give the
+same settings; a seed it leaves out is the one the study drew, so only a drawn seed is inherited,
+and a grid's values are its domains, compared with them. It is refused for a recorded strategy
+(sampler, seed, startup trials, distributions; a grid's values; the class, source, settings and
+files of one of its own) other than the one this k4opt would run the study with, and for a
+directory that holds no `study.json`; using a study directory without `--resume` is refused too.
+So changing a domain, an objective, a constraint or a held value makes another study: run it
+into another directory, where it reuses the first one's stages with `--reuse`.
+
+A changed Optuna version (for a study of its strategy) and changed k4opt code have no override:
+install the recorded Optuna version, and run a long campaign from a k4opt checkout of its own.
 A resume only warns when an evaluator's git checkout is at another commit or has other
 uncommitted changes: the evaluator's file and the modules it imports are unchanged (a change of
 either refuses the resume), but other files beside them, such as data it reads, may not be.
@@ -890,7 +1070,7 @@ and start time and, on the same host, whether that process still runs. Once noth
 the study any more, remove the file named and resume.
 
 **Recovery.** Under the lock, before anything is written, a resume reads every trial of the
-study as `load_study` reads it, and refuses a study that does not hold up: a record that is
+study as `load_results` reads it, and refuses a study that does not hold up: a record that is
 gone or was changed (other bytes than its ledger names), one not made for its trial, a ledger
 that does not hold together (below), or a `trial-*` directory that no trial names. Then it
 begins its session in the ledger and ends the trials a session left running:
@@ -901,8 +1081,8 @@ begins its session in the ledger and ends the trials a session left running:
   a record that does not hold up makes the resume refuse.
 
 A study whose setup a killed process cut short, before its ledger was made, is set up by the
-resume. Recovered trials are printed first, marked `(recovered)`, but they do not count among
-the `--trials` of the resume, and interrupted trials are not retried automatically (a grid's
+resume. Recovered trials are printed first, marked `(recovered)`; they count toward the study's
+total, as every trial does, and interrupted trials are not retried automatically (a grid's
 interrupted point is spent). Only then is the strategy told every trial as it now stands. A
 strategy that [keeps a state of its own](#a-strategy-that-keeps-a-state-of-its-own-checkpoint-and-restore)
 is made and given the state it committed last before the session writes anything, and told only
@@ -945,7 +1125,7 @@ the next session settles what was being written from what is on disk. A trial a 
 ends is `recovered`. Trials are numbered from 0, in order, and the `seq` of a trial's proposal
 and of its ending say in which order trials were proposed and ended, which their numbers do not
 when several run at once; a trial is proposed once and ends once; a ledger that holds anything else (a line that is not the next event, a trial ended
-twice, a gap, another study's first line) is refused, by `load_study` and by a resume alike.
+twice, a gap, another study's first line) is refused, by `load_results` and by a resume alike.
 
 **The order of writes.** A trial goes through these steps, each of which an interruption can be
 the last:
@@ -977,7 +1157,7 @@ recorded with the trial), with *waiting* (nothing until a trial under way ended)
 the ledger kept (*proposed*: the values as the ledger holds them, also those of a malformed one)
 and how each trial ended (*tell*): the trial's status, and for a valid one its objective values,
 the normalized margin of each limit and its feasibility, all from the checked record, the trial
-as `load_study` reads it back, and where the record is. When a study opens, a replay-only
+as `load_results` reads it back, and where the record is. When a study opens, a replay-only
 strategy is made anew and told every proposal and ending the ledger holds, in the order they were
 written (by `seq`): the very calls a strategy that ran all along got, also when trials ended in
 another order than their numbers; one that keeps a state of its own is given the state it
@@ -1080,7 +1260,7 @@ a symlink); it is written whole, so a failure leaves no partial file. The same s
 same bytes every time. Values are as recorded: a missing value is empty in CSV and `null` in
 JSON, never 0 or NaN, and a float keeps all its digits.
 
-**CSV**: one row per trial, by number, with columns that only the problem decides:
+**CSV**: one row per trial, by number, with columns that only the study and its problem decide:
 
 | Column | Holds |
 | --- | --- |
@@ -1097,8 +1277,8 @@ JSON, never 0 or NaN, and a float keeps all its digits.
 | `message` | why the trial is invalid, failed or an error |
 | `diagnostics` | how many of its diagnostics did not succeed; empty without a record |
 
-The columns are those the problem decides; what else the evaluators measured, which their code
-decides, is in the JSON export (each trial's `tasks`).
+The columns are those the study and its problem decide; what else the evaluators measured,
+which their code decides, is in the JSON export (each trial's `tasks`).
 
 In a column name, a `%`, `/`, `:` or control character within a name from the problem (a
 parameter reference, a stage or metric name) is percent-escaped (`%25`, `%2F`, `%3A`, `%1B`), so
@@ -1177,10 +1357,10 @@ study = StudyResults.from_dict(json.loads(Path("results.json").read_text()))
 ```
 
 It checks what the form holds with the code that checks a record, and never more than a record is
-checked, so that whatever `load_study` reads back also reads back from its JSON form. What does
+checked, so that whatever `load_results` reads back also reads back from its JSON form. What does
 not hold up raises `OptimizationError`.
 
-| Checked | `load_study` (the records) | `StudyResults.from_dict` (the JSON form) |
+| Checked | `load_results` (the records) | `StudyResults.from_dict` (the JSON form) |
 | --- | --- | --- |
 | the identity digest of `study.json`, its strategy and build | yes | yes |
 | each record is the one the ledger names (id, SHA-256), made for this study and trial, with its stack, code and files | yes | no: the form holds no record, only its id and SHA-256 |
@@ -1196,49 +1376,54 @@ not hold up raises `OptimizationError`.
 | outcome counts, Pareto front, the link to the study of each trial's level below | yes | yes |
 
 So the JSON form holds together and is judged as k4opt judges, but only the study directory
-shows that its measurements were made as they say; `load_study` checks each record in full before
+shows that its measurements were made as they say; `load_results` checks each record in full before
 any of it is exported.
 
 ## Python API
 
 ```python
-from k4opt.evaluation import load_evaluator
-from k4opt.optimization import optimize
+from k4opt.optimization import load_study, optimize
+
+study = load_study("examples/workspace/studies/cld-ecal-granularity.yaml")  # a StudySpec
+study.problem, study.objectives, study.constraints, study.fixed, study.strategy
+study.levels[0].parameters  # {"ecal_cell_size": Domain(bounds=(2.5, 20.0))}
 
 report = optimize(
-    "examples/problem/cld-ecal-granularity.yaml",
-    [load_evaluator("examples/evaluators/calo_photon.py:CaloPhoton")],  # the class
+    study,  # or the study file's path
     "runs/cld-ecal-study",
-    trials=30,
-    seed=42,  # Optuna's; or strategy="grid", grid={"ecal_cell_size": [2.5, 5.0, 10.0]}
-    # or strategy=load_strategy("FILE.py:Class"), strategy_settings={...}: your own
+    trials=30,  # the total; the study's own without it
+    # implementations={"calo.photon": cls}: a class for a binding that names none
     workers=4,  # worker processes, tasks at once; "inline" by default
     warn=print,  # each warning
     progress=print,  # each TrialResult as its trial ends, the recovered ones of a resume first
 )
 report.pareto  # the trial numbers on the Pareto front of the feasible valid trials
-report.trials  # each TrialResult, as load_study reads it back (below)
+report.trials  # each TrialResult, as load_results reads it back (below)
 ```
 
-`optimize` returns the study as [`load_study`](#inspecting-and-exporting-a-study) would read it once its
-trials ended, and gives `progress` each trial as that reads it: one interpretation of a trial,
-live and later. `resume=True` continues a study with the strategy it was made with (given again,
-with its settings, for [one of your own](#a-strategy-of-your-own)).
+`load_study` reads a study file, composed in its workspace, with its problem (read, not
+resolved: no Key4hep is needed), and imports nothing; `parse_study(data, root=...)` reads an
+in-memory study document, whose references are relative to `root`, as a program that makes
+studies does. `optimize` returns the study as
+[`load_results`](#inspecting-and-exporting-a-study) would read it once its trials ended, and
+gives `progress` each trial as that reads it: one interpretation of a trial, live and later.
+`resume=True` continues a study with the strategy it was made with, which the study must state
+again.
 
 `optimize` raises `OptimizationError` (a `K4OptError`) when a study cannot start, resume or go
 on, and `KeyboardInterrupt` after a clean stop on Ctrl-C or SIGTERM. Underneath it is an
 [`EvaluationSession`](execution.md#evaluating-candidates-evaluationsession), which anything that
 proposes candidates can drive the same way.
 
-`load_study` reads a study back, as `k4opt study` does:
+`load_results` reads a study back, as `k4opt study` does:
 
 ```python
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 
-study = load_study("runs/cld-ecal-study")
+study = load_results("runs/cld-ecal-study")
 study.name, study.id, study.created, study.directory
-study.problem  # the ProblemSpec of study.json: parameters (bounds or choices, unit),
-# objectives (direction), constraints
+study.problem  # the ProblemSpec of study.json: parameters (kind, choices, unit, default)
+study.study  # the study as study.json records it: domains, objectives (direction), constraints
 study.outcomes  # how many trials ended how: feasible, infeasible, invalid, failed, ...
 study.pareto  # the numbers of the feasible valid trials on the Pareto front
 
@@ -1263,7 +1448,7 @@ and free of any strategy's types; `study.exhausted` says whether its strategy ha
 propose; `study.document` is `study.json` as a read-only mapping (without its locations
 for a study read from its JSON form, whose `directory` is `None`), and `study.scope` what it
 searches, the values it fixes and the criteria its trials are judged by. `optimize` returns the
-same. `load_study` raises `OptimizationError` for anything it cannot read or does not trust
+same. `load_results` raises `OptimizationError` for anything it cannot read or does not trust
 (above), and needs no strategy: Optuna is needed only to run or resume a study of its strategy.
 
 ### Trade-offs against a reference trial: `trade_offs`
@@ -1311,7 +1496,8 @@ Retrying interrupted trials, reusing the record of a candidate proposed twice, a
 `k4opt evaluate` records, other Optuna samplers and sampler options (those that keep state of
 their own, CMA-ES and NSGA-II, would keep it as a strategy of one's own does, which TPE, made
 from the ledger alone, does not need), a strategy per level (a strategy of one's own runs a
-problem without inner levels), letting the trials under way finish when a strategy fails, a
+study without inner levels), conditional search spaces, inner levels with several objectives or
+constraints of their own, letting the trials under way finish when a strategy fails, a
 typed view of a record's
 other measurements for a strategy, grids of evenly spaced points or of physical units, a characteristic `scale` per constraint, treating invalid candidates as
 infeasible, trials on other machines (a batch system), overrides for changed software, comparing

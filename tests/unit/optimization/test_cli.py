@@ -16,15 +16,26 @@ from k4opt.cli import main
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import RADIUS, evaluator_from, left_running
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
 
-def optimize(*argv: str) -> tuple[int, str, str]:
+GIVEN = f"test.trade_off={TRADE_OFF}"
+"""``--evaluator`` for the binding ``test.trade_off`` of the problems here."""
+
+
+def optimize(study: Path, *argv: str) -> tuple[int, str, str]:
+    """``k4opt optimize`` of the study file ``study``, measured by ``test.trade_off``."""
     out, err = io.StringIO(), io.StringIO()
-    code = main(["optimize", "--evaluator", TRADE_OFF, *argv], stdout=out, stderr=err)
+    code = main(["optimize", str(study), "--evaluator", GIVEN, *argv], stdout=out, stderr=err)
     return code, out.getvalue(), err.getvalue()
+
+
+def seeded(problem: Path) -> Path:
+    """The study of the one-document study ``problem``, run by Optuna seeded with 1."""
+    return write_study(problem, strategy="optuna", settings={"seed": 1})
 
 
 def test_the_command_prints_each_trial_and_the_study(
@@ -32,8 +43,8 @@ def test_the_command_prints_each_trial_and_the_study(
 ) -> None:
     pytest.importorskip("optuna")
     constraints = [{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}]
-    problem, output = write_problem(constraints=constraints), tmp_path / "s"
-    code, out, err = optimize(str(problem), "--trials", "3", "--seed", "1", "--output", str(output))
+    problem, output = seeded(write_problem(constraints=constraints)), tmp_path / "s"
+    code, out, err = optimize(problem, "--trials", "3", "--output", str(output))
     assert code == 0
     # a warning only if this checkout has uncommitted changes
     assert all("has uncommitted changes" in line for line in err.splitlines())
@@ -52,7 +63,7 @@ def test_the_command_prints_each_trial_and_the_study(
     assert "2 objective(s), 1 limit(s)" in lines[3]
     assert lines[4].startswith("trials:   3: 3 valid (")
     assert lines[5].startswith("pareto:   ")
-    code, out, _ = optimize(str(problem), "--trials", "1", "--resume", "--output", str(output))
+    code, out, _ = optimize(problem, "--trials", "4", "--resume", "--output", str(output))
     assert code == 0 and out.splitlines()[0].startswith("trial 3:")
 
 
@@ -64,9 +75,7 @@ def test_failed_candidates_are_reported_and_the_command_succeeds(
     problem = write_problem(
         evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}]
     )
-    code, out, _ = optimize(
-        str(problem), "--trials", "2", "--seed", "1", "--output", str(tmp_path / "s")
-    )
+    code, out, _ = optimize(seeded(problem), "--trials", "2", "--output", str(tmp_path / "s"))
     assert code == 0  # the budget was spent, whatever the candidates were
     first, _, *summary = out.splitlines()[2:]  # after the outline
     assert first.startswith("trial 0:   failed   test.trade_off failed: x = ")
@@ -79,12 +88,12 @@ def test_a_resume_prints_the_trials_it_recovers_first(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
-    grid = ("--strategy", "grid", "--grid", f"{RADIUS}=200,300,400")
-    code, _, _ = optimize(str(problem), "--trials", "1", *grid, "--output", str(output))
+    study_file = write_study(problem, grid={RADIUS: [200.0, 300.0, 400.0]})
+    code, _, _ = optimize(study_file, "--trials", "1", "--output", str(output))
     assert code == 0
     # as a session killed just after the grid proposed its second point leaves it
     left_running(output, problem, values={RADIUS: 300.0}, note={"point": 1})
-    code, out, _ = optimize(str(problem), "--trials", "1", "--resume", "--output", str(output))
+    code, out, _ = optimize(study_file, "--trials", "3", "--resume", "--output", str(output))
     assert code == 0
     recovered, new, *_ = out.splitlines()
     assert recovered == "trial 1:   interrupted  trial-000001  (recovered)"
@@ -95,53 +104,57 @@ def test_a_grid_is_previewed_run_in_order_and_ends_when_exhausted(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
-    grid = ("--strategy", "grid", "--grid", f"{RADIUS}=200,300.5,400")
-    code, out, err = optimize(str(problem), "--trials", "5", *grid, "--output", str(output))
+    grid = write_study(problem, grid={RADIUS: [200, 300.5, 400]})
+    code, out, err = optimize(grid, "--trials", "5", "--output", str(output))
     assert code == 0, err
     lines = out.splitlines()
-    assert lines[2] == f"grid: 3 points: {RADIUS} 200.0, 300.5, 400.0"
+    assert lines[0] == f"grid: 3 points: {RADIUS} 200, 300.5, 400"
     for line, value in zip(lines[3:6], ("200", "300.5", "400"), strict=True):
         assert line.startswith("trial ") and f"{RADIUS}={value} " in line
     assert lines[-1] == "strategy: exhausted: it has nothing more to propose"
-    code, out, err = optimize(str(problem), "--trials", "1", "--resume", "--output", str(output))
+    code, out, err = optimize(grid, "--trials", "6", "--resume", "--output", str(output))
     assert code == 0 and not out.startswith("trial ")  # nothing is left to propose
-    code, out, err = optimize(
-        str(problem), "--trials", "1", *grid, "--resume", "--output", str(output)
-    )
-    assert code == 1 and "keeps the strategy it was made with" in err
-    code, out, err = optimize(
-        str(problem), "--trials", "1", "--strategy", "grid", "--output", str(tmp_path / "t")
-    )
-    assert code == 1 and f"{RADIUS} is continuous, so the grid needs the values it takes" in err
+    other = write_study(problem, strategy="optuna", settings={"seed": 1})
+    code, out, err = optimize(other, "--trials", "6", "--resume", "--output", str(output))
+    assert code == 1 and "it was made with the strategy grid, not optuna" in err
+    continuous = write_study(problem, strategy="grid")
+    code, out, err = optimize(continuous, "--trials", "1", "--output", str(tmp_path / "t"))
+    assert code == 1 and f"{RADIUS}: a grid takes each value of a finite domain" in err
     assert not (tmp_path / "t").exists()
 
 
 def test_a_study_that_cannot_start_or_go_on_exits_1(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    problem, output = write_problem(), tmp_path / "s"
-    code, out, err = optimize(str(problem), "--trials", "1", "--resume", "--output", str(output))
+    problem, output = seeded(write_problem()), tmp_path / "s"
+    code, out, err = optimize(problem, "--trials", "1", "--resume", "--output", str(output))
     assert (code, out) == (1, "")
     assert err.startswith("k4opt: error: ") and "no study to resume" in err
+
+
+def test_a_binding_given_twice_is_refused_before_anything_runs(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    study, output = seeded(write_problem()), tmp_path / "s"
+    code, out, err = optimize(study, "--evaluator", GIVEN, "--output", str(output))
+    assert (code, out) == (1, "")
+    assert "--evaluator: 'test.trade_off' is given twice" in err
+    assert not output.exists()
 
 
 def test_workers_run_trials_at_once_and_are_no_part_of_the_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     pytest.importorskip("optuna")
-    problem, output = write_problem(), tmp_path / "s"
-    code, out, err = optimize(
-        str(problem), "--trials", "3", "--workers", "2", "--output", str(output)
-    )
+    problem, output = seeded(write_problem()), tmp_path / "s"
+    code, out, err = optimize(problem, "--trials", "3", "--workers", "2", "--output", str(output))
     assert code == 0, err
     assert [line.split()[2] for line in out.splitlines()[2:5]] == ["valid"] * 3
     code, _, err = optimize(
-        str(problem), "--trials", "1", "--workers", "1", "--resume", "--output", str(output)
+        problem, "--trials", "4", "--workers", "1", "--resume", "--output", str(output)
     )
     assert code == 0, err
-    code, out, err = optimize(
-        str(problem), "--trials", "1", "--workers", "0", "--output", str(output)
-    )
+    code, out, err = optimize(problem, "--trials", "1", "--workers", "0", "--output", str(output))
     assert code == 1
     assert "workers must be a positive integer, 'auto' or 'inline', got 0" in err
 
@@ -163,8 +176,8 @@ def test_the_command_runs_each_trial_in_a_worker_unless_told_inline(
     execution: dict[str, object],
 ) -> None:
     pytest.importorskip("optuna")
-    problem, output = write_problem(), tmp_path / "s"
-    code, _, err = optimize(str(problem), "--trials", "1", *flags, "--output", str(output))
+    problem, output = seeded(write_problem()), tmp_path / "s"
+    code, _, err = optimize(problem, "--trials", "1", *flags, "--output", str(output))
     assert code == 0, err
     summary = json.loads((output / "trial-000000" / "summary.json").read_text())
     assert summary["environment"]["observed"]["execution"] == execution
@@ -175,21 +188,25 @@ def test_the_command_observes_as_it_is_told(
 ) -> None:
     pytest.importorskip("optuna")
     simulation.install(monkeypatch)
-    problem, output = write_problem(), tmp_path / "s"
+    problem, output = seeded(write_problem()), tmp_path / "s"
     flags = ("--trials", "1", "--workers", "inline", "--observe", "none")
-    code, _, err = optimize(str(problem), *flags, "--output", str(output))
+    code, _, err = optimize(problem, *flags, "--output", str(output))
     assert code == 0, err
     summary = json.loads((output / "trial-000000" / "summary.json").read_text())
     stages = [stage for part in summary["samples"].values() for stage in part["stages"].values()]
     assert all(stage["observed"]["level"] == "none" for stage in stages if "argv" in stage)
 
 
-def test_a_missing_budget_is_a_usage_error(
+def test_a_study_without_a_budget_needs_one_on_the_command_line(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    with pytest.raises(SystemExit) as info:
-        optimize(str(write_problem()), "--output", str(tmp_path / "s"))
-    assert info.value.code == 2
+    code, out, err = optimize(seeded(write_problem()), "--output", str(tmp_path / "s"))
+    assert (code, out) == (1, "") and "trials" in err
+    assert not (tmp_path / "s").exists()
+    # a problem is no study to optimize: it has no search domains or objectives
+    problem = write_problem().with_name("problem.problem.yaml")
+    code, out, err = optimize(problem, "--trials", "1", "--output", str(tmp_path / "s"))
+    assert (code, out) == (1, "") and "is not a k4opt study schema" in err
 
 
 def _python(code: str) -> subprocess.CompletedProcess[str]:
@@ -208,14 +225,16 @@ def test_without_optuna_only_its_strategy_needs_it(
 ) -> None:
     problem = write_problem()
     blocked = "import sys; sys.modules['optuna'] = None; from k4opt.cli import main; "
-    command = f"'optimize', '{problem}', '--evaluator', '{TRADE_OFF}', '--trials', '2'"
+    flags = f"'--evaluator', '{GIVEN}', '--trials', '2'"
+    command = f"'optimize', '{seeded(problem)}', {flags}"
     run = _python(blocked + f"sys.exit(main([{command}, '--output', '{tmp_path / 's'}']))")
     assert run.returncode == 1
     assert "the strategy optuna needs Optuna, which is not installed: pip install" in run.stderr
-    assert "--strategy grid needs no Optuna" in run.stderr
+    assert "a grid (strategy: {name: grid}) needs no Optuna" in run.stderr
     assert not (tmp_path / "s").exists()
-    grid = f"'--strategy', 'grid', '--grid', '{RADIUS}=200,300'"
-    run = _python(blocked + f"sys.exit(main([{command}, {grid}, '--output', '{tmp_path / 'g'}']))")
+    grid = write_study(problem, grid={RADIUS: [200.0, 300.0]})
+    command = f"'optimize', '{grid}', {flags}"
+    run = _python(blocked + f"sys.exit(main([{command}, '--output', '{tmp_path / 'g'}']))")
     assert run.returncode == 0, run.stderr
     for action in ("'show', ", "'trial', ", "'export', '--format', 'json', "):
         run = _python(blocked + f"sys.exit(main(['study', {action}'{tmp_path / 'g'}', '1']))")
@@ -262,12 +281,10 @@ ODD = """
 def test_study_show_trial_and_export_read_a_study_and_change_nothing(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    from k4opt.optimization import optimize as run
-
     constraints = [{"stage": "analysis", "metric": "a", "max": 400, "unit": "mm"}]
     problem, output = write_problem(constraints=constraints), tmp_path / "s"
     odd = evaluator_from(tmp_path / "evaluators", "odd", ODD)
-    run(
+    optimize_problem(
         problem,
         [odd],
         output,
@@ -287,7 +304,7 @@ def test_study_show_trial_and_export_read_a_study_and_change_nothing(
     assert lines[2] == f"directory:  {output}"
     assert lines[3] == "strategy:   grid of 6 points, exhausted: it has nothing more to propose"
     assert lines[4] == (
-        f"parameters: {RADIUS}  continuous [100.0, 600.0]  "
+        f"parameters: {RADIUS}  continuous {{150.0, 250.0, 350.0, 450.0, 500.0, 600.0}}  "
         "(geometry constants.InnerTracker_Barrel_radius_1, evaluator test.trade_off: x)"
     )
     assert lines[5:7] == [
@@ -336,9 +353,7 @@ def test_a_warning_shows_what_the_study_holds_escaped(
 ) -> None:
     pytest.importorskip("optuna")
     output = tmp_path / "s"
-    code, _, _ = optimize(
-        str(write_problem()), "--trials", "1", "--seed", "1", "--output", str(output)
-    )
+    code, _, _ = optimize(seeded(write_problem()), "--trials", "1", "--output", str(output))
     assert code == 0
     moved = tmp_path / "study\x1b[2J"  # a directory name that would clear the screen
     output.rename(moved)
@@ -353,9 +368,7 @@ def test_study_commands_say_what_they_cannot_read(
 ) -> None:
     pytest.importorskip("optuna")
     output = tmp_path / "s"
-    code, _, _ = optimize(
-        str(write_problem()), "--trials", "2", "--seed", "1", "--output", str(output)
-    )
+    code, _, _ = optimize(seeded(write_problem()), "--trials", "2", "--output", str(output))
     assert code == 0
     code, out, err = study("trial", str(output), "7")
     assert (code, out) == (1, "")

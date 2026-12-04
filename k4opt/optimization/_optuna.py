@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any, Literal, cast
 
 import optuna
@@ -38,7 +38,7 @@ from k4opt.optimization._proposal import Answer, Feedback, Proposal
 from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._strategy import session_seed
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem import ProblemSpec
+from k4opt.problem import Domain, ProblemSpec
 
 NAME = "optuna"
 STARTUP_TRIALS = 10  # random proposals until this many trials are COMPLETE
@@ -60,28 +60,26 @@ def _float_bound(name: str, value: int | float) -> float:
     return bound
 
 
-def search_space(
-    spec: ProblemSpec, searched: Collection[str] | None = None
-) -> dict[str, BaseDistribution]:
-    """The distribution of each parameter ``searched`` (every one, by default), by name, in
-    problem order.
+def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, BaseDistribution]:
+    """The distribution of each parameter searched in ``domains`` (by name), in problem order.
 
-    Continuous parameters are sampled uniformly between their bounds, with no log scale and no
-    step; their bounds must be floats exactly, and so must their range. Integer bounds must stay
-    within 2**53, below which the sampler's floats hold every integer. A categorical parameter
-    takes one of its declared choices, as declared.
+    A parameter searched in bounds is sampled uniformly between them, with no log scale and no
+    step; continuous bounds must be floats exactly, and so must their range; integer bounds must
+    stay within 2**53, below which the sampler's floats hold every integer. A parameter searched
+    in choices (categorical, or a finite set of numbers) takes one of them, as the study gives
+    them: a whole number stays the integer it is, which no float rounds into its neighbor.
     """
     space: dict[str, BaseDistribution] = {}
     for parameter in spec.parameters:
         name = parameter.name
-        if searched is not None and name not in searched:
+        domain = domains.get(name)
+        if domain is None:
             continue
-        if parameter.kind == "categorical":
-            assert parameter.choices is not None
-            space[name] = CategoricalDistribution(list(parameter.choices))
+        if domain.choices is not None:
+            space[name] = CategoricalDistribution(list(domain.choices))
             continue
-        assert parameter.bounds is not None
-        low, high = parameter.bounds
+        assert domain.bounds is not None
+        low, high = domain.bounds
         if parameter.kind == "integer":
             if max(abs(low), abs(high)) > _EXACT_INTEGERS:
                 raise OptimizationError(
@@ -111,7 +109,7 @@ def config(scope: StudyScope, seed: int) -> dict[str, Any]:
         },
         "distributions": {
             key: json.loads(distribution_to_json(distribution))
-            for key, distribution in search_space(scope.spec, scope.searched).items()
+            for key, distribution in search_space(scope.spec, scope.domains).items()
         },
     }
 
@@ -168,7 +166,7 @@ class TPE:
     for the session from the trials so far."""
 
     def __init__(self, scope: StudyScope, recorded: Mapping[str, Any]) -> None:
-        self._space = search_space(scope.spec, scope.searched)
+        self._space = search_space(scope.spec, scope.domains)
         self._directions = cast(list[Literal["minimize", "maximize"]], scope.directions)
         self._seed = _seed(recorded)
         # until its first proposal: each trial it was told, its values and how it ended

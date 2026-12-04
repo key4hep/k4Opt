@@ -24,9 +24,10 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import OptimizationError, load_study, optimize
+from k4opt.optimization import OptimizationError, load_results
 from k4opt.optimization._ledger import LedgerWriter
 from tests.support.evaluators import trade_off
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import RADIUS, ledger
 from tests.unit.optimization.test_resume import rejecting
 
@@ -123,7 +124,9 @@ def _study(problem: Path, output: Path, kind: str, name: str, strategy: str, **k
         else:
             pytest.importorskip("optuna")
             kwargs["seed"] = 2
-    return optimize(problem, _evaluators(kind), output, trials=TRIALS, **kwargs)
+    # a resume goes to as many more trials than the study has, interrupted ones included
+    total = {"more": TRIALS} if kwargs.get("resume") else {"trials": TRIALS}
+    return optimize_problem(problem, _evaluators(kind), output, **total, **kwargs)
 
 
 def _accounted(output: Path, strategy: str, name: str, before: int, where: str) -> None:
@@ -187,7 +190,7 @@ def clean(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str, str], _Cle
             patch.setenv("KEY4HEP_STACK", str(VIEW))
             with _writes(None, "sigterm") as writes:
                 _study(problem, root / "clean", kind, name, strategy)
-            statuses = {t.status for t in load_study(root / "clean").trials}
+            statuses = {t.status for t in load_results(root / "clean").trials}
         assert len(writes) <= LINES, f"{name} with {strategy} writes {len(writes)} lines"
         made[name, strategy] = _Clean(problem, list(writes), statuses)
         return made[name, strategy]
@@ -223,11 +226,11 @@ def test_an_interrupt_at_any_write_leaves_a_readable_and_resumable_study(
     (output / ".lock").unlink(missing_ok=True)  # a kill leaves it
     if at == 0 and how != "synced":  # its ledger names no study: a resume sets it up
         with pytest.raises(OptimizationError, match="never set up"):
-            load_study(output)
+            load_results(output)
         before = 0
     else:
         try:
-            read = load_study(output)
+            read = load_results(output)
         except Exception as exc:  # pragma: no cover - the failure is the message
             pytest.fail(f"{where}: load_study refuses the study: {exc}")
         assert {t.status for t in read.trials} <= {*statuses, "interrupted", "running"}, where
@@ -238,7 +241,7 @@ def test_an_interrupt_at_any_write_leaves_a_readable_and_resumable_study(
     except Exception as exc:  # pragma: no cover - the failure is the message
         pytest.fail(f"{where}: the resume refuses the study: {exc}")
     assert "running" not in {t.status for t in resumed.trials}, where
-    final = load_study(output)
+    final = load_results(output)
     assert final.to_dict() == resumed.to_dict(), where
     assert {t.status for t in final.trials} <= {*statuses, "interrupted"}, where
     # what the interrupted session left running, the resume ended: those, and only those
@@ -437,9 +440,9 @@ def reference(tmp_path_factory: pytest.TempPathFactory) -> _Reference:
         patch.setenv("K4GEO", str(MINI_GEO))
         patch.setenv("KEY4HEP_STACK", str(VIEW))
         study = {"strategy": adaptive}
-        optimize(problem, [trade_off()], root / "clean", trials=2 * TRIALS, **study)
+        optimize_problem(problem, [trade_off()], root / "clean", trials=2 * TRIALS, **study)
         with _stateful_writes(None, "sigkill") as writes:
-            optimize(problem, [trade_off()], root / "once", trials=TRIALS, **study)
+            optimize_problem(problem, [trade_off()], root / "once", trials=TRIALS, **study)
     assert "state file" in writes and "state" in writes and len(writes) <= WRITES
     calls = sys.modules[adaptive.__module__].CALLS
     return _Reference(problem, adaptive, calls, list(writes), _history(root / "clean"))
@@ -461,11 +464,11 @@ def test_an_interrupt_at_any_write_of_a_stateful_strategy_restores_what_it_commi
     stops = interrupt.get(how, Killed)
 
     def study(output: Path, trials: int, resume: bool = False) -> Any:
-        return optimize(
+        return optimize_problem(
             reference.problem,
             [trade_off()],
             output,
-            trials=trials,
+            **budget(trials, resume),
             strategy=reference.strategy,
             resume=resume,
         )

@@ -13,10 +13,11 @@ import pytest
 import yaml
 
 from k4opt.errors import K4OptError
-from k4opt.optimization import OptimizationError, load_study, optimize
+from k4opt.optimization import OptimizationError, load_results
 from k4opt.optimization._show import render_trial
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import GUN, summary
 
 
@@ -52,7 +53,13 @@ def analysis_problem(write_problem: Callable[..., Path]) -> Path:
 
 
 def _optimize(problem: Path, output: Path, trials: int, **kwargs: Any) -> Any:
-    return optimize(problem, [cell_count(), candidate_check()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem,
+        [cell_count(), candidate_check()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
+    )
 
 
 def _reused(study: Path, number: int) -> dict[str, Any] | None:
@@ -77,7 +84,7 @@ def test_the_trials_of_a_study_reuse_its_one_simulation_also_after_a_resume(
     assert len(fake.calls) == 1
     assert [t.status for t in resumed.trials] == ["valid"] * 5
     assert _reused(output, 4)["record"] == made  # type: ignore[index]
-    assert [t.status for t in load_study(output).trials] == ["valid"] * 5
+    assert [t.status for t in load_results(output).trials] == ["valid"] * 5
 
 
 def test_a_stage_that_reused_an_output_ran_nothing_and_has_no_time(
@@ -85,7 +92,7 @@ def test_a_stage_that_reused_an_output_ran_nothing_and_has_no_time(
 ) -> None:
     simulation.install(monkeypatch)
     _optimize(analysis_problem, tmp_path / "s", 3, seed=1)
-    results = load_study(tmp_path / "s")
+    results = load_results(tmp_path / "s")
     # its record says 0 s, which a median of the stage's times must not count
     assert summary(tmp_path / "s", 1)["samples"]["gamma"]["stages"]["simulation"]["reused"]
     assert ["gamma/simulation" in t.stage_seconds for t in results.trials] == [True, False, False]
@@ -117,7 +124,7 @@ def test_a_trial_says_what_its_stages_used_and_a_published_study_does_not(
 ) -> None:
     output = tmp_path / "s"
     _optimize(analysis_problem, output, 1, seed=1)
-    study = load_study(output)
+    study = load_results(output)
     out = io.StringIO()
     render_trial(study, study.trials[0], out)
     (line,) = [text for text in out.getvalue().splitlines() if "gamma/simulation: " in text]
@@ -158,4 +165,4 @@ def test_a_study_whose_input_changed_is_not_resumed(
     private.write_text('{"scale": 2}\n')
     with pytest.raises(K4OptError, match=f"{private}, read by the study's trials, changed"):
         _optimize(analysis_problem, output, 1, resume=True)
-    assert len(load_study(output).trials) == 2  # nothing added
+    assert len(load_results(output).trials) == 2  # nothing added

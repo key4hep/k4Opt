@@ -12,11 +12,12 @@ import yaml
 
 from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, replicate_seed, validate_candidate
+from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.models import Stage, StageDestination
-from k4opt.problem.plan import Kind, plan_tasks, rejecting
+from k4opt.problem.plan import Kind, judged_plan, rejecting
 from tests.support.problems import two_samples
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "problem"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 CLD = {
     "executor": "k4run",
     "directory": "$CLDCONFIG/share/CLDConfig",
@@ -30,9 +31,7 @@ CLD = {
 def reco(doc: dict[str, Any]) -> dict[str, Any]:
     """``doc`` whose evaluator reads a reconstruction of the simulation."""
     doc["samples"]["gamma"]["reconstruction"] = {**CLD, "cms": 91}
-    doc["evaluators"][0]["stage"] = "reconstruction"
-    for item in (*doc["objectives"], *doc["constraints"]):
-        item["stage"] = "reconstruction"
+    doc["evaluators"]["calo.single_particle_shower"]["stage"] = "reconstruction"
     return doc
 
 
@@ -46,7 +45,7 @@ def test_a_reconstruction_reads_the_simulation_and_keeps_its_options(reco: dict[
     stage = problem.samples["gamma"].stages["reconstruction"]
     assert (stage.executor, stage.events, stage.seed) == ("k4run", None, None)
     assert dict(stage.options) == {**{k: v for k, v in CLD.items() if k != "executor"}, "cms": 91}
-    plan = plan_tasks(problem.samples, problem.evaluators, references=problem.references)
+    plan = judged_plan(problem)
     assert [task.id.label for task in plan.of(Kind.STAGE)] == [
         "gamma/generation",
         "gamma/simulation",
@@ -73,7 +72,6 @@ def test_a_parameter_cannot_set_the_seed_the_reconstruction_has(reco: dict[str, 
     reco["samples"]["gamma"]["reconstruction"]["seed"] = 42
     reco["parameters"]["random_input"] = {
         "type": "integer",
-        "bounds": [1, 100],
         "targets": {"reconstruction": "seed"},
     }
     reject(reco, "'seed' is a key of the stage itself, not an option of its executor")
@@ -180,7 +178,6 @@ def test_what_a_parameter_cannot_set_in_a_reconstruction(
     del reco["samples"]["gamma"]["reconstruction"]["cms"]
     reco["parameters"]["x"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
         "targets": {"reconstruction": target},
         **({"unit": unit} if unit else {}),
     }
@@ -191,7 +188,6 @@ def test_a_parameter_sets_a_key_of_a_map_of_the_job(reco: dict[str, Any]) -> Non
     key = "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]"
     reco["parameters"]["mip_threshold"] = {
         "type": "continuous",
-        "bounds": [0.1, 5.0],
         "targets": {"reconstruction": key},
     }
     problem = parse_problem(reco)
@@ -215,18 +211,24 @@ def test_a_flag_cannot_be_switched_off_so_a_boolean_parameter_is_refused_at_fals
         "choices": [True, False],
         "targets": {"reconstruction": "truthTracking"},
     }
-    reject(
-        reco,
-        "parameters.truth: at its choice False, samples.gamma.reconstruction.truthTracking: "
-        "false cannot be passed",
-    )
+    problem = parse_problem(reco)  # a value that exists: whether a study may search it is checked
+    (truth,) = (p for p in problem.parameters if p.name == "truth")
+    with pytest.raises(
+        ProblemConfigError,
+        match=re.escape(
+            "parameters.truth: at its choice False, samples.gamma.reconstruction.truthTracking: "
+            "false cannot be passed"
+        ),
+    ):
+        check_domains(problem, {"truth": domain_of(truth, {}, "optimization.parameters.truth")})
+    check_domains(problem, {"truth": domain_of(truth, {"choices": [True]}, "truth")})
 
 
 def test_a_reconstruction_rejects_candidates_only_where_a_parameter_sets_its_arguments(
     reco: dict[str, Any],
 ) -> None:
     problem = parse_problem(reco)
-    plan = plan_tasks(problem.samples, problem.evaluators, references=problem.references)
+    plan = judged_plan(problem)
     labels = [task.label for task in rejecting(plan, problem.samples, problem.parameters)]
     assert labels == ["gamma/calo.single_particle_shower"]
     del reco["samples"]["gamma"]["reconstruction"]["cms"]
@@ -236,6 +238,6 @@ def test_a_reconstruction_rejects_candidates_only_where_a_parameter_sets_its_arg
         "targets": {"reconstruction": "cms"},
     }
     problem = parse_problem(reco)
-    plan = plan_tasks(problem.samples, problem.evaluators, references=problem.references)
+    plan = judged_plan(problem)
     labels = [task.label for task in rejecting(plan, problem.samples, problem.parameters)]
     assert labels == ["gamma/reconstruction", "gamma/calo.single_particle_shower"]

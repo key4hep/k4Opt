@@ -1,0 +1,9 @@
+# Search the cell size of problem.yaml for the largest ECAL response, 20 trials in all.
+schema_version: k4opt.study/v1alpha1
+problem: problem.yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 20.0]}
+  objectives:
+    - {evaluator: response, stage: simulation, metric: ecal_barrel.response, direction: maximize}
+  trials: 20

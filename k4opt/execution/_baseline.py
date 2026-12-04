@@ -61,7 +61,7 @@ class Baseline:
     the stages read with their identities by where they are named (``files``), what the
     geometry's external references read (``externals``), what a record says of each
     implementation (``taken``) and of the process (``process``: k4opt's code and the
-    environment), and the implementations by name (``classes``)."""
+    environment), and the implementations by binding (``classes``)."""
 
     __slots__ = (
         "_inputs",
@@ -172,7 +172,7 @@ class Baseline:
         )
         check_code()
         assert isinstance(process, Mapping)
-        classes = {b.declared.declaration.name: b.implementation for b in binding.evaluators}
+        classes = {b.entry.binding: b.implementation for b in binding.evaluators}
         for found in binding.edits:  # the values were found in the files identified here
             held = files.get(found.label, (None, None))[1]
             if held is None or plain(held) != plain(found.source):
@@ -198,7 +198,17 @@ class Baseline:
         process = thaw(self.process)
         assert isinstance(process, dict)
         return {
-            "problem": {"path": str(self.path), "definition": self.spec.to_dict()},
+            "problem": {
+                "path": str(self.path),
+                # where its workspace is, and the files it was composed of: locations and
+                # provenance, never compared
+                "root": str(self.problem.root),
+                "sources": [
+                    {"name": s.name, "path": s.path, "bytes": s.bytes, "sha256": s.sha256}
+                    for s in self.problem.sources
+                ],
+                "definition": self.spec.to_dict(),
+            },
             "inputs": {
                 label: {"path": str(file), **(identity or {})}
                 for label, (file, identity) in self.files.items()

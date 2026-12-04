@@ -12,17 +12,18 @@ aliases the stored state.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from k4opt.frozen import FrozenMap, Json, thaw
+from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.xmlio import Edit
+from k4opt.yamlio import Source
 
 SCHEMA_VERSION = "k4opt.problem/v1alpha1"
 
@@ -124,26 +125,32 @@ samples, a value in a file of such a stage or a setting of an evaluator binding.
 
 @dataclass(frozen=True, slots=True)
 class Parameter:
-    """A quantity that varies between candidates: its search domain, and where its value goes.
+    """A quantity of the scientific system that a candidate gives a value, and where it goes.
 
     ``name`` identifies it in the problem: candidates, records and optimizers key its value by
-    it. ``continuous`` and ``integer`` parameters have inclusive ``bounds``; ``categorical``
-    ones have ``choices``. ``unit`` is the unit of the numbers in ``bounds``. ``targets`` holds
+    it. Its ``kind`` says what values it takes: any number (``continuous``), any integer
+    (``integer``) or one of its ``choices`` (``categorical``: the values that exist, which also
+    fix their type). Which values a study searches is the study's (:class:`Domain`), never the
+    problem's. ``default`` is its reference value, if it has one: what a candidate that gives it
+    no value, and a study that neither searches nor fixes it, takes; with ``geometry_default``
+    (``default: geometry``), the value the geometry it starts from holds where the parameter sets
+    it, read when the problem is loaded with its geometry
+    (:attr:`ResolvedProblem.defaults`). ``unit`` is the unit of its numbers. ``targets`` holds
     every destination its value is written into, at least one, grouped by kind in the order the
     problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage and
     values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of evaluators
-    (``{value, unit}`` with a unit). The domain says nothing about a destination, and the
-    destinations nothing about the domain. ``title`` is what a reader is
-    shown instead of the name (``ECAL cell size``), if given; nothing else reads it.
+    (``{value, unit}`` with a unit). ``title`` is what a reader is shown instead of the name
+    (``ECAL cell size``), if given; nothing else reads it.
     """
 
     name: str
     kind: ParameterKind
     targets: tuple[Destination, ...]
-    bounds: tuple[Number, Number] | None = None
     choices: tuple[str | bool | Number, ...] | None = None
     unit: str | None = None
     title: str | None = None
+    default: str | bool | Number | None = None
+    geometry_default: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "targets", tuple(self.targets))
@@ -154,12 +161,14 @@ class Parameter:
         ``{file, xpath, samples}`` for a value in a file of a stage (its samples listed), the
         setting of an evaluator binding; a list where a kind has several."""
         data = _titled(self.title) | {"type": self.kind}
-        if self.bounds is not None:
-            data["bounds"] = list(self.bounds)
         if self.choices is not None:
             data["choices"] = list(self.choices)
         if self.unit is not None:
             data["unit"] = self.unit
+        if self.geometry_default:
+            data["default"] = "geometry"
+        elif self.default is not None:
+            data["default"] = self.default
         grouped: dict[str, list[object]] = {}
         settings: dict[str, list[object]] = {}
         for destination in self.targets:
@@ -187,6 +196,39 @@ class Parameter:
         return data
 
 
+@dataclass(frozen=True, slots=True)
+class Domain:
+    """The values a study searches of a parameter: an interval, ``bounds`` (inclusive, of a
+    continuous or integer parameter), or a finite set, ``choices`` (of any kind: for a continuous
+    parameter, the representation it is searched through). Exactly one of them. Owned by a study;
+    the values must be ones the parameter takes (:func:`k4opt.problem.candidate.validate_value`)."""
+
+    bounds: tuple[Number, Number] | None = None
+    choices: tuple[str | bool | Number, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if (self.bounds is None) == (self.choices is None):
+            raise ValueError("a domain has bounds or choices, one of them")
+        if self.bounds is not None:
+            object.__setattr__(self, "bounds", tuple(self.bounds))
+        if self.choices is not None:
+            object.__setattr__(self, "choices", tuple(self.choices))
+
+    @property
+    def edges(self) -> tuple[str | bool | Number, ...]:
+        """What the domain's checks try: both ends of its bounds, or every one of its choices."""
+        if self.bounds is not None:
+            return self.bounds
+        assert self.choices is not None
+        return self.choices
+
+    def to_dict(self) -> dict[str, object]:
+        if self.bounds is not None:
+            return {"bounds": list(self.bounds)}
+        assert self.choices is not None
+        return {"choices": list(self.choices)}
+
+
 def _one(items: list[object]) -> object:
     """A list of targets of one kind as a problem writes it: the target alone if it is one."""
     return items[0] if len(items) == 1 else items
@@ -194,35 +236,38 @@ def _one(items: list[object]) -> object:
 
 @dataclass(frozen=True, slots=True)
 class EvaluatorSpec:
-    """One evaluator of a problem: a binding of an implementation, with its settings.
+    """One binding of an evaluator implementation in a problem, with its settings.
 
-    ``name`` and ``version`` must equal those of the implementation that measures, and so must
-    ``stage``, the pipeline stage it reads (``None``: it reads none). ``binding`` names this use
-    of the implementation (``as:`` in the problem, its ``name`` when not given): objectives,
-    constraints, records and run directories refer to it, so one implementation can be bound
-    several times with other settings. An evaluator that reads a stage measures each of its
-    ``samples`` on its own, from the stage of that sample; one that reads none measures the
-    candidate once, and has no samples. ``collections`` names the collection of that stage's file
-    for each role the evaluator declares; ``settings`` is owned by that evaluator's contract.
-    A combined evaluator reads no stage either, but ``roles``: the items each of its roles reads,
-    by role, in the order the problem gives them. ``required`` makes the candidate's status
-    depend on each of its evaluations, as on one an objective or a constraint names; an
-    evaluation that none of them needs is a diagnostic, recorded but not deciding the status.
-    ``timeout`` is how many seconds each of its evaluations may take, its instance's creation
-    included (``None``: the problem's ``timeout``, if any): one that takes longer is stopped, and
-    fails.
+    ``binding`` is its name in the problem (the key of its entry): tasks, records, run
+    directories, parameter targets and metrics name it. ``implementation`` names the class that
+    measures, ``FILE.py:Class`` (relative to the workspace root) or ``package.module:Class``,
+    ``None`` if the caller gives it; it is never imported here, and the class's own ``name``,
+    ``version`` and contract are what it declares, recorded when it runs. ``version``, if given,
+    is the version the class must declare. ``stage`` is the pipeline stage it reads (``None``: it
+    reads none), needed to plan its tasks without its class. An evaluator that reads a stage
+    measures each of its ``samples`` on its own, from the stage of that sample; one that reads
+    none measures the candidate once, and has no samples. A binding whose samples have settings
+    of their own is several entries of one binding, each with its samples. ``collections`` names
+    the collection of that stage's file for each role the evaluator declares; ``settings`` is
+    owned by that evaluator's contract. A combined evaluator reads no stage either, but
+    ``roles``: the items each of its roles reads, by role, in the order the problem gives them.
+    ``required`` makes the candidate's status depend on each of its evaluations, as on one an
+    objective or a constraint names; an evaluation that none of them needs is a diagnostic,
+    recorded but not deciding the status. ``timeout`` is how many seconds each of its evaluations
+    may take, its instance's creation included (``None``: the problem's ``timeout``, if any): one
+    that takes longer is stopped, and fails.
     """
 
-    name: str
-    version: str
+    binding: str
     settings: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     stage: str | None = None
     collections: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
-    binding: str = ""
     samples: tuple[str, ...] = ()
     roles: Mapping[str, tuple[Reference, ...]] = field(default_factory=lambda: FrozenMap({}))
     required: bool = False
     timeout: Number | None = None
+    implementation: str | None = None
+    version: str | None = None
 
     def __post_init__(self) -> None:
         # Direct construction gets the same defensive copy as parsing does.
@@ -233,8 +278,6 @@ class EvaluatorSpec:
         object.__setattr__(self, "samples", tuple(self.samples))
         roles = {role: tuple(items) for role, items in self.roles.items()}
         object.__setattr__(self, "roles", FrozenMap(roles))
-        if not self.binding:
-            object.__setattr__(self, "binding", self.name)
 
     @property
     def reads(self) -> tuple[Reference, ...]:
@@ -242,10 +285,13 @@ class EvaluatorSpec:
         return tuple(dict.fromkeys(item for items in self.roles.values() for item in items))
 
     def to_dict(self) -> dict[str, object]:
-        data: dict[str, object] = {"name": self.name}
-        if self.binding != self.name:
-            data["as"] = self.binding
-        data["version"] = self.version
+        """The entry as a problem writes it, but for its binding, which keys it; its samples as
+        a list (:meth:`ProblemSpec.to_dict` writes several entries of one binding as one)."""
+        data: dict[str, object] = {}
+        if self.implementation is not None:
+            data["implementation"] = self.implementation
+        if self.version is not None:
+            data["version"] = self.version
         if self.stage is not None:
             data["stage"] = self.stage
         if self.samples:
@@ -524,9 +570,10 @@ class Constraint:
 
 @dataclass(frozen=True, slots=True)
 class Criteria:
-    """How a candidate is judged at one level of an optimization: the ``objectives`` it is
-    scored by and the ``constraints`` its feasibility is judged by (:meth:`ProblemSpec.criteria`).
-    """
+    """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
+    ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem.
+    A study's (:mod:`k4opt.optimization`), never the problem's: the problem says what is
+    measured, a study what is optimized of it."""
 
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...] = ()
@@ -537,32 +584,18 @@ class Criteria:
         refs = [o.ref for o in self.objectives] + [c.ref for c in self.constraints]
         return tuple(dict.fromkeys(refs))
 
-
-@dataclass(frozen=True, slots=True)
-class Level:
-    """One level of a nested optimization (the problem's ``optimization`` block): the
-    ``parameters`` it searches, and, for each candidate of the level above, a study of them of
-    ``trials`` trials whose best trial by ``objective`` stands for that candidate. The top level
-    has neither ``trials`` (its budget is the run's) nor ``objective`` (the problem's objectives
-    judge it); ``inner`` is the level below, if any."""
-
-    parameters: tuple[str, ...]
-    trials: int | None = None
-    objective: Objective | None = None
-    inner: Level | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "parameters", tuple(self.parameters))
-
     def to_dict(self) -> dict[str, object]:
-        data: dict[str, object] = {"parameters": list(self.parameters)}
-        if self.trials is not None:
-            data["trials"] = self.trials
-        if self.objective is not None:
-            data["objective"] = self.objective.to_dict()
-        if self.inner is not None:
-            data["inner"] = self.inner.to_dict()
-        return data
+        """What a record holds of them: each objective and constraint as a problem writes it."""
+        return {
+            "objectives": [objective.to_dict() for objective in self.objectives],
+            "constraints": [constraint.to_dict() for constraint in self.constraints],
+        }
+
+
+def measured(criteria: Iterable[Criteria]) -> tuple[MetricRef, ...]:
+    """The metrics any of ``criteria`` judges by, each once: every one an evaluation must carry
+    when it is valid, whichever of them it is judged by."""
+    return tuple(dict.fromkeys(ref for each in criteria for ref in each.references))
 
 
 def fixed_events(samples: Mapping[str, Sample]) -> str | None:
@@ -587,79 +620,31 @@ def fixed_events(samples: Mapping[str, Sample]) -> str | None:
 class ProblemSpec:
     """A validated problem definition (``k4opt.problem/v1alpha1``).
 
-    Built by :func:`k4opt.problem.load_problem`, which also checks that its geometry targets
-    resolve, or by :func:`k4opt.problem.parse_problem`, which only validates the document. Nothing
-    here claims that an evaluator or metric is defined, or that the ranges make scientific
-    sense.
+    A problem says what can be evaluated and how it is measured: its parameters (what values
+    exist, where they go, their reference values), its samples and their stages, and the
+    evaluators that measure them. What to optimize (search domains, objectives, constraints) is a
+    study's (:mod:`k4opt.optimization`). Built by :func:`k4opt.problem.load_problem`, which also
+    checks that its geometry targets resolve, or by :func:`k4opt.problem.parse_problem`, which
+    only validates the document. Nothing here claims that an evaluator or metric is defined.
     """
 
     # the starting detector description: a compact file, relative to the k4geo tree
     geometry: str
     parameters: tuple[Parameter, ...]
     evaluators: tuple[EvaluatorSpec, ...]
-    objectives: tuple[Objective, ...]
     samples: Mapping[str, Sample] = field(default_factory=lambda: FrozenMap({}))
-    constraints: tuple[Constraint, ...] = ()
     name: str | None = None
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
-    # the levels of a nested optimization, the top one first; None for an ordinary one
-    optimization: Level | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
 
     @property
-    def levels(self) -> tuple[Level, ...]:
-        """The levels of the optimization, the top one first; none without ``optimization``."""
-        found, level = [], self.optimization
-        while level is not None:
-            found.append(level)
-            level = level.inner
-        return tuple(found)
-
-    @property
-    def depth(self) -> int:
-        """How many levels lie below the top one: 0 for an ordinary optimization."""
-        return max(len(self.levels) - 1, 0)
-
-    def parameters_of(self, level: int = 0) -> tuple[str, ...]:
-        """The parameters a study at ``level`` searches: those of the level, or every parameter
-        of a problem without levels."""
-        if not self.levels:
-            return tuple(parameter.name for parameter in self.parameters)
-        return self.levels[level].parameters
-
-    def check_level(self, level: object) -> int:
-        """``level`` as a level of the problem: an integer from 0 (the top) to :attr:`depth`.
-        Raises :class:`ValueError` for anything else (``True`` is no level)."""
-        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= self.depth:
-            raise ValueError(f"level {level!r}: the problem's levels are 0 to {self.depth}")
-        return level
-
-    def criteria(self, level: int = 0) -> Criteria:
-        """How a candidate is judged at ``level``: by the problem's objectives at the top
-        (``0``), by the level's ``objective`` below; by the problem's constraints at every level.
-        Raises :class:`ValueError` for a level the problem does not have (:meth:`check_level`)."""
-        if self.check_level(level) == 0:
-            return Criteria(self.objectives, self.constraints)
-        objective = self.levels[level].objective
-        assert objective is not None  # parse_problem: every inner level has one
-        return Criteria((objective,), self.constraints)
-
-    @property
-    def references(self) -> tuple[MetricRef, ...]:
-        """The metrics the objectives and constraints name, each once, objectives first: those
-        the top level judges by (:meth:`criteria`)."""
-        return self.criteria(0).references
-
-    @property
-    def measured(self) -> tuple[MetricRef, ...]:
-        """The metrics any level judges by, each once: every one an evaluation must carry when
-        it is valid, whatever level it was made for."""
-        refs = [ref for level in range(self.depth + 1) for ref in self.criteria(level).references]
-        return tuple(dict.fromkeys(refs))
+    def bindings(self) -> tuple[str, ...]:
+        """The names of the evaluator bindings, each once, in problem order."""
+        return tuple(dict.fromkeys(entry.binding for entry in self.evaluators))
 
     @property
     def destinations(self) -> tuple[tuple[Parameter, Destination], ...]:
@@ -696,11 +681,11 @@ class ProblemSpec:
     def to_dict(self) -> dict[str, object]:
         """Plain JSON-compatible data in schema order; a fresh copy on every call.
 
-        Every sample holds each of its stages in full, also where the problem file shares them in
-        ``stages``; every evaluator that reads a stage lists its samples, and every objective and
-        constraint names its evaluator and the sample it is measured on, also where the problem
-        file leaves them out. ``parse_problem(spec.to_dict())`` gives back an equal
-        :class:`ProblemSpec`.
+        Every sample holds each of its stages in full, with its executor, also where the problem
+        file shares them in ``stages`` or leaves the executor to the stage's default; every
+        evaluator that reads a stage lists its samples (with their settings and collections in
+        full, where samples of one binding have their own). ``parse_problem(spec.to_dict())``
+        gives back an equal :class:`ProblemSpec`.
         """
         data: dict[str, object] = {"schema_version": SCHEMA_VERSION}
         if self.name is not None:
@@ -711,18 +696,37 @@ class ProblemSpec:
         data["parameters"] = {parameter.name: parameter.to_dict() for parameter in self.parameters}
         if self.samples:
             data["samples"] = {name: sample.to_dict() for name, sample in self.samples.items()}
-        data["evaluators"] = [evaluator.to_dict() for evaluator in self.evaluators]
-        data["objectives"] = [objective.to_dict() for objective in self.objectives]
-        if self.constraints:
-            data["constraints"] = [constraint.to_dict() for constraint in self.constraints]
-        if self.optimization is not None:
-            data["optimization"] = self.optimization.to_dict()
+        data["evaluators"] = {
+            binding: _binding_dict([e for e in self.evaluators if e.binding == binding])
+            for binding in self.bindings
+        }
         return data
+
+
+def _binding_dict(entries: list[EvaluatorSpec]) -> dict[str, object]:
+    """One binding as a problem writes it: its entry, or for several entries (samples with
+    settings or collections of their own), what they share and each sample's own in full."""
+    if len(entries) == 1:
+        return entries[0].to_dict()
+    data = {
+        key: value
+        for key, value in entries[0].to_dict().items()
+        if key not in ("samples", "settings", "collections")
+    }
+    data["samples"] = {
+        sample: {
+            **({"settings": thaw(entry.settings)} if entry.settings else {}),
+            **({"collections": dict(entry.collections)} if entry.collections else {}),
+        }
+        for entry in entries
+        for sample in entry.samples
+    }
+    return data
 
 
 # the sections of a problem that map names in an order it defines: candidates, samplers,
 # records and reports follow it
-_ORDERED = ("parameters", "samples")
+_ORDERED = ("parameters", "samples", "evaluators")
 
 
 def ordered(definition: Mapping[str, object]) -> dict[str, object]:
@@ -737,6 +741,14 @@ def ordered(definition: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def same_problem(one: ProblemSpec, other: ProblemSpec) -> bool:
+    """Whether ``one`` and ``other`` are one definition, to the letter: every part, names, titles
+    and the evaluators' implementations included, in the order the problem gives (its
+    parameters, samples and evaluators: :func:`ordered`), each value as JSON (``True``, ``1`` and
+    ``1.0`` are three values). What a problem read twice must be to be the one a caller read."""
+    return same_json(ordered(one.to_dict()), ordered(other.to_dict()))
+
+
 _TITLED = ("parameters", "samples", "objectives", "constraints")
 
 
@@ -746,26 +758,19 @@ def _untitled(item: object) -> object:
     return item
 
 
-def _untitled_level(level: object) -> object:
-    """A level of ``optimization`` without the ``title`` of its objective, and so each below."""
-    if not isinstance(level, Mapping):
-        return level
-    found = dict(level)
-    if "objective" in found:
-        found["objective"] = _untitled(found["objective"])
-    if "inner" in found:
-        found["inner"] = _untitled_level(found["inner"])
-    return found
-
-
 def essential(definition: Mapping[str, object]) -> dict[str, object]:
     """``definition`` (:meth:`ProblemSpec.to_dict` data) as two are compared: :func:`ordered`,
-    without what only names things for a reader, its ``name`` and every ``title``. Two problems
-    that differ only in those are one problem: a study goes on, and keeps its records."""
+    without what only names things for a reader, its ``name`` and every ``title``, and without
+    where the evaluators' classes are (``implementation``), which their identity covers. Two
+    problems that differ only in those are one problem: a study goes on, and keeps its records."""
     found = ordered(definition)
     found.pop("name", None)
-    if "optimization" in found:
-        found["optimization"] = _untitled_level(found["optimization"])
+    evaluators = found.get("evaluators")
+    if isinstance(evaluators, list):  # ordered: [name, entry] pairs
+        found["evaluators"] = [
+            [pair[0], without_implementation(pair[1])] if isinstance(pair, list) else pair
+            for pair in evaluators
+        ]
     for key in _TITLED:
         value = found.get(key)
         if not isinstance(value, list):
@@ -775,6 +780,13 @@ def essential(definition: Mapping[str, object]) -> dict[str, object]:
             for entry in value
         ]
     return found
+
+
+def without_implementation(entry: object) -> object:
+    """An evaluator of a definition without its ``implementation``: where its class is."""
+    if isinstance(entry, Mapping):
+        return {key: value for key, value in entry.items() if key != "implementation"}
+    return entry
 
 
 def pending(parameters: tuple[Parameter, ...], sample: str) -> dict[str, frozenset[str]]:
@@ -790,18 +802,23 @@ def pending(parameters: tuple[Parameter, ...], sample: str) -> dict[str, frozens
 @dataclass(frozen=True, slots=True)
 class ResolvedProblem:
     """A problem as loaded from its file: its definition (``spec``), the file (``path``,
-    absolute), the geometry it starts from, discovered once (``source``, ``catalog``), and the
-    attribute each geometry destination sets, in the order of
+    absolute), the root of its workspace (``root``, :mod:`k4opt.workspace`), against which every
+    relative path it names is read, the files it was composed of (``sources``,
+    :func:`k4opt.yamlio.compose`), the geometry it starts from, discovered once (``source``,
+    ``catalog``), and the attribute each geometry destination sets, in the order of
     :attr:`ProblemSpec.geometry_destinations` (``targets``)."""
 
     spec: ProblemSpec
     path: Path
+    root: Path
     source: GeometrySource
     catalog: Catalog
     targets: tuple[GeometryParameter, ...]
-
-    @property
-    def directory(self) -> Path:
-        """The directory of the problem file, against which a relative stage ``file`` is
-        read."""
-        return self.path.parent
+    sources: tuple[Source, ...] = ()
+    # the reference value of each parameter that has one, by name, in problem order: its
+    # ``default``, or what the geometry holds for one whose default is the geometry's
+    defaults: Mapping[str, str | bool | Number] = field(default_factory=lambda: FrozenMap({}))
+    # why the geometry gives no reference value to a parameter whose default is the geometry's
+    # (an expression, another unit, different values where it sets it), by name: said where that
+    # default is needed, never before
+    unsettled: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))

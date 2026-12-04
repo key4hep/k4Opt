@@ -13,25 +13,30 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import OptimizationError, StudyResults, load_study, optimize
+from k4opt.optimization import OptimizationError, StudyResults, load_results
 from k4opt.optimization._proposal import EXHAUSTED, LIMIT, WAITING, Proposal
 from tests.support.evaluators import candidate_check, trade_off
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import RADIUS, endings, ledger
 
-GRID = {"strategy": "grid", "grid": {RADIUS: [300.0]}}
-"""What ``study.json`` records; the scripted strategies take its place when it runs."""
+DOMAIN = [150.0, 175.0, 200.0, 225.0, 250.0, 300.0, 400.0]
+GRID = {"strategy": "grid", "grid": {RADIUS: DOMAIN}}
+"""What ``study.json`` records, a grid of the values the tests here propose; the scripted
+strategies take its place when it runs."""
 
 
 def run(problem: Path, output: Path, trials: int, **kwargs: Any) -> StudyResults:
     kwargs = kwargs if kwargs.get("resume") else GRID | kwargs
     evaluators = kwargs.pop("evaluators", [trade_off()])
-    return optimize(problem, evaluators, output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem, evaluators, output, **budget(trials, kwargs.get("resume", False)), **kwargs
+    )
 
 
 MALFORMED = [
     (
         Proposal({RADIUS: 700.0}),
-        r"outside the study's domain: radius: 700\.0 is outside the bounds",
+        r"outside the study's domain: radius: 700\.0 is not one of \[150\.0, ",
     ),
     (Proposal({RADIUS: "far"}), "radius: expected a number, got 'far'"),
     (Proposal({RADIUS: True}), "expected a number, got True"),
@@ -79,7 +84,7 @@ def test_a_malformed_proposal_ends_its_trial_unevaluated_and_the_study_goes_on(
         assert (ended[2].status, ended[2].values, ended[2].record) == ("malformed", None, None)
         assert ended[2].result.assessment is None
     assert report.outcomes["malformed"] == len(MALFORMED) and report.outcomes["rejected"] == 0
-    assert load_study(output).to_dict() == report.to_dict()
+    assert load_results(output).to_dict() == report.to_dict()
     assert StudyResults.from_dict(json.loads(report.to_json())).to_dict() == report.to_dict()
     assert endings(output) == ["malformed"] * len(MALFORMED) + ["recorded"]
     assert dict(ledger(output).entries[0].values) == {RADIUS: 700.0}  # as it was given
@@ -116,7 +121,7 @@ def test_a_malformed_proposal_is_not_a_rejected_candidate(
     rejected, malformed, _ = report.trials
     assert rejected.message == "test.candidate_check: this evaluator cannot measure 250.0"
     assert rejected.candidate == {RADIUS: 250.0}  # a candidate of the study, which it refused
-    assert malformed.candidate == {} and "outside the bounds" in (malformed.message or "")
+    assert malformed.candidate == {} and "is not one of" in (malformed.message or "")
 
 
 def test_a_strategy_that_waits_with_nothing_under_way_stops_the_study(
@@ -179,7 +184,7 @@ def test_a_resumed_strategy_is_told_every_trial_as_the_live_one_was(
     ]
     assert dict(first.calls[0][2].note) == {"why": "low"}
     assert dict(first.calls[2][2].values) == {RADIUS: 50.0}  # malformed, as it was given
-    assert first.calls[1][2].result == load_study(output).trial(0)  # as the study reads it
+    assert first.calls[1][2].result == load_results(output).trial(0)  # as the study reads it
 
 
 # --- Optuna's TPE ----------------------------------------------------------------------------
@@ -191,17 +196,18 @@ def test_optuna_proposes_what_a_sampler_that_held_the_study_all_along_would(
     optuna = pytest.importorskip("optuna")
     from optuna.trial import TrialState, create_trial
 
+    from k4opt.optimization import load_study
     from k4opt.optimization._optuna import CONSTANT_LIAR, STARTUP_TRIALS, search_space, session_seed
-    from k4opt.problem import load_problem
 
     settings = {"invalid_below": 250.0}  # some trials without values: FAIL for TPE
     problem = write_problem(
         evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}]
     )
     output, seed = tmp_path / "s", 17
-    first = optimize(problem, [trade_off()], output, trials=12, seed=seed)
-    resumed = optimize(problem, [trade_off()], output, trials=4, resume=True)
-    space = search_space(load_problem(problem))
+    first = optimize_problem(problem, [trade_off()], output, trials=12, seed=seed)
+    resumed = optimize_problem(problem, [trade_off()], output, more=4, resume=True)
+    study = load_study(problem.with_name(f"{problem.stem}.study.yaml"))
+    space = search_space(study.problem, study.domains(0))
 
     def tpe(session: int) -> Any:
         sampler = optuna.samplers.TPESampler(

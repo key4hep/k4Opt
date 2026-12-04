@@ -36,6 +36,7 @@ from tests.support.evaluators import (
 )
 from tests.support.simulation import events_with
 from tests.unit.execution.session.conftest import (
+    BY_CELLS,
     CELLS,
     ECHO,
     RADIUS,
@@ -84,7 +85,7 @@ def test_the_record_does_not_depend_on_the_order_the_tasks_ran_in(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch, ddsim: dict[str, Any]
 ) -> None:
     simulation.install(monkeypatch, **ddsim)
-    declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
+    judging = declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
     seen: list[bool] = []
 
     class Echo(parameter_echo()):  # type: ignore[misc]
@@ -93,14 +94,13 @@ def test_the_record_does_not_depend_on_the_order_the_tasks_ran_in(
             seen.append(request.inputs["geometry"].is_file())
             return super().evaluate(request)
 
-    session = EvaluationSession.open(problem_file, [cell_count(), Echo])
+    session = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
     first = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     order: list[str] = []
     latest_ready(monkeypatch, order)
     # a session of its own: in the same one, the second would reuse the first one's simulation
-    second = EvaluationSession.open(problem_file, [cell_count(), Echo]).evaluate(
-        {RADIUS: 450.0}, tmp_path / "b"
-    )
+    opened = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
+    second = opened.evaluate({RADIUS: 450.0}, tmp_path / "b")
     planned = [task.id.label for task in second.candidate.plan.tasks]
     assert order != planned and sorted(order) == sorted(planned)
     assert order[:2] == ["gamma/generation", "geometry"]  # the gun first: it reads no geometry
@@ -250,8 +250,10 @@ def test_a_record_whose_tasks_disagree_with_its_plan_is_refused(
     message: str,
 ) -> None:
     simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
-    declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
-    session = EvaluationSession.open(problem_file, [cell_count(), parameter_echo()])
+    judging = declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
+    session = EvaluationSession.open(
+        problem_file, [cell_count(), parameter_echo()], judgings=[judging]
+    )
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     data = json.loads(outcome.summary_path.read_text())
     CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
@@ -552,11 +554,11 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
 
 
 def diagnosed(problem_file: Path, **binding: Any) -> dict[str, Any]:
-    """:func:`two_samples` with the objective on ``gamma`` alone, so that the evaluation of
-    ``pion`` (with the stages only it reads) is a diagnostic unless ``binding`` says otherwise."""
+    """:func:`two_samples`, judged by the objective on ``gamma`` alone (:data:`BY_CELLS`), so
+    that the evaluation of ``pion`` (with the stages only it reads) is a diagnostic unless
+    ``binding`` says otherwise."""
     doc = two_samples(problem_file)
-    doc["objectives"] = doc["objectives"][:1]
-    doc["evaluators"][0] |= binding
+    doc["evaluators"]["test.cell_count"] |= binding
     problem_file.write_text(yaml.safe_dump(doc))
     return doc
 
@@ -576,7 +578,7 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
 ) -> None:
     crash_pions(monkeypatch)
     diagnosed(problem_file)
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, [cell_count()], judgings=[BY_CELLS])
     assert session.diagnostics() == ("pion/test.cell_count",)
     assert session.notice() == (
         "diagnostics (recorded, do not affect the result): pion/test.cell_count; mark an "
@@ -606,26 +608,19 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
     assert CheckedRecord.from_summary(session.spec, written).assessment == outcome.assessment
 
 
-def test_the_command_exits_zero_and_warns_of_each_diagnostic_that_did_not_succeed(
+def test_a_standalone_evaluation_has_no_diagnostics(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # judged by nothing but its workflow, every evaluation counts: pion's crash fails it
     crash_pions(monkeypatch)
     diagnosed(problem_file)
+    session = EvaluationSession.open(problem_file, [cell_count()])
+    assert (session.diagnostics(), session.notice()) == ((), None)
     code, out, err = evaluate(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
     )
-    assert code == 0, err
-    assert "status:      valid" in out
-    assert "evaluator:   test.cell_count 1 on gamma: valid\n" in out
-    assert "evaluator:   test.cell_count 1 on pion: blocked (diagnostic)" in out
-    # told before anything runs, then what each that did not succeed gave
-    notice = err.index("k4opt: warning: diagnostics (recorded, do not affect the result)")
-    assert notice < err.index("k4opt: warning: diagnostic pion/simulation failed: ddsim exited")
-    assert (
-        "k4opt: warning: diagnostic pion/test.cell_count blocked: not run: pion/simulation failed"
-        in err
-    )
-    assert "k4opt: evaluation" not in err
+    assert code == 1 and "k4opt: evaluation failed: pion/simulation failed" in err
+    assert "diagnostic" not in out + err
 
 
 def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_measures(
@@ -633,7 +628,7 @@ def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_meas
 ) -> None:
     crash_pions(monkeypatch)
     diagnosed(problem_file, required=True)
-    session = EvaluationSession.open(problem_file, [cell_count()])
+    session = EvaluationSession.open(problem_file, [cell_count()], judgings=[BY_CELLS])
     assert (session.diagnostics(), session.notice()) == ((), None)
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     record = outcome.candidate
@@ -655,9 +650,15 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     diagnosed(problem_file)
     events_file = tmp_path / "earlier.edm4hep.root"
     events_file.write_bytes(b"fake")
-    outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450"], tmp_path / "a", inputs=[f"pion/simulation={events_file}"]
-    )
+    supplied = {"pion/simulation": events_file}
+
+    def evaluated(output: Path) -> Any:
+        with EvaluationSession.open(
+            problem_file, [cell_count()], judgings=[BY_CELLS], inputs=supplied
+        ) as session:
+            return session.evaluate({RADIUS: 450.0}, output)
+
+    outcome = evaluated(tmp_path / "a")
     summary = outcome.summary
     assert (summary["represents_candidate"], summary["supplied"]) == (True, ["pion/simulation"])
     assert outcome.assessment.feasible is True  # judged: the objective's events are its own
@@ -665,8 +666,6 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     CheckedRecord.from_summary(load_problem(problem_file), written)
     # the same file read by a required evaluation is no evaluation of the candidate
     diagnosed(problem_file, required=True)
-    outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450"], tmp_path / "b", inputs=[f"pion/simulation={events_file}"]
-    )
+    outcome = evaluated(tmp_path / "b")
     assert outcome.summary["represents_candidate"] is False
     assert outcome.assessment.feasible is None

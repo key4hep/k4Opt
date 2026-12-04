@@ -24,7 +24,7 @@ pytest.importorskip("optuna")
 import optuna
 
 from k4opt.evaluation import load_evaluator
-from k4opt.optimization import OptimizationError, _trials, load_study, optimize
+from k4opt.optimization import OptimizationError, _trials, load_results
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter
 from k4opt.usercode import source_of
 from tests.support import simulation
@@ -34,6 +34,7 @@ from tests.support.geometry import MINI_GEO
 from tests.support.imports import FromFile
 from tests.support.problems import add_targets
 from tests.support.software import VIEW, lcg_view, republish
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import (
     RADIUS,
     TRADE,
@@ -50,7 +51,9 @@ from tests.unit.optimization.conftest import (
 
 def run(problem: Path, output: Path, trials: int, **kwargs: Any) -> Any:
     evaluators = kwargs.pop("evaluators", None) or [trade_off()]
-    return optimize(problem, evaluators, output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem, evaluators, output, **budget(trials, kwargs.get("resume", False)), **kwargs
+    )
 
 
 def test_a_resumed_study_continues_with_new_proposals_and_keeps_its_trials(
@@ -78,14 +81,17 @@ def _edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
 PROBLEM_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "bounds": (
         lambda d: d["parameters"][RADIUS].update(bounds=[100.0, 500.0]),
-        "parameters changed",
+        "the study's search domains changed",
     ),
-    "direction": (lambda d: d["objectives"][0].update(direction="maximize"), "objectives changed"),
+    "direction": (
+        lambda d: d["objectives"][0].update(direction="maximize"),
+        "the study's objectives changed",
+    ),
     "limit": (
         lambda d: d.update(
             constraints=[{"stage": "analysis", "metric": "a", "max": 9, "unit": "mm"}]
         ),
-        "constraints changed",
+        "the study's constraints changed",
     ),
     "settings": (
         lambda d: d["evaluators"][0].update(settings={"invalid_below": 1}),
@@ -160,15 +166,46 @@ def test_a_study_of_two_bindings_of_one_implementation_resumes(
     run(problem, output, 2, seed=3)
     resumed = run(problem, output, 1, resume=True)
     assert len(resumed.trials) == 3
-    assert tuple(o.label for o in resumed.problem.objectives) == (
+    assert tuple(o.label for o in resumed.study.objectives) == (
         "test.trade_off/analysis/a",
         "strict/analysis/a",
     )
     study = json.loads((output / "study.json").read_text())
-    assert list(study["implementations"]) == ["test.trade_off"]  # one code, bound twice
+    # one code, bound twice: recorded for each binding, alike
+    assert list(study["implementations"]) == ["test.trade_off", "strict"]
+    assert study["implementations"]["strict"] == study["implementations"]["test.trade_off"]
     record = summary(output, 0)
     assert list(record["evaluations"]) == ["test.trade_off", "strict"]
     assert record["evaluations"]["strict"]["settings"]["used"]["invalid_below"] == 250.0
+
+
+def test_two_classes_that_declare_the_same_name_and_version_are_kept_apart(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    """Two bindings, each of a class of its own that declares ``test.trade_off`` version 1: the
+    study and its records keep the two apart by binding and class, never merged by what they
+    declare, and a resume with the classes swapped is refused."""
+    twin_file = tmp_path / "twin.py"
+    twin_file.write_text(
+        "from tests.support.trade_off import TradeOff\n\n\nclass Twin(TradeOff):\n"
+        '    """The same declaration, another class."""\n'
+    )
+    original, twin = trade_off(), load_evaluator(f"{twin_file}:Twin")
+    assert (twin.name, twin.version) == (original.name, original.version)
+    problem, output = two_bindings(write_problem), tmp_path / "s"
+    run(problem, output, 1, seed=3, evaluators={"test.trade_off": original, "strict": twin})
+    study = json.loads((output / "study.json").read_text())
+    implementations = study["implementations"]
+    assert [(b, i["name"], i["class"]) for b, i in implementations.items()] == [
+        ("test.trade_off", "test.trade_off", "TradeOff"),
+        ("strict", "test.trade_off", "Twin"),
+    ]
+    assert summary(output, 0)["implementations"] == implementations
+    before = tree_digest(output)
+    swapped = {"test.trade_off": twin, "strict": original}
+    with pytest.raises(OptimizationError, match="cannot resume"):
+        run(problem, output, 1, resume=True, evaluators=swapped)
+    assert tree_digest(output) == before
 
 
 @pytest.mark.parametrize("change", sorted(BINDING_CHANGES))
@@ -207,7 +244,7 @@ def test_a_problem_that_only_has_other_titles_resumes(
     resumed = run(problem, output, 1, resume=True)
     assert len(resumed.trials) == 2
     # the study's own titles, as study.json records them: what load_study reads back too
-    assert resumed.problem == load_study(output).problem
+    assert resumed.problem == load_results(output).problem
     assert resumed.problem.parameters[0].title is None
 
 
@@ -723,7 +760,8 @@ def test_other_software_than_the_study_was_made_with_refuses(
     run(problem, output, 1, seed=1)
     _edit_study(output, change)
     with pytest.raises(OptimizationError, match=message):
-        run(problem, output, 1, resume=True)
+        # a study that states no seed: it takes the drawn one, which only the ledger checks
+        run(problem, output, 1, resume=True, strategy="optuna")
 
 
 def test_resume_needs_a_study_and_a_study_needs_resume(
@@ -909,7 +947,7 @@ def test_a_finished_trial_holds_what_its_record_gives_or_the_resume_refuses(
         run(problem, output, 1, resume=True)
     assert tree_digest(output) == before
     with pytest.raises(OptimizationError, match=message):  # read back alike
-        load_study(output)
+        load_results(output)
 
 
 def test_a_study_whose_setup_was_cut_short_resumes(
@@ -1019,7 +1057,7 @@ SAMPLE_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
             evaluators=[d["evaluators"][0] | {"samples": ["gamma", "pions"]}],
             objectives=[d["objectives"][0], d["objectives"][1] | {"sample": "pions"}],
         ),
-        "samples, evaluators, objectives changed",
+        "samples, evaluators changed; the study's objectives changed",
     ),
 }
 
@@ -1118,11 +1156,11 @@ def test_a_study_does_not_resume_with_other_roles_declared(
     output = tmp_path / "s"
     probe = evaluator_from(tmp_path / "e", "roles", ROLES)
     run(combined_problem, output, 1, seed=1, evaluators=[probe, yields()])
-    declared = summary(output, 0)["implementations"]["test.toy_significance"]["roles"]
+    declared = summary(output, 0)["implementations"]["significance"]["roles"]
     assert declared["signal"]["metrics"] == [["analysis", "selected.sum_weights"]]
     monkeypatch.setenv("PYTEST_K4OPT_METRIC", "generated.sum_weights")
     other = evaluator_from(tmp_path / "f", "roles", ROLES)  # the same bytes, other roles
-    with pytest.raises(OptimizationError, match=r"'test\.toy_significance' declares other roles"):
+    with pytest.raises(OptimizationError, match="evaluator 'significance' declares other roles"):
         run(combined_problem, output, 1, resume=True, evaluators=[other, yields()])
 
 

@@ -21,6 +21,7 @@ Typical use::
     outcome.assessment.feasible  # True, False or None (not assessed)
 """
 
+from k4opt.execution._binding import Implementations
 from k4opt.execution._command import run_candidate
 from k4opt.execution._drive import WAIT, Activity, Wait
 from k4opt.execution._preflight import Rejected
@@ -33,6 +34,7 @@ __all__ = [
     "Activity",
     "EvaluationSession",
     "Evaluations",
+    "Implementations",
     "ProvenanceError",
     "Rejected",
     "RunError",

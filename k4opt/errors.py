@@ -14,7 +14,12 @@ class K4OptError(Exception):
 
 
 class ConfigError(K4OptError):
-    """A YAML configuration file is malformed or references missing paths."""
+    """A YAML configuration file is malformed or references missing paths.
+
+    ``path`` is the place of the offending value in the document (``samples.pi0.simulation``),
+    when one is known, so that a loader can name the file of a composed document it came from."""
+
+    path: str | None = None
 
 
 class CodeLoadError(K4OptError):

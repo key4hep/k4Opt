@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import K4OptError
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import Evaluations, RunError
-from k4opt.optimization import STUDY_NAME, OptimizationError, load_study, optimize
+from k4opt.optimization import STUDY_NAME, OptimizationError, load_results
 from k4opt.optimization._render import trial_line
 from k4opt.optimization._scope import limit_names
 from k4opt.problem import load_problem
@@ -30,6 +31,7 @@ from tests.support.evaluators import (
     yields,
 )
 from tests.support.simulation import COLLECTION
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import (
     GUN,
     RADIUS,
@@ -59,7 +61,13 @@ def study(
         kwargs.setdefault("seed", 1)
     elif "strategy" not in kwargs:
         kwargs = STRATEGY_KWARGS[strategy] | kwargs
-    return optimize(problem, evaluators or [trade_off()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem,
+        evaluators or [trade_off()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
+    )
 
 
 def test_two_objectives_are_told_in_the_problems_order_and_directions(
@@ -73,7 +81,7 @@ def test_two_objectives_are_told_in_the_problems_order_and_directions(
         metrics = {m["metric"]: m["value"] for m in summary(tmp_path / "s", number)["metrics"]}
         assert feedback.values == (metrics["b"], metrics["a"])
         assert feedback.record == tmp_path / "s" / f"trial-{number:06d}" / "summary.json"
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "test.trade_off/analysis/b",
         "test.trade_off/analysis/a",
     )
@@ -207,7 +215,7 @@ def test_limits_on_several_metrics_are_told_in_units_of_their_scales(
         # the verdict is the physical one, whatever the scale
         assert trial.feasible is (x <= 300 and 1 / x >= 0.0025)
     study_json = json.loads((tmp_path / "s" / STUDY_NAME).read_text())
-    scales = [c.get("scale") for c in study_json["problem"]["definition"]["constraints"]]
+    scales = [c.get("scale") for c in study_json["optimization"]["constraints"]]
     assert scales == [100, 0.001]  # part of the study's identity
 
 
@@ -279,7 +287,7 @@ def test_a_candidate_an_evaluator_rejects_is_rejected_and_the_study_goes_on(
         assert "rejected" in trial_line(trial)
     assert set(report.pareto) <= {t.number for t in report.trials if t.status == "valid"}
     assert report.outcomes["rejected"] == sum(t.status == "rejected" for t in report.trials)
-    assert load_study(tmp_path / "s") == report  # read back alike, rejections included
+    assert load_results(tmp_path / "s") == report  # read back alike, rejections included
 
 
 def test_a_check_that_ends_otherwise_than_rejecting_stops_the_study_at_it(
@@ -292,7 +300,7 @@ def test_a_check_that_ends_otherwise_than_rejecting_stops_the_study_at_it(
     assert all(t.values[RADIUS] == 150 and t.ending.kind == "recorded" for t in before)
     assert stopped.ending.kind == "error" and stopped.values[RADIUS] == 250
     assert "EvaluationContractError" in stopped.ending.message
-    assert load_study(tmp_path / "s").trial(stopped.number).status == "error"
+    assert load_results(tmp_path / "s").trial(stopped.number).status == "error"
     assert not (tmp_path / "s" / f"trial-{stopped.number:06d}").exists()  # nothing was created
     assert not (tmp_path / "s" / ".lock").exists()
 
@@ -394,7 +402,7 @@ def test_a_record_that_does_not_hold_up_stops_the_study(
     ):
         study(write_problem(), tmp_path / "s")
     assert endings(tmp_path / "s") == ["error"]  # its record is on disk, but not kept
-    assert load_study(tmp_path / "s").trials[0].record is None
+    assert load_results(tmp_path / "s").trials[0].record is None
 
 
 def test_a_record_of_other_external_geometry_files_stops_the_study(
@@ -416,7 +424,7 @@ def test_the_strategy_is_told_what_the_record_on_disk_holds(
     constraints = [{"stage": "analysis", "metric": "a", "min": 150, "max": 450, "unit": "mm"}]
     problem = write_problem(constraints=constraints)
     study(problem, tmp_path / "s", trials=6, strategy=strategy)
-    spec = load_problem(problem)
+    spec = load_problem(problem.with_name(f"{problem.stem}.problem.yaml"))
     assert sorted(told.feedback()) == list(range(6))
     for number, feedback in told.feedback().items():
         assessment = CheckedRecord.from_summary(spec, summary(tmp_path / "s", number)).assessment
@@ -458,27 +466,23 @@ def test_a_bug_of_k4opt_is_not_dressed_up_as_a_study_error(
     [
         ({"trials": 0}, "trials must be a positive integer"),
         ({"trials": True}, "trials must be a positive integer"),
-        ({"seed": -1}, r"seed must be in \[0, 2\*\*32\)"),
-        ({"seed": 2**32}, r"seed must be in \[0, 2\*\*32\)"),
-        ({"seed": "1"}, "seed must be an integer"),
-        ({"resume": True, "seed": 3}, "a resumed study keeps the strategy it was made with"),
-        ({"resume": True, "strategy": "grid"}, "leave out --strategy, --grid and --seed"),
-        ({"strategy": "annealing"}, "strategy 'annealing' is none of optuna, grid"),
-        ({"strategy": "grid", "seed": 3}, "the grid draws nothing at random"),
-        ({"grid": {RADIUS: [200.0]}}, "--grid gives the values of the grid strategy"),
-        ({"strategy": "grid"}, "radius is continuous, so the grid needs the values"),
-        ({"strategy": "grid", "grid": {"x": [1.0]}}, "x is no parameter the study searches"),
-        ({"strategy": "grid", "grid": {RADIUS: [50.0]}}, r"50\.0 is outside the bounds"),
-        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "takes 200.0 more than once"),
-        ({"strategy": "grid", "grid": {RADIUS: []}}, "needs a list of one value or more"),
+        ({"seed": -1}, r"strategy\.settings\.seed: must be >= 0, got -1"),
+        ({"seed": 2**32}, r"seed: must be in \[0, 2\*\*32\)"),
+        ({"seed": "1"}, "seed: must be an integer"),
+        ({"strategy": "annealing"}, r"strategy\.name: must be one of \['optuna', 'grid'\]"),
+        ({"strategy": "grid", "seed": 3}, r"unknown setting\(s\) \['seed'\] of the strategy grid"),
+        ({"strategy": "grid"}, "radius: a grid takes each value of a finite domain"),
+        ({"strategy": "grid", "grid": {"x": [1.0]}}, "'x' is no parameter of the problem"),
+        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "duplicate choice 200.0"),
+        ({"strategy": "grid", "grid": {RADIUS: []}}, "must list at least one choice"),
     ],
 )
 def test_unusable_arguments_are_refused_before_anything_is_created(
     tmp_path: Path, write_problem: Callable[..., Path], kwargs: dict[str, Any], message: str
 ) -> None:
     kwargs = {"trials": 1, **kwargs}
-    with pytest.raises(OptimizationError, match=message):
-        optimize(write_problem(), [trade_off()], tmp_path / "s", **kwargs)
+    with pytest.raises(K4OptError, match=message):
+        optimize_problem(write_problem(), [trade_off()], tmp_path / "s", **kwargs)
     assert not (tmp_path / "s").exists()
 
 
@@ -487,7 +491,7 @@ def test_unusable_workers_are_refused_by_the_session_before_anything_is_created(
     tmp_path: Path, write_problem: Callable[..., Path], workers: object
 ) -> None:
     with pytest.raises(RunError, match="workers must be a positive integer, 'auto' or 'inline'"):
-        optimize(write_problem(), [trade_off()], tmp_path / "s", trials=1, workers=workers)  # type: ignore[arg-type]
+        optimize_problem(write_problem(), [trade_off()], tmp_path / "s", trials=1, workers=workers)  # type: ignore[arg-type]
     assert not (tmp_path / "s").exists()
 
 
@@ -503,7 +507,7 @@ def test_an_evaluator_without_a_source_hash_cannot_make_a_study(
             return {("analysis", "a"): 1.0, ("analysis", "b"): 1.0}
 
     with pytest.raises(OptimizationError, match=r"'test\.trade_off' has no source hash"):
-        optimize(write_problem(), [Inline], tmp_path / "s", trials=1)
+        optimize_problem(write_problem(), [Inline], tmp_path / "s", trials=1)
     assert not (tmp_path / "s").exists()
 
 
@@ -600,12 +604,12 @@ def test_metrics_whose_names_hold_a_slash_are_told_and_reported_apart(
         ],
     )
     slashed = evaluator_from(tmp_path / "evaluators", "slashed", SLASHED)
-    report = optimize(problem, [slashed], tmp_path / "s", trials=2, seed=1)
-    assert tuple(o.label for o in report.problem.objectives) == (
+    report = optimize_problem(problem, [slashed], tmp_path / "s", trials=2, seed=1)
+    assert tuple(o.label for o in report.study.objectives) == (
         "test.slashed/analysis%2Fx/y",
         "test.slashed/analysis/x%2Fy",
     )
-    assert tuple(limit_names(report.problem.criteria())) == (
+    assert tuple(limit_names(report.scope.criteria)) == (
         "test.slashed/analysis%2Fx/y:max",
         "test.slashed/analysis/x%2Fy:max",
     )
@@ -631,7 +635,7 @@ def test_a_trial_whose_sample_fails_is_failed_and_keeps_the_other_samples_values
     report = study(sampled_problem, tmp_path / "s", trials=3, evaluators=[cell_count()])
     assert len(fake.calls) == 6  # two samples, one simulation each, every trial
     assert [t.status for t in report.trials] == ["valid", "failed", "valid"]
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
         "pion/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
     )
@@ -658,7 +662,7 @@ def test_a_combined_evaluator_is_optimized_and_a_trial_without_its_background_fa
     monkeypatch.setattr(simulation.program, "execute", second_background_crashes)
     evaluators = [toy_significance(), yields()]
     report = study(combined_problem, tmp_path / "s", trials=3, evaluators=evaluators)
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "significance/analysis/expected_significance",
     )
     assert [t.status for t in report.trials] == ["valid", "failed", "valid"]
@@ -705,7 +709,7 @@ def test_a_study_of_the_library_evaluates_inline_unless_told_otherwise(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     # as a script or a notebook defines its evaluator: given as it is, evaluated in this process
-    optimize(write_problem(), [trade_off()], tmp_path / "s", trials=1, seed=1)
+    optimize_problem(write_problem(), [trade_off()], tmp_path / "s", trials=1, seed=1)
     summary = json.loads((tmp_path / "s" / "trial-000000" / "summary.json").read_text())
     assert summary["environment"]["observed"]["execution"] == {
         "backend": "inline",
@@ -754,4 +758,4 @@ def test_a_candidate_a_reconstruction_does_not_take_is_rejected_and_read_back(
     assert statuses == {240: "valid", 241: "rejected", 242: "valid"}
     (rejected,) = {t.message for t in report.trials if t.status == "rejected"}
     assert rejected.startswith("gamma/reconstruction: the job does not take its arguments")
-    assert load_study(tmp_path / "s") == report  # the reader takes a reconstruction's rejection
+    assert load_results(tmp_path / "s") == report  # the reader takes a reconstruction's rejection

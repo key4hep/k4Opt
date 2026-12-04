@@ -31,6 +31,7 @@ from pathlib import Path
 
 from k4opt.evaluation import (
     CandidateKey,
+    Declaration,
     EvaluationRecord,
     EvaluationResult,
     Scalar,
@@ -54,7 +55,7 @@ from k4opt.execution._work import asked
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
-from k4opt.problem.plan import Kind, Task, TaskId, represents_candidate
+from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.signature import SIGNATURE
 
@@ -92,7 +93,7 @@ class _Run:
     reference: object = None
     signatures: dict[TaskId, Mapping[str, Json]] = field(default_factory=dict)
     replicate: int = 0  # the request's: the seeds its stages were configured with
-    level: int = 0  # the request's: the level whose criteria judge it
+    judging: Judging | None = None  # what it is evaluated for, as its preflight settled it
     relies: set[str] = field(default_factory=set)
 
 
@@ -105,15 +106,24 @@ def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations)
     result, run.observed[task.id] = to_result(task, outcome, observed, root)
     if task.id.kind is not Kind.EVALUATOR:
         return result
-    entry = run.prepared.entries[task.id]
+    declaration = _declaration(run.prepared, task.id)
     returned, workdir = local_result(outcome, root)
     request = asked(run.specs[task.id], root)
     if workdir is not None:  # it was called, in its own directory
         request = replace(request, workdir=workdir)
     record = EvaluationRecord(
-        request, returned, entry.name, entry.version, run.key, outcome.call_seconds
+        request, returned, declaration.name, declaration.version, run.key, outcome.call_seconds
     )
     return replace(result, record=record)
+
+
+def _declaration(prepared: _Prepared, task: TaskId) -> Declaration:
+    """What the class of the binding of the evaluation ``task`` declares: its name and version
+    are the evaluator's own, never the problem's."""
+    for each, bound in prepared.binding.evaluations:
+        if each == task:
+            return bound.declared.declaration
+    raise AssertionError(f"{task.label} is no evaluation of the session")  # pragma: no cover
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,11 +435,13 @@ def _finish_plan(run: _Run) -> CandidateRecord:
     for task in plan.of(Kind.EVALUATOR):
         held = results[task.id]
         if held.status == Status.BLOCKED:
-            entry = prepared.entries[task.id]
+            declaration = _declaration(prepared, task.id)
             assert held.message is not None
             outcome = EvaluationResult(Status.BLOCKED, message=held.message)
             request = prepared.requests[task.id]
-            record = EvaluationRecord(request, outcome, entry.name, entry.version, run.key, None)
+            record = EvaluationRecord(
+                request, outcome, declaration.name, declaration.version, run.key, None
+            )
             results[task.id] = replace(held, record=record)
     return CandidateRecord(
         run.key,

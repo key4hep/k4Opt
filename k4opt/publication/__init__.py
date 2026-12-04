@@ -1,6 +1,6 @@
 """Publication component: studies as portable, read-only snapshots, and where to find them.
 
-:func:`publish` writes a study that :func:`~k4opt.optimization.load_study` has read and checked
+:func:`publish` writes a study that :func:`~k4opt.optimization.load_results` has read and checked
 into a publication directory: a snapshot, the study's JSON form without any location
 (:meth:`~k4opt.optimization.StudyResults.to_json`), named by its content and never changed, its
 *software sheet* (:class:`SoftwareSheet`: what a rerun needs, in public), and the study's entry in
@@ -12,10 +12,10 @@ See ``docs/publication.md``.
 
 Typical use::
 
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.publication import open_publication, publish
 
-    publish(load_study("runs/cld-ecal-study"), "published/")
+    publish(load_results("runs/cld-ecal-study"), "published/")
 
     publication = open_publication("https://k4opt-data.web.cern.ch")  # or "published/"
     for entry in publication.catalog().studies:

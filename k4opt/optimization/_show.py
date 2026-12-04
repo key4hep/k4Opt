@@ -19,7 +19,7 @@ from k4opt.optimization._render import _counts, _paint, _value
 from k4opt.optimization._results import StudyResults, TrialResult
 from k4opt.optimization._strategy import describe
 from k4opt.optimization._study import INNER_NAME, trial_directory
-from k4opt.problem import MetricRef, Parameter, ProblemSpec
+from k4opt.problem import Domain, MetricRef, Parameter, ProblemSpec
 from k4opt.record import observed_stages, unused_local
 from k4opt.software.readiness import ALL_AVAILABLE, Requirement, requirements
 from k4opt.terminal import Style, printable
@@ -37,12 +37,15 @@ def _measured(value: object, unit: str | None, uncertainty: object = None, *, ex
     return printable(f"{text} {unit}" if unit else text)
 
 
-def _domain(parameter: Parameter) -> str:
-    if parameter.choices is not None:
-        text = f"{parameter.kind} {{{', '.join(map(repr, parameter.choices))}}}"
+def _domain(parameter: Parameter, domain: Domain | None) -> str:
+    """A parameter's kind and the domain the study searches it in."""
+    if domain is None:
+        text: str = parameter.kind
+    elif domain.choices is not None:
+        text = f"{parameter.kind} {{{', '.join(map(repr, domain.choices))}}}"
     else:
-        assert parameter.bounds is not None
-        low, high = parameter.bounds
+        assert domain.bounds is not None
+        low, high = domain.bounds
         text = f"{parameter.kind} [{low!r}, {high!r}]"
     return printable(f"{text} {parameter.unit}" if parameter.unit else text)
 
@@ -55,7 +58,7 @@ def _units(results: StudyResults) -> dict[MetricRef, str]:
     if not isinstance(implementations, Mapping):
         return units
     for entry in results.problem.evaluators:
-        implementation = implementations.get(entry.name)
+        implementation = implementations.get(entry.binding)
         metrics = implementation.get("metrics") if isinstance(implementation, Mapping) else None
         for metric in metrics if isinstance(metrics, tuple) else ():
             if isinstance(metric, Mapping):
@@ -67,9 +70,9 @@ def _units(results: StudyResults) -> dict[MetricRef, str]:
 
 
 def _limits(results: StudyResults) -> list[str]:
-    """Each limit of the problem: its name and its bound, ``e/analysis/a:max  <= 450 mm``."""
+    """Each limit of the study: its name and its bound, ``e/analysis/a:max  <= 450 mm``."""
     limits = []
-    for c in results.problem.constraints:
+    for c in results.study.constraints:
         for bound, sign in (("min", ">="), ("max", "<=")):
             limit = getattr(c, bound)
             if limit is not None:
@@ -149,10 +152,10 @@ def render_results(results: StudyResults, out: TextIO, *, color: bool = False) -
     if results.exhausted:
         strategy += ", exhausted: it has nothing more to propose"
     _print(out, style, "strategy", [strategy])
-    fixed = results.scope.fixed
+    fixed, domains = results.scope.fixed, results.study.all_domains
     parameters = [
         f"{printable(p.name)}  "
-        + (f"= {fixed[p.name]!r} (fixed)" if p.name in fixed else _domain(p))
+        + (f"= {fixed[p.name]!r} (fixed)" if p.name in fixed else _domain(p, domains.get(p.name)))
         + f"  ({printable(', '.join(d.label for d in p.targets))})"
         for p in spec.parameters
     ]

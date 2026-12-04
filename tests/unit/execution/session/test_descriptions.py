@@ -22,13 +22,13 @@ from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.evaluators import (
     cell_count,
-    toy_significance,
-    yields,
 )
 from tests.support.geometry import MINI_COMPACT
 from tests.unit.execution.session.conftest import (
     RADIUS,
+    SIGNIFICANT,
     combined,
+    combined_classes,
 )
 
 # --- the work of a task is described by plain data, apart from where it runs ---
@@ -70,7 +70,7 @@ def test_a_task_crosses_to_where_it_runs_as_plain_data_named_in_its_workspace(
 ) -> None:
     combined(problem_file)
     handed = described(monkeypatch)
-    session = EvaluationSession.open(problem_file, [toy_significance(), yields()])
+    session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     assert outcome.candidate.status == "valid"
     assert [spec.task.id for spec, _, _ in handed] == [t.id for t in outcome.candidate.plan.tasks]
@@ -101,7 +101,7 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
 
     combined(problem_file)
     handed = described(monkeypatch)
-    session = EvaluationSession.open(problem_file, [toy_significance(), yields()])
+    session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
     session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     spec, made, observed = next(h for h in handed if h[0].task.id.label == "zz/test.yields")
     copy_dir = tmp_path / "copy"
@@ -125,7 +125,7 @@ def test_a_record_reads_back_without_any_optimizer(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     combined(problem_file)
-    session = EvaluationSession.open(problem_file, [toy_significance(), yields()])
+    session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
     assert observed["execution"] == {"backend": "inline"}
@@ -158,7 +158,7 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
     taken: list[str] = []
 
     def requests() -> Iterator[RunRequest]:
-        for name, radius in (("a", 300.0), ("b", 700.0), ("c", 400.0)):
+        for name, radius in (("a", 300.0), ("b", "far"), ("c", 400.0)):
             taken.append(name)
             yield RunRequest({RADIUS: radius}, tmp_path / name, {"name": name})
 
@@ -168,7 +168,7 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
             seen.append((request.run, list(taken), type(outcome).__name__))
     assert seen == [
         ({"name": "a"}, ["a"], "RunOutcome"),
-        # outside the bounds: refused before anything was created, the next one is still taken
+        # no number: refused before anything was created, the next one is still taken
         ({"name": "b"}, ["a", "b"], "CandidateError"),
         ({"name": "c"}, ["a", "b", "c"], "RunOutcome"),
     ]

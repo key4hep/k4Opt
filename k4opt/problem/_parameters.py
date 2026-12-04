@@ -1,7 +1,8 @@
 """Internal: the ``parameters`` of a problem document, parsed in two phases.
 
-The first phase reads each parameter on its own: its name, its domain (``type`` with
-``bounds`` or ``choices``, ``unit``) and its ``targets``, a mapping from each kind of target to
+The first phase reads each parameter on its own: its name, what values it takes (``type``, and
+the ``choices`` of a categorical one), its ``unit``, its reference value (``default``) and its
+``targets``, a mapping from each kind of target to
 what the value goes to there: ``geometry`` to attributes of the geometry, a stage type
 (``simulation``) to options of that stage or to values in its files (``{file, xpath}``: an XML file
 of the directory the stage runs a private copy of), ``evaluators`` to settings of evaluator
@@ -11,8 +12,9 @@ phase, once the samples and evaluators are known, resolves each destination agai
 samples a stage target leaves to the problem, the stage and evaluator binding each names, an
 executor that lets a parameter set a value in its files),
 refuses a destination set twice or also written by the problem, and checks that the parameter's
-values can be written where it sends them. What the executors of the stages say of the values
-(a positive energy, a known option) is checked with the samples
+values can be written where it sends them. What a study searches of it (its domain) is checked
+when the study is read (:func:`k4opt.problem.domains.check_domains`). What the executors of the
+stages say of the values (a positive energy, a known option) is checked with the samples
 (:func:`k4opt.problem._samples._check_options`). Where a value in a file is, whether the file
 exists and holds it once, needs the directory, which the session that runs the stage finds
 (:func:`k4opt.execution`): a problem is read without it.
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from k4opt.errors import XmlError
@@ -30,7 +32,6 @@ from k4opt.geometry import InvalidTargetError, parse_reference
 from k4opt.problem._fields import (
     _choice,
     _fail,
-    _integer,
     _is_number,
     _mapping,
     _number,
@@ -41,7 +42,8 @@ from k4opt.problem._fields import (
     _title,
 )
 from k4opt.problem._samples import _Place
-from k4opt.problem.candidate import EXPRESSION_UNITS
+from k4opt.problem.candidate import EXPRESSION_UNITS, validate_value
+from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import (
     STAGE_KEYS,
     Destination,
@@ -61,7 +63,7 @@ from k4opt.xmlio import check_file, check_text, check_xpath
 
 _KINDS = ("continuous", "integer", "categorical")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
-_KEYS = ("title", "type", "bounds", "choices", "unit", "targets")
+_KEYS = ("title", "type", "choices", "unit", "default", "targets")
 # the kinds of target, each the key of ``targets`` that names it: the stage types in between
 _TARGETS = ("geometry", *STAGE_TYPES, "evaluators")
 
@@ -101,11 +103,12 @@ class _Declared:
 
     name: str
     kind: ParameterKind
-    bounds: tuple[Number, Number] | None
     choices: tuple[str | bool | Number, ...] | None
     unit: str | None
     targets: tuple[tuple[str, _Draft], ...]
     title: str | None
+    default: str | bool | Number | None = None
+    geometry_default: bool = False
 
 
 def _parameters(raw: object) -> list[_Declared]:
@@ -132,37 +135,43 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
     title = _title(m, path)
     targets = _targets(m["targets"], f"{path}.targets")
     if kind == "categorical":
-        for key in ("bounds", "unit"):
-            if key in m:
-                raise _fail(path, f"{key!r} is not allowed for a categorical parameter")
+        if "unit" in m:
+            raise _fail(path, "'unit' is not allowed for a categorical parameter")
         if "choices" not in m:
-            raise _fail(path, "categorical parameter needs 'choices'")
+            raise _fail(path, "categorical parameter needs 'choices': the values that exist")
         choices = _choices(m["choices"], f"{path}.choices")
-        return _Declared(name, kind, None, choices, None, targets, title)
-    if "choices" in m:
-        raise _fail(path, f"'choices' is only allowed for a categorical parameter, not {kind}")
-    if "bounds" not in m:
-        raise _fail(path, f"{kind} parameter needs 'bounds'")
-    bounds = _bounds(m["bounds"], f"{path}.bounds", kind)
-    return _Declared(name, kind, bounds, None, unit, targets, title)
-
-
-def _bounds(raw: object, path: str, kind: str) -> tuple[Number, Number]:
-    items = _sequence(raw, path)
-    if len(items) != 2:
-        raise _fail(path, f"must be [low, high], got {len(items)} item(s)")
-    low: Number
-    high: Number
-    if kind == "integer":
-        low, high = (_integer(item, f"{path}[{i}]") for i, item in enumerate(items))
+        declared = _Declared(name, kind, choices, None, targets, title)
     else:
-        low, high = (_number(item, f"{path}[{i}]") for i, item in enumerate(items))
-    if not low < high:
-        raise _fail(path, f"low must be smaller than high, got [{low}, {high}]")
-    return (low, high)
+        if "choices" in m:
+            raise _fail(
+                path,
+                f"'choices' are the values a categorical parameter takes; "
+                f"{'an' if kind == 'integer' else 'a'} {kind} parameter takes any "
+                f"{'integer' if kind == 'integer' else 'number'}; "
+                "what a study searches of it is the study's (optimization.parameters)",
+            )
+        declared = _Declared(name, kind, None, unit, targets, title)
+    if "default" not in m:
+        return declared
+    default = m["default"]
+    if default == "geometry" and kind != "categorical":
+        if not any(isinstance(draft, GeometryDestination) for _, draft in targets):
+            raise _fail(
+                f"{path}.default",
+                "geometry: the value the geometry holds, but the parameter sets nothing of it",
+            )
+        return replace(declared, geometry_default=True)
+    probe = Parameter(name, kind, (), declared.choices, unit)
+    try:
+        validate_value(probe, default)
+    except CandidateError as exc:
+        raise _fail(f"{path}.default", str(exc).partition(": ")[2] or str(exc)) from None
+    return replace(declared, default=default)
 
 
 def _choices(raw: object, path: str) -> tuple[str | bool | Number, ...]:
+    """A list of choices at ``path``: one or more, all of one kind (strings, booleans or
+    numbers), none twice."""
     items = _sequence(raw, path)
     if not items:
         raise _fail(path, "must list at least one choice")
@@ -321,10 +330,11 @@ def _destinations(
                 item.name,
                 item.kind,
                 tuple(targets),
-                item.bounds,
                 item.choices,
                 item.unit,
                 item.title,
+                item.default,
+                item.geometry_default,
             )
         )
     return tuple(parameters)
@@ -487,13 +497,13 @@ def _check_setting(
     if destination.evaluator not in bindings:
         raise _fail(
             path,
-            f"the problem has no evaluator {destination.evaluator!r} (a binding: its as:, or its "
-            f"name); its evaluators are {', '.join(bindings)}",
+            f"the problem has no evaluator {destination.evaluator!r} (a key of its evaluators); "
+            f"its evaluators are {', '.join(bindings)}",
         )
-    for index, entry in enumerate(evaluators):
+    for entry in evaluators:
         if entry.binding == destination.evaluator and destination.setting in entry.settings:
             raise _fail(
-                f"evaluators[{index}].settings.{destination.setting}",
+                f"evaluators.{entry.binding}.settings.{destination.setting}",
                 f"is set by parameters.{item.name}; leave it out here",
             )
 
@@ -544,17 +554,16 @@ def _check_expression(item: _Declared, path: str) -> None:
 
 
 def _check_exact(item: _Declared, path: str) -> None:
-    """Every number of the parameter's domain is a double exactly: a destination reads its value
-    as text that DD4hep or Geant4 evaluates as a double, and the record says that text, so a
-    value the tool would round is refused rather than recorded as something it never used. A
-    continuous parameter's values between exact bounds are checked for each candidate."""
+    """Every number the problem gives of the parameter (its choices, its default) is a double
+    exactly: a destination reads its value as text that DD4hep or Geant4 evaluates as a double,
+    and the record says that text, so a value the tool would round is refused rather than
+    recorded as something it never used. A study's domain is checked so when the study is read
+    (:func:`k4opt.problem.domains.check_domains`), and each candidate's value when it is
+    configured."""
     reason = "is written as text the destination reads as a double, which cannot hold"
-    if item.kind == "integer":
-        assert item.bounds is not None
-        if max(abs(bound) for bound in item.bounds) > _EXACT_INTEGERS:
-            raise _fail(path, f"the parameter {reason} every integer beyond 2**53")
-        return
-    numbers = item.bounds or tuple(c for c in item.choices or () if _is_number(c))
+    numbers = [c for c in item.choices or () if _is_number(c)]
+    if _is_number(item.default):
+        numbers.append(cast(Any, item.default))
     for number in numbers:
         if not _double(cast(Any, number)):
             raise _fail(path, f"the parameter {reason} {_show(number)} exactly")

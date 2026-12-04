@@ -18,27 +18,26 @@ import pytest
 pytest.importorskip("optuna")
 
 from k4opt import jsonio
-from k4opt.frozen import FrozenMap
+from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
     TrialResult,
-    load_study,
-    optimize,
+    load_results,
 )
 from k4opt.optimization._export import columns, export, to_csv
 from k4opt.optimization._show import LABEL, render_results, render_trial
 from k4opt.optimization._study import portable
-from k4opt.problem import parse_problem
 from k4opt.record import Assessment, ObjectiveValue
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import cell_count, trade_off
+from tests.support.studies import optimize_problem, recorded_parts
 from tests.unit.optimization.conftest import RADIUS, evaluator_from, problem_document, summary
 
 
 def run(problem: Path, output: Path, trials: int, evaluators: list[Any] | None = None) -> None:
-    optimize(problem, evaluators or [trade_off()], output, trials=trials, seed=1)
+    optimize_problem(problem, evaluators or [trade_off()], output, trials=trials, seed=1)
 
 
 def test_the_csv_holds_one_row_per_trial_with_every_value_as_recorded(
@@ -46,7 +45,7 @@ def test_the_csv_holds_one_row_per_trial_with_every_value_as_recorded(
 ) -> None:
     output = tmp_path / "s"
     run(mixed_problem, output, 8)
-    study = load_study(output)
+    study = load_results(output)
     rows = list(csv.DictReader(io.StringIO(to_csv(study))))
     assert list(rows[0]) == columns(study)
     assert columns(study) == [
@@ -126,7 +125,7 @@ def test_two_bindings_of_one_metric_are_two_columns_and_two_lines_of_show(
     )
     output = tmp_path / "s"
     run(problem, output, 2)
-    study = load_study(output)
+    study = load_results(output)
     assert [c for c in columns(study) if c.startswith(("objective:", "limit:"))] == [
         "objective:test.trade_off/analysis/a",
         "objective:test.trade_off/analysis/a:unit",
@@ -162,7 +161,7 @@ def test_the_samples_name_the_objective_and_time_columns_and_the_lines_of_show(
     simulation.install(monkeypatch, simulation.events_with([1, 2], [3]))
     output = tmp_path / "s"
     run(sampled_problem, output, 2, evaluators=[cell_count()])
-    study = load_study(output)
+    study = load_results(output)
     header = columns(study)
     cells = "test.cell_count/simulation/ecal_barrel.mean_hit_cells"
     assert [c for c in header if c.startswith("objective:") and ":" not in c[10:]] == [
@@ -192,13 +191,17 @@ def test_the_samples_name_the_objective_and_time_columns_and_the_lines_of_show(
 def test_column_names_stay_distinct_whatever_the_stages_and_metrics_are_called() -> None:
     named = [("analysis", "count"), ("analysis", "count:unit"), ("analysis/x", "y")]
     named += [("analysis", "x/y"), ("analysis", "50%"), ("analysis", "cells\x1b[2J")]  # all valid
-    spec = parse_problem(problem_document(objectives=[(s, m, "minimize") for s, m in named]))
+    spec, parts = recorded_parts(
+        problem_document(objectives=[(s, m, "minimize") for s, m in named])
+    )
     measured = tuple(
         ObjectiveValue("test.trade_off", s, m, "minimize", float(i), unit=f"u{i}")
         for i, (s, m) in enumerate(named)
     )
     trial = TrialResult(0, "valid", {RADIUS: 300.0}, Assessment(measured, (), True))
-    study = StudyResults("s", "id", "now", spec, FrozenMap({}), (trial,), (0,), Path("s"))
+    document = freeze(parts, "study.json", ValueError)
+    assert isinstance(document, FrozenMap)
+    study = StudyResults("s", "id", "now", spec, document, (trial,), (0,), Path("s"))
     header = columns(study)
     assert len(set(header)) == len(header)
     escaped = ["analysis/count", "analysis/count%3Aunit", "analysis%2Fx/y", "analysis/x%2Fy"]
@@ -220,7 +223,7 @@ def test_the_json_export_holds_the_study_and_each_record_as_it_is(
 ) -> None:
     output = tmp_path / "s"
     run(mixed_problem, output, 6)
-    study = load_study(output)
+    study = load_results(output)
     data = json.loads(study.to_json())
     assert list(data) == ["format", "study", "outcomes", "exhausted", "pareto", "trials"]
     assert data["format"] == "k4opt.study-results/1"
@@ -243,7 +246,7 @@ def test_the_json_export_holds_the_study_and_each_record_as_it_is(
 
 def test_an_export_is_the_same_bytes_every_time(tmp_path: Path, mixed_problem: Path) -> None:
     run(mixed_problem, tmp_path / "s", 4)
-    first, second = load_study(tmp_path / "s"), load_study(tmp_path / "s")
+    first, second = load_results(tmp_path / "s"), load_results(tmp_path / "s")
     assert to_csv(first) == to_csv(second)
     assert first.to_json() == second.to_json()
 
@@ -266,7 +269,7 @@ def test_text_from_a_record_reads_back_and_carries_no_terminal_escape(
 ) -> None:
     odd = evaluator_from(tmp_path / "evaluators", "odd", ODD)
     run(write_problem(), tmp_path / "s", 1, evaluators=[odd])
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     (trial,) = study.trials
     expected = 'test.trade_off invalid: cells, "quoted"\nnext line, é, \x1b[31mred\x1b[0m'
     assert trial.message == expected
@@ -284,7 +287,7 @@ def test_an_export_is_a_new_file_outside_the_study_written_whole(
 ) -> None:
     output = tmp_path / "s"
     run(write_problem(), output, 2)
-    study = load_study(output)
+    study = load_results(output)
     before = tree_digest(output)
     printed = io.StringIO()
     export(study, "json", printed, None)
@@ -329,7 +332,7 @@ def test_combined_bindings_keep_distinct_columns_roles_and_relocatable_records(
     assert len(fake.calls) == 2  # shared upstream evaluations need only two simulations
     moved = tmp_path / "moved"
     shutil.move(output, moved)
-    study = load_study(moved)
+    study = load_results(moved)
     (row,) = csv.DictReader(io.StringIO(to_csv(study)))
     keys = [f"objective:{b}/analysis/expected_significance" for b in ("significance", "second")]
     assert all(key in row for key in keys)
@@ -352,7 +355,7 @@ def test_the_exports_and_the_trial_view_list_what_the_diagnostics_left_out(
 ) -> None:
     output = tmp_path / "s"
     run(diagnosed_problem, output, 6)
-    study = load_study(output)
+    study = load_results(output)
     rows = list(csv.DictReader(io.StringIO(to_csv(study))))
     exported = json.loads(study.to_json())["trials"]
     for trial, row, data in zip(study.trials, rows, exported, strict=True):

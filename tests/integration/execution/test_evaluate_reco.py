@@ -17,20 +17,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from k4opt.cli import main
 from k4opt.k4run import properties
-from tests.support.evaluators import EXAMPLES
 from tests.support.geometry import CLD_COMPACT
+from tests.support.workspaces import copy_workspace, edit
 
 pytestmark = pytest.mark.integration
 
-EXAMPLE = EXAMPLES / "problem" / "cld-ecal-pi0-reco.yaml"
-EVALUATORS = (
-    f"{EXAMPLES / 'evaluators' / 'pfo_pi0.py'}:PfoPi0",
-    f"{EXAMPLES / 'evaluators' / 'ecal_channels.py'}:EcalChannels",
-)
 EVENTS = 5
 
 
@@ -43,17 +37,17 @@ def problem(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "podio"
     ):
         pytest.skip("ddsim, k4run and podio from the Key4hep stack are required")
-    doc = yaml.safe_load(EXAMPLE.read_text())
-    doc["samples"]["pi0_50gev"]["simulation"]["events"] = EVENTS
-    path = tmp_path_factory.mktemp("problem") / "problem.yaml"
-    path.write_text(yaml.safe_dump(doc, allow_unicode=True))
-    return path
+    root = copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
+
+    def few(problem: dict[str, Any]) -> None:
+        problem["samples"]["pi0_50gev"]["simulation"]["events"] = EVENTS
+
+    return edit(root / "problems" / "cld-ecal-pi0-reco.yaml", few)
 
 
 def evaluate(problem: Path, output: Path, *extra: str) -> tuple[str, dict[str, Any]]:
     out, err = io.StringIO(), io.StringIO()
-    flags = [arg for evaluator in EVALUATORS for arg in ("--evaluator", evaluator)]
-    argv = [*flags, "--param", "ecal_cell_size=8.0", "--output", str(output), *extra]
+    argv = ["--param", "ecal_cell_size=8.0", "--output", str(output), *extra]
     code = main(["evaluate", str(problem), *argv], stdout=out, stderr=err)
     assert code == 0, out.getvalue() + err.getvalue()
     return out.getvalue(), json.loads((output / "summary.json").read_text())
@@ -75,7 +69,8 @@ def test_the_candidate_is_reconstructed_on_its_own_geometry(run: dict[str, Any])
     assert "directory/CLDReconstruction.py" in stage["files"]
     k4run = run["environment"]["observed"]["programs"]["k4run"]
     assert stage["argv"][0] == k4run["path"] and k4run["path"].endswith("/k4run")
-    resolved_fraction = next(m for m in run["metrics"] if m["metric"] == "pi0.resolved")
+    measured = run["samples"]["pi0_50gev"]["evaluations"]["pfo.pi0"]["measurements"]
+    resolved_fraction = next(m for m in measured if m["metric"] == "pi0.resolved")
     assert 0 <= resolved_fraction["value"] <= 1
 
 
@@ -93,7 +88,7 @@ def test_a_supplied_simulation_is_reconstructed_again(
     stage = summary["samples"]["pi0_50gev"]["stages"]["reconstruction"]
     assert stage["status"] == "done" and stage["events_read"] == EVENTS
     # the same events, reconstructed again: the same measurement
-    assert [m["value"] for m in summary["metrics"]] == [m["value"] for m in run["metrics"]]
+    assert measured(summary) == measured(run)
 
 
 def stages(record: dict[str, Any]) -> dict[str, Any]:
@@ -102,7 +97,15 @@ def stages(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def measured(record: dict[str, Any]) -> list[Any]:
-    return [metric["value"] for metric in record["metrics"]]
+    """The value of each measurement of each evaluation of ``record`` (a standalone one: no metric
+    is picked out as an objective), in record order."""
+    evaluations = [
+        *record["samples"]["pi0_50gev"]["evaluations"].values(),
+        *record["evaluations"].values(),
+    ]
+    found = [m["value"] for evaluation in evaluations for m in evaluation["measurements"]]
+    assert found
+    return found
 
 
 def test_each_stage_says_what_it_used(run: dict[str, Any]) -> None:

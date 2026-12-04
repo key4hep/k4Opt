@@ -15,6 +15,7 @@ do: each record must read it as every earlier record of the study did
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -24,17 +25,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from k4opt.frozen import freeze, thaw
+from k4opt.frozen import freeze, same_json, thaw
 from k4opt.jsonio import write_json
 from k4opt.optimization._identity import (
+    IMPLEMENTATION_PARTS,
     _contents,
     compared,
     digest,
+    implementation,
     program_differences,
     revision_warnings,
 )
 from k4opt.optimization._scope import StudyScope
+from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
+from k4opt.problem.models import without_implementation
+from k4opt.problem.plan import Judging
 
 STUDY_NAME = "study.json"
 STUDY_SCHEMA = "k4opt.study/1"
@@ -82,11 +88,14 @@ PORTABLE: Mapping[str, _Kept] = {
     "created": True,
     "identity": True,
     "name": True,
+    # where its evaluators' classes are is a location too: their identity is kept below
     "problem": {"definition": True},
     "inputs": {"*": {"bytes": True, "sha256": True}},
     "implementations": {
         "*": {
+            "name": True,
             "version": True,
+            "class": True,
             "stage": True,
             "metrics": True,
             "artifacts": True,
@@ -111,12 +120,17 @@ PORTABLE: Mapping[str, _Kept] = {
     "k4opt": {"version": True, "sha256": True, "git": True},
     # what the study searches and fixes, and the level and replicate of its trials
     "scope": {"level": True, "searched": True, "fixed": True, "replicate": True, "parent": True},
+    # how it is optimized: the values held, each level's parameters, budget and objective
+    "optimization": True,
+    # the files the study and its problem were composed of, by their names in their workspaces
+    "sources": True,
     # how the candidates were proposed: a strategy's settings, which name no location
     "strategy": True,
 }
 """What of ``study.json`` leaves the study directory (:func:`portable`), key by key; ``*`` stands
 for every key of a mapping keyed by name. Left out: every location (the problem file, the files
-the problem names, the evaluators' files, the geometry's source root and the files its external
+the problem names, the evaluators' files and where the problem says they are (its evaluators'
+``implementation``), the workspaces, the geometry's source root and the files its external
 references resolve to, ``K4GEO``, ``KEY4HEP_STACK``, which the software's build identifies,
 the programs of the stack and their interpreters, which are kept by size and SHA-256), the
 software's variables, whose names can be private, and any key not named here."""
@@ -128,6 +142,12 @@ def portable(document: Mapping[str, Any]) -> dict[str, Any]:
     ``identity`` digest is that of the portable document too."""
     kept = _portable(document, PORTABLE, STUDY_NAME)
     assert isinstance(kept, dict)
+    definition = (kept.get("problem") or {}).get("definition")
+    if isinstance(definition, dict) and isinstance(definition.get("evaluators"), dict):
+        definition["evaluators"] = {
+            binding: without_implementation(entry)
+            for binding, entry in definition["evaluators"].items()
+        }
     return kept
 
 
@@ -152,13 +172,19 @@ def new_document(
     identity: Mapping[str, Any],
     strategy: Mapping[str, Any],
     study_id: str | None = None,
+    optimization: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``study.json`` of a new study of ``scope``, run in a session of ``identity`` with the
     ``strategy`` it records; ``study_id`` is its id if it has one already (a study of a level
-    below the top, whose id its parent trial decides). Its name is the problem's with the start
-    of its id, or its whole id below the top, where the studies are many."""
+    below the top, whose id its parent trial decides). Its name is the study's (or else the
+    problem's) with the start of its id, or its whole id below the top, where the studies are
+    many. The top study records the files it and its problem were composed of (``sources``) and
+    where their workspaces are (``workspaces``, locations); a study below has the same ones, and
+    records the ``optimization`` of the study above as it recorded it (a resume may have given
+    its objectives other titles, which it keeps as they were)."""
     study_id = study_id or str(uuid.uuid4())
-    name = f"{scope.spec.name}-{study_id if scope.parent else study_id[:8]}"
+    named = scope.study.name or scope.spec.name
+    name = f"{named}-{study_id if scope.parent else study_id[:8]}"
     document: dict[str, Any] = {
         "schema": STUDY_SCHEMA,
         "id": study_id,
@@ -168,8 +194,47 @@ def new_document(
     document |= dict(identity)
     document["identity"] = digest(identity)
     document["scope"] = scope.to_dict()
+    document["optimization"] = (
+        scope.study.recorded() if optimization is None else copy.deepcopy(dict(optimization))
+    )
     document["strategy"] = dict(strategy)
+    if scope.parent is None:
+        document["sources"] = sources_of(scope.study, identity)
+        document["workspaces"] = {
+            "study": None if scope.study.root is None else str(scope.study.root),
+            "problem": _get(identity, "problem", "root"),
+        }
     return document
+
+
+def sources_of(study: StudySpec, identity: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each file the study and its problem were read from, in that order, by its name in its
+    workspace, with its size and SHA-256: provenance, never compared, and no location."""
+    found = [
+        {"role": "study", "name": s.name, "bytes": s.bytes, "sha256": s.sha256}
+        for s in study.sources
+    ]
+    found += [
+        {"role": "problem", **{k: entry.get(k) for k in ("name", "bytes", "sha256")}}
+        for entry in _get(identity, "problem", "sources") or []
+    ]
+    return found
+
+
+def compared_criteria(criteria: object) -> object:
+    """Recorded criteria (:meth:`~k4opt.problem.Criteria.to_dict`) as two are compared: without
+    the titles of their objectives and constraints."""
+    if not isinstance(criteria, Mapping):
+        return criteria
+    return {
+        key: [
+            {k: v for k, v in item.items() if k != "title"} if isinstance(item, Mapping) else item
+            for item in items
+        ]
+        if isinstance(items, list)
+        else items
+        for key, items in criteria.items()
+    }
 
 
 def strategy_digest(strategy: object) -> str:
@@ -276,12 +341,13 @@ def check_record(
     number: int,
     params: Mapping[str, Any],
     replicate: int = 0,
-    level: int = 0,
+    judging: Judging | None = None,
     selected: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Refuse a record that is not the one trial ``number`` of ``study`` asked for with the
-    complete candidate ``params``, as its ``replicate`` and judged by the criteria of its
-    ``level`` (the study's scope), or was made with something the study does not compare equal;
+    complete candidate ``params``, as its ``replicate`` and evaluated for ``judging`` (its
+    criteria, and whether diagnostics ran: the study's scope), or was made with something the
+    study does not compare equal;
     a trial that stands for a study of the level below names the trial ``selected`` of it. Return
     the warnings of :func:`revision_warnings`. Its assessment is checked apart, by
     :meth:`k4opt.record.CheckedRecord.from_summary`."""
@@ -306,12 +372,17 @@ def check_record(
             f"{where} is replicate {made!r} of its candidate, evaluated on other events than the "
             f"trial asked for (replicate {replicate})"
         )
-    judged = summary.get("level")
-    if judged != level or isinstance(judged, bool):  # by the criteria the study tells
-        raise OptimizationError(
-            f"{where} was evaluated for level {judged!r} of a nested optimization, judged by its "
-            f"criteria; the trial asked for level {level}"
-        )
+    if judging is not None:  # by the criteria the study tells, with its diagnostics or not
+        wanted = None if judging.criteria is None else judging.criteria.to_dict()
+        if compared_criteria(summary.get("criteria")) != compared_criteria(wanted):
+            raise OptimizationError(
+                f"{where} is judged by {summary.get('criteria')!r}; the trial asked for {wanted!r}"
+            )
+        if summary.get("diagnosed") is not judging.diagnostics:
+            raise OptimizationError(
+                f"{where} ran the problem's other evaluations as diagnostics "
+                f"({summary.get('diagnosed')!r}); the trial asked for {judging.diagnostics!r}"
+            )
     if summary.get("represents_candidate") is not True or summary.get("supplied") != []:
         raise OptimizationError(f"{where} was not made from its candidate alone (a supplied stage)")
     implementations = summary.get("implementations")
@@ -319,24 +390,11 @@ def check_record(
         study["implementations"]
     ):
         raise OptimizationError(f"{where} does not hold the study's evaluators")
-    for name, old in study["implementations"].items():
-        new = implementations[name]
-        if _get(new, "source", "sha256") != old["source"].get("sha256") or _get(
-            new, "source", "helpers"
-        ) != old["source"].get("helpers"):
-            raise OptimizationError(f"{where}: evaluator {name!r} ran other code than the study's")
-        if _get(new, "metrics") != old.get("metrics"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} declared other metrics or units than in the study"
-            )
-        if _get(new, "artifacts") != old.get("artifacts"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} declared other artifacts than in the study"
-            )
-        if _get(new, "roles") != old.get("roles"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} declared other roles than in the study"
-            )
+    for binding, old in study["implementations"].items():
+        then, now_ = implementation(old), implementation(implementations[binding])
+        for part, said in IMPLEMENTATION_PARTS.items():
+            if not same_json(now_[part], then[part]):
+                raise OptimizationError(f"{where}: evaluator {binding!r} {said} the study's")
     observed = _get(summary, "environment", "observed")
     if _get(observed, "software", "id") != study["software"]["id"]:
         raise OptimizationError(f"{where} ran on other software than the study")

@@ -56,6 +56,10 @@ GENERATOR = {
 }
 
 
+SHOWER = "calo.single_particle_shower"
+"""The binding of the shared problem's evaluator."""
+
+
 @pytest.fixture(autouse=True)
 def particle_gun(doc: dict[str, Any]) -> None:
     """The gun of these tests, whose provenance they compare."""
@@ -80,9 +84,9 @@ def without_stages(doc: dict[str, Any], *, reads: str | None = None) -> ProblemS
     """``doc`` whose evaluator reads ``reads`` (or nothing), with only the stages it needs."""
     doc = copy.deepcopy(doc)
     if reads is None:
-        del doc["samples"], doc["evaluators"][0]["stage"]
+        del doc["samples"], doc["evaluators"][SHOWER]["stage"]
     else:
-        doc["evaluators"][0]["stage"] = reads
+        doc["evaluators"][SHOWER]["stage"] = reads
         doc["samples"]["gamma"] = {
             name: doc["samples"]["gamma"][name] for name in ("generation", reads)
         }
@@ -334,8 +338,8 @@ def test_a_supplied_stage_reads_nothing_even_where_the_problem_gives_the_stage_b
     # another evaluator reads generation, a file; the supplied simulation never needs it
     stages = {**spec.samples["gamma"].stages, "generation": Stage("generation", file="gone.hepmc")}
     readers = [
-        EvaluatorSpec("a", "1", stage="generation", samples=("gamma",)),
-        EvaluatorSpec("b", "1", stage="simulation", samples=("gamma",)),
+        EvaluatorSpec("a", stage="generation", samples=("gamma",)),
+        EvaluatorSpec("b", stage="simulation", samples=("gamma",)),
     ]
     plan = plan_tasks(
         {"gamma": Sample("gamma", stages)},
@@ -396,8 +400,8 @@ def test_a_failed_stage_blocks_only_the_tasks_that_read_it(
         return TaskResult(task.id, "failed" if outcome.error else "done", outcome.error)
 
     readers = [
-        EvaluatorSpec("on_left", "1", stage="last", samples=("s",)),
-        EvaluatorSpec("on_right", "1", stage="after_right", samples=("s",)),
+        EvaluatorSpec("on_left", stage="last", samples=("s",)),
+        EvaluatorSpec("on_right", stage="after_right", samples=("s",)),
     ]
     plan = plan_tasks({"s": Sample("s")}, readers, references=())
     results = run_in_order(plan, run)
@@ -454,7 +458,7 @@ def test_a_generation_file_is_given_hashed_and_resolved_from_the_problem_directo
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
     # given by the problem, not supplied by the caller: it reads nothing
-    reader = EvaluatorSpec("reader", "1", stage="generation", samples=("gamma",))
+    reader = EvaluatorSpec("reader", stage="generation", samples=("gamma",))
     plan = plan_tasks(file_spec.samples, [reader], references=())
     assert plan[stage_task("generation", "gamma")].given == "file"
 
@@ -544,7 +548,7 @@ def test_a_file_named_in_a_ddsim_option_is_passed_absolute_and_recorded(
     (tmp_path / "particles.tbl").write_bytes(b"pdg table")
     options = {"physics.pdgfile": "particles.tbl"}
     sim = Stage("simulation", executor="ddsim", events=3, options=options)
-    ctx = dataclasses.replace(with_stages(spec, simulation=sim), directory=tmp_path)
+    ctx = dataclasses.replace(with_stages(spec, simulation=sim), root=tmp_path)
     check_stages(ctx, "simulation")
     outcome = run_stage(
         ctx, "simulation", inputs={"geometry": geometry}, workdir=tmp_path / "run" / "simulation"
@@ -575,7 +579,7 @@ def test_a_ddsim_option_file_that_changes_during_the_run_fails_the_stage(
 
     monkeypatch.setattr(stages_module, "simulate", replacing)
     sim = Stage("simulation", executor="ddsim", events=3, options={"physics.pdgfile": table.name})
-    ctx = dataclasses.replace(with_stages(spec, simulation=sim), directory=tmp_path)
+    ctx = dataclasses.replace(with_stages(spec, simulation=sim), root=tmp_path)
     outcome = run_stage(
         ctx, "simulation", inputs={"geometry": geometry}, workdir=tmp_path / "run" / "simulation"
     )
@@ -593,7 +597,7 @@ def test_the_files_a_problem_names_are_those_its_stages_read(
     sim = Stage("simulation", executor="ddsim", events=3, options=options)
     generation = Stage("generation", file="zh.hepmc")
     ctx = dataclasses.replace(
-        with_stages(spec, generation=generation, simulation=sim), directory=tmp_path
+        with_stages(spec, generation=generation, simulation=sim), root=tmp_path
     )
     assert input_files(ctx, "simulation") == {
         "samples.gamma.generation.file": tmp_path / "zh.hepmc",
@@ -1377,10 +1381,7 @@ def test_a_file_that_changes_fails_the_tasks_that_read_it(
     doc: dict[str, Any], geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch)
-    entry = doc["evaluators"][0]
-    doc["evaluators"].append(entry | {"as": "later"})
-    for target in (*doc["objectives"], *doc["constraints"]):
-        target["evaluator"] = entry["name"]
+    doc["evaluators"]["later"] = doc["evaluators"][SHOWER]  # one implementation, bound twice
     calls: list[str] = []
 
     class Appending(Reader):
@@ -1394,8 +1395,12 @@ def test_a_file_that_changes_fails_the_tasks_that_read_it(
                     handle.write(b"more")
             return result
 
-    candidate = evaluate(
-        parse_problem(doc), {CELL: 6}, Appending, inputs={"geometry": geometry}, workdir=tmp_path
+    candidate = evaluate_candidate(
+        parse_problem(doc),
+        {CELL: 6},
+        {SHOWER: Appending, "later": Appending},
+        inputs={"geometry": geometry},
+        workdir=tmp_path,
     )
     first, later = candidate.records
     # the record could not say which bytes the first read, nor the later one what it would read
@@ -1439,9 +1444,7 @@ def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_
         "directory": "$K4OPT_TEST_CONFIG/CLDConfig",
         "options": "CLDReconstruction.py",
     }
-    doc["evaluators"][0]["stage"] = "reconstruction"
-    for item in (*doc["objectives"], *doc["constraints"]):
-        item["stage"] = "reconstruction"
+    doc["evaluators"][SHOWER]["stage"] = "reconstruction"
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     monkeypatch.setenv("K4OPT_TEST_CONFIG", str(tmp_path / "config-a"))
     opened = StageContext.of(parse_problem(doc), "gamma", tmp_path)

@@ -1,7 +1,7 @@
 # Visualization: figures of a study
 
 `k4opt.visualization` draws a study from its results alone: a
-[`StudyResults`](optimization.md#python-api), as `load_study` reads it from its directory or a
+[`StudyResults`](optimization.md#python-api), as `load_results` reads it from its directory or a
 [publication](publication.md) gives it. It decides nothing about the study: which trials are
 feasible and which are on the Pareto front are the study's own judgment, the same that
 `k4opt study show` prints. It uses [Plotly](https://plotly.com/python/), never an optimizer's
@@ -14,10 +14,10 @@ pip install 'k4opt[plot]'   # Plotly; nothing else of k4opt imports it
 ## The trials of a study: `trials_figure`
 
 ```python
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 from k4opt.visualization import axis_choices, trials_figure
 
-study = load_study("runs/cld-ecal-study")
+study = load_results("runs/cld-ecal-study")
 axis_choices(study)
 # ('objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual',
 #  'objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells',

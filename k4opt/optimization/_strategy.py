@@ -15,7 +15,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import secrets
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from k4opt.frozen import same_json, thaw
@@ -23,6 +23,7 @@ from k4opt.optimization import _custom, _grid
 from k4opt.optimization._custom import Custom
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization._scope import StudyScope
+from k4opt.optimization._spec import StrategySpec
 from k4opt.optimization.errors import OptimizationError
 
 STRATEGIES = ("optuna", "grid")
@@ -51,7 +52,7 @@ def needs_optuna(what: str) -> Iterator[None]:
             raise
         raise OptimizationError(
             f"{what} needs Optuna, which is not installed: pip install 'optuna>=5.0,<6' "
-            "(or k4opt[optimize]); --strategy grid needs no Optuna"
+            "(or k4opt[optimize]); a grid (strategy: {name: grid}) needs no Optuna"
         ) from exc
 
 
@@ -60,20 +61,23 @@ def new_strategy(
     scope: StudyScope,
     *,
     seed: int | None = None,
-    grid: Mapping[str, Sequence[object]] | None = None,
 ) -> dict[str, Any]:
     """What ``study.json`` records of the strategy ``name`` of a new study of ``scope``: Optuna's
-    sampler with ``seed`` (drawn without it), or the grid of the values ``grid`` gives."""
+    sampler with ``seed`` (drawn without it), or the grid of the study's finite search
+    domains. The search domains of every level below are checked too (:func:`_optuna.search_space`,
+    :func:`_grid.grid_values`), so that a domain the strategy cannot search is refused before
+    the study starts, not when its first inner study does."""
     if name not in STRATEGIES:
         raise OptimizationError(f"strategy {name!r} is none of {', '.join(STRATEGIES)}")
     if name == _grid.NAME:
         if seed is not None:
-            raise OptimizationError("the grid draws nothing at random; leave out --seed")
-        return _grid.config(scope, _grid.grid_values(scope, grid))
-    if grid:
-        raise OptimizationError("--grid gives the values of the grid strategy: add --strategy grid")
+            raise OptimizationError("the grid draws nothing at random: it takes no seed")
+        return _grid.config(scope, _grid.grid_values(scope))
     with needs_optuna("the strategy optuna"):
         from k4opt.optimization import _optuna
+    study = scope.study
+    for level in range(scope.level + 1, study.depth + 1):
+        _optuna.search_space(scope.spec, study.domains(level))
     return _optuna.config(scope, secrets.randbelow(2**32) if seed is None else seed)
 
 
@@ -97,20 +101,52 @@ def differences(recorded: object, scope: StudyScope, custom: Custom | None = Non
     if name == _custom.NAME:
         if custom is None:
             return [
-                f"it was made with a strategy of its own, {recorded.get('class')}: give it again, "
-                "with its settings (--strategy FILE.py:Class --strategy-settings FILE)"
+                f"it was made with a strategy of its own, {recorded.get('class')}: the study must "
+                "state it again, with its settings (optimization.strategy.implementation)"
             ]
         return _custom.differences(recorded, custom)
     if custom is not None:
         return [
-            f"it was made with the strategy {name}, not one of its own: leave out --strategy and "
-            "--strategy-settings"
+            f"it was made with the strategy {name}, not one of its own: the study must state "
+            f"{name} (optimization.strategy.name)"
         ]
     if name == _grid.NAME:
         return _grid.differences(recorded, scope)
     with needs_optuna("resuming a study of the strategy optuna"):
         from k4opt.optimization import _optuna
     return _optuna.differences(recorded, scope)
+
+
+def requested(recorded: object, asked: StrategySpec, scope: StudyScope) -> list[str]:
+    """Why the strategy ``asked`` for is not the recorded one a resume goes on with. The study
+    must name the recorded one, the default (Optuna) included, and a setting it gives must be
+    the recorded one: a seed (one the study leaves out is the one drawn).
+    The grid's values are the study's domains, compared with them. A strategy of one's own is
+    compared as it is given
+    (:func:`differences`). Each said for a person; none if it is."""
+    try:
+        name = _name(recorded)
+    except OptimizationError as exc:
+        return [str(exc)]
+    assert isinstance(recorded, Mapping)
+    stated = _custom.NAME if asked.custom else (asked.name or STRATEGIES[0])
+    if stated != name:
+        said = recorded.get("class") if name == _custom.NAME else name
+        return [
+            f"it was made with the strategy {said}, not {asked.implementation or stated} (a "
+            "resume runs the strategy a study was made with)"
+        ]
+    settings = asked.settings
+    if name == _grid.NAME:
+        return ["the grid draws nothing at random: it takes no seed"] if "seed" in settings else []
+    if name == _custom.NAME:
+        return []  # compared as the session is given it
+    found: list[str] = []
+    sampler = recorded.get("sampler")
+    seed = sampler.get("seed") if isinstance(sampler, Mapping) else None
+    if "seed" in settings and settings["seed"] != seed:
+        found.append(f"its sampler's seed is {seed!r}, not {settings['seed']!r}")
+    return found
 
 
 def child(recorded: Mapping[str, Any], scope: StudyScope, number: int) -> dict[str, Any]:

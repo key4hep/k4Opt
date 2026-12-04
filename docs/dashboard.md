@@ -13,7 +13,7 @@ CERN OpenShift at `k4opt-dashboard.app.cern.ch`, after the pattern of
  study directory          publication (a directory, served or copied)         dashboard
  ───────────────          ───────────────────────────────────────────         ─────────
  study.json, ledger  ──►  k4opt publish ──► catalog.json                 ──►  k4opt.publication
- trial-*/summary.json     (load_study:      studies/<id>/snapshots/*.json      (directory or URL)
+ trial-*/summary.json     (load_results:    studies/<id>/snapshots/*.json      (directory or URL)
                            checks)                                                 │
                                                                            StudyResults.from_dict
                                                                                    │
@@ -24,14 +24,14 @@ CERN OpenShift at `k4opt-dashboard.app.cern.ch`, after the pattern of
 
 | Part | Where | Depends on |
 | --- | --- | --- |
-| Reading and checking a study | `k4opt.optimization` (`load_study`, `StudyResults`) | Optuna, only to read a study directory |
+| Reading and checking a study | `k4opt.optimization` (`load_results`, `StudyResults`) | nothing beyond k4opt's own dependencies |
 | Publishing and reading publications | `k4opt.publication` | `k4opt.optimization`'s `StudyResults` and its JSON form; the standard library |
 | Figures | `k4opt.visualization` | `StudyResults`, Plotly |
 | Pages | `dashboard/` | the two above, Streamlit |
 | Container, deployment | `dashboard/Dockerfile`, `openshift/`, `.github/workflows/` | |
 
 The scientific results stay those of k4opt: a published study reads back as the same
-`StudyResults` that `load_study` gives, and the dashboard shows what it holds (outcomes,
+`StudyResults` that `load_results` gives, and the dashboard shows what it holds (outcomes,
 feasibility, the Pareto front, values with units and uncertainties) without judging anything
 again. Nothing in the dashboard depends on Optuna or on where a publication is kept:
 
@@ -52,7 +52,7 @@ again. Nothing in the dashboard depends on Optuna or on where a publication is k
 ```bash
 pip install -r dashboard/requirements.txt && pip install --no-deps -e .
 # and Graphviz, whose dot lays out how a candidate is evaluated: apt/dnf/brew install graphviz
-k4opt publish runs/cld-ecal-study --output published/      # needs Optuna, which reads the study
+k4opt publish runs/cld-ecal-study --output published/
 K4OPT_DASHBOARD_DATA=published/ streamlit run dashboard/app.py
 ```
 

@@ -10,14 +10,16 @@ import math
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import yaml
 
 from k4opt.evaluation import EvaluationRequest, EvaluationResult, Measurement, Quantity
 from k4opt.execution import EvaluationSession
-from k4opt.problem import ProblemSpec, parse_problem
+from k4opt.problem import Criteria, ProblemSpec, parse_problem
+from k4opt.problem.config import constraints_of, objectives_of
+from k4opt.problem.plan import Judging
 from k4opt.record import Assessment, CheckedRecord, ObjectiveValue, RecordError
 from k4opt.record.assess import assess
 from tests.support.evaluate import evaluate_candidate
@@ -27,45 +29,51 @@ from tests.support.geometry import MINI_COMPACT, MINI_GEO
 CELL = "ecal_cell_size"
 
 
-def document(
-    constraints: list[dict[str, Any]],
-    objectives: list[tuple[str, ...]],
-    evaluators: list[str],
-) -> dict[str, Any]:
-    """A problem document; an objective is ``(stage, metric)``, or ``(evaluator, stage, metric)``
-    when the problem has several evaluators."""
-    data: dict[str, Any] = {
+def document(evaluators: list[str]) -> dict[str, Any]:
+    """A problem document, measured by ``evaluators`` (bindings named as their classes) that read
+    no stage."""
+    return {
         "schema_version": "k4opt.problem/v1alpha1",
         "name": "judged",
         "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
         "parameters": {
-            CELL: {
-                "targets": {"geometry": "ECal_cell_size"},
-                "type": "continuous",
-                "bounds": [1.0, 10.0],
-                "unit": "mm",
-            }
+            CELL: {"targets": {"geometry": "ECal_cell_size"}, "type": "continuous", "unit": "mm"}
         },
-        "evaluators": [{"name": name, "version": "1"} for name in evaluators],
-        "objectives": [
-            dict(zip(("evaluator", "stage", "metric")[-len(o) :], o, strict=True))
-            | {"direction": "minimize"}
-            for o in objectives
-        ],
+        "evaluators": {name: {} for name in evaluators},
     }
-    if constraints:
-        data["constraints"] = [{"stage": "analysis", "unit": "mrad"} | c for c in constraints]
-    return data
+
+
+def criteria(
+    spec: ProblemSpec, constraints: list[dict[str, Any]], objectives: list[tuple[str, ...]]
+) -> Criteria:
+    """What a study of ``spec`` judges by: an objective is ``(stage, metric)``, or ``(evaluator,
+    stage, metric)`` when the problem has several evaluators, each minimized; a constraint is of
+    an ``analysis`` metric, in ``mrad`` unless it says otherwise."""
+    raw = [
+        dict(zip(("evaluator", "stage", "metric")[-len(o) :], o, strict=True))
+        | {"direction": "minimize"}
+        for o in objectives
+    ]
+    limits = [{"stage": "analysis", "unit": "mrad"} | c for c in constraints]
+    return Criteria(objectives_of(spec, raw), constraints_of(spec, limits) if limits else ())
+
+
+class Judged(NamedTuple):
+    """A problem, and the criteria a study judges its candidates by."""
+
+    spec: ProblemSpec
+    criteria: Criteria
 
 
 def problem(
     *constraints: dict[str, Any],
     objectives: tuple[tuple[str, ...], ...] = (("analysis", "a"),),
     evaluators: tuple[str, ...] = ("test.fixed",),
-) -> ProblemSpec:
-    """A problem measured by evaluators that read no stage, with these constraints on
-    ``analysis`` metrics (in ``mrad`` unless they say otherwise)."""
-    return parse_problem(document(list(constraints), list(objectives), list(evaluators)))
+) -> Judged:
+    """A problem measured by evaluators that read no stage, judged with these constraints on
+    ``analysis`` metrics (in ``mrad`` unless they say otherwise) and ``objectives``."""
+    spec = parse_problem(document(list(evaluators)))
+    return Judged(spec, criteria(spec, list(constraints), list(objectives)))
 
 
 class Fixed:
@@ -90,16 +98,22 @@ def objective(m: Measurement, evaluator: str = "test.fixed") -> ObjectiveValue:
     return ObjectiveValue(evaluator, m.stage, m.metric, "minimize", m.value, m.unit, m.uncertainty)
 
 
+def evaluated(case: Judged, *evaluators: Any) -> Any:
+    """The record of a candidate of ``case`` evaluated, as a study judges it, by ``evaluators``."""
+    judging = Judging(case.criteria)
+    return evaluate_candidate(case.spec, {CELL: 5.0}, implementations(*evaluators), judging=judging)
+
+
 def judged(
-    spec: ProblemSpec, *measurements: Measurement, status: str = "valid", represents: bool = True
+    case: Judged, *measurements: Measurement, status: str = "valid", represents: bool = True
 ) -> Assessment:
     """The assessment of a candidate whose only evaluator returned these measurements."""
     message = None if status == "valid" else f"the evaluator says {status}"
     result = EvaluationResult(status, measurements, message=message)  # type: ignore[arg-type]
-    record = evaluate_candidate(spec, {CELL: 5.0}, implementations(Fixed(result)))
+    record = evaluated(case, Fixed(result))
     if not represents:  # as for a stage supplied with --input
         record = dataclasses.replace(record, represents_candidate=False)
-    return assess(spec, record)
+    return assess(case.criteria, record)
 
 
 # --- limits ----------------------------------------------------------------------------------
@@ -182,8 +196,8 @@ def test_without_constraints_a_valid_evaluation_is_feasible() -> None:
 
 
 def test_the_objectives_are_in_the_order_of_the_problem() -> None:
-    spec = problem(objectives=(("analysis", "b"), ("analysis", "a")))
-    assessment = judged(spec, a(1.0), Measurement("analysis", "b", 2.0))
+    case = problem(objectives=(("analysis", "b"), ("analysis", "a")))
+    assessment = judged(case, a(1.0), Measurement("analysis", "b", 2.0))
     assert assessment.objectives is not None
     assert [o.label for o in assessment.objectives] == [
         "test.fixed/analysis/b",
@@ -219,30 +233,28 @@ class _Check(Fixed):
     metrics = {("analysis", "check.ok"): "1"}
 
 
-def _checked(*, required: bool) -> ProblemSpec:
+def _checked(*, required: bool) -> Judged:
     """A problem whose objective and constraint ``test.owner`` measures, and which binds the
     validity check ``test.check`` too, ``required`` or as a diagnostic."""
-    data = document(
-        [{"evaluator": "test.owner", "metric": "a", "max": 1.0}],
-        [("test.owner", "analysis", "a")],
-        ["test.owner", "test.check"],
-    )
+    data = document(["test.owner", "test.check"])
     if required:
-        data["evaluators"][1]["required"] = True
-    return parse_problem(data)
+        data["evaluators"]["test.check"]["required"] = True
+    spec = parse_problem(data)
+    limits = [{"evaluator": "test.owner", "metric": "a", "max": 1.0}]
+    return Judged(spec, criteria(spec, limits, [("test.owner", "analysis", "a")]))
 
 
 def test_a_valid_owner_does_not_make_a_candidate_a_required_check_finds_invalid_assessable() -> (
     None
 ):
-    spec = _checked(required=True)
+    case = _checked(required=True)
     owner = _Owner(EvaluationResult.valid([a(0.5)]))
     check = _Check(EvaluationResult.invalid("the candidate fails a validity check"))
-    record = evaluate_candidate(spec, {CELL: 5.0}, implementations(owner, check))
+    record = evaluated(case, owner, check)
     assert record.status == "invalid"
     assert record.message == "test.check invalid: the candidate fails a validity check"
     assert record.diagnostics == ()
-    assessment = assess(spec, record)
+    assessment = assess(case.criteria, record)
     assert (assessment.objectives, assessment.feasible) == (None, None)
     assert assessment.limits[0].value is None
 
@@ -251,17 +263,27 @@ def test_a_valid_owner_does_not_make_a_candidate_a_required_check_finds_invalid_
 def test_a_diagnostic_that_does_not_succeed_leaves_the_candidate_valid_and_assessed(
     check: str,
 ) -> None:
-    spec = _checked(required=False)
+    case = _checked(required=False)
     owner = _Owner(EvaluationResult.valid([a(0.5)]))
     result = EvaluationResult(check, message="the check says no")  # type: ignore[arg-type]
-    record = evaluate_candidate(spec, {CELL: 5.0}, implementations(owner, _Check(result)))
+    record = evaluated(case, owner, _Check(result))
     assert (record.status, record.message) == ("valid", None)
     assert [(d.id.label, d.status, d.message) for d in record.diagnostics] == [
         ("test.check", check, "the check says no")
     ]
-    assessment = assess(spec, record)
+    assessment = assess(case.criteria, record)
     assert assessment.feasible is True
     assert assessment.objectives == (objective(a(0.5), "test.owner"),)
+
+
+def test_a_standalone_evaluation_requires_every_evaluation_and_is_not_assessed() -> None:
+    # without criteria the check is no diagnostic: the candidate is judged by its workflow
+    spec = _checked(required=False).spec
+    owner = _Owner(EvaluationResult.valid([a(0.5)]))
+    check = _Check(EvaluationResult.invalid("the candidate fails a validity check"))
+    record = evaluate_candidate(spec, {CELL: 5.0}, implementations(owner, check))
+    assert (record.status, record.diagnostics) == ("invalid", ())
+    assert record.message == "test.check invalid: the candidate fails a validity check"
 
 
 def test_the_assessment_is_plain_json() -> None:
@@ -327,32 +349,48 @@ class Cost:
         return EvaluationResult.valid([Measurement(*COST, 7.0, "1")])
 
 
-def open_session(tmp_path: Path, *evaluators: Any) -> EvaluationSession:
-    """A session on the mini geometry whose evaluators read no stage, so nothing simulates; each
-    evaluator's metric is an objective, and the first one's is constrained."""
+def open_session(tmp_path: Path, *evaluators: Any, judged: bool = True) -> EvaluationSession:
+    """A session on the mini geometry whose evaluators read no stage, so nothing simulates; as a
+    study judges it (each evaluator's metric an objective, the first one's constrained), or,
+    not ``judged``, standalone."""
     objectives = [(e.name, *next(iter(e.metrics))) for e in evaluators]
     names = [evaluator.name for evaluator in evaluators]
     limit = {"evaluator": names[0], "metric": ECHO[1], "max": 500, "unit": "1"}
-    return open_problem(tmp_path, document([limit], objectives, names), *evaluators)
+    by = ([limit], objectives) if judged else None
+    return open_problem(tmp_path, document(names), by, *evaluators)
 
 
-def open_problem(tmp_path: Path, data: dict[str, Any], *evaluators: Any) -> EvaluationSession:
-    """A session of the problem ``data`` on the mini geometry."""
+def open_problem(
+    tmp_path: Path,
+    data: dict[str, Any],
+    by: tuple[list[dict[str, Any]], list[tuple[str, ...]]] | None,
+    *evaluators: Any,
+) -> EvaluationSession:
+    """A session of the problem ``data`` on the mini geometry, judged ``by`` these constraints
+    and objectives (:func:`criteria`), or standalone; the bindings of :class:`Echo` expect its
+    version, ``1``, and each binding is evaluated by the evaluator of its name, or Echo's."""
     data["geometry"] = MINI_COMPACT
     data["parameters"] = {}
-    echoes = [e.get("as", e["name"]) for e in data["evaluators"] if e["name"] == Echo.name]
+    classes = {type(e).name: e for e in evaluators}
+    echoes = [b for b in data["evaluators"] if b not in classes or b == Echo.name]
+    for binding in echoes:
+        data["evaluators"][binding]["version"] = Echo.version
     data["parameters"][RADIUS] = {
         "targets": {
             "geometry": "InnerTracker_Barrel_radius_1",
             "evaluators": dict.fromkeys(echoes, RADIUS),
         },
         "type": "continuous",
-        "bounds": [100.0, 600.0],
         "unit": "mm",
     }
     path = tmp_path / "problem.yaml"
-    path.write_text(yaml.safe_dump(data))
-    return EvaluationSession.open(path, implementations(*evaluators))
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    judgings = () if by is None else (Judging(criteria(parse_problem(data), *by)),)
+    given = {
+        binding: implementations(classes.get(binding, classes.get(Echo.name)))[0]
+        for binding in data["evaluators"]
+    }
+    return EvaluationSession.open(path, given, judgings=judgings)
 
 
 @pytest.fixture(autouse=True)
@@ -381,7 +419,7 @@ def test_a_record_read_back_gives_the_assessment_it_holds(
 ) -> None:
     data = summary_of(session, value, tmp_path / "run")
     assessment = CheckedRecord.from_summary(session.spec, data).assessment
-    assert assessment.feasible is feasible
+    assert assessment is not None and assessment.feasible is feasible
     assert (assessment.objectives is not None) is assessed
 
 
@@ -390,7 +428,8 @@ def test_a_record_of_a_problem_that_differs_only_in_its_name_is_accepted(
 ) -> None:
     data = summary_of(session, 450.0, tmp_path / "run")
     data["problem"]["definition"]["name"] = "renamed"  # a label, as the file name is
-    assert CheckedRecord.from_summary(session.spec, data).assessment.feasible is True
+    assessment = CheckedRecord.from_summary(session.spec, data).assessment
+    assert assessment is not None and assessment.feasible is True
 
 
 def test_a_record_of_a_problem_that_differs_only_in_its_titles_is_accepted(
@@ -399,8 +438,29 @@ def test_a_record_of_a_problem_that_differs_only_in_its_titles_is_accepted(
     data = summary_of(session, 450.0, tmp_path / "run")
     definition = data["problem"]["definition"]
     next(iter(definition["parameters"].values()))["title"] = "Radius"  # what a reader is shown
-    definition["objectives"][0]["title"] = "Echo"
-    assert CheckedRecord.from_summary(session.spec, data).assessment.feasible is True
+    data["criteria"]["objectives"][0]["title"] = "Echo"
+    assessment = CheckedRecord.from_summary(session.spec, data).assessment
+    assert assessment is not None and assessment.feasible is True
+
+
+def test_a_standalone_record_validates_without_criteria(tmp_path: Path) -> None:
+    session = open_session(tmp_path, Echo(), Cost(), judged=False)
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run")
+    data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
+    # judged by its workflow alone: every evaluation required, nothing assessed or diagnosed
+    assert (data["criteria"], data["assessment"], data["diagnostics"]) == (None, None, [])
+    assert data["required"] == ["geometry", "test.echo", "test.cost"]
+    assert [m["label"] for m in data["metrics"]] == []  # no criteria name a metric
+    checked = CheckedRecord.from_summary(session.spec, data)
+    assert (checked.status, checked.assessment) == ("valid", None)
+    assert outcome.assessment is None
+    forged = copy.deepcopy(data)
+    forged["assessment"] = {"feasible": True, "objectives": [], "limits": []}
+    with pytest.raises(RecordError, match="its assessment is not the one"):
+        CheckedRecord.from_summary(session.spec, forged)
+    del data["criteria"]
+    with pytest.raises(RecordError, match=re.escape("records no criteria (null for a standalone")):
+        CheckedRecord.from_summary(session.spec, data)
 
 
 def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
@@ -458,7 +518,7 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
     [
         (_set("schema", "k4opt.run/0"), "schema is 'k4opt.run/0'"),
         (_set("candidate", []), "candidate must be a mapping"),
-        (_set("candidate", {RADIUS: 700.0}), "its candidate is not one of the problem's"),
+        (_set("candidate", {RADIUS: "far"}), "its candidate is not one of the problem's"),
         (_set("candidate", {RADIUS: 460.0}), "but its candidate is [['radius'"),
         (_set("candidate_key/0/3", "1e0"), "candidate_key is [['radius'"),
         (_set("status", "invalid"), "status is 'invalid', but its tasks make it 'valid'"),
@@ -479,15 +539,17 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
         (_set("diagnostics", None), "diagnostics are None, but its tasks make them []"),
         (_set(f"{ECHOED}/status", "great"), "status 'great' is none of"),
         (
-            _set(f"{ECHOED}/implementation", "test.other"),
-            "implementation 'test.other', but the problem binds 'test.echo'",
+            _set("implementations/test.echo/class", ""),
+            "implementation of 'test.echo' names no class",
         ),
+        (_set("implementations/test.echo/name", None), "implementation of 'test.echo' names no"),
         (_set("evaluations", []), "evaluations must be a mapping"),
         (_set("evaluations", {"echo": {}}), "its evaluations are ['echo'], but its plan's"),
-        (_set("implementations", {}), "its implementations are [], but the problem binds"),
+        (_set("implementations", {}), "its implementations are of [], but the problem binds"),
         (
             _set("implementations/test.echo/version", "2"),
-            "problem declares evaluator 'test.echo' version '1', got version '2'",
+            "evaluator 'test.echo': the problem expects version '1' of test.echo, but its class "
+            "declares '2'",
         ),
         # what the record says of a binding's code and inputs is the problem's, too
         (
@@ -556,8 +618,16 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
             _set("represents_candidate", False),
             "represents_candidate is False, but its required supplied",
         ),
-        (_set("problem/definition/parameters/radius/bounds", [100.0, 700.0]), "parameters differ"),
-        (_set("problem/definition/constraints/0/max", 600), "another problem: its constraints"),
+        (_set("problem/definition/parameters/radius/default", 450.0), "parameters differ"),
+        (_set("problem/definition/evaluators/test.echo/required", True), "its evaluators differ"),
+        # the criteria it was judged by are its own: its assessment is that of its measurements
+        (_set("criteria/constraints/0/max", 600), "its assessment is not the one"),
+        (
+            _set("criteria/objectives/0/metric", "other"),
+            "'test.echo' does not measure analysis/other",
+        ),
+        (_set("criteria", None), "but its criteria name []"),
+        (_set("diagnosed", "yes"), "diagnosed is 'yes', not true or false"),
     ],
 )
 def test_a_record_that_disagrees_with_itself_or_the_problem_is_refused(
@@ -577,9 +647,9 @@ def test_a_record_is_checked_against_the_problem_it_is_read_for(
     session: EvaluationSession, tmp_path: Path
 ) -> None:
     data = summary_of(session, 450.0, tmp_path / "run")
-    looser = parse_problem({**data["problem"]["definition"], "constraints": []})
-    with pytest.raises(RecordError, match="its constraints differ"):
-        CheckedRecord.from_summary(looser, data)
+    other = parse_problem({**data["problem"]["definition"], "timeout": 60})
+    with pytest.raises(RecordError, match="another problem: its timeout differ"):
+        CheckedRecord.from_summary(other, data)
     with pytest.raises(RecordError, match="record must be a mapping"):
         CheckedRecord.from_summary(session.spec, [])  # type: ignore[arg-type]
 
@@ -661,13 +731,11 @@ def test_each_value_of_a_record_is_that_of_the_evaluator_its_metric_names(
 def _twice(tmp_path: Path) -> EvaluationSession:
     """A session that binds test.echo twice, the second time as ``again``, with an objective on
     each binding's value and a limit on the second's."""
-    data = document(
+    by = (
         [{"evaluator": "again", "metric": ECHO[1], "max": 500, "unit": "1"}],
         [("test.echo", *ECHO), ("again", *ECHO)],
-        ["test.echo"],
     )
-    data["evaluators"].append({"name": "test.echo", "as": "again", "version": "1"})
-    return open_problem(tmp_path, data, Echo())
+    return open_problem(tmp_path, document(["test.echo", "again"]), by, Echo())
 
 
 def _other_binding_changed(data: dict[str, Any]) -> None:
@@ -679,8 +747,8 @@ def _other_binding_changed(data: dict[str, Any]) -> None:
     ("change", "message"),
     [
         (_other_binding_changed, "metric again/analysis/candidate.first_value: recorded"),
-        (_set("evaluations/again/implementation", "test.cost"), "but the problem binds"),
-        (_set("implementations/again", {}), "its implementations are ['test.echo', 'again']"),
+        (_set("implementations/again/version", "2"), "the problem expects version '1' of"),
+        (_set("implementations/again", {}), "implementation of 'again' names no evaluator"),
     ],
 )
 def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
@@ -688,7 +756,9 @@ def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
 ) -> None:
     session = _twice(tmp_path)
     data = summary_of(session, 450.0, tmp_path / "run")
-    assert list(data["implementations"]) == ["test.echo"]  # recorded once
+    # by binding: each says what its implementation declares, its class and source
+    assert list(data["implementations"]) == ["test.echo", "again"]
+    assert data["implementations"]["again"]["name"] == "test.echo"
     assert list(data["evaluations"]) == ["test.echo", "again"]
     assert [m["label"] for m in data["metrics"]] == [
         "test.echo/analysis/candidate.first_value",

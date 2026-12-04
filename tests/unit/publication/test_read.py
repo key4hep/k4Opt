@@ -33,7 +33,7 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 @pytest.fixture(scope="module")
 def published(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A publication of one real study whose trials ended every way a record can."""
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.publication import publish
     from tests.support.studies import mixed_study
 
@@ -42,7 +42,7 @@ def published(tmp_path_factory: pytest.TempPathFactory) -> Path:
         from tests.support.studies import mini_environment
 
         mini_environment(monkeypatch)
-        results = load_study(mixed_study(root / "s"))
+        results = load_results(mixed_study(root / "s"))
     publish(results, root / "pub")
     (root / "s.json").write_text(results.to_json())
     return root

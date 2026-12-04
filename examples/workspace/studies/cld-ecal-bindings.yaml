@@ -1,0 +1,27 @@
+# cld-ecal-bindings: what to optimize of problems/cld-ecal-bindings.yaml, and how.
+#
+#   k4opt explain examples/workspace/studies/cld-ecal-bindings.yaml
+#   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --workers 8 --output runs/cld-ecal-bindings
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-bindings.yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 20.0]}
+    range_cut: {bounds: [0.1, 1.0]}
+    cell_threshold: {bounds: [30.0, 150.0]}
+  # The angular residual of each sample. The number of fired cells is not an objective here: with
+  # the threshold varied, raising the threshold alone would lower it, and the optimizer would
+  # find that rather than a better detector (docs/problem.md, "What a target changes").
+  objectives:
+    - sample: gamma_10gev
+      stage: simulation
+      metric: ecal_barrel.angular_residual
+      title: Angular residual
+      direction: minimize
+    - sample: gamma_50gev
+      stage: simulation
+      metric: ecal_barrel.angular_residual
+      title: Angular residual
+      direction: minimize
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 30

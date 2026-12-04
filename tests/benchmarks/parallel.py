@@ -61,7 +61,9 @@ GRIDS = {  # the candidates of each stack, the first --candidates of them evalua
 
 
 def _real(directory: Path, events: int, threads: int) -> tuple[Path, list[Any], str]:
-    document = yaml.safe_load((EXAMPLES / "problem" / "cld-ecal-pi0-rejection.yaml").read_text())
+    document = yaml.safe_load(
+        (EXAMPLES / "workspace" / "problems" / "cld-ecal-pi0-rejection.yaml").read_text()
+    )
     simulation = document["stages"]["simulation"]
     simulation["events"] = events
     if threads > 1:
@@ -69,7 +71,7 @@ def _real(directory: Path, events: int, threads: int) -> tuple[Path, list[Any], 
     path = directory / "problem.yaml"
     path.write_text(yaml.safe_dump(document, sort_keys=False))
     evaluators = [
-        load_evaluator(f"{EXAMPLES / 'evaluators' / file}:{name}")
+        load_evaluator(f"{EXAMPLES / 'workspace' / 'evaluators' / file}:{name}")
         for file, name in (
             ("shower_shape.py", "ShowerShape"),
             ("separation.py", "Separation"),

@@ -25,7 +25,6 @@ from k4opt.problem._fields import (
     _text,
     _title,
 )
-from k4opt.problem.candidate import edges, stage_value
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import (
     STAGE_KEYS,
@@ -37,7 +36,7 @@ from k4opt.problem.models import (
     freeze,
 )
 from k4opt.problem.plan import TaskId, stage_task, varied
-from k4opt.problem.stages import STAGE_TYPES, executors, stage_reads
+from k4opt.problem.stages import STAGE_TYPES, default_executor, executors, stage_reads
 from k4opt.program import ProgramError
 
 # lowercase, so that no two names differ only in case (run directories are named after them)
@@ -50,8 +49,9 @@ _ABSENT = object()  # a key the document leaves out, unlike one written as null
 def _shared_stages(raw: object) -> dict[str, Mapping[str, Any]]:
     """The top-level ``stages``: by stage type, what that stage of every sample starts from.
 
-    Each names how the stage is made (``executor`` or ``file``); whether it is complete is
-    decided for each sample that takes it, once the sample's own keys are added."""
+    Each is run by its ``executor`` (the stage type's default if it names none) or given as a
+    ``file``; whether it is complete is decided for each sample that takes it, once the sample's
+    own keys are added."""
     m = _mapping(raw, "stages", STAGE_TYPES)
     if not m:
         raise _fail("stages", f"must name at least one stage: {', '.join(STAGE_TYPES)}")
@@ -61,12 +61,8 @@ def _shared_stages(raw: object) -> dict[str, Mapping[str, Any]]:
             continue
         path = f"stages.{name}"
         entry = _mapping(m[name], path, tuple(m[name]) if isinstance(m[name], Mapping) else ())
-        if ("executor" in entry) == ("file" in entry):
-            raise _fail(
-                path,
-                "needs exactly one of 'executor' and 'file': a shared stage says how the stage is "
-                "made, and the samples add what differs",
-            )
+        if "inherit" in entry:
+            raise _fail(f"{path}.inherit", "is a key of a sample's stage, which inherits this one")
         others = [key for key in entry if key != "file"]
         if "file" in entry and others:
             raise _fail(path, f"a stage given as a file is not run, so it takes no {others}")
@@ -105,9 +101,9 @@ def _samples(
     """The ``samples`` mapping in the document's order, each sample's stages in pipeline order
     whatever the order of the document, and where each stage was written.
 
-    A sample takes each ``shared`` stage it does not define, and completes one it defines without
-    ``executor`` or ``file``: its keys win, and a nested value replaces the shared one whole. A
-    stage it defines with ``executor`` or ``file`` replaces the shared one."""
+    A sample takes each ``shared`` stage it does not define, and completes one it defines: its keys
+    win, and a nested value replaces the shared one whole. A stage it defines with ``file``, with
+    another executor than the shared one's, or with ``inherit: false`` replaces the shared one."""
     m = _mapping(raw, "samples", tuple(raw) if isinstance(raw, Mapping) else ())
     if not m:
         raise _fail("samples", "must name at least one sample")
@@ -147,8 +143,8 @@ def _samples(
         if stage not in taken:
             raise _fail(
                 f"stages.{stage}",
-                "is not used: every sample replaces it, naming executor: or file: of its own; "
-                "remove it, or leave those keys out of the samples that should complete it",
+                "is not used: every sample replaces it (file:, another executor:, or "
+                "inherit: false); remove it, or let the samples that should complete it do so",
             )
     return samples, places
 
@@ -162,14 +158,27 @@ def _completed(
         assert shared is not None
         return shared, _Place(sample, stage, own=False, shared=frozenset(shared))
     path = f"samples.{sample}.{stage}"
-    m = _mapping(own, path, tuple(own) if isinstance(own, Mapping) else ())
-    if "executor" in m or "file" in m or shared is None:
+    m = dict(_mapping(own, path, tuple(own) if isinstance(own, Mapping) else ()))
+    if "inherit" in m:
+        if shared is None:
+            raise _fail(f"{path}.inherit", f"there is no stages.{stage} to inherit from")
+        if m.pop("inherit") is not False:
+            raise _fail(
+                f"{path}.inherit",
+                f"must be false (to define the stage here alone); without it, it completes "
+                f"stages.{stage}",
+            )
         return m, _Place(sample, stage)
+    if shared is None or "file" in m:
+        return m, _Place(sample, stage)
+    default = default_executor(stage)
+    if "executor" in m and m["executor"] != shared.get("executor", default):
+        return m, _Place(sample, stage)  # another executor: a stage of its own
     if "file" in shared:
         raise _fail(
             path,
-            f"stages.{stage} gives a file, which takes no other keys; define the whole stage here, "
-            "with executor: or file:",
+            f"stages.{stage} gives a file, which takes no other keys; define the whole stage "
+            "here, with inherit: false",
         )
     taken = frozenset(key for key in shared if key not in m)
     return {**shared, **m}, _Place(sample, stage, shared=taken)
@@ -179,11 +188,11 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
     """The stage at ``place`` of the sample at ``where`` (``samples.gamma``), from its keys
     ``m``: the sample's own, the shared ones, or both."""
     name, path = place.stage, place.path
-    if ("executor" in m) == ("file" in m):
+    if "executor" in m and "file" in m:
         raise _fail(
             path,
-            "needs exactly one of 'executor' (k4opt runs it) and 'file' (its output exists), or a "
-            f"stages.{name} for it to complete",
+            "needs one of 'executor' (k4opt runs it; the stage's default without either) and "
+            "'file' (its output exists)",
         )
     if "file" in m:
         others = [key for key in m if key != "file"]
@@ -191,7 +200,11 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
             raise _fail(path, f"a stage given as a file is not run, so it takes no {others}")
         return Stage(name, file=_text(m["file"], place.key("file")))
     allowed = executors(name)
-    executor = _choice(m["executor"], place.key("executor"), tuple(allowed))
+    executor = (
+        _choice(m["executor"], place.key("executor"), tuple(allowed))
+        if "executor" in m
+        else default_executor(name)
+    )
     spec = allowed[executor]
     events = seed = None
     if spec.events:
@@ -277,39 +290,26 @@ def _check_options(
     parameters: tuple[Parameter, ...],
 ) -> None:
     """The options of each stage that runs, as its executor checks them: as the problem writes
-    them, with the options parameters set pending, then with each end of the domain of each such
-    parameter written in. Every settable option's check decides a value by an interval or a set
-    (:class:`~k4opt.ddsim.Settable`), so the ends decide every value between them."""
+    them, with the options parameters set pending. Each value a study searches is checked when
+    the study is read (:func:`k4opt.problem.domains.check_domains`), and each candidate's when it
+    is evaluated."""
     for name, sample in samples.items():
         for stage_name, stage in sample.stages.items():
             if stage.executor is None:
                 continue
             place, executor = places[name, stage_name], executors(stage_name)[stage.executor]
-            set_by = {
-                destination.option: parameter
+            pending = frozenset(
+                destination.option
                 for parameter in parameters
                 for destination in parameter.targets
                 if isinstance(destination, StageDestination)
                 and destination.stage == stage_name
                 and name in destination.samples
-            }
-            pending = frozenset(set_by)
+            )
             try:
                 executor.options(stage.options, pending)
             except ProgramError as exc:  # its message starts with the stage: generation.particle
                 raise ProblemConfigError(_located(str(exc), place, stage.options)) from exc
-            for option, parameter in set_by.items():
-                settable = executor.settable(option)
-                for edge in edges(parameter):
-                    written = {**stage.options, option: stage_value(settable, parameter, edge)}
-                    try:
-                        executor.options(written, pending - {option})
-                    except ProgramError as exc:
-                        end = "bound" if parameter.bounds is not None else "choice"
-                        raise ProblemConfigError(
-                            f"parameters.{parameter.name}: at its {end} {edge!r}, "
-                            f"{_located(str(exc), place, written)}"
-                        ) from exc
 
 
 def _check_pipeline(
@@ -326,28 +326,28 @@ def _check_pipeline(
     evaluator, and every stage of a sample is used, by an evaluator that measures it or by a
     stage that runs.
     """
-    for index, evaluator in enumerate(evaluators):
+    for evaluator in evaluators:
         if evaluator.collections and evaluator.stage is None:
             raise _fail(
-                f"evaluators[{index}].collections",
+                f"evaluators.{evaluator.binding}.collections",
                 "collections are read from the file of the stage the evaluator reads; add its "
                 "stage",
             )
         for sample in evaluator.samples:
             if evaluator.stage not in samples[sample].stages:
                 raise _fail(
-                    f"evaluators[{index}].stage",
+                    f"evaluators.{evaluator.binding}.stage",
                     f"sample {sample} defines no {evaluator.stage} stage; add "
                     f"samples.{sample}.{evaluator.stage}",
                 )
     read: dict[str, list[str]] = {name: [] for name in samples}  # the stages roles read, by sample
-    for index, evaluator in enumerate(evaluators):
+    for evaluator in evaluators:
         for role, items in evaluator.roles.items():
             for item in items:
                 if item.stage is None:
                     continue
                 stages = samples[item.sample].stages
-                where = f"evaluators[{index}].roles.{role}"
+                where = f"evaluators.{evaluator.binding}.roles.{role}"
                 if item.stage not in stages:
                     raise _fail(
                         where,

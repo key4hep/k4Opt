@@ -68,7 +68,8 @@ class StageType:
     """One stage type: the stage types it reads (``needs``), its ``executors`` by name, whether
     it reads the prepared geometry (``geometry``) and writes files, so that it needs a directory
     of its own (``writes``), the name of its main ``output`` and of the files besides it that it
-    leaves in its directory, by role (``logs``)."""
+    leaves in its directory, by role (``logs``). Its first executor is its default
+    (:func:`default_executor`): what runs a stage that names none."""
 
     needs: tuple[str, ...]
     executors: Mapping[str, Executor]
@@ -132,6 +133,11 @@ STAGE_TYPES = tuple(_STAGES)
 def stage_type(stage: str) -> StageType:
     """The stage type ``stage``."""
     return _STAGES[stage]
+
+
+def default_executor(stage: str) -> str:
+    """The executor that runs ``stage`` when a problem names none: the stage type's first."""
+    return next(iter(stage_type(stage).executors))
 
 
 def stage_reads(stage: str) -> tuple[str, ...]:

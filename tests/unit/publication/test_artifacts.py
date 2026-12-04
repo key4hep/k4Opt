@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from k4opt.cli import main
-from k4opt.optimization import StudyResults, load_study
+from k4opt.optimization import StudyResults, load_results
 from k4opt.publication import (
     BUDGET,
     CATALOG_NAME,
@@ -48,7 +48,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, StudyResults]:
     root = tmp_path_factory.mktemp("local")
     try:
         study = local_study(root, monkeypatch)
-        return root, load_study(study)
+        return root, load_results(study)
     finally:
         monkeypatch.undo()
 
@@ -116,7 +116,7 @@ def test_a_directory_no_stage_read_is_held_whole_and_offered_once_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     idle = idle_directory(tmp_path, monkeypatch)
-    results = load_study(fresh(tmp_path, monkeypatch))
+    results = load_results(fresh(tmp_path, monkeypatch))
     (held,) = [h for h in offer(results).held if h.owner == idle.name]
     assert (held.why, held.needed) == ("not read by any stage", False)
     assert "idle/notes.py" in [p.label for p in offer(results, include=["notes.py"]).code]
@@ -221,7 +221,7 @@ def test_what_passes_the_budget_is_published_only_if_asked(
     big = tmp_path / "overlay.root"
     big.write_bytes(b"y" * (BUDGET + 1))
     add_input(study, big)
-    results = load_study(study)
+    results = load_results(study)
     found = offer(results)
     assert names(found.large) == ["overlay.root"]
     assert "overlay.root" not in names(found.inputs)
@@ -486,7 +486,7 @@ def test_a_build_nothing_read_is_not_offered(
     (repo / "src" / "DDCaloHitCreator.cc").write_text("energy = 2 * hit;\n")
     for name, value in variables(prefix).items():
         monkeypatch.setenv(name, value)
-    results = load_study(mixed_study(tmp_path / "study", 1))
+    results = load_results(mixed_study(tmp_path / "study", 1))
     found = offer(results)
     assert not [p for p in found.code if p.owner == "ddmarlinpandora"]  # it did not run
 
@@ -503,7 +503,7 @@ def test_a_module_python_read_from_its_cache_was_used(
     cache.mkdir()
     (cache / cached).write_bytes(b"compiled")  # with a valid cache, Python never opens the .py
     read_by_stage(study, cache / cached)
-    found = offer(load_study(study))
+    found = offer(load_results(study))
     assert "helpers/unrelated.py" in names(found.code)
     assert not any(piece.name.endswith(".pyc") for piece in found.code)
 
@@ -514,7 +514,7 @@ def test_what_no_stage_was_seen_to_read_is_only_unused_if_every_stage_was_seen(
     from k4opt.publication import artifacts
 
     idle = idle_directory(tmp_path, monkeypatch)
-    results = load_study(fresh(tmp_path, monkeypatch))
+    results = load_results(fresh(tmp_path, monkeypatch))
     assert idle.name in [h.owner for h in offer(results).held]
     real = artifacts.requirements
 
@@ -545,7 +545,7 @@ def test_read_helper_counts_only_when_a_stage_read_it(
     mini_environment(monkeypatch)
     study = local_study(tmp_path, monkeypatch)
     read_by_stage(study, tmp_path / "helpers" / "unrelated.py")
-    assert "helpers/unrelated.py" in names(offer(load_study(study)).code)
+    assert "helpers/unrelated.py" in names(offer(load_results(study)).code)
 
 
 # --- what the first review of the publication found ----------------------------------------------
@@ -561,7 +561,7 @@ def two_of_a_name(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[StudyRes
         path.parent.mkdir()
         path.write_text(text)
         add_input(study, path)
-    return load_study(study), public, private
+    return load_results(study), public, private
 
 
 def test_a_name_two_inputs_share_is_refused_and_each_can_be_named_alone(
@@ -610,7 +610,7 @@ def test_an_input_held_back_that_a_stage_read_is_on_request(
     for path in (home / ".config" / "calibration.json", home / ".rootrc"):
         add_input(study, path)
     monkeypatch.setenv("HOME", str(home))
-    results = load_study(study)
+    results = load_results(study)
     found = offer(results)
     assert {"calibration.json", ".rootrc"} <= {p.name for p in found.inputs}
     entry = publish(results, tmp_path / "pub", release=found.release(code=True))
@@ -673,7 +673,7 @@ def test_equal_bytes_elsewhere_do_not_make_a_directory_used(
     twin = tmp_path / "elsewhere.py"
     twin.write_bytes((idle / "notes.py").read_bytes())
     read_by_stage(study, twin)  # the same bytes as idle/notes.py, read from another place
-    assert idle.name in [h.owner for h in offer(load_study(study)).held]
+    assert idle.name in [h.owner for h in offer(load_results(study)).held]
 
 
 def test_a_builds_options_are_published_without_its_paths(
@@ -705,7 +705,7 @@ def test_a_release_of_another_study_or_state_is_refused_before_anything_is_writt
 
     _, results = made
     mini_environment(monkeypatch)
-    other = load_study(mixed_study(tmp_path / "other", 1))
+    other = load_results(mixed_study(tmp_path / "other", 1))
     with pytest.raises(PublicationError, match="made for another study"):
         publish(other, tmp_path / "pub", release=offer(results).release(code=True))
     assert not (tmp_path / "pub").exists()
@@ -871,7 +871,7 @@ def test_include_inputs_opts_in_no_code_and_include_no_input(
     data = tmp_path / "data" / "notes.txt"
     data.write_text("an input\n")
     add_input(study, data)
-    results = load_study(study)
+    results = load_results(study)
     found = offer(results, include_inputs=["notes.txt"])
     assert "ddmarlinpandora/notes.txt" not in names(found.code)  # untracked, not used: still held
     with pytest.raises(PublicationError, match="nothing of this study is named"):
@@ -890,7 +890,7 @@ def test_equal_inputs_at_two_places_stay_two(
         path.parent.mkdir()
         path.write_text('{"scale": 1}\n')
         add_input(study, path)
-    found = offer(load_study(study))
+    found = offer(load_results(study))
     same = [p for p in found.inputs if p.name == "config.json"]
     assert sorted(str(p.place) for p in same) == sorted([str(first), str(second)])
     (one,) = found.release(inputs=[str(first)]).pieces
@@ -915,7 +915,7 @@ def test_a_directory_of_code_in_a_checkout_is_held_with_its_whole_state(
     (repo / "README.md").unlink()  # a deletion: part of its state like an edit
     (repo / "src" / "DDCaloHitCreator.cc").write_text("edited, and read by nothing\n")
     monkeypatch.setenv("PYTHONPATH", str(repo))
-    results = load_study(mixed_study(tmp_path / "study", 1))
+    results = load_results(mixed_study(tmp_path / "study", 1))
     (held,) = [h for h in offer(results).held if h.owner == "shadows"]
     (patch,) = held.pieces
     assert {name for name, _, _ in patch.files} == {"README.md", "src/DDCaloHitCreator.cc"}
@@ -938,7 +938,7 @@ def test_a_home_configuration_is_needed_and_only_a_venvs_marker_is_not(
     add_input(study, home / ".rootrc")
     add_input(study, tmp_path / "pyvenv.cfg")
     monkeypatch.setenv("HOME", str(home))
-    found = offer(load_study(study))
+    found = offer(load_results(study))
     held = {h.name: h for h in found.held if h.group == "inputs"}
     assert ".rootrc" in [p.name for p in found.inputs] and not held["pyvenv.cfg"].needed
 
@@ -972,7 +972,7 @@ def test_two_installations_of_one_package_leave_no_path_in_the_sheet(
     )
     study = local_study(tmp_path, monkeypatch)
     read_by_stage(study, other / "lib" / "libDDMarlinPandora.so.0.14.0")
-    results = load_study(study)
+    results = load_results(study)
     for root, release in (
         (tmp_path / "public", None),
         (tmp_path / "approved", offer(results).release(code=True, inputs=True)),
@@ -1109,7 +1109,7 @@ def test_a_build_with_options_left_out_says_so_in_its_sheet(
 
     mini_environment(monkeypatch)
     study = local_study(tmp_path, monkeypatch)
-    results = load_study(study)
+    results = load_results(study)
     release = offer(results).release(code=True)
     configured = [p for p in release.pieces if p.name == "cmake-options.txt"]
     partial = replace(configured[0], data=b"# 1 more options hold local paths\nA=1\n")
@@ -1146,7 +1146,7 @@ def test_inputs_of_equal_bytes_approved_one_after_the_other_both_stay_public(
         path.parent.mkdir()
         path.write_text('{"scale": 1}\n')
         add_input(study, path)
-    results = load_study(study)
+    results = load_results(study)
     found = offer(results)
     ids = {p.place: p.requirements[0] for p in found.inputs if p.name == "config.json"}
     publish(results, tmp_path / "pub", release=found.release(inputs=[str(first)]))
@@ -1188,7 +1188,7 @@ def test_two_installations_each_say_how_much_of_their_options_is_published(
     )
     study = local_study(tmp_path, monkeypatch)
     read_by_stage(study, other / "lib" / "libDDMarlinPandora.so.0.14.0")
-    results = load_study(study)
+    results = load_results(study)
     entry = publish(results, tmp_path / "pub", release=offer(results).release(code=True))
     sheet = open_publication(tmp_path / "pub").software(entry)
     assert sheet is not None
@@ -1209,7 +1209,7 @@ def test_a_requirement_whose_kept_bytes_are_gone_is_not_public(
     files = json.loads(state.read_text())["geometry"]["files"]
     kept = next(file["kept"] for file in files.values())
     Store(directory).path(kept).unlink()
-    results = load_study(study)
+    results = load_results(study)
     entry = publish(results, tmp_path / "pub", release=offer(results).release(code=True))
     assert access_in(entry, tmp_path / "pub")["geometry"] == "none"
 
@@ -1220,7 +1220,7 @@ def test_what_a_build_installed_and_a_stage_read_is_offered_apart_from_its_sourc
     study = fresh(tmp_path, monkeypatch)
     install = tmp_path / "src" / "DDMarlinPandora" / "install" / "include"
     read_by_stage(study, install / "New.h")
-    found = offer(load_study(study))
+    found = offer(load_results(study))
     code = names(found.code)
     assert "ddmarlinpandora/installed/include/New.h" in code
     assert not any("DDCaloHitCreator.h" in name for name in code)  # installed, and read by no one
@@ -1252,14 +1252,13 @@ def test_every_option_left_out_that_can_matter_makes_the_options_partial(
 def test_a_refused_publication_leaves_nothing_in_the_public_directory(
     tmp_path: Path,
 ) -> None:
-    from k4opt.optimization import optimize
     from tests.support.evaluators import trade_off
-    from tests.support.studies import mixed_study
+    from tests.support.studies import mixed_study, optimize_problem
 
     output = mixed_study(tmp_path / "s", trials=4)
-    earlier = load_study(output)
-    optimize(tmp_path / "s.yaml", [trade_off()], output, trials=2, resume=True)
-    publish(load_study(output), tmp_path / "pub")
+    earlier = load_results(output)
+    optimize_problem(tmp_path / "s.yaml", [trade_off()], output, more=2, resume=True)
+    publish(load_results(output), tmp_path / "pub")
     before = published_files(tmp_path / "pub")
     release = offer(earlier).release(code=True)
     with pytest.raises(PublicationError, match="later state"):
@@ -1275,7 +1274,7 @@ def test_the_name_of_a_private_record_is_not_published(
     study = fresh(tmp_path, monkeypatch)
     (state,) = (study / DIRECTORY).glob("software-*.json")
     state.write_text(state.read_text() + " ")
-    results = load_study(study)
+    results = load_results(study)
     entry = publish(results, tmp_path / "pub")
     assert entry.software is not None
     text = (tmp_path / "pub" / entry.software.path).read_text()
@@ -1292,7 +1291,7 @@ def test_publishing_without_a_release_is_blocked_by_a_secret_too(
     leaked.write_text(f"{SECRET}\n")
     add_input(study, leaked)
     with pytest.raises(PublicationError, match="possible secrets"):
-        publish(load_study(study), tmp_path / "pub")
+        publish(load_results(study), tmp_path / "pub")
     assert not (tmp_path / "pub").exists()
 
 
@@ -1304,7 +1303,7 @@ def test_a_study_with_no_kept_software_left_is_published_as_incomplete(
     study = fresh(tmp_path, monkeypatch)
     for path in (study / DIRECTORY).glob("software-*.json"):
         path.unlink()
-    results = load_study(study)
+    results = load_results(study)
     entry = publish(results, tmp_path / "pub")
     sheet = open_publication(tmp_path / "pub").software(entry)
     assert sheet is not None and sheet.requirements == ()
@@ -1341,7 +1340,7 @@ def test_inputs_of_equal_bytes_both_declined_later_each_keep_their_own_entry(
         path.parent.mkdir()
         path.write_text('{"scale": 1}\n')
         add_input(study, path)
-    results = load_study(study)
+    results = load_results(study)
     publish(results, tmp_path / "pub", release=offer(results).release(inputs=True))
     entry = publish(results, tmp_path / "pub")
     sheet = open_publication(tmp_path / "pub").software(entry)
@@ -1425,7 +1424,7 @@ def test_an_earlier_approval_of_one_of_two_equal_inputs_covers_only_that_one(
         path.parent.mkdir()
         path.write_text('{"scale": 1}\n')
         add_input(study, path)
-    results = load_study(study)
+    results = load_results(study)
     found = offer(results)
     ids = {p.place: p.requirements[0] for p in found.inputs if p.name == "config.json"}
     publish(results, tmp_path / "pub", release=found.release(inputs=[str(first)]))
@@ -1442,7 +1441,7 @@ def test_a_build_published_with_options_in_part_is_not_all_there(
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "dashboard"))
     import tables
 
-    results = load_study(fresh(tmp_path, monkeypatch))
+    results = load_results(fresh(tmp_path, monkeypatch))
     release = offer(results).release(code=True)
     pieces = tuple(
         replace(p, data=b"# 1 more option holds a local path\nA=1\n")
@@ -1520,7 +1519,7 @@ def test_a_builds_untracked_files_are_in_its_patch_whatever_they_are(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     names_ = ("weights.json", "config.h.in", "gen.py")  # configure_file, templates, generators
-    results = load_study(fresh(tmp_path, monkeypatch, untracked=names_))
+    results = load_results(fresh(tmp_path, monkeypatch, untracked=names_))
     (patch,) = [p for p in offer(results).code if p.is_patch]
     assert set(names_) <= {name for name, _, _ in patch.files}
 
@@ -1559,7 +1558,7 @@ def test_a_published_copy_stands_in_for_a_kept_file_that_is_gone(
     from k4opt.software.keep import DIRECTORY, Store
 
     study = fresh(tmp_path, monkeypatch)
-    results = load_study(study)
+    results = load_results(study)
     first = publish(results, tmp_path / "pub", release=offer(results).release(code=True))
     geometry = {
         a.name
@@ -1569,7 +1568,9 @@ def test_a_published_copy_stands_in_for_a_kept_file_that_is_gone(
     (state,) = (study / DIRECTORY).glob("software-*.json")
     files = json.loads(state.read_text())["geometry"]["files"]
     Store(study / DIRECTORY).path(next(f["kept"] for f in files.values())).unlink()
-    entry = publish(load_study(study), tmp_path / "pub", release=offer(results).release(code=True))
+    entry = publish(
+        load_results(study), tmp_path / "pub", release=offer(results).release(code=True)
+    )
     sheet = open_publication(tmp_path / "pub").software(entry)
     assert sheet is not None
     assert {a.name for a in sheet.artifacts if a.owner == "geometry"} == geometry
@@ -1649,7 +1650,7 @@ def test_home_configuration_is_an_input_and_credentials_stay_behind(
     for path in (home / ".rootrc", home / ".ssh" / "config"):
         add_input(study, path)
     monkeypatch.setenv("HOME", str(home))
-    found = offer(load_study(study))
+    found = offer(load_results(study))
     assert ".rootrc" in [p.name for p in found.inputs]
     held = {h.name: h for h in found.held}
     assert (held["config"].why, held["config"].needed) == ("credentials of the account", True)
@@ -1714,7 +1715,7 @@ def test_an_input_in_a_checkout_is_published_only_as_an_input(
     repo = tmp_path / "src" / "DDMarlinPandora"
     (repo / "calibration.json").write_text('{"secret_scale": 1.05}\n')
     add_input(study, repo / "calibration.json")
-    results = load_study(study)
+    results = load_results(study)
     found = offer(results)
     (patch,) = [p for p in found.code if p.is_patch]
     assert "calibration.json" not in {name for name, _, _ in patch.files}

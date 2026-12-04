@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,12 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.optimization import OptimizationError, load_study, optimize
+from k4opt.optimization import OptimizationError, StudyConfigError, load_results
 from k4opt.optimization._grid import LIMIT, Grid, grid_values
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from tests.support.evaluators import TRADE_OFF, trade_off
+from tests.support.studies import optimize_problem, split, study_of, write_study
 from tests.unit.optimization.conftest import RADIUS, ledger, left_running, problem_document
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -35,53 +37,51 @@ def two_parameters(**world: Any) -> dict[str, Any]:
     return document
 
 
-def test_the_grid_takes_the_values_given_and_every_choice_or_integer_by_default() -> None:
-    spec = parse_problem(two_parameters())
-    values = grid_values(StudyScope.of(spec), {RADIUS: [300, 150.5]})
-    assert values == {RADIUS: [300.0, 150.5], "world": [1, 2, 3]}  # the given order is kept
-    assert [type(v) for v in values[RADIUS]] == [float, float]  # a continuous one's floats
-    choices = parse_problem(two_parameters(type="categorical", choices=["b", "a"], bounds=None))
-    assert grid_values(StudyScope.of(choices), {RADIUS: [200.0]})["world"] == ["b", "a"]
-    numeric = parse_problem(two_parameters(type="categorical", choices=[2, 1.5], bounds=None))
-    # a number given for a numeric choice is that choice, as declared: 2, not 2.0
-    taken = grid_values(StudyScope.of(numeric), {RADIUS: [200.0], "world": [2.0]})["world"]
-    assert taken == [2] and type(taken[0]) is int
+def scope_of(document: dict[str, Any], **domains: Any) -> StudyScope:
+    """The scope of a grid study of the one-document study ``document`` (:func:`split`) whose
+    parameters are searched in ``domains`` where given, in their bounds otherwise."""
+    problem, study = split(document)
+    searched = study["optimization"]["parameters"] | domains
+    study["optimization"]["parameters"] = searched
+    return StudyScope.of(study_of(parse_problem(problem), study["optimization"]))
 
 
-@pytest.mark.parametrize(
-    ("given", "fixed", "message"),
-    [
-        ({}, {}, "radius is continuous, so the grid needs the values it takes, as radius=V1"),
-        ({RADIUS: [700.0]}, {}, r"700\.0 is outside the bounds \[100\.0, 600\.0\]"),
-        ({RADIUS: ["far"]}, {}, "expected a number"),
-        ({RADIUS: [300.0], "world": [1.5]}, {}, "expected an integer"),
-        ({RADIUS: [300.0, 300]}, {}, "takes 300 more than once"),
-        ({RADIUS: "300"}, {}, "needs a list of one value or more"),
-        ({RADIUS: [300.0], "other": [1]}, {}, "other is no parameter the study searches"),
-        ({RADIUS: [300.0], "world": [1]}, {"world": 1}, "world is fixed, so the grid does not"),
-    ],
-)
-def test_values_that_are_no_grid_of_the_study_are_refused(
-    given: dict[str, Any], fixed: dict[str, Any], message: str
-) -> None:
-    spec = parse_problem(two_parameters())
-    with pytest.raises(OptimizationError, match=message):
-        grid_values(StudyScope.of(spec, fixed), given)
+def test_the_grid_takes_each_value_of_the_finite_domains() -> None:
+    values = grid_values(scope_of(two_parameters(), radius={"choices": [300, 150.5]}))
+    assert values == {RADIUS: [300, 150.5], "world": [1, 2, 3]}  # the given order is kept
+    assert [type(v) for v in values[RADIUS]] == [int, float]  # as the study gives them
+    choices = two_parameters(type="categorical", choices=["b", "a"], bounds=None)
+    assert grid_values(scope_of(choices, radius={"choices": [200.0]}))["world"] == ["b", "a"]
+    subset = grid_values(scope_of(choices, radius={"choices": [200.0]}, world={"choices": ["a"]}))
+    assert subset == {RADIUS: [200.0], "world": ["a"]}  # a categorical one's subset
+
+
+def test_a_grid_of_a_continuous_interval_is_refused_when_the_study_is_read() -> None:
+    problem, study = split(two_parameters())
+    study["optimization"]["strategy"] = {"name": "grid"}
+    message = "a grid takes each value of a finite domain: give the continuous parameter choices"
+    with pytest.raises(StudyConfigError, match=message):
+        study_of(parse_problem(problem), study["optimization"])
+    # the grid itself refuses it too, should a scope of another strategy reach it
+    with pytest.raises(OptimizationError, match="radius is searched in continuous bounds"):
+        grid_values(scope_of(two_parameters()))
 
 
 def test_a_grid_too_large_to_evaluate_is_refused_before_anything_is_made(
-    tmp_path: Path, write_problem: Callable[..., Path]
+    tmp_path: Path,
 ) -> None:
-    spec = parse_problem(two_parameters(bounds=[0, 10**6]))
-    with pytest.raises(OptimizationError, match=r"world has 1000001 integers in \[0, 1000000\]"):
-        grid_values(StudyScope.of(spec), {RADIUS: [300.0]})
+    started = time.perf_counter()
+    huge = scope_of(two_parameters(), radius={"choices": [300.0]}, world={"bounds": [0, 10**15]})
+    with pytest.raises(OptimizationError, match=r"has 1000000000000001 points \(radius 1 by world"):
+        grid_values(huge)  # sized from its domains: nothing of 10**15 values is made
+    assert time.perf_counter() - started < 5
     wide = [100.0 + n * 0.004 for n in range(LIMIT // 2)]
     with pytest.raises(OptimizationError, match=r"has 15000 points \(radius 5000 by world 3\)"):
-        grid_values(StudyScope.of(parse_problem(two_parameters())), {RADIUS: wide})
+        grid_values(scope_of(two_parameters(), radius={"choices": wide}))
     problem = tmp_path / "p.yaml"
     problem.write_text(yaml.safe_dump(two_parameters()))
     with pytest.raises(OptimizationError, match="more than 10000"):
-        optimize(
+        optimize_problem(
             problem, [trade_off()], tmp_path / "s", trials=1, strategy="grid", grid={RADIUS: wide}
         )
     assert not (tmp_path / "s").exists()
@@ -93,7 +93,9 @@ def test_the_points_are_in_problem_order_the_last_parameter_varying_fastest(
     problem = tmp_path / "p.yaml"
     problem.write_text(yaml.safe_dump(two_parameters(bounds=[1, 2])))
     grid = {RADIUS: [200.0, 300.0, 400.0]}
-    report = optimize(problem, [trade_off()], tmp_path / "s", trials=10, strategy="grid", grid=grid)
+    report = optimize_problem(
+        problem, [trade_off()], tmp_path / "s", trials=10, strategy="grid", grid=grid
+    )
     assert [(t.candidate[RADIUS], t.candidate["world"]) for t in report.trials] == [
         (200.0, 1),
         (200.0, 2),
@@ -117,21 +119,21 @@ def test_a_resumed_grid_goes_on_from_its_next_point_and_ends_when_exhausted(
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     grid = {RADIUS: [150.0, 250.0, 350.0, 450.0, 550.0]}
-    first = optimize(problem, [trade_off()], output, trials=2, strategy="grid", grid=grid)
+    first = optimize_problem(problem, [trade_off()], output, trials=2, strategy="grid", grid=grid)
     assert not first.exhausted
     # a session killed just after it proposed the third point
     left_running(output, problem, values={RADIUS: 350.0}, note={"point": 2})
-    second = optimize(problem, [trade_off()], output, trials=1, resume=True)
+    second = optimize_problem(problem, [trade_off()], output, more=1, resume=True)
     assert [(t.candidate[RADIUS], t.status, t.recovered) for t in second.trials] == [
         (150.0, "valid", False),
         (250.0, "valid", False),
         (350.0, "interrupted", True),  # not proposed again: its point is spent
         (450.0, "valid", False),
     ]
-    third = optimize(problem, [trade_off()], output, trials=5, resume=True)
+    third = optimize_problem(problem, [trade_off()], output, more=5, resume=True)
     assert [t.candidate[RADIUS] for t in third.trials] == grid[RADIUS]  # each once, in order
-    assert third.exhausted and load_study(output).exhausted
-    fourth = optimize(problem, [trade_off()], output, trials=1, resume=True)
+    assert third.exhausted and load_results(output).exhausted
+    fourth = optimize_problem(problem, [trade_off()], output, more=1, resume=True)
     assert fourth.to_dict() == third.to_dict()  # nothing is left to propose
 
 
@@ -140,29 +142,32 @@ def test_a_grid_does_not_go_on_from_trials_that_are_not_its_points(
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     grid = {RADIUS: [150.0, 250.0, 350.0]}
-    optimize(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
+    optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
     left_running(output, problem, values={RADIUS: 300.0}, note={"point": 1})
-    with pytest.raises(OptimizationError, match=r"trial 1 of the study is not point 1 of its grid"):
-        optimize(problem, [trade_off()], output, trials=1, resume=True)
+    # its value is not one of the grid's: refused as a trial of the study, before the grid is asked
+    with pytest.raises(OptimizationError, match=r"trial 1 was proposed with radius: 300\.0 is not"):
+        optimize_problem(problem, [trade_off()], output, more=1, resume=True)
 
 
 def test_a_grid_whose_record_was_changed_does_not_resume(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
-    optimize(problem, [trade_off()], output, trials=1, strategy="grid", grid={RADIUS: [150.0]})
+    optimize_problem(
+        problem, [trade_off()], output, trials=1, strategy="grid", grid={RADIUS: [150.0]}
+    )
     path = output / "study.json"
     document = json.loads(path.read_text())
     document["strategy"]["points"] = 7
     path.write_text(json.dumps(document))
     with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
-        optimize(problem, [trade_off()], output, trials=1, resume=True)
+        optimize_problem(problem, [trade_off()], output, more=1, resume=True)
 
 
 def test_a_grid_with_fixed_values_searches_the_rest(tmp_path: Path) -> None:
     problem = tmp_path / "p.yaml"
     problem.write_text(yaml.safe_dump(two_parameters()))
-    report = optimize(
+    report = optimize_problem(
         problem,
         [trade_off()],
         tmp_path / "s",
@@ -179,8 +184,7 @@ def test_a_grid_with_fixed_values_searches_the_rest(tmp_path: Path) -> None:
 
 
 def test_the_grid_proposes_in_order_whatever_the_order_trials_end_in() -> None:
-    spec = parse_problem(two_parameters(bounds=[1, 2]))
-    scope = StudyScope.of(spec)
+    scope = scope_of(two_parameters(bounds=[1, 2]), radius={"choices": [200.0, 300.0]})
     recorded = {"name": "grid", "values": {RADIUS: [200.0, 300.0], "world": [1, 2]}, "points": 4}
     grid = Grid(scope, recorded)
     proposals = []
@@ -227,15 +231,17 @@ def test_a_grid_study_runs_resumes_and_reads_back_without_optuna(
     tmp_path: Path, mixed_problem: Path
 ) -> None:
     output = tmp_path / "s"
+    study = write_study(mixed_problem, strategy="grid")
+    given = f"test.trade_off={TRADE_OFF}"
     code = f"""
 from k4opt.cli import main
-from k4opt.optimization import load_study
-argv = ["optimize", {str(mixed_problem)!r}, "--evaluator", {TRADE_OFF!r}, "--trials", "2",
-        "--strategy", "grid", "--output", {str(output)!r}]
+from k4opt.optimization import load_results
+argv = ["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "2",
+        "--output", {str(output)!r}]
 assert main(argv) == 0
-assert main(["optimize", {str(mixed_problem)!r}, "--evaluator", {TRADE_OFF!r}, "--trials", "3",
+assert main(["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "4",
              "--resume", "--output", {str(output)!r}]) == 0
-study = load_study({str(output)!r})
+study = load_results({str(output)!r})
 assert [t.outcome for t in study.trials] == ["feasible", "infeasible", "invalid", "failed"]
 assert study.exhausted
 for action in (["show"], ["trial", "1"], ["export", "--format", "csv"]):
@@ -254,18 +260,18 @@ def test_a_grid_changed_after_the_study_began_neither_reads_back_nor_resumes(
 
     problem, output = write_problem(), tmp_path / "s"
     grid = {RADIUS: [150.0, 250.0, 350.0]}
-    optimize(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
+    optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
     path = output / "study.json"
     document = json.loads(path.read_text())
     # still a grid of the problem, and its first point is the trial's: only its ledger tells
     document["strategy"]["values"][RADIUS] = [150.0, 250.0, 450.0]
     path.write_text(json.dumps(document))
     before = tree_digest(output)
-    message = "records another strategy than the one the study was made with"
-    with pytest.raises(OptimizationError, match=message):
-        load_study(output)
-    with pytest.raises(OptimizationError, match=message):
-        optimize(problem, [trade_off()], output, trials=2, resume=True)
+    # read back too: a grid is the one the study's domains make
+    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+        load_results(output)
+    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+        optimize_problem(problem, [trade_off()], output, more=2, resume=True)
     assert tree_digest(output) == before
 
 
@@ -274,9 +280,9 @@ def test_a_grid_run_to_its_last_point_is_exhausted_at_once(
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     grid = {RADIUS: [150.0, 250.0]}
-    report = optimize(problem, [trade_off()], output, trials=2, strategy="grid", grid=grid)
+    report = optimize_problem(problem, [trade_off()], output, trials=2, strategy="grid", grid=grid)
     assert report.exhausted and ledger(output).exhausted  # whether asked for more or not
-    again = optimize(problem, [trade_off()], output, trials=1, resume=True)
+    again = optimize_problem(problem, [trade_off()], output, more=1, resume=True)
     assert again.to_dict() == report.to_dict()  # nothing new, and nothing reads otherwise
 
 
@@ -285,9 +291,9 @@ def test_a_grid_exhausted_by_a_session_that_was_killed_is_marked_so_on_resume(
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     grid = {RADIUS: [150.0, 250.0]}
-    optimize(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
+    optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=grid)
     # killed after it kept the proposal of the last point, before it kept that it was the last
     left_running(output, problem, values={RADIUS: 250.0}, note={"point": 1})
     assert not ledger(output).exhausted
-    resumed = optimize(problem, [trade_off()], output, trials=1, resume=True)
+    resumed = optimize_problem(problem, [trade_off()], output, more=1, resume=True)
     assert resumed.exhausted and [t.status for t in resumed.trials] == ["valid", "interrupted"]

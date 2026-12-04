@@ -96,20 +96,11 @@ def test_a_problem_that_makes_no_events_from_a_seed_has_no_replicate() -> None:
             "parameters": {
                 "cell": {
                     "type": "continuous",
-                    "bounds": [2.5, 20],
                     "unit": "mm",
                     "targets": {"geometry": "ECal_cell_size"},
                 }
             },
-            "evaluators": [{"name": "ecal.channels", "version": "1"}],
-            "objectives": [
-                {
-                    "evaluator": "ecal.channels",
-                    "stage": "geometry",
-                    "metric": "ecal_barrel.channels",
-                    "direction": "minimize",
-                }
-            ],
+            "evaluators": {"ecal.channels": {}},
         }
     )
     assert check_replicate(spec, 0) == 0
@@ -203,7 +194,7 @@ def test_k4opt_evaluate_replicate(
             "evaluate",
             str(problem_file),
             "--evaluator",
-            CELL_COUNT,
+            f"test.cell_count={CELL_COUNT}",
             "--param",
             f"{RADIUS}=450",
             "--replicate",

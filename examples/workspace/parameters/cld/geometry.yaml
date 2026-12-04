@@ -1,0 +1,15 @@
+# The geometry parameters of CLD's ECAL barrel, for problems that include them
+# (parameters: !join [!include parameters/cld/geometry.yaml, ...]). What a study searches of
+# them, and in which range, is the study's.
+
+# CLD uses 5.1 mm. It sets the cell size of the evaluator bound as readout too, which counts the
+# channels.
+ecal_cell_size:
+  title: ECAL cell size
+  type: continuous
+  unit: mm
+  default: geometry  # CLD's value, as its compact XML gives ECal_cell_size
+  targets:
+    geometry: ECal_cell_size
+    evaluators:
+      readout: cell_size

@@ -35,9 +35,11 @@ from typing import Literal
 
 from k4opt.evaluation import Scalar
 from k4opt.frozen import Json
-from k4opt.optimization import StudyResults
+from k4opt.optimization import StudyResults, StudySpec
 from k4opt.problem import (
     Constraint,
+    Criteria,
+    Domain,
     FileDestination,
     GeometryDestination,
     Names,
@@ -49,7 +51,7 @@ from k4opt.problem import (
     StageDestination,
     names,
 )
-from k4opt.problem.plan import GEOMETRY, Kind, Plan, Task, TaskId, level_plan, reference_task
+from k4opt.problem.plan import GEOMETRY, Kind, Plan, Task, TaskId, judged_plan, reference_task
 from k4opt.problem.stages import executors
 from k4opt.visualization.errors import VisualizationError
 
@@ -171,19 +173,22 @@ def task_graph(
     name) is in ``expanded``."""
     results = source if isinstance(source, StudyResults) else None
     spec = source.problem if isinstance(source, StudyResults) else source
+    study = StudySpec.flat(spec) if results is None else results.study
     level = 0 if results is None else results.scope.level
     fixed = {} if results is None else results.scope.fixed
-    plan = level_plan(spec, level)
+    plan = judged_plan(spec, study.judging(level))
     times = {} if results is None else _times(results)
     failures: dict[str, list[int]] = {}  # a level below runs no diagnostic
     for trial in results.trials if results is not None else ():
         for label in dict.fromkeys(entry.label for entry in trial.diagnostics):
             failures.setdefault(label, []).append(trial.number)
-    called = names(spec)
+    called = names(spec, study.all_objectives, study.constraints)
     sets: dict[TaskId, list[tuple[str, str]]] = {}  # (what, parameter name) by task
     edges: list[GraphEdge] = []
+    domains = study.all_domains
     nodes = [
-        _parameter(parameter, called, fixed.get(parameter.name)) for parameter in spec.parameters
+        _parameter(parameter, called, fixed.get(parameter.name), domains.get(parameter.name))
+        for parameter in spec.parameters
     ]
     for parameter in spec.parameters:
         for target, name in _sets(plan, parameter):
@@ -199,8 +204,10 @@ def task_graph(
         for task in plan.tasks
         for need in _reduced(plan, task)
     ]
-    criteria = spec.criteria(level)
-    measured: list[Objective | Constraint] = [*criteria.objectives, *criteria.constraints]
+    criteria = study.criteria(level)
+    measured: list[Objective | Constraint] = (
+        [] if criteria is None else [*criteria.objectives, *criteria.constraints]
+    )
     # in its sample's box a measurement is called by its title or metric alone, the box saying
     # the sample, unless another of its kind in that box is called alike
     alike = Counter((type(item), item.sample, item.title or item.metric) for item in measured)
@@ -223,10 +230,10 @@ def task_graph(
     }
     recorded = 0 if results is None else sum(t.record is not None for t in results.trials)
     loops: tuple[LoopBox, ...] = ()
-    if spec.depth > level:
-        nodes, edges = _looped(spec, plan, nodes, edges, level, fixed)
+    if study.depth > level:
+        nodes, edges = _looped(study, plan, nodes, edges, level, fixed)
         loops = tuple(
-            _loop(spec, at, level, called, results, fixed) for at in range(level, spec.depth + 1)
+            _loop(study, at, level, called, results, fixed) for at in range(level, study.depth + 1)
         )
     graph = TaskGraph(tuple(nodes), tuple(edges), samples, recorded, loops)
     return _stacked(graph, expanded) if stack else graph
@@ -249,10 +256,13 @@ def _times(
     return times
 
 
-def _parameter(parameter: Parameter, called: Names, value: Scalar | None = None) -> GraphNode:
-    """A parameter's node: its domain, or the ``value`` the study gives it for every trial."""
+def _parameter(
+    parameter: Parameter, called: Names, value: Scalar | None = None, domain: Domain | None = None
+) -> GraphNode:
+    """A parameter's node: its search ``domain``, or the ``value`` the study gives it for every
+    trial."""
     facts = [("parameter", parameter.name)] if parameter.title is not None else []
-    facts += [("type", parameter.kind), ("domain", _domain(parameter, short=False))]
+    facts += [("type", parameter.kind), ("domain", _domain(parameter, domain, short=False))]
     if value is not None:
         facts.append(("fixed", _fixed(parameter, value)))
     facts += [("sets", destination.label) for destination in parameter.targets]
@@ -260,13 +270,13 @@ def _parameter(parameter: Parameter, called: Names, value: Scalar | None = None)
         f"parameter:{parameter.name}",
         "parameter",
         called.parameter(parameter.name),
-        (_domain(parameter) if value is None else f"fixed: {_fixed(parameter, value)}",),
+        (_domain(parameter, domain) if value is None else f"fixed: {_fixed(parameter, value)}",),
         tuple(facts),
     )
 
 
 def _looped(
-    spec: ProblemSpec,
+    study: StudySpec,
     plan: Plan,
     nodes: list[GraphNode],
     edges: list[GraphEdge],
@@ -276,7 +286,7 @@ def _looped(
     """``nodes`` each in its loop (:attr:`GraphNode.loop`), from the study's ``level`` down, and
     ``edges``, what an evaluation of a level below measures for this one labeled: its best,
     measured again on new events. An evaluation is in the loop of the deepest level whose plan
-    runs it (:func:`~k4opt.problem.plan.level_plan`), whatever reaches it: a diagnostic only the
+    runs it (:func:`~k4opt.problem.plan.judged_plan`), whatever reaches it: a diagnostic only the
     top runs is drawn there, and an evaluation a level below requires there, even if none of its
     parameters reaches it. A stage, reused otherwise, is in the loop of the deepest level whose
     parameters reach it, of those that run it, or of the deepest level that runs it if only a
@@ -285,16 +295,16 @@ def _looped(
     tasks of its sample."""
     searched = {
         name: at
-        for at in range(level, spec.depth + 1)
-        for name in spec.parameters_of(at)
+        for at in range(level, study.depth + 1)
+        for name in study.parameters_of(at)
         if name not in fixed
     }
     # the levels whose studies run each task: an evaluation runs for every trial of the deepest
     # one; a stage is reused otherwise, so it runs anew only for the trials of the deepest level
     # whose parameters reach it, of those that run it
     runs: dict[str, list[int]] = {}
-    for at in range(level, spec.depth + 1):
-        for each in level_plan(spec, at).tasks:
+    for at in range(level, study.depth + 1):
+        for each in judged_plan(study.problem, study.judging(at)).tasks:
             runs.setdefault(each.id.label, []).append(at)
     loops: dict[str, int | None] = {}
     for task in plan.tasks:
@@ -329,7 +339,7 @@ def _looped(
 
 
 def _loop(
-    spec: ProblemSpec,
+    study: StudySpec,
     at: int,
     level: int,
     called: Names,
@@ -339,9 +349,9 @@ def _loop(
     """The frame of the trials of level ``at``: for each of what it searches (not what the study
     is given one value of, ``fixed``), how many trials and what judges them; below the study's
     ``level``, that its best is evaluated again."""
-    own = [name for name in spec.parameters_of(at) if name not in fixed]
+    own = [name for name in study.parameters_of(at) if name not in fixed]
     searched = ", ".join(called.parameter(name) for name in own)
-    criteria = spec.criteria(at)
+    criteria = study.criteria(at) or Criteria(())
     if len(criteria.objectives) == 1:
         (objective,) = criteria.objectives
         arrow = "▲" if objective.direction == "maximize" else "▼"
@@ -351,8 +361,8 @@ def _loop(
     if at == level:
         trials = [] if results is None else [f"{len(results.trials)} trials"]
         return LoopBox(at, f"for each {searched}", (" · ".join([*trials, judged]),))
-    above = ", ".join(called.parameter(name) for name in spec.parameters_of(at - 1))
-    budget = spec.levels[at].trials
+    above = ", ".join(called.parameter(name) for name in study.parameters_of(at - 1))
+    budget = study.levels[at].trials
     return LoopBox(
         at,
         f"for each {searched} trial",
@@ -435,9 +445,11 @@ def _task(
         entry = next(e for e in spec.evaluators if e.binding == task_id.name)
         kind, title = "evaluator", entry.binding
         group = None if task_id.sample is None else f"evaluator:{entry.binding}"
-        same = entry.name == entry.binding
-        details.append(f"v{entry.version}" if same else f"{entry.name} v{entry.version}")
-        facts += [("evaluator", entry.name), ("version", entry.version)]
+        if entry.implementation is not None:
+            details.append(entry.implementation.rpartition("/")[2])
+            facts.append(("implementation", entry.implementation))
+        if entry.version is not None:
+            facts.append(("version", entry.version))
         facts += [(f"setting {key}", _value(value)) for key, value in entry.settings.items()]
         facts += [(f"collection {role}", name) for role, name in entry.collections.items()]
     details += _varied(sets, called)
@@ -571,13 +583,16 @@ def _sets(plan: Plan, parameter: Parameter) -> list[tuple[TaskId, str]]:
     return found
 
 
-def _domain(parameter: Parameter, *, short: bool = True) -> str:
+def _domain(parameter: Parameter, domain: Domain | None, *, short: bool = True) -> str:
+    """What a study searches of ``parameter`` (its ``domain``), or what values it takes."""
     unit = f" {parameter.unit}" if parameter.unit else ""
-    if parameter.choices is not None:
-        choices = ", ".join(map(str, parameter.choices))
+    choices_of = parameter.choices if domain is None else domain.choices
+    if choices_of is not None:
+        choices = ", ".join(map(str, choices_of))
         return (_short(choices) if short else choices) + unit
-    assert parameter.bounds is not None
-    low, high = parameter.bounds
+    if domain is None or domain.bounds is None:
+        return f"any {parameter.kind}{unit}"
+    low, high = domain.bounds
     return f"[{low:g}, {high:g}]{unit}"
 
 

@@ -198,7 +198,7 @@ class CheckedRecord:
     status: Status
     message: str | None
     represents_candidate: bool
-    assessment: Assessment
+    assessment: Assessment | None  # none for a standalone evaluation: no criteria judge it
     tasks: Mapping[str, RecordedTask]
     elapsed_seconds: float | None = None
 
@@ -219,7 +219,8 @@ class CheckedRecord:
     @classmethod
     def from_summary(cls, spec: ProblemSpec, summary: Mapping[str, object]) -> CheckedRecord:
         """Read back a run record (``summary.json`` as read back), checked against ``spec``, with
-        its assessment recomputed from its measurements.
+        its assessment recomputed from its measurements by the criteria it records (none for a
+        standalone evaluation, whose record has no ``criteria``).
 
         The record's ``implementations`` must be those the problem binds, with its versions and
         stages, and roles that fit what the problem gives each combined evaluator (every role and no
@@ -236,17 +237,18 @@ class CheckedRecord:
         relative to the run directory, in the task's own directory: the output of a stage that ran
         and is ``done``, never hashed, and the artifacts of an evaluation, each hashed, those its
         implementation declares and, for a ``valid`` one, every one of them. Which tasks are
-        ``required`` is recomputed from the problem's objectives, constraints and required
-        evaluators; the candidate's status and message from its required tasks' (``failed`` before
-        ``invalid`` before ``valid``), its ``diagnostics`` from the other tasks that did not
-        succeed, and whether it represents its candidate from the required stages supplied. Each
-        objective and constraint value is taken from the own measurements of the evaluation it
-        names, if that evaluation is ``valid``. The rules a live evaluation enforces are checked
-        again: the candidate is in the problem's domains and ``candidate_key`` is its key, an
-        ``invalid`` or ``failed`` task has a message, a blocked evaluator measured nothing, a
-        measurement of a metric its implementation declares carries the declared unit, a binding
-        whose implementation declares metrics declares those named of it, and a constraint's unit is
-        that of its metric. Every time it records is a number of seconds, and every peak memory a
+        ``required`` is recomputed from the criteria the record was judged by (every evaluation
+        without criteria) and the problem's required evaluators; the candidate's status and message
+        from its required tasks' (``failed`` before ``invalid`` before ``valid``), its
+        ``diagnostics`` from the other tasks that did not succeed, and whether it represents its
+        candidate from the required stages supplied. Each objective and constraint value is taken
+        from the own measurements of the evaluation it names, if that evaluation is ``valid``. The
+        rules a live evaluation enforces are checked again: each value of the candidate is valid for
+        its parameter and ``candidate_key`` is its key, an ``invalid`` or ``failed`` task has a
+        message, a blocked evaluator measured nothing, a measurement of a metric its implementation
+        declares carries the declared unit, a binding whose implementation declares metrics declares
+        those named of it, and a constraint's unit is that of its metric. Every time it records is a
+        number of seconds, and every peak memory a
         number of bytes. Raises :class:`~k4opt.record.RecordError` if the record is malformed or
         breaks one of those rules, was made for another problem (its definition differs other than
         in ``name``), or if its ``status``, ``message``, ``required``, ``diagnostics``,
@@ -254,11 +256,16 @@ class CheckedRecord:
         """
         recorded = check_summary(spec, summary)
         tasks = recorded.tasks
-        assessment = judge_tasks(recorded.criteria, recorded.status, recorded.represents, tasks)
-        if summary.get("assessment") != _plain(assessment.to_dict()):
+        assessment = (
+            None
+            if recorded.criteria is None
+            else judge_tasks(recorded.criteria, recorded.status, recorded.represents, tasks)
+        )
+        expected = None if assessment is None else _plain(assessment.to_dict())
+        if summary.get("assessment") != expected:
             raise RecordError(
                 "its assessment is not the one its measurements give: "
-                f"recorded {summary.get('assessment')!r}, recomputed {assessment.to_dict()!r}"
+                f"recorded {summary.get('assessment')!r}, recomputed {expected!r}"
             )
         return cls(
             recorded.status,

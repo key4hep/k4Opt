@@ -25,7 +25,7 @@ from k4opt.evaluation import (
 )
 from k4opt.execution import _drive, _work
 from k4opt.problem import MetricRef, ProblemSpec, parse_problem
-from k4opt.problem.plan import Kind, stage_task
+from k4opt.problem.plan import Judging, Kind, stage_task
 from k4opt.record.results import CandidateRecord
 from tests.support import evaluate as bridge
 from tests.support import simulation
@@ -38,7 +38,7 @@ from tests.support.evaluators import (
     toy_significance,
     yields,
 )
-from tests.support.problems import add_targets
+from tests.support.problems import add_targets, judging
 from tests.support.simulation import COLLECTION, Event, Hits, Particle, Particles, events_with
 
 CELL = "ecal_cell_size"
@@ -99,25 +99,15 @@ def measured(candidate: CandidateRecord, metric: tuple[str, str]) -> Any:
     return candidate.value(MetricRef(owner, *metric, "gamma" if owner in STAGES else None))
 
 
-def problem(
-    doc: dict[str, Any],
-    *names: str,
-    objectives: tuple[tuple[str, ...], ...] = (CELLS,),
-    constraints: tuple[dict[str, Any], ...] = (),
-    generation_file: str | None = None,
-) -> ProblemSpec:
-    """The shared problem with evaluators ``names`` (version 1), each reading its stage, the
-    stages they need (the gun, or ``generation_file``, and 3 simulated events) and
-    these objectives. An objective ``(stage, metric)``, and a constraint without an evaluator,
-    is on the metric of the evaluator that measures it (:data:`OWNERS`), named only when the
-    problem has several evaluators; ``(evaluator, stage, metric)`` names another."""
+def problem(doc: dict[str, Any], *names: str, generation_file: str | None = None) -> ProblemSpec:
+    """The shared problem with evaluators ``names``, each bound as its name and reading its stage,
+    and the stages they need (the gun, or ``generation_file``, and 3 simulated events)."""
     doc = copy.deepcopy(doc)
-    doc["evaluators"] = [
-        {"name": name, "version": "1"}
-        | ({"stage": STAGES[name]} if name in STAGES else {})
+    doc["evaluators"] = {
+        name: ({"stage": STAGES[name]} if name in STAGES else {})
         | ({"collections": COLLECTIONS[name]} if name in COLLECTIONS else {})
         for name in names
-    ]
+    }
     read = {STAGES[name] for name in names if name in STAGES}
     del doc["samples"]  # one sample, gamma, if an evaluator reads a stage
     if read:
@@ -127,22 +117,34 @@ def problem(
         }
     if "simulation" in read:
         doc["samples"]["gamma"]["simulation"] = {"executor": "ddsim", "events": 3, "seed": 1}
+    if "test.parameter_echo" in names:  # it echoes the value of the cell size
+        cell = doc["parameters"]["ecal_cell_size"]
+        add_targets(cell, evaluators={"test.parameter_echo": "x"})
+    return parse_problem(doc)
+
+
+def judge(
+    spec: ProblemSpec,
+    objectives: tuple[tuple[str, ...], ...] = (CELLS,),
+    constraints: tuple[dict[str, Any], ...] = (),
+) -> Judging:
+    """What a study of ``spec`` with these objectives (each minimized) and constraints judges by.
+    An objective ``(stage, metric)``, and a constraint without an evaluator, is on the metric of
+    the evaluator that measures it (:data:`OWNERS`), named only when the problem has several
+    evaluators; ``(evaluator, stage, metric)`` names another."""
 
     def owned(metric: tuple[str, ...]) -> dict[str, str]:
         if len(metric) == 3:
             return dict(zip(("evaluator", "stage", "metric"), metric, strict=True))
         stage, name = metric
-        owner = {"evaluator": OWNERS[(stage, name)]} if len(names) > 1 else {}
+        owner = {"evaluator": OWNERS[(stage, name)]} if len(spec.bindings) > 1 else {}
         return owner | {"stage": stage, "metric": name}
 
-    doc["objectives"] = [owned(o) | {"direction": "minimize"} for o in objectives]
-    doc["constraints"] = [
-        c if "evaluator" in c else owned((c["stage"], c["metric"])) | c for c in constraints
-    ]
-    if "test.parameter_echo" in names:  # it echoes the value of the cell size
-        cell = doc["parameters"]["ecal_cell_size"]
-        add_targets(cell, evaluators={"test.parameter_echo": "x"})
-    return parse_problem(doc)
+    return judging(
+        spec,
+        [owned(o) | {"direction": "minimize"} for o in objectives],
+        [c if "evaluator" in c else owned((c["stage"], c["metric"])) | c for c in constraints],
+    )
 
 
 @pytest.fixture
@@ -194,19 +196,29 @@ def Spy(inner: type[Any], log: list[str]) -> Any:  # noqa: N802 - stands for the
 
 def evaluate(
     spec: ProblemSpec,
-    evaluators: list[Any],
+    evaluators: list[Any] | dict[str, Any],
     tmp_path: Path,
     geometry: Path,
     directory: Path | None = None,
+    judging: Judging | None = None,
 ) -> Any:
     return evaluate_candidate(
         spec,
         {CELL: 6},
-        implementations(*evaluators),
+        given(evaluators),
+        judging=judging,
         inputs={"geometry": geometry},
         workdir=tmp_path / "run",
         directory=directory,
     )
+
+
+def given(evaluators: list[Any] | dict[str, Any]) -> Any:
+    """What a test evaluates with (:func:`~tests.support.evaluators.implementations`): classes or
+    instances, each for the binding of its declared name, or by binding."""
+    if isinstance(evaluators, dict):
+        return dict(zip(evaluators, implementations(*evaluators.values()), strict=True))
+    return implementations(*evaluators)
 
 
 # --- the stages run once, whatever number of evaluators read them ---
@@ -215,9 +227,10 @@ def evaluate(
 def test_two_simulation_readers_share_one_ddsim_run(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
-    spec = problem(doc, "test.cell_count", "test.hit_energy", objectives=(CELLS, ENERGY))
+    spec = problem(doc, "test.cell_count", "test.hit_energy")
+    judged = judge(spec, (CELLS, ENERGY))
     cells, energy = Spy(cell_count(), log), Spy(hit_energy(), log)
-    candidate = evaluate(spec, [cells, energy], tmp_path, geometry)
+    candidate = evaluate(spec, [cells, energy], tmp_path, geometry, judging=judged)
 
     # both are checked before anything runs, ddsim runs once, then each evaluator once
     assert log == [
@@ -236,7 +249,8 @@ def test_two_simulation_readers_share_one_ddsim_run(
     assert [(m.stage, m.metric) for m in second.result.measurements] == [ENERGY]
     assert measured(candidate, CELLS).value == 3.0  # distinct cells per event: 3, 2, 4
     assert measured(candidate, ENERGY).value == pytest.approx(10 / 3)  # 1 GeV per hit: 4, 2, 4
-    assert [ref.label for ref in spec.references] == [
+    assert judged.criteria is not None
+    assert [ref.label for ref in judged.criteria.references] == [
         "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
         "gamma/test.hit_energy/simulation/ecal_barrel.mean_hit_energy",
     ]
@@ -251,7 +265,7 @@ def test_two_simulation_readers_share_one_ddsim_run(
 def test_evaluators_are_matched_by_name_and_kept_in_problem_order(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
-    spec = problem(doc, "test.cell_count", "test.hit_energy", objectives=(CELLS, ENERGY))
+    spec = problem(doc, "test.cell_count", "test.hit_energy")
     candidate = evaluate(spec, [Spy(hit_energy(), log), Spy(cell_count(), log)], tmp_path, geometry)
     names = [record.evaluator_name for record in candidate.records]
     assert names == ["test.cell_count", "test.hit_energy"]
@@ -265,7 +279,7 @@ def test_an_evaluator_that_reads_no_stage_runs_no_simulation(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
     # without a simulation, the problem needs no stages at all
-    spec = problem(doc, "test.parameter_echo", objectives=(ECHO,))
+    spec = problem(doc, "test.parameter_echo")
     assert spec.samples == {}
     candidate = evaluate(spec, [parameter_echo()], tmp_path, geometry)
     assert log == [] and not (tmp_path / "run" / "simulation").exists()
@@ -302,7 +316,6 @@ def test_each_evaluator_reads_the_files_of_the_stages_it_needs_and_no_others(
         hepmc_doc,
         "test.cell_count",
         "test.file_size",
-        objectives=(CELLS, SIZE),
         generation_file="zh.hepmc",
     )
     cells, size = Spy(cell_count(), log), FileSize()
@@ -324,9 +337,7 @@ def test_an_evaluator_is_given_the_same_request_alone_and_among_others(
     evaluate(problem(doc, "test.cell_count"), [alone], tmp_path / "alone", geometry)
     among = Spy(cell_count(), log)
     others = [among, parameter_echo(), hit_energy()]
-    spec = problem(
-        doc, "test.cell_count", "test.parameter_echo", "test.hit_energy", objectives=(CELLS,)
-    )
+    spec = problem(doc, "test.cell_count", "test.parameter_echo", "test.hit_energy")
     evaluate(spec, others, tmp_path / "among", geometry)
     first, second = alone.evaluated[0], among.evaluated[0]
     for field in ("settings", "collections", "events", "seed"):
@@ -342,7 +353,6 @@ def test_supplied_stage_files_only_reach_the_evaluators_that_read_them(
         "test.cell_count",
         "test.file_size",
         "test.parameter_echo",
-        objectives=(CELLS, SIZE, ECHO),
         generation_file="zh.hepmc",
     )
     events_file = tmp_path / "provided.root"
@@ -370,7 +380,7 @@ def test_an_independent_evaluator_keeps_its_result_when_the_simulation_fails(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = simulation.install(monkeypatch, returncode=2, stderr="G4Exception: bad volume")
-    spec = problem(doc, "test.cell_count", "test.parameter_echo", objectives=(CELLS, ECHO))
+    spec = problem(doc, "test.cell_count", "test.parameter_echo")
     candidate = evaluate(spec, [cell_count(), parameter_echo()], tmp_path, geometry)
     assert len(fake.calls) == 1
     cells, echo = candidate.records
@@ -399,7 +409,6 @@ def test_a_generation_reader_keeps_its_result_when_the_simulation_fails(
         hepmc_doc,
         "test.cell_count",
         "test.file_size",
-        objectives=(CELLS, SIZE),
         generation_file="zh.hepmc",
     )
     size = FileSize()
@@ -426,7 +435,6 @@ def test_a_supplied_simulation_does_not_depend_on_the_generation_another_evaluat
         hepmc_doc,
         "test.cell_count",
         "test.file_size",
-        objectives=(CELLS, SIZE),
         generation_file="zh.hepmc",
     )
     hepmc, events_file = tmp_path / "zh.hepmc", tmp_path / "mine.edm4hep.root"
@@ -499,7 +507,7 @@ def toy(name: str, status: str) -> Any:
 def test_the_candidate_status_follows_its_evaluators(
     doc: dict[str, Any], first: str, second: str, status: str, message: str | None
 ) -> None:
-    spec = problem(doc, "a", "b", objectives=(("analysis", "a.value"), ("analysis", "b.value")))
+    spec = problem(doc, "a", "b")
     candidate = evaluate_candidate(
         spec, {CELL: 6}, implementations(toy("a", first), toy("b", second))
     )
@@ -536,13 +544,14 @@ class Ahead(Evaluator):
             ("test.cell_count", "test.hit_energy"),
             (cell_count,),
             {},
-            r"no evaluator given for 'test\.hit_energy' version '1'",
+            r"no evaluator given for 'test\.hit_energy': its entry names no implementation",
         ),
         (
             ("test.cell_count",),
             (cell_count, hit_energy),
             {},
-            r"problem declares no evaluator 'test\.hit_energy'; declared: test\.cell_count",
+            r"a class is given for 'test\.hit_energy', but the problem binds no evaluator so; its "
+            r"evaluators are test\.cell_count",
         ),
         (("test.cell_count",), (cell_count, cell_count), {}, r"'test\.cell_count' is given twice"),
         (
@@ -584,9 +593,10 @@ def test_evaluators_that_do_not_fit_the_problem_are_refused_before_anything_runs
     options: dict[str, Any],
     message: str,
 ) -> None:
-    spec = problem(doc, *declared, **options)
+    spec = problem(doc, *declared)
+    judged = judge(spec, **options) if options else None
     with pytest.raises(EvaluationContractError, match=message):
-        evaluate(spec, [make() for make in given], tmp_path, geometry)
+        evaluate(spec, [make() for make in given], tmp_path, geometry, judging=judged)
     assert log == [] and not (tmp_path / "run").exists()
 
 
@@ -595,7 +605,9 @@ def test_another_version_is_refused(doc: dict[str, Any], tmp_path: Path, log: li
     entries = (spec.evaluators[0], dataclasses.replace(spec.evaluators[1], version="2"))
     spec = dataclasses.replace(spec, evaluators=entries)
     with pytest.raises(
-        EvaluationContractError, match=r"'test\.hit_energy' version '2', got version '1'"
+        EvaluationContractError,
+        match=r"'test\.hit_energy': the problem expects version '2' of test\.hit_energy, "
+        r"but its class declares '1'",
     ):
         evaluate_candidate(spec, {CELL: 6}, implementations(cell_count(), hit_energy()))
     assert log == []
@@ -618,7 +630,7 @@ def test_the_stage_in_the_problem_must_be_the_one_the_evaluator_reads(
     stage: str | None,
     message: str,
 ) -> None:
-    spec = problem(doc, name, objectives=(CELLS if name in STAGES else ECHO,))
+    spec = problem(doc, name)
     spec = dataclasses.replace(
         spec, evaluators=(dataclasses.replace(spec.evaluators[0], stage=stage),)
     )
@@ -681,7 +693,6 @@ def test_a_metric_two_evaluators_report_is_two_values_each_of_its_own_evaluator(
         doc,
         "test.cell_count",
         other.name,
-        objectives=(("test.cell_count", *CELLS), (other.name, *CELLS)),
     )
     candidate = evaluate(spec, [cell_count(), other], tmp_path, geometry)
     assert candidate.status is Status.VALID
@@ -717,7 +728,7 @@ def plotter(name: str) -> Any:
 def test_each_evaluator_writes_and_names_its_files_on_its_own(
     doc: dict[str, Any], tmp_path: Path
 ) -> None:
-    spec = problem(doc, "a", "b", "test.parameter_echo", objectives=(ECHO,))
+    spec = problem(doc, "a", "b", "test.parameter_echo")
     candidate = evaluate_candidate(
         spec,
         {CELL: 6},
@@ -772,7 +783,7 @@ def test_every_second_is_counted_once(
 
         return Slow
 
-    spec = problem(doc, "test.cell_count", "test.hit_energy", objectives=(CELLS, ENERGY))
+    spec = problem(doc, "test.cell_count", "test.hit_energy")
     candidate: CandidateRecord = evaluate(
         spec, [slow(cell_count()), slow(hit_energy())], tmp_path, geometry
     )
@@ -802,7 +813,7 @@ def test_analysis_metrics_need_no_analysis_stage(
             busiest = max(len(event.hits) for event in self.events(request))
             return {("analysis", "ecal.max_hits"): busiest}
 
-    spec = problem(doc, "test.busiest", objectives=(("analysis", "ecal.max_hits"),))
+    spec = problem(doc, "test.busiest")
     candidate = evaluate(spec, [Busiest()], tmp_path, geometry)
     assert stages(candidate) == ["generation", "simulation"]
     assert (
@@ -836,7 +847,7 @@ def test_a_collection_missing_from_the_output_fails_the_evaluator_before_it_is_c
     message: str,
 ) -> None:
     simulation.install(monkeypatch, events * 3)  # the 3 events the problem asks for
-    spec = problem(doc, "test.cell_count", "test.parameter_echo", objectives=(CELLS, ECHO))
+    spec = problem(doc, "test.cell_count", "test.parameter_echo")
     cells = Spy(cell_count(), [])
     candidate = evaluate(spec, [cells, parameter_echo()], tmp_path, geometry)
     counted, echo = candidate.records
@@ -858,7 +869,7 @@ def test_the_collections_of_a_file_are_listed_once_for_all_its_readers(
         return real(path)
 
     monkeypatch.setattr(_work, "available_collections", counting)
-    spec = problem(doc, "test.cell_count", "test.hit_energy", objectives=(CELLS, ENERGY))
+    spec = problem(doc, "test.cell_count", "test.hit_energy")
     candidate = evaluate(spec, [cell_count(), hit_energy()], tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert listed == [tmp_path / "run" / "samples" / "gamma" / "simulation" / "events.edm4hep.root"]
@@ -882,7 +893,7 @@ def test_collections_of_a_stage_that_makes_no_file_are_refused_before_anything_r
 ) -> None:
     # the gun is fired inside ddsim: there is no generation file to read, and the simulation
     # another evaluator needs must not run first only for this one to fail
-    spec = problem(doc, "test.cell_count", "test.truth", objectives=(CELLS, TRUTH))
+    spec = problem(doc, "test.cell_count", "test.truth")
     with pytest.raises(
         EvaluationContractError,
         match=r"'test\.truth' reads collections from the 'generation' stage of gamma, but executor "
@@ -905,7 +916,6 @@ def test_collections_of_an_edm4hep_generation_file_are_read(
         doc,
         "test.cell_count",
         "test.truth",
-        objectives=(CELLS, TRUTH),
         generation_file="zh.edm4hep.root",
     )
     candidate = evaluate(spec, [cell_count(), Truth()], tmp_path, geometry, tmp_path)
@@ -922,12 +932,11 @@ def test_collections_of_a_file_podio_cannot_read_are_refused_before_anything_run
         hepmc_doc,
         "test.cell_count",
         "test.truth",
-        objectives=(CELLS, TRUTH),
         generation_file="zh.hepmc",
     )
     inputs = {"geometry": geometry}
     if supplied:  # k4opt evaluate --input generation=zh.hepmc, with the gun in the problem
-        spec = problem(hepmc_doc, "test.cell_count", "test.truth", objectives=(CELLS, TRUTH))
+        spec = problem(hepmc_doc, "test.cell_count", "test.truth")
         inputs["gamma/generation"] = tmp_path / "zh.hepmc"
     with pytest.raises(
         EvaluationContractError,
@@ -960,7 +969,7 @@ def test_a_collection_no_evaluator_reads_cannot_fail_the_ones_that_read_the_file
     simulation.install(
         monkeypatch, [Unpackable(Broken=Hits([1]), **{COLLECTION: Hits([1, 2])})] * 3
     )
-    spec = problem(doc, "test.cell_count", objectives=(CELLS,))
+    spec = problem(doc, "test.cell_count")
     candidate = evaluate(spec, [cell_count()], tmp_path, geometry)
     assert candidate.status is Status.VALID and measured(candidate, CELLS).value == 2
 
@@ -994,25 +1003,23 @@ class Threshold(Evaluator):
 
 def thresholds(doc: dict[str, Any], *settings: dict[str, Any], **extra: Any) -> ProblemSpec:
     """``test.threshold`` bound once with each of ``settings``: as itself, then as ``t1``, ``t2``,
-    ..., with an objective on each binding's value."""
+    ... (:func:`threshold_bindings`)."""
     doc = copy.deepcopy(doc)
-    doc.pop("constraints", None)
     doc["samples"]["gamma"] = {
         "generation": {"executor": "gun", **GUN},
         "simulation": {"executor": "ddsim", "events": 3, "seed": 1},
     }
     bindings = ["test.threshold", *(f"t{i}" for i in range(1, len(settings)))]
-    doc["evaluators"] = [
-        {"name": "test.threshold", "version": "1", "stage": "simulation"}
-        | ({} if binding == "test.threshold" else {"as": binding})
-        | {"collections": {"hits": COLLECTION}, "settings": given}
+    doc["evaluators"] = {
+        binding: {"stage": "simulation", "collections": {"hits": COLLECTION}, "settings": given}
         for binding, given in zip(bindings, settings, strict=True)
-    ]
-    doc["objectives"] = [
-        {"evaluator": binding, "stage": BUSY[0], "metric": BUSY[1], "direction": "minimize"}
-        for binding in bindings
-    ]
+    }
     return parse_problem(doc | extra)
+
+
+def bound(spec: ProblemSpec, cls: type[Any]) -> dict[str, type[Any]]:
+    """``cls`` for each binding of ``spec``: one implementation bound several times."""
+    return dict.fromkeys(spec.bindings, cls)
 
 
 def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_settings(
@@ -1020,16 +1027,13 @@ def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_s
 ) -> None:
     Threshold.created.clear()
     spec = thresholds(doc, {"min_hits": 1}, {"min_hits": 3})
-    assert spec.to_dict()["evaluators"][1] == {
-        "name": "test.threshold",
-        "as": "t1",
-        "version": "1",
+    assert spec.to_dict()["evaluators"]["t1"] == {
         "stage": "simulation",
         "samples": ["gamma"],
         "collections": {"hits": COLLECTION},
         "settings": {"min_hits": 3},
     }
-    candidate = evaluate(spec, [Threshold], tmp_path, geometry)  # the class, given once
+    candidate = evaluate(spec, bound(spec, Threshold), tmp_path, geometry)  # one class
     assert log == ["ddsim"]  # one simulation, read by both bindings
     assert candidate.status is Status.VALID
     # events with 4, 2 and 4 hits: all have one, two have three
@@ -1060,10 +1064,10 @@ def test_a_binding_of_another_version_is_named_by_its_binding(
     spec = dataclasses.replace(spec, evaluators=entries)
     with pytest.raises(
         EvaluationContractError,
-        match=r"problem declares evaluator 'test\.threshold' \(as 't1'\) version '2', got "
-        r"version '1'",
+        match=r"evaluator 't1': the problem expects version '2' of test\.threshold, but its class "
+        r"declares '1'",
     ):
-        evaluate_candidate(spec, {CELL: 6}, implementations(Threshold))
+        evaluate_candidate(spec, {CELL: 6}, bound(spec, Threshold))
     assert log == []
 
 
@@ -1085,7 +1089,7 @@ def test_two_bindings_that_measure_the_same_are_a_warning(
     warned: bool,
 ) -> None:
     spec = thresholds(doc, first, second)
-    candidate = evaluate(spec, [Threshold], tmp_path, geometry)
+    candidate = evaluate(spec, bound(spec, Threshold), tmp_path, geometry)
     assert candidate.status is Status.VALID  # both are evaluated all the same
     expected = (
         "evaluators 'test.threshold' and 't1' bind test.threshold with the same settings and "
@@ -1113,7 +1117,7 @@ def test_bindings_with_a_mapping_setting_are_the_same_whatever_its_key_order(
     warned: bool,
 ) -> None:
     spec = thresholds(doc, {"cuts": {"low": 1, "high": 2}}, {"cuts": second})
-    candidate = evaluate(spec, [CutThreshold], tmp_path, geometry)
+    candidate = evaluate(spec, bound(spec, CutThreshold), tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert len(candidate.warnings) == (1 if warned else 0)
 
@@ -1122,14 +1126,13 @@ def test_an_objective_on_the_metric_of_a_binding_needs_its_binding_to_measure_it
     doc: dict[str, Any], tmp_path: Path, geometry: Path, log: list[str]
 ) -> None:
     spec = thresholds(doc, {"min_hits": 1}, {"min_hits": 3})
-    objectives = (dataclasses.replace(spec.objectives[1], metric="nothing"),)
-    spec = dataclasses.replace(spec, objectives=objectives)
+    judged = judge(spec, (("t1", BUSY[0], "nothing"),))
     with pytest.raises(
         EvaluationContractError,
         match=r"evaluator 't1' does not measure simulation/nothing; supported: "
         r"simulation/ecal_barrel\.busy_events",
     ):
-        evaluate(spec, [Threshold], tmp_path, geometry)
+        evaluate(spec, bound(spec, Threshold), tmp_path, geometry, judging=judged)
     assert log == []
 
 
@@ -1160,8 +1163,7 @@ def combiner(**declared: Role) -> type[Evaluator]:
 
 def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSpec:
     """Two samples, ``gamma`` and ``pion``, each measured by ``test.yields``, and the combined
-    ``entries`` (of ``test.combiner`` unless they say otherwise) with an objective on the sum
-    of each."""
+    ``entries``, each bound as its ``as`` (``test.combiner`` without)."""
     doc = copy.deepcopy(doc)
     doc["samples"] = {
         name: {
@@ -1170,17 +1172,17 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
         }
         for name, particle in (("gamma", "gamma"), ("pion", "pi-"))
     }
-    doc["evaluators"] = [
-        {"name": "test.yields", "version": "1", "stage": "simulation"}
-        | {"samples": ["gamma", "pion"], "collections": {"hits": COLLECTION}},
-        *({"name": "test.combiner", "version": "1"} | entry for entry in entries),
-    ]
-    bindings = [entry.get("as", entry.get("name", "test.combiner")) for entry in entries]
-    doc["objectives"] = [
-        {"evaluator": binding, "stage": "analysis", "metric": "sum", "direction": "maximize"}
-        for binding in bindings
-    ]
-    doc["constraints"] = []
+    doc["evaluators"] = {
+        "test.yields": {
+            "stage": "simulation",
+            "samples": ["gamma", "pion"],
+            "collections": {"hits": COLLECTION},
+        },
+        **{
+            entry.get("as", "test.combiner"): {k: v for k, v in entry.items() if k != "as"}
+            for entry in entries
+        },
+    }
     return parse_problem(doc)
 
 
@@ -1268,7 +1270,7 @@ def test_malformed_settings_of_a_combined_evaluator_are_refused_before_anything_
     doc: dict[str, Any], log: list[str]
 ) -> None:
     roles = {"signal": SIGNAL, "backgrounds": {"sample": "pion", "evaluator": "test.yields"}}
-    entry = {"name": "test.toy_significance", "roles": roles}
+    entry = {"as": "test.toy_significance", "roles": roles}
     spec = combined_problem(doc, entry | {"settings": {"luminosity_invab": "much"}})
     with pytest.raises(
         EvaluationContractError, match=re.escape("settings.luminosity_invab: expected float")
@@ -1306,11 +1308,10 @@ def test_combined_evaluators_that_share_an_evaluation_read_it_made_once(
         doc, {"as": "c1", "roles": {"signal": SIGNAL}}, {"as": "c2", "roles": {"signal": BOTH}}
     )
     many = combiner(signal=Role(many=True, metrics=[SELECTED]))
-    candidate = evaluate(spec, [Counted, many], tmp_path, geometry)
+    candidate = evaluate(spec, {"test.yields": Counted, "c1": many, "c2": many}, tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert log.count("ddsim") == 2 and len(made) == 2  # each sample simulated and measured once
     # the same metric of two combined evaluators: two values, each its own evaluator's
-    assert [ref.label for ref in spec.references] == ["c1/analysis/sum", "c2/analysis/sum"]
     assert candidate.value(MetricRef("c1", *SUM)).value == 3
     assert candidate.value(MetricRef("c2", *SUM)).value == 6
 

@@ -36,6 +36,7 @@ from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
 from k4opt.problem import CandidateError, ProblemConfigError, load_problem, parse_problem
 from k4opt.problem.candidate import configure, parse_candidate
+from k4opt.problem.config import objectives_of
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.revision import code_fingerprint, code_identity
 from k4opt.software import Software
@@ -51,16 +52,19 @@ from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.simulation import COLLECTION
 from tests.support.software import VIEW, lcg_view, republish
 from tests.unit.execution.session.conftest import (
+    BY_CELLS,
     RADIUS,
     UNEXPECTED,
     Spy,
     errors,
     evaluate,
+    judged,
     run_candidate,
     spied,
 )
 
-EXAMPLES = Path(__file__).resolve().parents[4] / "examples" / "problem"
+EXAMPLES = Path(__file__).resolve().parents[4] / "examples" / "workspace" / "problems"
+STUDIES = EXAMPLES.parent / "studies"
 # an evaluator setting, which takes any number; the geometry takes those a double holds
 SETTING = {"evaluators": {"calo.single_particle_shower": "n"}}
 
@@ -112,7 +116,11 @@ def test_geometry_is_discovered_once_per_run(
 def test_summary_is_written_and_truthful(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    with EvaluationSession.open(
+        problem_file, implementations(cell_count()), judgings=[BY_CELLS]
+    ) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    assert isinstance(outcome, RunOutcome)
     on_disk = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
     assert on_disk == json.loads(json.dumps(outcome.summary))
 
@@ -131,12 +139,15 @@ def test_summary_is_written_and_truthful(
     assert on_disk["evaluations"] == {}
     (evaluator,) = on_disk["samples"]["gamma"]["evaluations"].values()
     assert list(on_disk["samples"]["gamma"]["evaluations"]) == ["test.cell_count"]
-    assert evaluator["implementation"] == "test.cell_count"
+    assert implementation["name"] == "test.cell_count"
+    assert implementation["class"] == "CellCount"
     assert (evaluator["status"], evaluator["message"]) == ("valid", None)
     (measurement,) = evaluator["measurements"]
     assert measurement["metric"] == "ecal_barrel.mean_hit_cells"
     assert measurement["value"] == 3.0  # distinct cells per event: 3, 2, 4
-    # the objective, from the evaluator it names
+    # what it is judged by, and the objective, from the evaluator it names
+    assert on_disk["criteria"] == BY_CELLS.criteria.to_dict()  # type: ignore[union-attr]
+    assert on_disk["diagnosed"] is True
     assert on_disk["metrics"] == [
         {
             "evaluator": "test.cell_count",
@@ -254,6 +265,25 @@ def test_summary_is_written_and_truthful(
     ]
 
 
+def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    on_disk = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
+    assert (on_disk["criteria"], on_disk["metrics"], on_disk["assessment"]) == (None, [], None)
+    assert on_disk["required"] == [
+        "geometry",
+        "gamma/generation",
+        "gamma/simulation",
+        "gamma/test.cell_count",
+    ]
+    assert on_disk["status"] == "valid" and outcome.assessment is None
+    (evaluator,) = on_disk["samples"]["gamma"]["evaluations"].values()
+    assert evaluator["measurements"][0]["metric"] == "ecal_barrel.mean_hit_cells"  # measured
+    checked = CheckedRecord.from_summary(load_problem(problem_file), on_disk)
+    assert checked.assessment is None
+
+
 def test_two_candidates_give_distinct_geometries(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -268,8 +298,6 @@ def test_two_candidates_give_distinct_geometries(
     "assignments",
     [
         [],  # missing parameter
-        [f"{RADIUS}=99"],  # below the bounds
-        [f"{RADIUS}=601"],
         [f"{RADIUS}=nan"],
         [f"{RADIUS}=1_000"],
         [f"{RADIUS}=abc"],
@@ -314,7 +342,7 @@ def test_another_evaluator_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"][0]["name"] = "calo.single_particle_shower"
+    doc["evaluators"]["calo.single_particle_shower"] = doc["evaluators"].pop("test.cell_count")
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(EvaluationContractError, match="calo\\.single_particle_shower"):
         run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
@@ -325,11 +353,11 @@ def test_another_evaluator_is_rejected_before_any_side_effect(
 def test_an_unmeasurable_metric_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    doc = yaml.safe_load(problem_file.read_text())
-    doc["objectives"][0]["metric"] = "nonexistent"
-    problem_file.write_text(yaml.safe_dump(doc))
+    nothing = {"stage": "simulation", "metric": "nonexistent", "direction": "minimize"}
     with pytest.raises(EvaluationContractError, match="simulation/nonexistent"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        EvaluationSession.open(
+            problem_file, [cell_count()], judgings=[judged(problem_file, [nothing])]
+        )
     assert not (tmp_path / "a").exists()
     assert "materialize" not in guard
 
@@ -337,13 +365,14 @@ def test_an_unmeasurable_metric_is_rejected_before_any_side_effect(
 def test_a_constraint_unit_mismatch_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    doc = yaml.safe_load(problem_file.read_text())
-    doc["constraints"] = [
-        {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "max": 11, "unit": "mm"}
-    ]
-    problem_file.write_text(yaml.safe_dump(doc))
+    cells = {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells"}
+    limit = cells | {"max": 11, "unit": "mm"}
     with pytest.raises(EvaluationContractError, match="declares unit 'mm'"):
-        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+        EvaluationSession.open(
+            problem_file,
+            [cell_count()],
+            judgings=[judged(problem_file, [cells | {"direction": "minimize"}], [limit])],
+        )
     assert not (tmp_path / "a").exists()
     assert "materialize" not in guard
     assert fake.calls == []
@@ -396,9 +425,7 @@ def test_a_structured_target_is_set_by_the_name_of_its_parameter(
 ) -> None:
     ref = "InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"
     doc = yaml.safe_load(problem_file.read_text())
-    doc["parameters"] = {
-        "nphi": {"targets": {"geometry": ref}, "type": "integer", "bounds": [10, 100]}
-    }
+    doc["parameters"] = {"nphi": {"targets": {"geometry": ref}, "type": "integer"}}
     problem_file.write_text(yaml.safe_dump(doc))
     assert parse_candidate(load_problem(problem_file), ["nphi=90"]) == {"nphi": 90}
     outcome = run_candidate(problem_file, ["nphi=90"], tmp_path / "a")
@@ -490,23 +517,24 @@ def test_a_decimal_that_rounds_to_a_float_choice_is_rejected(doc: dict[str, Any]
 def test_integer_literals_of_a_continuous_parameter_stay_exact(
     doc: dict[str, Any], text: str
 ) -> None:
-    doc["parameters"]["ecal_cell_size"]["bounds"] = [-(10**401), 10**401]
     doc["parameters"]["ecal_cell_size"]["targets"] = SETTING
     del doc["parameters"]["ecal_cell_size"]["unit"]
     spec = parse_problem(doc)
     (value,) = parse_candidate(spec, [f"ecal_cell_size={text}"]).values()
     assert value == int(text)
     assert isinstance(value, int)  # not rounded through float, no overflow to infinity
-    assert parse_candidate(spec, ["ecal_cell_size=6"]) == {"ecal_cell_size": 6}
+    # any integer literal is the integer it says, as a study's choice [6, ...] is; 6.0 a float
     (small,) = parse_candidate(spec, ["ecal_cell_size=6"]).values()
-    assert isinstance(small, float)  # ordinary values stay floats: "6.0*mm"
+    assert (type(small), small) == (int, 6)
+    (written,) = parse_candidate(spec, ["ecal_cell_size=6.0"]).values()
+    assert (type(written), written) == (float, 6.0)
 
 
 @pytest.mark.parametrize("kind", ["continuous", "integer"])
 def test_an_integer_with_more_digits_than_python_converts_is_a_candidate_error(
     doc: dict[str, Any], kind: str
 ) -> None:
-    doc["parameters"] = {"n": {"targets": {"geometry": "n"}, "type": kind, "bounds": [0, 10]}}
+    doc["parameters"] = {"n": {"targets": {"geometry": "n"}, "type": kind}}
     text = "1" * (sys.get_int_max_str_digits() + 1)
     with pytest.raises(CandidateError, match="too many digits"):
         parse_candidate(parse_problem(doc), [f"n={text}"])
@@ -559,7 +587,7 @@ def test_a_failed_simulation_is_summarized_with_its_logs(
     assert evaluator["blocked_by"] == ["gamma/simulation"]
     assert evaluator["measurements"] == [] and evaluator["elapsed_seconds"] is None
     assert evaluator["workdir"] is None  # not called, so no directory was made for it
-    assert summary["metrics"][0]["value"] is None  # never a made-up number
+    assert summary["assessment"] is None  # nothing judged, never a made-up number
     assert summary["samples"]["gamma"]["stages"]["simulation"]["returncode"] == 2
     assert summary["samples"]["gamma"]["stages"]["simulation"]["status"] == "failed"
     assert "bad volume" in summary["samples"]["gamma"]["stages"]["simulation"]["message"]
@@ -583,8 +611,6 @@ def test_values_become_dd4hep_literals(
     doc: dict[str, Any], parameter: dict[str, Any], value: object, expected: str
 ) -> None:
     doc["parameters"] = {"x": {"targets": {"geometry": "x"}, **parameter}}
-    if "bounds" not in parameter and "choices" not in parameter:
-        doc["parameters"]["x"]["bounds"] = [0, 100]
     spec = parse_problem(doc)
     assert configure(spec, {"x": value}).geometry == (expected,)  # type: ignore[dict-item]
 
@@ -602,7 +628,7 @@ def test_text_values_are_read_by_the_parameter_kind(
     assert parse_candidate(spec, [f"{RADIUS}=6"]) == {RADIUS: 6.0}
     assert parse_candidate(spec, [f"{RADIUS}=1e2"]) == {RADIUS: 100.0}
     assert parse_candidate(spec, [f"{RADIUS}=-.5"]) == {RADIUS: -0.5}
-    doc["parameters"] = {"n": {"targets": {"geometry": "n"}, "type": "integer", "bounds": [1, 9]}}
+    doc["parameters"] = {"n": {"targets": {"geometry": "n"}, "type": "integer"}}
     integer = parse_problem(doc)
     assert parse_candidate(integer, ["n=4"]) == {"n": 4}
     with pytest.raises(CandidateError, match="integer"):
@@ -611,15 +637,14 @@ def test_text_values_are_read_by_the_parameter_kind(
 
 def test_the_example_problem_is_valid_and_matches_the_example_evaluator() -> None:
     problem = parse_problem(yaml.safe_load((EXAMPLES / "cld-ecal-granularity.yaml").read_text()))
+    study = yaml.safe_load((STUDIES / "cld-ecal-granularity.yaml").read_text())
     evaluator = calo_photon()()
     (entry,) = problem.evaluators
-    assert (entry.name, entry.version, entry.stage) == (
-        evaluator.name,
-        evaluator.version,
-        evaluator.stage,
-    )
-    # the objectives leave the one evaluator out, and name it once read
-    assert [o.label for o in problem.objectives] == [
+    assert (entry.binding, entry.stage) == (evaluator.name, evaluator.stage)
+    assert entry.implementation == "evaluators/calo_photon.py:CaloPhoton"
+    # the study's objectives leave the one evaluator out, and name it once read
+    objectives = objectives_of(problem, study["optimization"]["objectives"])
+    assert [o.label for o in objectives] == [
         "gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
         "gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
     ]
@@ -701,13 +726,10 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
             cls.reject("the readout cannot be built")
 
     doc = yaml.safe_load(problem_file.read_text())
-    doc["objectives"][0]["evaluator"] = "test.cell_count"
-    veto = {"name": "test.veto", "version": "1", "stage": "simulation"}
-    doc["evaluators"].append(veto | {"collections": {"hits": COLLECTION}, "required": required})
-    if not required:
-        del doc["evaluators"][-1]["required"]
+    veto = {"stage": "simulation", "collections": {"hits": COLLECTION}}
+    doc["evaluators"]["test.veto"] = veto | ({"required": True} if required else {})
     problem_file.write_text(yaml.safe_dump(doc))
-    session = EvaluationSession.open(problem_file, [cell_count(), Veto])
+    session = EvaluationSession.open(problem_file, [cell_count(), Veto], judgings=[BY_CELLS])
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     if required:  # the candidate's status depends on it: its veto rejects the candidate
         assert outcome == Rejected("gamma/test.veto", "the readout cannot be built")
@@ -923,8 +945,18 @@ def test_the_identity_of_a_session_is_what_it_evaluates_with(
     hepmc, table = named_files
     session = EvaluationSession.open(problem_file, [cell_count()])
     identity = session.identity()
+    raw = problem_file.read_bytes()
     assert identity["problem"] == {
         "path": str(problem_file.absolute()),
+        "root": str(problem_file.parent),  # no marker: the problem's own directory
+        "sources": [
+            {
+                "name": "problem.yaml",
+                "path": str(problem_file.absolute()),
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        ],
         "definition": session.spec.to_dict(),
     }
     assert identity["inputs"] == {
@@ -1327,43 +1359,17 @@ def test_unusable_inputs_of_a_session_are_refused_when_it_opens(
         EvaluationSession.open(problem_file, [cell_count()], inputs=given)
 
 
-def constrain(problem_file: Path, **limits: float) -> None:
-    doc = yaml.safe_load(problem_file.read_text())
-    doc["constraints"] = [{"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", **limits}]
-    problem_file.write_text(yaml.safe_dump(doc))
-
-
-def test_command_prints_each_limit_and_whether_the_candidate_is_feasible(
+def test_the_command_judges_no_limits_of_a_standalone_evaluation(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    constrain(problem_file, min=1, max=2)  # the candidate fires 3 cells per event
+    # a problem has no criteria: what it is optimized for, and its limits, are a study's
     code, out, err = evaluate(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
     )
-    assert code == 0, err  # a valid evaluation, whatever the limits say
-    limit = "limit:       gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells"
-    assert f"{limit} >= 1: satisfied, margin -2 [1]" in out
-    assert f"{limit} <= 2: violated, margin 1 [1]" in out
-    assert "feasible:    no" in out
+    assert code == 0, err
+    assert "limit:" not in out and "feasible:" not in out
     summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
-    assert [(limit["bound"], limit["satisfied"]) for limit in summary["assessment"]["limits"]] == [
-        ("min", True),
-        ("max", False),
-    ]
-
-
-def test_command_reports_limits_it_could_not_judge(
-    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch, returncode=1, stderr="boom")
-    constrain(problem_file, max=2)
-    code, out, _ = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
-    )
-    assert code == 1
-    limit = "limit:       gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells"
-    assert f"{limit} <= 2: not assessed" in out
-    assert "feasible:    not assessed" in out
+    assert summary["assessment"] is None
 
 
 def test_a_supplied_file_that_changes_stops_the_session_before_its_next_candidate(

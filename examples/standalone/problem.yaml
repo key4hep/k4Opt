@@ -1,0 +1,32 @@
+# A problem, a study (study.yaml) and the evaluator they need (evaluator.py), side by side: the
+# simplest workspace, with no marker. Every path here is relative to this directory.
+#
+#   k4opt evaluate examples/standalone/problem.yaml --output runs/one   # at the default
+#   k4opt evaluate examples/standalone/problem.yaml --param ecal_cell_size=10 --output runs/two
+#   k4opt optimize examples/standalone/study.yaml --output runs/standalone
+#
+# Needs the Key4hep environment (ddsim, podio, $K4GEO).
+schema_version: k4opt.problem/v1alpha1
+name: ecal-response
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+parameters:
+  ecal_cell_size:
+    title: ECAL cell size
+    type: continuous
+    unit: mm
+    default: geometry  # CLD's, as its compact XML gives ECal_cell_size
+    targets:
+      geometry: ECal_cell_size
+samples:
+  gamma_10gev:
+    title: 10 GeV γ
+    generation:  # the particle gun, the default of a generation
+      particle: gamma
+      energy: {value: 10, unit: GeV}
+      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
+    simulation: {events: 100, seed: 42}  # ddsim, the default of a simulation
+evaluators:
+  response:
+    implementation: evaluator.py:EcalResponse
+    stage: simulation
+    collections: {hits: ECalBarrelCollection}

@@ -31,12 +31,18 @@ from typing import Literal
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
-    EvaluatorProtocol,
     Scalar,
 )
 from k4opt.execution._backends import Backend, InlineBackend
 from k4opt.execution._baseline import Baseline, candidate_reads, recorded_footprint
-from k4opt.execution._binding import _bind_problem, _Binding, _context, task_cpus
+from k4opt.execution._binding import (
+    Implementations,
+    _bind_problem,
+    _Binding,
+    _context,
+    implementations_of,
+    task_cpus,
+)
 from k4opt.execution._cpus import AUTO, INLINE, usable_cpus, usable_memory
 from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
@@ -57,11 +63,12 @@ from k4opt.problem.candidate import (
     configure,
     geometry_overrides,
     validate_candidate,
+    with_defaults,
 )
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import ProblemSpec, ResolvedProblem
-from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, stage_task
+from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
+from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
@@ -114,14 +121,27 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path
     return named
 
 
-def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryRuns) -> None:
+def _try_reconstructions(
+    problem: ResolvedProblem,
+    binding: _Binding,
+    runs: DryRuns,
+    domains: Mapping[str, Domain] | None,
+    fixed: Mapping[str, Scalar],
+) -> None:
     """Raise :class:`~k4opt.evaluation.EvaluationContractError` if the job of a reconstruction
     that runs does not take its arguments
-    (:func:`~k4opt.execution._reconstruction.try_reconstruction`): before anything is simulated,
-    so that a misspelt argument costs a second, not a simulation."""
+    (:func:`~k4opt.execution._reconstruction.try_reconstruction`, with the search ``domains`` and
+    the ``fixed`` values the session's candidates take, the rest at the problem's defaults):
+    before anything is simulated, so that a misspelt argument costs a second, not a simulation.
+    Without ``domains`` (a standalone evaluation) the candidates may give any value, so a
+    reconstruction a parameter reaches is not tried at the defaults, which no candidate need
+    take: each candidate's own dry run tries it
+    (:func:`~k4opt.execution._reconstruction.try_candidate`)."""
+    defaults = problem.defaults if domains is not None else {}
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
-            try_reconstruction(binding.contexts[task.id.sample], problem.spec, runs)
+            context = binding.contexts[task.id.sample]
+            try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
 
 
 def _run_reference(run: Mapping[str, Json] | None) -> object:
@@ -143,8 +163,9 @@ class RunRequest:
     run: Mapping[str, Json] | None = None
     # the same candidate on other events: every seed derived (:func:`k4opt.problem.configure`)
     replicate: int = 0
-    # the level of a nested optimization it is evaluated for, whose criteria judge it
-    level: int = 0
+    # what it is evaluated for: the criteria that judge it, and whether diagnostics run (the
+    # problem's own, with diagnostics, if None); one the session was opened for
+    judging: Judging | None = None
 
 
 class Evaluations:
@@ -359,19 +380,34 @@ class EvaluationSession:
     def open(
         cls,
         problem_path: str | os.PathLike[str],
-        implementations: Sequence[type[EvaluatorProtocol]],
+        implementations: Implementations = (),
         *,
+        root: str | os.PathLike[str] | None = None,
+        expect: ProblemSpec | None = None,
+        judgings: Sequence[Judging] = (),
+        domains: Mapping[str, Domain] | None = None,
+        fixed: Mapping[str, Scalar] | None = None,
         inputs: Mapping[str, str | os.PathLike[str]] | None = None,
         workers: int | Literal["auto", "inline"] = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
-        """Load the problem file ``problem_path`` to evaluate its candidates with
-        ``implementations``.
+        """Load the problem file ``problem_path`` to evaluate its candidates.
 
-        ``implementations`` (evaluator classes, as :func:`~k4opt.evaluation.load_evaluator`
-        returns them) implement the problem's ``evaluators``, in any order; each is bound to the
-        problem by what its class declares, without creating it, and every evaluation of every
-        candidate creates one new instance where it runs. ``inputs`` maps a stage of a sample,
+        Each binding of the problem's ``evaluators`` is measured by the class its entry names
+        (``implementation:``), or by the one ``implementations`` gives for it (evaluator classes,
+        as :func:`~k4opt.evaluation.load_evaluator` returns them: by binding, or each for the
+        binding named as the evaluator it declares); each is bound without creating it, and
+        every evaluation of every candidate creates one new instance where it runs. ``judgings``
+        are what the candidates are evaluated for (a study's levels: the first is the default of a
+        request); without them each is a standalone evaluation, every evaluation required.
+        ``expect`` is the problem the caller read from the file before (a study's): the file must
+        still say it, to the letter (:func:`~k4opt.problem.models.same_problem`), which is checked
+        once it is read again, before any of its code is imported or anything runs.
+        ``domains`` and ``fixed`` are the search domains and held values of a study, at whose
+        edges the reconstructions are dry-run when the session opens (with the parameters'
+        defaults for the rest); without ``domains``, the candidates are anyone's, and a
+        reconstruction a parameter reaches is dry-run with each candidate's values instead.
+        ``inputs`` maps a stage of a sample,
         ``SAMPLE/STAGE``, to a file that stands in for it (``k4opt evaluate --input``): that stage
         does not run, nor do the stages of the sample only it needs, and a supplied stage that the
         parameters change was not made from the candidate, which every outcome says
@@ -408,11 +444,22 @@ class EvaluationSession:
         path = Path(problem_path).expanduser()  # expanded once: loaded and recorded alike
         count, usable = _workers(workers), usable_cpus()
         observed, unobserved = _observation(observe)
-        problem = resolve_problem(path)
+        problem = resolve_problem(path, root)
         spec = problem.spec
+        if expect is not None and not same_problem(spec, expect):
+            raise RunError(
+                f"{problem.path} changed since it was read: it is not the problem read then; "
+                "read it again (the study that names it)"
+            )
         supplied = _supplied(spec, inputs or {})
+        classes = implementations_of(spec, problem.root, implementations)
         binding = _bind_problem(
-            spec, implementations, supplied, directory=problem.directory, catalog=problem.catalog
+            spec,
+            classes,
+            supplied,
+            root=problem.root,
+            catalog=problem.catalog,
+            judgings=judgings,
         )
         for sample in binding.contexts:
             given = {task.name for task in supplied if task.sample == sample}
@@ -425,7 +472,7 @@ class EvaluationSession:
                     )
         runs = DryRuns(problem.source.root / problem.source.compact)
         try:
-            _try_reconstructions(problem, binding, runs)
+            _try_reconstructions(problem, binding, runs, domains, fixed or {})
             baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
         except BaseException:
             runs.close()
@@ -484,6 +531,24 @@ class EvaluationSession:
         return self._baseline.path
 
     @property
+    def defaults(self) -> Mapping[str, Scalar]:
+        """The reference value of each parameter that has one, by name: its ``default``, or what
+        the geometry holds for one whose default is the geometry's."""
+        return self._baseline.problem.defaults
+
+    @property
+    def unsettled(self) -> Mapping[str, str]:
+        """Why the geometry gives no reference value to a parameter whose default is the
+        geometry's, by name: a candidate that gives it no value is refused with this."""
+        return self._baseline.problem.unsettled
+
+    @property
+    def root(self) -> Path:
+        """The root of the problem's workspace (:mod:`k4opt.workspace`), against which every
+        relative path it names is read."""
+        return self._baseline.problem.root
+
+    @property
     def warnings(self) -> tuple[str, ...]:
         """Collections an evaluator reads that the simulation is not expected to write; the
         simulation's output decides, so they do not stop an evaluation (each summary keeps them
@@ -492,25 +557,24 @@ class EvaluationSession:
         identified, not verified to be the stage it stands for (no summary keeps these)."""
         return self._warnings
 
-    def diagnostics(self, level: int = 0) -> tuple[str, ...]:
-        """The evaluations that no objective, constraint or required evaluator of ``level`` (of
-        a nested optimization; 0, the top, for any other) reads, by label (``zz/calo.occupancy``),
-        in plan order: each is run and recorded, but whatever its result, the status of a
-        candidate evaluated for that level does not depend on it. Raises :class:`ValueError`
-        for a level the problem does not have."""
+    def diagnostics(self, judging: Judging | None = None) -> tuple[str, ...]:
+        """The evaluations that no objective, constraint or required evaluator of ``judging``
+        (the problem's own by default) reads, by label (``zz/calo.occupancy``), in plan order:
+        each is run and recorded, but whatever its result, the status of a candidate evaluated
+        for it does not depend on it. Raises :class:`ValueError` for a judging the session was
+        not opened for."""
+        binding = self._binding
         return tuple(
             task.id.label
-            for task in self._binding.plans[self._baseline.spec.check_level(level)].of(
-                Kind.EVALUATOR
-            )
+            for task in binding.plans[binding.judged(judging)].of(Kind.EVALUATOR)
             if not task.required
         )
 
-    def notice(self, level: int = 0) -> str | None:
-        """What to tell someone who starts the session of its :meth:`diagnostics` at ``level``,
+    def notice(self, judging: Judging | None = None) -> str | None:
+        """What to tell someone who starts the session of its :meth:`diagnostics` for ``judging``,
         ``None`` without one: a check meant to veto candidates that is not marked
         ``required: true`` would otherwise veto nothing, unnoticed."""
-        diagnostics = self.diagnostics(level)
+        diagnostics = self.diagnostics(judging)
         if not diagnostics:
             return None
         return (
@@ -521,7 +585,9 @@ class EvaluationSession:
     def identity(self) -> dict[str, object]:
         """What this session evaluates with, as plain JSON-compatible data.
 
-        ``problem``: the path and normalized definition; ``inputs``: the path, size and SHA-256
+        ``problem``: the path, the workspace root, the files it was composed of (each with its
+        name in the workspace, path, size and SHA-256) and the normalized definition; ``inputs``:
+        the path, size and SHA-256
         of each file the stages read, by where it is named (``samples.gamma.generation.file``) or
         supplied (``supplied.gamma.simulation``), a file that could not be read with its path
         only; a file that several samples read is named for each, and hashed once;
@@ -603,12 +669,15 @@ class EvaluationSession:
         self._baseline.verify_inputs()
 
     def check(
-        self, candidate: Mapping[str, Scalar], replicate: int = 0, level: int = 0
+        self,
+        candidate: Mapping[str, Scalar],
+        replicate: int = 0,
+        judging: Judging | None = None,
     ) -> Configuration:
         """Check ``candidate`` as :meth:`evaluate` does before it creates anything, and stop there;
         what the candidate configures, each value written where its parameter sends it, with the
-        seeds of ``replicate``; the evaluations that may reject it are those required at
-        ``level``.
+        seeds of ``replicate``; the evaluations that may reject it are those required by
+        ``judging`` (the problem's own criteria by default).
 
         ``candidate`` maps the name of each parameter to its value. Raises
         :class:`~k4opt.problem.CandidateError` for a value outside its domain, what creating an
@@ -616,7 +685,7 @@ class EvaluationSession:
         :class:`~k4opt.execution.RunError` for a file the stages or the geometry read, the
         environment or k4opt's code that changed since the session opened.
         """
-        _, _, prepared, _ = self._prepare(candidate, replicate, level)
+        _, _, prepared, _ = self._prepare(candidate, replicate, judging)
         if isinstance(prepared, Rejected):
             raise CandidateRejected(str(prepared))
         return prepared.configuration
@@ -628,7 +697,7 @@ class EvaluationSession:
         *,
         run: Mapping[str, Json] | None = None,
         replicate: int = 0,
-        level: int = 0,
+        judging: Judging | None = None,
     ) -> RunOutcome | Rejected:
         """Evaluate ``candidate`` into the new directory ``output`` and write its summary there;
         :class:`Rejected`, with nothing created, if an evaluator's ``check`` rejects it.
@@ -638,9 +707,10 @@ class EvaluationSession:
         (a study and a trial, say). ``replicate`` above 0 evaluates the candidate on other events:
         each stage's seed derived from the problem's
         (:func:`k4opt.problem.candidate.replicate_seed`), for a problem whose samples make their
-        events from their seeds and with no stage supplied. ``level`` is the level of a nested
-        optimization it is evaluated for (:attr:`~k4opt.problem.ProblemSpec.levels`), whose
-        criteria judge it (:meth:`~k4opt.problem.ProblemSpec.criteria`). Raises a
+        events from their seeds and with no stage supplied. ``judging`` is what it is evaluated
+        for (:class:`~k4opt.problem.plan.Judging`: the criteria that judge it, and whether the
+        problem's other evaluations run as diagnostics), the problem's own by default; one the
+        session was opened for. Raises a
         :class:`~k4opt.errors.K4OptError` before anything is created for what :meth:`check`
         refuses, an existing ``output`` or an unusable location. Execution problems are
         ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation
@@ -650,7 +720,7 @@ class EvaluationSession:
         candidate ran: that raises a :class:`~k4opt.execution.RunError`, since the record could not
         say which files or code the candidate was evaluated with.
         """
-        request = RunRequest(candidate, output, run, replicate, level)
+        request = RunRequest(candidate, output, run, replicate, judging)
         with self.evaluate_each([request]) as evaluations:
             for _, result in evaluations:
                 if isinstance(result, Exception):
@@ -788,7 +858,7 @@ class EvaluationSession:
         reference = _run_reference(request.run)
         started = time.perf_counter()
         values, key, prepared, overrides = self._prepare(
-            request.candidate, request.replicate, request.level
+            request.candidate, request.replicate, request.judging
         )
         if isinstance(prepared, Rejected):
             return _Run(
@@ -808,7 +878,7 @@ class EvaluationSession:
             values=values,
             reference=reference,
             replicate=request.replicate,
-            level=request.level,
+            judging=prepared.judging,  # the one the session settled: a study's, by default
         )
 
     def _checked(self, run: _Run, outcome: TaskOutcome | None, result: TaskResult) -> None:
@@ -887,16 +957,21 @@ class EvaluationSession:
         return signature
 
     def _prepare(
-        self, candidate: Mapping[str, Scalar], replicate: int = 0, level: int = 0
+        self,
+        candidate: Mapping[str, Scalar],
+        replicate: int = 0,
+        judging: Judging | None = None,
     ) -> tuple[dict[str, Scalar], CandidateKey, _Prepared | Rejected, list[Override]]:
         """The checked candidate, its key, what its preflight prepared (its configuration and
         the requests made for it, or why an evaluator rejected it) and its overrides; with the
-        seeds of ``replicate``, which a stage the caller supplies would not follow, judged by the
-        criteria of ``level``."""
+        seeds of ``replicate``, which a stage the caller supplies would not follow, judged by
+        ``judging``."""
         spec = self._baseline.spec
-        values, key = validate_candidate(spec, candidate)
+        values, key = validate_candidate(
+            spec, with_defaults(spec, candidate, self.defaults, self.unsettled)
+        )
         try:
-            spec.check_level(level)
+            judging = self._binding.judged(judging)
         except ValueError as exc:
             raise CandidateError(str(exc)) from None
         if replicate and self._inputs:
@@ -909,7 +984,7 @@ class EvaluationSession:
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses
         self._baseline.verify(local=False)
-        prepared = _preflight(self._binding, configuration, self._dry_runs, level)
+        prepared = _preflight(self._binding, configuration, self._dry_runs, judging)
         if isinstance(prepared, Rejected):
             return values, key, prepared, []
         overrides = geometry_overrides(self._baseline.problem, configuration)

@@ -47,7 +47,7 @@ def test_load_resolves_a_constant(tmp_path: Path, problem_doc: dict[str, Any]) -
     assert target.line is not None
     assert problem.source == GeometrySource(MINI_COMPACT)
     assert problem.path == tmp_path / "problem.yaml"
-    assert problem.directory == tmp_path
+    assert problem.root == tmp_path  # no marker: the directory of the problem
 
 
 def test_load_resolves_a_structured_target(tmp_path: Path, problem_doc: dict[str, Any]) -> None:
@@ -55,7 +55,6 @@ def test_load_resolves_a_structured_target(tmp_path: Path, problem_doc: dict[str
     problem_doc["parameters"]["radius"] = {
         "targets": {"geometry": ref},
         "type": "integer",
-        "bounds": [10, 100],
     }
     (target,) = resolve_problem(write_problem(tmp_path, problem_doc)).targets
     assert (target.target, target.attribute, target.value) == (ref, "nphi", "43*2")
@@ -67,7 +66,6 @@ def test_parameters_resolve_in_order_with_one_discovery(
     problem_doc["parameters"]["world_side"] = {
         "targets": {"geometry": "world_side"},
         "type": "continuous",
-        "bounds": [1.0, 2.0],
     }
     calls: list[GeometrySource] = []
     discover = GeometrySource.discover
@@ -105,7 +103,6 @@ def test_two_destinations_of_one_attribute_are_refused(
     # not when the first candidate's geometry is made
     problem_doc["parameters"]["side"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
         "targets": {"geometry": "world_side"},
     }
     lookup = Catalog.lookup

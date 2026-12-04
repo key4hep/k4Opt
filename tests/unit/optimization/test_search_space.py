@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("optuna")
 
@@ -18,17 +19,34 @@ from optuna.distributions import (
     IntDistribution,
 )
 
-from k4opt.optimization import OptimizationError, optimize
+from k4opt.optimization import OptimizationError, parse_study
+from k4opt.optimization._grid import grid_values
 from k4opt.optimization._optuna import search_space
-from k4opt.optimization._scope import limit_names
+from k4opt.optimization._scope import StudyScope, limit_names
 from k4opt.optimization._trials import constraint_values, objective_values
 from k4opt.problem import parse_problem
 from k4opt.record import Assessment, Limit, ObjectiveValue
 from tests.support.evaluators import candidate_check
+from tests.support.problems import document, optimization
+from tests.support.studies import optimize_problem, split, study_of
 from tests.unit.optimization.conftest import Log, problem_document, summary
 
 CHECK = [{"name": "test.candidate_check", "version": "1"}]
 SEEN = [("analysis", "seen", "minimize")]
+
+
+def space(document: dict[str, Any], **domains: Any) -> Any:
+    """The search space of the one-document study ``document`` (its parameters searched in their
+    bounds or choices, or in ``domains``), as the study's own domains give it Optuna."""
+    from k4opt.problem.domains import domain_of
+
+    problem, study = split(document)
+    spec = parse_problem(problem)
+    declared = {p.name: p for p in spec.parameters}
+    given = study["optimization"]["parameters"] | domains
+    return search_space(
+        spec, {name: domain_of(declared[name], raw, name) for name, raw in given.items()}
+    )
 
 
 def parameter(kind: str, **declared: Any) -> dict[str, Any]:
@@ -53,8 +71,22 @@ def parameter(kind: str, **declared: Any) -> dict[str, Any]:
 def test_each_parameter_is_searched_as_declared(
     declared: dict[str, Any], distribution: Any
 ) -> None:
-    spec = parse_problem(problem_document(parameter=declared))
-    assert search_space(spec) == {"radius": distribution}
+    assert space(problem_document(parameter=declared)) == {"radius": distribution}
+
+
+@pytest.mark.parametrize(
+    ("kind", "choices", "distribution"),
+    [
+        ("continuous", [100, 250.5], CategoricalDistribution([100.0, 250.5])),
+        ("integer", [3, 1], CategoricalDistribution([3, 1])),
+    ],
+)
+def test_a_number_searched_through_a_set_of_values_takes_one_of_them(
+    kind: str, choices: list[Any], distribution: Any
+) -> None:
+    # the parameter stays continuous (or integer) in the problem; the study searches a set
+    document = problem_document(parameter=parameter(kind, bounds=[0, 1000]))
+    assert space(document, radius={"choices": choices}) == {"radius": distribution}
 
 
 @pytest.mark.parametrize(
@@ -70,7 +102,7 @@ def test_bounds_the_sampler_cannot_draw_exactly_are_refused(
     declared: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(OptimizationError, match=re.escape(message)):
-        search_space(parse_problem(problem_document(parameter=declared)))
+        space(problem_document(parameter=declared))
 
 
 @pytest.mark.parametrize(
@@ -86,7 +118,7 @@ def test_proposed_values_are_in_their_domain_with_their_type_and_recorded_as_pro
 ) -> None:
     problem = write_problem(parameter=declared, evaluators=CHECK, objectives=SEEN)
     log = Log()
-    report = optimize(
+    report = optimize_problem(
         problem, [candidate_check()], tmp_path / "s", trials=6, seed=3, **log.kwargs()
     )
     kinds = {"continuous": (float,), "integer": (int,), "categorical": (int, float)}[
@@ -105,6 +137,25 @@ def test_proposed_values_are_in_their_domain_with_their_type_and_recorded_as_pro
         recorded = summary(tmp_path / "s", trial.number)["candidate"]
         assert recorded == dict(trial.candidate)
         assert [type(v) for v in recorded.values()] == [type(v) for v in trial.candidate.values()]
+
+
+def test_optuna_searches_a_continuous_parameter_through_the_values_a_study_gives(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    declared = parameter("continuous", bounds=[100, 600])
+    problem = write_problem(parameter=declared, evaluators=CHECK, objectives=SEEN)
+    report = optimize_problem(
+        problem,
+        [candidate_check()],
+        tmp_path / "s",
+        trials=6,
+        strategy="optuna",
+        seed=3,
+        grid={"radius": [150, 250.5]},  # the study's domain: these two values, as it gives them
+    )
+    values = [trial.candidate["radius"] for trial in report.trials]
+    assert {(type(v), v) for v in values} <= {(int, 150), (float, 250.5)}
+    assert report.study.domains(0)["radius"].choices == (150, 250.5)
 
 
 def assessment(*limits: Limit, objectives: tuple[ObjectiveValue, ...] = ()) -> Assessment:
@@ -159,9 +210,36 @@ def test_each_bound_of_a_constraint_is_a_limit_of_its_own() -> None:
         {"stage": "analysis", "metric": "a", "min": 150, "max": 500, "unit": "mm", "scale": 50},
         {"stage": "analysis", "metric": "b", "max": 0.01, "scale": 0.001},
     ]
-    spec = parse_problem(problem_document(constraints=constraints))
-    assert limit_names(spec.criteria()) == [
+    problem, study = split(problem_document(constraints=constraints))
+    searched = study_of(parse_problem(problem), study["optimization"])
+    assert limit_names(searched.criteria(0)) == [
         "test.trade_off/analysis/a:min",
         "test.trade_off/analysis/a:max",
         "test.trade_off/analysis/b:max",
     ]
+
+
+def test_whole_numbers_no_double_tells_apart_stay_two_values(tmp_path: Path) -> None:
+    # a continuous parameter only an evaluator's setting reads takes any number: the study's
+    # choices reach the grid and Optuna as given, never rounded into one
+    big = 2**53
+    problem = document()
+    problem["parameters"]["size"] = {  # type: ignore[index]
+        "type": "continuous",
+        "targets": {"evaluators": {"calo.single_particle_shower": "size"}},
+    }
+    (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
+    searched = {"size": {"choices": [big, big + 1]}}
+    study = parse_study(
+        {
+            "schema_version": "k4opt.study/v1alpha1",
+            "problem": "problem.yaml",
+            "optimization": optimization() | {"parameters": searched},
+        },
+        root=tmp_path,
+    )
+    assert float(big) == float(big + 1)  # what a float would have made of them
+    assert grid_values(StudyScope.of(study))["size"] == [big, big + 1]
+    distribution = search_space(study.problem, study.domains(0))["size"]
+    assert isinstance(distribution, CategoricalDistribution)
+    assert [(type(c), c) for c in distribution.choices] == [(int, big), (int, big + 1)]

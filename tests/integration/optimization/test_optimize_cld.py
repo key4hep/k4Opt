@@ -1,8 +1,10 @@
 """``k4opt optimize`` on the CLD example with the real ddsim (needs the Key4hep stack and Optuna).
 
-Skipped without ``$K4GEO``, ``ddsim``, ``podio`` or Optuna. Runs a study of two candidates of a
-few events each, then resumes it for one more; then one of four candidates two at a time, resumed
-with one job; about six minutes, mostly ddsim start-up.
+Skipped without ``$K4GEO``, ``ddsim``, ``podio`` or Optuna. Runs the example study
+(``studies/cld-ecal-granularity.yaml``, in a copy of the example workspace) for two candidates of
+a few events each, then resumes it for one more; then for four candidates two at a time, resumed
+with one job; and a grid and a compass search of its problem; about six minutes, mostly ddsim
+start-up.
 Verify by hand with::
 
     source setup.sh && pytest tests/integration/optimization -m integration -s
@@ -17,66 +19,96 @@ import json
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
-import yaml
 
 from k4opt.cli import main
 from k4opt.problem import load_problem
 from k4opt.record import CheckedRecord
-from tests.support.evaluators import CALO_PHOTON
 from tests.support.geometry import CLD_COMPACT
+from tests.support.workspaces import copy_workspace, edit
 
 pytestmark = pytest.mark.integration
 
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "problem" / "cld-ecal-granularity.yaml"
+EVENTS = 4
 
 
 @pytest.fixture(scope="module")
-def problem(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of the example workspace whose photon sample has a few events."""
     k4geo = os.environ.get("K4GEO")
     if not k4geo or not (Path(k4geo) / CLD_COMPACT).is_file():
         pytest.skip("$K4GEO with the CLD geometry is required")
     if shutil.which("ddsim") is None or importlib.util.find_spec("podio") is None:
         pytest.skip("ddsim and podio from the Key4hep stack are required")
-    document = yaml.safe_load(EXAMPLE.read_text())
-    document["samples"]["gamma_10gev"]["simulation"]["events"] = 4
-    path = tmp_path_factory.mktemp("problem") / "cld-ecal-granularity.yaml"
-    path.write_text(yaml.safe_dump(document))
+    root = copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
+
+    def few(problem: dict[str, Any]) -> None:
+        problem["samples"]["gamma_10gev"]["simulation"]["events"] = EVENTS
+
+    edit(root / "problems" / "cld-ecal-granularity.yaml", few)
+    return root
+
+
+@pytest.fixture
+def problem(workspace: Path) -> Path:
+    return workspace / "problems" / "cld-ecal-granularity.yaml"
+
+
+@pytest.fixture
+def study(workspace: Path) -> Path:
+    return workspace / "studies" / "cld-ecal-granularity.yaml"
+
+
+def study_of(workspace: Path, name: str, text: str) -> Path:
+    """A study of the granularity problem in ``workspace``, of its cell size in [2.5, 20] mm
+    (unless ``text`` says otherwise), its two objectives and what ``text`` adds to its
+    ``optimization`` (indented by two)."""
+    path = workspace / "studies" / f"{name}.yaml"
+    path.write_text(
+        "schema_version: k4opt.study/v1alpha1\n"
+        "problem: problems/cld-ecal-granularity.yaml\n"
+        "optimization:\n"
+        f"{text}"
+        "  objectives:\n"
+        "    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}\n"
+        "    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}\n",
+        encoding="utf-8",
+    )
     return path
 
 
-def optimize(problem: Path, output: Path, *argv: str) -> str:
+def optimize(study: Path, output: Path, *argv: str) -> str:
     out, err = io.StringIO(), io.StringIO()
-    command = ["optimize", str(problem), "--evaluator", CALO_PHOTON, "--output", str(output)]
-    code = main([*command, *argv], stdout=out, stderr=err)
+    code = main(["optimize", str(study), "--output", str(output), *argv], stdout=out, stderr=err)
     assert code == 0, out.getvalue() + err.getvalue()
     return out.getvalue()
 
 
 def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
-    problem: Path, tmp_path: Path
+    problem: Path, study: Path, tmp_path: Path
 ) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.optimization._ledger import read_ledger
     from k4opt.optimization._study import strategy_digest
 
     pytest.importorskip("optuna")
     output = tmp_path / "study"
-    first = optimize(problem, output, "--trials", "2", "--seed", "1")
+    first = optimize(study, output, "--trials", "2")
     assert "trials:   2: 2 valid" in first
-    resumed = optimize(problem, output, "--trials", "1", "--resume")
+    resumed = optimize(study, output, "--trials", "3", "--resume")  # one more, three in all
     assert resumed.startswith("trial 2:") and "trials:   3: 3 valid" in resumed
 
     document = json.loads((output / "study.json").read_text())
     entries = read_ledger(output, document["id"], strategy_digest(document["strategy"])).entries
-    read = load_study(output)
+    read = load_results(output)
     spec = load_problem(problem)
     sizes = []
     for entry, trial in zip(entries, read.trials, strict=True):
         summary = json.loads((output / f"trial-{entry.number:06d}" / "summary.json").read_text())
         simulated = summary["samples"]["gamma_10gev"]["stages"]["simulation"]
-        assert summary["status"] == "valid" and simulated["events_read"] == 4
+        assert summary["status"] == "valid" and simulated["events_read"] == EVENTS
         assert entry.ending is not None and entry.ending.record["id"] == summary["id"]
         assessment = CheckedRecord.from_summary(spec, summary).assessment
         assert list(trial.objectives.values()) == [m.value for m in assessment.objectives or ()]
@@ -113,17 +145,21 @@ def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
     assert [m["uncertainty"] is not None for m in entry["assessment"]["objectives"]] == [True, True]
 
 
-def test_the_documented_grid_scans_the_cell_size_in_order_without_optuna(
-    problem: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_grid_scans_the_cell_size_in_order_without_optuna(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import sys
 
     monkeypatch.setitem(sys.modules, "optuna", None)  # importing it fails
     output = tmp_path / "grid"
-    grid = ("--strategy", "grid", "--grid", "ecal_cell_size=5,10")
-    first = optimize(problem, output, "--trials", "1", *grid)
+    grid = study_of(
+        workspace,
+        "test-grid",
+        "  parameters:\n    ecal_cell_size: {choices: [5, 10]}\n  strategy: {name: grid}\n",
+    )
+    first = optimize(grid, output, "--trials", "1")
     assert "grid: 2 points: ecal_cell_size 5.0, 10.0" in first and "trials:   1: 1 valid" in first
-    resumed = optimize(problem, output, "--trials", "4", "--resume")  # one point is left
+    resumed = optimize(grid, output, "--trials", "4", "--resume")  # one point is left
     assert resumed.startswith("trial 1:") and "trials:   2: 2 valid" in resumed
     assert "strategy: exhausted" in resumed
     for number, size in ((0, 5.0), (1, 10.0)):
@@ -136,23 +172,25 @@ def test_the_documented_grid_scans_the_cell_size_in_order_without_optuna(
 
 
 def test_the_documented_compass_search_runs_on_cld_resumes_and_reads_back_without_it(
-    problem: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import shutil
     import subprocess
     import sys
 
     monkeypatch.setitem(sys.modules, "optuna", None)  # a strategy of one's own needs no Optuna
-    code = tmp_path / "strategies"
-    shutil.copytree(EXAMPLE.parents[1] / "strategies", code)  # moved away once the study ran
-    output = tmp_path / "compass"
-    compass = (
-        *("--strategy", f"{code / 'compass.py'}:CompassSearch"),
-        *("--strategy-settings", str(code / "compass.yaml")),
+    root = copy_workspace(tmp_path / "workspace")  # its strategies are removed once it ran
+    shutil.copy(workspace / "problems" / "cld-ecal-granularity.yaml", root / "problems")
+    compass = study_of(
+        root,
+        "test-compass",
+        "  parameters:\n    ecal_cell_size: {bounds: [2.5, 20.0]}\n"
+        "  strategy:\n    implementation: strategies/compass.py:CompassSearch\n"
+        "    settings: !include strategies/compass.yaml\n",
     )
-    first = optimize(problem, output, "--trials", "3", "--workers", "2", *compass)
+    output = tmp_path / "compass"
+    first = optimize(compass, output, "--trials", "3", "--workers", "2")
     assert "trials:   3: 3 valid" in first
-    resumed = optimize(problem, output, "--trials", "1", "--resume", *compass)
+    resumed = optimize(compass, output, "--trials", "4", "--resume")
     assert resumed.startswith("trial 3:") and "trials:   4: 4 valid" in resumed
     sizes = [
         json.loads((output / f"trial-{n:06d}" / "summary.json").read_text())["candidate"]
@@ -160,7 +198,7 @@ def test_the_documented_compass_search_runs_on_cld_resumes_and_reads_back_withou
     ]
     # the middle of [2.5, 20], then its neighbors a quarter of the range away, then on
     assert [s["ecal_cell_size"] for s in sizes[:3]] == [11.25, 6.875, 15.625]
-    shutil.rmtree(code)  # the strategy is nowhere any more: the study reads back without it
+    shutil.rmtree(root)  # the strategy is nowhere any more: the study reads back without it
     shown = subprocess.run(
         [sys.executable, "-m", "k4opt", "study", "show", str(output)],
         capture_output=True,
@@ -172,13 +210,13 @@ def test_the_documented_compass_search_runs_on_cld_resumes_and_reads_back_withou
 
 
 def test_a_study_runs_trials_at_once_and_resumes_with_another_number_of_workers(
-    problem: Path, tmp_path: Path
+    problem: Path, study: Path, tmp_path: Path
 ) -> None:
     pytest.importorskip("optuna")
     output = tmp_path / "study"
-    first = optimize(problem, output, "--trials", "4", "--seed", "2", "--workers", "2")
+    first = optimize(study, output, "--trials", "4", "--workers", "2")
     assert "trials:   4: 4 valid" in first
-    resumed = optimize(problem, output, "--trials", "1", "--resume", "--workers", "1")
+    resumed = optimize(study, output, "--trials", "5", "--resume", "--workers", "1")
     assert resumed.startswith("trial 4:") and "trials:   5: 5 valid" in resumed
     spec = load_problem(problem)
     for number, workers in ((0, 2), (1, 2), (2, 2), (3, 2), (4, 1)):
@@ -187,7 +225,7 @@ def test_a_study_runs_trials_at_once_and_resumes_with_another_number_of_workers(
             "backend": "process",
             "workers": workers,
         }
-        assert summary["samples"]["gamma_10gev"]["stages"]["simulation"]["events_read"] == 4
+        assert summary["samples"]["gamma_10gev"]["stages"]["simulation"]["events_read"] == EVENTS
         CheckedRecord.from_summary(spec, summary)
     shown = io.StringIO()
     assert main(["study", "show", str(output)], stdout=shown, stderr=io.StringIO()) == 0

@@ -50,8 +50,8 @@ from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
 from k4opt.execution._tasks import TaskOutcome, TaskSpec
 from k4opt.frozen import FrozenMap
-from k4opt.problem import CandidateError, load_problem
-from k4opt.problem.plan import GEOMETRY, Task, stage_task
+from k4opt.problem import CandidateError, Criteria, Objective, load_problem
+from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from k4opt.record.results import DONE, TaskResult
@@ -93,14 +93,13 @@ def write_problem(
 ) -> Path:
     """The problem ``doc`` on the mini geometry with the samples ``gamma`` and ``pion``, each
     measured by ``test.cell_count``, and the samples ``probed`` by a ``test.worker_probe`` bound
-    as each of ``probes`` (``required`` or a diagnostic); an objective on ``gamma``."""
+    as each of ``probes`` (``required`` or a diagnostic): judged by :data:`GAMMA_CELLS`."""
     doc = copy.deepcopy(doc)
     doc["geometry"] = MINI_COMPACT
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
             "type": "continuous",
-            "bounds": [100.0, 600.0],
             "unit": "mm",
         }
     }
@@ -110,39 +109,37 @@ def write_problem(
     pion["generation"]["particle"] = "pi-"
     pion["simulation"]["seed"] = 6
     doc["samples"]["pion"] = pion
-    doc["evaluators"] = [
-        {
-            "name": "test.cell_count",
-            "version": "1",
+    doc["evaluators"] = {
+        "test.cell_count": {
             "stage": "simulation",
             "samples": ["gamma", "pion"],
             "collections": {"hits": "ECalBarrelCollection"},
         },
-        *(
-            {
-                "name": "test.worker_probe",
-                "as": name,
-                "version": "1",
+        **{
+            name: {
                 "stage": "simulation",
                 "samples": list(probed),
                 "settings": {"binding": name},
             }
             | ({"required": True} if required else {})
             for name in probes
-        ),
-    ]
-    doc["objectives"] = [
-        {
-            "stage": "simulation",
-            "metric": "ecal_barrel.mean_hit_cells",
-            "sample": "gamma",
-            "evaluator": "test.cell_count",
-            "direction": "minimize",
-        }
-    ]
-    del doc["constraints"]
+        },
+    }
     path.write_text(yaml.safe_dump(doc))
     return path
+
+
+GAMMA_CELLS = Judging(
+    Criteria(
+        (
+            Objective(
+                "test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize", "gamma"
+            ),
+        )
+    )
+)
+"""What the sessions of these tests judge a candidate by: the mean hit cells of ``gamma``, so
+that a probe not ``required`` is a diagnostic."""
 
 
 @pytest.fixture
@@ -153,6 +150,16 @@ def problem(tmp_path: Path, doc: dict[str, Any]) -> Path:
 def probe(monkeypatch: pytest.MonkeyPatch, **told: dict[str, Any]) -> None:
     """Tell ``test.worker_probe`` what to do, by binding or ``<run>.<binding>``."""
     monkeypatch.setenv("PYTEST_WORKER_PROBE", json.dumps(told))
+
+
+def classes_of(path: Path) -> dict[str, type[Any]]:
+    """The class of each binding of the problem file ``path`` (:func:`write_problem`'s):
+    ``test.cell_count``, and ``test.worker_probe`` for each probe."""
+    bindings = yaml.safe_load(path.read_text())["evaluators"]
+    return {
+        binding: cell_count() if binding == "test.cell_count" else worker_probe()
+        for binding in bindings
+    }
 
 
 @pytest.fixture
@@ -166,10 +173,8 @@ def session_of(problem: Path) -> Iterator[Opener]:
     def open_(
         workers: int | str, path: Path = problem, observe: Observation = "none"
     ) -> EvaluationSession:
-        named = {entry["name"] for entry in yaml.safe_load(path.read_text())["evaluators"]}
-        probes = [worker_probe()] if "test.worker_probe" in named else []
         session = EvaluationSession.open(
-            path, [cell_count(), *probes], workers=workers, observe=observe
+            path, classes_of(path), judgings=[GAMMA_CELLS], workers=workers, observe=observe
         )
         opened.append(session)
         return session
@@ -184,7 +189,8 @@ def verified(outcome: RunOutcome) -> dict[str, Any]:
     """The summary on disk, which verifies as a record of its problem without the session."""
     summary = json.loads(outcome.summary_path.read_text())
     spec = load_problem(Path(summary["problem"]["path"]))
-    assert CheckedRecord.from_summary(spec, summary).assessment.to_dict() == summary["assessment"]
+    assessment = CheckedRecord.from_summary(spec, summary).assessment
+    assert (None if assessment is None else assessment.to_dict()) == summary["assessment"]
     return summary
 
 
@@ -870,7 +876,14 @@ def test_interrupting_the_command_leaves_no_worker_nor_simulation(
     stack.install(monkeypatch, marks, **{"*": {"sleep": 600}})
     path = os.pathsep.join([str(stack.FAKE_STACK / "python"), str(REPO), os.environ["PYTHONPATH"]])
     command = [sys.executable, "-m", "k4opt", "evaluate", str(problem)]
-    command += ["--evaluator", CELL_COUNT, "--param", f"{RADIUS}=450", "--workers", "2"]
+    command += [
+        "--evaluator",
+        f"test.cell_count={CELL_COUNT}",
+        "--param",
+        f"{RADIUS}=450",
+        "--workers",
+        "2",
+    ]
     command += ["--output", str(tmp_path / "a")]
     process = subprocess.Popen(
         command, env=os.environ | {"PYTHONPATH": path}, stderr=subprocess.PIPE
@@ -899,7 +912,14 @@ def test_the_command_evaluates_with_several_workers(
 ) -> None:
     stack.install(monkeypatch, **{"pion": {"allocate": 300}})
     output = tmp_path / "a"
-    argv = ["evaluate", str(problem), "--evaluator", CELL_COUNT, "--param", f"{RADIUS}=450"]
+    argv = [
+        "evaluate",
+        str(problem),
+        "--evaluator",
+        f"test.cell_count={CELL_COUNT}",
+        "--param",
+        f"{RADIUS}=450",
+    ]
     assert main([*argv, "--workers", "2", "--output", str(output)]) == 0, capsys.readouterr().err
     if sys.platform.startswith("linux"):  # the task that needs most: the pions' ddsim
         line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("memory:"))

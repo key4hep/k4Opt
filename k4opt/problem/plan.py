@@ -35,15 +35,14 @@ changes until the candidate ends (:class:`~k4opt.execution._files.Observed`).
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from math import prod
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from k4opt.evaluation import EvaluationContractError
 from k4opt.problem.models import (
+    Criteria,
     EvaluatorSpec,
     FileDestination,
     GeometryDestination,
@@ -307,7 +306,7 @@ def plan_tasks(
     The required tasks are the evaluations that measure a metric of ``references``, those of an
     entry marked ``required``, and every task these read, transitively. Without ``diagnostics``
     the plan holds the required tasks alone: what no reference and no required entry reads is not
-    run (:func:`level_plan`).
+    run (:func:`judged_plan`).
     """
     tasks = [Task(GEOMETRY, directory=GEOMETRY.name)]
     planned = evaluations(samples, evaluators)
@@ -358,42 +357,35 @@ def plan_tasks(
     )
 
 
-def level_plan(spec: ProblemSpec, level: int = 0, supplied: Collection[TaskId] = ()) -> Plan:
-    """The tasks of a candidate of ``spec`` evaluated for ``level`` (with the stages ``supplied``
-    by the caller): at the top, every evaluation, those its criteria read required and the others
-    diagnostics; at a level below, only what its criteria and the required entries read, since
-    a study of that level runs many trials and nothing reads its diagnostics."""
+class Judging(NamedTuple):
+    """What an evaluation of a candidate is for: the ``criteria`` that judge it (a study's at
+    one of its levels), and whether the problem's other evaluations run with it as
+    ``diagnostics`` (a study of a level below its top runs many trials, and nothing reads their
+    diagnostics). ``criteria`` is ``None`` for a standalone evaluation, judged by nothing but its
+    workflow: every evaluation of the problem is then required. Plans are made, and records read,
+    by it alone; ``None`` where one is asked for stands for a standalone evaluation."""
+
+    criteria: Criteria | None = None
+    diagnostics: bool = True
+
+
+def judged_plan(
+    spec: ProblemSpec, judging: Judging | None = None, supplied: Collection[TaskId] = ()
+) -> Plan:
+    """The tasks of a candidate of ``spec`` evaluated for ``judging`` (standalone by default),
+    with the stages ``supplied`` by the caller. With criteria, what they and the required entries
+    read is required, and every other evaluation of the problem runs too as a diagnostic if the
+    judging has diagnostics, and is not planned otherwise. Without, every evaluation is
+    required."""
+    criteria, diagnostics = judging or Judging()
+    if criteria is None:
+        every = tuple(replace(entry, required=True) for entry in spec.evaluators)
+        return plan_tasks(spec.samples, every, supplied, references=(), parameters=spec.parameters)
     return plan_tasks(
         spec.samples,
         spec.evaluators,
         supplied,
-        references=spec.criteria(level).references,
+        references=criteria.references,
         parameters=spec.parameters,
-        diagnostics=level == 0,
+        diagnostics=diagnostics,
     )
-
-
-def level_costs(spec: ProblemSpec, trials: int, fixed: Collection[str] = ()) -> dict[TaskId, int]:
-    """How many times each task of ``spec`` that does work runs at most, if every stage succeeds,
-    in a study of ``trials`` trials at the top with the parameters ``fixed`` not searched: its
-    stages that run and its evaluations, in plan order, each counted over all the levels of the
-    tree of studies.
-
-    A candidate of a level is evaluated once for each trial of that level, in all the studies of
-    that level. An evaluation runs each time. A stage is reused otherwise (its signature), so it
-    runs once for each trial down to the deepest level whose parameters reach it, the budgets of
-    the levels above that one included, since each of their studies proposes values of its own;
-    the levels below share it, and without any parameter that reaches it it runs once. The levels
-    do not share a stage, each evaluating on events of its own. A stage that fails is tried again
-    by the next candidate that needs it, which this does not count."""
-    searched = [set(spec.parameters_of(level)) - set(fixed) for level in range(spec.depth + 1)]
-    budgets = [trials, *(level.trials or 0 for level in spec.levels[1:])]
-    costs: Counter[TaskId] = Counter()
-    for level in range(spec.depth + 1):
-        for task in level_plan(spec, level).tasks:
-            if task.id.kind is Kind.GEOMETRY or task.directory is None:
-                continue
-            reach = [depth for depth, own in enumerate(searched) if own & set(task.varies)]
-            deepest = level if task.id.kind is Kind.EVALUATOR else max(reach, default=-1)
-            costs[task.id] += prod(budgets[: min(deepest, level) + 1])
-    return dict(costs)

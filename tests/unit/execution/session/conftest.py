@@ -16,14 +16,18 @@ from k4opt.evaluation import Quantity
 from k4opt.execution import RunOutcome
 from k4opt.execution._command import run_candidate as _run_candidate
 from k4opt.geometry import GeometrySource
+from k4opt.problem import Criteria, Objective, parse_problem
+from k4opt.problem.plan import Judging
 from tests.support import simulation
 from tests.support.evaluators import (
     CELL_COUNT,
     cell_count,
     implementations,
+    toy_significance,
+    yields,
 )
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
-from tests.support.problems import add_targets
+from tests.support.problems import add_targets, judging
 from tests.support.simulation import COLLECTION, events_with
 
 RADIUS = "radius"
@@ -53,31 +57,47 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
+    """A problem of the mini geometry's radius, measured by ``test.cell_count`` on ``gamma``: no
+    criteria, so a candidate evaluated alone is judged by its workflow (:data:`BY_CELLS` judges
+    it as a study would)."""
     doc["geometry"] = MINI_COMPACT
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
             "type": "continuous",
-            "bounds": [100.0, 600.0],
             "unit": "mm",
         }
     }
     doc["samples"]["gamma"]["simulation"].update(events=3, seed=5)
-    doc["evaluators"] = [
-        {
-            "name": "test.cell_count",
-            "version": "1",
-            "stage": "simulation",
-            "collections": {"hits": COLLECTION},
-        }
-    ]
-    doc["objectives"] = [
-        {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
-    ]
-    del doc["constraints"]
+    doc["evaluators"] = {
+        "test.cell_count": {"stage": "simulation", "collections": {"hits": COLLECTION}}
+    }
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
+
+
+BY_CELLS = Judging(
+    Criteria(
+        (
+            Objective(
+                "test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize", "gamma"
+            ),
+        )
+    )
+)
+"""How a study judges a candidate of :func:`problem_file`: by its mean hit cells, minimized."""
+
+
+def judged(
+    problem_file: Path,
+    objectives: list[dict[str, Any]],
+    constraints: list[dict[str, Any]] | None = None,
+) -> Judging:
+    """What a study of ``problem_file`` with these ``objectives`` and ``constraints`` (as its
+    ``optimization`` lists them) judges by."""
+    spec = parse_problem(yaml.safe_load(problem_file.read_text()))
+    return judging(spec, objectives, constraints or ())
 
 
 @pytest.fixture
@@ -111,7 +131,8 @@ def errors(err: str) -> str:
 
 def evaluate(*argv: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
-    code = main(["evaluate", "--evaluator", CELL_COUNT, *argv], stdout=out, stderr=err)
+    flag = f"test.cell_count={CELL_COUNT}"
+    code = main(["evaluate", "--evaluator", flag, *argv], stdout=out, stderr=err)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -159,22 +180,25 @@ ECHO = ("analysis", "candidate.first_value")
 OWNERS = {CELLS: "test.cell_count", ENERGY: "test.hit_energy", ECHO: "test.parameter_echo"}
 
 
-def declare(problem_file: Path, names: list[str], objectives: list[tuple[str, str]]) -> None:
-    """Make the problem declare the test evaluators ``names`` and these objectives, each on the
-    metric of the evaluator that measures it (:data:`OWNERS`)."""
+def declare(problem_file: Path, names: list[str], objectives: list[tuple[str, str]]) -> Judging:
+    """Make the problem bind the test evaluators ``names``, each as its name; what a study
+    judges by that minimizes these objectives, each on the metric of the evaluator that measures
+    it (:data:`OWNERS`)."""
     doc = yaml.safe_load(problem_file.read_text())
     reads = {"stage": "simulation", "collections": {"hits": COLLECTION}}
-    doc["evaluators"] = [
-        {"name": name, "version": "1"} | ({} if name == "test.parameter_echo" else reads)
-        for name in names
-    ]
-    doc["objectives"] = [
-        {"evaluator": OWNERS[(s, m)], "stage": s, "metric": m, "direction": "minimize"}
-        for s, m in objectives
-    ]
+    doc["evaluators"] = {
+        name: {} if name == "test.parameter_echo" else copy.deepcopy(reads) for name in names
+    }
     if "test.parameter_echo" in names:
         echo(doc)
     problem_file.write_text(yaml.safe_dump(doc))
+    return judged(
+        problem_file,
+        [
+            {"evaluator": OWNERS[(s, m)], "stage": s, "metric": m, "direction": "minimize"}
+            for s, m in objectives
+        ],
+    )
 
 
 def echo(doc: dict[str, Any], binding: str = "test.parameter_echo") -> dict[str, Any]:
@@ -197,17 +221,26 @@ def change(data: dict[str, Any], path: str, value: Any) -> None:
 
 def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
     """Give the problem a second sample, ``pion`` (negative pions, unless ``pion`` says other
-    stages), which the evaluator measures too, with an objective on each sample; the document."""
+    stages), which the evaluator measures too (:data:`EACH_SAMPLE` judges both); the
+    document."""
     doc = yaml.safe_load(problem_file.read_text())
     stages = copy.deepcopy(doc["samples"]["gamma"])
     stages["generation"]["particle"] = "pi-"
     stages["simulation"]["seed"] = 6
     doc["samples"]["pion"] = pion or stages
-    doc["evaluators"][0]["samples"] = ["gamma", "pion"]
-    objective = doc["objectives"][0]
-    doc["objectives"] = [objective | {"sample": "gamma"}, objective | {"sample": "pion"}]
+    doc["evaluators"]["test.cell_count"]["samples"] = ["gamma", "pion"]
     problem_file.write_text(yaml.safe_dump(doc))
     return doc
+
+
+EACH_SAMPLE = Judging(
+    Criteria(
+        tuple(
+            Objective("test.cell_count", *CELLS, "minimize", sample) for sample in ("gamma", "pion")
+        )
+    )
+)
+"""How a study of :func:`two_samples` judges: the mean hit cells of each sample, minimized."""
 
 
 def particle(argv: list[str]) -> str:
@@ -221,8 +254,8 @@ SIGNIFICANCE = ("analysis", "expected_significance")
 def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
     """Make the problem a toy signal over two backgrounds: the samples ``sig`` (photons), ``zz``
     and ``ww`` (pions), each with a cross section, measured by ``test.yields`` and combined by
-    ``test.toy_significance`` as ``significance``, whose significance is the objective;
-    ``changes`` replace entries of the document. The document."""
+    ``test.toy_significance`` as ``significance`` (:data:`SIGNIFICANT` maximizes its
+    significance); ``changes`` replace entries of the document. The document."""
     doc = yaml.safe_load(problem_file.read_text())
     gamma = doc["samples"].pop("gamma")
     for seed, (name, particle, cross_section) in enumerate(
@@ -233,18 +266,13 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
         stages["simulation"]["seed"] = seed
         properties = {"cross_section": {"value": cross_section, "unit": "fb"}}
         doc["samples"][name] = {"properties": properties, **stages}
-    doc["evaluators"] = [
-        {
-            "name": "test.yields",
-            "version": "1",
+    doc["evaluators"] = {
+        "test.yields": {
             "stage": "simulation",
             "samples": ["sig", "zz", "ww"],
             "collections": {"hits": COLLECTION},
         },
-        {
-            "name": "test.toy_significance",
-            "as": "significance",
-            "version": "1",
+        "significance": {
             # in another order than the evaluator declares them, which does not matter
             "roles": {
                 "backgrounds": {"samples": ["zz", "ww"], "evaluator": "test.yields"},
@@ -252,11 +280,16 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
             },
             "settings": {"luminosity_invab": 10.8},
         },
-    ]
-    doc["objectives"] = [
-        {"evaluator": "significance", "stage": "analysis", "metric": SIGNIFICANCE[1]}
-        | {"direction": "maximize"}
-    ]
+    }
     doc |= changes
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     return doc
+
+
+SIGNIFICANT = Judging(Criteria((Objective("significance", *SIGNIFICANCE, "maximize"),)))
+"""How a study of :func:`combined` judges: by the significance, maximized."""
+
+
+def combined_classes() -> dict[str, type[Any]]:
+    """The classes of the bindings of :func:`combined`."""
+    return {"test.yields": yields(), "significance": toy_significance()}

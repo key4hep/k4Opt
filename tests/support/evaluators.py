@@ -10,7 +10,7 @@ from typing import Any
 from k4opt.evaluation import Evaluator, load_evaluator
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CALO_PHOTON = f"{EXAMPLES / 'evaluators' / 'calo_photon.py'}:CaloPhoton"
+CALO_PHOTON = f"{EXAMPLES / 'workspace' / 'evaluators' / 'calo_photon.py'}:CaloPhoton"
 CELL_COUNT = f"{Path(__file__).with_name('cell_count.py')}:CellCount"
 HIT_ENERGY = f"{Path(__file__).with_name('hit_energy.py')}:HitEnergy"
 RECO_CELLS = f"{Path(__file__).with_name('reco_cells.py')}:RecoCells"

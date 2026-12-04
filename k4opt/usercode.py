@@ -55,6 +55,15 @@ _ENTRIES: WeakKeyDictionary[type, tuple[ModuleType, object]] = WeakKeyDictionary
 _IMPORTED: dict[str, tuple[frozenset[str], ModuleType, object]] = {}
 
 
+def class_name(cls: type) -> str:
+    """The name of the class ``cls`` as its reference selects it from its module (the
+    ``Class`` of ``FILE.py:Class``), its ``__qualname__`` for a class :func:`load_class` did not
+    load. With the source (:func:`source_of`) it identifies the code that runs: one file may
+    define several classes, and where the file is plays no part."""
+    reference = source_of(cls).get("reference")
+    return str(reference).rpartition(":")[2] if reference else cls.__qualname__
+
+
 def source_of(cls: type) -> dict[str, Json]:
     """Identify the source of a class without hashing a file that may have changed.
 

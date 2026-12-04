@@ -1,7 +1,7 @@
 """Visualization component: figures of a study, built from its results alone.
 
 :func:`trials_figure` draws the trials of a study (:class:`~k4opt.optimization.StudyResults`, as
-:func:`~k4opt.optimization.load_study` or a publication gives it) in the plane of two of its
+:func:`~k4opt.optimization.load_results` or a publication gives it) in the plane of two of its
 objectives or parameters: each trial as feasible, infeasible or on the Pareto front, its values,
 units and uncertainties on hover; :func:`history_figure` draws an objective in the order the
 trials were proposed; :func:`parallel_figure`, :func:`slice_figure`, :func:`rank_figure` and
@@ -21,10 +21,10 @@ otherwise (:func:`names`). See ``docs/visualization.md``.
 
 Typical use::
 
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.visualization import axis_choices, trials_figure
 
-    study = load_study("runs/cld-ecal-study")
+    study = load_results("runs/cld-ecal-study")
     axis_choices(study)  # ('objective:gamma_10gev/calo.photon/...', 'parameter:ecal_cell_size')
     trials_figure(study).show()
     pipeline_figure(study).show()  # laid out by Graphviz: needs its dot program

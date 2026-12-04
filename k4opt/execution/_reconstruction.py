@@ -22,8 +22,8 @@ from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, 
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
-from k4opt.problem.candidate import configure, edges
-from k4opt.problem.models import FileDestination, ProblemSpec, Stage, StageDestination
+from k4opt.problem.candidate import configure
+from k4opt.problem.models import Domain, FileDestination, ProblemSpec, Stage, StageDestination
 
 
 def _variable_hint(context: StageContext, value: str) -> str:
@@ -189,14 +189,32 @@ def _inspect_reconstruction(
     return observed, None
 
 
-def _variants(context: StageContext, spec: ProblemSpec) -> list[tuple[str, Stage]]:
+def _variants(
+    context: StageContext,
+    spec: ProblemSpec,
+    domains: Mapping[str, Domain],
+    fixed: Mapping[str, Scalar],
+    defaults: Mapping[str, Scalar],
+) -> list[tuple[str, Stage]]:
     """The reconstruction of ``context``'s sample as a dry run tries it, each with what its
-    parameters are, for messages: every parameter that sets an option of it or a value in its
-    files at the first end of its domain, then each other end of each, one parameter at a time.
-    Each is configured as a candidate of those values would be (:func:`configure`; the other
-    parameters at the first end of theirs, which reach nothing of it), so every destination of a
-    parameter has its one value, as in any candidate; the stage as the problem writes it if no
-    parameter sets anything of it."""
+    parameters are, for messages: a base candidate (each parameter at its ``fixed`` value, else
+    the first value of its search domain, else its default), then each parameter that sets an
+    option of it or a value in its files at each other value its domain is tried at (the other
+    end of its bounds, every other of its choices), one at a time. Each is configured as a
+    candidate of those values would be (:func:`configure`), so every destination of a parameter has
+    its one value, as in any candidate. A reconstruction no parameter reaches is tried as the
+    problem writes it, whatever the values. None if a parameter has no base value (a standalone
+    evaluation, whose candidates are anyone's, is given no defaults) and one reaches it: each
+    candidate's own dry run decides then (:func:`try_candidate`)."""
+    first: dict[str, Scalar] = {}
+    for parameter in spec.parameters:
+        name = parameter.name
+        if name in fixed:
+            first[name] = fixed[name]
+        elif name in domains:
+            first[name] = domains[name].edges[0]
+        elif name in defaults:
+            first[name] = defaults[name]
     reaching = [
         parameter
         for parameter in spec.parameters
@@ -207,7 +225,12 @@ def _variants(context: StageContext, spec: ProblemSpec) -> list[tuple[str, Stage
             for destination in parameter.targets
         )
     ]
-    first = {parameter.name: edges(parameter)[0] for parameter in spec.parameters}
+
+    assert context.sample is not None
+    if not reaching:
+        return [("", spec.samples[context.sample].stages["reconstruction"])]
+    if len(first) < len(spec.parameters):
+        return []
 
     def stage(values: Mapping[str, Scalar]) -> Stage:
         assert context.sample is not None
@@ -216,11 +239,12 @@ def _variants(context: StageContext, spec: ProblemSpec) -> list[tuple[str, Stage
     variants: list[tuple[str, Stage]] = [("", stage(first))]
     if reaching:
         shown = ", ".join(f"parameters.{p.name} = {first[p.name]!r}" for p in reaching)
-        variants[0] = (f"{shown}, at the first end of each domain", variants[0][1])
+        variants[0] = (shown, variants[0][1])
     variants.extend(
         (f"parameters.{parameter.name} = {value!r}", stage({**first, parameter.name: value}))
         for parameter in reaching
-        for value in edges(parameter)[1:]
+        if parameter.name in domains and parameter.name not in fixed
+        for value in domains[parameter.name].edges[1:]
     )
     return variants
 
@@ -229,10 +253,13 @@ class DryRuns:
     """The dry runs of a session's reconstructions (:func:`k4opt.k4run.dry_run`) on the geometry
     ``compact`` the problem starts from: what each distinct job said, so that none is asked
     twice, and the scratch directory they run in, made when the first runs and holding the
-    placeholder input they share. :meth:`close` removes it; a later dry run makes a new one."""
+    placeholder input they share. :meth:`close` removes it; a later dry run makes a new one.
+    ``untried`` holds the samples whose reconstruction the session could not try when it opened
+    (:func:`try_reconstruction`), which each candidate's own dry run tries then."""
 
     def __init__(self, compact: Path) -> None:
         self.compact = compact
+        self.untried: set[str] = set()
         self._said: dict[str, str | None] = {}
         self._scratch: Path | None = None
 
@@ -275,14 +302,25 @@ class DryRuns:
             self._scratch = None
 
 
-def try_reconstruction(context: StageContext, spec: ProblemSpec, runs: DryRuns) -> None:
+def try_reconstruction(
+    context: StageContext,
+    spec: ProblemSpec,
+    runs: DryRuns,
+    domains: Mapping[str, Domain] | None = None,
+    fixed: Mapping[str, Scalar] | None = None,
+    defaults: Mapping[str, Scalar] | None = None,
+) -> None:
     """Raise :class:`EvaluationContractError` if the job of the reconstruction of ``context``'s
     sample does not take its arguments: a dry run (:class:`DryRuns`) for each of its variants
     (each end of the domain of a parameter that sets one of its options or a value in its files,
     which its options files may read). The ends do not decide every value between them (an
     argument of a few choices: CLD's ``cms``), so each candidate that sets an argument is tried as
     well (:func:`try_candidate`)."""
-    for written, variant in _variants(context, spec):
+    variants = _variants(context, spec, domains or {}, fixed or {}, defaults or {})
+    if not variants:
+        assert context.sample is not None
+        runs.untried.add(context.sample)
+    for written, variant in variants:
         reason = runs.said(context, variant)
         if reason is not None:
             raise EvaluationContractError(
@@ -298,12 +336,13 @@ def try_candidate(context: StageContext, pending: Collection[str], runs: DryRuns
     the stage): then the session tried the ends of every domain when it opened. A candidate that
     sets only values in files is not asked: preflight runs in the session's one process, a dry
     run per candidate would hold up every worker, and a value between the ends that the job
-    refuses fails its reconstruction instead."""
-    if not pending:
+    refuses fails its reconstruction instead. A sample the session could not try when it opened
+    (``runs.untried``) is tried for every candidate."""
+    if not pending and context.sample not in runs.untried:
         return None
     reason = runs.said(context, context.stages["reconstruction"])
-    if reason is None:
-        return None
+    if reason is None or not pending:
+        return reason
     shown = ", ".join(
         f"{option} = {context.stages['reconstruction'].options[option]!r}"
         for option in sorted(pending)

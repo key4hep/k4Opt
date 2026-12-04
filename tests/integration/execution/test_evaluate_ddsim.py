@@ -24,22 +24,26 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.evaluation import load_evaluator
 from k4opt.execution import EvaluationSession, Rejected
-from k4opt.problem import parse_problem
+from k4opt.problem import load_problem, parse_problem
 from k4opt.record import CheckedRecord
 from k4opt.software import Software
 from tests.support.common import scientific
-from tests.support.evaluators import CALO_PHOTON, CELL_COUNT
+from tests.support.evaluators import CELL_COUNT
 from tests.support.geometry import CLD_COMPACT
+from tests.support.problems import judging
+from tests.support.workspaces import WORKSPACE, copy_workspace, edit
 
 pytestmark = pytest.mark.integration
 
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "problem" / "cld-ecal-granularity.yaml"
 CELL = "ecal_cell_size"
 COLLECTION = "ECalBarrelCollection"
 EVENTS = 4
 SAMPLE = "gamma_10gev"  # the example's one sample
+OBJECTIVES = [  # those of studies/cld-ecal-granularity.yaml
+    {"stage": "simulation", "metric": "ecal_barrel.angular_residual", "direction": "minimize"},
+    {"stage": "simulation", "metric": "ecal_barrel.fired_cells", "direction": "minimize"},
+]
 RESIDUAL_LIMIT = {
     "stage": "simulation",
     "metric": "ecal_barrel.angular_residual",
@@ -58,22 +62,31 @@ def stack() -> None:
 
 
 @pytest.fixture(scope="module")
-def problem(tmp_path_factory: pytest.TempPathFactory, stack: None) -> Path:
-    doc = yaml.safe_load(EXAMPLE.read_text())
-    doc["samples"]["gamma_10gev"]["simulation"]["events"] = EVENTS
-    doc["constraints"] = [RESIDUAL_LIMIT]  # the one of docs/problem.md
-    path = tmp_path_factory.mktemp("problem") / "problem.yaml"
-    path.write_text(yaml.safe_dump(doc))
-    return path
+def workspace(tmp_path_factory: pytest.TempPathFactory, stack: None) -> Path:
+    """A copy of the example workspace, where the problems of these tests are written: each names
+    its evaluators' implementations relative to it."""
+    return copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
+
+
+@pytest.fixture(scope="module")
+def problem(workspace: Path) -> Path:
+    """The granularity example on a few photons."""
+
+    def few(problem: dict[str, Any]) -> None:
+        problem["samples"]["gamma_10gev"]["simulation"]["events"] = EVENTS
+
+    return edit(workspace / "problems" / "cld-ecal-granularity.yaml", few)
 
 
 def evaluate(
     problem: Path,
     size: str,
     output: Path,
-    evaluators: tuple[str, ...] = (CALO_PHOTON,),
+    evaluators: tuple[str, ...] = (),
     workers: int | str = "inline",
 ) -> dict[str, Any]:
+    """``k4opt evaluate`` of the cell size ``size``, with ``evaluators`` (``BINDING=FILE.py:Class``)
+    for the bindings that name no implementation."""
     out, err = io.StringIO(), io.StringIO()
     flags = [arg for evaluator in evaluators for arg in ("--evaluator", evaluator)]
     flags += ["--param", f"{CELL}={size}", "--workers", str(workers), "--output", str(output)]
@@ -148,6 +161,8 @@ def test_metrics_come_from_the_observed_events(runs: dict[str, dict[str, Any]]) 
 
     for run in runs.values():
         assert run["status"] == "valid"
+        # a standalone evaluation: judged by its workflow alone, no metric picked out
+        assert (run["criteria"], run["metrics"], run["assessment"]) == (None, [], None)
         assert run["samples"][SAMPLE]["stages"]["simulation"]["events_read"] == EVENTS
         (evaluator,) = run["samples"][SAMPLE]["evaluations"].values()
         collection = evaluator["collections"]["hits"]
@@ -181,20 +196,14 @@ def test_metrics_come_from_the_observed_events(runs: dict[str, dict[str, Any]]) 
 def shared(problem: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """One candidate measured by the example evaluator and the test evaluator together."""
     doc = yaml.safe_load(problem.read_text())
-    for item in (*doc["objectives"], *doc.get("constraints", [])):  # of one of two evaluators now
-        item["evaluator"] = "calo.photon"
-    doc["evaluators"].append(
-        {
-            "name": "test.cell_count",
-            "version": "1",
-            "stage": "simulation",
-            "collections": {"hits": COLLECTION},
-        }
-    )
+    doc["evaluators"]["test.cell_count"] = {
+        "stage": "simulation",
+        "collections": {"hits": COLLECTION},
+    }
     both = problem.with_name("both.yaml")
     both.write_text(yaml.safe_dump(doc))
     output = tmp_path_factory.mktemp("shared") / "run"
-    return evaluate(both, "6.0", output, (CALO_PHOTON, CELL_COUNT))
+    return evaluate(both, "6.0", output, (f"test.cell_count={CELL_COUNT}",))
 
 
 def test_two_evaluators_read_one_simulation(shared: dict[str, Any]) -> None:
@@ -203,8 +212,12 @@ def test_two_evaluators_read_one_simulation(shared: dict[str, Any]) -> None:
     run_dir = Path(shared["run_dir"])
     assert len(list(run_dir.glob("**/ddsim.json"))) == 1  # ddsim ran once
     photon, cells = shared["samples"][SAMPLE]["evaluations"].values()
-    assert (photon["implementation"], photon["status"]) == ("calo.photon", "valid")
-    assert (cells["implementation"], cells["status"]) == ("test.cell_count", "valid")
+    assert photon["status"] == cells["status"] == "valid"
+    implementations = shared["implementations"]
+    assert [(b, i["name"], i["class"]) for b, i in implementations.items()] == [
+        ("calo.photon", "calo.photon", "CaloPhoton"),
+        ("test.cell_count", "test.cell_count", "CellCount"),
+    ]
     chain = ["geometry", f"{SAMPLE}/generation", f"{SAMPLE}/simulation"]
     assert photon["reads"] == cells["reads"] == chain
     assert shared["samples"]["gamma_10gev"]["stages"]["simulation"]["status"] == "done"
@@ -215,18 +228,36 @@ def test_two_evaluators_read_one_simulation(shared: dict[str, Any]) -> None:
     ]
     (measurement,) = cells["measurements"]
     assert measurement["value"] == pytest.approx(statistics.fmean(per_event))
-    # the objectives are calo.photon's, each read from it
-    assert {m["evaluator"] for m in shared["metrics"]} == {"calo.photon"}
 
 
-def test_the_records_hold_the_assessment_their_measurements_give(
+@pytest.fixture(scope="module")
+def judged(problem: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """One candidate evaluated as the granularity study judges it, with the limit on the angular
+    residual of docs/optimization.md."""
+    criteria = judging(load_problem(problem), OBJECTIVES, [RESIDUAL_LIMIT])
+    with EvaluationSession.open(problem, judgings=[criteria]) as session:
+        outcome = session.evaluate({CELL: 6.0}, tmp_path_factory.mktemp("judged") / "run")
+    assert not isinstance(outcome, Rejected)
+    summary: dict[str, Any] = json.loads(outcome.summary_path.read_text())
+    return summary
+
+
+def test_a_standalone_record_holds_no_assessment(
     runs: dict[str, dict[str, Any]], shared: dict[str, Any]
 ) -> None:
     for run in (*runs.values(), shared):
+        read = CheckedRecord.from_summary(parse_problem(run["problem"]["definition"]), run)
+        assert read.assessment is None
+
+
+def test_a_judged_record_holds_the_assessment_its_measurements_give(
+    judged: dict[str, Any],
+) -> None:
+    for run in (judged,):
         assessment = CheckedRecord.from_summary(
             parse_problem(run["problem"]["definition"]), run
         ).assessment
-        assert assessment.objectives is not None
+        assert assessment is not None and assessment.objectives is not None
         assert [m.metric for m in assessment.objectives] == [
             "ecal_barrel.angular_residual",
             "ecal_barrel.fired_cells",
@@ -249,10 +280,7 @@ def two_samples(problem: Path, tmp_path_factory: pytest.TempPathFactory) -> dict
     harder["generation"]["energy"]["value"] = 50
     harder["simulation"]["seed"] = 43
     doc["samples"]["gamma_50gev"] = harder
-    doc["evaluators"][0]["samples"] = [SAMPLE, "gamma_50gev"]
-    objectives = doc["objectives"]
-    doc["objectives"] = [o | {"sample": s} for s in (SAMPLE, "gamma_50gev") for o in objectives]
-    doc["constraints"][0]["sample"] = SAMPLE
+    doc["evaluators"]["calo.photon"]["samples"] = [SAMPLE, "gamma_50gev"]
     path = problem.with_name("two-samples.yaml")
     path.write_text(yaml.safe_dump(doc))
     return evaluate(path, "6.0", tmp_path_factory.mktemp("samples") / "run")
@@ -281,39 +309,24 @@ def test_two_samples_are_simulated_on_one_geometry_and_measured_each_on_its_own(
         for event in get_reader(str(stage_file(two_samples, sample, "events"))).get("events"):
             (photon,) = [p for p in event.get("MCParticles") if p.getGeneratorStatus() == 1]
             assert photon.getEnergy() == pytest.approx(energy, rel=1e-4)  # stored as floats
-    assert [m["label"] for m in two_samples["metrics"]][:4] == [
-        f"{sample}/calo.photon/simulation/ecal_barrel.{metric}"
-        for sample in (SAMPLE, "gamma_50gev")
-        for metric in ("angular_residual", "fired_cells")
-    ]
-    assessment = CheckedRecord.from_summary(
-        parse_problem(two_samples["problem"]["definition"]), two_samples
-    ).assessment
-    assert assessment.objectives is not None and len(assessment.objectives) == 4
+        measured = [m["metric"] for m in evaluator["measurements"]]
+        assert measured[:2] == ["ecal_barrel.angular_residual", "ecal_barrel.fired_cells"]
+    CheckedRecord.from_summary(parse_problem(two_samples["problem"]["definition"]), two_samples)
 
 
 @pytest.fixture(scope="module")
 def pi0_runs(
-    tmp_path_factory: pytest.TempPathFactory, stack: None
+    workspace: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> dict[int | str, dict[str, Any]]:
     """The pi0-rejection example at a few events, evaluated inline and with four workers."""
-    example = EXAMPLE.with_name("cld-ecal-pi0-rejection.yaml")
-    doc = yaml.safe_load(example.read_text())
-    doc["stages"]["simulation"]["events"] = EVENTS  # shared by both samples
+
+    def few(problem: dict[str, Any]) -> None:
+        problem["stages"]["simulation"]["events"] = EVENTS  # shared by both samples
+
+    path = edit(workspace / "problems" / "cld-ecal-pi0-rejection.yaml", few)
     base = tmp_path_factory.mktemp("pi0")
-    path = base / "pi0.yaml"
-    path.write_text(yaml.safe_dump(doc, sort_keys=False))
-    sources = example.parent.parent / "evaluators"
-    evaluators = tuple(
-        f"{sources / file}:{name}"
-        for file, name in (
-            ("shower_shape.py", "ShowerShape"),
-            ("separation.py", "Separation"),
-            ("ecal_channels.py", "EcalChannels"),
-        )
-    )
     return {
-        workers: evaluate(path, "8.0", base / f"workers{workers}", evaluators, workers)
+        workers: evaluate(path, "8.0", base / f"workers{workers}", (), workers)
         for workers in ("inline", 4)
     }
 
@@ -353,9 +366,8 @@ def test_pi0_example_combines_hashed_histograms_from_two_real_samples(
     assert len(list(root.glob("**/ddsim.json"))) == 2
     assert len(list(root.glob("**/k4opt-manifest.json"))) == 1
     assert run["evaluations"]["readout"]["status"] == "valid"
-    assert CheckedRecord.from_summary(
-        parse_problem(run["problem"]["definition"]), run
-    ).assessment.feasible
+    assert run["status"] == "valid"  # every evaluation of a standalone one is required
+    CheckedRecord.from_summary(parse_problem(run["problem"]["definition"]), run)
 
 
 def _unhashed(run: dict[str, Any]) -> dict[str, Any]:
@@ -408,7 +420,7 @@ def test_a_worker_that_read_events_with_podio_runs_the_next_simulation(
     """ROOT may leave threads behind in a worker that read a file; ddsim still starts there, by
     a launcher of its own rather than code run between fork and exec."""
     base = tmp_path_factory.mktemp("reused")
-    with EvaluationSession.open(problem, [load_evaluator(CALO_PHOTON)], workers=2) as session:
+    with EvaluationSession.open(problem, workers=2) as session:
         # the worker of a simulation counts its events with podio, and runs the next one too
         runs = [session.evaluate({CELL: size}, base / str(size)) for size in (6.0, 7.0)]
     for run in runs:
@@ -429,22 +441,20 @@ def test_parameters_set_a_ddsim_option_and_the_gun_energy_that_ddsim_accepts(
     doc["parameters"] |= {
         "range_cut": {
             "type": "continuous",
-            "bounds": [0.1, 1.0],
             "unit": "mm",
             "targets": {"simulation": "physics.rangecut"},
         },
         "photon_energy": {
             "type": "continuous",
-            "bounds": [5.0, 50.0],
             "unit": "GeV",
             "targets": {"generation": "energy"},
         },
     }
     base = tmp_path_factory.mktemp("bound")
-    path = base / "problem.yaml"
+    path = problem.with_name("bound.yaml")
     path.write_text(yaml.safe_dump(doc, sort_keys=False))  # the parameters in this order
     candidate = {CELL: 6.0, "range_cut": 0.5, "photon_energy": 12.0}
-    with EvaluationSession.open(path, [load_evaluator(CALO_PHOTON)]) as session:
+    with EvaluationSession.open(path) as session:
         outcome = session.evaluate(candidate, base / "run")
         spec = session.spec
     assert outcome.candidate.status == "valid", outcome.candidate.message
@@ -465,10 +475,10 @@ def test_the_example_of_every_destination_previews_on_the_installed_geometry(
     stack: None,
 ) -> None:
     """``--dry-run`` on the real CLD geometry: what each parameter sets, and nothing simulated."""
-    example = EXAMPLE.with_name("cld-ecal-bindings.yaml")
+    example = WORKSPACE / "problems" / "cld-ecal-bindings.yaml"
     out, err = io.StringIO(), io.StringIO()
     params = ["ecal_cell_size=8.0", "range_cut=0.5", "cell_threshold=70"]
-    argv = ["evaluate", str(example), "--evaluator", CALO_PHOTON, "--dry-run"]
+    argv = ["evaluate", str(example), "--dry-run"]
     code = main([*argv, *(arg for p in params for arg in ("--param", p))], stdout=out, stderr=err)
     assert code == 0, out.getvalue() + err.getvalue()
     lines = out.getvalue().splitlines()
@@ -481,10 +491,10 @@ def test_the_example_of_every_destination_previews_on_the_installed_geometry(
         "    gamma_10gev: 0.5*mm",
         "    gamma_50gev: 0.5*mm",
     ]
-    at = lines.index("cell_threshold = 70.0 keV")
+    at = lines.index("cell_threshold = 70 keV")  # as written: an integer
     assert lines[at + 1 : at + 3] == [
         "  evaluator calo.photon: threshold",
-        "    gamma_10gev, gamma_50gev: 70.0 keV",
+        "    gamma_10gev, gamma_50gev: 70 keV",
     ]
     assert lines[-1] == "No simulation executed; no evaluation output created."
 
@@ -499,14 +509,11 @@ def test_a_simulation_killed_at_its_time_limit_fails_its_sample_and_the_session_
     unlimited = copy.deepcopy(doc["samples"][SAMPLE])
     doc["samples"]["unlimited"] = unlimited
     doc["samples"][SAMPLE]["simulation"]["timeout"] = 2
-    doc["evaluators"][0]["samples"] = [SAMPLE, "unlimited"]
-    objectives = doc["objectives"]
-    doc["objectives"] = [o | {"sample": s} for s in (SAMPLE, "unlimited") for o in objectives]
-    doc["constraints"][0]["sample"] = SAMPLE
+    doc["evaluators"]["calo.photon"]["samples"] = [SAMPLE, "unlimited"]
     path = problem.with_name("limited.yaml")
     path.write_text(yaml.safe_dump(doc))
     base = tmp_path_factory.mktemp("limited")
-    with EvaluationSession.open(path, [load_evaluator(CALO_PHOTON)], workers=1) as session:
+    with EvaluationSession.open(path, workers=1) as session:
         runs = [session.evaluate({CELL: size}, base / str(size)) for size in (6.0, 7.0)]
     for run in runs:
         assert not isinstance(run, Rejected)
@@ -518,7 +525,5 @@ def test_a_simulation_killed_at_its_time_limit_fails_its_sample_and_the_session_
         measured = summary["samples"]["unlimited"]["evaluations"]["calo.photon"]
         assert measured["status"] == "valid"
         assert summary["status"] == "failed"  # an execution failure, recorded: no error
-        assessment = CheckedRecord.from_summary(
-            parse_problem(summary["problem"]["definition"]), summary
-        ).assessment
-        assert assessment.feasible is None and assessment.objectives is None
+        read = CheckedRecord.from_summary(parse_problem(summary["problem"]["definition"]), summary)
+        assert read.assessment is None

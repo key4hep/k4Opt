@@ -4,10 +4,12 @@ k4opt ships no evaluators: an evaluator is an ordinary class, usually a subclass
 ([how to write one](evaluation.md#writing-an-evaluator)), written by the physicist. An evaluator
 only reads: the framework makes the pipeline [stage](evaluation.md#stages) it reads (its `stage`)
 of each sample it measures available, as the problem's `samples` say.
-[`examples/evaluators/calo_photon.py`](../examples/evaluators/calo_photon.py)
-is a complete, working one to copy from. There is no registry:
-[`k4opt evaluate`](execution.md#k4opt-evaluate) is told which evaluators to use, and their names
-and versions must be those the problem declares.
+[`examples/workspace/evaluators/calo_photon.py`](../examples/workspace/evaluators/calo_photon.py)
+is a complete, working one to copy from, and
+[`examples/standalone/evaluator.py`](../examples/standalone/evaluator.py) a small one beside
+its problem and study. There is no registry: each binding of a problem names its class's file
+or module (`implementation:`, relative to the workspace root), or the class is given when the
+problem is evaluated ([`k4opt evaluate --evaluator BINDING=FILE.py:Class`](execution.md#k4opt-evaluate)).
 
 ## The example evaluator `calo.photon` version 1
 
@@ -65,7 +67,7 @@ command and the geometry it simulates.
 
 ## The example study
 
-Seven candidates of [`cld-ecal-granularity.yaml`](../examples/problem/cld-ecal-granularity.yaml),
+Seven candidates of [`cld-ecal-granularity.yaml`](../examples/workspace/problems/cld-ecal-granularity.yaml),
 run with `k4opt evaluate` on the nightly 2026-10-20 (1000 photons each, about 5 minutes per
 candidate on one core: half a minute of `ddsim` start-up and 0.3 s per photon):
 
@@ -95,21 +97,19 @@ How fine must the ECAL cells be to tell a photon from a neutral pion? A 50 GeV p
 two photons whose opening angle is at least 2 m/E, about 5.4 mrad, so they reach the CLD ECAL
 barrel (radius 2150 mm) at least about 12 mm apart. Cells finer than that see two showers side
 by side; coarser cells see one shower, as wide as a photon's. The
-[example](../examples/problem/cld-ecal-pi0-rejection.yaml) simulates 50 GeV photons and pi0s on
-each candidate geometry, compares a shower shape of the two and weighs the rejection it gives
-against the readout channels the cells cost:
+[example](../examples/workspace/problems/cld-ecal-pi0-rejection.yaml) simulates 50 GeV photons
+and pi0s on each candidate geometry, compares a shower shape of the two and measures the readout
+channels the cells cost; [its study](../examples/workspace/studies/cld-ecal-pi0-rejection.yaml)
+weighs the rejection against the channels:
 
 ```bash
-k4opt evaluate examples/problem/cld-ecal-pi0-rejection.yaml \
-    --evaluator examples/evaluators/shower_shape.py:ShowerShape \
-    --evaluator examples/evaluators/separation.py:Separation \
-    --evaluator examples/evaluators/ecal_channels.py:EcalChannels \
+k4opt evaluate examples/workspace/problems/cld-ecal-pi0-rejection.yaml \
     --param ecal_cell_size=8.0 --output runs/cld-pi0-8mm
+k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 \
+    --output runs/cld-pi0-rejection
 ```
 
-Use the same three `--evaluator` arguments with `k4opt optimize`, replacing `--param` with
-`--trials 30 --seed 42 --workers 8`, to search cell sizes. The pinned Key4hep stack is
-required; each sample takes about 11 minutes on one core.
+The pinned Key4hep stack is required; each sample takes about 11 minutes on one core.
 
 `calo.shower_shape` computes each event's **halo fraction**: the fraction of its energy, in
 simulated ECAL barrel hits above the threshold, deposited farther than `radius` (10 mm, about
@@ -170,10 +170,10 @@ study.
 
 The photon/pi0 example asks the showers; this one asks the reconstruction: does the particle flow
 see the two photons of a neutral pion as two? The
-[example](../examples/problem/cld-ecal-pi0-reco.yaml) simulates 200 neutral pions of 50 GeV in
+[example](../examples/workspace/problems/cld-ecal-pi0-reco.yaml) simulates 200 neutral pions of 50 GeV in
 the barrel on each candidate geometry and reconstructs them with CLD's reconstruction
 (CLDConfig's `CLDReconstruction.py`, run by k4run, [k4run](k4run.md)). The example evaluator
-`pfo.pi0` version 1 ([`pfo_pi0.py`](../examples/evaluators/pfo_pi0.py)) reads the
+`pfo.pi0` version 1 ([`pfo_pi0.py`](../examples/workspace/evaluators/pfo_pi0.py)) reads the
 reconstruction's particle-flow objects (`PandoraPFOs`), its generated particles and the links
 between the two (`RecoMCTruthLink`, a `Link<ReconstructedParticle,MCParticle>`), and keeps the
 events whose pion decayed into two photons, neither converted in the tracker and each of at least
@@ -223,7 +223,7 @@ With CLD's threshold 4 mm looks best. With a threshold for each cell size, tunin
 far behind (0.16) level with the best: 0.79 against 0.72 for 4 mm, each the best of seven thresholds
 on the same 160 events, too close to tell apart. From 10 mm on no threshold tried resolves the pion.
 Comparing cell sizes at one threshold answers the wrong question, so the
-[nested example](../examples/nested/cld-pi0-nested.yaml) tunes it for each: a study of 12 trials of
+[nested example](../examples/workspace/studies/cld-pi0-nested.yaml) tunes it for each: a study of 12 trials of
 the threshold for each cell size, the best evaluated again on new events
 ([nested studies](optimization.md#nested-studies)). The threshold is a key of the `Parameters` of
 CLD's Pandora processor ([k4run](k4run.md#the-job)). The numbers above are single runs of 160

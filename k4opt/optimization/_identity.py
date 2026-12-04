@@ -2,8 +2,9 @@
 
 Whether a study may be resumed, and whether the record of a trial belongs to its study, are
 decided by one comparison (:func:`compared`) of what must be equal: the problem's definition (but
-not its name or titles), the content of every file it names, each evaluator implementation's
-name, version, source hash, declared metrics and declared artifacts, the unmodified geometry's
+not its name, titles or where its evaluators' classes are), the content of every file it names,
+each binding's implementation (:func:`implementation`: the name and version it declares, its
+stage, class, source hash, declared metrics, artifacts and roles), the unmodified geometry's
 fingerprint, the attribute each geometry destination of the parameters resolves to and the
 content of the files its external references read, where each value a parameter sets in a file
 of a stage lies (``edits``, present only where there are any), the software it runs on (the
@@ -26,6 +27,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from k4opt.frozen import same_json
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import essential
 from k4opt.software import Software, SoftwareError
@@ -41,6 +43,45 @@ def _contents(externals: object) -> object:
     }
 
 
+IMPLEMENTATION_PARTS = {
+    "name": "declares another evaluator name than",
+    "version": "declares another version than",
+    "stage": "declares another stage than",
+    "class": "was measured by another class than",
+    "sha256": "ran other code than",
+    "helpers": "ran other code than",
+    "metrics": "declared other metrics or units than",
+    "artifacts": "declared other artifacts than",
+    "roles": "declared other roles than",
+}
+"""What :func:`implementation` holds of an implementation, each as a record that differs from its
+study in it is said to (``... the study's``)."""
+
+
+def implementation(entry: object) -> dict[str, Any]:
+    """What identifies the implementation of a binding, from what a record, a session's identity
+    or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): the
+    evaluator it declares (its ``name`` and ``version``), its ``stage``, the ``class`` the
+    reference selects (one file may define several alike), the identity of its source
+    (``sha256``, ``helpers``) and the units, artifacts and roles it declares (an instance can
+    declare them otherwise). The one form every comparison of implementations uses: a resume, a
+    trial's record against its study, a published study. Absent parts are ``None``."""
+    held: Mapping[str, Any] = entry if isinstance(entry, Mapping) else {}
+    source = held.get("source")
+    source = source if isinstance(source, Mapping) else {}
+    return {
+        "name": held.get("name"),
+        "version": held.get("version"),
+        "stage": held.get("stage"),
+        "class": held.get("class"),
+        "sha256": source.get("sha256"),
+        "helpers": source.get("helpers"),
+        "metrics": held.get("metrics"),
+        "artifacts": held.get("artifacts"),
+        "roles": held.get("roles"),
+    }
+
+
 def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
     """What must be equal for two runs to belong to one study, from an identity
     (:meth:`k4opt.execution.EvaluationSession.identity`, or ``study.json`` which holds one)."""
@@ -53,16 +94,8 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
                 for label, entry in identity["inputs"].items()
             },
             "implementations": {
-                name: {
-                    "version": entry["version"],
-                    "sha256": entry["source"].get("sha256"),
-                    "helpers": entry["source"].get("helpers"),
-                    # the units its values are in: an instance can declare them otherwise
-                    "metrics": entry.get("metrics"),
-                    "artifacts": entry.get("artifacts"),
-                    "roles": entry.get("roles"),
-                }
-                for name, entry in identity["implementations"].items()
+                binding: implementation(entry)
+                for binding, entry in identity["implementations"].items()
             },
             "geometry": {
                 "fingerprint": identity["geometry"]["fingerprint"],
@@ -78,6 +111,10 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, AttributeError) as exc:
         raise OptimizationError(f"a study identity lacks {exc}") from None
+
+
+def _differ(then: object, now: object) -> bool:
+    return not same_json(then, now)
 
 
 def digest(identity: Mapping[str, Any]) -> str:
@@ -115,79 +152,98 @@ def unhashed(identity: Mapping[str, Any]) -> list[str]:
 
 
 def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[str]:
-    """What differs between the study's identity and the current one, each said for a person."""
+    """What differs between the study's identity and the current one, each said for a person;
+    none exactly when their :func:`digest` is the same. Every part is compared as JSON
+    (:func:`~k4opt.frozen.same_json`), as the digest sees it: ``True``, ``1`` and ``1.0`` are
+    three values (an evaluator may read a setting differently by its type)."""
     then, now_ = compared(study), compared(current)
     found = []
-    if then["problem"] != now_["problem"]:
+    if _differ(then["problem"], now_["problem"]):
         keys = dict.fromkeys([*then["problem"], *now_["problem"]])
-        changed = [k for k in keys if then["problem"].get(k) != now_["problem"].get(k)]
+        changed = [k for k in keys if _differ(then["problem"].get(k), now_["problem"].get(k))]
         found.append(f"the problem's {', '.join(changed)} changed")
     for label in dict.fromkeys([*then["inputs"], *now_["inputs"]]):
         if label not in now_["inputs"]:
             found.append(f"the problem no longer names {label}")
         elif label not in then["inputs"]:
             found.append(f"the problem names {label}, which the study did not read")
-        elif then["inputs"][label] != now_["inputs"][label]:
+        elif _differ(then["inputs"][label], now_["inputs"][label]):
             path = current["inputs"][label]["path"]
             found.append(f"{label}: {path} is not the file the study read (other bytes)")
     old_implementations, new_implementations = then["implementations"], now_["implementations"]
-    named = {name: e["version"] for name, e in old_implementations.items()}
-    if named != {name: e["version"] for name, e in new_implementations.items()}:
-        found.append(f"the evaluators are not {list(named.items())}")
+    if set(old_implementations) != set(new_implementations):
+        bound, then_bound = list(new_implementations), list(old_implementations)
+        found.append(f"the problem binds the evaluators {bound}, not {then_bound}")
     else:
         for name, old in old_implementations.items():
             new, entry = new_implementations[name], current["implementations"][name]
-            if old["sha256"] != new["sha256"]:
+            if _differ([old["name"], old["version"]], [new["name"], new["version"]]):
+                found.append(
+                    f"evaluator {name!r} is implemented by {new['name']} {new['version']}, not "
+                    f"{old['name']} {old['version']}"
+                )
+            elif _differ(old["stage"], new["stage"]):
+                found.append(
+                    f"evaluator {name!r} declares the stage {new['stage']!r}, not {old['stage']!r}"
+                )
+            elif _differ(old["class"], new["class"]):
+                found.append(
+                    f"evaluator {name!r} is measured by the class {new['class']}, not "
+                    f"{old['class']}"
+                )
+            elif _differ(old["sha256"], new["sha256"]):
                 found.append(f"evaluator {name!r}: {entry['source'].get('path')} changed")
-            elif old["helpers"] != new["helpers"]:
+            elif _differ(old["helpers"], new["helpers"]):
                 then_, now_helpers = old["helpers"] or {}, new["helpers"] or {}
                 changed = [
                     module
                     for module in dict.fromkeys([*then_, *now_helpers])
-                    if then_.get(module) != now_helpers.get(module)
+                    if _differ(then_.get(module), now_helpers.get(module))
                 ]
                 found.append(
                     f"evaluator {name!r}: the modules {entry['source'].get('path')} imports "
                     f"changed: {', '.join(changed)}"
                 )
-            elif old["metrics"] != new["metrics"]:
+            elif _differ(old["metrics"], new["metrics"]):
                 found.append(
                     f"evaluator {name!r} declares other metrics or units: "
                     f"{new['metrics']}, not {old['metrics']}"
                 )
-            elif old["artifacts"] != new["artifacts"]:
+            elif _differ(old["artifacts"], new["artifacts"]):
                 found.append(
                     f"evaluator {name!r} declares other artifacts: "
                     f"{new['artifacts']}, not {old['artifacts']}"
                 )
-            elif old["roles"] != new["roles"]:
+            elif _differ(old["roles"], new["roles"]):
                 found.append(
                     f"evaluator {name!r} declares other roles: {new['roles']}, not {old['roles']}"
                 )
-    if then["geometry"]["fingerprint"] != now_["geometry"]["fingerprint"]:
+    if _differ(then["geometry"]["fingerprint"], now_["geometry"]["fingerprint"]):
         found.append("the geometry the candidates start from changed (another fingerprint)")
-    if then["geometry"]["targets"] != now_["geometry"]["targets"]:
+    if _differ(then["geometry"]["targets"], now_["geometry"]["targets"]):
         found.append("the parameters set other attributes of the geometry")
-    if then.get("edits") != now_.get("edits"):
+    if _differ(then.get("edits"), now_.get("edits")):
         found.append(
             "the parameters set other values in the files of the stages, or those values are "
             "elsewhere in them or hold other values now"
         )
     old, new = then["geometry"]["externals"], now_["geometry"]["externals"]
     for ref in dict.fromkeys([*old, *new]):
-        if old.get(ref) != new.get(ref):
+        if _differ(old.get(ref), new.get(ref)):
             path = (current["geometry"]["externals"].get(ref) or {}).get("path")
             found.append(
                 f"the geometry's reference {ref} does not read the files the study read (it "
                 f"reads {path or 'no file'} now)"
             )
-    if then["software"] != now_["software"]:
+    if _differ(then["software"], now_["software"]):
         found.append(_software_difference(study, current))
-    if then["k4opt"] != now_["k4opt"]:
+    if _differ(then["k4opt"], now_["k4opt"]):
         found.append(
             "k4opt's code changed; run the study from the code it was made with (a checkout of "
             "its own for a long campaign)"
         )
+    if not found and not same_json(then, now_):  # what the digest tells apart, said at least
+        found.append("the study's identity differs (its digest), in what no part above names")
     return found
 
 
@@ -211,7 +267,7 @@ def program_differences(study: Mapping[str, Any], current: Mapping[str, Any]) ->
     """How the programs of the stack the stages run (``programs``: by name, the executable with
     its size and SHA-256) differ between the study and ``current``, each said for a person."""
     then, now_ = study.get("programs"), current.get("programs")
-    if then == now_:
+    if same_json(then, now_):
         return []
     if not isinstance(then, Mapping) or not isinstance(now_, Mapping):
         return [
@@ -221,7 +277,7 @@ def program_differences(study: Mapping[str, Any], current: Mapping[str, Any]) ->
     return [
         f"{name} is {_program(now_.get(name))}, not {_program(then.get(name))} as the study ran"
         for name in dict.fromkeys([*then, *now_])
-        if then.get(name) != now_.get(name)
+        if _differ(then.get(name), now_.get(name))
     ]
 
 

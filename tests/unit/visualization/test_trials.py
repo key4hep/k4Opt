@@ -14,9 +14,7 @@ import pytest
 
 pytest.importorskip("plotly")
 
-from k4opt.frozen import FrozenMap
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.optimization._results import pareto_front
 from k4opt.problem import parse_problem
 from k4opt.record import Assessment, Limit, ObjectiveValue
 from k4opt.visualization import (
@@ -26,7 +24,9 @@ from k4opt.visualization import (
     color_choices,
     trials_figure,
 )
+from tests.support.studies import split
 from tests.unit.optimization.conftest import RADIUS, problem_document
+from tests.unit.visualization.conftest import made_results
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 EVALUATOR = "test.trade_off"
@@ -46,9 +46,8 @@ def study_of(
     limits = (
         [] if constraint is None else [{"stage": "analysis", "metric": "m0", "max": constraint}]
     )
-    spec = parse_problem(
-        problem_document(objectives=objectives, constraints=limits, parameter=parameter)
-    )
+    document = problem_document(objectives=objectives, constraints=limits, parameter=parameter)
+    spec = parse_problem(split(document)[0])
     results = []
     for number, (outcome, values) in enumerate(trials):
         status = "valid" if outcome in ("feasible", "infeasible") else outcome
@@ -84,9 +83,7 @@ def study_of(
         results.append(
             TrialResult(number, status, candidate, assessment, record="r", sha256="0" * 64)
         )
-    return StudyResults(
-        "trade-0", "id", "now", spec, FrozenMap({}), tuple(results), pareto_front(results, spec)
-    )
+    return made_results(document, results, "trade-0")
 
 
 def traces(figure: Any) -> dict[str, Any]:
@@ -235,11 +232,11 @@ def test_a_categorical_parameter_is_a_category_axis() -> None:
 
 
 def test_a_real_study_is_drawn_from_its_published_snapshot_without_optuna(tmp_path: Path) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.publication import publish
     from tests.support.studies import mixed_study
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     publish(results, tmp_path / "pub")
     expected = without_template(trials_figure(results).to_json())
     code = f"""
@@ -326,11 +323,11 @@ def test_a_highlight_leaves_the_other_trials_faint_and_rings_the_reference() -> 
 def test_a_study_of_a_level_below_is_drawn_by_the_objective_it_is_judged_by(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.visualization import axis_choices, default_axes, history_figure
     from tests.support.studies import nested_study
 
-    inner = load_study(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
+    inner = load_results(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
     assert inner is not None
     seen = "objective:test.candidate_check/analysis/seen"
     objectives = [key for key in axis_choices(inner) if key.startswith("objective:")]
@@ -348,11 +345,11 @@ def test_a_study_of_a_level_below_is_drawn_by_the_objective_it_is_judged_by(
 def test_the_analysis_of_a_study_of_a_level_below_is_over_what_it_searches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.visualization import VisualizationError, parallel_figure, rank_figure, slice_figure
     from tests.support.studies import nested_study
 
-    inner = load_study(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
+    inner = load_results(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
     assert inner is not None
     (dimension, *_) = parallel_figure(inner).data[0].dimensions
     assert dimension.label == "x" and len(parallel_figure(inner).data[0].dimensions) == 2
@@ -364,11 +361,11 @@ def test_the_analysis_of_a_study_of_a_level_below_is_over_what_it_searches(
 def test_the_model_of_a_study_of_a_level_below_is_what_that_level_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.visualization import task_graph
     from tests.support.studies import nested_study
 
-    top = load_study(nested_study(tmp_path / "s", monkeypatch))
+    top = load_results(nested_study(tmp_path / "s", monkeypatch))
     inner = top.trial(0).inner
     assert inner is not None
     graph = {node.id: node for node in task_graph(inner, stack=False).nodes}

@@ -34,7 +34,7 @@ import plotly.graph_objects as go
 
 from k4opt.evaluation import Scalar
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.problem import Names, Objective, Parameter, names
+from k4opt.problem import Names, Objective, Parameter
 from k4opt.visualization.errors import VisualizationError
 
 OBJECTIVE, PARAMETER = "objective:", "parameter:"
@@ -139,7 +139,7 @@ def axis_choices(results: StudyResults) -> tuple[str, ...]:
 
 def _axis(results: StudyResults, key: str) -> _Axis:
     spec = results.problem
-    called = names(spec)
+    called = results.names
     for index, objective in enumerate(results.scope.criteria.objectives):
         if key == f"{OBJECTIVE}{objective.label}":
             return _Axis(key, called.objective(objective.label), objective=objective, index=index)
@@ -222,7 +222,7 @@ def trials_figure(
                     "line": {"width": 2.5},
                 },
                 customdata=[reference],
-                hovertext=[_hover(results, chosen, set(results.pareto), names(results.problem))],
+                hovertext=[_hover(results, chosen, set(results.pareto), results.names)],
                 hoverinfo="text",
             )
         )
@@ -396,7 +396,7 @@ def _mark(
     ``highlight``, if given, faint."""
     colors = _COLORS[dark]
     numbers = set(results.pareto)
-    called = names(results.problem)
+    called = results.names
     styles = {
         "front": (front, "diamond" if shade else "circle", 12 if shade else 11, colors["front"]),
         "feasible": ("feasible", "circle", 8, colors["muted"]),

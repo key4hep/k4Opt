@@ -1,0 +1,36 @@
+# How well does CLD resolve the two photons of a 50 GeV neutral pion, and at what readout cost?
+# This problem says what is evaluated and how it is measured: two parameters with CLD's values as
+# their defaults, one sample, two evaluators. What to optimize of it, and how, is a study's:
+# studies/cld-pi0-*.yaml search it broadly or narrowly, for the photons or for the cost, on a
+# grid, by a strategy of one's own, or nested, the threshold tuned for each cell size.
+#
+# It is made of fragments of this workspace (paths relative to its root, the directory of
+# .k4opt-root). See what k4opt reads, and what a candidate runs, with
+#
+#   k4opt problem resolve examples/workspace/problems/cld-pi0.yaml
+#   k4opt explain examples/workspace/problems/cld-pi0.yaml
+#
+# and evaluate CLD itself (the defaults), or another cell size, with
+#
+#   k4opt evaluate examples/workspace/problems/cld-pi0.yaml --output runs/cld-pi0-baseline
+#   k4opt evaluate examples/workspace/problems/cld-pi0.yaml --param ecal_cell_size=8 \
+#       --output runs/cld-pi0-8mm
+#
+# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
+schema_version: k4opt.problem/v1alpha1
+name: cld-pi0
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+parameters: !join
+  - !include parameters/cld/geometry.yaml
+  - !include parameters/cld/pandora.yaml
+samples: !include samples/pi0.yaml
+evaluators:
+  pi0:
+    implementation: evaluators/pfo_pi0.py:PfoPi0
+    stage: reconstruction
+    collections: {pfos: PandoraPFOs}
+    settings:
+      min_energy: {value: 1, unit: GeV}
+  readout:
+    implementation: evaluators/ecal_channels.py:EcalChannels
+    settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}

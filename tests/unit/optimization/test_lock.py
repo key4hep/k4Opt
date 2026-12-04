@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import OptimizationError, optimize
+from k4opt.optimization import OptimizationError
 from k4opt.optimization._lock import Lock
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import GRID, endings, evaluator_from, ledger
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -66,12 +67,12 @@ def test_a_second_process_is_refused_while_one_works_on_the_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
-    optimize(problem, [trade_off()], output, trials=1, strategy="grid", grid=GRID)
+    optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=GRID)
     with Lock(output):
         before = tree_digest(output)
         message = rf"in use: .*\.lock names process {os.getpid()} on .*, which is still running"
         with pytest.raises(OptimizationError, match=message):
-            optimize(problem, [trade_off()], output, trials=1, resume=True)
+            optimize_problem(problem, [trade_off()], output, more=1, resume=True)
         assert tree_digest(output) == before
     assert not (output / ".lock").exists()
 
@@ -97,13 +98,13 @@ def test_a_lock_left_behind_is_never_taken_over(
     tmp_path: Path, write_problem: Callable[..., Path], content: str | None, message: str
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
-    optimize(problem, [trade_off()], output, trials=1, strategy="grid", grid=GRID)
+    optimize_problem(problem, [trade_off()], output, trials=1, strategy="grid", grid=GRID)
     if content is None:  # what a killed process leaves
         owner = {"host": socket.gethostname(), "pid": _dead_pid(), "started": "2026-10-31T09:00:00"}
         content = json.dumps(owner)
     (output / ".lock").write_text(content)
     with pytest.raises(OptimizationError, match=message):
-        optimize(problem, [trade_off()], output, trials=1, resume=True)
+        optimize_problem(problem, [trade_off()], output, more=1, resume=True)
     assert (output / ".lock").read_text() == content  # left for a person to remove
 
 
@@ -126,14 +127,17 @@ def test_a_lock_whose_owner_cannot_be_written_is_not_left_behind(
 
 
 def _optimize_command(problem: Path, output: Path, evaluator: str, *extra: str) -> list[str]:
+    """``k4opt optimize`` in a new process of a grid study (radius 200 and 300) of the
+    one-document study ``problem``, with ``evaluator`` for ``test.trade_off``."""
+    study = write_study(problem, grid={"radius": [200.0, 300.0]})
     return [
         sys.executable,
         "-m",
         "k4opt",
         "optimize",
-        str(problem),
+        str(study),
         "--evaluator",
-        evaluator,
+        f"test.trade_off={evaluator}",
         "--output",
         str(output),
         *extra,
@@ -146,8 +150,7 @@ def test_of_processes_starting_one_study_at_once_exactly_one_runs_it(
     from tests.support.evaluators import TRADE_OFF
 
     problem, output = write_problem(), tmp_path / "s"
-    grid = ("--strategy", "grid", "--grid", "radius=200,300")
-    command = _optimize_command(problem, output, TRADE_OFF, "--trials", "2", *grid)
+    command = _optimize_command(problem, output, TRADE_OFF, "--trials", "2")
     processes = [
         subprocess.Popen(command, cwd=REPOSITORY, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for _ in range(4)
@@ -171,7 +174,9 @@ def test_an_interrupted_trial_is_closed_and_the_lock_removed(
     interrupting = evaluator_from(tmp_path / "evaluators", f"interrupting_{how}", INTERRUPTING)
     handler = signal.getsignal(signal.SIGTERM)
     with pytest.raises(KeyboardInterrupt):
-        optimize(problem, [interrupting], tmp_path / "s", trials=3, strategy="grid", grid=GRID)
+        optimize_problem(
+            problem, [interrupting], tmp_path / "s", trials=3, strategy="grid", grid=GRID
+        )
     assert signal.getsignal(signal.SIGTERM) is handler  # put back
     assert not (tmp_path / "s" / ".lock").exists()
     assert endings(tmp_path / "s") == ["interrupted"]
@@ -192,11 +197,11 @@ def test_an_interruption_while_the_strategy_is_told_keeps_the_record(
     real = _trials._tell
     monkeypatch.setattr(_trials, "_tell", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        optimize(problem, [trade_off()], output, trials=2, strategy="grid", grid=GRID)
+        optimize_problem(problem, [trade_off()], output, trials=2, strategy="grid", grid=GRID)
     ((trial,),) = [ledger(output).entries]
     assert trial.ending.kind == "recorded" and trial.ending.status == "valid"
     monkeypatch.setattr(_trials, "_tell", real)
-    resumed = optimize(problem, [trade_off()], output, trials=1, resume=True)
+    resumed = optimize_problem(problem, [trade_off()], output, more=1, resume=True)
     assert [(t.number, t.status, t.recovered) for t in resumed.trials] == [
         (0, "valid", False),  # told once, never again
         (1, "valid", False),
@@ -226,8 +231,7 @@ def blocked(tmp_path: Path, write_problem: Callable[..., Path]) -> Callable[[], 
     reference = f"{tmp_path / 'evaluators' / 'blocking.py'}:Probe"
 
     def start() -> Blocked:
-        grid = ("--strategy", "grid", "--grid", "radius=200,300")
-        command = _optimize_command(problem, output, reference, "--trials", "2", *grid)
+        command = _optimize_command(problem, output, reference, "--trials", "2")
         process = subprocess.Popen(
             command,
             cwd=REPOSITORY,
@@ -249,10 +253,10 @@ def test_a_killed_study_is_refused_until_its_lock_is_removed_and_then_recovered(
     study.process.communicate(timeout=60)
     problem, output = tmp_path / "problem.yaml", tmp_path / "s"
     with pytest.raises(OptimizationError, match="which no longer runs"):
-        optimize(problem, [study.evaluator], output, trials=1, resume=True)
+        optimize_problem(problem, [study.evaluator], output, more=1, resume=True)
     left = tree_digest(output / "trial-000000")
     (output / ".lock").unlink()  # the person confirmed that nothing runs
-    report = optimize(problem, [study.evaluator], output, trials=1, resume=True)
+    report = optimize_problem(problem, [study.evaluator], output, more=1, resume=True)
     assert [(t.status, t.recovered) for t in report.trials] == [
         ("interrupted", True),
         ("valid", False),
@@ -271,7 +275,7 @@ def test_a_terminated_study_removes_its_lock_and_resumes_at_once(
     output = tmp_path / "s"
     assert not (output / ".lock").exists()
     problem = tmp_path / "problem.yaml"
-    report = optimize(problem, [study.evaluator], output, trials=1, resume=True)
+    report = optimize_problem(problem, [study.evaluator], output, more=1, resume=True)
     assert [(t.status, t.recovered) for t in report.trials] == [
         ("interrupted", False),  # closed by the process itself, not by the resume
         ("valid", False),

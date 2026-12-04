@@ -38,9 +38,7 @@ GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 def ev(binding: str, stage: str | None = None, *samples: str) -> EvaluatorSpec:
     """An evaluator ``binding`` that reads ``stage`` of ``samples`` (``gamma`` by default), or
     measures the candidate without a stage."""
-    return EvaluatorSpec(
-        binding, "1", stage=stage, samples=samples or (("gamma",) if stage else ())
-    )
+    return EvaluatorSpec(binding, stage=stage, samples=samples or (("gamma",) if stage else ()))
 
 
 def labels(plan: Plan) -> dict[str, list[str]]:

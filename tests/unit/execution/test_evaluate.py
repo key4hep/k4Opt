@@ -25,6 +25,7 @@ from k4opt.evaluation import (
 from k4opt.problem import CandidateError, ProblemSpec, parse_problem
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import implementations
+from tests.support.problems import judging, optimization
 
 CELL = "ecal_cell_size"
 
@@ -53,10 +54,23 @@ class Toy:
 
 
 def evaluate_one(
-    spec: ProblemSpec, candidate: Any, evaluator: Any, **kwargs: Any
+    spec: ProblemSpec,
+    candidate: Any,
+    evaluator: Any,
+    constraints: list[dict[str, Any]] | None = None,
+    **kwargs: Any,
 ) -> EvaluationRecord:
-    """The record of ``evaluator``, the instance of the problem's only evaluator."""
-    (record,) = evaluate_candidate(spec, candidate, implementations(evaluator), **kwargs).records
+    """The record of ``evaluator``, the instance of the problem's only evaluator, judged as the
+    study :func:`~tests.support.problems.optimization` says (``a.rms`` minimized, ``a.cells`` at
+    most 100), or with ``constraints`` of its own."""
+    study = optimization()
+    judged = judging(
+        spec, study["objectives"], study["constraints"] if constraints is None else constraints
+    )
+    found = evaluate_candidate(
+        spec, candidate, implementations(evaluator), judging=judged, **kwargs
+    )
+    (record,) = found.records
     return record
 
 
@@ -65,7 +79,7 @@ def make(doc: dict[str, Any], *parameters: tuple[str, dict[str, Any]]) -> Proble
     doc = copy.deepcopy(doc)
     if parameters:
         doc["parameters"] = dict(parameters)
-    del doc["samples"], doc["evaluators"][0]["stage"]
+    del doc["samples"], doc["evaluators"]["calo.single_particle_shower"]["stage"]
     return parse_problem(doc)
 
 
@@ -115,8 +129,6 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
         ({CELL: True}, CELL),
         ({CELL: float("nan")}, "finite"),
         ({CELL: float("inf")}, "finite"),
-        ({CELL: 3.99}, "bounds"),
-        ({CELL: 8.01}, "bounds"),
     ],
 )
 def test_bad_candidates_never_reach_the_evaluator(
@@ -133,32 +145,32 @@ def test_candidate_error_is_k4opt_error() -> None:
     assert issubclass(CandidateError, K4OptError)
 
 
-def test_continuous_bounds_inclusive_and_numeric_equivalence(spec: ProblemSpec) -> None:
+def test_numeric_equivalence(spec: ProblemSpec) -> None:
     keys = {evaluate_one(spec, {CELL: v}, Toy()).candidate_key for v in (4, 4.0, 4.00)}
     assert len(keys) == 1
     assert evaluate_one(spec, {CELL: 8.0}, Toy()).candidate_key[0][3] == "8e0"
 
 
 def test_negative_zero_and_zero(doc: dict[str, Any]) -> None:
-    s = make(doc, param("x", "continuous", bounds=[-1, 1]))
+    s = make(doc, param("x", "continuous"))
     keys = {evaluate_one(s, {"x": v}, Toy()).candidate_key for v in (0, 0.0, -0.0)}
     assert keys == {(("x", "continuous", "num", "0"),)}
 
 
 def test_integer_parameter(doc: dict[str, Any]) -> None:
-    s = make(doc, param("n", "integer", bounds=[1, 10**400], targets=VALUE))
+    s = make(doc, param("n", "integer", targets=VALUE))
     ref = "n"
     for good in (1, 10, 10**400):
         record = evaluate_one(s, {ref: good}, Toy())
         assert record.request.settings["value"] == good  # no float conversion, no overflow
     assert evaluate_one(s, {ref: 10**400}, Toy()).candidate_key[0][3] == "1e400"
-    for bad in (True, 1.0, 2.5, "1", 0, 10**400 + 1):
+    for bad in (True, 1.0, 2.5, "1"):
         with pytest.raises(CandidateError, match=ref):
             evaluate_one(s, {ref: bad}, Toy())
 
 
 def test_huge_continuous_int_stays_exact(doc: dict[str, Any]) -> None:
-    s = make(doc, param("x", "continuous", bounds=[0, 10**400], targets=VALUE))
+    s = make(doc, param("x", "continuous", targets=VALUE))
     a = evaluate_one(s, {"x": 10**399 + 1}, Toy()).candidate_key
     b = evaluate_one(s, {"x": 10**399}, Toy()).candidate_key
     assert a != b
@@ -205,14 +217,14 @@ def test_bool_choice_not_confused_with_numeric_one(doc: dict[str, Any]) -> None:
 
 
 def test_the_key_follows_problem_order(doc: dict[str, Any]) -> None:
-    s = make(doc, param("b", "integer", bounds=[0, 5]), param("a", "integer", bounds=[0, 5]))
+    s = make(doc, param("b", "integer"), param("a", "integer"))
     record = evaluate_one(s, {"a": 1, "b": 2}, Toy())
     assert [part[0] for part in record.candidate_key] == ["b", "a"]
 
 
 def test_kind_is_part_of_the_key(doc: dict[str, Any]) -> None:
-    c = make(doc, param("p", "continuous", bounds=[0, 5]))
-    i = make(doc, param("p", "integer", bounds=[0, 5]))
+    c = make(doc, param("p", "continuous"))
+    i = make(doc, param("p", "integer"))
     assert evaluate_one(c, {"p": 1}, Toy()).candidate_key != (
         evaluate_one(i, {"p": 1}, Toy()).candidate_key
     )
@@ -220,8 +232,10 @@ def test_kind_is_part_of_the_key(doc: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(("attr", "value"), [("name", "other"), ("version", "2")])
 def test_evaluator_mismatch_fails_before_evaluation(
-    spec: ProblemSpec, attr: str, value: str
+    doc: dict[str, Any], attr: str, value: str
 ) -> None:
+    doc["evaluators"][Toy.name]["version"] = "1"  # the version the problem expects
+    spec = make(doc)
     toy = type("Other", (Toy,), {attr: value})()  # what the class declares decides
     with pytest.raises(EvaluationContractError, match=value):
         evaluate_one(spec, {CELL: 5.0}, toy)
@@ -244,7 +258,7 @@ def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> N
 
 
 def test_constraint_unit_must_match_when_declared(doc: dict[str, Any]) -> None:
-    doc["constraints"] = [{"stage": "simulation", "metric": "a.cells", "max": 100, "unit": "1"}]
+    constraints = [{"stage": "simulation", "metric": "a.cells", "max": 100, "unit": "1"}]
     s = make(doc)
     for unit in ("mm", None):
         toy = Toy(
@@ -257,8 +271,8 @@ def test_constraint_unit_must_match_when_declared(doc: dict[str, Any]) -> None:
             )
         )
         with pytest.raises(EvaluationContractError, match="unit"):
-            evaluate_one(s, {CELL: 5.0}, toy)
-    evaluate_one(s, {CELL: 5.0}, Toy())
+            evaluate_one(s, {CELL: 5.0}, toy, constraints)
+    evaluate_one(s, {CELL: 5.0}, Toy(), constraints)
 
 
 def test_constraint_value_is_not_judged(spec: ProblemSpec) -> None:
@@ -338,7 +352,7 @@ def test_evaluation_package_stays_independent_of_problem() -> None:
 
 
 def test_float_and_int_with_different_values_have_different_keys(doc: dict[str, Any]) -> None:
-    s = make(doc, param("x", "continuous", bounds=[0, 10**30], targets=VALUE))
+    s = make(doc, param("x", "continuous", targets=VALUE))
     ref = "x"
     exact = evaluate_one(s, {ref: 10**23}, Toy()).candidate_key
     rounded = evaluate_one(s, {ref: 1e23}, Toy()).candidate_key
