@@ -473,8 +473,8 @@ def test_a_bug_of_k4opt_is_not_dressed_up_as_a_study_error(
         ({"strategy": "grid", "seed": 3}, r"unknown setting\(s\) \['seed'\] of the strategy grid"),
         ({"strategy": "grid"}, "radius: a grid takes each value of a finite domain"),
         ({"strategy": "grid", "grid": {"x": [1.0]}}, "'x' is no parameter of the problem"),
-        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "duplicate choice 200.0"),
-        ({"strategy": "grid", "grid": {RADIUS: []}}, "must list at least one choice"),
+        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "duplicate value 200.0"),
+        ({"strategy": "grid", "grid": {RADIUS: []}}, "must list at least one value"),
     ],
 )
 def test_unusable_arguments_are_refused_before_anything_is_created(
