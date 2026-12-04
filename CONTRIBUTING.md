@@ -59,10 +59,10 @@ tests in one job, the integration tests in shards (`integration (1/6)`, ...) on 
 split by `pytest-split` so that each takes about as long, by the durations in
 `tests/integration/durations.json`. A test it has no duration for still runs, counted as an average
 one. When the shards drift apart (each job prints its slowest tests), measure them again as CI runs
-them, two workers and each file on one:
+them, on two workers:
 
 ```bash
-python -m pytest -p xdist -p pytest_split.plugin -n 2 --dist loadfile tests/integration \
+python -m pytest -p xdist -p pytest_split.plugin -n 2 tests/integration \
   --store-durations --durations-path=tests/integration/durations.json
 ```
 

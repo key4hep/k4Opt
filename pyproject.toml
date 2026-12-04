@@ -48,7 +48,14 @@ optimize = ["optuna>=5.0,<6"]
 # k4opt.visualization's figures; nothing else imports Plotly
 plot = ["plotly>=6.0"]
 # numpy: the example evaluator uses it (k4opt itself does not)
-test = ["pytest>=9.1", "pytest-cov>=7.1", "pytest-xdist>=3.8", "numpy>=2.2", "optuna>=5.0,<6"]
+test = [
+    "pytest>=9.1",
+    "pytest-cov>=7.1",
+    "pytest-xdist>=3.8",
+    "pytest-split>=0.11",
+    "numpy>=2.2",
+    "optuna>=5.0,<6",
+]
 dev = [
     "pytest>=9.1",
     "pytest-cov>=7.1",

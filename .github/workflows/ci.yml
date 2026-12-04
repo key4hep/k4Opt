@@ -15,8 +15,10 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its run before; every run on main (push, nightly, by hand)
+# finishes, since the integration tests are checked there, not before the merge
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -57,19 +59,24 @@ jobs:
       - name: Run the unit tests
         run: .github/scripts/pytest-in-key4hep.sh tests/unit
 
+      # also after a failed test (pytest-cov writes the report); not from nightly or manual runs,
+      # which would report the same commit again, on another stack
       - name: Upload coverage reports to Codecov
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           slug: key4hep/k4Opt
+          flags: unit
 
       - name: Upload test results to Codecov
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: junit.xml
           report_type: test_results
+          flags: unit
 
   # The integration tests against $K4GEO and the programs of the stack. Not required on main, so
   # that a pull request merges once lint, unit and dashboard pass; they run on every pull request,
@@ -79,7 +86,8 @@ jobs:
   integration:
     name: integration (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # a shard holds ~30-37 min of recorded test time, on two workers; the stack's startup varies
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -89,29 +97,33 @@ jobs:
 
       - uses: cvmfs-contrib/github-action-cvmfs@v5
 
-      # each file on one worker (--dist loadfile), so that its module fixtures run once
       - name: Run the integration tests of this shard
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: >-
-          .github/scripts/pytest-in-key4hep.sh tests/integration --dist loadfile
+          .github/scripts/pytest-in-key4hep.sh tests/integration
           -p pytest_split.plugin --splits "${SHARDS}" --group "${SHARD}"
           --durations-path tests/integration/durations.json
 
+      # also after a failed test (pytest-cov writes the report); not from nightly or manual runs,
+      # which would report the same commit again, on another stack
       - name: Upload coverage reports to Codecov
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           slug: key4hep/k4Opt
+          flags: integration
 
       - name: Upload test results to Codecov
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: junit.xml
           report_type: test_results
+          flags: integration
 
   # The publication, visualization and dashboard outside the Key4hep stack, as the dashboard's
   # container runs them, and the container itself: built, started as an arbitrary user, probed.
