@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Run pytest with the given arguments inside the Key4hep container, with CVMFS mounted (CI sets it
-# up first), on one worker per physical core (`-n auto`, not per logical one: a ddsim takes ~3 GB,
-# and test_program.py times the processes it kills). It writes coverage.xml and junit.xml to the
-# working directory, for Codecov.
+# up first), on one worker per physical core (`-n auto`: a ddsim takes ~3 GB). It writes
+# coverage.xml and junit.xml to the working directory, for Codecov. --init makes PID 1 a process
+# that reaps orphans: bash runs pytest, its last command, in its own place, and the orphans the
+# tests leave (test_program.py checks that a killed program's children are gone) would otherwise
+# stay zombies.
 #
 #   .github/scripts/pytest-in-key4hep.sh tests/unit
 set -euo pipefail
 
-docker run --rm \
+docker run --rm --init \
     --device /dev/fuse \
     --cap-add SYS_ADMIN \
     --cap-add SYS_PTRACE \
