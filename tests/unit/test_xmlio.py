@@ -365,3 +365,15 @@ def test_a_quote_in_a_name_or_value_is_written_as_xpath_reads_it() -> None:
     first = tree.xpath("/s/v[1]")[0]
     expression = shortest(tree, first)
     assert tree.xpath(expression) == [first]
+
+
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be"])
+def test_a_utf_16_document_that_declares_nothing_stays_in_its_utf_16(
+    root: Path, codec: str
+) -> None:
+    data = "\ufeff<a><b>1</b></a>\n".encode(codec)  # its byte order mark alone says UTF-16
+    (root / "marked.xml").write_bytes(data)
+    apply_edits(root, [Edit("marked.xml", "/a/b", "2")])
+    written = (root / "marked.xml").read_bytes()
+    assert written[:2] == data[:2]  # its mark, and so its byte order
+    assert written.decode(codec) == "\ufeff<a><b>2</b></a>"

@@ -142,16 +142,21 @@ def xml_declaration(data: bytes) -> tuple[bool, bool | None]:
 
 
 def serialize_tree(
-    tree: etree._ElementTree, *, declaration: bool, standalone: bool | None = None
+    tree: etree._ElementTree,
+    *,
+    declaration: bool,
+    standalone: bool | None = None,
+    encoding: str | None = None,
 ) -> bytes:
-    """Serialize ``tree`` keeping its original encoding and declaration.
+    """Serialize ``tree`` keeping its original encoding (``encoding``, if given: lxml's guess
+    otherwise) and declaration.
 
     lxml re-serializes the whole document: comments, text, element order,
     attribute order and namespaces are preserved, but whitespace *inside* start
     tags and quote styles are normalized. This is syntactically equivalent XML,
     not a byte-identical copy.
     """
-    encoding = tree.docinfo.encoding or "UTF-8"
+    encoding = encoding or tree.docinfo.encoding or "UTF-8"
     if declaration and standalone is not None:
         data = etree.tostring(tree, encoding=encoding, xml_declaration=True, standalone=standalone)
     else:
@@ -508,8 +513,11 @@ def apply_edits(
     for file in files:
         path, data, tree = trees[file]
         declared, standalone = xml_declaration(data)
-        written = serialize_tree(tree, declaration=declared, standalone=standalone)
-        if data.endswith(b"\n") and _ascii_newline(tree) and not written.endswith(b"\n"):
+        mark, encoding = _encoding(data, tree, declared)
+        written = mark + serialize_tree(
+            tree, declaration=declared, standalone=standalone, encoding=encoding
+        )
+        if data.endswith(b"\n") and _ascii_newline(encoding) and not written.endswith(b"\n"):
             written += b"\n"
         check = parse(written, file)  # what is written reads back, each value as it was set
         for edit, where, at in zip(edits, located, steps, strict=True):
@@ -523,11 +531,26 @@ def apply_edits(
     return applied, identities
 
 
-def _ascii_newline(tree: etree._ElementTree) -> bool:
-    """Whether the document's encoding writes a newline as the one byte ``\\n`` (UTF-8, Latin-1;
-    not UTF-16), so that one appended to it is a newline."""
+_UTF16_MARKS = ((b"\xff\xfe", "UTF-16LE"), (b"\xfe\xff", "UTF-16BE"))
+
+
+def _encoding(data: bytes, tree: etree._ElementTree, declared: bool) -> tuple[bytes, str]:
+    """``(mark, encoding)``: how the document ``data``, parsed as ``tree``, is written back. One in
+    UTF-16 that declares nothing says so by its byte order mark alone, which lxml takes for UTF-8:
+    it is written in the UTF-16 of its mark, the mark first. Otherwise lxml's encoding, which
+    writes any mark itself."""
+    if not declared:
+        for mark, encoding in _UTF16_MARKS:
+            if data.startswith(mark):
+                return mark, encoding
+    return b"", tree.docinfo.encoding or "UTF-8"
+
+
+def _ascii_newline(encoding: str) -> bool:
+    """Whether ``encoding`` writes a newline as the one byte ``\\n`` (UTF-8, Latin-1; not
+    UTF-16), so that one appended to a document in it is a newline."""
     try:
-        return "\n".encode(tree.docinfo.encoding or "UTF-8") == b"\n"
+        return "\n".encode(encoding) == b"\n"
     except LookupError:
         return False
 
