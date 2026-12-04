@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from k4opt.evaluation import Measurement
 from k4opt.optimization import (
     EXHAUSTED,
     Feedback,
@@ -21,11 +22,17 @@ from k4opt.optimization import (
 )
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
+from k4opt.problem.plan import evaluator_task
+from k4opt.record import RecordedTask
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
 COMPASS = Path(__file__).resolve().parents[3] / "examples" / "strategies" / "compass.py"
 
-type Measure = Callable[[float], float | None]
+type Measure = Callable[[float], float | tuple[float, float | None] | None]
+"""The first objective of a radius, or nothing (invalid); with what it measures of ``hits``,
+which no objective names (``None``: not measured)."""
+
+HITS = "test.trade_off/analysis/hits"
 
 
 @pytest.fixture(scope="module")
@@ -46,7 +53,10 @@ def ended(number: int, radius: float, measure: Measure) -> Feedback:
     value = measure(radius)
     if value is None:
         return Feedback("invalid", TrialResult(number, "invalid", {RADIUS: radius}))
-    result = TrialResult(number, "valid", {RADIUS: radius})
+    value, hits = value if isinstance(value, tuple) else (value, None)
+    measured = () if hits is None else (Measurement("analysis", "hits", hits, "1"),)
+    task = RecordedTask(evaluator_task("test.trade_off"), "valid", True, measurements=measured)
+    result = TrialResult(number, "valid", {RADIUS: radius}, tasks={task.label: task})
     return Feedback("valid", result, (value, -radius), feasible=True)
 
 
@@ -133,3 +143,58 @@ def test_a_narrow_integer_range_is_searched_whole(compass: Any, bounds: list[int
     # a step of a quarter of the range rounds to no move at all: it moves by one integer at least
     proposed = radii(drive(compass(context(type="integer", bounds=bounds)), lambda r: r))
     assert sorted(set(proposed)) == list(range(bounds[0], bounds[1] + 1))
+
+
+def test_within_a_step_of_its_objective_the_measurement_it_prefers_decides(compass: Any) -> None:
+    def measure(radius: float) -> tuple[float, float]:  # all alike to 0.1; fewer hits near 500
+        return 1.0 + radius * 1e-6, abs(radius - 500.0)
+
+    exact = radii(drive(compass(context()), measure))
+    assert min(exact) < 110.0  # the objective alone: the least, at the low edge
+    weighed = compass(context(), resolution=0.1, prefer=HITS)
+    proposed = radii(drive(weighed, measure))
+    assert min(abs(radius - 500.0) for radius in proposed) < 10.0 and min(proposed) > 200.0
+    stepped = compass(context(), resolution=0.1)  # equal steps, nothing to prefer: it stays
+    assert stepped.center == {RADIUS: 350.0} and min(radii(drive(stepped, measure))) > 200.0
+
+
+def test_the_objective_in_another_step_decides_whatever_it_prefers(compass: Any) -> None:
+    def measure(radius: float) -> tuple[float, float]:  # every 10 mm a step; hits favor 600
+        return radius / 100.0, 600.0 - radius
+
+    proposed = radii(drive(compass(context(), resolution=0.1, prefer=HITS), measure))
+    assert min(proposed) < 120.0
+
+
+def test_a_point_without_the_measurement_it_prefers_is_never_preferred(compass: Any) -> None:
+    def measure(radius: float) -> tuple[float, float | None]:  # fewer hits up, not measured there
+        return 1.0, abs(radius - 500.0) if radius <= 350.0 else None
+
+    strategy = compass(context(), resolution=0.1, prefer=HITS)
+    proposed = radii(drive(strategy, measure))
+    assert strategy.exhausted and max(proposed) > 350.0  # proposed and evaluated, yet
+    assert strategy.center == {RADIUS: 350.0}  # a missing value is not a better one
+
+
+def test_it_can_prefer_more_of_a_measurement(compass: Any) -> None:
+    def measure(radius: float) -> tuple[float, float]:
+        return 1.0, radius
+
+    more = compass(context(), resolution=1.0, prefer=HITS, prefer_direction="maximize")
+    proposed = radii(drive(more, measure))
+    assert max(proposed) > 590.0
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"resolution": 0.0}, "no positive step"),
+        ({"resolution": -1.0}, "no positive step"),
+        ({"prefer_direction": "up"}, "no direction"),
+    ],
+)
+def test_a_rule_it_cannot_apply_is_refused(
+    compass: Any, settings: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        compass(context(), **settings)
