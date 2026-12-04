@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,9 @@ import pytest
 from k4opt.evaluation import EvaluationRequest, EvaluationResult, Measurement
 from k4opt.execution import EvaluationSession
 from k4opt.problem import MetricRef
-from k4opt.problem.plan import Kind, evaluator_task
+from k4opt.problem.plan import Kind, evaluator_task, stage_task
 from k4opt.record import CheckedRecord, PeakMemory, RecordedTask, RecordError
+from k4opt.record.results import check_recorded
 from tests.unit.record.test_assessment import (
     COST,
     ECHO,
@@ -231,3 +233,63 @@ def test_a_recorded_task_holds_no_mutable_measurements() -> None:
     given.clear()
     assert task.measurements == (Measurement(*COST, 1),) and task.succeeded
     assert task.label == "test.cost"
+
+
+@pytest.mark.parametrize(
+    ("task", "message"),
+    [
+        (
+            RecordedTask(evaluator_task("e"), "blocked", True, "not run", elapsed_seconds=1.0),
+            "it is blocked, so it never ran, yet it records a time or a peak memory",
+        ),
+        (
+            RecordedTask(stage_task("simulation", "g"), "blocked", True, "x", memory=PeakMemory(1)),
+            "it is blocked, so it never ran",
+        ),
+        (
+            RecordedTask(
+                stage_task("simulation", "g"), "done", True, reused=True, memory=PeakMemory(1)
+            ),
+            "it reused another stage's output, so it ran nothing, yet it records a peak memory",
+        ),
+        (
+            RecordedTask(evaluator_task("e"), "valid", True, reused=True),
+            "it reused another stage's output, but it is a evaluator that is valid",
+        ),
+        (
+            RecordedTask(
+                stage_task("simulation", "g"), "done", True, measurements=(Measurement(*COST, 1),)
+            ),
+            "it is a stage that is done, yet it measured",
+        ),
+        (
+            RecordedTask(
+                evaluator_task("e"), "blocked", True, "x", measurements=(Measurement(*COST, 1),)
+            ),
+            "it is a evaluator that is blocked, yet it measured",
+        ),
+        (
+            RecordedTask(
+                evaluator_task("e"), "valid", True, measurements=(Measurement(*COST, 1),) * 2
+            ),
+            "it measured analysis/readout.cost twice",
+        ),
+    ],
+)
+def test_a_task_whose_parts_contradict_how_it_ended_is_refused(
+    task: RecordedTask, message: str
+) -> None:
+    with pytest.raises(RecordError, match=re.escape(message)):
+        check_recorded(task, RecordError)
+
+
+def test_a_task_that_ran_or_reused_an_output_as_recorded_holds_up() -> None:
+    for task in (
+        RecordedTask(stage_task("simulation", "g"), "done", True, elapsed_seconds=0.0, reused=True),
+        RecordedTask(stage_task("simulation", "g"), "failed", True, "x", 2.0, PeakMemory(1, 2)),
+        RecordedTask(
+            evaluator_task("e"), "invalid", False, "x", measurements=(Measurement(*COST, 1),)
+        ),
+        RecordedTask(evaluator_task("e"), "blocked", True, "not run: g/simulation failed"),
+    ):
+        check_recorded(task, RecordError)

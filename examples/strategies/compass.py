@@ -64,7 +64,7 @@ class CompassSearch:
         labels = [o.label for o in study.objectives]
         if objective is not None and objective not in labels:
             raise ValueError(f"objective {objective!r} is none of {labels}")
-        if resolution is not None and not resolution > 0:
+        if resolution is not None and not (resolution > 0 and math.isfinite(resolution)):
             raise ValueError(f"resolution {resolution!r} is no positive step of the objective")
         if prefer_direction not in ("minimize", "maximize"):
             raise ValueError(f"prefer_direction {prefer_direction!r} is no direction")
@@ -106,7 +106,14 @@ class CompassSearch:
         ``resolution``, if given), then the measurement it prefers (missing: worst)."""
         assert feedback.values is not None
         value = self.sign * feedback.values[self.index]
-        score: Score = (value if self.resolution is None else math.floor(value / self.resolution),)
+        if self.resolution is None:
+            score: Score = (value,)
+        else:
+            steps = value / self.resolution
+            if not math.isfinite(steps):  # a step too small for the value: no float holds it
+                too = f"resolution {self.resolution!r} is too small"
+                raise ValueError(f"{too} for the objective's value {value!r}")
+            score = (math.floor(steps),)
         if self.prefer is not None:
             other = feedback.result.measurement(self.prefer)
             score += (math.inf if other is None else self.prefer_sign * other.value,)

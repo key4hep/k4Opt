@@ -222,6 +222,8 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
                 scan(trial.get("message"), f"{own}'s message")
             for label, task in tasks.items():
                 scan(task.get("message"), f"{own}'s task {label}")
+                rest = {key: value for key, value in task.items() if key != "message"}
+                scan(rest, f"{own}'s task {label}")  # its measurements: names and units
             kept = ("message", "tasks", "inner")
             scan({key: value for key, value in trial.items() if key not in kept}, f"{own}'s")
             if isinstance(trial.get("inner"), Mapping):

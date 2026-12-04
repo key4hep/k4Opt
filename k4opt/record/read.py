@@ -59,6 +59,7 @@ from k4opt.record.results import (
     TaskResult,
     candidate_message,
     candidate_status,
+    check_recorded,
     diagnostics,
     measured,
     settle,
@@ -163,7 +164,7 @@ def _tasks(
             entry = _within(record, "samples", task.id.sample, kind, task.id.name)
         result = results[task.id]
         own = evaluators.get(task.id)
-        tasks[task.id.label] = RecordedTask(
+        recorded = RecordedTask(
             task.id,
             str(result.status),
             task.required,
@@ -173,6 +174,11 @@ def _tasks(
             task.id.kind is Kind.STAGE and entry.get("reused") is not None,  # checked: _reused
             () if own is None else tuple(own.measured.values()),
         )
+        try:
+            check_recorded(recorded, RecordError)
+        except RecordError as exc:
+            raise RecordError(f"{at}: {exc}") from None
+        tasks[task.id.label] = recorded
     return tasks
 
 

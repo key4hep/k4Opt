@@ -190,6 +190,8 @@ def test_it_can_prefer_more_of_a_measurement(compass: Any) -> None:
     [
         ({"resolution": 0.0}, "no positive step"),
         ({"resolution": -1.0}, "no positive step"),
+        ({"resolution": float("inf")}, "no positive step"),
+        ({"resolution": float("nan")}, "no positive step"),
         ({"prefer_direction": "up"}, "no direction"),
     ],
 )
@@ -198,3 +200,11 @@ def test_a_rule_it_cannot_apply_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         compass(context(), **settings)
+
+
+def test_a_resolution_too_small_for_the_objective_is_refused_when_it_is_told(compass: Any) -> None:
+    strategy = compass(context(), resolution=1e-308)
+    answer = strategy.propose(0)
+    strategy.proposed(0, answer)
+    with pytest.raises(ValueError, match="too small for the objective's value"):
+        strategy.tell(0, ended(0, float(answer.values[RADIUS]), lambda radius: 1e10))

@@ -6,6 +6,7 @@ after the state it committed), and as ``load_study`` reads the trial back."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -15,10 +16,20 @@ import pytest
 
 from k4opt.evaluation import Measurement
 from k4opt.frozen import same_json
-from k4opt.optimization import Feedback, Proposal, TrialResult, load_strategy, load_study, optimize
+from k4opt.optimization import (
+    Feedback,
+    Proposal,
+    StudyResults,
+    TrialResult,
+    load_strategy,
+    load_study,
+    optimize,
+)
 from k4opt.problem import MetricRef
-from tests.support.evaluators import partial, trade_off
-from tests.unit.optimization.conftest import RADIUS, Told, ledger
+from k4opt.problem.plan import Kind
+from tests.support import simulation
+from tests.support.evaluators import cell_count, partial, toy_significance, trade_off, yields
+from tests.unit.optimization.conftest import CELLS, RADIUS, Told, ledger
 from tests.unit.optimization.test_checkpoint import committed
 from tests.unit.optimization.test_custom_strategy import strategy_file
 
@@ -215,3 +226,70 @@ def test_a_trial_result_holds_nothing_it_could_change(
     with pytest.raises(TypeError):
         trial.measurements[PARTIAL] = None  # type: ignore[index]
     assert isinstance(trial.tasks["test.partial"].measurements, tuple)
+
+
+def told_and_read_back(
+    problem: Path, output: Path, implementations: list[Any], told: Told
+) -> dict[int, Feedback]:
+    """Two trials of ``problem`` with the grid; what the strategy was told of each, once that is
+    what ``load_study`` and the JSON form read back."""
+    grid = {RADIUS: [300.0, 450.0]}
+    optimize(problem, implementations, output, trials=2, strategy="grid", grid=grid)
+    study = load_study(output)
+    back = StudyResults.from_dict(json.loads(study.to_json()))
+    live = told_of(told)
+    for number, feedback in live.items():
+        assert feedback.status == "valid"
+        form = feedback.result.to_dict()
+        assert same_json(form, study.trial(number).to_dict())
+        assert same_json(form, back.trial(number).to_dict())
+        assert back.trial(number).measurements == feedback.result.measurements
+    return live
+
+
+def test_the_same_metric_on_two_samples_is_told_as_two_measurements(
+    tmp_path: Path, sampled_problem: Path, monkeypatch: pytest.MonkeyPatch, told: Told
+) -> None:
+    simulation.install(monkeypatch)
+    for feedback in told_and_read_back(
+        sampled_problem, tmp_path / "s", [cell_count()], told
+    ).values():
+        refs = list(feedback.result.measurements)
+        assert refs == [
+            MetricRef("test.cell_count", *CELLS, sample) for sample in ("gamma", "pion")
+        ]
+        assert [ref.label for ref in refs] == [
+            "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+            "pion/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+        ]
+        tasks = feedback.result.tasks
+        assert [label for label in tasks if tasks[label].id.kind is Kind.STAGE] == [
+            "gamma/generation",
+            "gamma/simulation",
+            "pion/generation",
+            "pion/simulation",
+        ]
+        assert set(feedback.result.stage_seconds) <= set(tasks)
+
+
+def test_a_combined_evaluator_and_what_it_reads_are_told_by_their_own_references(
+    tmp_path: Path, combined_problem: Path, monkeypatch: pytest.MonkeyPatch, told: Told
+) -> None:
+    simulation.install(monkeypatch)
+    evaluators = [yields(), toy_significance()]
+    for feedback in told_and_read_back(combined_problem, tmp_path / "s", evaluators, told).values():
+        result = feedback.result
+        labels = [ref.label for ref in result.measurements]
+        # each sample's yields, and the significance of the candidate, which has no sample
+        assert labels[-2:] == [
+            "significance/analysis/expected_significance",
+            "significance/analysis/expected_background",
+        ]
+        assert {label.split("/")[0] for label in labels[:-2]} == {"sig", "bkg"}
+        significance = result.measurement("significance/analysis/expected_significance")
+        assert significance is not None and feedback.values == (significance.value,)
+        background = result.measurement(
+            MetricRef("significance", "analysis", "expected_background")
+        )
+        assert background is not None and background.unit == "1"  # no objective names it
+        assert result.tasks["significance"].id.sample is None

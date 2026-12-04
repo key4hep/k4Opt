@@ -61,8 +61,8 @@ A `RecordedTask` is one task as the record holds it, checked:
 | `status` | `done`, `failed` or `blocked` for the geometry and a stage; `valid`, `invalid`, `failed` or `blocked` for an evaluation |
 | `required` | whether the candidate's status is decided by it; otherwise it is a diagnostic |
 | `message` | why it did not succeed (`not run: gamma_10gev/simulation failed` for a blocked one) |
-| `elapsed_seconds`, `memory` | the wall time and peak memory (`PeakMemory`: `process`, `program`, in bytes) it records; `None` where it records none, never 0 |
-| `reused` | a stage whose output another stage with its signature made: it ran nothing |
+| `elapsed_seconds`, `memory` | the wall time and peak memory (`PeakMemory`: `process`, `program`, in bytes) it records; `None` where it records none, never 0. A `blocked` task never ran, so it has neither |
+| `reused` | a stage whose output another stage with its signature made: it is `done`, ran nothing (time 0) and has no peak memory |
 | `measurements` | an evaluation's own `Measurement`s (`stage`, `metric`, `value`, `unit`, `uncertainty`), as it returned them, whatever its status |
 
 **Measurements, objectives and constraints.** A measurement is anything an evaluation returned;
@@ -131,7 +131,8 @@ declares a unit is in the unit of its metric. Each file a task made is named by 
 and by a path relative to the run directory, in the task's own directory: the output of a stage
 that ran and is `done`, with `sha256` `null`, and the artifacts of an evaluation, each with its
 SHA-256, those its evaluator declares and, for a `valid` one, every one of them. Each time it
-records is a number of seconds and each peak memory a number of bytes. It raises
+records is a number of seconds and each peak memory a number of bytes, none of a blocked task
+nor a peak memory of a stage that reused an output. It raises
 `RecordError` if the record is malformed or breaks one of those rules, was made for another
 problem (its definition differs, other than in `name`), or if its `status`, `message`,
 `required`, `diagnostics`, `represents_candidate`, `metrics` or `assessment` disagree with that

@@ -101,10 +101,15 @@ def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
         summary = json.loads(record.read_text())
         assert entry["record"]["sha256"] == hashlib.sha256(record.read_bytes()).hexdigest()
         assert entry["assessment"] == summary["assessment"]
+        sample = summary["samples"]["gamma_10gev"]
+        tasks = entry["tasks"]
         assert (
-            entry["stage_seconds"]["gamma_10gev/simulation"]
-            == summary["samples"]["gamma_10gev"]["stages"]["simulation"]["elapsed_seconds"]
+            tasks["gamma_10gev/simulation"]["elapsed_seconds"]
+            == sample["stages"]["simulation"]["elapsed_seconds"]
         )
+        # every measurement of the evaluation, as its record holds it
+        measured = sample["evaluations"]["calo.photon"]["measurements"]
+        assert tasks["gamma_10gev/calo.photon"]["measurements"] == measured
     assert [m["uncertainty"] is not None for m in entry["assessment"]["objectives"]] == [True, True]
 
 

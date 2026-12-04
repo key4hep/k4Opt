@@ -51,6 +51,8 @@ from k4opt.record.results import (
     TaskResult,
     candidate_message,
     candidate_status,
+    check_recorded,
+    measured,
     recorded_diagnostics,
     settle,
     valid_measurements,
@@ -136,8 +138,13 @@ class TrialResult:
         label: ``gamma/calo.photon/simulation/ecal_barrel.fired_cells``) by a ``valid``
         evaluation of the trial; ``None`` if there is none, never 0."""
         if isinstance(ref, MetricRef):
-            return self.measurements.get(ref)
-        return next((m for key, m in self.measurements.items() if key.label == ref), None)
+            return measured(self.tasks, ref)
+        for task in self.tasks.values():
+            if task.id.kind is Kind.EVALUATOR and task.status == Status.VALID:
+                for m in task.measurements:
+                    if MetricRef(task.id.name, m.stage, m.metric, task.id.sample).label == ref:
+                        return m
+        return None
 
     @property
     def stage_seconds(self) -> Mapping[str, float]:
@@ -860,9 +867,6 @@ def _task(value: object, task: TaskId, required: bool, at: str) -> RecordedTask:
     message = _text(data["message"], f"{at}.message", optional=True)
     if status not in (DONE, Status.VALID) and not (message and message.strip()):
         _refuse(at, f"is {status}, without a message saying why")
-    reused = _flag(data["reused"], f"{at}.reused")
-    if reused and (task.kind is not Kind.STAGE or status != DONE):
-        _refuse(at, f"reused another stage's output, but it is a {task.kind} that is {status}")
     try:
         memory = peak(data["peak_memory_bytes"], f"{at}.peak_memory_bytes")
     except RecordError as exc:
@@ -870,22 +874,21 @@ def _task(value: object, task: TaskId, required: bool, at: str) -> RecordedTask:
     items = data["measurements"]
     if not isinstance(items, tuple):
         _refuse(f"{at}.measurements", "is not a list")
-    measurements = [_measurement(item, f"{at}.measurements[{i}]") for i, item in enumerate(items)]
-    if measurements and (task.kind is not Kind.EVALUATOR or status == Status.BLOCKED):
-        _refuse(at, f"is a {task.kind} that is {status}, yet it measured")
-    keys = [(m.stage, m.metric) for m in measurements]
-    if len(set(keys)) != len(keys):
-        _refuse(f"{at}.measurements", "measure a metric twice")
-    return RecordedTask(
+    recorded = RecordedTask(
         task,
         status,
         required,
         message,
         _seconds(data["elapsed_seconds"], f"{at}.elapsed_seconds"),
         memory,
-        reused,
-        tuple(measurements),
+        _flag(data["reused"], f"{at}.reused"),
+        tuple(_measurement(item, f"{at}.measurements[{i}]") for i, item in enumerate(items)),
     )
+    try:  # as a record's task is checked
+        check_recorded(recorded, RecordError)
+    except RecordError as exc:
+        _refuse(at, f"does not hold up: {exc}")
+    return recorded
 
 
 def _measurement(value: object, at: str) -> Measurement:

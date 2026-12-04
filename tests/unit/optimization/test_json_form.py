@@ -254,7 +254,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "a metric measured twice": (
         lambda d: _evaluation(_valid(d))["measurements"].append(_measured(_valid(d))),
-        "measure a metric twice",
+        "it measured analysis/a twice",
     ),
     "a unit its evaluator does not declare": (
         lambda d: _measured(_valid(d)).update(unit="m"),
@@ -274,7 +274,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "an evaluation that reused an output": (
         lambda d: _evaluation(_valid(d)).update(reused=True),
-        "reused another stage's output",
+        "it reused another stage's output, but it is a evaluator",
     ),
     "a memory of another form": (
         lambda d: _evaluation(_valid(d)).update(peak_memory_bytes={"process": -1, "program": 1}),
@@ -283,6 +283,15 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "a task without a status a task has": (
         lambda d: _evaluation(_valid(d)).update(status="done"),
         "not how a evaluator ends",
+    ),
+    "a blocked evaluation with the time of one that ran": (
+        lambda d: (
+            _valid(d)["tasks"]["geometry"].update(status="failed", message="no"),
+            _evaluation(_valid(d)).update(
+                status="blocked", message="not run: geometry failed", measurements=[]
+            ),
+        ),
+        "it is blocked, so it never ran, yet it records a time or a peak memory",
     ),
     "a measurement that is none": (
         lambda d: _measured(_valid(d)).update(uncertainty=-1.0),

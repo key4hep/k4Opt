@@ -14,6 +14,7 @@ import pytest
 
 from k4opt.cli import main
 from k4opt.credentials import KEYED, secrets_in
+from k4opt.evaluation import Measurement
 from k4opt.frozen import thaw
 from k4opt.optimization import StudyResults, TrialResult, load_study, optimize
 from k4opt.publication import (
@@ -445,6 +446,24 @@ def saying(trial: TrialResult, message: str) -> TrialResult:
     task = dataclasses.replace(trial.tasks["test.trade_off"], status="invalid", message=message)
     tasks = {**trial.tasks, "test.trade_off": task}
     return dataclasses.replace(trial, tasks=tasks, message=recorded_message(tasks.values()))
+
+
+def test_a_local_path_in_a_measurement_no_objective_names_is_listed(tmp_path: Path) -> None:
+    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    first, second = results.trials
+    task = first.tasks["test.trade_off"]
+    extra = Measurement("analysis", "from /home/me/calibration.json", 1.0, "/home/me/units.txt")
+    tasks = {
+        **first.tasks,
+        "test.trade_off": dataclasses.replace(task, measurements=(*task.measurements, extra)),
+    }
+    shown = dataclasses.replace(results, trials=(dataclasses.replace(first, tasks=tasks), second))
+    own = f"trial {first.number}'s task test.trade_off"
+    assert local_paths(shown) == [
+        (f"{own} measurements[2].metric", "/home/me/calibration.json"),
+        (f"{own} measurements[2].unit", "/home/me/units.txt"),
+    ]
+    assert list(public_snapshot(shown).paths) == local_paths(shown)
 
 
 def test_the_messages_of_the_studies_of_a_nested_study_are_checked_too(tmp_path: Path) -> None:
