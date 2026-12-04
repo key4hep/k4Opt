@@ -728,10 +728,12 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     # read back strictly: never called, so a record that says it measured, printed or was invalid
     # for another reason does not hold up
     evaluations = summary["samples"]["gamma"]["evaluations"]
+    assert evaluations["test.veto"]["peak_memory_bytes"] is None  # it took nothing
     measured = evaluations["test.cell_count"]["measurements"]
     for key, value, refusal in (
         ("measurements", measured, "never called, yet it holds measurements"),
         ("log", "samples/gamma/evaluators/test.veto/evaluator.log", "yet it holds log"),
+        ("peak_memory_bytes", {"process": 1, "program": None}, "yet it holds peak_memory_bytes"),
         ("message", "unusable", "only a diagnostic whose check\\(\\) rejected the candidate"),
     ):
         forged = copy.deepcopy(summary)

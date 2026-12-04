@@ -131,8 +131,9 @@ declares a unit is in the unit of its metric. Each file a task made is named by 
 and by a path relative to the run directory, in the task's own directory: the output of a stage
 that ran and is `done`, with `sha256` `null`, and the artifacts of an evaluation, each with its
 SHA-256, those its evaluator declares and, for a `valid` one, every one of them. Each time it
-records is a number of seconds and each peak memory a number of bytes, none of a blocked task
-nor a peak memory of a stage that reused an output. It raises
+records is a number of seconds and each peak memory a number of bytes: none of a blocked task
+or of a diagnostic whose `check()` declined the candidate, and a time of 0 and no peak memory of a
+stage that reused an output. It raises
 `RecordError` if the record is malformed or breaks one of those rules, was made for another
 problem (its definition differs, other than in `name`), or if its `status`, `message`,
 `required`, `diagnostics`, `represents_candidate`, `metrics` or `assessment` disagree with that

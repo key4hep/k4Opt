@@ -482,7 +482,9 @@ def _check_declined(entry: Mapping[str, object], fragment: _Fragment, where: str
             f"rejected the candidate is, but its message is {message!r}"
         )
     ran = [key for key in ("measurements", "artifacts", "provenance") if entry.get(key)]
-    ran += [key for key in ("log", "elapsed_seconds") if entry.get(key) is not None]
+    ran += [
+        key for key in ("log", "elapsed_seconds", "peak_memory_bytes") if entry.get(key) is not None
+    ]
     if ran:
         raise RecordError(
             f"{where}: its check() rejected the candidate, so it was never called, yet it holds "

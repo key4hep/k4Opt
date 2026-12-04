@@ -1189,7 +1189,7 @@ not hold up raises `OptimizationError`.
 | measurements: finite, each metric once, none of a blocked task, a stage or the geometry; declared units; a valid evaluation carries what the problem and the roles reading it need; constraint units | yes | yes, against the declarations `study.json` keeps |
 | the trial's status and message, from its required tasks | yes | yes |
 | the assessment, judged again from the measurements | yes | yes (a study's trials represent their candidates) |
-| times and peak memories well formed, none of a blocked task, no peak memory of a reused stage | yes | yes |
+| times and peak memories well formed, none of a blocked task, time 0 and no peak memory of a reused stage | yes | yes |
 | outcome counts, Pareto front, the link to the study of each trial's level below | yes | yes |
 
 So the JSON form holds together and is judged as k4opt judges, but only the study directory

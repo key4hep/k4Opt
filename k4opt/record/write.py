@@ -114,7 +114,8 @@ def _evaluation(
         # what it printed while it was called in a worker process; none in the caller's process
         "log": _relative(log, run_dir) if (log := result.artifacts.get("log")) else None,
         "elapsed_seconds": record.elapsed_seconds,
-        **_memory(result),
+        # what calling it took; nothing if it was not called (blocked, or its check() declined)
+        **({"peak_memory_bytes": None} if request.workdir is None else _memory(result)),
     }
 
 

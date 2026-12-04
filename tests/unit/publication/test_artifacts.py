@@ -709,7 +709,7 @@ def test_a_release_of_another_study_or_state_is_refused_before_anything_is_writt
     with pytest.raises(PublicationError, match="made for another study"):
         publish(other, tmp_path / "pub", release=offer(results).release(code=True))
     assert not (tmp_path / "pub").exists()
-    moved = replace(results, pareto=())  # the same study, in another state than was reviewed
+    moved = replace(results, exhausted=not results.exhausted)  # another state than was reviewed
     with pytest.raises(PublicationError, match="another state"):
         publish(moved, tmp_path / "pub", release=offer(results).release(code=True))
     assert not (tmp_path / "pub").exists()

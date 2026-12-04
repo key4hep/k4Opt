@@ -440,6 +440,19 @@ def test_a_message_that_names_a_credential_is_withheld_as_a_mapping_would_be(
     assert [f.what for f in exposed({key: "hunter2" * 2}, "the study's")] == [KEYED]
 
 
+def test_a_snapshot_a_reader_would_refuse_is_not_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt import frozen
+
+    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    values = json.dumps(results.to_dict()).count(",")  # about as many values as it holds
+    monkeypatch.setattr(frozen, "_MAX_VALUES", values // 2)  # small enough for its size alone
+    with pytest.raises(PublicationError, match=r"would not read back, so it is not published"):
+        publish(results, tmp_path / "pub")
+    assert not (tmp_path / "pub").exists() or files(tmp_path / "pub") == {}
+
+
 def saying(trial: TrialResult, message: str) -> TrialResult:
     """``trial`` with its evaluation ``invalid`` for ``message``, and the trial's message made of
     it, as a record says it."""

@@ -16,6 +16,7 @@ takes a measurement only from a valid evaluation (:func:`measurement_of`).
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -353,24 +354,24 @@ def check_recorded(task: RecordedTask, error: type[K4OptError]) -> None:
     """Refuse a task, as a record or a study's JSON form gives it back, whose parts contradict
     how it ended: only an evaluation that was called measures, each metric once; a ``blocked``
     task never ran, so it records no time and no peak memory; a stage that ``reused`` another's
-    output is ``done`` and ran nothing, so it records no peak memory. Raises ``error``, without
+    output is ``done`` and ran nothing, so it records a time of 0 and no peak memory. Raises
+    ``error``, without
     saying where the task is."""
     kind, status = task.id.kind, task.status
     if task.measurements and (kind is not Kind.EVALUATOR or status == Status.BLOCKED):
         raise error(f"it is a {kind} that is {status}, yet it measured")
-    keys = [(m.stage, m.metric) for m in task.measurements]
-    twice = sorted(
-        {f"{stage}/{metric}" for stage, metric in keys if keys.count((stage, metric)) > 1}
-    )
+    counts = Counter((m.stage, m.metric) for m in task.measurements)  # linear, however many
+    twice = sorted(f"{stage}/{metric}" for (stage, metric), n in counts.items() if n > 1)
     if twice:
         raise error(f"it measured {', '.join(twice)} twice")
     if status == Status.BLOCKED and (task.elapsed_seconds is not None or task.memory is not None):
         raise error("it is blocked, so it never ran, yet it records a time or a peak memory")
     if task.reused and (kind is not Kind.STAGE or status != DONE):
         raise error(f"it reused another stage's output, but it is a {kind} that is {status}")
-    if task.reused and task.memory is not None:
+    if task.reused and (task.memory is not None or task.elapsed_seconds not in (None, 0)):
         raise error(
-            "it reused another stage's output, so it ran nothing, yet it records a peak memory"
+            "it reused another stage's output, so it ran nothing, yet it records a time or a "
+            "peak memory"
         )
 
 

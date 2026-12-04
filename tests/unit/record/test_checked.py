@@ -250,7 +250,13 @@ def test_a_recorded_task_holds_no_mutable_measurements() -> None:
             RecordedTask(
                 stage_task("simulation", "g"), "done", True, reused=True, memory=PeakMemory(1)
             ),
-            "it reused another stage's output, so it ran nothing, yet it records a peak memory",
+            "it reused another stage's output, so it ran nothing, yet it records a time or a peak",
+        ),
+        (
+            RecordedTask(
+                stage_task("simulation", "g"), "done", True, elapsed_seconds=1200.0, reused=True
+            ),
+            "it reused another stage's output, so it ran nothing, yet it records a time",
         ),
         (
             RecordedTask(evaluator_task("e"), "valid", True, reused=True),

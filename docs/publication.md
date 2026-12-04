@@ -44,7 +44,10 @@ candidate, objectives (values, units, uncertainties), limits (values, margins, v
 outcome, times and messages, each task of its record with **every measurement its evaluations
 returned** (not only those the objectives and constraints name: also every other metric, and
 what an invalid or failed evaluation still returned), the Pareto front, and `study.json` without
-its locations. An evaluator that returns a metric it should not publish should not return it. It is
+its locations. An evaluator that returns a metric it should not publish should not return it.
+Before anything is written, the snapshot is read back as a reader reads it
+(`StudyResults.from_dict`, within the size and the number of JSON values a reader takes): one a
+reader would refuse is not published. It is
 named by the first 16 hex digits of its SHA-256, so a name stands for one content: a snapshot is
 never changed, a later state of the study is another file, and a reader that has a snapshot by
 its name has exactly what was published.
