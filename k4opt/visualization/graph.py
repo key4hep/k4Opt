@@ -586,13 +586,13 @@ def _sets(plan: Plan, parameter: Parameter) -> list[tuple[TaskId, str]]:
 def _domain(parameter: Parameter, domain: Domain | None, *, short: bool = True) -> str:
     """What a study searches of ``parameter`` (its ``domain``), or what values it takes."""
     unit = f" {parameter.unit}" if parameter.unit else ""
-    choices_of = parameter.choices if domain is None else domain.choices
-    if choices_of is not None:
-        choices = ", ".join(map(str, choices_of))
-        return (_short(choices) if short else choices) + unit
-    if domain is None or domain.bounds is None:
+    values_of = parameter.choices if domain is None else domain.values
+    if values_of is not None:
+        values = ", ".join(map(str, values_of))
+        return (_short(values) if short else values) + unit
+    if domain is None or domain.range is None:
         return f"any {parameter.kind}{unit}"
-    low, high = domain.bounds
+    low, high = domain.range
     return f"[{low:g}, {high:g}]{unit}"
 
 

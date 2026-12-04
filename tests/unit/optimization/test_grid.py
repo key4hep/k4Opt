@@ -30,7 +30,7 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 def two_parameters(**world: Any) -> dict[str, Any]:
     """The trade-off problem with a second parameter, ``world``, which the geometry reads."""
     document = problem_document()
-    declared = {"targets": {"geometry": "world_side"}, "type": "integer", "bounds": [1, 3]}
+    declared = {"targets": {"geometry": "world_side"}, "type": "integer", "range": [1, 3]}
     document["parameters"]["world"] = {
         key: value for key, value in (declared | world).items() if value is not None
     }
@@ -39,7 +39,7 @@ def two_parameters(**world: Any) -> dict[str, Any]:
 
 def scope_of(document: dict[str, Any], **domains: Any) -> StudyScope:
     """The scope of a grid study of the one-document study ``document`` (:func:`split`) whose
-    parameters are searched in ``domains`` where given, in their bounds otherwise."""
+    parameters are searched in ``domains`` where given, in their range otherwise."""
     problem, study = split(document)
     searched = study["optimization"]["parameters"] | domains
     study["optimization"]["parameters"] = searched
@@ -47,23 +47,23 @@ def scope_of(document: dict[str, Any], **domains: Any) -> StudyScope:
 
 
 def test_the_grid_takes_each_value_of_the_finite_domains() -> None:
-    values = grid_values(scope_of(two_parameters(), radius={"choices": [300, 150.5]}))
+    values = grid_values(scope_of(two_parameters(), radius={"values": [300, 150.5]}))
     assert values == {RADIUS: [300, 150.5], "world": [1, 2, 3]}  # the given order is kept
     assert [type(v) for v in values[RADIUS]] == [int, float]  # as the study gives them
-    choices = two_parameters(type="categorical", choices=["b", "a"], bounds=None)
-    assert grid_values(scope_of(choices, radius={"choices": [200.0]}))["world"] == ["b", "a"]
-    subset = grid_values(scope_of(choices, radius={"choices": [200.0]}, world={"choices": ["a"]}))
+    choices = two_parameters(type="categorical", choices=["b", "a"], range=None)
+    assert grid_values(scope_of(choices, radius={"values": [200.0]}))["world"] == ["b", "a"]
+    subset = grid_values(scope_of(choices, radius={"values": [200.0]}, world={"values": ["a"]}))
     assert subset == {RADIUS: [200.0], "world": ["a"]}  # a categorical one's subset
 
 
 def test_a_grid_of_a_continuous_interval_is_refused_when_the_study_is_read() -> None:
     problem, study = split(two_parameters())
     study["optimization"]["strategy"] = {"name": "grid"}
-    message = "a grid takes each value of a finite domain: give the continuous parameter choices"
+    message = "a grid takes each value of a finite domain: give the continuous parameter values"
     with pytest.raises(StudyConfigError, match=message):
         study_of(parse_problem(problem), study["optimization"])
     # the grid itself refuses it too, should a scope of another strategy reach it
-    with pytest.raises(OptimizationError, match="radius is searched in continuous bounds"):
+    with pytest.raises(OptimizationError, match="radius is searched in a continuous range"):
         grid_values(scope_of(two_parameters()))
 
 
@@ -71,13 +71,13 @@ def test_a_grid_too_large_to_evaluate_is_refused_before_anything_is_made(
     tmp_path: Path,
 ) -> None:
     started = time.perf_counter()
-    huge = scope_of(two_parameters(), radius={"choices": [300.0]}, world={"bounds": [0, 10**15]})
+    huge = scope_of(two_parameters(), radius={"values": [300.0]}, world={"range": [0, 10**15]})
     with pytest.raises(OptimizationError, match=r"has 1000000000000001 points \(radius 1 by world"):
         grid_values(huge)  # sized from its domains: nothing of 10**15 values is made
     assert time.perf_counter() - started < 5
     wide = [100.0 + n * 0.004 for n in range(LIMIT // 2)]
     with pytest.raises(OptimizationError, match=r"has 15000 points \(radius 5000 by world 3\)"):
-        grid_values(scope_of(two_parameters(), radius={"choices": wide}))
+        grid_values(scope_of(two_parameters(), radius={"values": wide}))
     problem = tmp_path / "p.yaml"
     problem.write_text(yaml.safe_dump(two_parameters()))
     with pytest.raises(OptimizationError, match="more than 10000"):
@@ -91,7 +91,7 @@ def test_the_points_are_in_problem_order_the_last_parameter_varying_fastest(
     tmp_path: Path,
 ) -> None:
     problem = tmp_path / "p.yaml"
-    problem.write_text(yaml.safe_dump(two_parameters(bounds=[1, 2])))
+    problem.write_text(yaml.safe_dump(two_parameters(range=[1, 2])))
     grid = {RADIUS: [200.0, 300.0, 400.0]}
     report = optimize_problem(
         problem, [trade_off()], tmp_path / "s", trials=10, strategy="grid", grid=grid
@@ -184,7 +184,7 @@ def test_a_grid_with_fixed_values_searches_the_rest(tmp_path: Path) -> None:
 
 
 def test_the_grid_proposes_in_order_whatever_the_order_trials_end_in() -> None:
-    scope = scope_of(two_parameters(bounds=[1, 2]), radius={"choices": [200.0, 300.0]})
+    scope = scope_of(two_parameters(range=[1, 2]), radius={"values": [200.0, 300.0]})
     recorded = {"name": "grid", "values": {RADIUS: [200.0, 300.0], "world": [1, 2]}, "points": 4}
     grid = Grid(scope, recorded)
     proposals = []

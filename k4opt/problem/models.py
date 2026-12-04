@@ -198,35 +198,35 @@ class Parameter:
 
 @dataclass(frozen=True, slots=True)
 class Domain:
-    """The values a study searches of a parameter: an interval, ``bounds`` (inclusive, of a
-    continuous or integer parameter), or a finite set, ``choices`` (of any kind: for a continuous
+    """The values a study searches of a parameter: an interval, ``range`` (inclusive, of a
+    continuous or integer parameter), or a finite set, ``values`` (of any kind: for a continuous
     parameter, the representation it is searched through). Exactly one of them. Owned by a study;
     the values must be ones the parameter takes (:func:`k4opt.problem.candidate.validate_value`)."""
 
-    bounds: tuple[Number, Number] | None = None
-    choices: tuple[str | bool | Number, ...] | None = None
+    range: tuple[Number, Number] | None = None
+    values: tuple[str | bool | Number, ...] | None = None
 
     def __post_init__(self) -> None:
-        if (self.bounds is None) == (self.choices is None):
-            raise ValueError("a domain has bounds or choices, one of them")
-        if self.bounds is not None:
-            object.__setattr__(self, "bounds", tuple(self.bounds))
-        if self.choices is not None:
-            object.__setattr__(self, "choices", tuple(self.choices))
+        if (self.range is None) == (self.values is None):
+            raise ValueError("a domain has a range or values, one of them")
+        if self.range is not None:
+            object.__setattr__(self, "range", tuple(self.range))
+        if self.values is not None:
+            object.__setattr__(self, "values", tuple(self.values))
 
     @property
     def edges(self) -> tuple[str | bool | Number, ...]:
-        """What the domain's checks try: both ends of its bounds, or every one of its choices."""
-        if self.bounds is not None:
-            return self.bounds
-        assert self.choices is not None
-        return self.choices
+        """What the domain's checks try: both ends of its range, or every one of its values."""
+        if self.range is not None:
+            return self.range
+        assert self.values is not None
+        return self.values
 
     def to_dict(self) -> dict[str, object]:
-        if self.bounds is not None:
-            return {"bounds": list(self.bounds)}
-        assert self.choices is not None
-        return {"choices": list(self.choices)}
+        if self.range is not None:
+            return {"range": list(self.range)}
+        assert self.values is not None
+        return {"values": list(self.values)}
 
 
 def _one(items: list[object]) -> object:

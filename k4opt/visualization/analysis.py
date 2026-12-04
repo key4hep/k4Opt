@@ -343,11 +343,11 @@ def _margin(trial: TrialResult, name: str) -> float | None:
 def _dimension(
     parameter: Parameter, domain: Domain | None, trials: Sequence[TrialResult], called: Names
 ) -> dict[str, Any]:
-    """The axis of ``parameter``: the bounds of its search domain, or its choices in their
-    order (a categorical parameter's own if the study searches none of it)."""
+    """The axis of ``parameter``: the range of its search domain, or its values in their
+    order (a categorical parameter's choices if the study searches none of it)."""
     values = [t.candidate.get(parameter.name) for t in trials]
     label = _heading(called.parameter(parameter.name), parameter.unit)
-    choices_of = parameter.choices if domain is None else domain.choices
+    choices_of = parameter.choices if domain is None else domain.values
     if choices_of is not None:
         choices = list(choices_of)
         return {
@@ -357,8 +357,8 @@ def _dimension(
             "ticktext": [str(choice) for choice in choices],
             "range": [0, max(len(choices) - 1, 1)],
         }
-    if domain is not None and domain.bounds is not None:
-        return {"label": label, "values": values, "range": list(domain.bounds)}
+    if domain is not None and domain.range is not None:
+        return {"label": label, "values": values, "range": list(domain.range)}
     numbers = [v for v in values if isinstance(v, (int, float))]
     return {
         "label": label,

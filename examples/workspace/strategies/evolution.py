@@ -56,18 +56,18 @@ class OnePlusOne:
         self.index = labels.index(objective) if objective is not None else 0
         self.sign = 1 if study.objectives[self.index].direction == "minimize" else -1
         self.parameters = study.parameters
-        # the interval each parameter is searched in: its domain's bounds (study.domains)
-        self.bounds = {name: domain.bounds for name, domain in study.domains.items()}
-        if any(bounds is None for bounds in self.bounds.values()):
+        # the interval each parameter is searched in: its domain's range (study.domains)
+        self.ranges = {name: domain.range for name, domain in study.domains.items()}
+        if any(interval is None for interval in self.ranges.values()):
             raise ValueError(
-                "it searches parameters in bounds only; give each searched parameter bounds: "
+                "it searches parameters in a range only; give each searched parameter a range: "
                 "[low, high] in the study, or fix it"
             )
         self.min_sigma = min_sigma
         self.rng = random.Random(seed)
         self.sigma = sigma
         self.center = {
-            p.name: self._value(p, sum(self.bounds[p.name] or (0, 0)) / 2) for p in study.parameters
+            p.name: self._value(p, sum(self.ranges[p.name] or (0, 0)) / 2) for p in study.parameters
         }
         self.best: float | None = None  # the score of the center, once measured
         self.started = False  # whether the center itself was proposed
@@ -125,7 +125,7 @@ class OnePlusOne:
         """A point one Gaussian step from the center: reflected once at a bound, then clipped."""
         point = {}
         for parameter in self.parameters:
-            low, high = self.bounds[parameter.name] or (0, 0)
+            low, high = self.ranges[parameter.name] or (0, 0)
             value = self.center[parameter.name] + self.rng.gauss(0.0, self.sigma * (high - low))
             if value < low:
                 value = 2 * low - value

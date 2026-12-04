@@ -613,7 +613,7 @@ def test_a_problem_with_inner_levels_is_refused_for_a_strategy_of_ones_own(
     document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
     document["parameters"]["x"] = {
         "type": "continuous",
-        "bounds": [100.0, 600.0],
+        "range": [100.0, 600.0],
         "targets": {"evaluators": {"test.trade_off": "x"}},
     }
     simulation = {"executor": "ddsim", "events": 2, "seed": 1}

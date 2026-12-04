@@ -200,7 +200,7 @@ def _variants(
     parameters are, for messages: a base candidate (each parameter at its ``fixed`` value, else
     the first value of its search domain, else its default), then each parameter that sets an
     option of it or a value in its files at each other value its domain is tried at (the other
-    end of its bounds, every other of its choices), one at a time. Each is configured as a
+    end of its range, every other of its values), one at a time. Each is configured as a
     candidate of those values would be (:func:`configure`), so every destination of a parameter has
     its one value, as in any candidate. A reconstruction no parameter reaches is tried as the
     problem writes it, whatever the values. None if a parameter has no base value (a standalone

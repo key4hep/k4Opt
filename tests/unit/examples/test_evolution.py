@@ -76,9 +76,9 @@ def test_restored_from_its_checkpoint_it_goes_on_with_the_draws_it_would_have_ma
 def test_an_integer_parameter_takes_integers_and_a_categorical_one_is_refused(
     evolution: Any,
 ) -> None:
-    proposed = radii(drive(evolution(context(type="integer", bounds=[1, 9]), **SETTINGS), abs))
+    proposed = radii(drive(evolution(context(type="integer", range=[1, 9]), **SETTINGS), abs))
     assert all(float(radius).is_integer() and 1 <= radius <= 9 for radius in proposed)
-    with pytest.raises(ValueError, match="it searches parameters in bounds only"):
+    with pytest.raises(ValueError, match="it searches parameters in a range only"):
         evolution(context(type="categorical", choices=[100.0, 200.0]), **SETTINGS)
 
 

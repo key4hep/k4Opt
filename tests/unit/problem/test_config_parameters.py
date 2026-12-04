@@ -370,12 +370,12 @@ def test_a_value_must_fit_its_target(
     ("domain", "message"),
     [
         (
-            {"bounds": [0, 10]},
+            {"range": [0, 10]},
             "parameters.energy: at its bound 0, samples.gamma.generation.energy.value: must be "
             "positive, got 0",
         ),
         (
-            {"type": "integer", "bounds": [-3, 3]},
+            {"type": "integer", "range": [-3, 3]},
             "parameters.energy: at its bound -3, samples.gamma.generation.energy.value",
         ),
     ],
@@ -386,8 +386,8 @@ def test_a_stage_option_is_checked_at_each_end_of_the_domain(
     doc = energy(doc)
     doc["parameters"]["energy"] |= {key: value for key, value in domain.items() if key == "type"}
     parse_problem(doc)  # the problem takes any energy: which it searches is a study's
-    refused(doc, "energy", {"bounds": domain["bounds"]}, message)
-    searched(doc, "energy", {"bounds": [1, 10]})
+    refused(doc, "energy", {"range": domain["range"]}, message)
+    searched(doc, "energy", {"range": [1, 10]})
 
 
 def test_each_value_of_a_finite_domain_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
@@ -395,18 +395,18 @@ def test_each_value_of_a_finite_domain_is_checked_where_it_goes(doc: dict[str, A
     refused(
         doc,
         "energy",
-        {"choices": [5.0, -1.0]},
+        {"values": [5.0, -1.0]},
         "parameters.energy: at its choice -1.0, samples.gamma.generation.energy.value: must be "
         "positive",
     )
-    searched(doc, "energy", {"choices": [5.0, 50.0]})
+    searched(doc, "energy", {"values": [5.0, 50.0]})
 
 
 def test_each_choice_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
     del doc["samples"]["gamma"]["generation"]["particle"]
     add(doc, "p", {"generation": "particle"}, type="categorical", choices=["gamma", "-e"])
     # a study that searches every choice, or the bad one, is refused; one of the good is not
-    for domain in ({}, {"choices": ["-e"]}):
+    for domain in ({}, {"values": ["-e"]}):
         refused(
             doc,
             "p",
@@ -414,7 +414,7 @@ def test_each_choice_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
             "parameters.p: at its choice '-e', samples.gamma.generation.particle: must be a "
             "particle",
         )
-    searched(doc, "p", {"choices": ["gamma"]})
+    searched(doc, "p", {"values": ["gamma"]})
 
 
 def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[str, Any]) -> None:
@@ -431,9 +431,9 @@ def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[st
 @pytest.mark.parametrize(
     ("kind", "domain", "message"),
     [
-        ("integer", {"bounds": [0, 2**53 + 2]}, "every integer beyond 2**53"),
-        ("continuous", {"bounds": [0, 10**400]}, "cannot hold 1000"),
-        ("continuous", {"choices": [1.5, 2**60 + 1]}, "cannot hold 1152921504606846977"),
+        ("integer", {"range": [0, 2**53 + 2]}, "every integer beyond 2**53"),
+        ("continuous", {"range": [0, 10**400]}, "cannot hold 1000"),
+        ("continuous", {"values": [1.5, 2**60 + 1]}, "cannot hold 1152921504606846977"),
     ],
 )
 def test_a_number_read_as_a_double_must_be_one(

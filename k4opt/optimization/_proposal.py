@@ -124,7 +124,7 @@ class StudyContext:
     ``study`` id (the same whenever it opens: to name what the strategy keeps elsewhere, or to
     derive a seed), the ``parameters`` it searches, in problem order, as the problem defines them
     (kind, unit, title, what each sets, a categorical one's choices), the search domain of each
-    (``domains``, by name: :class:`~k4opt.problem.Domain`, ``bounds`` or ``choices``), the values
+    (``domains``, by name: :class:`~k4opt.problem.Domain`, ``range`` or ``values``), the values
     every trial has (``fixed``: those the study holds, the problem's defaults of the others and,
     below the top, those of the trial it was started for), the ``objectives`` its trials are judged
     by (label, direction, title), in the order of :attr:`Feedback.values`, its ``constraints`` and

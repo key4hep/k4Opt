@@ -170,11 +170,11 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
 
 
 def _choices(raw: object, path: str) -> tuple[str | bool | Number, ...]:
-    """A list of choices at ``path``: one or more, all of one kind (strings, booleans or
+    """A list of values at ``path`` (a parameter's choices, a study's values): one or more, all of one kind (strings, booleans or
     numbers), none twice."""
     items = _sequence(raw, path)
     if not items:
-        raise _fail(path, "must list at least one choice")
+        raise _fail(path, "must list at least one value")
     classes: set[str] = set()
     for index, item in enumerate(items):
         where = f"{path}[{index}]"
@@ -187,12 +187,12 @@ def _choices(raw: object, path: str) -> tuple[str | bool | Number, ...]:
             classes.add("number")
             _number(item, where)
         else:
-            raise _fail(where, f"choices must be strings, booleans or numbers, got {_show(item)}")
+            raise _fail(where, f"values must be strings, booleans or numbers, got {_show(item)}")
     if len(classes) > 1:
-        raise _fail(path, f"choices must all be of one kind, found {sorted(classes)}")
+        raise _fail(path, f"values must all be of one kind, found {sorted(classes)}")
     for index, item in enumerate(items):
         if item in items[:index]:
-            raise _fail(f"{path}[{index}]", f"duplicate choice {_show(item)}")
+            raise _fail(f"{path}[{index}]", f"duplicate value {_show(item)}")
     return tuple(items)
 
 

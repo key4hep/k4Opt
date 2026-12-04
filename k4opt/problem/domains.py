@@ -2,9 +2,10 @@
 against the problem.
 
 A parameter of a problem says which values exist (its kind, a categorical parameter's choices);
-a study says which it searches (:class:`~k4opt.problem.models.Domain`): ``bounds`` of a continuous
-or integer parameter, or ``choices``, a finite set of any kind of parameter (a categorical
-parameter's own, or a subset of them; for a number, the representation it is searched through).
+a study says which it searches (:class:`~k4opt.problem.models.Domain`): a ``range`` of a
+continuous or integer parameter, or ``values``, a finite set of any kind of parameter (a
+categorical parameter's choices, or a subset of them; for a number, the representation it is
+searched through).
 :func:`domain_of` reads one, :func:`check_domains` checks that every value a domain holds can be
 written where its parameter sends it: as a double exactly where a destination reads one, and as
 an option its stage's executor takes, at each end of an interval and at every value of a set;
@@ -35,35 +36,35 @@ from k4opt.program import ProgramError
 
 
 def domain_of(parameter: Parameter, raw: object, path: str) -> Domain:
-    """The search domain ``raw`` (at ``path``) of ``parameter``: ``{bounds: [low, high]}`` of a
-    continuous or integer one, ``{choices: [...]}`` of any, each a value it takes, or ``{}`` (or
+    """The search domain ``raw`` (at ``path``) of ``parameter``: ``{range: [low, high]}`` of a
+    continuous or integer one, ``{values: [...]}`` of any, each a value it takes, or ``{}`` (or
     nothing) for every choice of a categorical one. Raises :class:`ProblemConfigError`."""
-    m = _mapping({} if raw is None else raw, path, ("bounds", "choices"))
-    if "bounds" in m and "choices" in m:
-        raise _fail(path, "needs one of bounds: (an interval) and choices: (a set of values)")
-    if "bounds" in m:
+    m = _mapping({} if raw is None else raw, path, ("range", "values"))
+    if "range" in m and "values" in m:
+        raise _fail(path, "needs one of range: (an interval) and values: (a set of values)")
+    if "range" in m:
         if parameter.kind == "categorical":
-            raise _fail(f"{path}.bounds", "a categorical parameter is searched by its choices")
-        return Domain(bounds=_bounds(m["bounds"], f"{path}.bounds", parameter.kind))
-    if "choices" in m:
-        choices = _choices(m["choices"], f"{path}.choices")
-        for index, choice in enumerate(choices):
+            raise _fail(f"{path}.range", "a categorical parameter is searched by its values")
+        return Domain(range=_range(m["range"], f"{path}.range", parameter.kind))
+    if "values" in m:
+        values = _choices(m["values"], f"{path}.values")
+        for index, value in enumerate(values):
             try:
-                validate_value(parameter, choice)
+                validate_value(parameter, value)
             except CandidateError as exc:
                 why = str(exc).partition(": ")[2] or str(exc)
-                raise _fail(f"{path}.choices[{index}]", f"not a value it takes: {why}") from None
-        return Domain(choices=choices)
+                raise _fail(f"{path}.values[{index}]", f"not a value it takes: {why}") from None
+        return Domain(values=values)
     if parameter.choices is None:
         article = "an" if parameter.kind == "integer" else "a"
         raise _fail(
             path,
-            f"{article} {parameter.kind} parameter needs bounds: [low, high] or choices: [...]",
+            f"{article} {parameter.kind} parameter needs range: [low, high] or values: [...]",
         )
-    return Domain(choices=parameter.choices)
+    return Domain(values=parameter.choices)
 
 
-def _bounds(raw: object, path: str, kind: str) -> tuple[Number, Number]:
+def _range(raw: object, path: str, kind: str) -> tuple[Number, Number]:
     items = _sequence(raw, path)
     if len(items) != 2:
         raise _fail(path, f"must be [low, high], got {len(items)} item(s)")
@@ -91,7 +92,7 @@ def check_values(spec: ProblemSpec, values: Mapping[str, Scalar], where: str) ->
             validate_value(parameter, value)
         except CandidateError as exc:
             raise _fail(path, str(exc).partition(": ")[2] or str(exc)) from None
-        domain = Domain(choices=(value,))
+        domain = Domain(values=(value,))
         if any(
             isinstance(destination, (GeometryDestination, StageDestination))
             for destination in parameter.targets
@@ -123,8 +124,8 @@ def check_domains(spec: ProblemSpec, domains: Mapping[str, Domain]) -> None:
 def _check_exact(parameter: Parameter, domain: Domain, path: str, *, held: bool = False) -> None:
     what = "the value" if held else "the domain"
     reason = "is written as text the destination reads as a double, which cannot hold"
-    if parameter.kind == "integer" and domain.bounds is not None:
-        if max(abs(bound) for bound in domain.bounds) > _EXACT_INTEGERS:
+    if parameter.kind == "integer" and domain.range is not None:
+        if max(abs(end) for end in domain.range) > _EXACT_INTEGERS:
             raise _fail(path, f"{what} {reason} every integer beyond 2**53")
         return
     for number in (value for value in domain.edges if _is_number(value)):
@@ -152,6 +153,6 @@ def _check_options(
                 try:
                     executor.options(written, pending - {destination.option})
                 except ProgramError as exc:
-                    end = "bound" if domain.bounds is not None else "choice"
+                    end = "end" if domain.range is not None else "value"
                     at = f"{edge!r}" if held else f"at its {end} {edge!r}"
                     raise ProblemConfigError(f"{path}: {at}, samples.{sample}.{exc}") from exc

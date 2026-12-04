@@ -10,6 +10,7 @@
 #   k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --output runs/cld-ecal-granularity
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per candidate on one core.
+
 schema_version: k4opt.problem/v1alpha1
 name: cld-ecal-granularity
 

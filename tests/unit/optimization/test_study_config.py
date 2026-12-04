@@ -36,8 +36,8 @@ THRESHOLD = {
     "targets": {"evaluators": {"calo.single_particle_shower": "threshold"}},
 }
 SCHEMA = "k4opt.study/v1alpha1"
-CELLS = {"bounds": [4.0, 8.0]}
-CUT = {"bounds": [0.1, 1.0]}
+CELLS = {"range": [4.0, 8.0]}
+CUT = {"range": [0.1, 1.0]}
 
 
 @pytest.fixture
@@ -91,7 +91,7 @@ def test_a_nested_study_has_its_levels_and_their_criteria(
     study = parse(nested)
     (objective,) = study.objectives
     assert objective.metric == "a.rms"
-    cells, cut = Domain(bounds=(4.0, 8.0)), Domain(bounds=(0.1, 1.0))
+    cells, cut = Domain(range=(4.0, 8.0)), Domain(range=(0.1, 1.0))
     assert study.optimization == Level(
         {"ecal_cell_size": cells}, inner=Level({"threshold": cut}, trials=5, objective=objective)
     )
@@ -114,9 +114,9 @@ def test_a_nested_study_has_its_levels_and_their_criteria(
         "fixed": {},
         "objectives": [objective.to_dict()],
         "constraints": [c.to_dict() for c in study.constraints],
-        "parameters": {"ecal_cell_size": {"bounds": [4.0, 8.0]}},
+        "parameters": {"ecal_cell_size": {"range": [4.0, 8.0]}},
         "inner": {
-            "parameters": {"threshold": {"bounds": [0.1, 1.0]}},
+            "parameters": {"threshold": {"range": [0.1, 1.0]}},
             "trials": 5,
             "objective": objective.to_dict(),
         },
@@ -155,23 +155,23 @@ def test_a_search_domain_is_an_interval_or_a_set_of_values_the_parameter_takes(
     }
     del problem["samples"]["gamma"]["simulation"]["physics.list"]
     # a continuous parameter searched through a finite set: the problem is unchanged
-    study = parse(flat(parameters={"ecal_cell_size": {"choices": [4, 5.5]}, "threshold": CUT}))
-    assert study.domains(0)["ecal_cell_size"] == Domain(choices=(4, 5.5))
+    study = parse(flat(parameters={"ecal_cell_size": {"values": [4, 5.5]}, "threshold": CUT}))
+    assert study.domains(0)["ecal_cell_size"] == Domain(values=(4, 5.5))
     every = parse(flat(parameters={"physics": {}}) | {"fixed": {"threshold": 0.3}})
-    assert every.domains(0)["physics"] == Domain(choices=("FTFP_BERT", "QGSP_BERT"))
+    assert every.domains(0)["physics"] == Domain(values=("FTFP_BERT", "QGSP_BERT"))
     subset = parse(
-        flat(parameters={"physics": {"choices": ["QGSP_BERT"]}}) | {"fixed": {"threshold": 0.3}}
+        flat(parameters={"physics": {"values": ["QGSP_BERT"]}}) | {"fixed": {"threshold": 0.3}}
     )
-    assert subset.domains(0)["physics"] == Domain(choices=("QGSP_BERT",))
+    assert subset.domains(0)["physics"] == Domain(values=("QGSP_BERT",))
     for searched, message in (
         (
-            {"physics": {"choices": ["QBBC"]}},
-            "optimization.parameters.physics.choices[0]: not a value it takes",
+            {"physics": {"values": ["QBBC"]}},
+            "optimization.parameters.physics.values[0]: not a value it takes",
         ),
-        ({"physics": {"bounds": [0, 1]}}, "a categorical parameter is searched by its choices"),
-        ({"threshold": {}}, "a continuous parameter needs bounds: [low, high] or choices: [...]"),
-        ({"threshold": {"bounds": [1.0, 0.1]}}, "optimization.parameters.threshold.bounds"),
-        ({"threshold": {"bounds": [0.1, 1.0], "choices": [0.5]}}, "needs one of bounds:"),
+        ({"physics": {"range": [0, 1]}}, "a categorical parameter is searched by its choices"),
+        ({"threshold": {}}, "a continuous parameter needs range: [low, high] or values: [...]"),
+        ({"threshold": {"range": [1.0, 0.1]}}, "optimization.parameters.threshold.range"),
+        ({"threshold": {"range": [0.1, 1.0], "values": [0.5]}}, "needs one of range:"),
     ):
         reject(parse, flat(parameters=searched) | {"fixed": {"ecal_cell_size": 5.0}}, message)
 
@@ -180,7 +180,7 @@ def test_the_problem_means_the_same_whatever_study_reads_it(
     tmp_path: Path, parse: Any, nested: dict[str, Any]
 ) -> None:
     one = parse(flat())
-    other = parse(flat(parameters={"ecal_cell_size": {"choices": [5.0]}, "threshold": CUT}))
+    other = parse(flat(parameters={"ecal_cell_size": {"values": [5.0]}, "threshold": CUT}))
     deep = parse(nested)
     alone = read_problem(tmp_path / "problem.yaml")
     assert one.problem == other.problem == deep.problem == alone
@@ -230,7 +230,7 @@ def test_three_levels(parse: Any, problem: dict[str, Any], nested: dict[str, Any
 def test_strategies_and_their_settings(parse: Any) -> None:
     grid = parse(
         flat(
-            parameters={"ecal_cell_size": {"choices": [5.0, 6.0]}, "threshold": {"choices": [0.5]}},
+            parameters={"ecal_cell_size": {"values": [5.0, 6.0]}, "threshold": {"values": [0.5]}},
             strategy={"name": "grid"},
         )
     )
@@ -473,7 +473,7 @@ def test_a_held_value_its_destination_refuses_is_refused_before_anything_runs(
     reject(
         parsed,
         flat(
-            parameters={"ecal_cell_size": CELLS, "threshold": CUT, "energy": {"bounds": [-10, 10]}}
+            parameters={"ecal_cell_size": CELLS, "threshold": CUT, "energy": {"range": [-10, 10]}}
         ),
         "parameters.energy: at its bound -10, samples.gamma.generation.energy.value",
     )
@@ -522,7 +522,7 @@ def test_a_recorded_study_holds_every_parameter_once(parse: Any, nested: dict[st
         study, strategy=StrategySpec("optuna"), problem_path=None, problem_root=None, root=None
     )
     twice = copy.deepcopy(recorded)
-    twice["parameters"] = {"threshold": {"bounds": [0.1, 1.0]}}  # searched by both levels
+    twice["parameters"] = {"threshold": {"range": [0.1, 1.0]}}  # searched by both levels
     with pytest.raises(StudyConfigError, match=re.escape("is in optimization.parameters already")):
         recorded_study(study.problem, twice, {"name": "optuna"})
     held_and_searched = copy.deepcopy(recorded) | {"fixed": {"threshold": 0.5}}
@@ -568,7 +568,7 @@ def test_an_inner_study_holds_what_it_inherits_in_the_domain_of_the_level_above(
     # a value the parameter takes, but no candidate of the level above could have given it
     with pytest.raises(
         OptimizationError,
-        match=re.escape("fixed: ecal_cell_size: 100.0 is outside the bounds [4.0, 8.0]"),
+        match=re.escape("fixed: ecal_cell_size: 100.0 is outside the range [4.0, 8.0]"),
     ):
         StudyScope.of(study, {"ecal_cell_size": 100.0}, level=1, parent=parent)
 

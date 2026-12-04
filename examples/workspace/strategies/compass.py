@@ -59,11 +59,11 @@ class CompassSearch:
         prefer: str | None = None,
         prefer_direction: str = "minimize",
     ) -> None:
-        # the interval each parameter is searched in: its domain's bounds (study.domains)
-        self.bounds = {name: domain.bounds for name, domain in study.domains.items()}
-        if any(bounds is None for bounds in self.bounds.values()):
+        # the interval each parameter is searched in: its domain's range (study.domains)
+        self.ranges = {name: domain.range for name, domain in study.domains.items()}
+        if any(interval is None for interval in self.ranges.values()):
             raise ValueError(
-                "it searches parameters in bounds only; give each searched parameter bounds: "
+                "it searches parameters in a range only; give each searched parameter a range: "
                 "[low, high] in the study, or fix it"
             )
         labels = [o.label for o in study.objectives]
@@ -148,14 +148,14 @@ class CompassSearch:
         self.round, self.queue = [], []
 
     def _low(self, name: str) -> float:
-        bounds = self.bounds[name]
-        assert bounds is not None  # checked when it was made
-        return bounds[0]
+        interval = self.ranges[name]
+        assert interval is not None  # checked when it was made
+        return interval[0]
 
     def _high(self, name: str) -> float:
-        bounds = self.bounds[name]
-        assert bounds is not None
-        return bounds[1]
+        interval = self.ranges[name]
+        assert interval is not None
+        return interval[1]
 
     def _neighbors(self) -> list[dict[str, float | int]]:
         found = []

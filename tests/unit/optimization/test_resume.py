@@ -79,8 +79,8 @@ def _edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
 
 
 PROBLEM_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
-    "bounds": (
-        lambda d: d["parameters"][RADIUS].update(bounds=[100.0, 500.0]),
+    "range": (
+        lambda d: d["parameters"][RADIUS].update(range=[100.0, 500.0]),
         "the study's search domains changed",
     ),
     "direction": (
@@ -106,7 +106,7 @@ def test_a_study_does_not_resume_with_its_parameters_in_another_order(tmp_path: 
     document["parameters"]["world"] = {
         "targets": {"geometry": "world_side"},
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
     }
     problem, output = tmp_path / "problem.yaml", tmp_path / "s"
     problem.write_text(yaml.safe_dump(document, sort_keys=False))

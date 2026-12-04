@@ -726,7 +726,7 @@ def test_a_candidate_a_reconstruction_does_not_take_is_rejected_and_read_back(
     job.mkdir()
     (job / "CLDReconstruction.py").write_text("# the job\n")
     path = write_problem(
-        parameter={"targets": {"reconstruction": "cms"}, "type": "integer", "bounds": [240, 242]},
+        parameter={"targets": {"reconstruction": "cms"}, "type": "integer", "range": [240, 242]},
         evaluators=[
             {
                 "name": "test.reco_cells",

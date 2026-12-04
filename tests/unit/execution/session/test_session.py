@@ -919,7 +919,7 @@ def test_a_session_keeps_the_problem_it_loaded(
     session = EvaluationSession.open(problem_file, [cell_count()])
     definition = session.spec.to_dict()
     doc = yaml.safe_load(problem_file.read_text())
-    doc["parameters"][RADIUS]["bounds"] = [100.0, 200.0]  # an edit during a campaign
+    doc["parameters"][RADIUS]["range"] = [100.0, 200.0]  # an edit during a campaign
     problem_file.write_text(yaml.safe_dump(doc))
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
     assert outcome.summary["problem"]["definition"] == definition  # type: ignore[index]

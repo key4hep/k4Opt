@@ -8,6 +8,7 @@
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate
 # on one core.
+
 schema_version: k4opt.problem/v1alpha1
 name: cld-ecal-photon-energies
 
@@ -32,6 +33,7 @@ stages:
       theta: [80, 100]
       phi: [0, 360]
       unit: deg
+
   simulation:
     events: 1000
     physics.list: FTFP_BERT
@@ -41,13 +43,18 @@ samples:
   gamma_10gev:
     title: 10 GeV γ
     generation:
-      energy: {value: 10, unit: GeV}
+      energy:
+        value: 10
+        unit: GeV
     simulation:
       seed: 42
+
   gamma_50gev:
     title: 50 GeV γ
     generation:
-      energy: {value: 50, unit: GeV}
+      energy:
+        value: 50
+        unit: GeV
     simulation:
       seed: 43
 

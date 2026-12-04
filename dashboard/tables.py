@@ -31,14 +31,14 @@ WITHOUT_RESULT = ("invalid", "failed", "rejected", "malformed", "unscored", "int
 
 
 def domain(parameter: Parameter, searched: Domain | None = None) -> str:
-    """The values ``parameter`` is searched in (``searched``, the study's domain: its choices or
-    bounds), or the values it takes."""
-    choices = parameter.choices if searched is None else searched.choices
-    if choices is not None:
-        return ", ".join(map(str, choices))
-    if searched is None or searched.bounds is None:
+    """The values ``parameter`` is searched in (``searched``, the study's domain: its values or
+    range), or the values it takes."""
+    values = parameter.choices if searched is None else searched.values
+    if values is not None:
+        return ", ".join(map(str, values))
+    if searched is None or searched.range is None:
         return f"any {parameter.kind}"
-    low, high = searched.bounds
+    low, high = searched.range
     return f"[{low}, {high}]"
 
 

@@ -142,7 +142,7 @@ def study_file(problem_file: Path) -> Path:
         "schema_version": "k4opt.study/v1alpha1",
         "problem": problem_file.name,
         "optimization": {
-            "parameters": {"ecal_cell_size": {"bounds": [5.0, 5.1]}},
+            "parameters": {"ecal_cell_size": {"range": [5.0, 5.1]}},
             "objectives": [
                 {"stage": "reconstruction", "metric": "pfo.energy", "direction": "minimize"}
             ],

@@ -155,7 +155,7 @@ def test_a_grid_scans_the_cell_size_in_order_without_optuna(
     grid = study_of(
         workspace,
         "test-grid",
-        "  parameters:\n    ecal_cell_size: {choices: [5, 10]}\n  strategy: {name: grid}\n",
+        "  parameters:\n    ecal_cell_size: {values: [5, 10]}\n  strategy: {name: grid}\n",
     )
     first = optimize(grid, output, "--trials", "1")
     assert "grid: 2 points: ecal_cell_size 5.0, 10.0" in first and "trials:   1: 1 valid" in first
@@ -183,7 +183,7 @@ def test_the_documented_compass_search_runs_on_cld_resumes_and_reads_back_withou
     compass = study_of(
         root,
         "test-compass",
-        "  parameters:\n    ecal_cell_size: {bounds: [2.5, 20.0]}\n"
+        "  parameters:\n    ecal_cell_size: {range: [2.5, 20.0]}\n"
         "  strategy:\n    implementation: strategies/compass.py:CompassSearch\n"
         "    settings: !include strategies/compass.yaml\n",
     )

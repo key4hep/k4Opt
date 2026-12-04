@@ -57,7 +57,7 @@ def nested(write_problem: Callable[..., Path]) -> Path:
     document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
     document["parameters"]["x"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
         "targets": {"evaluators": {"test.candidate_check": "x"}},
     }
     document["samples"] = {
@@ -216,7 +216,7 @@ def test_the_json_form_reads_back_whatever_the_order_of_its_keys(
     document = yaml.safe_load(nested.read_text())
     document["parameters"]["r"] = {  # never x, so never rejected: a second inner value
         "type": "continuous",
-        "bounds": [10.0, 20.0],
+        "range": [10.0, 20.0],
         "targets": {"evaluators": {"test.candidate_check": "reject"}},
     }
     document["optimization"]["inner"]["parameters"] = ["x", "r"]
@@ -296,7 +296,7 @@ def three_levels(nested: Path) -> Path:
     document = yaml.safe_load(nested.read_text())
     document["parameters"]["z"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
         "targets": {"evaluators": {"test.trade_off": "x"}},
     }
     document["evaluators"].append({"name": "test.trade_off", "version": "1"})
@@ -844,7 +844,7 @@ def test_an_inner_study_that_shares_no_stage_asks_for_its_trials_at_once(
     document = yaml.safe_load(nested.read_text())
     document["parameters"]["x"] = {  # the energy of the gun: each trial simulates its own
         "type": "continuous",
-        "bounds": [5.0, 10.0],
+        "range": [5.0, 10.0],
         "unit": "GeV",
         "targets": {"generation": "energy"},
     }
@@ -874,7 +874,7 @@ def repeated(nested: Path) -> Path:
     document["evaluators"].append({"name": "test.trade_off", "version": "1", "as": "outer"})
     document["parameters"]["y"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
         "targets": {"evaluators": {"outer": "x"}},
     }
     document["optimization"]["parameters"] = [RADIUS, "y"]
@@ -1000,7 +1000,7 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
     del document["samples"]["gamma"]["generation"]["energy"]
     document["parameters"]["z"] = {
         "type": "continuous",
-        "bounds": [5.0, 10.0],
+        "range": [5.0, 10.0],
         "unit": "GeV",
         "targets": {"generation": {"option": "energy", "samples": ["gamma"]}},
     }

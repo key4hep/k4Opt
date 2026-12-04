@@ -3,14 +3,33 @@
 #
 #   k4opt optimize examples/workspace/studies/cld-pi0-explore.yaml --workers 8 \
 #       --output runs/cld-pi0-explore
+
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-pi0.yaml
+
 optimization:
   parameters:
-    ecal_cell_size: {bounds: [2.5, 20.0]}
-    ecal_mip_threshold: {bounds: [0.1, 4.0]}
+    ecal_cell_size:
+      range: [2.5, 20.0]
+    ecal_mip_threshold:
+      range: [0.1, 4.0]
+
   objectives:
-    - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, title: π⁰ photons resolved, direction: maximize}
-    - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, title: Readout channels, direction: minimize}
-  strategy: {name: optuna, settings: {seed: 42}}
+    - evaluator: pi0
+      stage: reconstruction
+      metric: pi0.resolved
+      title: π⁰ photons resolved
+      direction: maximize
+
+    - evaluator: readout
+      stage: geometry
+      metric: ecal_barrel.channels
+      title: Readout channels
+      direction: minimize
+
+  strategy:
+    name: optuna
+    settings:
+      seed: 42
+
   trials: 40

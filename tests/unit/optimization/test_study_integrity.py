@@ -71,7 +71,7 @@ def traded(tmp_path: Path) -> Path:
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
         "optimization": {
-            "parameters": {"radius": {"choices": [200.0, 300.0]}, "layers": {"bounds": [1, 2]}},
+            "parameters": {"radius": {"values": [200.0, 300.0]}, "layers": {"range": [1, 2]}},
             "objectives": [TRADE | {"metric": "a", "direction": "minimize"}],
             "strategy": {"name": "grid"},
         },
@@ -133,7 +133,7 @@ def test_a_record_whose_implementation_declares_otherwise_is_not_the_study_s(
     ("name", "value", "message"),
     [
         ("radius", 250.0, "radius: 250.0 is not one of [200.0, 300.0]"),  # a continuous choice
-        ("layers", 3, "layers: 3 is outside the bounds [1, 2]"),  # an integer interval
+        ("layers", 3, "layers: 3 is outside the range [1, 2]"),  # an integer interval
     ],
 )
 def test_a_published_trial_outside_the_study_s_domains_is_refused(
@@ -207,11 +207,11 @@ def test_a_nested_study_resumed_with_other_titles_reads_back(
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
         "optimization": {
-            "parameters": {"radius": {"choices": [200.0, 300.0]}},
+            "parameters": {"radius": {"values": [200.0, 300.0]}},
             "objectives": [cells | {"direction": "minimize", "title": "Hit cells"}],
             "strategy": {"name": "grid"},
             "inner": {
-                "parameters": {"x": {"choices": [1.5, 1.0]}},
+                "parameters": {"x": {"values": [1.5, 1.0]}},
                 "trials": 2,
                 "objective": seen | {"title": "Seen"},
             },

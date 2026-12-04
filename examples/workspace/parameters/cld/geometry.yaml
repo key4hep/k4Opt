@@ -4,6 +4,7 @@
 
 # CLD uses 5.1 mm. It sets the cell size of the evaluator bound as readout too, which counts the
 # channels.
+
 ecal_cell_size:
   title: ECAL cell size
   type: continuous

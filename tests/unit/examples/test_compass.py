@@ -136,17 +136,17 @@ def test_told_its_trials_again_it_goes_on_where_it_was(compass: Any) -> None:
 def test_an_integer_parameter_takes_integers_and_a_categorical_one_is_refused(
     compass: Any,
 ) -> None:
-    proposed = radii(drive(compass(context(type="integer", bounds=[1, 9])), lambda r: -r))
+    proposed = radii(drive(compass(context(type="integer", range=[1, 9])), lambda r: -r))
     assert all(float(radius).is_integer() for radius in proposed) and max(proposed) == 9
-    with pytest.raises(ValueError, match="it searches parameters in bounds only"):
+    with pytest.raises(ValueError, match="it searches parameters in a range only"):
         compass(context(type="categorical", choices=[100.0, 200.0]))
 
 
-@pytest.mark.parametrize("bounds", [[0, 1], [1, 2], [0, 2], [5, 6], [-1, 1]])
-def test_a_narrow_integer_range_is_searched_whole(compass: Any, bounds: list[int]) -> None:
+@pytest.mark.parametrize("interval", [[0, 1], [1, 2], [0, 2], [5, 6], [-1, 1]])
+def test_a_narrow_integer_range_is_searched_whole(compass: Any, interval: list[int]) -> None:
     # a step of a quarter of the range rounds to no move at all: it moves by one integer at least
-    proposed = radii(drive(compass(context(type="integer", bounds=bounds)), lambda r: r))
-    assert sorted(set(proposed)) == list(range(bounds[0], bounds[1] + 1))
+    proposed = radii(drive(compass(context(type="integer", range=interval)), lambda r: r))
+    assert sorted(set(proposed)) == list(range(interval[0], interval[1] + 1))
 
 
 def test_within_a_step_of_its_objective_the_measurement_it_prefers_decides(compass: Any) -> None:

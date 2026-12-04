@@ -10,8 +10,8 @@ proposes what one that kept Optuna's study on disk would have proposed, and a se
 anywhere loses nothing of it. ``study.json`` records the sampler, its seed and the distributions
 (:func:`config`); a resume needs the same, and the same version of Optuna.
 
-Each parameter becomes one distribution (:func:`search_space`): continuous uniformly between its
-bounds, integer every integer between them, categorical one of its choices. A trial is told its
+Each parameter becomes one distribution (:func:`search_space`): continuous uniformly in its
+range, integer every integer in it, one searched in values (categorical or not) one of them. A trial is told its
 objective values and the normalized margin of each limit as its constraint value; one without
 values (invalid, failed, rejected, ...) is FAIL, which TPE ignores.
 """
@@ -63,10 +63,10 @@ def _float_bound(name: str, value: int | float) -> float:
 def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, BaseDistribution]:
     """The distribution of each parameter searched in ``domains`` (by name), in problem order.
 
-    A parameter searched in bounds is sampled uniformly between them, with no log scale and no
-    step; continuous bounds must be floats exactly, and so must their range; integer bounds must
-    stay within 2**53, below which the sampler's floats hold every integer. A parameter searched
-    in choices (categorical, or a finite set of numbers) takes one of them, as the study gives
+    A parameter searched in a range is sampled uniformly in it, with no log scale and no step;
+    the ends of a continuous range must be floats exactly, and so must its width; an integer range
+    must stay within 2**53, below which the sampler's floats hold every integer. A parameter
+    searched in values (categorical, or a finite set of numbers) takes one of them, as the study gives
     them: a whole number stays the integer it is, which no float rounds into its neighbor.
     """
     space: dict[str, BaseDistribution] = {}
@@ -75,15 +75,15 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
         domain = domains.get(name)
         if domain is None:
             continue
-        if domain.choices is not None:
-            space[name] = CategoricalDistribution(list(domain.choices))
+        if domain.values is not None:
+            space[name] = CategoricalDistribution(list(domain.values))
             continue
-        assert domain.bounds is not None
-        low, high = domain.bounds
+        assert domain.range is not None
+        low, high = domain.range
         if parameter.kind == "integer":
             if max(abs(low), abs(high)) > _EXACT_INTEGERS:
                 raise OptimizationError(
-                    f"{name}: integer bounds beyond 2**53 in magnitude cannot be sampled exactly"
+                    f"{name}: an integer range beyond 2**53 in magnitude cannot be sampled exactly"
                 )
             space[name] = IntDistribution(int(low), int(high))
             continue

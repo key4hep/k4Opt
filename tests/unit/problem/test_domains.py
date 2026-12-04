@@ -28,15 +28,15 @@ def read(parameter: Parameter, raw: object) -> Domain:
 @pytest.mark.parametrize(
     ("parameter", "raw", "domain"),
     [
-        (CELL, {"bounds": [2.5, 20]}, Domain(bounds=(2.5, 20))),
-        (LAYERS, {"bounds": [10, 60]}, Domain(bounds=(10, 60))),
+        (CELL, {"range": [2.5, 20]}, Domain(range=(2.5, 20))),
+        (LAYERS, {"range": [10, 60]}, Domain(range=(10, 60))),
         # a continuous parameter searched through a finite set: the problem is unchanged
-        (CELL, {"choices": [2.5, 5.1, 10]}, Domain(choices=(2.5, 5.1, 10))),
-        (LAYERS, {"choices": [20, 40]}, Domain(choices=(20, 40))),
+        (CELL, {"values": [2.5, 5.1, 10]}, Domain(values=(2.5, 5.1, 10))),
+        (LAYERS, {"values": [20, 40]}, Domain(values=(20, 40))),
         # a categorical parameter: all its choices, or some of them
-        (MODE, {}, Domain(choices=("fast", "slow", "safe"))),
-        (MODE, None, Domain(choices=("fast", "slow", "safe"))),
-        (MODE, {"choices": ["safe", "fast"]}, Domain(choices=("safe", "fast"))),
+        (MODE, {}, Domain(values=("fast", "slow", "safe"))),
+        (MODE, None, Domain(values=("fast", "slow", "safe"))),
+        (MODE, {"values": ["safe", "fast"]}, Domain(values=("safe", "fast"))),
     ],
 )
 def test_a_domain_is_an_interval_or_a_finite_set(
@@ -50,35 +50,35 @@ def test_a_domain_is_an_interval_or_a_finite_set(
 @pytest.mark.parametrize(
     ("parameter", "raw", "message"),
     [
-        (CELL, {}, "a continuous parameter needs bounds: [low, high] or choices: [...]"),
-        (LAYERS, None, "an integer parameter needs bounds"),
-        (CELL, {"bounds": [1, 2], "choices": [1]}, "needs one of bounds: (an interval) and"),
-        (CELL, {"range": [1, 2]}, "unknown key(s) ['range']"),
+        (CELL, {}, "a continuous parameter needs range: [low, high] or values: [...]"),
+        (LAYERS, None, "an integer parameter needs range"),
+        (CELL, {"range": [1, 2], "values": [1]}, "needs one of range: (an interval) and"),
+        (CELL, {"bounds": [1, 2]}, "unknown key(s) ['bounds']"),
         (CELL, [1, 2], "must be a mapping, got list"),
-        (MODE, {"bounds": [1, 2]}, "bounds: a categorical parameter is searched by its choices"),
-        # bounds
-        (CELL, {"bounds": [8, 4]}, "low must be smaller than high, got [8, 4]"),
-        (CELL, {"bounds": [4, 4]}, "low must be smaller than high"),
-        (CELL, {"bounds": [1]}, "must be [low, high], got 1 item"),
-        (CELL, {"bounds": [1, 2, 3]}, "must be [low, high], got 3 item"),
-        (CELL, {"bounds": "1,2"}, "bounds: must be a list"),
-        (CELL, {"bounds": [1, float("inf")]}, "bounds[1]: must be finite"),
-        (CELL, {"bounds": [float("nan"), 1]}, "bounds[0]: must be finite"),
-        (CELL, {"bounds": [True, 2]}, "bounds[0]: must be a number, got bool"),
-        (CELL, {"bounds": ["1", 2]}, "bounds[0]: must be a number, got str"),
-        (CELL, {"bounds": [10**400, 1.5]}, "low must be smaller than high"),
+        (MODE, {"range": [1, 2]}, "range: a categorical parameter is searched by its values"),
+        # a range
+        (CELL, {"range": [8, 4]}, "low must be smaller than high, got [8, 4]"),
+        (CELL, {"range": [4, 4]}, "low must be smaller than high"),
+        (CELL, {"range": [1]}, "must be [low, high], got 1 item"),
+        (CELL, {"range": [1, 2, 3]}, "must be [low, high], got 3 item"),
+        (CELL, {"range": "1,2"}, "range: must be a list"),
+        (CELL, {"range": [1, float("inf")]}, "range[1]: must be finite"),
+        (CELL, {"range": [float("nan"), 1]}, "range[0]: must be finite"),
+        (CELL, {"range": [True, 2]}, "range[0]: must be a number, got bool"),
+        (CELL, {"range": ["1", 2]}, "range[0]: must be a number, got str"),
+        (CELL, {"range": [10**400, 1.5]}, "low must be smaller than high"),
         # an integer parameter is searched in integers, exactly
-        (LAYERS, {"bounds": [1, 3.5]}, "bounds[1]: must be an integer, got float"),
-        (LAYERS, {"bounds": [1.0, 3]}, "bounds[0]: must be an integer, got float"),
-        (LAYERS, {"bounds": [False, 3]}, "bounds[0]: must be an integer, got bool"),
-        (LAYERS, {"choices": [20, 40.5]}, "choices[1]: not a value it takes: expected an integer"),
+        (LAYERS, {"range": [1, 3.5]}, "range[1]: must be an integer, got float"),
+        (LAYERS, {"range": [1.0, 3]}, "range[0]: must be an integer, got float"),
+        (LAYERS, {"range": [False, 3]}, "range[0]: must be an integer, got bool"),
+        (LAYERS, {"values": [20, 40.5]}, "values[1]: not a value it takes: expected an integer"),
         # a set of values the parameter takes, each once, of one kind
-        (MODE, {"choices": ["fast", "turbo"]}, "choices[1]: not a value it takes: 'turbo' is not"),
-        (MODE, {"choices": []}, "choices: must list at least one choice"),
-        (MODE, {"choices": ["fast", "fast"]}, "choices[1]: duplicate choice 'fast'"),
-        (SCALE, {"choices": [1, True]}, "choices must all be of one kind"),
-        (SCALE, {"choices": [1, 2]}, "choices[1]: not a value it takes: 2 is not one of [1, 2.5]"),
-        (CELL, {"choices": ["small"]}, "choices[0]: not a value it takes: expected a number"),
+        (MODE, {"values": ["fast", "turbo"]}, "values[1]: not a value it takes: 'turbo' is not"),
+        (MODE, {"values": []}, "values: must list at least one value"),
+        (MODE, {"values": ["fast", "fast"]}, "values[1]: duplicate value 'fast'"),
+        (SCALE, {"values": [1, True]}, "values must all be of one kind"),
+        (SCALE, {"values": [1, 2]}, "values[1]: not a value it takes: 2 is not one of [1, 2.5]"),
+        (CELL, {"values": ["small"]}, "values[0]: not a value it takes: expected a number"),
     ],
 )
 def test_a_domain_holds_only_values_the_parameter_takes(
@@ -90,47 +90,47 @@ def test_a_domain_holds_only_values_the_parameter_takes(
         read(parameter, raw)
 
 
-def test_huge_integers_are_ordinary_bounds() -> None:
-    assert read(CELL, {"bounds": [1.5, 10**400]}).bounds == (1.5, 10**400)
-    assert read(LAYERS, {"bounds": [-(10**400), 0]}).bounds == (-(10**400), 0)
+def test_huge_integers_are_ordinary_ends_of_a_range() -> None:
+    assert read(CELL, {"range": [1.5, 10**400]}).range == (1.5, 10**400)
+    assert read(LAYERS, {"range": [-(10**400), 0]}).range == (-(10**400), 0)
 
 
-def test_a_value_is_in_a_domain_by_its_bounds_or_its_choices() -> None:
-    interval, finite = Domain(bounds=(2.5, 20.0)), Domain(choices=(2.5, 5.1))
+def test_a_value_is_in_a_domain_by_its_range_or_its_values() -> None:
+    interval, finite = Domain(range=(2.5, 20.0)), Domain(values=(2.5, 5.1))
     for value in (2.5, 10, 20.0):
         in_domain(CELL, interval, value)
     for value in (2.4, 20.5):
-        with pytest.raises(CandidateError, match=r"is outside the bounds \[2.5, 20.0\]"):
+        with pytest.raises(CandidateError, match=r"is outside the range \[2.5, 20.0\]"):
             in_domain(CELL, interval, value)
     in_domain(CELL, finite, 5.1)
     with pytest.raises(CandidateError, match=r"cell: 7.0 is not one of \[2.5, 5.1\]"):
         in_domain(CELL, finite, 7.0)
     # 1, 1.0 and True are different values of a set; a value the parameter does not take is
     # refused as such, before the domain is looked at
-    in_domain(SCALE, Domain(choices=(1,)), 1)
+    in_domain(SCALE, Domain(values=(1,)), 1)
     with pytest.raises(CandidateError, match="expected a number, got True"):
-        in_domain(SCALE, Domain(choices=(1,)), True)
+        in_domain(SCALE, Domain(values=(1,)), True)
     with pytest.raises(CandidateError, match=re.escape("scale: 1.0 is not one of [1]")):
-        in_domain(SCALE, Domain(choices=(1,)), 1.0)
+        in_domain(SCALE, Domain(values=(1,)), 1.0)
     # so too of a set of numbers of a continuous parameter: the very values the study gives
-    whole, floats = Domain(choices=(1, 2, 3)), Domain(choices=(1.0, 2.0))
+    whole, floats = Domain(values=(1, 2, 3)), Domain(values=(1.0, 2.0))
     in_domain(CELL, whole, 2)
     in_domain(CELL, floats, 2.0)
     with pytest.raises(CandidateError, match=re.escape("cell: 2.0 is not one of [1, 2, 3]")):
         in_domain(CELL, whole, 2.0)
     with pytest.raises(CandidateError, match=re.escape("cell: 2 is not one of [1.0, 2.0]")):
         in_domain(CELL, floats, 2)
-    in_domain(CELL, Domain(bounds=(1.0, 3.0)), 2)  # an interval holds numbers, whatever their type
-    in_domain(MODE, Domain(choices=("safe",)), "safe")
+    in_domain(CELL, Domain(range=(1.0, 3.0)), 2)  # an interval holds numbers, whatever their type
+    in_domain(MODE, Domain(values=("safe",)), "safe")
     with pytest.raises(CandidateError, match="'fast' is not one of \\['safe'\\]"):
-        in_domain(MODE, Domain(choices=("safe",)), "fast")
+        in_domain(MODE, Domain(values=("safe",)), "fast")
 
 
 def test_a_value_outside_every_domain_is_still_one_the_parameter_takes() -> None:
     # intrinsic validity is the problem's: a direct evaluation may give any value of the kind
     assert validate_value(CELL, 1000.0) == ("num", "1e3")
     with pytest.raises(CandidateError):
-        in_domain(CELL, Domain(bounds=(2.5, 20.0)), 1000.0)
+        in_domain(CELL, Domain(range=(2.5, 20.0)), 1000.0)
 
 
 # --- checked where the values go -----------------------------------------------------------
@@ -149,27 +149,27 @@ def check(spec: Any, raw: object) -> None:
 
 def test_a_domain_of_a_geometry_value_is_exact_as_a_double(doc: dict[str, Any]) -> None:
     spec = problem(doc, targets={"geometry": "X"})
-    check(spec, {"bounds": [0, 2**53]})
-    check(spec, {"choices": [0.1, 2**53]})
-    for raw in ({"bounds": [0, 2**53 + 1]}, {"choices": [1.5, 2**60 + 1]}):
+    check(spec, {"range": [0, 2**53]})
+    check(spec, {"values": [0.1, 2**53]})
+    for raw in ({"range": [0, 2**53 + 1]}, {"values": [1.5, 2**60 + 1]}):
         with pytest.raises(ProblemConfigError, match=r"parameters\.x: the domain .* cannot hold"):
             check(spec, raw)
     integer = problem(doc, type="integer", targets={"geometry": "X"})
     with pytest.raises(ProblemConfigError, match="every integer beyond 2\\*\\*53"):
-        check(integer, {"bounds": [0, 2**53 + 2]})
+        check(integer, {"range": [0, 2**53 + 2]})
 
 
 def test_a_domain_of_an_evaluator_setting_is_not_held_to_a_double(doc: dict[str, Any]) -> None:
     spec = problem(doc, type="integer", targets={"evaluators": {SHOWER: "n"}})
-    check(spec, {"bounds": [0, 10**400]})  # the evaluator's contract decides what it takes
+    check(spec, {"range": [0, 10**400]})  # the evaluator's contract decides what it takes
 
 
 def test_a_stage_option_is_checked_at_both_ends_and_at_every_choice(doc: dict[str, Any]) -> None:
     del doc["samples"]["gamma"]["generation"]["energy"]
     spec = problem(doc, unit="GeV", targets={"generation": "energy"})
-    check(spec, {"bounds": [1, 100]})
-    check(spec, {"choices": [10, 50]})
-    for raw, end in (({"bounds": [-1, 100]}, "bound -1"), ({"choices": [10, 0]}, "choice 0")):
+    check(spec, {"range": [1, 100]})
+    check(spec, {"values": [10, 50]})
+    for raw, end in (({"range": [-1, 100]}, "bound -1"), ({"values": [10, 0]}, "choice 0")):
         with pytest.raises(
             ProblemConfigError,
             match=re.escape(f"parameters.x: at its {end}, samples.gamma.generation.energy.value"),
@@ -201,6 +201,6 @@ def test_the_problem_alone_checks_no_domain(doc: dict[str, Any]) -> None:
     spec = problem(
         doc, type="categorical", choices=["gamma", "-e"], targets={"generation": "particle"}
     )
-    check(spec, {"choices": ["gamma"]})
+    check(spec, {"values": ["gamma"]})
     with pytest.raises(ProblemConfigError, match="at its choice '-e'"):
         check(spec, {})

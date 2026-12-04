@@ -31,7 +31,7 @@ def split(
     fixed: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The problem and the study a test's one-document notation stands for: a problem document
-    that also holds what a study says (each parameter's ``bounds``, the ``objectives`` and
+    that also holds what a study says (each parameter's ``range``, the ``objectives`` and
     ``constraints``, an ``optimization`` block of levels that list their parameters, evaluators
     as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
     writes them. ``strategy`` (a name
@@ -42,12 +42,12 @@ def split(
     problem = copy.deepcopy(dict(document))
     domains: dict[str, dict[str, Any]] = {}
     for name, parameter in problem.get("parameters", {}).items():
-        if "bounds" in parameter:
-            domains[name] = {"bounds": parameter.pop("bounds")}
+        if "range" in parameter:
+            domains[name] = {"range": parameter.pop("range")}
         else:
             domains[name] = {}
     for name, values in (grid or {}).items():
-        domains[name] = {"choices": list(values)}
+        domains[name] = {"values": list(values)}
     evaluators = problem.get("evaluators")
     if isinstance(evaluators, list):
         mapping: dict[str, Any] = {}
@@ -221,7 +221,7 @@ def optimize_problem(
     given = named is not None or settings or grid is not None or fixed is not None
     if rest.get("resume") and not given and study_file.is_file():
         # the study as the test writes it now, with the strategy it was made with, the values it
-        # held and the grid values it was given (choices of a parameter the test bounds)
+        # held and the grid values it was given (values of a parameter the test gives a range)
         made = yaml.safe_load(study_file.read_text(encoding="utf-8"))
         kept = made["optimization"]
         grids: dict[str, Any] = {}
@@ -229,8 +229,8 @@ def optimize_problem(
         while level:
             for name, domain in level.get("parameters", {}).items():
                 declared = document.get("parameters", {}).get(name, {})
-                if "choices" in domain and "bounds" in declared:
-                    grids[name] = domain["choices"]
+                if "values" in domain and "range" in declared:
+                    grids[name] = domain["values"]
             level = level.get("inner")
         write_study(path, grid=grids or None, fixed=made.get("fixed"))
         now = yaml.safe_load(study_file.read_text(encoding="utf-8"))
@@ -265,11 +265,11 @@ def mini_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def grid_of(document: dict[str, Any], trials: int) -> dict[str, list[float]]:
     """Grid values of each continuous parameter of the problem ``document``: ``trials`` points
-    spread evenly over its bounds, both included (one point: the middle)."""
+    spread evenly over its range, both included (one point: the middle)."""
     grid = {}
     for name, parameter in document["parameters"].items():
         if parameter["type"] == "continuous":
-            low, high = parameter["bounds"]
+            low, high = parameter["range"]
             step = (high - low) / max(trials - 1, 1)
             points = [low + step * n for n in range(trials)] if trials > 1 else [(low + high) / 2]
             grid[name] = points
@@ -343,7 +343,7 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
     document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
     document["parameters"]["x"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
         "targets": {"evaluators": {"test.candidate_check": "x"}},
     }
     document["samples"] = {
@@ -394,7 +394,7 @@ def flat_study(
 ) -> Any:
     """The flat study of the problem ``problem`` (a :class:`~k4opt.problem.ProblemSpec`) that
     holds ``fixed`` and searches every other parameter, each in its domain of ``domains`` (as a
-    study writes one: ``{bounds: [...]}``, ``{choices: [...]}``), a categorical one in all its
+    study writes one: ``{range: [...]}``, ``{values: [...]}``), a categorical one in all its
     choices by default."""
     from k4opt.optimization import Level, StudySpec
     from k4opt.problem.domains import domain_of

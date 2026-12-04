@@ -572,7 +572,7 @@ def test_the_loop_of_a_study_names_only_what_it_searches() -> None:
         }
 
     def tuned_together(levels: dict[str, Any]) -> None:
-        levels["parameters"]["range_cut"] = {"bounds": [0.1, 1.0]}
+        levels["parameters"]["range_cut"] = {"range": [0.1, 1.0]}
 
     study = nested(with_range_cut, tuned_together).study
     assert task_graph(nested(with_range_cut, tuned_together)).loops[0].title == (

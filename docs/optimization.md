@@ -93,7 +93,7 @@ problem: problems/cld-pi0.yaml          # relative to the workspace root, or abs
 fixed: {ecal_mip_threshold: 0.5}        # optional; held for every trial
 optimization:
   parameters:                           # what the study searches, each in its domain
-    ecal_cell_size: {bounds: [2.5, 30.0]}
+    ecal_cell_size: {range: [2.5, 30.0]}
   objectives:
     - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, direction: minimize}
   constraints:                          # optional
@@ -116,11 +116,11 @@ the photons or for the cost, on a grid, by a strategy of one's own, or nested.)
 | `optimization` | yes | the top level: `parameters`, `objectives` (required), `constraints`, `strategy`, `trials`, and `inner` for a [nested study](#nested-studies) |
 
 **Search domains.** `optimization.parameters` maps each parameter the level searches to its
-domain: `bounds: [low, high]` (both included) for a continuous or integer parameter, or
-`choices: [...]`, a finite set of any parameter's values. For a categorical parameter they are
-its own choices or a subset of them, and `{}` searches all of them; for a number, a finite set is
+domain: `range: [low, high]` (both included) for a continuous or integer parameter, or
+`values: [...]`, a finite set of any parameter's values. For a categorical parameter they are
+its choices or a subset of them, and `{}` searches all of them; for a number, a finite set is
 the representation it is searched through, which changes nothing of the problem: a continuous
-parameter searched at `choices: [2.5, 5.1, 10.0]` is still continuous. `bounds` are two finite
+parameter searched at `values: [2.5, 5.1, 10.0]` is still continuous. A `range` is two finite
 numbers with `low < high` (integers for an integer parameter). Every value of a domain must be a
 value of its parameter, and is checked where the parameter sends it, when the study is read: as
 a double exactly where a destination reads one, and as an option its stage's executor takes, at
@@ -184,8 +184,8 @@ often the study is resumed. Scan the cell size and the Pandora threshold of
 ```yaml
 optimization:
   parameters:
-    ecal_cell_size: {choices: [2.5, 5.1, 7.5, 10.0]}
-    ecal_mip_threshold: {choices: [0.1, 0.5, 1.0]}
+    ecal_cell_size: {values: [2.5, 5.1, 7.5, 10.0]}
+    ecal_mip_threshold: {values: [0.1, 0.5, 1.0]}
   objectives: [...]
   strategy: {name: grid}
 ```
@@ -195,10 +195,10 @@ Before anything runs, it prints the grid under the outline (`grid: 12 points: ec
 
 | Domain | The grid takes |
 | --- | --- |
-| `choices` | each choice as the study gives it, in its order: `5` stays the integer it is, and `5.0` the float (as `--param x=5` and `--param x=5.0` of `k4opt evaluate` give them) |
-| integer `bounds` | every integer between the bounds |
+| `values` | each value as the study gives it, in its order: `5` stays the integer it is, and `5.0` the float (as `--param x=5` and `--param x=5.0` of `k4opt evaluate` give them) |
+| integer `range` | every integer of the range |
 | categorical `{}` | every choice of the parameter, in the declared order |
-| continuous `bounds` | nothing: refused when the study is read, since they hold no finite set; give `choices` |
+| continuous `range` | nothing: refused when the study is read, since it holds no finite set; give `values` |
 
 A grid of more than 10 000 points for one study (an integer parameter of a wide range taken
 whole, say) is refused before anything is made, its size computed from the domains' lengths
@@ -225,9 +225,9 @@ the parameter's name:
 
 | Domain | Searched as | Refused when the study is made |
 | --- | --- | --- |
-| continuous `bounds: [low, high]` | uniformly between the bounds, both included; no log scale, no step | a bound that is not exactly a float (`10**400`, `2**53 + 1`), or a range that is not finite |
-| integer `bounds: [low, high]` | every integer between the bounds | a bound beyond 2**53 in magnitude: the sampler draws integers through floats |
-| `choices` (categorical, or a finite set of numbers) | one of the choices, as the study gives them (string, boolean or number; a whole number stays the integer it is, never rounded to a float) | nothing |
+| continuous `range: [low, high]` | uniformly in the range, both ends included; no log scale, no step | an end that is not exactly a float (`10**400`, `2**53 + 1`), or a width that is not finite |
+| integer `range: [low, high]` | every integer of the range | an end beyond 2**53 in magnitude: the sampler draws integers through floats |
+| `values` (categorical, or a finite set of numbers) | one of the values, as the study gives them (string, boolean or number; a whole number stays the integer it is, never rounded to a float) | nothing |
 
 A proposed candidate is checked against the study's domains, then as any other candidate is.
 Its values are written into the geometry as they are, with nothing rounded or snapped
@@ -310,8 +310,8 @@ A study names it, with its settings
 ```yaml
 optimization:
   parameters:
-    ecal_cell_size: {bounds: [2.5, 10.0]}
-    ecal_mip_threshold: {bounds: [0.1, 4.0]}
+    ecal_cell_size: {range: [2.5, 10.0]}
+    ecal_mip_threshold: {range: [0.1, 4.0]}
   objectives: [...]
   strategy:
     implementation: strategies/compass.py:CompassSearch   # relative to the workspace root
@@ -363,7 +363,7 @@ What it is given, `StudyContext`, read-only:
 | --- | --- |
 | `study` | the study's id, the same whenever it opens: to name what the strategy keeps elsewhere, or to derive a seed |
 | `parameters` | the parameters it searches, in problem order, as the problem declares them: `name`, `kind` (`continuous`, `integer`, `categorical`), a categorical one's `choices`, `unit`, `title`, `targets` |
-| `domains` | the search domain of each, by name: a `Domain` with `bounds` (low, high) or `choices`, what the study searches; a proposal outside it is malformed |
+| `domains` | the search domain of each, by name: a `Domain` with `range` (low, high) or `values`, what the study searches; a proposal outside it is malformed |
 | `fixed` | the values every trial has: those the study holds, the problem's defaults of the others and, below the top, those of the trial it was started for |
 | `objectives` | the objectives, each with its `label`, `direction` and `title`, in the order of `Feedback.values` |
 | `constraints`, `limits` | the constraints, and the name of each of their limits (`label:min`, `label:max`), as `Feedback.constraints` names them |
@@ -684,7 +684,7 @@ trial: a rejection by a diagnostic, or with a trial directory, is not one k4opt 
 A **malformed** proposal is a fault of the strategy, not a finding about a candidate: k4opt
 checks every proposal before anything of it is made, keeps it as a trial with the reason
 (`the strategy proposed a value outside the study's domain: ecal_cell_size: 40.0 is outside the
-bounds [2.5, 20.0]`), tells the strategy, and goes on. It counts among the trials, has no
+range [2.5, 20.0]`), tells the strategy, and goes on. It counts among the trials, has no
 directory, and its candidate holds only the values the study fixes. Neither built-in strategy
 proposes one; a strategy of another kind can.
 
@@ -878,12 +878,12 @@ its best ([`studies/cld-pi0-nested.yaml`](../examples/workspace/studies/cld-pi0-
 ```yaml
 optimization:
   parameters:
-    ecal_cell_size: {bounds: [2.5, 10.0]}     # the top level searches these
+    ecal_cell_size: {range: [2.5, 10.0]}     # the top level searches these
   objectives: [...]
   trials: 8
   inner:                                      # for each of its trials, a study of these:
     parameters:
-      ecal_mip_threshold: {bounds: [0.1, 4.0]}
+      ecal_mip_threshold: {range: [0.1, 4.0]}
     trials: 12                                # trials of each such study
     objective: pi0.resolved                   # what picks its best trial
 ```
@@ -1386,7 +1386,7 @@ from k4opt.optimization import load_study, optimize
 
 study = load_study("examples/workspace/studies/cld-ecal-granularity.yaml")  # a StudySpec
 study.problem, study.objectives, study.constraints, study.fixed, study.strategy
-study.levels[0].parameters  # {"ecal_cell_size": Domain(bounds=(2.5, 20.0))}
+study.levels[0].parameters  # {"ecal_cell_size": Domain(range=(2.5, 20.0))}
 
 report = optimize(
     study,  # or the study file's path

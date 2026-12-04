@@ -101,7 +101,7 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
         level = document["inner"]
         level["trials"] = 2
         level["inner"] = {
-            "parameters": {"hcal_mip_threshold": {"bounds": [0.1, 1.0]}},
+            "parameters": {"hcal_mip_threshold": {"range": [0.1, 1.0]}},
             "trials": 3,
             "objective": "pi0.resolved",
         }
@@ -249,7 +249,7 @@ def test_explain_needs_no_key4hep_and_reads_from_anywhere(
 
 
 def test_explain_says_what_a_study_with_fixed_parameters_does(tmp_path: Path) -> None:
-    threshold = {"ecal_mip_threshold": {"bounds": [0.1, 4.0]}}
+    threshold = {"ecal_mip_threshold": {"range": [0.1, 4.0]}}
     study = held(tmp_path, {"ecal_cell_size": 5.1}, threshold)
     code, out, err = command("explain", study, "--trials", "6")
     assert (code, err) == (0, "")
@@ -265,7 +265,7 @@ def test_explain_says_what_a_study_with_fixed_parameters_does(tmp_path: Path) ->
             "must name at least one parameter to search",
         ),
         ({"ecal_cell_size": "big"}, {"ecal_mip_threshold": {}}, "ecal_cell_size"),
-        ({"nothing": 1}, {"ecal_cell_size": {"bounds": [2.5, 10.0]}}, "nothing"),
+        ({"nothing": 1}, {"ecal_cell_size": {"range": [2.5, 10.0]}}, "nothing"),
     ],
 )
 def test_explain_refuses_what_a_study_would(

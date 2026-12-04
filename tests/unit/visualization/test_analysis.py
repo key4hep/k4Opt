@@ -39,7 +39,7 @@ def test_parallel_coordinates_draw_the_feasible_trials_through_every_value() -> 
     values = {dimension.label: list(dimension.values) for dimension in lines.dimensions}
     assert values[RADIUS] == [100.0, 101.0] and values["m0 [mm]"] == [1.0, 3.0]
     assert values["margin m0 max"] == [-4.0, -2.0]  # satisfied: zero or below
-    assert list(lines.dimensions[0].range) == [100.0, 600.0]  # the parameter's bounds
+    assert list(lines.dimensions[0].range) == [100.0, 600.0]  # the parameter's range
     assert list(lines.line.color) == [1.0, 3.0] and lines.line.reversescale  # smaller is better
     assert (
         not parallel_figure(study, "objective:test.trade_off/analysis/m1").data[0].line.reversescale
@@ -78,7 +78,7 @@ def two_parameters(trials: list[tuple[str, float, float, float]]) -> StudyResult
     document["parameters"]["length"] = {
         "targets": {"geometry": "InnerTracker_Barrel_half_length_1"},
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
         "unit": "m",
     }
     template = base.trials[0]
