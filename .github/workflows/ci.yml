@@ -41,73 +41,18 @@ jobs:
           python -m pip install -r requirements.txt
           pre-commit run --all-files --show-diff-on-failure --color=always
 
-  # Unit and integration tests inside the Key4hep stack, so $K4GEO is a real k4geo tree. The
-  # integration tests spend their time in ddsim and k4run: they run in groups of about equal time
-  # on runners of their own, split by pytest-split from tests/integration/durations.json (see
-  # CONTRIBUTING.md). Every test is in exactly one group; one without a duration counts as average.
-  tests:
-    name: tests (${{ matrix.group }})
+  # The unit tests inside the Key4hep stack, as the integration tests run
+  unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # `unit`, then the integration groups: as many as the matrix has entries after `unit`
-        group: [unit, 1, 2, 3, 4, 5, 6]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
       - uses: cvmfs-contrib/github-action-cvmfs@v5
 
-      - name: Build and test
-        env:
-          GROUP: ${{ matrix.group }}
-          JOBS: ${{ strategy.job-total }}
-        run: |
-          docker run --rm \
-            --device /dev/fuse \
-            --cap-add SYS_ADMIN \
-            --cap-add SYS_PTRACE \
-            --volume /cvmfs:/cvmfs:shared \
-            --volume ${{ github.workspace }}:/workspace \
-            --workdir /workspace \
-            -e CI=true \
-            -e GROUP \
-            -e JOBS \
-            ${{ env.CONTAINER_IMAGE }} bash -c '
-            set -e
+      - name: Run the unit tests
+        run: .github/scripts/pytest-in-key4hep.sh tests/unit
 
-            # the image has it: only fetch the package metadata (~1.5 min) when it does not
-            if ! command -v strace > /dev/null; then
-              echo "::group::Install strace, which observes the stages"
-              dnf install -y --disablerepo=cern strace
-              echo "::endgroup::"
-            fi
-
-            echo "::group::Set-up key4hep"
-            source setup.sh
-            echo "::endgroup::"
-
-            echo "::group::Install k4opt"
-            pip install --no-build-isolation --no-deps ".[test]"
-            echo "::endgroup::"
-
-            if [ "${GROUP}" = unit ]; then
-              tests=(tests/unit)
-            else
-              # each file on one worker, so that its module fixtures (simulations) run once
-              tests=(tests/integration --dist loadfile -p pytest_split.plugin
-                     --splits "$((JOBS - 1))" --group "${GROUP}"
-                     --durations-path tests/integration/durations.json)
-            fi
-            # one worker per physical core (`auto`), not per logical one: a ddsim takes ~3 GB,
-            # and test_program.py times the processes it kills
-            python -m pytest -p xdist -n auto "${tests[@]}" --durations=20 \
-              --cov --cov-report=xml:/workspace/coverage.xml \
-              --junitxml=junit.xml -o junit_family=legacy
-          '
-
-      # Codecov merges the coverage of every entry of the matrix that uploads for the commit
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7
         with:
@@ -122,17 +67,58 @@ jobs:
           files: junit.xml
           report_type: test_results
 
-  # The check the ruleset of main requires: every entry of the matrix above passed
+  # The integration tests against $K4GEO and the programs of the stack. They spend their time in
+  # ddsim and k4run, so they run in shards of about equal time, split by pytest-split from
+  # tests/integration/durations.json (see CONTRIBUTING.md): every test is in exactly one shard.
+  integration:
+    name: integration (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cvmfs-contrib/github-action-cvmfs@v5
+
+      # each file on one worker (--dist loadfile), so that its module fixtures run once
+      - name: Run the integration tests of this shard
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: >-
+          .github/scripts/pytest-in-key4hep.sh tests/integration --dist loadfile
+          -p pytest_split.plugin --splits "${SHARDS}" --group "${SHARD}"
+          --durations-path tests/integration/durations.json
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          slug: key4hep/k4Opt
+
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: junit.xml
+          report_type: test_results
+
+  # The check the ruleset of main requires: the unit tests and every integration shard passed
   test:
     if: ${{ always() }}
-    needs: tests
+    needs: [unit, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every unit and integration test job to pass
+      - name: Require the unit tests and every integration shard to pass
         env:
-          RESULT: ${{ needs.tests.result }}
-        run: test "${RESULT}" = success
+          UNIT: ${{ needs.unit.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+        run: test "${UNIT}" = success && test "${INTEGRATION}" = success
 
   # The publication, visualization and dashboard outside the Key4hep stack, as the dashboard's
   # container runs them, and the container itself: built, started as an arbitrary user, probed.

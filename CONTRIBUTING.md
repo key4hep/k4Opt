@@ -54,10 +54,12 @@ pre-commit run --all-files          # ruff, mypy (strict), codespell, shellcheck
 python -m pytest -p xdist -n auto tests/unit   # every core; add tests/integration with $K4GEO
 ```
 
-CI runs the integration tests in groups on runners of their own, split by `pytest-split` so that each
-takes about as long, by the durations in `tests/integration/durations.json`. A test it has no duration
-for still runs, counted as an average one. When the groups drift apart (each job prints its slowest
-tests), measure them again as CI runs them, two workers and each file on one:
+CI runs the tests in the Key4hep container with `.github/scripts/pytest-in-key4hep.sh`: the unit
+tests in one job, the integration tests in shards (`integration (1/6)`, ...) on runners of their own,
+split by `pytest-split` so that each takes about as long, by the durations in
+`tests/integration/durations.json`. A test it has no duration for still runs, counted as an average
+one. When the shards drift apart (each job prints its slowest tests), measure them again as CI runs
+them, two workers and each file on one:
 
 ```bash
 python -m pytest -p xdist -p pytest_split.plugin -n 2 --dist loadfile tests/integration \
