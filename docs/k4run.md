@@ -61,6 +61,34 @@ texts a Marlin processor reads (a boolean as the text `'true'`). The resolved op
 value after the run, or the stage fails. A parameter can set such a key
 ([problem](problem.md#parameters)).
 
+### Values in the job's files
+
+Other settings live in files the job reads: Pandora's in
+`PandoraSettingsCLD/PandoraSettingsDefault.xml`, which CLD's `ParticleFlow/Pandora.py` names
+relative to where it runs (it refuses to run from anywhere but its own directory). A parameter
+sets such a value with a target `{file, xpath}` ([problem](problem.md#values-in-files-of-a-stage)):
+
+```yaml
+parameters:
+  photon_cone_separation:
+    type: continuous
+    bounds: [50.0, 1000.0]
+    targets:
+      reconstruction:
+        file: PandoraSettingsCLD/PandoraSettingsDefault.xml
+        xpath: //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
+```
+
+The stage must name its `directory`: k4opt sets the value in the candidate's own copy of it,
+`job/`, after copying and before k4run starts, and in nothing else: not in the directory itself
+(CVMFS or not), nor in another candidate's copy. The job must read the file from where it runs,
+as CLD's does; one that reads it by a path of its own (from where it was installed) reads the
+original, and the stage fails ([below](#files-and-records)). A map key reaches what a Marlin
+processor's `Parameters` hold (`MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]`); a file
+target reaches what only the file holds (an algorithm's settings in Pandora's XML). Only values the
+file holds can be set: Pandora takes many of its settings from defaults in its code, which no
+file names; to vary one, give the job a directory of your own whose settings file writes it.
+
 A reconstruction takes no `events`: it reconstructs every event of the simulation it reads, whose
 `events` and `seed` made them (an evaluator of the reconstruction gets those as `request.events`
 and `request.seed`). `timeout` limits it as any stage ([Time limits](problem.md#time-limits)), the
@@ -125,8 +153,9 @@ reconstructed. The first dry run of a session writes the input, in about five se
 takes about a second, and a job asked once is not asked again.
 
 - When a session opens, before anything is simulated, each reconstruction that runs is dry-run,
-  with the options that parameters set at the first end of each domain and once for each other
-  end. A job that refuses an argument refuses the problem:
+  with the options and the values in its files that parameters set at the first end of each
+  domain and once for each other end, each in a copy prepared as its run would be (its options
+  files may read those files). A job that refuses an argument refuses the problem:
 
       samples.pi0_50gev.reconstruction: the job does not take its arguments: k4run: error:
       argument --cms: invalid choice: '250' (choose from 91, 160, 240, 365)
@@ -138,6 +167,13 @@ takes about a second, and a job asked once is not asked again.
   evaluator's `check` rejects one (`rejected by pi0_50gev/reconstruction: ...`; an optimizer's
   FAIL trial marked rejected, and the study goes on). Declare an argument of a few choices as a
   categorical parameter, whose every choice is tried when the session opens.
+- A candidate that sets only values in the job's files is not dry-run: candidates are prepared one
+  after the other in the session's own process, so a dry run each would hold up every worker. What
+  is guaranteed before anything runs: each value is where its target says, in the file the session
+  identified, and the job's options files run with the ends of every domain written in. A value
+  between the ends that the job refuses, while its options files run or when its algorithms read
+  their settings, which they do after any dry run, fails that candidate's reconstruction, and the
+  study goes on.
 
 ## Files and records
 
@@ -157,6 +193,28 @@ published) and a study's resume refuse another job: a file with other bytes, and
 appeared in `directory` or a `data` directory, or went, since the session opened. A file that
 changes, appears or goes while k4run runs fails the reconstruction. The record's `environment.observed.k4run` is
 the `k4run` that was started.
+
+A reconstruction prepared with values in its files records them under `edits`, one for each, in
+the order of the parameters' targets: the `file`, the `xpath`, where it landed (`location`, the
+element's structural path, and the `attribute`, `null` for the element's text; the `line`), and
+the value before and after (`old_value`, `new_value`); and under `edited`, by file, its size and
+SHA-256 before (`source`, which must be the file `files` identifies) and as k4opt wrote it
+(`prepared`), and whether the job `opened` it: `true`, `false`, or `null` where k4opt could not
+tell (a run not observed at the `files` level, or not completely). The edited copy stays in
+`job/`, to compare with the original:
+
+```text
+diff $CLDCONFIG/share/CLDConfig/PandoraSettingsCLD/PandoraSettingsDefault.xml \
+     samples/pi0_50gev/reconstruction/job/PandoraSettingsCLD/PandoraSettingsDefault.xml
+```
+
+The copy is written whole by the XML library, so the diff shows, besides the values, whitespace
+inside start tags and empty elements written anew (`<a type = "X"></a>` as `<a type="X"/>`); the
+record names exactly what changed. A stage fails, saying why, if an edit cannot be made in the copy
+(then k4run never starts, and the record has no `edits`), if the job changed a file k4opt prepared
+for it while it ran (the record could not say what it read), or if, observed completely, the job
+never opened a file it set values in: those values had no effect, and every candidate that differs
+only in them would measure the same.
 
 ## From Python
 
@@ -186,7 +244,9 @@ error, killed when it ran longer than `timeout` seconds, no resolved options, a 
 or output other than k4opt gave it, or no output file. It runs as ddsim does
 ([ddsim](ddsim.md)), in a process group of its own, with `started` and `die_with_parent`.
 `properties` reads a `joboptions.txt`, `verify` checks one, `job_files` lists the files of a
-directory as the record names them.
+directory as the record names them. `edits` (each a `k4opt.xmlio.Edit`: file, XPath, text) are
+made in the copy by both `reconstruct` and `dry_run`; `ReconstructionRun.edits` and `.edited` say
+how.
 
 ## Not yet
 

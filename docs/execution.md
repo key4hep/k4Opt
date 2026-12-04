@@ -524,6 +524,55 @@ problem, the evaluators or the records. Nothing of that exists yet. It would sti
 files moved to where the tasks run and back, the stack and the evaluators' code provided there
 and checked, credentials on the batch nodes, and its own memory and processor requests.
 
+### Values in files of a stage
+
+A parameter may set a value in an XML file of the directory a stage runs a private copy of: a
+reconstruction's `directory` ([problem](problem.md#values-in-files-of-a-stage),
+[k4run](k4run.md#values-in-the-jobs-files)). One problem tunes Pandora on a fixed detector:
+
+```yaml
+parameters:
+  photon_cone_separation:
+    type: continuous
+    bounds: [50.0, 1000.0]
+    targets:
+      reconstruction:
+        file: PandoraSettingsCLD/PandoraSettingsDefault.xml
+        xpath: //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
+```
+
+```text
+k4opt optimize examples/problem/cld-pi0-pandora.yaml \
+    --evaluator examples/evaluators/pfo_pi0.py:PfoPi0 \
+    --strategy grid --grid photon_cone_separation=50,250,1000 --trials 3 --output runs/pandora
+```
+
+Its candidates differ only in the reconstruction, so they simulate once: the first trial's
+simulation is reused by the others ([reuse](#stages-made-once-reuse)), and each reconstructs anew.
+
+When the session opens, it finds each value, before anything runs: in the files of the directory
+as the session identifies them (each read once, its size and SHA-256 those the session records),
+each expression must land on one value of its own, and no two targets on one value. A file that
+is not in the directory, is not XML, or holds the value nowhere or several times refuses the
+session, naming the parameter, the sample, the stage, the file and the expression, and an
+expression that selects several values is answered with one that selects each. Where each lies
+is part of the study's [identity](optimization.md#resuming-a-study) (`edits`), with the value it
+holds there; a resume after the file changed is refused, as for any file a stage reads.
+
+For each candidate, the job's copy is made, checked to be the file the session identified, and
+the values are set in it (every one located in the unchanged file before any is set), before the
+program starts; the dry runs of the reconstruction prepare their copy the same way
+([k4run](k4run.md#the-dry-run)). The stage's definition holds the values written (`edits`:
+file, expression, text), and so does its [signature](evaluation.md#stage-signatures), with the
+content of the original file: two candidates with other values never share a reconstruction, two
+with the same values do, within a study and across studies, as any stage. Its record says where
+each was set, what it replaced, the copy's identity before and after, and whether the program
+opened it ([k4run](k4run.md#files-and-records)); the session checks it against what it found, and
+a mismatch stops it. A value that cannot be set in the copy, a copy the job changed while it ran,
+and a file the job never opened fail the stage (a failed candidate, recorded; the study goes on).
+Neither reading a record nor publishing a study needs the job's directory: the record says all
+there is to check.
+
 ### Stages made once: reuse
 
 A stage is not run again when a stage with its

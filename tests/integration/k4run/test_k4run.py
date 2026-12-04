@@ -19,6 +19,8 @@ import pytest
 from k4opt.ddsim import simulate
 from k4opt.evaluation import count_events
 from k4opt.k4run import dry_run, properties, reconstruct
+from k4opt.software.observe import observe
+from k4opt.xmlio import Edit
 from tests.support.geometry import CLD_COMPACT
 
 pytestmark = pytest.mark.integration
@@ -178,3 +180,43 @@ def test_a_job_that_keeps_its_own_default_geometry_is_caught(
     )
     assert run.error is not None
     assert "CLD_o2_v07.xml" in run.error and "not the candidate's geometry" in run.error
+
+
+SETTINGS = "PandoraSettingsCLD/PandoraSettingsDefault.xml"
+
+
+def test_a_value_set_in_pandora_s_settings_reaches_pandora_from_the_job_s_copy(
+    cld: tuple[Path, Path], simulated: Path, tmp_path: Path
+) -> None:
+    """Pandora reads its settings from the job's copy of CLDConfig, never from CLDConfig: with
+    ``ShouldDisplayAlgorithmInfo`` set to true, it says what each algorithm did."""
+    compact, config = cld
+    before = (config / SETTINGS).read_bytes()
+    said = {}
+    for value in ("false", "true"):
+        workdir = tmp_path / value
+        run = reconstruct(
+            compact=compact,
+            input_file=simulated,
+            workdir=workdir,
+            edits=[Edit(SETTINGS, "//ShouldDisplayAlgorithmInfo", value)],
+            observe="files",
+            **job(cld, geometry="compactFile", cms=91, truthTracking=True),
+        )
+        assert run.error is None, run.error
+        (edit,) = run.edits
+        assert (edit.location.location, edit.location.value) == (
+            "/pandora/ShouldDisplayAlgorithmInfo",
+            "false",
+        )
+        copy = workdir / "job" / SETTINGS
+        assert (
+            f"<ShouldDisplayAlgorithmInfo>{value}</ShouldDisplayAlgorithmInfo>" in copy.read_text()
+        )
+        _, _, opened = observe(
+            run.trace, run.observed, directory=workdir, own=[workdir], watched=[copy]
+        )
+        assert opened == frozenset({str(copy)})  # observed: Pandora opened its copy
+        said[value] = (workdir / "k4run.stdout.log").read_text()
+    assert (config / SETTINGS).read_bytes() == before
+    assert len(said["true"]) > len(said["false"])  # each algorithm's information, displayed
