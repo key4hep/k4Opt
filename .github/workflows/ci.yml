@@ -41,55 +41,19 @@ jobs:
           python -m pip install -r requirements.txt
           pre-commit run --all-files --show-diff-on-failure --color=always
 
-  # Unit and integration tests inside the Key4hep stack, so $K4GEO is a real k4geo tree. Each
-  # entry runs on a runner of its own: the integration tests spend their time in ddsim and k4run,
-  # so they are split into shards that run at once. The last shard takes every integration test
-  # the others do not name, so a new test always runs; a shard that names a test that is gone
-  # fails. `--durations` shows where the time goes, to rebalance them.
+  # Unit and integration tests inside the Key4hep stack, so $K4GEO is a real k4geo tree. The
+  # integration tests spend their time in ddsim and k4run: they run in groups of about equal time
+  # on runners of their own, split by pytest-split from tests/integration/durations.json (see
+  # CONTRIBUTING.md). Every test is in exactly one group; one without a duration counts as average.
   tests:
-    name: tests (${{ matrix.name }})
+    name: tests (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # light enough for every logical core (xdist's `auto` counts physical cores only)
-          - name: unit
-            workers: logical
-            args: tests/unit
-          # ddsim takes ~3 GB of memory: the integration shards run one test per physical core
-          - name: documented strategies
-            workers: auto
-            args: >-
-              tests/integration/optimization/test_optimize_cld.py::test_the_documented_grid_scans_the_cell_size_in_order_without_optuna
-              tests/integration/optimization/test_optimize_cld.py::test_the_documented_compass_search_runs_on_cld_resumes_and_reads_back_without_it
-          - name: studies
-            workers: auto
-            args: >-
-              tests/integration/optimization/test_optimize_cld.py
-              --deselect=tests/integration/optimization/test_optimize_cld.py::test_the_documented_grid_scans_the_cell_size_in_order_without_optuna
-              --deselect=tests/integration/optimization/test_optimize_cld.py::test_the_documented_compass_search_runs_on_cld_resumes_and_reads_back_without_it
-          - name: nested and reconstruction studies
-            workers: auto
-            args: >-
-              tests/integration/optimization/test_optimize_cld_nested.py
-              tests/integration/optimization/test_optimize_cld_reco.py
-          - name: simulation stages
-            workers: auto
-            args: tests/integration/execution/test_evaluate_ddsim.py
-          - name: reconstruction stages
-            workers: auto
-            args: tests/integration/execution/test_evaluate_reco.py
-          - name: other integration
-            workers: auto
-            args: >-
-              tests/integration
-              --ignore=tests/integration/optimization/test_optimize_cld.py
-              --ignore=tests/integration/optimization/test_optimize_cld_nested.py
-              --ignore=tests/integration/optimization/test_optimize_cld_reco.py
-              --ignore=tests/integration/execution/test_evaluate_ddsim.py
-              --ignore=tests/integration/execution/test_evaluate_reco.py
+        # `unit`, then the integration groups: as many as the matrix has entries after `unit`
+        group: [unit, 1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
 
@@ -97,8 +61,8 @@ jobs:
 
       - name: Build and test
         env:
-          WORKERS: ${{ matrix.workers }}
-          TESTS: ${{ matrix.args }}
+          GROUP: ${{ matrix.group }}
+          JOBS: ${{ strategy.job-total }}
         run: |
           docker run --rm \
             --device /dev/fuse \
@@ -108,8 +72,8 @@ jobs:
             --volume ${{ github.workspace }}:/workspace \
             --workdir /workspace \
             -e CI=true \
-            -e WORKERS \
-            -e TESTS \
+            -e GROUP \
+            -e JOBS \
             ${{ env.CONTAINER_IMAGE }} bash -c '
             set -e
 
@@ -128,9 +92,17 @@ jobs:
             pip install --no-build-isolation --no-deps ".[test]"
             echo "::endgroup::"
 
-            # TESTS holds no quoted argument: split on whitespace
-            # shellcheck disable=SC2086
-            python -m pytest -p xdist -n "${WORKERS}" ${TESTS} --durations=20 \
+            if [ "${GROUP}" = unit ]; then
+              tests=(tests/unit)
+            else
+              # each file on one worker, so that its module fixtures (simulations) run once
+              tests=(tests/integration --dist loadfile -p pytest_split.plugin
+                     --splits "$((JOBS - 1))" --group "${GROUP}"
+                     --durations-path tests/integration/durations.json)
+            fi
+            # one worker per physical core (`auto`), not per logical one: a ddsim takes ~3 GB,
+            # and test_program.py times the processes it kills
+            python -m pytest -p xdist -n auto "${tests[@]}" --durations=20 \
               --cov --cov-report=xml:/workspace/coverage.xml \
               --junitxml=junit.xml -o junit_family=legacy
           '
