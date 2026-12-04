@@ -455,16 +455,17 @@ def _file(
 
 def _check_text_value(item: _Declared, path: str) -> None:
     """The parameter's values can be written into a file as text (:func:`k4opt.xmlio.xml_text`):
-    without a unit, which the file decides and k4opt would not convert, each number of its domain
-    one a double holds exactly (what reads the file may read it as one), each string one an XML
-    document can hold."""
+    without a unit, which the file decides and k4opt would not convert, each string one an XML
+    document can hold. A number is written exactly (its digits, or the shortest text of a float),
+    and how it is read is the reader's: no precision is assumed of it here, as it is of a
+    destination that k4opt knows reads a double (the parameter's other destinations check
+    that)."""
     if item.unit is not None:
         raise _fail(
             path,
             f"a value in a file is written as the number alone, in whatever unit the file reads "
             f"it (k4opt converts no {item.unit!r} into it): the parameter must have no unit",
         )
-    _check_exact(item, path)
     for choice in item.choices or ():
         if isinstance(choice, str):
             try:

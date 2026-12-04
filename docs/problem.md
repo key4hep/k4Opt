@@ -305,9 +305,11 @@ it must select exactly one, so say which (or name each as a target of its own):
 ```
 
 An element or attribute in a namespace is named without a prefix, which the problem could not
-bind: `//*[local-name()='threshold']`, `@*[local-name()='unit']`; the locations k4opt records and
-the expressions it suggests are written so too. The file may be in any encoding XML allows
-(UTF-8, UTF-16, Latin-1, ...), and is written back in it.
+bind: `//*[local-name()='threshold' and namespace-uri()='urn:cfg']`; the locations k4opt records
+and the expressions it suggests are written so too, with the namespace, so that names alike in
+two namespaces stay apart. The file must be in UTF-8, UTF-16 or an encoding that writes ASCII as
+ASCII (Latin-1), and is written back in it, its declaration kept; one in another (UTF-32) is
+refused.
 
 A value is changed only where it exists: the expression must select exactly one element that
 holds text alone (no element, comment or entity in it), or one attribute the element has. One
@@ -323,7 +325,9 @@ Values. A value is written as text: an integer as its digits, a float as the sho
 reads back as the same double (`250.0`, `1e-05`), a boolean as `true` or `false` (for other
 spellings, use string choices: `choices: ["True", "False"]`), a string as it is, escaped by the
 XML library (`<` as `&lt;`). The parameter has no `unit`: what reads the file decides the unit
-of its number, and k4opt converts nothing; a string holds only characters XML can. What reads
+of its number, and k4opt converts nothing; a string holds only characters XML can. Since the text
+is the value exactly, no precision is assumed of what reads it: an integer beyond 2⁵³ is its
+digits (unless the parameter also sets a destination that reads a double, below). What reads
 the file decides how it reads the text too (Pandora reads `float`s); the record says the text
 written.
 

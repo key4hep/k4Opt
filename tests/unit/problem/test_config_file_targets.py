@@ -218,3 +218,22 @@ def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
     # 4 outer trials: each simulates once for its inner study and once on its own events
     assert costs["gamma/simulation"] == 8
     assert costs["gamma/reconstruction"] == 4 * 5 + 4  # each inner trial reconstructs
+
+
+def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, Any]) -> None:
+    """No double is assumed of what reads the file: an integer beyond 2**53 is its digits."""
+    reco["parameters"]["cone"] = {
+        "type": "integer",
+        "bounds": [0, 2**60],
+        "targets": reco["parameters"]["cone"]["targets"],
+    }
+    problem = parse_problem(reco)
+    values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": 2**60 - 1})
+    (edit,) = configure(problem, values).samples["gamma"].stages["reconstruction"].edits
+    assert edit.text == str(2**60 - 1)
+    # a destination that reads a double still refuses such a domain
+    reco["parameters"]["cone"]["targets"]["reconstruction"] = [
+        reco["parameters"]["cone"]["targets"]["reconstruction"],
+        "cms",
+    ]
+    reject(reco, "cannot hold every integer beyond 2**53")

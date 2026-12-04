@@ -3,8 +3,9 @@
 Parsing goes through :func:`make_parser`: entities are never expanded, DTDs never loaded and no
 network access is attempted. :func:`parse`, which reads the files a job is configured by, reads
 past ``--`` in a comment (:data:`TOLERATED`), as the parsers of those files (TinyXML) do, and
-refuses any other error. :func:`serialize_tree` writes a tree back with the document's own
-encoding and declaration.
+refuses any other error, and a file in another encoding than UTF-8, UTF-16 or one that writes
+ASCII as ASCII (UTF-32), whose declaration it would not keep. :func:`serialize_tree` writes a
+tree back with the document's own encoding and declaration.
 
 An *edit* (:class:`Edit`) sets one value of an XML file a program reads, the text of an element or
 an attribute, chosen by an XPath expression: what a parameter's ``{file, xpath}`` target writes into
@@ -86,7 +87,25 @@ def parse(data: bytes, label: str) -> etree._ElementTree:
     if root is None or errors:
         said = f"{errors[0].message.strip()} (line {errors[0].line})" if errors else "no element"
         raise XmlError(f"{label}: not well-formed XML: {said}")
-    return root.getroottree()
+    tree = root.getroottree()
+    encoding = tree.docinfo.encoding or "UTF-8"
+    if not _supported(encoding):
+        raise XmlError(
+            f"{label}: in {encoding}; k4opt reads and writes XML files in UTF-8, UTF-16 or an "
+            "encoding that writes ASCII as ASCII (Latin-1)"
+        )
+    return tree
+
+
+def _supported(encoding: str) -> bool:
+    """Whether k4opt writes a document in ``encoding`` back as it was, its declaration told
+    (:func:`xml_declaration`): UTF-16, or one that writes ASCII as ASCII."""
+    if encoding.upper().replace("_", "-").startswith("UTF-16"):
+        return True
+    try:
+        return "<?xml".encode(encoding) == b"<?xml"
+    except LookupError:
+        return False
 
 
 _DECLARATION_RE = re.compile(rb"\A\s*<\?xml\s(?P<body>.*?)\?>", re.DOTALL)
@@ -262,11 +281,22 @@ def _shown(tree: etree._ElementTree, items: Sequence[object], at_most: int = 5) 
 
 def _name(tag: str) -> str:
     """An XPath step that selects an element or attribute named ``tag`` (Clark notation,
-    ``{uri}local`` in a namespace) without any namespace prefix: ``algorithm``, or
-    ``*[local-name()='threshold']``."""
-    if tag.startswith("{"):
-        return f"*[local-name()='{tag.partition('}')[2]}']"
-    return tag
+    ``{uri}local`` in a namespace) and no other, without any namespace prefix: ``algorithm``, or
+    ``*[local-name()='threshold' and namespace-uri()='urn:a']``."""
+    if not tag.startswith("{"):
+        return tag
+    uri, _, local = tag[1:].partition("}")
+    return f"*[local-name()={_quoted(local)} and namespace-uri()={_quoted(uri)}]"
+
+
+def _quoted(text: str) -> str:
+    """``text`` as an XPath string literal: in the quotes it holds none of, or ``concat()`` of
+    pieces for one that holds both."""
+    if "'" not in text:
+        return f"'{text}'"
+    if '"' not in text:
+        return f'"{text}"'
+    return "concat(" + ', "\'", '.join(f"'{piece}'" for piece in text.split("'")) + ")"
 
 
 def _attribute(name: str) -> str:
@@ -302,9 +332,9 @@ def shortest(
         step = _name(str(ancestor.tag))
         tried = [f"//{step}{below}"]
         tried += [
-            f"//{step}[{_attribute(key)}='{value}']{below}"
+            f"//{step}[{_attribute(key)}={_quoted(value)}]{below}"
             for key, value in ancestor.attrib.items()
-            if isinstance(key, str) and isinstance(value, str) and "'" not in value
+            if isinstance(key, str) and isinstance(value, str)
         ]
         for expression in tried:
             try:

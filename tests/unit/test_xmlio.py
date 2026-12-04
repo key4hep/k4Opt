@@ -263,13 +263,17 @@ NAMESPACED = b"""<settings xmlns="urn:default" xmlns:cfg="urn:configuration">
 """
 
 
+SETTINGS_NS = "*[local-name()='settings' and namespace-uri()='urn:default']"
+THRESHOLD_NS = "*[local-name()='threshold' and namespace-uri()='urn:configuration']"
+
+
 def test_values_of_namespaced_xml_are_located_and_set_without_prefixes(root: Path) -> None:
     (root / "ns.xml").write_bytes(NAMESPACED)
     first = "(//*[local-name()='threshold'])[1]"
     unit = "//*[local-name()='threshold']/@*[local-name()='unit']"
     cut, mm = resolve(NAMESPACED, "ns.xml", [first, unit])
     # where they are needs no prefix, and selects them in the file
-    assert cut.location == "/*[local-name()='settings']/*[local-name()='threshold'][1]"
+    assert cut.location == f"/{SETTINGS_NS}/{THRESHOLD_NS}[1]"
     assert (mm.location, mm.attribute) == (cut.location, "{urn:configuration}unit")
     assert parse(NAMESPACED, "ns.xml").xpath(cut.location)[0].text == "1.0"
     apply_edits(root, [Edit("ns.xml", first, "7"), Edit("ns.xml", unit, "cm")])
@@ -282,10 +286,8 @@ def test_an_ambiguous_expression_in_namespaced_xml_is_answered_with_ones_that_wo
     with pytest.raises(XmlError, match="selects 2 values") as caught:
         resolve(NAMESPACED, "ns.xml", ["//*[local-name()='threshold']"])
     suggested = [line.strip() for line in str(caught.value).splitlines()[1:]]
-    assert suggested == [
-        "//*[local-name()='threshold'][@*[local-name()='unit']='mm']",
-        "/*[local-name()='settings']/*[local-name()='threshold'][2]",
-    ]
+    unit = "@*[local-name()='unit' and namespace-uri()='urn:configuration']"
+    assert suggested == [f"//{THRESHOLD_NS}[{unit}='mm']", f"/{SETTINGS_NS}/{THRESHOLD_NS}[2]"]
     for expression in suggested:  # each selects its value alone
         assert len(resolve(NAMESPACED, "ns.xml", [expression])) == 1
 
@@ -304,3 +306,62 @@ def test_a_utf_16_document_is_written_back_in_utf_16(root: Path, encoding: str, 
     written = (root / "wide.xml").read_bytes()
     assert parse(written, "wide.xml").xpath("/a/b")[0].text == "2"
     assert len(written) % 2 == 0  # every character two bytes: no lone newline byte appended
+
+
+TWO = b"""<settings xmlns:a="urn:a" xmlns:b="urn:b">
+  <a:threshold a:unit="mm" b:unit="cm">1.0</a:threshold>
+  <b:threshold>2.0</b:threshold>
+</settings>
+"""
+
+
+def test_names_alike_in_two_namespaces_are_told_apart(root: Path) -> None:
+    (root / "two.xml").write_bytes(TWO)
+    a, b, a_unit, b_unit = resolve(
+        TWO,
+        "two.xml",
+        [
+            "/settings/*[1]",
+            "/settings/*[2]",
+            "/settings/*[1]/@*[namespace-uri()='urn:a']",
+            "/settings/*[1]/@*[namespace-uri()='urn:b']",
+        ],
+    )  # four values of their own: none taken for another
+    assert a.location != b.location and a_unit.attribute != b_unit.attribute
+    tree = parse(TWO, "two.xml")
+    assert [e.text for e in tree.xpath(a.location)] == ["1.0"]  # each location selects its own
+    assert [e.text for e in tree.xpath(b.location)] == ["2.0"]
+    with pytest.raises(XmlError, match="selects 2 values") as caught:
+        resolve(TWO, "two.xml", ["//*[local-name()='threshold']"])
+    suggested = [line.strip() for line in str(caught.value).splitlines()[1:]]
+    assert [resolve(TWO, "two.xml", [each])[0].location for each in suggested] == [
+        a.location,
+        b.location,
+    ]
+    apply_edits(
+        root,
+        [
+            Edit("two.xml", "/settings/*[1]", "7"),
+            Edit("two.xml", "/settings/*[2]", "8"),
+            Edit("two.xml", "/settings/*[1]/@*[namespace-uri()='urn:b']", "m"),
+        ],
+    )
+    written = (root / "two.xml").read_bytes()
+    assert b'<a:threshold a:unit="mm" b:unit="m">7</a:threshold>' in written
+    assert b"<b:threshold>8</b:threshold>" in written
+
+
+def test_a_file_in_an_encoding_whose_declaration_would_be_lost_is_refused() -> None:
+    data = '<?xml version="1.0" encoding="UTF-32LE"?>\n<a><b>1</b></a>\n'.encode("utf-32-le")
+    with pytest.raises(XmlError, match="in UTF-32LE; k4opt reads and writes XML files in UTF-8"):
+        parse(data, "wide.xml")
+    latin = '<?xml version="1.0" encoding="ISO-8859-1"?>\n<a>é</a>\n'.encode("latin-1")
+    assert parse(latin, "latin.xml").getroot().text == "é"
+
+
+def test_a_quote_in_a_name_or_value_is_written_as_xpath_reads_it() -> None:
+    data = b"""<s><v k="it's &quot;so&quot;">1</v><v k="x">2</v></s>"""
+    tree = parse(data, "q.xml")
+    first = tree.xpath("/s/v[1]")[0]
+    expression = shortest(tree, first)
+    assert tree.xpath(expression) == [first]
