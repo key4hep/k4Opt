@@ -541,23 +541,27 @@ and checked, credentials on the batch nodes, and its own memory and processor re
 
 A parameter may set a value in an XML file of the directory a stage runs a private copy of: a
 reconstruction's `directory` ([problem](problem.md#values-in-files-of-a-stage),
-[k4run](k4run.md#values-in-the-jobs-files)). One problem tunes Pandora on a fixed detector:
+[k4run](k4run.md#values-in-the-jobs-files)). One problem,
+[`problems/cld-pi0-pandora.yaml`](../examples/workspace/problems/cld-pi0-pandora.yaml), tunes
+Pandora on a fixed detector:
 
 ```yaml
 parameters:
   photon_cone_separation:
     type: continuous
-    bounds: [50.0, 1000.0]
     targets:
       reconstruction:
         file: PandoraSettingsCLD/PandoraSettingsDefault.xml
         xpath: //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
 ```
 
+and its study,
+[`studies/cld-pi0-pandora.yaml`](../examples/workspace/studies/cld-pi0-pandora.yaml), takes three
+values of it on a grid (`photon_cone_separation: {choices: [50.0, 250.0, 1000.0]}`, `strategy:
+{name: grid}`):
+
 ```text
-k4opt optimize examples/problem/cld-pi0-pandora.yaml \
-    --evaluator examples/evaluators/pfo_pi0.py:PfoPi0 \
-    --strategy grid --grid photon_cone_separation=50,250,1000 --trials 3 --output runs/pandora
+k4opt optimize examples/workspace/studies/cld-pi0-pandora.yaml --output runs/pandora
 ```
 
 Its candidates differ only in the reconstruction, so they simulate once: the first trial's
@@ -672,25 +676,28 @@ go on with what it cannot trust.
 Evaluating a candidate ([`EvaluationSession`](#evaluating-candidates-evaluationsession)), k4opt
 in order:
 
-1. validates the candidate (`CandidateError` otherwise): exactly one value per declared
-   parameter, keyed by its name; continuous `int`/finite `float` within inclusive bounds;
-   integer a real `int` (no `bool`, no rounding) within bounds; categorical one of the choices
-   by kind (strings need a string, booleans a boolean, numbers compare numerically). Then it
+1. validates the candidate (`CandidateError` otherwise): one value per declared parameter,
+   keyed by its name, a parameter it leaves out taking its default (one without a default must
+   be given); continuous `int`/finite `float`; integer a real `int` (no `bool`, no rounding);
+   categorical one of the choices by kind (strings need a string, booleans a boolean, numbers
+   compare numerically). A study's search domains are the study's to check, before it hands a
+   candidate over. Then it
    configures the candidate: each value written into every target of its parameter (the
    geometry's attributes as overrides, each sample's stages, each entry's settings), as a new
    configuration of this candidate alone, which nothing shared holds. A number a text
    target would round is refused here;
-2. matches the evaluator classes to `evaluators` by the `name` each class declares, in any
-   order, without creating any: each evaluator the problem names must be given exactly once,
-   however many entries bind it, with the declared `version` and reading the declared `stage`,
-   and no other (`EvaluationContractError` otherwise, and for a class whose declarations are not
-   plain data or whose `check` is not a classmethod). Each entry is
-   a binding, identified by its binding name (`as`, its `name` when not given), and each
-   evaluation by the binding and the sample it measures (`gamma_10gev/calo.photon`); tasks,
-   records, run directories and the objectives and constraints use that identity;
+2. binds a class to each binding of `evaluators`, without creating any: the one its entry's
+   `implementation` names, loaded from the problem's workspace, or the one given for it; each
+   must declare the `version` its entry expects, if it expects one, and read the declared
+   `stage` (`EvaluationContractError` otherwise, and for a binding without a class, a class
+   given for a binding that names its own or for none, and a class whose declarations are not
+   plain data or whose `check` is not a classmethod). Each evaluation is identified by its
+   binding and the sample it measures (`gamma_10gev/calo.photon`); tasks, records, run
+   directories and a study's objectives and constraints use that identity;
 3. before anything runs, checks the stages of each sample the evaluators read and that each
-   objective and constraint names a metric its evaluation's evaluator declares, in the declared
-   unit (see [problem](problem.md#evaluators); `EvaluationContractError` otherwise), then
+   objective and constraint of the judgings names a metric its evaluation's evaluator declares,
+   in the declared unit (see [problem](problem.md#evaluators); `EvaluationContractError`
+   otherwise), then
    makes the request of each evaluation for the candidate (its settings and collections
    resolved) and calls its evaluator class's `check` with it, which may reject the candidate
    (nothing is then created, and the session gives a `Rejected`). A collection ddsim is not expected to
@@ -716,7 +723,7 @@ in order:
    propagate;
 6. checks each result; a violation is an `EvaluationContractError`, an inconsistent evaluator
    rather than a violated constraint. A `valid` result must report every metric the objectives
-   and constraints name of its evaluation (extra metrics are fine) in the `unit` a constraint
+   and constraints of the judgings name of its evaluation (extra metrics are fine) in the `unit` a constraint
    declares; and if the evaluator declares `metrics`, every
    measurement of one, whatever the status, must carry the declared unit. Each artifact must be
    a file in the evaluation's own directory and as the evaluator declares them; it is hashed then
@@ -729,15 +736,16 @@ stages of each sample (each recorded once; `stage(name, sample)`) and one `Evalu
 evaluation in plan order (`evaluations`, by label, `gamma_10gev/calo.photon` or `readout`;
 `record(label)`; `records`), and the time of the whole evaluation. Like the records it holds, it cannot be changed once made.
 
-Each task of the plan is *required* or a *diagnostic*. The required tasks are the evaluations
-whose metrics an objective or a constraint names, those of a binding marked `required: true`
-([problem](problem.md#evaluators)), and every task these read, transitively: the stages of their
-samples, the evaluations a required combined evaluator reads, the geometry. Its `status` is the
+Each task of the plan is *required* or a *diagnostic*. Evaluated for criteria, the required
+tasks are the evaluations whose metrics an objective or a constraint names, those of a binding
+marked `required: true` ([problem](problem.md#evaluators)), and every task these read,
+transitively: the stages of their samples, the evaluations a required combined evaluator reads,
+the geometry. Evaluated alone, without criteria, every task is required. Its `status` is the
 candidate's, decided by the required tasks alone:
 
 | Required tasks | Candidate | Meaning |
 | --- | --- | --- |
-| every stage `done`, every evaluation `valid` | `valid` | complete and usable; every objective and constraint has a value |
+| every stage `done`, every evaluation `valid` | `valid` | complete and usable; every objective and constraint, if any, has a value |
 | at least one `failed` | `failed` | technically incomplete: a stage or an evaluator did not run to the end |
 | none `failed`, at least one `invalid` (and what it blocked) | `invalid` | at least one evaluator found the result unusable |
 

@@ -72,7 +72,7 @@ sets such a value with a target `{file, xpath}` ([problem](problem.md#values-in-
 parameters:
   photon_cone_separation:
     type: continuous
-    bounds: [50.0, 1000.0]
+    default: 250.0
     targets:
       reconstruction:
         file: PandoraSettingsCLD/PandoraSettingsDefault.xml
@@ -106,8 +106,8 @@ the random numbers it drew before. With `seed`, k4opt's options file gives both,
 options must show them after the run, and a replicate derives it anew, so the events are new and so
 are the random numbers. Checked on CLD (nightly 2026-10-20): with the engine's seed changed the
 tracker hits are smeared otherwise and the calorimeter hits, which no random number touches, stay
-the same. `k4opt problem explain` warns of a reconstruction without a seed in a nested problem,
-whose best trials are evaluated again on new events. A seed a job takes as an argument of its own
+the same. `k4opt explain` warns of a reconstruction without a seed in a nested study, whose best
+trials are evaluated again on new events. A seed a job takes as an argument of its own
 is passed as any argument is, and a replicate leaves it as it is.
 
 ## What k4opt sets, and checks
@@ -153,26 +153,31 @@ reconstructed. The first dry run of a session writes the input, in about five se
 takes about a second, and a job asked once is not asked again.
 
 - When a session opens, before anything is simulated, each reconstruction that runs is dry-run,
-  configured as a candidate would configure it: every parameter that sets one of its options or a
-  value in its files at the first end of its domain, then each other end of one parameter at a
-  time; a parameter that sets several options and values gives each the same value, as in any
-  candidate. Each is prepared in a copy as its run would be (its options files may read those
+  configured as a candidate would configure it: a base candidate first, each parameter at the
+  value a study holds, else the first end of the study's search domain, else its default; then
+  each parameter that sets one of its options or a value in its files at each other value its
+  domain is tried at (the other end of its bounds, every other of its choices), one parameter at
+  a time; a parameter that sets several options and values gives each the same value, as in any
+  candidate. A problem evaluated alone has no domains, so its defaults are tried; where a
+  parameter has no value to start from (no default), nothing is dry-run when the session opens,
+  and each candidate's own dry run decides. Each is prepared in a copy as its run would be (its options files may read those
   files). A job that refuses an argument refuses the problem:
 
       samples.pi0_50gev.reconstruction: the job does not take its arguments: k4run: error:
       argument --cms: invalid choice: '250' (choose from 91, 160, 240, 365)
 
 - The ends of a domain do not decide the values between them: an argument may take only a few
-  choices (CLD's `--cms` takes 91, 160, 240 and 365, so `bounds: [91, 365]` passes at both ends).
+  choices (CLD's `--cms` takes 91, 160, 240 and 365, so a study's `bounds: [91, 365]` passes at
+  both ends).
   So each candidate that sets an argument of a required reconstruction is dry-run as well, before
   anything of it is created, and one whose values the job does not take is **rejected**, as an
   evaluator's `check` rejects one (`rejected by pi0_50gev/reconstruction: ...`; an optimizer's
-  FAIL trial marked rejected, and the study goes on). Declare an argument of a few choices as a
-  categorical parameter, whose every choice is tried when the session opens.
+  FAIL trial marked rejected, and the study goes on). Search an argument of a few choices in a
+  domain of `choices`, whose every value is tried when the session opens.
 - A candidate that sets only values in the job's files is not dry-run: candidates are prepared one
   after the other in the session's own process, so a dry run each would hold up every worker. What
   is guaranteed before anything runs: each value is where its target says, in the file the session
-  identified, and the job's options files run with the ends of every domain written in. A value
+  identified, and the job's options files run with the ends of every search domain written in. A value
   between the ends that the job refuses, while its options files run or when its algorithms read
   their settings, which they do after any dry run, fails that candidate's reconstruction, and the
   study goes on.

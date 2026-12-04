@@ -145,8 +145,10 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
         if "choices" in m:
             raise _fail(
                 path,
-                f"'choices' are the values a categorical parameter takes; a {kind} parameter "
-                "takes any; what a study searches of it is the study's (optimization.parameters)",
+                f"'choices' are the values a categorical parameter takes; "
+                f"{'an' if kind == 'integer' else 'a'} {kind} parameter takes any "
+                f"{'integer' if kind == 'integer' else 'number'}; "
+                "what a study searches of it is the study's (optimization.parameters)",
             )
         declared = _Declared(name, kind, None, unit, targets, title)
     if "default" not in m:

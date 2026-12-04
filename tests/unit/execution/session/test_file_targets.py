@@ -13,7 +13,8 @@ import yaml
 
 from k4opt.errors import XmlError
 from k4opt.evaluation import EvaluationContractError
-from k4opt.execution import EvaluationSession, ProvenanceError
+from k4opt.execution import EvaluationSession, ProvenanceError, Rejected
+from k4opt.problem import Domain
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.evaluators import implementations, reco_cells
@@ -57,22 +58,26 @@ def reco_file(problem_file: Path, job: Path) -> Path:
     }
     doc["parameters"]["cut"] = {
         "type": "continuous",
-        "bounds": [0.5, 3.0],
         "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
     }
-    doc["evaluators"] = [
-        {
-            "name": "test.reco_cells",
-            "version": "1",
-            "stage": "reconstruction",
-            "collections": {"hits": COLLECTION},
-        }
-    ]
-    doc["objectives"] = [
-        {"stage": "reconstruction", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
-    ]
+    doc["evaluators"] = {
+        "test.reco_cells": {"stage": "reconstruction", "collections": {"hits": COLLECTION}}
+    }
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
+
+
+DOMAINS = {RADIUS: Domain(bounds=(100.0, 600.0)), "cut": Domain(bounds=(0.5, 3.0))}
+"""What the studies of these tests search, at whose edges a session dry-runs the job."""
+
+
+def opened(problem: Path, **options: Any) -> EvaluationSession:
+    """A session of ``problem`` measured by ``test.reco_cells``, for a study that searches
+    :data:`DOMAINS` (and ``domains``, if given)."""
+    domains = DOMAINS | options.pop("domains", {})
+    return EvaluationSession.open(
+        problem, implementations(reco_cells()), domains=domains, **options
+    )
 
 
 @pytest.fixture
@@ -99,7 +104,7 @@ def rewrite(problem: Path, change: Any) -> None:
 def test_the_job_runs_with_the_candidate_s_values_in_its_copy_and_the_record_says_so(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, job: Path
 ) -> None:
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         outcome = session.evaluate({RADIUS: 450.0, "cut": 2.25}, tmp_path / "run")
         assert outcome.candidate.status == "valid"
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))
@@ -147,7 +152,7 @@ def test_the_job_runs_with_the_candidate_s_values_in_its_copy_and_the_record_say
 def test_only_the_reconstruction_runs_again_for_other_values_in_its_files(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         for name, cut in (("a", 1.0), ("b", 2.0), ("c", 1.0)):
             outcome = session.evaluate({RADIUS: 450.0, "cut": cut}, tmp_path / name)
             assert outcome.candidate.status == "valid"
@@ -174,7 +179,7 @@ def test_values_in_files_are_set_alike_by_parallel_workers(
 
     stack.install(monkeypatch)  # the fake ddsim and podio, for the workers too
     install_k4run(monkeypatch, read=[SETTINGS])
-    with EvaluationSession.open(reco_file, implementations(reco_cells()), workers=2) as session:
+    with opened(reco_file, workers=2) as session:
         outcomes = [
             session.evaluate({RADIUS: 450.0 + index, "cut": cut}, tmp_path / str(index))
             for index, cut in enumerate((0.5, 3.0))
@@ -215,9 +220,24 @@ def test_a_value_that_is_not_where_its_target_says_stops_the_session_opening(
         pytest.raises(
             EvaluationContractError, match=message.replace("(", r"\(").replace(")", r"\)")
         ),
-        EvaluationSession.open(reco_file, implementations(reco_cells())),
+        opened(reco_file),
     ):
         pass
+
+
+def test_a_job_the_session_could_not_try_is_tried_for_each_candidate(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # evaluated alone, without defaults: no candidate to dry-run the job with when the session
+    # opens, so each candidate's own values are tried before anything of it runs
+    install_k4run(monkeypatch, read=[SETTINGS], refuse="argument --cms: invalid choice: '91'")
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        rejected = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
+    assert rejected == Rejected(
+        "gamma/reconstruction",
+        "the job does not take its arguments: k4run: error: argument --cms: invalid choice: '91'",
+    )
+    assert fake.calls == [] and not (tmp_path / "run").exists()
 
 
 def test_two_parameters_that_set_one_value_are_refused(
@@ -226,14 +246,13 @@ def test_two_parameters_that_set_one_value_are_refused(
     def change(doc: dict[str, Any]) -> None:
         doc["parameters"]["other"] = {
             "type": "continuous",
-            "bounds": [0.5, 3.0],
             "targets": {"reconstruction": {"file": SETTINGS, "xpath": "//Cut"}},
         }
 
     rewrite(reco_file, change)
     with (
         pytest.raises(EvaluationContractError, match=r"which parameters\.cut sets already"),
-        EvaluationSession.open(reco_file, implementations(reco_cells())),
+        opened(reco_file),
     ):
         pass
 
@@ -253,7 +272,7 @@ def test_a_file_that_changed_while_the_session_opened_is_refused(
     monkeypatch.setattr(_session, "_try_reconstructions", try_then_change)
     with (
         pytest.raises(ProvenanceError, match="changed while the session opened"),
-        EvaluationSession.open(reco_file, implementations(reco_cells())),
+        opened(reco_file),
     ):
         pass
 
@@ -275,7 +294,7 @@ def test_a_file_that_changed_before_the_dry_run_is_refused_by_it(
         pytest.raises(
             EvaluationContractError, match="the copy is not the file that was identified"
         ),
-        EvaluationSession.open(reco_file, implementations(reco_cells())),
+        opened(reco_file),
     ):
         pass
 
@@ -284,7 +303,7 @@ def test_a_job_that_never_opens_its_edited_file_fails_and_its_record_says_so(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_k4run(monkeypatch)  # it reads its settings from elsewhere
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # readable
         assert outcome.candidate.status == "failed"
@@ -306,7 +325,7 @@ def test_an_edit_that_fails_in_the_copy_fails_its_stage_with_a_readable_record(
     def refuse(*args: Any, **kwargs: Any) -> Any:
         raise XmlError("PandoraSettingsCLD/Settings.xml: refused for the test")
 
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         monkeypatch.setattr(run, "apply_edits", refuse)  # after the dry run, which prepared one
         outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))
@@ -349,7 +368,7 @@ def test_an_edit_that_fails_in_the_copy_fails_its_stage_with_a_readable_record(
 def test_a_record_whose_edits_do_not_hold_up_is_refused(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, change: Any, message: str
 ) -> None:
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
         spec = session.spec
     summary = json.loads(json.dumps(outcome.summary))
@@ -363,7 +382,7 @@ def test_a_record_is_read_back_without_the_job_s_directory(
 ) -> None:
     import shutil
 
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
         spec = session.spec
     shutil.rmtree(job)
@@ -385,7 +404,7 @@ def test_the_dry_run_shows_each_value_from_now_to_the_candidate_s(
             "evaluate",
             str(reco_file),
             "--evaluator",
-            "tests/support/reco_cells.py:RecoCells",
+            "test.reco_cells=tests/support/reco_cells.py:RecoCells",
             "--param",
             f"{RADIUS}=450",
             "--param",
@@ -407,12 +426,11 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
         pion = json.loads(json.dumps(doc["samples"]["gamma"]))
         pion["generation"]["particle"] = "pi-"
         doc["samples"]["pion"] = pion
-        doc["evaluators"][0]["samples"] = ["gamma", "pion"]
-        doc["objectives"][0]["sample"] = "gamma"
+        doc["evaluators"]["test.reco_cells"]["samples"] = ["gamma", "pion"]
         doc["parameters"]["cut"]["targets"]["reconstruction"]["samples"] = ["pion"]
 
     rewrite(reco_file, change)
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file) as session:
         for name, cut in (("a", 1.0), ("b", 2.0)):
             outcome = session.evaluate({RADIUS: 450.0, "cut": cut}, tmp_path / name)
             assert outcome.candidate.status == "valid"
@@ -447,7 +465,8 @@ def test_a_dry_run_gives_every_destination_of_a_parameter_its_one_value(
 
     rewrite(reco_file, change)
     spec = load_problem(reco_file)
-    variants = _variants(StageContext.of(spec, "gamma"), spec)
+    domains = DOMAINS | {"other": Domain(choices=("fast", "slow"))}
+    variants = _variants(StageContext.of(spec, "gamma"), spec, domains, {}, {})
     seen = []
     for _, stage in variants:
         texts = {edit.xpath: edit.text for edit in stage.edits}
@@ -455,7 +474,7 @@ def test_a_dry_run_gives_every_destination_of_a_parameter_its_one_value(
         seen.append((texts[CUT], texts["//algorithm/@type"]))
     assert seen == [("0.5", "fast"), ("3.0", "fast"), ("0.5", "slow")]
     first = "parameters.cut = 0.5, parameters.other = 'fast'"
-    assert variants[0][0] == f"{first}, at the first end of each domain"
+    assert variants[0][0] == first  # the base: each at the first end of its domain
     assert variants[1][0] == "parameters.cut = 3.0"
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with opened(reco_file, domains=domains) as session:
         assert session.spec == spec  # every variant taken: the session opens

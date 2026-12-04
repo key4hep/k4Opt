@@ -327,7 +327,9 @@ def test_a_secret_in_the_study_itself_blocks_publishing_it(tmp_path: Path) -> No
     found = offer(results)
     (finding,) = found.findings  # once, wherever study.json repeats it
     assert finding.snapshot and finding.what == "a GitHub token"
-    assert finding.label.startswith("the study's problem.definition.evaluators.test.trade_off.settings")
+    assert finding.label.startswith(
+        "the study's problem.definition.evaluators.test.trade_off.settings"
+    )
     with pytest.raises(PublicationError, match="in the study itself: a study is published as it"):
         found.release()
     with pytest.raises(PublicationError, match="in the study itself"):
@@ -359,7 +361,9 @@ def test_a_credential_under_a_key_that_names_one_blocks_publishing_too(tmp_path:
     assert plain in results.to_json() and not secrets_in(plain.encode())
     (finding,) = offer(results).findings
     assert (finding.what, finding.snapshot) == (KEYED, True)
-    assert finding.label.startswith("the study's problem.definition.evaluators.test.trade_off.settings")
+    assert finding.label.startswith(
+        "the study's problem.definition.evaluators.test.trade_off.settings"
+    )
     assert finding.label.endswith(".db_password")
     with pytest.raises(PublicationError, match="in the study itself"):
         publish(results, tmp_path / "pub")

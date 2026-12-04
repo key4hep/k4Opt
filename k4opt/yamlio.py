@@ -279,9 +279,9 @@ class _Composer:
             check_belongs(self.root, path, f"{at}: !include {reference}")
         except ConfigError as exc:
             raise CompositionError(str(exc)) from None
-        data, loader = self.load(path, reference, chain)
         real = os.path.realpath(path)
-        try:
+        try:  # what fails in the file included, its reading too, says where it was included
+            data, loader = self.load(path, reference, chain)
             return self.walk(data, where, reference, loader, (*chain, real), active)
         except CompositionError as exc:
             raise CompositionError(f"{exc}\n  included at {at}") from None

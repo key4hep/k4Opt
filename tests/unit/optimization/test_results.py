@@ -94,11 +94,11 @@ def test_a_study_reads_back_with_its_problem_and_every_trial_as_recorded(
     assert (parameter.name, parameter.kind) == (RADIUS, "categorical")
     assert parameter.targets[0].canonical_target == "constants.InnerTracker_Barrel_radius_1"  # type: ignore[union-attr]
     assert parameter.choices == (300, 500, 170, 120)
-    assert [(o.metric, o.direction) for o in study.problem.objectives] == [
+    assert [(o.metric, o.direction) for o in study.study.objectives] == [
         ("a", "minimize"),
         ("b", "minimize"),
     ]
-    assert [(c.metric, c.max, c.unit) for c in study.problem.constraints] == [("a", 400, "mm")]
+    assert [(c.metric, c.max, c.unit) for c in study.study.constraints] == [("a", 400, "mm")]
     assert [t.number for t in study.trials] == list(range(12))
     assert set(OUTCOME.values()) <= {t.outcome for t in study.trials}  # every way, to mean much
     for trial in study.trials:

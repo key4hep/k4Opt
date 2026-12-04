@@ -14,12 +14,18 @@ or that an evaluator rejected (nothing is created for it).
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation import CandidateRejected, EvaluatorProtocol, Status, load_evaluator
+from k4opt.evaluation import (
+    CandidateRejected,
+    EvaluationContractError,
+    EvaluatorProtocol,
+    Status,
+    load_evaluator,
+)
 from k4opt.execution._command import Preview, preview_candidate, run_candidate
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
@@ -45,6 +51,19 @@ def evaluator_class(text: str) -> tuple[str, type[EvaluatorProtocol]]:
         return binding, load_evaluator(reference)
     except K4OptError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def given_classes(
+    given: Sequence[tuple[str, type[EvaluatorProtocol]]],
+) -> dict[str, type[EvaluatorProtocol]]:
+    """The classes ``--evaluator`` gave, by binding; :class:`EvaluationContractError` for a
+    binding given twice, whose class would otherwise be the last one given."""
+    classes: dict[str, type[EvaluatorProtocol]] = {}
+    for binding, cls in given:
+        if binding in classes:
+            raise EvaluationContractError(f"--evaluator: {binding!r} is given twice")
+        classes[binding] = cls
+    return classes
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -334,7 +353,7 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
         return 2
-    implementations = dict(args.evaluator)
+    implementations = given_classes(args.evaluator)
     if args.dry_run:
         try:
             preview = preview_candidate(

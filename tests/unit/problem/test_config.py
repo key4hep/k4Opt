@@ -738,7 +738,7 @@ def test_non_string_keys_in_schema_objects(doc: dict[str, Any]) -> None:
         (
             {"targets": {"geometry": "X"}, "type": "continuous", "choices": [1]},
             "'choices' are the values a categorical parameter takes; a continuous parameter "
-            "takes any",
+            "takes any number; what a study searches of it is the study's",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "integer", "bounds": [1, 2]},

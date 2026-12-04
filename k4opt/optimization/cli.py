@@ -261,9 +261,10 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not is_study(args.file):
+        spec = read_problem(args.file)  # a file that is neither says why first
         if args.trials is not None:
             raise OptimizationError("--trials is a study's: a problem alone runs one candidate")
-        render_problem(read_problem(args.file), out)
+        render_problem(spec, out)
         return 0
     study = load_study(args.file)
     render_outline(study, _planned(study, args.trials, out), out, color=color(out))

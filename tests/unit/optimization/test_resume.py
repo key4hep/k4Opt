@@ -166,12 +166,14 @@ def test_a_study_of_two_bindings_of_one_implementation_resumes(
     run(problem, output, 2, seed=3)
     resumed = run(problem, output, 1, resume=True)
     assert len(resumed.trials) == 3
-    assert tuple(o.label for o in resumed.problem.objectives) == (
+    assert tuple(o.label for o in resumed.study.objectives) == (
         "test.trade_off/analysis/a",
         "strict/analysis/a",
     )
     study = json.loads((output / "study.json").read_text())
-    assert list(study["implementations"]) == ["test.trade_off"]  # one code, bound twice
+    # one code, bound twice: recorded for each binding, alike
+    assert list(study["implementations"]) == ["test.trade_off", "strict"]
+    assert study["implementations"]["strict"] == study["implementations"]["test.trade_off"]
     record = summary(output, 0)
     assert list(record["evaluations"]) == ["test.trade_off", "strict"]
     assert record["evaluations"]["strict"]["settings"]["used"]["invalid_below"] == 250.0
@@ -729,7 +731,8 @@ def test_other_software_than_the_study_was_made_with_refuses(
     run(problem, output, 1, seed=1)
     _edit_study(output, change)
     with pytest.raises(OptimizationError, match=message):
-        run(problem, output, 1, resume=True)
+        # a study that states no seed: it takes the drawn one, which only the ledger checks
+        run(problem, output, 1, resume=True, strategy="optuna")
 
 
 def test_resume_needs_a_study_and_a_study_needs_resume(
@@ -1025,7 +1028,7 @@ SAMPLE_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
             evaluators=[d["evaluators"][0] | {"samples": ["gamma", "pions"]}],
             objectives=[d["objectives"][0], d["objectives"][1] | {"sample": "pions"}],
         ),
-        "samples, evaluators, objectives changed",
+        "samples, evaluators changed; the study's objectives changed",
     ),
 }
 
@@ -1124,11 +1127,11 @@ def test_a_study_does_not_resume_with_other_roles_declared(
     output = tmp_path / "s"
     probe = evaluator_from(tmp_path / "e", "roles", ROLES)
     run(combined_problem, output, 1, seed=1, evaluators=[probe, yields()])
-    declared = summary(output, 0)["implementations"]["test.toy_significance"]["roles"]
+    declared = summary(output, 0)["implementations"]["significance"]["roles"]
     assert declared["signal"]["metrics"] == [["analysis", "selected.sum_weights"]]
     monkeypatch.setenv("PYTEST_K4OPT_METRIC", "generated.sum_weights")
     other = evaluator_from(tmp_path / "f", "roles", ROLES)  # the same bytes, other roles
-    with pytest.raises(OptimizationError, match=r"'test\.toy_significance' declares other roles"):
+    with pytest.raises(OptimizationError, match="evaluator 'significance' declares other roles"):
         run(combined_problem, output, 1, resume=True, evaluators=[other, yields()])
 
 

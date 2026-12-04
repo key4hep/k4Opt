@@ -15,7 +15,7 @@ import yaml
 
 from k4opt.evaluation import edm4hep
 from k4opt.execution import _session
-from k4opt.optimization import OptimizationError, StudyResults, load_results
+from k4opt.optimization import OptimizationError, StudyResults, load_results, load_study
 from k4opt.optimization import _tree as tree
 from k4opt.optimization._ledger import LEDGER_NAME
 from k4opt.optimization._show import render_results
@@ -23,7 +23,7 @@ from k4opt.optimization._study import trial_directory
 from k4opt.problem.candidate import replicate_seed
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count, trade_off
-from tests.support.studies import budget, optimize_problem
+from tests.support.studies import bindings_of, budget, optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, summary
 
 SEED = 1  # the simulation's
@@ -94,7 +94,11 @@ def run(problem: Path, output: Path, trials: int, strategy: str = "optuna", **kw
     if "grid" in kwargs:  # the values of the parameters the problem has
         kwargs["grid"] = {k: v for k, v in kwargs["grid"].items() if k in document["parameters"]}
     return optimize_problem(
-        problem, [cell_count(), candidate_check()], output, trials=trials, **kwargs
+        problem,
+        [cell_count(), candidate_check()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
     )
 
 
@@ -135,7 +139,9 @@ def test_each_top_trial_is_its_inner_studys_best_trial_on_new_events(
         }
         assert trial.candidate == {RADIUS: trial.candidate[RADIUS], "x": best.candidate["x"]}
         made = record(output, trial.number)
-        assert (made["level"], made["replicate"]) == (0, 1)
+        assert (made["diagnosed"], made["replicate"]) == (True, 1)
+        # judged by the top's criteria, the inner study's by its own objective
+        assert [o["metric"] for o in made["criteria"]["objectives"]] == [CELLS[2]]
         assert made["run"] == {
             "study": study.id,
             "trial": trial.number,
@@ -144,7 +150,8 @@ def test_each_top_trial_is_its_inner_studys_best_trial_on_new_events(
         # the top is compared by its own objectives: the inner one stays out of its front
         assert [o.metric for o in trial.assessment.objectives] == [CELLS[2]]
         below = record(output / "inner" / f"trial-{trial.number:06d}", best.number)
-        assert (below["level"], below["replicate"]) == (1, 0)
+        assert (below["diagnosed"], below["replicate"]) == (False, 0)
+        assert [o["metric"] for o in below["criteria"]["objectives"]] == ["seen"]
         assert below["samples"]["gamma"]["stages"] == {}  # nothing of the sample ran
     read = load_results(output)
     assert read.to_dict() == study.to_dict()
@@ -182,16 +189,19 @@ def test_the_json_form_holds_the_inner_studies_and_checks_their_links(
             StudyResults.from_dict(edited)
 
 
-def reordered(value: Any, keep: bool = False, definition: bool = False) -> Any:
+def reordered(value: Any, keep: bool = False, within: str = "") -> Any:
     """``value`` with the keys of each JSON object in reverse order: the same study, but for the
-    order of a problem definition's ``parameters`` and ``samples``, which the problem defines."""
+    orders that mean something: a problem definition's ``parameters``, ``samples`` and
+    ``evaluators`` (the problem's order), and the parameters each level of the optimization
+    searches and the values it holds (in problem order)."""
+    ordered = {
+        "definition": ("parameters", "samples", "evaluators"),
+        "optimization": ("parameters", "fixed"),
+        "inner": ("parameters",),
+    }
     if isinstance(value, dict):
         return {
-            key: reordered(
-                value[key],
-                keep=definition and key in ("parameters", "samples"),
-                definition=key == "definition",
-            )
+            key: reordered(value[key], keep=key in ordered.get(within, ()), within=key)
             for key in (value if keep else reversed(value))
         }
     if isinstance(value, list):
@@ -956,7 +966,16 @@ def test_a_session_given_a_nested_study_reuses_the_outputs_of_its_every_level(
     simulation.install(monkeypatch)
     output = tmp_path / "s"
     optimize_repeated(repeated, output, 1)
-    with EvaluationSession.open(repeated, [cell_count(), candidate_check(), trade_off()]) as s:
+    study = load_study(repeated.with_name(f"{repeated.stem}.study.yaml"))
+    classes = [cell_count(), candidate_check(), trade_off()]
+    given = bindings_of(yaml.safe_load(repeated.read_text()), classes)
+    with EvaluationSession.open(
+        repeated.with_name(f"{repeated.stem}.problem.yaml"),
+        given,
+        judgings=study.judgings,
+        domains=study.all_domains,
+        fixed=study.fixed,
+    ) as s:
         # the inner study's simulation (its other trials reused it) and the new events
         assert s.reuse([output]) == 2
 
@@ -967,7 +986,6 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
     """Three levels: the middle one judged by a sample the deepest does not read, whose
     simulation no parameter of the levels below the top reaches."""
     from k4opt.optimization._scope import StudyScope
-    from k4opt.problem import load_problem
 
     document = yaml.safe_load(nested.read_text())
     pion = copy.deepcopy(document["samples"]["gamma"])
@@ -992,7 +1010,7 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
         "objective": cells | {"sample": "gamma"},
     }
     nested.write_text(yaml.safe_dump(document))
-    spec = load_problem(nested)
+    spec = load_study(write_study(nested))
     # the deepest level simulates gamma, which z reaches: its trials share nothing
     assert not tree._shares(StudyScope.of(spec, {RADIUS: 450.0, "x": 1.5}, level=2))
     # the middle level's own candidates simulate pion, which neither x nor z reaches

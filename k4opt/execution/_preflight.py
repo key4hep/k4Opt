@@ -153,8 +153,20 @@ def _preflight(
                 "invalid; reject the candidate with cls.reject('...'), or raise "
                 "EvaluationContractError for settings the evaluator cannot work with"
             ) from exc
-    # a diagnostic reconstruction that refuses its arguments fails, and decides nothing
-    for task in binding.rejecting[judging] if dry_runs is not None else ():
+    # a diagnostic reconstruction that refuses its arguments fails, and decides nothing; one the
+    # session could not try when it opened is tried for each candidate
+    tried = list(binding.rejecting[judging]) if dry_runs is not None else []
+    tried += [
+        task.id
+        for task in plan.of(Kind.STAGE)
+        if dry_runs is not None
+        and task.required
+        and task.given is None
+        and task.id.name == "reconstruction"
+        and task.id.sample in dry_runs.untried
+        and task.id not in tried
+    ]
+    for task in tried:
         if task.kind is Kind.STAGE and task.name == "reconstruction" and dry_runs is not None:
             assert task.sample is not None
             pending = binding.contexts[task.sample].pending.get("reconstruction", ())

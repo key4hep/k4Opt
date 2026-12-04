@@ -13,19 +13,20 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.optimization import StudySpec
+from k4opt.optimization import StudySpec, load_study
 from k4opt.optimization._outline import outline, render_outline
 from k4opt.problem import read_problem
 from k4opt.problem.candidate import replicate_seed
 from tests.support.evaluators import EXAMPLES, TRADE_OFF
 from tests.support.geometry import MINI_GEO
-from tests.support.studies import study_beside
+from tests.support.studies import study_beside, write_study
 from tests.unit.optimization.conftest import problem_document
 
 WORKSPACE = EXAMPLES / "workspace"
 PROBLEM = WORKSPACE / "problems" / "cld-pi0.yaml"
 NESTED = EXAMPLE = WORKSPACE / "studies" / "cld-pi0-nested.yaml"
-ORDINARY = WORKSPACE / "problems" / "cld-ecal-pi0-reco.yaml"
+ORDINARY = WORKSPACE / "studies" / "cld-ecal-pi0-reco.yaml"
+GIVEN = f"test.trade_off={TRADE_OFF}"
 
 type Change = Callable[[dict[str, Any]], None]
 
@@ -59,7 +60,7 @@ def test_the_levels_read_as_loops_with_what_picks_and_what_judges(example: Any) 
         "  tune Pandora ECAL hit threshold: 12 trials maximizing π⁰ photons resolved",
         f"  evaluate the best again on new events (seed 42 → {replicate_seed(42, 1)})",
         "compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)",
-        "at most, if every stage succeeds: simulation 16 · reconstruction 104 · pfo.pi0 104 · "
+        "at most, if every stage succeeds: simulation 16 · reconstruction 104 · pi0 104 · "
         "readout 8",
     ]
     assert warnings == []
@@ -75,8 +76,7 @@ def test_a_reconstruction_of_a_nested_problem_without_a_seed_is_warned_of(exampl
         "numbers of the old, event by event (smearing, overlay); give it one "
         "(samples.pi0_50gev.reconstruction.seed)"
     ]
-    flat = StudySpec.flat(read_problem(ORDINARY))
-    assert outline(flat, 8)[1] == []  # no new events: nothing to warn of
+    assert outline(load_study(ORDINARY), 8)[1] == []  # no new events: nothing to warn of
 
     def seeded(document: dict[str, Any]) -> None:
         document["samples"]["pi0_50gev"]["reconstruction"]["seed"] = 7
@@ -94,7 +94,6 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
         document["parameters"]["hcal_mip_threshold"] = {
             "title": "HCAL hit threshold",
             "type": "continuous",
-            "bounds": [0.1, 1.0],
             "targets": {"reconstruction": "Pandora.Parameters[HCalMipThreshold]"},
         }
 
@@ -102,7 +101,7 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
         level = document["inner"]
         level["trials"] = 2
         level["inner"] = {
-            "parameters": ["hcal_mip_threshold"],
+            "parameters": {"hcal_mip_threshold": {"bounds": [0.1, 1.0]}},
             "trials": 3,
             "objective": "pi0.resolved",
         }
@@ -119,7 +118,7 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
 
 
 def test_an_inner_objective_is_called_by_its_own_title(example: Any) -> None:
-    top = read_problem(PROBLEM).to_dict()["objectives"][0]
+    top = yaml.safe_load(NESTED.read_text())["optimization"]["objectives"][0]
 
     def titled(document: dict[str, Any]) -> None:
         keys = ("evaluator", "stage", "metric", "direction")
@@ -132,7 +131,7 @@ def test_an_inner_objective_is_called_by_its_own_title(example: Any) -> None:
 
 
 def test_an_ordinary_study_is_one_line_and_the_cost_of_its_trials() -> None:
-    lines, _ = outline(StudySpec.flat(read_problem(ORDINARY)), 1)
+    lines, _ = outline(load_study(ORDINARY), 1)
     assert lines == [
         "Search ECAL cell size: 1 trial by π⁰ photons resolved (maximize) and Readout channels "
         "(minimize)",
@@ -142,18 +141,18 @@ def test_an_ordinary_study_is_one_line_and_the_cost_of_its_trials() -> None:
 
 def test_a_fixed_parameter_is_said_and_not_counted(example: Any) -> None:
     def tuned(document: dict[str, Any]) -> None:
-        document.clear()
+        document["parameters"] = document.pop("inner")["parameters"]  # the threshold alone
 
     lines, _ = outline(example(levels=tuned, fixed={"ecal_cell_size": 5.1}), 6)
     assert lines == [
         "Search Pandora ECAL hit threshold, with ECAL cell size = 5.1: 6 trials by π⁰ photons "
         "resolved (maximize) and Readout channels (minimize)",
-        "at most, if every stage succeeds: simulation 1 · reconstruction 6 · pfo.pi0 6 · readout 6",
+        "at most, if every stage succeeds: simulation 1 · reconstruction 6 · pi0 6 · readout 6",
     ]
 
 
 def test_limits_are_said(example: Any) -> None:
-    def limited(document: dict[str, Any]) -> None:
+    def limited(document: dict[str, Any]) -> None:  # the study's
         document["constraints"] = [
             {
                 "evaluator": "readout",
@@ -166,14 +165,14 @@ def test_limits_are_said(example: Any) -> None:
             }
         ]
 
-    lines, _ = outline(example(change=limited), 2)
+    lines, _ = outline(example(levels=limited), 2)
     assert lines[3].endswith("(minimize), within the limits on Channels")
 
 
 def test_an_inner_level_that_reaches_the_simulation_is_warned_of(example: Any) -> None:
     def swapped(document: dict[str, Any]) -> None:
-        document["parameters"] = ["ecal_mip_threshold"]
-        document["inner"]["parameters"] = ["ecal_cell_size"]
+        top, inner = document["parameters"], document["inner"]["parameters"]
+        document["parameters"], document["inner"]["parameters"] = inner, top
 
     _, warnings = outline(example(levels=swapped), 2)
     assert warnings == [
@@ -185,10 +184,12 @@ def test_an_inner_level_that_reaches_the_simulation_is_warned_of(example: Any) -
 def test_what_a_problem_says_is_escaped(example: Any) -> None:
     def hostile(document: dict[str, Any]) -> None:
         document["parameters"]["ecal_cell_size"]["title"] = "cell"
+
+    def costly(document: dict[str, Any]) -> None:
         document["objectives"][1]["title"] = "cost\x1b[2J"
 
     out = io.StringIO()
-    render_outline(example(change=hostile), 2, out)
+    render_outline(example(change=hostile, levels=costly), 2, out)
     assert "\x1b" not in out.getvalue() and "cost\\x1b[2J" in out.getvalue()
 
 
@@ -200,9 +201,25 @@ def command(*argv: str) -> tuple[int, str, str]:
 
 @pytest.fixture
 def problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The study file of :func:`problem_document`'s problem, seeded, its problem beside it."""
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(problem_document()), encoding="utf-8")
+    return str(write_study(path, settings={"seed": 1}))
+
+
+def held(tmp_path: Path, fixed: dict[str, Any], searched: dict[str, Any]) -> str:
+    """A study of the example problem, named by its absolute path from another directory (so of
+    its own workspace), that holds ``fixed`` and searches ``searched``, by its objectives."""
+    objectives = yaml.safe_load(NESTED.read_text())["optimization"]["objectives"]
+    document = {
+        "schema_version": "k4opt.study/v1alpha1",
+        "problem": str(PROBLEM),
+        "fixed": fixed,
+        "optimization": {"parameters": searched, "objectives": objectives},
+    }
+    path = tmp_path / "held.yaml"
+    path.write_text(yaml.safe_dump(document, allow_unicode=True), encoding="utf-8")
     return str(path)
 
 
@@ -214,7 +231,8 @@ def test_explain_needs_the_problem_and_the_budget_and_makes_nothing(
     code, out, err = command("explain", problem, "--trials", "3")
     assert (code, err) == (0, "")
     assert out.startswith("Search ") and "3 trials" in out and "at most, " in out
-    assert [path.name for path in tmp_path.iterdir()] == ["problem.yaml"]
+    made = sorted(path.name for path in tmp_path.iterdir())
+    assert made == ["problem.problem.yaml", "problem.study.yaml", "problem.yaml"]  # the test's
 
 
 def test_explain_needs_no_key4hep_and_reads_from_anywhere(
@@ -230,32 +248,55 @@ def test_explain_needs_no_key4hep_and_reads_from_anywhere(
     assert again.startswith("For each ECAL cell size (3 trials):")
 
 
-def test_explain_says_what_a_study_with_fixed_parameters_does() -> None:
-    argv = ("explain", str(PROBLEM), "--trials", "6", "--fix", "ecal_cell_size=5.1")
-    code, out, err = command(*argv)
+def test_explain_says_what_a_study_with_fixed_parameters_does(tmp_path: Path) -> None:
+    threshold = {"ecal_mip_threshold": {"bounds": [0.1, 4.0]}}
+    study = held(tmp_path, {"ecal_cell_size": 5.1}, threshold)
+    code, out, err = command("explain", study, "--trials", "6")
     assert (code, err) == (0, "")
     assert "with ECAL cell size = 5.1: 6 trials" in out and "simulation 1 " in out
 
 
 @pytest.mark.parametrize(
-    ("fix", "says"),
+    ("fixed", "searched", "says"),
     [
-        (("ecal_cell_size=5.1", "ecal_mip_threshold=1.0"), "nothing to search"),
-        (("ecal_cell_size=99",), "ecal_cell_size"),
-        (("nothing=1",), "nothing"),
+        (
+            {"ecal_cell_size": 5.1, "ecal_mip_threshold": 1.0},
+            {},
+            "must name at least one parameter to search",
+        ),
+        ({"ecal_cell_size": "big"}, {"ecal_mip_threshold": {}}, "ecal_cell_size"),
+        ({"nothing": 1}, {"ecal_cell_size": {"bounds": [2.5, 10.0]}}, "nothing"),
     ],
 )
-def test_explain_refuses_what_a_study_would(fix: tuple[str, ...], says: str) -> None:
-    fixes = [arg for value in fix for arg in ("--fix", value)]
-    code, out, err = command("explain", str(PROBLEM), "--trials", "6", *fixes)
+def test_explain_refuses_what_a_study_would(
+    tmp_path: Path, fixed: dict[str, Any], searched: dict[str, Any], says: str
+) -> None:
+    code, out, err = command("explain", held(tmp_path, fixed, searched), "--trials", "6")
     assert (code, out) == (1, "")
     assert says in err
 
 
-def test_a_study_file_takes_no_strategy_flags() -> None:
-    code, out, err = command("explain", str(NESTED), "--fix", "ecal_cell_size=5.1", "--seed", "1")
-    assert (code, out) == (1, "")
-    assert "--seed, --fix" in err and "is a study file" in err
+def test_explain_takes_no_strategy_flags() -> None:
+    # a study says how it is optimized: its strategy, seed and held values are in its file
+    for flag in ("--seed=1", "--fix=ecal_cell_size=5.1", "--strategy=grid"):
+        with pytest.raises(SystemExit) as info:
+            command("explain", str(NESTED), flag)
+        assert info.value.code == 2
+
+
+def test_explain_of_a_problem_says_what_one_candidate_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("K4GEO", raising=False)  # it reads the files alone
+    monkeypatch.chdir(tmp_path)
+    code, out, err = command("explain", str(PROBLEM))
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert lines[0] == "Evaluate a candidate of cld-pi0:"
+    assert "  ECAL cell size: continuous mm, default: the geometry's value" in lines
+    assert any(line.startswith("  runs ") and "varies with ECAL cell size" in line for line in lines)
+    code, out, err = command("explain", str(PROBLEM), "--trials", "3")
+    assert (code, out) == (1, "") and "--trials is a study's" in err
 
 
 @pytest.mark.parametrize("trials", ["0", "-1"])
@@ -268,14 +309,14 @@ def test_a_budget_no_study_takes_is_refused(problem: str, trials: str) -> None:
 def test_a_problem_that_does_not_load_exits_1(tmp_path: Path) -> None:
     code, out, err = command("explain", str(tmp_path / "no.yaml"), "--trials", "3")
     assert (code, out) == (1, "")
-    assert "no.yaml" in err
+    assert "no.yaml: problem file not found" in err
 
 
 def test_a_new_study_prints_its_outline_and_a_resume_does_not(tmp_path: Path, problem: str) -> None:
     pytest.importorskip("optuna")
     output = str(tmp_path / "s")
-    run = ("optimize", problem, "--evaluator", TRADE_OFF, "--output", output)
-    code, first, err = command(*run, "--workers", "inline", "--trials", "1", "--seed", "1")
+    run = ("optimize", problem, "--evaluator", GIVEN, "--output", output)
+    code, first, err = command(*run, "--workers", "inline", "--trials", "1")
     assert code == 0, err
     assert first.startswith("Search ")
     code, resumed, err = command(*run, "--workers", "inline", "--trials", "2", "--resume")
@@ -284,15 +325,24 @@ def test_a_new_study_prints_its_outline_and_a_resume_does_not(tmp_path: Path, pr
 
 
 @pytest.mark.parametrize(
-    ("argv", "says"),
-    [("--trials=0", "trials must be a positive"), ("--fix=radius=300", "nothing to search")],
+    ("change", "says"),
+    [
+        ({}, "trials must be a positive"),
+        ({"fixed": {"radius": 300.0}}, "must name at least one parameter to search"),
+    ],
 )
 def test_a_study_it_would_refuse_is_refused_before_it_says_anything(
-    tmp_path: Path, problem: str, argv: str, says: str
+    tmp_path: Path, problem: str, change: dict[str, Any], says: str
 ) -> None:
     pytest.importorskip("optuna")
-    trials = () if argv.startswith("--trials") else ("--trials", "1")
-    run = ("optimize", problem, "--evaluator", TRADE_OFF, "--output", str(tmp_path / "s"))
-    code, out, err = command(*run, argv, *trials)
+    study = yaml.safe_load(Path(problem).read_text())
+    trials = "--trials=0" if not change else "--trials=1"
+    if change:
+        study |= change
+        study["optimization"]["parameters"] = {}
+        Path(problem).write_text(yaml.safe_dump(study))
+    run = ("optimize", problem, "--evaluator", GIVEN, "--output", str(tmp_path / "s"))
+    code, out, err = command(*run, trials)
     assert (code, out) == (1, "")
     assert says in err
+    assert not (tmp_path / "s").exists()

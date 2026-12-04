@@ -9,6 +9,7 @@ the environment :func:`mini_environment` sets.
 from __future__ import annotations
 
 import copy
+import json
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -143,6 +144,23 @@ def write_study(
     return study_path
 
 
+def proposed(output: str | os.PathLike[str]) -> int:
+    """How many trials the ledger in ``output`` proposed, counted from its lines alone (a line
+    cut short is none), so that a study whose records a test spoiled is still resumed, and
+    refused by what ``optimize`` checks."""
+    path = Path(output) / "trials.jsonl"
+    if not path.is_file():
+        return 0
+    count = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        count += isinstance(event, dict) and event.get("event") == "proposed"
+    return count
+
+
 def bindings_of(document: Mapping[str, Any], implementations: Any) -> Any:
     """``implementations`` (classes) by the binding of the one-document study ``document`` that
     each implements: every binding (``as``) of an entry whose ``name`` is the class's, but those
@@ -185,11 +203,10 @@ def optimize_problem(
     A strategy class loaded by :func:`~k4opt.optimization.load_strategy` is named by its
     reference."""
     from k4opt.optimization import load_study, optimize
-    from k4opt.optimization._read import trials_of
     from k4opt.usercode import source_of
 
     if more is not None:
-        trials = trials_of(output) + more
+        trials = proposed(output) + more
     settings: dict[str, Any] = dict(strategy_settings or {})
     if seed is not None:
         settings["seed"] = seed
@@ -201,9 +218,19 @@ def optimize_problem(
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     given = named is not None or settings or grid is not None or fixed is not None
     if rest.get("resume") and not given and study_file.is_file():
-        # the study as the test writes it now, with the strategy it was made with
-        kept = yaml.safe_load(study_file.read_text(encoding="utf-8"))["optimization"]
-        write_study(path)
+        # the study as the test writes it now, with the strategy it was made with, the values it
+        # held and the grid values it was given (choices of a parameter the test bounds)
+        made = yaml.safe_load(study_file.read_text(encoding="utf-8"))
+        kept = made["optimization"]
+        grids: dict[str, Any] = {}
+        level = kept
+        while level:
+            for name, domain in level.get("parameters", {}).items():
+                declared = document.get("parameters", {}).get(name, {})
+                if "choices" in domain and "bounds" in declared:
+                    grids[name] = domain["choices"]
+            level = level.get("inner")
+        write_study(path, grid=grids or None, fixed=made.get("fixed"))
         now = yaml.safe_load(study_file.read_text(encoding="utf-8"))
         if "strategy" in kept:
             now["optimization"]["strategy"] = kept["strategy"]

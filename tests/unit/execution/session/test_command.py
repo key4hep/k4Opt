@@ -53,7 +53,7 @@ def test_command_prints_the_result_and_exits_zero(
     assert out.startswith(f"candidate:   {RADIUS} = 450.0 mm\nstatus:      valid\n")
     assert "evaluator:   test.cell_count 1 on gamma: valid" in out
     assert "simulation/ecal_barrel.mean_hit_cells = 3 +- 0.57735 [1]" in out
-    assert "feasible:    yes" in out and "limit:" not in out  # the problem has no constraints
+    assert "feasible:" not in out and "limit:" not in out  # judged by no criteria
     assert "events:      gamma: 3 of 3" in out
     assert "geometry:    " in out
     assert f"summary:     {tmp_path / 'a' / SUMMARY_NAME}" in out
@@ -83,9 +83,9 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
         "No simulation executed; no evaluation output created.",
     ]
     assert fake.calls == [] and sorted(p.name for p in tmp_path.iterdir()) == ["problem.yaml"]
-    # a candidate outside its domain is refused as an evaluation refuses it
-    code, _, err = evaluate(str(problem_file), "--param", f"{RADIUS}=50", "--dry-run")
-    assert code == 1 and "outside the bounds" in err
+    # a value the parameter does not take is refused as an evaluation refuses it
+    code, _, err = evaluate(str(problem_file), "--param", f"{RADIUS}=inf", "--dry-run")
+    assert code == 1 and "expected a number, got 'inf'" in err
 
 
 def test_a_dry_run_checks_a_problem_whose_evaluations_have_time_limits(
@@ -94,7 +94,7 @@ def test_a_dry_run_checks_a_problem_whose_evaluations_have_time_limits(
     # a dry run evaluates nothing, so it needs no worker to keep the limits
     doc = yaml.safe_load(problem_file.read_text())
     doc["timeout"] = 600
-    doc["evaluators"][0]["timeout"] = 60
+    doc["evaluators"]["test.cell_count"]["timeout"] = 60
     problem_file.write_text(yaml.safe_dump(doc))
     code, out, err = evaluate(str(problem_file), "--param", f"{RADIUS}=450", "--dry-run")
     assert code == 0, err
@@ -117,15 +117,12 @@ def test_a_dry_run_refuses_the_options_of_a_run(problem_file: Path) -> None:
 def test_a_dry_run_shows_a_setting_in_every_entry_of_its_binding(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    # one binding, two entries on disjoint samples: the threshold reaches both
+    # one binding, an entry of its own on each sample: the threshold reaches both
     doc = two_samples(problem_file)
-    entry = doc["evaluators"][0]
-    doc["evaluators"] = [entry | {"samples": ["gamma"]}, entry | {"samples": ["pion"]}]
-    for objective in doc["objectives"]:
-        objective["evaluator"] = "test.cell_count"
+    other = {"collections": {"hits": "ECalBarrelCollection"}}
+    doc["evaluators"]["test.cell_count"]["samples"] = {"gamma": {}, "pion": other}
     doc["parameters"]["threshold"] = {
         "type": "continuous",
-        "bounds": [30.0, 150.0],
         "unit": "keV",
         "targets": {"evaluators": {"test.cell_count": "threshold"}},
     }
@@ -143,8 +140,8 @@ def test_a_dry_run_shows_a_setting_in_every_entry_of_its_binding(
     at = lines.index("threshold = 70.0 keV")
     assert lines[at + 1 : at + 4] == [
         "  evaluator test.cell_count: threshold",
-        "    gamma: 70.0 keV",
-        "    pion: 70.0 keV",
+        "    gamma, pion: 70.0 keV",
+        "",
     ]
 
 
@@ -183,7 +180,7 @@ def test_command_exits_nonzero_for_a_failed_run(
     )
     assert code == 1
     assert "status:      failed" in out
-    assert "feasible:    not assessed" in out
+    assert "feasible:" not in out
     assert "events:" not in out  # ddsim wrote no file, so no events were counted
     assert "k4opt: evaluation failed: gamma/simulation failed: ddsim exited with status 1" in err
     assert "evaluator:   test.cell_count 1 on gamma: blocked" in out
@@ -206,12 +203,12 @@ def test_command_reports_a_bad_candidate_without_creating_anything(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     code, out, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=9999", "--output", str(tmp_path / "a")
+        str(problem_file), "--param", f"{RADIUS}=inf", "--output", str(tmp_path / "a")
     )
     assert code == 1
     assert out == ""
     assert err.startswith("k4opt: error: ")
-    assert "outside the bounds" in err
+    assert "expected a number, got 'inf'" in err
     assert not (tmp_path / "a").exists()
 
 
@@ -267,7 +264,7 @@ def test_a_supplied_simulation_is_evaluated_but_never_counts_as_the_candidate(
     assert fake.calls == []  # nothing was simulated
     assert f"supplied:    gamma/simulation from {events_file}" in out
     assert "this is no evaluation of the candidate" in out
-    assert "feasible:    not assessed" in out  # whatever it measured
+    assert "feasible:" not in out  # judged by nothing
     summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
     supplied = (False, ["gamma/simulation"])
     assert (summary["represents_candidate"], summary["supplied"]) == supplied
@@ -305,7 +302,8 @@ def test_a_supplied_simulation_is_evaluated_but_never_counts_as_the_candidate(
             },
         }
     }
-    assert summary["metrics"][0]["value"] == 3.0
+    (measured,) = summary["samples"]["gamma"]["evaluations"]["test.cell_count"]["measurements"]
+    assert measured["value"] == 3.0
 
 
 @pytest.mark.parametrize(
@@ -372,22 +370,12 @@ def test_the_command_needs_an_evaluator_the_problem_does_not_name(
 
 
 def test_the_command_reports_an_unloadable_evaluator_without_creating_anything(
-    problem_file: Path, tmp_path: Path
+    problem_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    out, err = io.StringIO(), io.StringIO()
-    code = main(
-        [
-            "evaluate",
-            str(problem_file),
-            "--evaluator",
-            "gone.py:Nope",
-            "--output",
-            str(tmp_path / "o"),
-        ],
-        stdout=out,
-        stderr=err,
-    )
-    assert code == 1 and "does not exist" in err.getvalue()
+    argv = ["evaluate", str(problem_file), "--evaluator", "test.cell_count=gone.py:Nope"]
+    with pytest.raises(SystemExit) as exited:  # a usage error, as the command line gave it
+        main([*argv, "--output", str(tmp_path / "o")], stdout=io.StringIO(), stderr=io.StringIO())
+    assert exited.value.code == 2 and "gone.py does not exist" in capsys.readouterr().err
     assert not (tmp_path / "o").exists()
 
 
@@ -441,9 +429,11 @@ def test_a_plain_evaluator_is_validated_before_materialization(
 
     doc = yaml.safe_load(problem_file.read_text())
     if invalid == "settings":
-        doc["evaluators"][0]["settings"] = {"threshold": {"value": 1, "unit": "bananas"}}
+        doc["evaluators"]["test.cell_count"]["settings"] = {
+            "threshold": {"value": 1, "unit": "bananas"}
+        }
     else:
-        doc["evaluators"][0]["collections"] = {}
+        doc["evaluators"]["test.cell_count"]["collections"] = {}
     problem_file.write_text(yaml.safe_dump(doc))
     supplied = tmp_path / "events.root"
     supplied.write_bytes(b"fake")

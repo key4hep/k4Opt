@@ -78,6 +78,22 @@ def test_stages_are_kept_in_pipeline_order_and_round_trip(doc: dict[str, Any]) -
     assert parse_problem(problem.to_dict()) == problem
 
 
+def test_a_stage_without_an_executor_is_run_by_its_stage_s_default(doc: dict[str, Any]) -> None:
+    explicit = parse_problem(copy.deepcopy(doc))
+    for stage in doc["samples"]["gamma"].values():
+        del stage["executor"]
+    implicit = parse_problem(doc)
+    # one definition, whichever way written: the normalized form names the executor
+    assert implicit == explicit and implicit.to_dict() == explicit.to_dict()
+    stages = implicit.samples["gamma"].stages
+    assert (stages["generation"].executor, stages["simulation"].executor) == ("gun", "ddsim")
+    data: Any = implicit.to_dict()
+    assert data["samples"]["gamma"]["simulation"]["executor"] == "ddsim"
+    doc["samples"]["gamma"]["reconstruction"] = {"directory": "/cld", "options": "reco.py"}
+    doc["evaluators"][SHOWER]["stage"] = "reconstruction"
+    assert parse_problem(doc).samples["gamma"].stages["reconstruction"].executor == "k4run"
+
+
 def test_ddsim_options_keep_their_order_and_values(doc: dict[str, Any]) -> None:
     options = {
         "physics.list": "QGSP_BERT",

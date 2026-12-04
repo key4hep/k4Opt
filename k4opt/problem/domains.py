@@ -53,8 +53,10 @@ def domain_of(parameter: Parameter, raw: object, path: str) -> Domain:
                 raise _fail(f"{path}.choices[{index}]", f"not a value it takes: {why}") from None
         return Domain(choices=choices)
     if parameter.choices is None:
+        article = "an" if parameter.kind == "integer" else "a"
         raise _fail(
-            path, f"a {parameter.kind} parameter needs bounds: [low, high] or choices: [...]"
+            path,
+            f"{article} {parameter.kind} parameter needs bounds: [low, high] or choices: [...]",
         )
     return Domain(choices=parameter.choices)
 

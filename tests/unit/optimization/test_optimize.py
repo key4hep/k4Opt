@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import K4OptError
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import Evaluations, RunError
 from k4opt.optimization import STUDY_NAME, OptimizationError, load_results
@@ -80,7 +81,7 @@ def test_two_objectives_are_told_in_the_problems_order_and_directions(
         metrics = {m["metric"]: m["value"] for m in summary(tmp_path / "s", number)["metrics"]}
         assert feedback.values == (metrics["b"], metrics["a"])
         assert feedback.record == tmp_path / "s" / f"trial-{number:06d}" / "summary.json"
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "test.trade_off/analysis/b",
         "test.trade_off/analysis/a",
     )
@@ -214,7 +215,7 @@ def test_limits_on_several_metrics_are_told_in_units_of_their_scales(
         # the verdict is the physical one, whatever the scale
         assert trial.feasible is (x <= 300 and 1 / x >= 0.0025)
     study_json = json.loads((tmp_path / "s" / STUDY_NAME).read_text())
-    scales = [c.get("scale") for c in study_json["problem"]["definition"]["constraints"]]
+    scales = [c.get("scale") for c in study_json["optimization"]["constraints"]]
     assert scales == [100, 0.001]  # part of the study's identity
 
 
@@ -423,7 +424,7 @@ def test_the_strategy_is_told_what_the_record_on_disk_holds(
     constraints = [{"stage": "analysis", "metric": "a", "min": 150, "max": 450, "unit": "mm"}]
     problem = write_problem(constraints=constraints)
     study(problem, tmp_path / "s", trials=6, strategy=strategy)
-    spec = load_problem(problem)
+    spec = load_problem(problem.with_name(f"{problem.stem}.problem.yaml"))
     assert sorted(told.feedback()) == list(range(6))
     for number, feedback in told.feedback().items():
         assessment = CheckedRecord.from_summary(spec, summary(tmp_path / "s", number)).assessment
@@ -465,26 +466,22 @@ def test_a_bug_of_k4opt_is_not_dressed_up_as_a_study_error(
     [
         ({"trials": 0}, "trials must be a positive integer"),
         ({"trials": True}, "trials must be a positive integer"),
-        ({"seed": -1}, r"seed must be in \[0, 2\*\*32\)"),
-        ({"seed": 2**32}, r"seed must be in \[0, 2\*\*32\)"),
-        ({"seed": "1"}, "seed must be an integer"),
-        ({"resume": True, "seed": 3}, "a resumed study keeps the strategy it was made with"),
-        ({"resume": True, "strategy": "grid"}, "leave out --strategy, --grid and --seed"),
-        ({"strategy": "annealing"}, "strategy 'annealing' is none of optuna, grid"),
-        ({"strategy": "grid", "seed": 3}, "the grid draws nothing at random"),
-        ({"grid": {RADIUS: [200.0]}}, "--grid gives the values of the grid strategy"),
-        ({"strategy": "grid"}, "radius is continuous, so the grid needs the values"),
-        ({"strategy": "grid", "grid": {"x": [1.0]}}, "x is no parameter the study searches"),
-        ({"strategy": "grid", "grid": {RADIUS: [50.0]}}, r"50\.0 is outside the bounds"),
-        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "takes 200.0 more than once"),
-        ({"strategy": "grid", "grid": {RADIUS: []}}, "needs a list of one value or more"),
+        ({"seed": -1}, r"strategy\.settings\.seed: must be >= 0, got -1"),
+        ({"seed": 2**32}, r"seed: must be in \[0, 2\*\*32\)"),
+        ({"seed": "1"}, "seed: must be an integer"),
+        ({"strategy": "annealing"}, r"strategy\.name: must be one of \['optuna', 'grid'\]"),
+        ({"strategy": "grid", "seed": 3}, r"unknown setting\(s\) \['seed'\] of the strategy grid"),
+        ({"strategy": "grid"}, "radius: a grid takes each value of a finite domain"),
+        ({"strategy": "grid", "grid": {"x": [1.0]}}, "'x' is no parameter of the problem"),
+        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "duplicate choice 200.0"),
+        ({"strategy": "grid", "grid": {RADIUS: []}}, "must list at least one choice"),
     ],
 )
 def test_unusable_arguments_are_refused_before_anything_is_created(
     tmp_path: Path, write_problem: Callable[..., Path], kwargs: dict[str, Any], message: str
 ) -> None:
     kwargs = {"trials": 1, **kwargs}
-    with pytest.raises(OptimizationError, match=message):
+    with pytest.raises(K4OptError, match=message):
         optimize_problem(write_problem(), [trade_off()], tmp_path / "s", **kwargs)
     assert not (tmp_path / "s").exists()
 
@@ -608,11 +605,11 @@ def test_metrics_whose_names_hold_a_slash_are_told_and_reported_apart(
     )
     slashed = evaluator_from(tmp_path / "evaluators", "slashed", SLASHED)
     report = optimize_problem(problem, [slashed], tmp_path / "s", trials=2, seed=1)
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "test.slashed/analysis%2Fx/y",
         "test.slashed/analysis/x%2Fy",
     )
-    assert tuple(limit_names(report.problem.criteria)) == (
+    assert tuple(limit_names(report.scope.criteria)) == (
         "test.slashed/analysis%2Fx/y:max",
         "test.slashed/analysis/x%2Fy:max",
     )
@@ -638,7 +635,7 @@ def test_a_trial_whose_sample_fails_is_failed_and_keeps_the_other_samples_values
     report = study(sampled_problem, tmp_path / "s", trials=3, evaluators=[cell_count()])
     assert len(fake.calls) == 6  # two samples, one simulation each, every trial
     assert [t.status for t in report.trials] == ["valid", "failed", "valid"]
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
         "pion/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
     )
@@ -665,7 +662,7 @@ def test_a_combined_evaluator_is_optimized_and_a_trial_without_its_background_fa
     monkeypatch.setattr(simulation.program, "execute", second_background_crashes)
     evaluators = [toy_significance(), yields()]
     report = study(combined_problem, tmp_path / "s", trials=3, evaluators=evaluators)
-    assert tuple(o.label for o in report.problem.objectives) == (
+    assert tuple(o.label for o in report.study.objectives) == (
         "significance/analysis/expected_significance",
     )
     assert [t.status for t in report.trials] == ["valid", "failed", "valid"]

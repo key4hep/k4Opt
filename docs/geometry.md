@@ -2,7 +2,7 @@
 
 `k4opt.geometry` discovers and overrides parameters in DD4hep / Key4hep XML
 detector descriptions and materializes modified copies of a geometry. It is the
-first component of k4opt; later components (problem definition with bounds,
+first component of k4opt; later components (problem definition,
 evaluation, optimization) build on its public API (`from k4opt.geometry import ...`).
 
 What it does:

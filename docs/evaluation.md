@@ -33,12 +33,12 @@ class CellCount(Evaluator):
         return {"ecal.cells": cells}  # a list: its mean with the standard error; a number: itself
 ```
 
-Its entry in the problem:
+Its entry in the problem, under the binding the problem calls it by:
 
 ```yaml
 evaluators:
-  - name: demo.cell_count
-    version: "1"
+  cells:
+    implementation: evaluators/cell_count.py:CellCount  # relative to the workspace root
     stage: simulation
     collections:
       hits: ECalBarrelCollection
@@ -52,8 +52,9 @@ Everything but `name`, `version` and `evaluate` is optional, and `Evaluator` is 
 convenience: any class with those three members is an evaluator (the structural contract is
 `EvaluatorProtocol`). There is no decorator or registry, and no `SimulationEvaluator` or
 `AnalysisEvaluator`: those are scientific domains, not different calling conventions. `name`
-and `version` identify the evaluator's measurement contract, as the `name` and `version` of an
-entry of `evaluators` do in the problem file; they are labels, not a lookup mechanism. The
+and `version` identify the evaluator's measurement contract, and the record keeps them with the
+class for each binding that uses it; they are labels, not a lookup mechanism (the problem finds
+the class by its `implementation`, and may state the `version` it expects). The
 *documentation* of an evaluator version defines what each of its metrics means: selection,
 estimator, units, uncertainty convention.
 
@@ -143,7 +144,7 @@ What the optional parts do:
   needs any of that belongs in `evaluate()`, which runs isolated (with workers) and time-limited
   ([Time limits](#time-limits)). A `check` that is not a classmethod is refused when the session
   opens.
-- `metrics`: lets `k4opt evaluate` reject an unsupported objective before anything runs, and
+- `metrics`: lets a session reject an unsupported objective of a study before anything runs, and
   holds every returned measurement of those metrics to the declared unit, so one metric identity
   never carries two units. An objective names the binding that measures it, so two evaluators
   may declare metrics of the same name, and an evaluator that declares none is checked when its
@@ -207,8 +208,8 @@ class Separation(Evaluator):
         # calculate rejection, then return an EvaluationResult or metric mapping.
 ```
 
-The complete [Separation example](../examples/evaluators/separation.py) implements this
-calculation; [the runnable problem](../examples/problem/cld-ecal-pi0-rejection.yaml) supplies
+The complete [Separation example](../examples/workspace/evaluators/separation.py) implements this
+calculation; [the runnable problem](../examples/workspace/problems/cld-ecal-pi0-rejection.yaml) supplies
 photon and pi0 gun samples. See [its definitions and limits](evaluators.md#photonpi0-example).
 
 `Role(metrics=(("analysis", "yield"),), artifacts=("histogram",))` requires each input's
@@ -541,8 +542,11 @@ made from, and its SHA-256 that of its document. A stage given as a file, and on
 `load_evaluator("path/to/file.py:Class")` (or `"package.module:Class"`) imports the file or
 module and returns the class, after checking that it is a class with an `evaluate` method;
 `EvaluatorLoadError` otherwise. It creates no instance: k4opt creates one for every evaluation
-([Lifecycle](#lifecycle-a-class-and-an-instance-per-evaluation)). This is what
-`k4opt evaluate --evaluator` uses. The file is executed as ordinary Python: name only evaluators you trust. Like `python file.py`, its
+([Lifecycle](#lifecycle-a-class-and-an-instance-per-evaluation)). This is what a session uses
+for a binding's `implementation` (a file relative to the problem's workspace root) and
+`k4opt evaluate --evaluator BINDING=FILE.py:Class`. The file is executed as ordinary Python:
+name only evaluators you trust. Reading, explaining or resolving a problem executes none. Like
+`python file.py`, its
 directory is put on `sys.path` (and stays there), so an evaluator can import helper modules next
 to it, at the top of the file or inside a method. Python caches modules by name for the whole
 process, so a second evaluator file that imports a helper `metrics` from its own directory would
@@ -551,8 +555,7 @@ share their helpers; evaluators in different directories need helpers of differe
 better, packages of their own (`package.module:Class`). A file is executed once per process:
 loading it again gives the same class, and raises `EvaluatorLoadError` if the file or a helper
 it imports changed since; load it in a new process then. It is not a
-registry; the `name` of each entry of `evaluators` stays a label that must equal the `name` of
-an evaluator that is loaded. Loading and identifying are those of any class of the user's code
+registry: a problem names the file or module of each binding's class itself. Loading and identifying are those of any class of the user's code
 (`k4opt.usercode`), which a strategy of one's own shares.
 
 `k4opt.usercode.source_of(cls)` reports the path, size and SHA-256 of the file that defines an
@@ -607,15 +610,16 @@ in it).
 
 ## Lifecycle: a class, and an instance per evaluation
 
-k4opt is given evaluator classes, not instances: `EvaluationSession.open(problem, [CellCount])`,
-`optimize(problem, [CellCount], ...)` and `k4opt evaluate --evaluator FILE.py:CellCount` all
-take the class. A function that builds an instance, or an instance, is refused: it could set
+k4opt is given evaluator classes, not instances: a problem's `implementation:`,
+`EvaluationSession.open(problem, {"cells": CellCount})`, `optimize(study, output,
+implementations={"cells": CellCount})` and `k4opt evaluate --evaluator cells=FILE.py:CellCount`
+all name or take the class. A function that builds an instance, or an instance, is refused: it could set
 up the evaluator in ways its class's source, which the records identify as the code that ran,
 does not say. An evaluation goes through four steps, each where it belongs:
 
 1. **Declarations, from the class.** When a session opens, k4opt reads what the class declares
    (`name`, `version`, `stage`, `settings`, `collections`, `metrics`, `artifacts`, `roles`) and
-   binds it to the entries of `evaluators` that name it. Nothing is created and none of the
+   binds it to the bindings of `evaluators` it implements. Nothing is created and none of the
    class's code runs: each declaration must be plain data on the class (a string, a mapping,
    `None`); a property or another descriptor, whose value only code could give, is refused, as
    is a `check` that is not a classmethod and a class without an `evaluate()` of its own (one
@@ -663,8 +667,9 @@ own process), which is why it must stay an inexpensive check of the request.
 
 ## Problem, evaluator, record
 
-- **Problem** (`k4opt.problem`): the declared parameter domains and the requested objective and
-  constraint metrics.
+- **Problem** (`k4opt.problem`): the declared parameters and what each sets, the samples and the
+  evaluator bindings; a **study** (`k4opt.optimization`) adds the search domains and the
+  requested objective and constraint metrics.
 - **Evaluator**: user-written code that accepts an `EvaluationRequest` and returns an
   `EvaluationResult`; the documentation of its version defines what its metrics mean.
 - **`EvaluationRecord`**: the request and result of **one evaluator's attempt** at one

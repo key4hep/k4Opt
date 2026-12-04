@@ -194,7 +194,10 @@ def _resolve_geometry(
     )
 
 
-_GEOMETRY_VALUE = re.compile(r"\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?:\*\s*([A-Za-z]+))?\s*")
+# a number, then its unit if any: what a geometry holds of a parameter with default: geometry
+_GEOMETRY_VALUE = re.compile(
+    r"\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?:\*\s*([A-Za-z]+))?\s*"
+)
 
 
 def _defaults(
@@ -206,7 +209,9 @@ def _defaults(
     another unit, is not converted, and is refused with what to do."""
     attribute = {
         parameter.name: target
-        for (parameter, _), target in reversed(list(zip(spec.geometry_destinations, targets)))
+        for (parameter, _), target in reversed(
+            list(zip(spec.geometry_destinations, targets, strict=True))
+        )
     }
     found: dict[str, str | bool | Number] = {}
     for parameter in spec.parameters:
@@ -224,12 +229,11 @@ def _defaults(
                 f"is no number {unit}; give the default as a number"
             )
         text = match.group(1)
-        value: Number = int(text) if parameter.kind == "integer" else float(text)
         if parameter.kind == "integer" and not re.fullmatch(r"[+-]?[0-9]+", text):
             raise ProblemConfigError(
                 f"{where}: geometry: {target.target} is {target.value!r}, no integer"
             )
-        found[parameter.name] = value
+        found[parameter.name] = int(text) if parameter.kind == "integer" else float(text)
     return found
 
 

@@ -196,7 +196,8 @@ def problem_outline(spec: ProblemSpec) -> list[str]:
     for task in judged_plan(spec).tasks:
         if task.id.kind is Kind.GEOMETRY or task.directory is None:
             continue
-        reached = f" (varies with {_listed(task.varies)})" if task.varies else ""
+        varies = [called.parameter(name) for name in task.varies]
+        reached = f" (varies with {_listed(varies)})" if varies else ""
         lines.append(f"  runs {task.id.label}{reached}")
     return lines
 
