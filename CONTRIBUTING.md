@@ -54,6 +54,18 @@ pre-commit run --all-files          # ruff, mypy (strict), codespell, shellcheck
 python -m pytest -p xdist -n auto tests/unit   # every core; add tests/integration with $K4GEO
 ```
 
+CI runs the tests in the Key4hep container with `.github/scripts/pytest-in-key4hep.sh`: the unit
+tests in one job, the integration tests in shards (`integration (1/6)`, ...) on runners of their own,
+split by `pytest-split` so that each takes about as long, by the durations in
+`tests/integration/durations.json`. A test it has no duration for still runs, counted as an average
+one. When the shards drift apart (each job prints its slowest tests), measure them again as CI runs
+them, on two workers:
+
+```bash
+python -m pytest -p xdist -p pytest_split.plugin -n 2 tests/integration \
+  --store-durations --durations-path=tests/integration/durations.json
+```
+
 The visualization and dashboard tests need Plotly and Streamlit, which the Key4hep stack lacks, and
 are skipped without them (the studies they show are grid studies, which need no Optuna); CI runs
 them in its `dashboard` job, which

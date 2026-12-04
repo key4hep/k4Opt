@@ -180,9 +180,11 @@ pre-commit run --all-files            # ruff, mypy (strict), codespell, shellche
 
 The pre-commit hooks run on every `git commit` once `setup.sh` has installed
 them, and CI runs the same hooks plus the tests inside the Key4hep container
-(`.github/workflows/ci.yml`). Dependency updates are proposed weekly by
-dependabot, and merge by themselves once CI passes (`lint`, `test` and `dashboard` are required
-on `main`).
+(`.github/workflows/ci.yml`). `lint`, `unit` and `dashboard` run on every pull request and are
+required on `main`; the integration tests run every night and by hand on any branch
+(`gh workflow run ci.yml --ref <branch>`), without holding up a merge.
+Dependency updates are proposed weekly by dependabot, and merge by themselves once the required
+checks pass.
 
 Repository layout and conventions for adding a component are described in
 [CONTRIBUTING.md](CONTRIBUTING.md): `k4opt/<component>/` for code, `tests/{unit,integration}/<component>/`,
