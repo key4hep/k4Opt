@@ -7,7 +7,8 @@ on:
   pull_request:
     branches:
       - main
-  # every night against the newest Key4hep nightly, which changes under an unchanged main
+  # every night against the newest Key4hep nightly, which changes under an unchanged main: the only
+  # runs with the integration tests, besides those started by hand
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
@@ -15,8 +16,8 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its run before; every run on main (push, nightly, by hand)
-# finishes, since the integration tests are checked there, not before the merge
+# A new push to a pull request cancels its run before; every other run (push to main, nightly, by
+# hand) finishes
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -79,15 +80,15 @@ jobs:
           report_type: test_results
           flags: unit
 
-  # The integration tests against $K4GEO and the programs of the stack. Not on pull requests, which
-  # merge once lint, unit and dashboard pass: on every push to main, every night and by hand on any
-  # branch (gh workflow run ci.yml --ref <branch>); a failure is fixed after. They spend their time
-  # in ddsim and k4run, so they run in shards of about equal time, split by pytest-split from
-  # tests/integration/durations.json (see CONTRIBUTING.md): every test is in exactly one shard. Its
-  # default algorithm splits them in order, so that a file's module fixtures (simulations) run in
-  # one or two shards, not in each.
+  # The integration tests against $K4GEO and the programs of the stack. They hold six runners for
+  # half an hour, so they run every night and by hand on any branch (gh workflow run ci.yml --ref
+  # <branch>), not on pull requests or pushes: a pull request merges once lint, unit and dashboard
+  # pass, and a failure is fixed after. They spend their time in ddsim and k4run, so they run in
+  # shards of about equal time, split by pytest-split from tests/integration/durations.json (see
+  # CONTRIBUTING.md): every test is in exactly one shard. Its default algorithm splits them in
+  # order, so that a file's module fixtures (simulations) run in one or two shards, not in each.
   integration:
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     name: integration (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # a shard holds up to ~37 min of recorded test time, on two workers; the stack's startup varies
