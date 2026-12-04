@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
@@ -40,8 +40,7 @@ from k4opt.problem.candidate import Configuration, configure, validate_candidate
 from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
-from k4opt.problem.models import Criteria, MetricRef, ProblemSpec, Stage, essential
-from k4opt.problem.models import measured as judged_metrics
+from k4opt.problem.models import Constraint, Criteria, MetricRef, ProblemSpec, Stage, essential
 from k4opt.problem.plan import (
     GEOMETRY,
     Judging,
@@ -261,23 +260,25 @@ def _check_candidate(spec: ProblemSpec, record: Mapping[str, object]) -> Configu
 
 
 def _implementations(spec: ProblemSpec, record: Mapping[str, object]) -> dict[str, Declaration]:
-    """What each implementation of the record declares, by name; they must be those the problem
-    binds, in the order it first binds them, and declare what each binding of them says
+    """What the implementation of each binding of the record declares, by binding; they must be
+    the problem's bindings, in its order, each naming its class and declaring what its entry says
     (:func:`~k4opt.problem.contract.check_entries`)."""
     implementations = _mapping(record.get("implementations"), "implementations")
-    names = list(dict.fromkeys(entry.name for entry in spec.evaluators))
-    if list(implementations) != names:
+    bindings = list(spec.bindings)
+    if list(implementations) != bindings:
         raise RecordError(
-            f"its implementations are {list(implementations)}, but the problem binds {names}"
+            f"its implementations are of {list(implementations)}, but the problem binds {bindings}"
         )
-    declared = {
-        name: Declaration.from_dict(name, entry, RecordError)
-        for name, entry in implementations.items()
-    }
-    for name, entry in implementations.items():
-        named = _mapping(entry, f"implementation {name!r}").get("class")
+    declared = {}
+    for binding, entry in implementations.items():
+        held = _mapping(entry, f"implementation of {binding!r}")
+        name = held.get("name")
+        if not isinstance(name, str) or not name:
+            raise RecordError(f"implementation of {binding!r} names no evaluator: {name!r}")
+        named = held.get("class")
         if not isinstance(named, str) or not named:
-            raise RecordError(f"implementation {name!r} names no class: {named!r}")
+            raise RecordError(f"implementation of {binding!r} names no class: {named!r}")
+        declared[binding] = Declaration.from_dict(name, entry, RecordError)
     check_entries(spec, declared, RecordError)
     return declared
 
@@ -469,6 +470,7 @@ def _evaluations(
     declared: Mapping[str, Declaration],
     demands: Demands,
     plan: Plan,
+    constraints: Sequence[Constraint] = (),
 ) -> dict[TaskId, _Evaluator]:
     """Each evaluation of the record, in plan order, checked as a live result is: of the
     implementation the problem binds it to, with the settings the problem and its candidate give it
@@ -498,11 +500,6 @@ def _evaluations(
     for task, spec_entry in planned:
         where = f"evaluator {task.label!r}"
         entry = _mapping(held[task.sample][spec_entry.binding], where)
-        if entry.get("implementation") != spec_entry.name:
-            raise RecordError(
-                f"{where}: implementation {entry.get('implementation')!r}, but the problem binds "
-                f"{spec_entry.name!r}"
-            )
         # as the problem wrote them; the settings used and the collections of roles the problem
         # leaves to their defaults depend on the evaluator's code, which a record is read without
         given = _plain(thaw(spec_entry.settings))
@@ -562,12 +559,13 @@ def _evaluations(
             check_result(
                 spec,
                 task,
-                declared[spec_entry.name],
+                declared[spec_entry.binding],
                 demands.get(task, ()),
                 status,
                 list(own.values()),
                 list(files),
                 RecordError,
+                constraints,
             )
         evaluators[task] = _Evaluator(status, fragment.message, own, fragment)
     return evaluators
@@ -794,7 +792,7 @@ def _measured(item: Mapping[str, object], where: str) -> Measurement:
 _NAMED = ("evaluator", "sample", "stage", "metric", "label")
 
 
-def _check_metrics(criteria: Criteria, record: Mapping[str, object], value: _Lookup) -> None:
+def _check_metrics(criteria: Criteria | None, record: Mapping[str, object], value: _Lookup) -> None:
     """Each entry of ``metrics`` names a metric of the objectives and constraints of
     ``criteria``, in order, and holds what its evaluator measured, or nothing if that evaluator
     is not valid."""
@@ -803,12 +801,11 @@ def _check_metrics(criteria: Criteria, record: Mapping[str, object], value: _Loo
         for i, entry in enumerate(_list(record.get("metrics"), "metrics"))
     ]
     found = [[entry.get(key) for key in _NAMED] for entry in entries]
-    wanted = [
-        [ref.evaluator, ref.sample, ref.stage, ref.metric, ref.label] for ref in criteria.references
-    ]
+    references = () if criteria is None else criteria.references
+    wanted = [[ref.evaluator, ref.sample, ref.stage, ref.metric, ref.label] for ref in references]
     if found != wanted:
-        raise RecordError(f"its metrics are {found}, but the problem names {wanted}")
-    for ref, entry in zip(criteria.references, entries, strict=True):
+        raise RecordError(f"its metrics are {found}, but its criteria name {wanted}")
+    for ref, entry in zip(references, entries, strict=True):
         measured = _measurement(value(ref))
         expected = {key: measured[key] for key in ("value", "unit", "uncertainty")}
         recorded = {key: entry.get(key) for key in expected}
@@ -827,7 +824,7 @@ class Recorded(NamedTuple):
     status: Status
     message: str | None
     represents: bool
-    criteria: Criteria
+    criteria: Criteria | None
     tasks: dict[str, RecordedTask]
     elapsed_seconds: float | None
 
@@ -921,11 +918,15 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     configuration = _check_candidate(spec, record)
     _text(record.get("run_dir"), "run_dir")  # where it was made: provenance only
     declared = _implementations(spec, record)
-    demands = check_bindings(spec, declared, RecordError, judged_metrics([spec.criteria, criteria]))
+    judged = () if criteria is None else (criteria,)
+    demands = check_bindings(spec, declared, RecordError, judged)
     samples = _samples(spec, record)
     supplied = _supplied(spec, record)
     plan = judged_plan(spec, Judging(criteria, diagnosed), supplied)
-    evaluators = _evaluations(spec, configuration, record, samples, declared, demands, plan)
+    constraints = () if criteria is None else criteria.constraints
+    evaluators = _evaluations(
+        spec, configuration, record, samples, declared, demands, plan, constraints
+    )
     results = _results(spec, configuration, record, samples, supplied, evaluators, plan)
     _check_signatures(configuration, record, plan)
     required = [task.id.label for task in plan.tasks if task.required]
@@ -965,12 +966,16 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     return Recorded(status, message, represents, criteria, tasks, elapsed)
 
 
-def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria, bool]:
+def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria | None, bool]:
     """What the record says it is judged by (its ``criteria``, each a metric of an evaluation of
-    the problem) and whether the problem's other evaluations ran as diagnostics (``diagnosed``):
-    which tasks it planned and required, and which metrics it names and judges."""
+    the problem, or none for a standalone evaluation, which requires every evaluation) and
+    whether the problem's other evaluations ran as diagnostics (``diagnosed``): which tasks it
+    planned and required, and which metrics it names and judges."""
+    if "criteria" not in record:
+        raise RecordError("it records no criteria (null for a standalone evaluation)")
     try:
-        criteria = criteria_of(spec, record.get("criteria"))
+        raw = record["criteria"]
+        criteria = None if raw is None else criteria_of(spec, raw)
     except ProblemConfigError as exc:
         raise RecordError(str(exc)) from None
     diagnosed = record.get("diagnosed")

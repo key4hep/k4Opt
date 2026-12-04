@@ -15,7 +15,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import secrets
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from k4opt.frozen import same_json, thaw
@@ -61,18 +61,16 @@ def new_strategy(
     scope: StudyScope,
     *,
     seed: int | None = None,
-    grid: Mapping[str, Sequence[object]] | None = None,
 ) -> dict[str, Any]:
     """What ``study.json`` records of the strategy ``name`` of a new study of ``scope``: Optuna's
-    sampler with ``seed`` (drawn without it), or the grid of the values ``grid`` gives."""
+    sampler with ``seed`` (drawn without it), or the grid of the study's finite search
+    domains."""
     if name not in STRATEGIES:
         raise OptimizationError(f"strategy {name!r} is none of {', '.join(STRATEGIES)}")
     if name == _grid.NAME:
         if seed is not None:
-            raise OptimizationError("the grid draws nothing at random; leave out --seed")
-        return _grid.config(scope, _grid.grid_values(scope, grid))
-    if grid:
-        raise OptimizationError("--grid gives the values of the grid strategy: add --strategy grid")
+            raise OptimizationError("the grid draws nothing at random: it takes no seed")
+        return _grid.config(scope, _grid.grid_values(scope))
     with needs_optuna("the strategy optuna"):
         from k4opt.optimization import _optuna
     return _optuna.config(scope, secrets.randbelow(2**32) if seed is None else seed)
@@ -118,8 +116,9 @@ def requested(recorded: object, asked: StrategySpec, scope: StudyScope) -> list[
     """Why the strategy ``asked`` for is not the recorded one a resume goes on with. A study that
     states its strategy (``authored``) must name the recorded one, a default included; a strategy
     not stated (``k4opt optimize PROBLEM`` without the flags) is the recorded one. Either way a
-    setting given must be the recorded one: a seed (one the study leaves out is the one drawn),
-    the grid's values. A strategy of one's own is compared as it is given
+    setting given must be the recorded one: a seed (one the study leaves out is the one drawn).
+    The grid's values are the study's domains, compared with them. A strategy of one's own is
+    compared as it is given
     (:func:`differences`). Each said for a person; none if it is."""
     try:
         name = _name(recorded)
@@ -137,18 +136,10 @@ def requested(recorded: object, asked: StrategySpec, scope: StudyScope) -> list[
         ]
     settings = asked.settings
     if name == _grid.NAME:
-        found = ["the grid draws nothing at random: it takes no seed"] if "seed" in settings else []
-        if "values" in settings:
-            expected = _grid.config(scope, _grid.grid_values(scope, settings["values"]))  # type: ignore[arg-type]
-            if not same_json(expected, recorded):
-                found.append(
-                    f"its grid is {thaw(recorded.get('values'))!r}, not "
-                    f"{thaw(expected.get('values'))!r}"
-                )
-        return found
+        return ["the grid draws nothing at random: it takes no seed"] if "seed" in settings else []
     if name == _custom.NAME:
         return []  # compared as the session is given it
-    found = ["Optuna's sampler takes no grid values"] if "values" in settings else []
+    found: list[str] = []
     sampler = recorded.get("sampler")
     seed = sampler.get("seed") if isinstance(sampler, Mapping) else None
     if "seed" in settings and settings["seed"] != seed:

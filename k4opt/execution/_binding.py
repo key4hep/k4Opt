@@ -56,13 +56,13 @@ from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import MetricKey, check_bindings, check_entries
 from k4opt.problem.models import (
+    Constraint,
     EvaluatorSpec,
     FileDestination,
     Parameter,
     ProblemSpec,
     SettingDestination,
     StageDestination,
-    measured,
 )
 from k4opt.problem.plan import (
     Judging,
@@ -72,7 +72,6 @@ from k4opt.problem.plan import (
     TaskId,
     evaluations,
     judged_plan,
-    own_judging,
     read_stages,
     rejecting,
     stage_task,
@@ -80,78 +79,86 @@ from k4opt.problem.plan import (
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs
 
+type Implementations = Mapping[str, type[EvaluatorProtocol]] | Sequence[type[EvaluatorProtocol]]
+"""Classes given for bindings that name no ``implementation``: by binding, or a sequence whose
+each class is given for the binding named as the evaluator it declares (``name``)."""
+
 
 def implementations_of(
-    spec: ProblemSpec, root: Path, given: Sequence[type[EvaluatorProtocol]] = ()
-) -> list[type[EvaluatorProtocol]]:
-    """The classes that implement the problem's evaluators: the one each evaluator's entries name
-    (``implementation:``), loaded by :func:`~k4opt.evaluation.load_evaluator` (a ``FILE.py`` of
-    the workspace of ``root``, which it must belong to, or an importable module), then those
-    ``given`` for the evaluators that name none. A class given for an evaluator that names its
-    own is refused: nothing is substituted for what the problem says measures it. Raises
+    spec: ProblemSpec, root: Path, given: Implementations = ()
+) -> dict[str, type[EvaluatorProtocol]]:
+    """The class of each binding of the problem, by binding in problem order: the one its entry
+    names (``implementation:``), loaded by :func:`~k4opt.evaluation.load_evaluator` (a ``FILE.py``
+    of the workspace of ``root``, which it must belong to, or an importable module), or the one
+    ``given`` for it. A class given for a binding that names its own, or for none of the
+    problem's, is refused: nothing is substituted for what the problem says measures it. Raises
     :class:`EvaluationContractError`."""
     named: dict[str, str] = {}
     for entry in spec.evaluators:
         if entry.implementation is not None:
-            named.setdefault(entry.name, entry.implementation)
-    for cls in given:
-        name = _declared(cls).declaration.name
-        if name in named:
+            named.setdefault(entry.binding, entry.implementation)
+    bindings = spec.bindings
+    if isinstance(given, Mapping):
+        by_binding = dict(given)
+    else:
+        by_binding = {}
+        for cls in given:
+            name = _declared(cls).declaration.name
+            if name in by_binding:
+                raise EvaluationContractError(f"evaluator {name!r} is given twice")
+            by_binding[name] = cls
+    for binding in by_binding:
+        if binding not in bindings:
             raise EvaluationContractError(
-                f"evaluator {name!r}: the problem names its implementation, {named[name]}; "
-                "give a class only for an evaluator whose entries name none"
+                f"a class is given for {binding!r}, but the problem binds no evaluator so; its "
+                f"evaluators are {', '.join(bindings)}"
             )
-    loaded: list[type[EvaluatorProtocol]] = []
-    for name, reference in named.items():
+        if binding in named:
+            raise EvaluationContractError(
+                f"evaluator {binding!r}: the problem names its implementation, {named[binding]}; "
+                "give a class only for a binding whose entry names none"
+            )
+    missing = [
+        binding for binding in bindings if binding not in named and binding not in by_binding
+    ]
+    if missing:
+        raise EvaluationContractError(
+            f"no evaluator given for {', '.join(map(repr, missing))}: its entry names no "
+            "implementation, so give its class (k4opt evaluate --evaluator BINDING=FILE.py:Class)"
+        )
+    loaded: dict[str, type[EvaluatorProtocol]] = {}
+    for binding in bindings:
+        if binding in by_binding:
+            loaded[binding] = by_binding[binding]
+            continue
+        reference = named[binding]
         where, _, attribute = reference.rpartition(":")
         if where.endswith(".py") or "/" in where:
             path = root / where
             try:
-                check_belongs(root, path, f"evaluator {name!r}: implementation {reference}")
+                check_belongs(root, path, f"evaluator {binding!r}: implementation {reference}")
             except ConfigError as exc:
                 raise EvaluationContractError(str(exc)) from None
             reference = f"{path}:{attribute}"
         try:
-            loaded.append(load_evaluator(reference))
+            loaded[binding] = load_evaluator(reference)
         except EvaluatorLoadError as exc:
-            raise EvaluationContractError(f"evaluator {name!r}: {exc}") from None
-    return [*loaded, *given]
+            raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
+    return loaded
 
 
 def _bind(
-    spec: ProblemSpec, implementations: Sequence[type[EvaluatorProtocol]]
+    spec: ProblemSpec, implementations: Mapping[str, type[EvaluatorProtocol]]
 ) -> list[tuple[EvaluatorSpec, _Declared]]:
-    """Pair every binding the problem declares with what the class given for it declares, in
-    problem order.
-
-    Each class is matched by the ``name`` it declares to the entries of that name; a class that
-    is missing, not declared or given twice is an :class:`EvaluationContractError`, and so is one
-    that is no evaluator class or declares anything but plain data
-    (:func:`~k4opt.evaluation.check_class`). Nothing is created. Several entries may bind one
-    class; they share what it declares.
-    """
-    declared: dict[str, list[EvaluatorSpec]] = {}
-    for entry in spec.evaluators:
-        declared.setdefault(entry.name, []).append(entry)
-    given: dict[str, _Declared] = {}
-    for implementation in implementations:
-        found = _declared(implementation)
-        name = found.declaration.name
-        if name in given:
-            raise EvaluationContractError(f"evaluator {name!r} is given twice")
-        if name not in declared:
-            raise EvaluationContractError(
-                f"problem declares no evaluator {name!r}; declared: {', '.join(declared)}"
-            )
-        given[name] = found
-    missing = [
-        f"{name!r} version {entries[0].version!r}"
-        for name, entries in declared.items()
-        if name not in given
-    ]
-    if missing:
-        raise EvaluationContractError(f"no evaluator given for {', '.join(missing)}")
-    return [(entry, given[entry.name]) for entry in spec.evaluators]
+    """Pair every entry the problem declares with what the class of its binding declares, in
+    problem order. A class that is no evaluator class or declares anything but plain data is an
+    :class:`EvaluationContractError` (:func:`~k4opt.evaluation.check_class`). Nothing is
+    created. Bindings of one class share what it declares."""
+    found: dict[type, _Declared] = {}
+    for cls in implementations.values():
+        if cls not in found:
+            found[cls] = _declared(cls)
+    return [(entry, found[implementations[entry.binding]]) for entry in spec.evaluators]
 
 
 def _identical(
@@ -163,7 +170,7 @@ def _identical(
     earlier one: its events are simulated again."""
     keys = {  # by entry: one binding name may bind its samples with other settings
         id(entry): (
-            entry.name,
+            evaluator,
             # with the parameters that set its settings: each sets them anew for a candidate
             _canonical(
                 {**with_defaults(evaluator, entry.settings), **_set_by(spec, entry.binding)}
@@ -175,7 +182,8 @@ def _identical(
         )
         for entry, evaluator in evaluators
     }
-    seen: dict[tuple[str | None, tuple[str, str, str, str]], str] = {}
+    classes = {id(entry): getattr(cls, "name", cls.__name__) for entry, cls in evaluators}
+    seen: dict[tuple[str | None, tuple[object, str, str, str]], str] = {}
     warnings: dict[str, None] = {}
     for task, entry in evaluations(spec.samples, [entry for entry, _ in evaluators]):
         key = (task.sample, keys[id(entry)])
@@ -184,9 +192,9 @@ def _identical(
             continue
         where = "" if task.sample is None else f" on {task.sample}"
         warning = (
-            f"evaluators {seen[key]!r} and {entry.binding!r} bind {entry.name} with the same "
-            f"settings and {'roles' if entry.roles else 'collections'}{where}; each is evaluated "
-            "separately"
+            f"evaluators {seen[key]!r} and {entry.binding!r} bind {classes[id(entry)]} with the "
+            f"same settings and {'roles' if entry.roles else 'collections'}{where}; each is "
+            "evaluated separately"
         )
         warnings[warning] = None
     first: dict[object, str] = {}
@@ -322,6 +330,8 @@ class _Binding:
     # each value in a file of a stage that runs that a parameter sets, where the session found it,
     # in problem order
     edits: tuple[Resolved, ...] = ()
+    # the constraints of every judging, whose metrics' units a valid result must have
+    constraints: tuple[Constraint, ...] = ()
 
     @property
     def plan(self) -> Plan:
@@ -342,13 +352,15 @@ class _Binding:
 
 
 def _label(judging: Judging) -> str:
+    if judging.criteria is None:
+        return "no criteria (a standalone evaluation)"
     labels = [o.label for o in judging.criteria.objectives]
     return f"{', '.join(labels)}{'' if judging.diagnostics else ' (no diagnostics)'}"
 
 
 def _bind_problem(
     spec: ProblemSpec,
-    implementations: Sequence[type[EvaluatorProtocol]],
+    implementations: Mapping[str, type[EvaluatorProtocol]],
     provided: Mapping[TaskId, Path] | None = None,
     *,
     root: Path | None = None,
@@ -359,8 +371,8 @@ def _bind_problem(
 
     ``root`` is the problem's workspace root, against which a relative stage ``file`` is read;
     ``catalog`` the problem's geometry, from which the collections ddsim writes are predicted;
-    ``judgings`` what the session evaluates candidates for besides the problem's own criteria
-    (a study's levels below its top), whose metrics the implementations must measure too.
+    ``judgings`` what the session evaluates candidates for (a study's levels; a standalone
+    evaluation without), whose metrics the implementations must measure.
 
     Binds ``implementations`` to the problem by what each class declares, without creating any:
     checks the stages of each sample they read (those in ``provided``, the files the caller
@@ -376,7 +388,7 @@ def _bind_problem(
     contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
     probed = _bind(spec, implementations)
-    declarations = {found.declaration.name: found.declaration for _, found in probed}
+    declarations = {entry.binding: found.declaration for entry, found in probed}
     check_entries(spec, declarations, EvaluationContractError)
     bound: list[tuple[EvaluatorSpec, type]] = [(entry, found.cls) for entry, found in probed]
     for sample, context in contexts.items():
@@ -418,10 +430,9 @@ def _bind_problem(
         except EvaluationContractError as exc:
             raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
         collection_names(evaluator, entry.collections)
-    judged = list(dict.fromkeys([own_judging(spec), *judgings]))
-    demands = check_bindings(
-        spec, declarations, EvaluationContractError, measured(j.criteria for j in judged)
-    )
+    judged = list(dict.fromkeys(judgings or [Judging()]))
+    criteria = [j.criteria for j in judged if j.criteria is not None]
+    demands = check_bindings(spec, declarations, EvaluationContractError, criteria)
     warnings = _unexpected_collections(spec, catalog, bound, provided) + _identical(spec, bound)
     evaluators = tuple(_Bound(entry, found) for entry, found in probed)
     of = {id(bound.entry): bound for bound in evaluators}
@@ -461,6 +472,7 @@ def _bind_problem(
             {key: rejecting(each, spec.samples, spec.parameters) for key, each in plans.items()}
         ),
         edits,
+        tuple(dict.fromkeys(c for each in criteria for c in each.constraints)),
     )
 
 
@@ -508,7 +520,10 @@ def _context(
         FrozenMap(
             {
                 task: Measuring(
-                    bound.entry, bound.declared.declaration, binding.demands.get(task, ())
+                    bound.entry,
+                    bound.declared.declaration,
+                    binding.demands.get(task, ()),
+                    binding.constraints,
                 )
                 for task, bound in binding.evaluations
             }
@@ -530,20 +545,23 @@ def task_cpus(contexts: Mapping[str, StageContext], task: Task) -> int:
 
 
 def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
-    """What a record says of each implementation ``binding`` binds, by name, in first-bound
-    order: what its class declared (:meth:`~k4opt.evaluation.Declaration.to_dict`) and the
-    identity of its source."""
+    """What a record says of the implementation of each binding, by binding in problem order:
+    the evaluator its class declares (its ``name``, version and contract:
+    :meth:`~k4opt.evaluation.Declaration.to_dict`), which class (``class``) and the identity of
+    its source. Two bindings of one class say the same; two classes that declare the same name
+    and version are told apart by their class and source."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:
-        declaration = bound.declared.declaration
-        if declaration.name in taken:
+        if bound.entry.binding in taken:
             continue
+        declaration = bound.declared.declaration
         data = {
+            "name": declaration.name,
             **declaration.to_dict(),
             "class": class_name(bound.implementation),
             "source": source_of(bound.implementation),
         }
-        frozen = freeze(data, f"evaluator {declaration.name}", RunError)
+        frozen = freeze(data, f"evaluator {bound.entry.binding}", RunError)
         assert isinstance(frozen, Mapping)
-        taken[declaration.name] = frozen
+        taken[bound.entry.binding] = frozen
     return taken

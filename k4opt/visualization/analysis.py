@@ -28,7 +28,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.problem import Names, Parameter
+from k4opt.problem import Domain, Names, Parameter
 from k4opt.visualization.errors import VisualizationError
 from k4opt.visualization.trials import (
     _COLORS,
@@ -54,11 +54,13 @@ def parallel_figure(
     from the background. Raises :class:`VisualizationError` for an objective the study does not
     have, and for values of one recorded in different units."""
     shade = _objective(results, objective)
-    spec = results.problem
     called = results.names
     drawn = [t for t in results.trials if t.outcome == "feasible"]
     left_out = Counter(t.outcome for t in results.trials if t.outcome != "feasible")
-    dimensions: list[dict[str, Any]] = [_dimension(p, drawn, called) for p in searched(results)]
+    domains = results.study.all_domains
+    dimensions: list[dict[str, Any]] = [
+        _dimension(p, domains.get(p.name), drawn, called) for p in searched(results)
+    ]
     for index, o in enumerate(results.scope.criteria.objectives):
         unit = _unit(_axis(results, f"{OBJECTIVE}{o.label}"), drawn)
         dimensions.append(
@@ -67,7 +69,7 @@ def parallel_figure(
                 "values": [_measured(t, index) for t in drawn],
             }
         )
-    for constraint in spec.constraints:
+    for constraint in results.study.constraints:
         for bound in ("min", "max"):
             if getattr(constraint, bound) is None:
                 continue
@@ -339,13 +341,15 @@ def _margin(trial: TrialResult, name: str) -> float | None:
 
 
 def _dimension(
-    parameter: Parameter, trials: Sequence[TrialResult], called: Names
+    parameter: Parameter, domain: Domain | None, trials: Sequence[TrialResult], called: Names
 ) -> dict[str, Any]:
-    """The axis of ``parameter``: its bounds, or its choices in their order."""
+    """The axis of ``parameter``: the bounds of its search domain, or its choices in their
+    order (a categorical parameter's own if the study searches none of it)."""
     values = [t.candidate.get(parameter.name) for t in trials]
     label = _heading(called.parameter(parameter.name), parameter.unit)
-    if parameter.choices is not None:
-        choices = list(parameter.choices)
+    choices_of = parameter.choices if domain is None else domain.choices
+    if choices_of is not None:
+        choices = list(choices_of)
         return {
             "label": label,
             "values": [None if v is None else choices.index(v) for v in values],
@@ -353,8 +357,14 @@ def _dimension(
             "ticktext": [str(choice) for choice in choices],
             "range": [0, max(len(choices) - 1, 1)],
         }
-    assert parameter.bounds is not None
-    return {"label": label, "values": values, "range": list(parameter.bounds)}
+    if domain is not None and domain.bounds is not None:
+        return {"label": label, "values": values, "range": list(domain.bounds)}
+    numbers = [v for v in values if isinstance(v, (int, float))]
+    return {
+        "label": label,
+        "values": values,
+        "range": [min(numbers, default=0), max(numbers, default=1)],
+    }
 
 
 def _heading(name: str, unit: str | None) -> str:

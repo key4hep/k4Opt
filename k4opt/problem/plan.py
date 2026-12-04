@@ -358,29 +358,29 @@ def plan_tasks(
 
 
 class Judging(NamedTuple):
-    """What an evaluation of a candidate is for: the ``criteria`` that judge it, and whether the
-    problem's other evaluations run with it as ``diagnostics`` (a study of a level below its top
-    runs many trials, and nothing reads their diagnostics). Plans are made, and records read, by
-    it alone; ``None`` where one is asked for stands for the problem's own criteria with
-    diagnostics."""
+    """What an evaluation of a candidate is for: the ``criteria`` that judge it (a study's at
+    one of its levels), and whether the problem's other evaluations run with it as
+    ``diagnostics`` (a study of a level below its top runs many trials, and nothing reads their
+    diagnostics). ``criteria`` is ``None`` for a standalone evaluation, judged by nothing but its
+    workflow: every evaluation of the problem is then required. Plans are made, and records read,
+    by it alone; ``None`` where one is asked for stands for a standalone evaluation."""
 
-    criteria: Criteria
+    criteria: Criteria | None = None
     diagnostics: bool = True
-
-
-def own_judging(spec: ProblemSpec, judging: Judging | None = None) -> Judging:
-    """``judging``, or the problem's own: its criteria, with diagnostics."""
-    return Judging(spec.criteria) if judging is None else judging
 
 
 def judged_plan(
     spec: ProblemSpec, judging: Judging | None = None, supplied: Collection[TaskId] = ()
 ) -> Plan:
-    """The tasks of a candidate of ``spec`` evaluated for ``judging`` (the problem's own by
-    default), with the stages ``supplied`` by the caller: what its criteria and the required
-    entries read is required; every other evaluation of the problem runs too, as a diagnostic,
-    if the judging has diagnostics, and is not planned otherwise."""
-    criteria, diagnostics = own_judging(spec, judging)
+    """The tasks of a candidate of ``spec`` evaluated for ``judging`` (standalone by default),
+    with the stages ``supplied`` by the caller. With criteria, what they and the required entries
+    read is required, and every other evaluation of the problem runs too as a diagnostic if the
+    judging has diagnostics, and is not planned otherwise. Without, every evaluation is
+    required."""
+    criteria, diagnostics = judging or Judging()
+    if criteria is None:
+        every = tuple(replace(entry, required=True) for entry in spec.evaluators)
+        return plan_tasks(spec.samples, every, supplied, references=(), parameters=spec.parameters)
     return plan_tasks(
         spec.samples,
         spec.evaluators,

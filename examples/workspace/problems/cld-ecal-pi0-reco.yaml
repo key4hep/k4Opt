@@ -9,8 +9,9 @@
 #   k4opt evaluate examples/workspace/problems/cld-ecal-pi0-reco.yaml \
 #       --param ecal_cell_size=10.0 --output runs/cld-pi0-reco-10mm
 #
-# or let the optimizer search the cell size (k4opt optimize, with
-# --trials 20 --seed 42 --workers 8 in place of --param; docs/optimization.md).
+# or let the optimizer search the cell size, as studies/cld-ecal-pi0-reco.yaml says:
+#
+#   k4opt optimize examples/workspace/studies/cld-ecal-pi0-reco.yaml --workers 8 --output runs/cld-ecal-pi0-reco
 #
 # Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
 schema_version: k4opt.problem/v1alpha1
@@ -21,7 +22,7 @@ parameters:
   ecal_cell_size:
     title: ECAL cell size
     type: continuous
-    bounds: [2.5, 20.0]
+    default: 5.1  # its reference value
     unit: mm
     targets:
       geometry: ECal_cell_size
@@ -31,13 +32,11 @@ samples:
   pi0_50gev:
     title: 50 GeV π⁰
     generation:
-      executor: gun
       particle: pi0
       energy: {value: 50, unit: GeV}
       direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
-    simulation: {executor: ddsim, events: 200, seed: 42, physics.list: FTFP_BERT}
+    simulation: {events: 200, seed: 42, physics.list: FTFP_BERT}
     reconstruction:
-      executor: k4run
       # CLD's reconstruction runs only from (a copy of) its own directory
       directory: $CLDCONFIG/share/CLDConfig
       options: CLDReconstruction.py
@@ -47,26 +46,12 @@ samples:
       cms: 240
       truthTracking: true  # the photons need no pattern recognition
 evaluators:
-  - name: pfo.pi0
-    version: "1"
+  pfo.pi0:
     implementation: evaluators/pfo_pi0.py:PfoPi0
     stage: reconstruction
     collections: {pfos: PandoraPFOs}
     settings:
       min_energy: {value: 1, unit: GeV}
-  - name: ecal.channels
-    as: readout
-    version: "1"
+  readout:
     implementation: evaluators/ecal_channels.py:EcalChannels
     settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
-objectives:
-  - evaluator: pfo.pi0
-    stage: reconstruction
-    metric: pi0.resolved
-    title: π⁰ photons resolved
-    direction: maximize
-  - evaluator: readout
-    stage: geometry
-    metric: ecal_barrel.channels
-    title: Readout channels
-    direction: minimize

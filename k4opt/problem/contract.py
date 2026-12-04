@@ -20,7 +20,7 @@ from collections.abc import Collection, Mapping, Sequence
 
 from k4opt.errors import K4OptError
 from k4opt.evaluation import Declaration, Measurement, Status
-from k4opt.problem.models import EvaluatorSpec, MetricRef, ProblemSpec
+from k4opt.problem.models import Constraint, Criteria, ProblemSpec, measured
 from k4opt.problem.plan import TaskId, evaluator_task, reference_task
 
 type MetricKey = tuple[str, str]
@@ -35,24 +35,20 @@ def show(metrics: Collection[MetricKey]) -> str:
     return ", ".join(f"{stage}/{metric}" for stage, metric in metrics)
 
 
-def _as(entry: EvaluatorSpec) -> str:
-    """`` (as b)`` for an entry whose binding is not its implementation's name, else nothing."""
-    return "" if entry.binding == entry.name else f" (as {entry.binding!r})"
-
-
 def check_entries(
     spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
 ) -> None:
-    """Each binding of the problem declares the version of its implementation
-    (``declarations``, by name), reads the stage it reads, and gives roles exactly to a combined
-    evaluator (one that declares roles). Raises ``error``."""
+    """Each binding of the problem (``declarations``: what its class declares, by binding)
+    declares the version its entry expects, if it expects one, reads the stage it reads, and is
+    given roles exactly if it is a combined evaluator (one that declares roles). Raises
+    ``error``."""
     for entry in spec.evaluators:
-        declaration = declarations[entry.name]
-        name, version, stage = entry.name, declaration.version, declaration.stage
-        if version != entry.version:
+        declaration = declarations[entry.binding]
+        name, version, stage = entry.binding, declaration.version, declaration.stage
+        if entry.version is not None and version != entry.version:
             raise error(
-                f"problem declares evaluator {name!r}{_as(entry)} version {entry.version!r}, "
-                f"got version {version!r}"
+                f"evaluator {name!r}: the problem expects version {entry.version!r} of "
+                f"{declaration.name}, but its class declares {version!r}"
             )
         if stage != entry.stage:
             if entry.stage is None:
@@ -61,17 +57,15 @@ def check_entries(
                 fix = f"it reads no stage; remove stage: {entry.stage} from its entry"
             else:
                 fix = f"it reads {stage!r}, not {entry.stage!r}"
-            raise error(
-                f"evaluator {name!r}{_as(entry)} does not read the stage the problem says: {fix}"
-            )
+            raise error(f"evaluator {name!r} does not read the stage the problem says: {fix}")
         if entry.roles and not declaration.roles:
             raise error(
-                f"evaluator {name!r}{_as(entry)} declares no roles, so it is no combined "
-                "evaluator; remove roles: from its entry"
+                f"evaluator {name!r} declares no roles, so it is no combined evaluator; remove "
+                "roles: from its entry"
             )
         if declaration.roles and not entry.roles:
             raise error(
-                f"evaluator {name!r}{_as(entry)} is a combined evaluator with the roles "
+                f"evaluator {name!r} is a combined evaluator with the roles "
                 f"{', '.join(declaration.roles)}; say what each reads under roles: in its entry"
             )
 
@@ -80,19 +74,19 @@ def check_bindings(
     spec: ProblemSpec,
     declarations: Mapping[str, Declaration],
     error: type[K4OptError],
-    measured: Sequence[MetricRef] | None = None,
+    criteria: Sequence[Criteria] = (),
 ) -> dict[TaskId, tuple[MetricKey, ...]]:
-    """Each metric ``measured`` names (those of every criteria a candidate may be judged by:
-    :func:`~k4opt.problem.models.measured`; the problem's own objectives and constraints by
-    default) is one its evaluator measures, if that one declares its ``metrics``, and a
-    constraint ``unit`` is the unit it declares for it; otherwise the result decides. Each
+    """Each metric that ``criteria`` name (all a candidate may be judged by: a study's at each of
+    its levels; none for a standalone evaluation) is one its evaluator measures, if that one
+    declares its ``metrics``, and a constraint ``unit`` is the unit it declares for it; otherwise
+    the result decides. Each
     combined evaluator gets for its roles what its implementation declares: every role and no
     other, one item unless the role reads ``many``, evaluations where the role reads them (of
     evaluators that declare the metrics and artifacts it reads) and the files of its stage
     otherwise. Returns what a ``valid`` result of each evaluation must carry: the metrics of it
     ``measured`` names, then those the roles read. Raises ``error``."""
-    of = {entry.binding: declarations[entry.name] for entry in spec.evaluators}
-    refs = spec.references if measured is None else tuple(measured)
+    of = {entry.binding: declarations[entry.binding] for entry in spec.evaluators}
+    refs = measured(criteria)
     for ref in refs:
         metrics = of[ref.evaluator].metrics
         if metrics is not None and (ref.stage, ref.metric) not in metrics:
@@ -100,7 +94,7 @@ def check_bindings(
                 f"evaluator {ref.evaluator!r} does not measure {ref.stage}/{ref.metric}; "
                 f"supported: {show(sorted(metrics))}"
             )
-    for constraint in spec.constraints:
+    for constraint in dict.fromkeys(c for each in criteria for c in each.constraints):
         metrics = of[constraint.evaluator].metrics
         if metrics is None or constraint.unit is None:
             continue
@@ -116,7 +110,7 @@ def check_bindings(
             (ref.stage, ref.metric)
         ] = None
     for entry in spec.evaluators:
-        declared = declarations[entry.name].roles
+        declared = declarations[entry.binding].roles
         if not entry.roles or declared is None:
             continue  # check_entries: roles exactly for a combined evaluator
         where = f"evaluator {entry.binding!r}"
@@ -174,11 +168,13 @@ def check_result(
     measurements: Sequence[Measurement],
     artifacts: Collection[str],
     error: type[K4OptError],
+    constraints: Sequence[Constraint] = (),
 ) -> None:
     """The result of the evaluation ``task``, by the implementation ``declaration`` says,
     returned with ``status``, ``measurements`` and the ``artifacts`` named: its measurements
-    (:func:`check_measurements`) and its artifacts (:func:`check_artifacts`). Raises ``error``."""
-    check_measurements(spec, task, declaration, demanded, status, measurements, error)
+    (:func:`check_measurements`, with the ``constraints`` it may be judged by) and its artifacts
+    (:func:`check_artifacts`). Raises ``error``."""
+    check_measurements(spec, task, declaration, demanded, status, measurements, error, constraints)
     check_artifacts(task, declaration, status, artifacts, error)
 
 
@@ -190,6 +186,7 @@ def check_measurements(
     status: Status,
     measurements: Sequence[Measurement],
     error: type[K4OptError],
+    constraints: Sequence[Constraint] = (),
 ) -> None:
     """The measurements the evaluation ``task`` returned with ``status``, by the implementation
     ``declaration`` says: every measurement of a metric it declares carries the declared unit,
@@ -215,7 +212,7 @@ def check_measurements(
             f"evaluator {task.label!r} returned a valid result without required metric(s): "
             f"{show(missing)}"
         )
-    for constraint in spec.constraints:
+    for constraint in constraints:
         if constraint.ref.invocation != task.label:
             continue
         unit = measured[(constraint.stage, constraint.metric)].unit

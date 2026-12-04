@@ -21,7 +21,7 @@ from k4opt.evaluation import Scalar
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem import CandidateError, Criteria, ProblemSpec
+from k4opt.problem import CandidateError, Criteria, Domain, ProblemSpec
 from k4opt.problem.candidate import check_fixed
 from k4opt.problem.plan import Judging
 
@@ -117,7 +117,13 @@ class StudyScope:
     @property
     def criteria(self) -> Criteria:
         """What the study's trials are judged by and the optimizer is told."""
-        return self.study.criteria(self.level)
+        return self.study.criteria(self.level) or Criteria(())
+
+    @property
+    def domains(self) -> Mapping[str, Domain]:
+        """The search domain of each parameter the study searches, by name, in problem order."""
+        own = self.study.domains(self.level)
+        return {name: own[name] for name in self.searched}
 
     @property
     def judging(self) -> Judging:

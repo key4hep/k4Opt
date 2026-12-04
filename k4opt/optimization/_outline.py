@@ -79,7 +79,8 @@ def _inner(study: StudySpec, called: Names, level: int) -> list[str]:
     searched = _listed(called.parameter(name) for name in study.levels[level].parameters)
     trials = study.levels[level].trials
     assert trials is not None  # parse_study: every level below the top has them
-    (objective,) = study.criteria(level).objectives
+    objective = study.levels[level].objective
+    assert objective is not None  # parse_study: every level below the top has one
     verb = "maximizing" if objective.direction == "maximize" else "minimizing"
     # its own title, which may differ from that of the problem's objective on the same metric
     budget = f"{_trials(trials)} {verb} {objective.title or called.objective(objective.label)}"
@@ -92,12 +93,12 @@ def _inner(study: StudySpec, called: Names, level: int) -> list[str]:
     return [*lines, f"{indent}evaluate the best again on new events ({seeds})"]
 
 
-def _judged(spec: ProblemSpec, called: Names) -> str:
+def _judged(study: StudySpec, called: Names) -> str:
     """What the top level is judged by."""
-    goals = _listed(f"{called.objective(o.label)} ({o.direction})" for o in spec.objectives)
-    if not spec.constraints:
+    goals = _listed(f"{called.objective(o.label)} ({o.direction})" for o in study.objectives)
+    if not study.constraints:
         return goals
-    limits = _listed(called.constraint(c.label) for c in spec.constraints)
+    limits = _listed(called.constraint(c.label) for c in study.constraints)
     return f"{goals}, within the limits on {limits}"
 
 
@@ -148,7 +149,7 @@ def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
     """What a new run of ``study`` of ``trials`` trials does, line by line, and the warnings
     about it."""
     spec = study.problem
-    called = names(spec, study.inner_objectives)
+    called = names(spec, study.all_objectives, study.constraints)
     given = study.fixed
     searched = _listed(called.parameter(n) for n in study.parameters_of(0))
     held_at = [p.name for p in spec.parameters if p.name in given]
@@ -158,10 +159,10 @@ def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
         lines = [
             f"For each {searched} ({_trials(trials)}){held}:",
             *_inner(study, called, 1),
-            f"compare them by {_judged(spec, called)}",
+            f"compare them by {_judged(study, called)}",
         ]
     else:
-        lines = [f"Search {searched}{held}: {_trials(trials)} by {_judged(spec, called)}"]
+        lines = [f"Search {searched}{held}: {_trials(trials)} by {_judged(study, called)}"]
     costs: Counter[str] = Counter()
     for task, count in level_costs(study, trials).items():
         costs[task.name] += count
@@ -178,3 +179,27 @@ def render_outline(study: StudySpec, trials: int, out: TextIO, *, color: bool = 
         print(printable(line), file=out)
     for warning in warnings:
         print(style.yellow(f"warning: {printable(warning)}"), file=out)
+
+
+def problem_outline(spec: ProblemSpec) -> list[str]:
+    """What evaluating one candidate of the problem ``spec`` does, line by line: each parameter
+    with its reference value, then each task that does work, with the parameters that reach it.
+    Standalone, so every evaluation is required (:func:`~k4opt.problem.plan.judged_plan`)."""
+    called = names(spec)
+    lines = [f"Evaluate a candidate of {spec.name or 'the problem'}:"]
+    for parameter in spec.parameters:
+        value = "no default" if parameter.default is None else f"default {parameter.default!r}"
+        unit = f" {parameter.unit}" if parameter.unit else ""
+        lines.append(f"  {called.parameter(parameter.name)}: {parameter.kind}{unit}, {value}")
+    for task in judged_plan(spec).tasks:
+        if task.id.kind is Kind.GEOMETRY or task.directory is None:
+            continue
+        reached = f" (varies with {_listed(task.varies)})" if task.varies else ""
+        lines.append(f"  runs {task.id.label}{reached}")
+    return lines
+
+
+def render_problem(spec: ProblemSpec, out: TextIO) -> None:
+    """Print the :func:`problem_outline` of ``spec``."""
+    for line in problem_outline(spec):
+        print(printable(line), file=out)

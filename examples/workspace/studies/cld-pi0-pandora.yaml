@@ -1,0 +1,16 @@
+# cld-pi0-pandora: what to optimize of problems/cld-pi0-pandora.yaml, and how.
+#
+#   k4opt explain examples/workspace/studies/cld-pi0-pandora.yaml
+#   k4opt optimize examples/workspace/studies/cld-pi0-pandora.yaml --workers 8 --output runs/cld-pi0-pandora
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0-pandora.yaml
+optimization:
+  parameters:
+    photon_cone_separation: {choices: [50.0, 250.0, 1000.0]}  # 250: CLD's
+  objectives:
+    - evaluator: pfo.pi0
+      stage: reconstruction
+      metric: pi0.resolved
+      title: π⁰ photons resolved
+      direction: maximize
+  strategy: {name: grid}  # each of the three, once

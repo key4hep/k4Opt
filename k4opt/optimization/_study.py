@@ -139,8 +139,11 @@ def portable(document: Mapping[str, Any]) -> dict[str, Any]:
     kept = _portable(document, PORTABLE, STUDY_NAME)
     assert isinstance(kept, dict)
     definition = (kept.get("problem") or {}).get("definition")
-    if isinstance(definition, dict) and isinstance(definition.get("evaluators"), list):
-        definition["evaluators"] = [without_implementation(e) for e in definition["evaluators"]]
+    if isinstance(definition, dict) and isinstance(definition.get("evaluators"), dict):
+        definition["evaluators"] = {
+            binding: without_implementation(entry)
+            for binding, entry in definition["evaluators"].items()
+        }
     return kept
 
 
@@ -361,11 +364,10 @@ def check_record(
             f"trial asked for (replicate {replicate})"
         )
     if judging is not None:  # by the criteria the study tells, with its diagnostics or not
-        asked = compared_criteria(judging.criteria.to_dict())
-        if compared_criteria(summary.get("criteria")) != asked:
+        wanted = None if judging.criteria is None else judging.criteria.to_dict()
+        if compared_criteria(summary.get("criteria")) != compared_criteria(wanted):
             raise OptimizationError(
-                f"{where} is judged by {summary.get('criteria')!r}; the trial asked for "
-                f"{judging.criteria.to_dict()!r}"
+                f"{where} is judged by {summary.get('criteria')!r}; the trial asked for {wanted!r}"
             )
         if summary.get("diagnosed") is not judging.diagnostics:
             raise OptimizationError(

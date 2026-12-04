@@ -45,21 +45,24 @@ class Names:
         return self.constraints.get(label, label)
 
 
-def names(spec: ProblemSpec, inner: Sequence[Objective] = ()) -> Names:
-    """What the things of ``spec`` are called, with the objectives ``inner`` a study judges the
-    candidates of its levels below the top by (those the problem lacks)."""
+def names(
+    spec: ProblemSpec, objectives: Sequence[Objective] = (), constraints: Sequence[Constraint] = ()
+) -> Names:
+    """What the things of ``spec`` are called, with the ``objectives`` and ``constraints`` a study
+    judges its candidates by (those of every level)."""
     samples = _distinct({name: _titled(name, s.title) for name, s in spec.samples.items()})
     return Names(
         _distinct({p.name: _titled(p.name, p.title) for p in spec.parameters}),
         samples,
-        _distinct(_measured(_objectives(spec, inner), samples)),
-        _distinct(_measured(spec.constraints, samples)),
+        _distinct(_measured(_objectives(objectives), samples)),
+        _distinct(_measured(list(constraints), samples)),
     )
 
 
-def _objectives(spec: ProblemSpec, inner: Sequence[Objective]) -> list[Objective]:
-    """The objectives of ``spec``, then those only an inner level names."""
-    return list({o.label: o for o in [*inner, *spec.objectives]}.values())
+def _objectives(objectives: Sequence[Objective]) -> list[Objective]:
+    """The objectives, each label once: the first named so, a top objective before an inner
+    level's own on the same metric."""
+    return list({o.label: o for o in reversed(objectives)}.values())[::-1]
 
 
 def _titled(name: str, title: str | None) -> list[str]:

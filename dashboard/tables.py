@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from k4opt.optimization import StudyResults, TradeOffs, TrialResult
-from k4opt.problem import Parameter
+from k4opt.problem import Domain, Parameter
 from k4opt.publication import PublishedArtifact, PublishedRequirement, SoftwareSheet
 from k4opt.record import Limit, ObjectiveValue
 from k4opt.visualization import GraphNode
@@ -30,12 +30,15 @@ WITHOUT_RESULT = ("invalid", "failed", "rejected", "malformed", "unscored", "int
 """The outcomes of trials without objective values, but for the running ones."""
 
 
-def domain(parameter: Parameter) -> str:
-    """The values ``parameter`` may take: its choices, or its bounds."""
-    if parameter.choices is not None:
-        return ", ".join(map(str, parameter.choices))
-    assert parameter.bounds is not None
-    low, high = parameter.bounds
+def domain(parameter: Parameter, searched: Domain | None = None) -> str:
+    """The values ``parameter`` is searched in (``searched``, the study's domain: its choices or
+    bounds), or the values it takes."""
+    choices = parameter.choices if searched is None else searched.choices
+    if choices is not None:
+        return ", ".join(map(str, choices))
+    if searched is None or searched.bounds is None:
+        return f"any {parameter.kind}"
+    low, high = searched.bounds
     return f"[{low}, {high}]"
 
 

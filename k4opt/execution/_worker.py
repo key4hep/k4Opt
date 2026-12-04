@@ -117,7 +117,7 @@ def session_spec(
             or cls.__module__ == "__main__"
         ):
             raise RunError(
-                f"evaluator {bound.entry.name!r}: with workers each evaluator runs in a "
+                f"evaluator {bound.entry.binding!r}: with workers each evaluator runs in a "
                 "worker process, which loads it again by its reference (FILE.py:Class or "
                 f"module:Class); {cls.__qualname__} was not loaded that way by "
                 "k4opt.evaluation.load_evaluator (or its module was imported before, or is "
@@ -126,7 +126,7 @@ def session_spec(
             )
         if source.get("executed") is not True:
             raise RunError(
-                f"evaluator {bound.entry.name!r}: the code it runs here is not known to be the "
+                f"evaluator {bound.entry.binding!r}: the code it runs here is not known to be the "
                 "source its hash names (an import hook imported it, or a module it imports, "
                 "perhaps from a cached .pyc), so a worker process that loads it again could run "
                 "other code; load it from source files Python's path finder imports, or as "

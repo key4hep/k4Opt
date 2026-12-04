@@ -1,9 +1,9 @@
 # Parameters of CLD's Pandora reconstruction, for problems that include them.
 
-# CLD uses 0.5; a key of the Parameters of CLD's Pandora processor (docs/k4run.md)
+# a key of the Parameters of CLD's Pandora processor (docs/k4run.md); CLD uses 0.5
 ecal_mip_threshold:
   title: Pandora ECAL hit threshold
   type: continuous
-  bounds: [0.1, 4.0]
+  default: 0.5
   targets:
     reconstruction: MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]

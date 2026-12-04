@@ -290,9 +290,10 @@ class StudyResults:
 
     @property
     def names(self) -> Names:
-        """What the things of the study are called: its problem's, with the objectives its levels
-        below the top judge by (:func:`~k4opt.problem.names`)."""
-        return names(self.problem, self.study.inner_objectives)
+        """What the things of the study are called: its problem's, with the objectives and
+        constraints of every level (:func:`~k4opt.problem.names`)."""
+        study = self.study
+        return names(self.problem, study.all_objectives, study.constraints)
 
     @property
     def outcomes(self) -> Mapping[str, int]:
@@ -779,15 +780,15 @@ class _Declared:
         recorded = _mapping(study.get("implementations"), "study's implementations", None)
         try:
             declared = {
-                name: Declaration.from_dict(name, entry, RecordError)
-                for name, entry in recorded.items()
+                binding: Declaration.from_dict(str(entry.get("name")), entry, RecordError)  # type: ignore[union-attr]
+                for binding, entry in recorded.items()
             }
             check_entries(spec, declared, RecordError)
-            measured = [ref for j in scope.study.judgings for ref in j.criteria.references]
-            demands = check_bindings(spec, declared, RecordError, measured)
-        except (RecordError, KeyError) as exc:
+            criteria = [j.criteria for j in scope.study.judgings if j.criteria is not None]
+            demands = check_bindings(spec, declared, RecordError, criteria)
+        except (RecordError, KeyError, AttributeError) as exc:
             _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
-        bound = {entry.binding: declared[entry.name] for entry in spec.evaluators}
+        bound = {entry.binding: declared[entry.binding] for entry in spec.evaluators}
         return cls(judged_plan(spec, scope.judging), FrozenMap(bound), demands)
 
 

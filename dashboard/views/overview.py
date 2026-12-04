@@ -259,7 +259,8 @@ def _problem(results: StudyResults) -> None:
     spec = results.problem
     called, shown = results.names, tables.units(results)
     with st.container(border=True):
-        columns = st.columns(3 if spec.constraints else 2, gap="large")
+        constraints = results.study.constraints
+        columns = st.columns(3 if constraints else 2, gap="large")
         with columns[0]:
             _heading("Parameters", ":material/tune:", len(spec.parameters))
             for p in spec.parameters:
@@ -269,7 +270,7 @@ def _problem(results: StudyResults) -> None:
                     value = labels.number(results.scope.fixed[p.name], p.unit)
                     badges = [(f"fixed at {value}", "gray")]
                 sets = "; ".join(destination.label for destination in p.targets)
-                said = f"{tables.domain(p)} · sets {sets}"
+                said = f"{tables.domain(p, results.study.all_domains.get(p.name))} · sets {sets}"
                 titled = p.title is not None  # its name too, as the problem writes it
                 _item(called.parameter(p.name), badges, f"{p.name} · {said}" if titled else said)
         with columns[1]:
@@ -281,10 +282,10 @@ def _problem(results: StudyResults) -> None:
                 way = "green" if o.direction == "maximize" else "red"  # as the model says it
                 badges = [(f"{arrow} {o.direction}", way)] + ([(unit, "gray")] if unit else [])
                 _item(called.objective(o.label), badges, o.label)
-        if spec.constraints:
+        if constraints:
             with columns[2]:
-                _heading("Constraints", ":material/rule:", len(spec.constraints))
-                for c in spec.constraints:
+                _heading("Constraints", ":material/rule:", len(constraints))
+                for c in constraints:
                     unit = labels.unit(c.unit or shown.get(c.label))
                     bounds = [f"{s} {v}" for s, v in (("≥", c.min), ("≤", c.max)) if v is not None]
                     bound = " and ".join(bounds) + (f" {unit}" if unit else "")

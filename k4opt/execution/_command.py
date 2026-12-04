@@ -14,7 +14,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from k4opt.evaluation import EvaluatorProtocol, Scalar
+from k4opt.evaluation import Scalar
+from k4opt.execution._binding import Implementations
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.execution._session import EvaluationSession
@@ -59,7 +60,7 @@ def preview_candidate(
     problem_path: str | os.PathLike[str],
     assignments: Sequence[str],
     *,
-    implementations: Sequence[type[EvaluatorProtocol]] = (),
+    implementations: Implementations = (),
     inputs: Sequence[str] = (),
     warn: Callable[[str], None] | None = None,
     replicate: int = 0,
@@ -87,7 +88,7 @@ def run_candidate(
     assignments: Sequence[str],
     output: str | os.PathLike[str],
     *,
-    implementations: Sequence[type[EvaluatorProtocol]] = (),
+    implementations: Implementations = (),
     inputs: Sequence[str] = (),
     workers: int | Literal["auto", "inline"] = "inline",
     warn: Callable[[str], None] | None = None,

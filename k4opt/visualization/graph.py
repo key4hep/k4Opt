@@ -38,6 +38,8 @@ from k4opt.frozen import Json
 from k4opt.optimization import StudyResults, StudySpec
 from k4opt.problem import (
     Constraint,
+    Criteria,
+    Domain,
     FileDestination,
     GeometryDestination,
     Names,
@@ -180,11 +182,13 @@ def task_graph(
     for trial in results.trials if results is not None else ():
         for label in dict.fromkeys(entry.label for entry in trial.diagnostics):
             failures.setdefault(label, []).append(trial.number)
-    called = names(spec, study.inner_objectives)
+    called = names(spec, study.all_objectives, study.constraints)
     sets: dict[TaskId, list[tuple[str, str]]] = {}  # (what, parameter name) by task
     edges: list[GraphEdge] = []
+    domains = study.all_domains
     nodes = [
-        _parameter(parameter, called, fixed.get(parameter.name)) for parameter in spec.parameters
+        _parameter(parameter, called, fixed.get(parameter.name), domains.get(parameter.name))
+        for parameter in spec.parameters
     ]
     for parameter in spec.parameters:
         for target, name in _sets(plan, parameter):
@@ -201,7 +205,9 @@ def task_graph(
         for need in _reduced(plan, task)
     ]
     criteria = study.criteria(level)
-    measured: list[Objective | Constraint] = [*criteria.objectives, *criteria.constraints]
+    measured: list[Objective | Constraint] = (
+        [] if criteria is None else [*criteria.objectives, *criteria.constraints]
+    )
     # in its sample's box a measurement is called by its title or metric alone, the box saying
     # the sample, unless another of its kind in that box is called alike
     alike = Counter((type(item), item.sample, item.title or item.metric) for item in measured)
@@ -250,10 +256,13 @@ def _times(
     return times
 
 
-def _parameter(parameter: Parameter, called: Names, value: Scalar | None = None) -> GraphNode:
-    """A parameter's node: its domain, or the ``value`` the study gives it for every trial."""
+def _parameter(
+    parameter: Parameter, called: Names, value: Scalar | None = None, domain: Domain | None = None
+) -> GraphNode:
+    """A parameter's node: its search ``domain``, or the ``value`` the study gives it for every
+    trial."""
     facts = [("parameter", parameter.name)] if parameter.title is not None else []
-    facts += [("type", parameter.kind), ("domain", _domain(parameter, short=False))]
+    facts += [("type", parameter.kind), ("domain", _domain(parameter, domain, short=False))]
     if value is not None:
         facts.append(("fixed", _fixed(parameter, value)))
     facts += [("sets", destination.label) for destination in parameter.targets]
@@ -261,7 +270,7 @@ def _parameter(parameter: Parameter, called: Names, value: Scalar | None = None)
         f"parameter:{parameter.name}",
         "parameter",
         called.parameter(parameter.name),
-        (_domain(parameter) if value is None else f"fixed: {_fixed(parameter, value)}",),
+        (_domain(parameter, domain) if value is None else f"fixed: {_fixed(parameter, value)}",),
         tuple(facts),
     )
 
@@ -342,7 +351,7 @@ def _loop(
     ``level``, that its best is evaluated again."""
     own = [name for name in study.parameters_of(at) if name not in fixed]
     searched = ", ".join(called.parameter(name) for name in own)
-    criteria = study.criteria(at)
+    criteria = study.criteria(at) or Criteria(())
     if len(criteria.objectives) == 1:
         (objective,) = criteria.objectives
         arrow = "▲" if objective.direction == "maximize" else "▼"
@@ -436,9 +445,11 @@ def _task(
         entry = next(e for e in spec.evaluators if e.binding == task_id.name)
         kind, title = "evaluator", entry.binding
         group = None if task_id.sample is None else f"evaluator:{entry.binding}"
-        same = entry.name == entry.binding
-        details.append(f"v{entry.version}" if same else f"{entry.name} v{entry.version}")
-        facts += [("evaluator", entry.name), ("version", entry.version)]
+        if entry.implementation is not None:
+            details.append(entry.implementation.rpartition("/")[2])
+            facts.append(("implementation", entry.implementation))
+        if entry.version is not None:
+            facts.append(("version", entry.version))
         facts += [(f"setting {key}", _value(value)) for key, value in entry.settings.items()]
         facts += [(f"collection {role}", name) for role, name in entry.collections.items()]
     details += _varied(sets, called)
@@ -572,13 +583,16 @@ def _sets(plan: Plan, parameter: Parameter) -> list[tuple[TaskId, str]]:
     return found
 
 
-def _domain(parameter: Parameter, *, short: bool = True) -> str:
+def _domain(parameter: Parameter, domain: Domain | None, *, short: bool = True) -> str:
+    """What a study searches of ``parameter`` (its ``domain``), or what values it takes."""
     unit = f" {parameter.unit}" if parameter.unit else ""
-    if parameter.choices is not None:
-        choices = ", ".join(map(str, parameter.choices))
+    choices_of = parameter.choices if domain is None else domain.choices
+    if choices_of is not None:
+        choices = ", ".join(map(str, choices_of))
         return (_short(choices) if short else choices) + unit
-    assert parameter.bounds is not None
-    low, high = parameter.bounds
+    if domain is None or domain.bounds is None:
+        return f"any {parameter.kind}{unit}"
+    low, high = domain.bounds
     return f"[{low:g}, {high:g}]{unit}"
 
 

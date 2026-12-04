@@ -198,7 +198,7 @@ class CheckedRecord:
     status: Status
     message: str | None
     represents_candidate: bool
-    assessment: Assessment
+    assessment: Assessment | None  # none for a standalone evaluation: no criteria judge it
     tasks: Mapping[str, RecordedTask]
     elapsed_seconds: float | None = None
 
@@ -254,11 +254,16 @@ class CheckedRecord:
         """
         recorded = check_summary(spec, summary)
         tasks = recorded.tasks
-        assessment = judge_tasks(recorded.criteria, recorded.status, recorded.represents, tasks)
-        if summary.get("assessment") != _plain(assessment.to_dict()):
+        assessment = (
+            None
+            if recorded.criteria is None
+            else judge_tasks(recorded.criteria, recorded.status, recorded.represents, tasks)
+        )
+        expected = None if assessment is None else _plain(assessment.to_dict())
+        if summary.get("assessment") != expected:
             raise RecordError(
                 "its assessment is not the one its measurements give: "
-                f"recorded {summary.get('assessment')!r}, recomputed {assessment.to_dict()!r}"
+                f"recorded {summary.get('assessment')!r}, recomputed {expected!r}"
             )
         return cls(
             recorded.status,

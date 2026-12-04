@@ -155,8 +155,8 @@ class CatalogEntry:
             trials=len(results.trials),
             outcomes=results.outcomes,
             parameters=len(spec.parameters),
-            objectives=len(spec.objectives),
-            constraints=len(spec.constraints),
+            objectives=len(results.study.objectives),
+            constraints=len(results.study.constraints),
             snapshot=snapshot,
             software=software,
         )

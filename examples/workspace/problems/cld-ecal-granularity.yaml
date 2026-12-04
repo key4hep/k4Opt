@@ -7,8 +7,7 @@
 #
 # or let the optimizer search the cell size (docs/optimization.md):
 #
-#   k4opt optimize examples/workspace/problems/cld-ecal-granularity.yaml \
-#       --trials 30 --seed 42 --output runs/cld-ecal-study
+#   k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --output runs/cld-ecal-granularity
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per candidate on one core.
 schema_version: k4opt.problem/v1alpha1
@@ -21,7 +20,7 @@ parameters:
   ecal_cell_size:
     title: ECAL cell size  # what figures and the dashboard call it; the name is what --param takes
     type: continuous
-    bounds: [2.5, 20.0]
+    default: 5.1  # its reference value
     unit: mm
     # what it varies: the constant ECal_cell_size of the geometry, written as <value>*mm
     targets:
@@ -33,7 +32,6 @@ samples:
   gamma_10gev:
     title: 10 GeV γ
     generation:
-      executor: gun
       particle: gamma
       energy:
         value: 10
@@ -45,14 +43,12 @@ samples:
         phi: [0, 360]
         unit: deg
     simulation:
-      executor: ddsim
       events: 1000
       seed: 42
       physics.list: FTFP_BERT  # any ddsim option, named as in `ddsim --help`
 
 evaluators:
-  - name: calo.photon
-    version: "1"
+  calo.photon:
     implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     collections:
@@ -63,13 +59,3 @@ evaluators:
         value: 70
         unit: keV
 
-objectives:
-  - stage: simulation
-    metric: ecal_barrel.angular_residual
-    title: Angular residual
-    direction: minimize
-
-  - stage: simulation
-    metric: ecal_barrel.fired_cells
-    title: Fired cells
-    direction: minimize

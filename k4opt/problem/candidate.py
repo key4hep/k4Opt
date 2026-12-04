@@ -31,6 +31,7 @@ from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Override
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import (
+    Domain,
     EvaluatorSpec,
     FileDestination,
     GeometryDestination,
@@ -77,8 +78,10 @@ def _check_number(value: object, name: str) -> int | float:
 
 
 def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
-    """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: its type and domain
-    checked, as :func:`validate_candidate` checks each; :class:`CandidateError` otherwise."""
+    """Return ``(tag, canonical value)`` of ``value`` for ``parameter``: whether the parameter
+    takes it (its kind, and for a categorical parameter its choices), as
+    :func:`validate_candidate` checks each; :class:`CandidateError` otherwise. A study's search
+    domain is checked apart (:func:`in_domain`)."""
     name = parameter.name
     if parameter.kind == "continuous":
         number = _check_number(value, name)
@@ -100,11 +103,34 @@ def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
         if not any(number == choice for choice in choices):
             raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
         return "num", _canonical_number(number)
-    assert parameter.bounds is not None
-    low, high = parameter.bounds
-    if not low <= number <= high:
-        raise CandidateError(f"{name}: {value!r} is outside the bounds [{low}, {high}]")
     return ("int" if parameter.kind == "integer" else "num"), _canonical_number(number)
+
+
+def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
+    """Raise :class:`CandidateError` unless ``value``, one ``parameter`` takes, is in the search
+    ``domain``: between its bounds, or one of its choices (of the same type: 1, 1.0 and True are
+    different values)."""
+    tag, canonical = validate_value(parameter, value)
+    name = parameter.name
+    if domain.bounds is not None:
+        low, high = domain.bounds
+        assert isinstance(value, (int, float))
+        if not low <= value <= high:
+            raise CandidateError(f"{name}: {value!r} is outside the bounds [{low}, {high}]")
+        return
+    assert domain.choices is not None
+    if not any(validate_value(parameter, choice) == (tag, canonical) for choice in domain.choices):
+        raise CandidateError(f"{name}: {value!r} is not one of {list(domain.choices)!r}")
+
+
+def with_defaults(spec: ProblemSpec, candidate: Mapping[str, Scalar]) -> dict[str, Scalar]:
+    """``candidate`` with the ``default`` of each parameter it gives no value; a parameter
+    without either stays missing, which :func:`validate_candidate` refuses."""
+    found = dict(candidate)
+    for parameter in spec.parameters:
+        if parameter.name not in found and parameter.default is not None:
+            found[parameter.name] = parameter.default
+    return found
 
 
 def validate_candidate(
@@ -122,7 +148,10 @@ def validate_candidate(
         raise CandidateError(f"candidate has unknown parameter(s): {', '.join(unknown)}")
     missing = [name for name in declared if name not in candidate]
     if missing:
-        raise CandidateError(f"candidate is missing parameter(s): {', '.join(missing)}")
+        raise CandidateError(
+            f"candidate is missing parameter(s): {', '.join(missing)}, which have no default "
+            "(give them a value, or the problem a default)"
+        )
     values: dict[str, Scalar] = {}
     key: list[tuple[str, str, str, str]] = []
     for parameter, name in zip(spec.parameters, declared, strict=True):
@@ -221,14 +250,6 @@ def expression(value: Scalar, unit: str | None) -> str:
     if isinstance(value, str):
         return value
     return repr(value) if unit is None else f"{value!r}*{unit}"
-
-
-def edges(parameter: Parameter) -> tuple[Scalar, ...]:
-    """The ends of the domain of ``parameter``: its two bounds, or each of its choices."""
-    if parameter.bounds is not None:
-        return parameter.bounds
-    assert parameter.choices is not None
-    return parameter.choices
 
 
 def stage_value(settable: Settable, parameter: Parameter, value: Scalar) -> Json:

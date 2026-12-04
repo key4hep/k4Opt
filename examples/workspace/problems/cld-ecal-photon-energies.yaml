@@ -17,7 +17,7 @@ parameters:
   ecal_cell_size:
     title: ECAL cell size
     type: continuous
-    bounds: [2.5, 20.0]
+    default: 5.1  # its reference value
     unit: mm
     # what it varies: the constant ECal_cell_size of the geometry, written as <value>*mm
     targets:
@@ -26,7 +26,6 @@ parameters:
 # what every sample starts from: photons into the middle of the barrel, simulated by ddsim
 stages:
   generation:
-    executor: gun
     particle: gamma
     direction:
       distribution: uniform
@@ -34,7 +33,6 @@ stages:
       phi: [0, 360]
       unit: deg
   simulation:
-    executor: ddsim
     events: 1000
     physics.list: FTFP_BERT
 
@@ -54,8 +52,7 @@ samples:
       seed: 43
 
 evaluators:
-  - name: calo.photon
-    version: "1"
+  calo.photon:
     implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     samples: [gamma_10gev, gamma_50gev]
@@ -66,21 +63,3 @@ evaluators:
         value: 70
         unit: keV
 
-objectives:
-  - sample: gamma_10gev
-    stage: simulation
-    metric: ecal_barrel.angular_residual
-    title: Angular residual
-    direction: minimize
-
-  - sample: gamma_50gev
-    stage: simulation
-    metric: ecal_barrel.angular_residual
-    title: Angular residual
-    direction: minimize
-
-  - sample: gamma_50gev
-    stage: simulation
-    metric: ecal_barrel.fired_cells
-    title: Fired cells
-    direction: minimize

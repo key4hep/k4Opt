@@ -25,7 +25,7 @@ from k4opt.execution._work import candidate_externals
 from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
-from k4opt.problem.plan import GEOMETRY, Kind, own_judging
+from k4opt.problem.plan import GEOMETRY, Kind
 from k4opt.program import TRACE
 from k4opt.record.assess import Assessment, assess
 from k4opt.record.results import CandidateRecord, TaskResult
@@ -44,7 +44,7 @@ class RunOutcome:
     summary: Mapping[str, object]
     run_dir: Path
     geometry_fingerprint: str | None
-    assessment: Assessment
+    assessment: Assessment | None  # none for a standalone evaluation, judged by no criteria
 
     @property
     def summary_path(self) -> Path:
@@ -169,7 +169,8 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         raise type(exc)(
             f"{exc} (while the candidate in {run_dir} ran, which has no {SUMMARY_NAME})"
         ) from None
-    assessment = assess(own_judging(spec, run.judging).criteria, record)
+    criteria = None if run.judging is None else run.judging.criteria
+    assessment = None if criteria is None else assess(criteria, record)
     summary = assemble(
         run.workspace.id,
         baseline.path,

@@ -1,18 +1,23 @@
 """Internal: loading and validation of a study file (``k4opt.study/v1alpha1``).
 
-A study file names its problem and says how it is optimized::
+A study file names its problem and says what to optimize of it, and how::
 
     schema_version: k4opt.study/v1alpha1
     problem: problems/cld-pi0.yaml        # relative to the workspace root, or absolute
-    fixed: {ecal_mip_threshold: 0.5}      # optional
+    fixed: {physics_list: QGSP_BERT}      # optional; what no level searches takes its default
     optimization:
-      parameters: [ecal_cell_size]        # the deepest level may leave them out: the rest
+      parameters:                         # what the level searches, each in its domain
+        ecal_cell_size: {bounds: [2.5, 10.0]}
+      objectives:
+        - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, direction: maximize}
+      constraints: []                     # optional, each with its scale where there are several
       strategy: {name: optuna, settings: {seed: 42}}
       trials: 8                           # the total a run goes to
       inner:
-        parameters: [ecal_mip_threshold]
+        parameters:
+          ecal_mip_threshold: {bounds: [0.1, 4.0]}
+        objective: pi0.resolved           # an objective of the top level, or any metric
         trials: 12
-        objective: pi0.resolved
 
 It is composed as a problem file is (``!include``, ``!join``) in its workspace
 (:mod:`k4opt.workspace`). A problem it names by a relative path must be of the same workspace; one
@@ -24,7 +29,7 @@ imports a strategy or an evaluator. See ``docs/optimization.md``.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -36,9 +41,18 @@ from k4opt.frozen import Json, freeze, same_json
 from k4opt.optimization._spec import Level, StrategySpec, StudySpec
 from k4opt.optimization._strategy import STRATEGIES
 from k4opt.optimization.errors import StudyConfigError
-from k4opt.problem import CandidateError, ProblemConfigError, ProblemSpec, read_problem
+from k4opt.problem import (
+    CandidateError,
+    Constraint,
+    Domain,
+    Objective,
+    ProblemConfigError,
+    ProblemSpec,
+    read_problem,
+)
 from k4opt.problem.candidate import check_fixed
-from k4opt.problem.config import objective_of
+from k4opt.problem.config import constraints_of, objective_of, objectives_of
+from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.models import fixed_events
 from k4opt.workspace import check_reference, find_root, same_root
 from k4opt.yamlio import compose
@@ -48,8 +62,9 @@ _SCHEMA_FAMILY = "k4opt.study/"
 _FIELDS = Fields(StudyConfigError)
 _fail = _FIELDS.fail
 _TOP = ("schema_version", "name", "problem", "fixed", "optimization")
-_LEVEL = ("parameters", "strategy", "trials", "objective", "inner")
-_SETTINGS = {"optuna": ("seed",), "grid": ("values",)}
+_TOP_LEVEL = ("parameters", "objectives", "constraints", "strategy", "trials", "inner")
+_INNER = ("parameters", "objective", "trials", "inner", "strategy")
+_SETTINGS: dict[str, tuple[str, ...]] = {"optuna": ("seed",), "grid": ()}
 _PER_LEVEL = (
     "a strategy of each level of its own is still to come (#95); the top level's strategy "
     "proposes the candidates of every level"
@@ -96,58 +111,6 @@ def parse_study(data: object, *, root: str | os.PathLike[str]) -> StudySpec:
     return _parse(data, Path(root), None)
 
 
-def study_of(
-    problem: str | os.PathLike[str],
-    *,
-    strategy: str | None = None,
-    settings: Mapping[str, Any] | None = None,
-    fixed: Mapping[str, Scalar] | None = None,
-    trials: int | None = None,
-) -> StudySpec:
-    """The flat study of the problem file ``problem`` that ``k4opt optimize PROBLEM`` runs: its
-    every parameter but those ``fixed`` searched by ``strategy`` (``optuna``, ``grid``, or
-    ``FILE.py:Class``, a path relative to the current directory, or ``package.module:Class``)
-    with ``settings``, ``trials`` in all. A strategy left out is Optuna's for a new study and the
-    recorded one for a resumed study; the settings given are compared with the recorded ones."""
-    problem_path = Path(problem).expanduser()
-    root = find_root(problem_path)
-    spec = read_problem(problem_path, root)
-    given = dict(settings or {})
-    if strategy is None:
-        chosen = StrategySpec(settings=given, authored=False)
-    elif ":" in strategy:
-        where, _, attribute = strategy.rpartition(":")
-        if where.endswith(".py") or "/" in where:
-            where = os.path.abspath(Path(where).expanduser())
-        chosen = StrategySpec(None, f"{where}:{attribute}", given, authored=False)
-    elif strategy in STRATEGIES:
-        _settings(strategy, given, "--strategy-settings")
-        chosen = StrategySpec(strategy, None, given, authored=False)
-    else:
-        raise StudyConfigError(
-            f"--strategy {strategy!r} is none of {', '.join(STRATEGIES)}, nor FILE.py:Class"
-        )
-    held = _fixed(spec, dict(fixed or {}), "--fix")
-    if trials is not None:
-        _FIELDS.integer(trials, "trials", minimum=1)
-    level = Level(tuple(p.name for p in spec.parameters if p.name not in held), trials)
-    if not level.parameters:
-        raise StudyConfigError(
-            "--fix: every parameter is fixed, so there is nothing to search; evaluate the "
-            "candidate with k4opt evaluate"
-        )
-    return StudySpec(
-        spec,
-        level,
-        chosen,
-        held,
-        spec.name,
-        problem_path=Path(os.path.abspath(problem_path)),
-        problem_root=root,
-        root=root,
-    )
-
-
 def recorded_study(
     problem: ProblemSpec, recorded: object, strategy: object, name: str | None = None
 ) -> StudySpec:
@@ -155,15 +118,20 @@ def recorded_study(
     recorded`) and the name of its ``strategy``, checked to hold together. It says nothing a run
     needs (:attr:`StudySpec.runnable`): a recorded study is inspected, not run. Raises
     :class:`StudyConfigError`."""
-    m = _FIELDS.mapping(recorded, "optimization", ("fixed", *_LEVEL), ("fixed", "parameters"))
-    fixed = _fixed(problem, m["fixed"], "optimization.fixed")
-    level = _level({k: v for k, v in m.items() if k != "fixed"}, "optimization", problem, top=True)
+    keys = ("fixed", "objectives", "constraints", "parameters", "inner")
+    m = _FIELDS.mapping(recorded, "optimization", keys, keys[:4])
     named = strategy.get("name") if isinstance(strategy, Mapping) else None
+    level, objectives, constraints = _top(
+        {k: v for k, v in m.items() if k != "fixed"}, problem, recorded=True
+    )
+    held = _held(problem, m["fixed"], "optimization.fixed")
     study = StudySpec(
         problem,
         level,
+        objectives,
+        constraints,
         StrategySpec(named if named in STRATEGIES else None, None, {}, authored=False),
-        fixed,
+        held,
         name,
     )
     if not same_json(study.recorded(), recorded):
@@ -178,24 +146,32 @@ def _with(study: StudySpec, **changes: Any) -> StudySpec:
 def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     if isinstance(data, Mapping) and "schema_version" in data:
         _check_version(data["schema_version"])
-    top = _FIELDS.mapping(data, "", _TOP, ("schema_version", "problem"))
+    top = _FIELDS.mapping(data, "", _TOP, ("schema_version", "problem", "optimization"))
     name = _FIELDS.optional_text(top, "name", "")
     if name is None and source is not None:
         name = source.stem
     problem_path, problem_root, spec = _problem(top["problem"], root)
     fixed = _fixed(spec, top.get("fixed") or {}, "fixed") if "fixed" in top else {}
-    raw = top.get("optimization", {})
-    level, strategy = _optimization(raw, spec, set(fixed), root)
-    return StudySpec(
+    raw = _FIELDS.mapping(
+        top["optimization"], "optimization", _TOP_LEVEL, ("parameters", "objectives")
+    )
+    strategy = _strategy(raw.get("strategy"), root) if "strategy" in raw else StrategySpec("optuna")
+    level, objectives, constraints = _top({k: v for k, v in raw.items() if k != "strategy"}, spec)
+    held = _effective(spec, level, fixed)
+    study = StudySpec(
         spec,
         level,
+        objectives,
+        constraints,
         strategy,
-        fixed,
+        held,
         name,
         problem_path=problem_path,
         problem_root=problem_root,
         root=root,
     )
+    _check(study)
+    return study
 
 
 def _check_version(value: object) -> None:
@@ -248,119 +224,141 @@ def _fixed(spec: ProblemSpec, raw: object, where: str) -> dict[str, Scalar]:
     return {p.name: given[p.name] for p in spec.parameters if p.name in given}
 
 
-def _optimization(
-    raw: object, spec: ProblemSpec, fixed: set[str], root: Path
-) -> tuple[Level, StrategySpec]:
-    """The levels of the optimization and its strategy. Every parameter is fixed or searched by
-    exactly one level; the deepest level may leave its parameters out, and then searches the
-    rest. Below the top, the best trial of each study is evaluated again on new events, so the
-    samples must make theirs from seeds."""
-    m = _FIELDS.mapping(raw, "optimization", _LEVEL)
-    strategy = _strategy(m.get("strategy"), root) if "strategy" in m else StrategySpec("optuna")
-    level = _level(m, "optimization", spec, top=True)
+def _held(spec: ProblemSpec, raw: object, where: str) -> dict[str, Scalar]:
+    """Recorded held values (``fixed``, defaults included), checked as the study's fixed are."""
+    return _fixed(spec, raw, where)
+
+
+def _top(
+    m: Mapping[str, Any], spec: ProblemSpec, *, recorded: bool = False
+) -> tuple[Level, tuple[Objective, ...], tuple[Constraint, ...]]:
+    """The top level of ``optimization`` (and those below it), with the study's objectives and
+    constraints, which an inner level's ``objective`` may name."""
+    try:
+        objectives = objectives_of(spec, m["objectives"], "optimization.objectives")
+        constraints = (
+            constraints_of(spec, m["constraints"], "optimization.constraints")
+            if m.get("constraints")
+            else ()
+        )
+    except ProblemConfigError as exc:
+        raise StudyConfigError(str(exc)) from None
+    level = _level(m, "optimization", spec, objectives)
+    return level, objectives, constraints
+
+
+def _level(
+    m: Mapping[str, Any], path: str, spec: ProblemSpec, objectives: tuple[Objective, ...]
+) -> Level:
+    """One level at ``path`` (``optimization``, ``optimization.inner``, ...), and those below."""
+    top = path == "optimization"
+    if not top:
+        if "strategy" in m:
+            raise _fail(f"{path}.strategy", _PER_LEVEL)
+        if "trials" not in m:
+            raise _fail(
+                path,
+                "missing trials: how many trials each study of this level runs before its best "
+                "is chosen",
+            )
+    by_name = {parameter.name: parameter for parameter in spec.parameters}
+    given = _FIELDS.mapping(
+        m.get("parameters"),
+        f"{path}.parameters",
+        tuple(m["parameters"]) if isinstance(m.get("parameters"), Mapping) else (),
+    )
+    if not given:
+        raise _fail(f"{path}.parameters", "must name at least one parameter to search")
+    domains: dict[str, Domain] = {}
+    for name, raw in given.items():
+        where = f"{path}.parameters.{name}"
+        if name not in by_name:
+            raise _fail(
+                where,
+                f"{name!r} is no parameter of the problem; its parameters are {', '.join(by_name)}",
+            )
+        try:
+            domains[name] = domain_of(by_name[name], raw, where)
+        except ProblemConfigError as exc:
+            raise StudyConfigError(str(exc)) from None
+    ordered = {p.name: domains[p.name] for p in spec.parameters if p.name in domains}
+    trials = _FIELDS.integer(m["trials"], f"{path}.trials", minimum=1) if "trials" in m else None
+    objective = None
+    if not top:
+        try:
+            objective = objective_of(spec, m.get("objective"), path, objectives)
+        except ProblemConfigError as exc:
+            raise StudyConfigError(str(exc)) from None
+    inner = None
+    if "inner" in m:
+        below = _FIELDS.mapping(m["inner"], f"{path}.inner", _INNER, ("parameters",))
+        inner = _level(below, f"{path}.inner", spec, objectives)
+    return Level(ordered, trials, objective, inner)
+
+
+def _effective(spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]) -> dict[str, Scalar]:
+    """The value of every parameter no level searches, in problem order: the one the study fixes,
+    else the problem's default. A parameter searched twice, searched and fixed, or neither
+    searched, fixed nor given a default by the problem is refused."""
     claimed: dict[str, str] = dict.fromkeys(fixed, "fixed")
-    found: list[tuple[Level, str]] = []
     at: Level | None = level
     where = "optimization"
     while at is not None:
-        found.append((at, where))
-        at, where = at.inner, f"{where}.inner"
-    for each, path in found:
-        for name in each.parameters:
+        for name in at.parameters:
             if name in claimed:
                 raise _fail(
-                    f"{path}.parameters",
-                    f"{name!r} is in {claimed[name]} already; each parameter is fixed or searched "
-                    "by one level",
+                    f"{where}.parameters.{name}",
+                    f"is in {claimed[name]} already; a parameter is fixed or searched by one level",
                 )
-            claimed[name] = f"{path}.parameters"
-    rest = tuple(p.name for p in spec.parameters if p.name not in claimed)
-    deepest, path = found[-1]
-    if rest:
-        if deepest.parameters:
-            raise _fail(
-                "optimization",
-                f"the parameter(s) {', '.join(rest)} are neither fixed nor searched by a level; "
-                "fix them or list each in the parameters of the level that searches it (the "
-                "deepest level may leave its parameters out to search the rest)",
-            )
-        level = _replaced(level, len(found) - 1, rest)
-    elif not deepest.parameters:
-        raise _fail(f"{path}", "every parameter is fixed or searched above: this level has none")
-    if level.inner is not None:
-        reason = fixed_events(spec.samples)
+            claimed[name] = f"{where}.parameters"
+        at, where = at.inner, f"{where}.inner"
+    held: dict[str, Scalar] = {}
+    for parameter in spec.parameters:
+        if parameter.name in fixed:
+            held[parameter.name] = fixed[parameter.name]
+        elif parameter.name not in claimed:
+            if parameter.default is None:
+                raise _fail(
+                    "fixed",
+                    f"{parameter.name} is neither searched by a level, fixed by the study nor "
+                    "given a default by the problem: fix it, or search it",
+                )
+            held[parameter.name] = parameter.default
+    return held
+
+
+def _check(study: StudySpec) -> None:
+    """What holds of a study as a whole: every search domain can be written where its parameter
+    sends it (:func:`k4opt.problem.domains.check_domains`); a study with levels below its top
+    makes its events from seeds, and runs a strategy k4opt has; a grid searches finite domains."""
+    for index, level in enumerate(study.levels):
+        path = "optimization" + ".inner" * index
+        try:
+            check_domains(study.problem, level.parameters)
+        except ProblemConfigError as exc:
+            raise StudyConfigError(f"{path}.{exc}") from None
+        if study.strategy.name == "grid":
+            for name, domain in level.parameters.items():
+                parameter = next(p for p in study.problem.parameters if p.name == name)
+                if domain.bounds is not None and parameter.kind == "continuous":
+                    raise _fail(
+                        f"{path}.parameters.{name}",
+                        "a grid takes each value of a finite domain: give the continuous "
+                        "parameter choices: [...] to search it on a grid",
+                    )
+    if study.depth:
+        reason = fixed_events(study.problem.samples)
         if reason is not None:
             raise _fail(
                 "optimization.inner",
                 f"the best trial of each inner study is evaluated again on new events, but "
                 f"{reason}",
             )
-        if strategy.custom:
+        if study.strategy.custom:
             raise _fail(
                 "optimization.strategy",
                 f"a strategy of one's own runs a study without inner levels, for now: {_PER_LEVEL}",
             )
-    return level, strategy
-
-
-def _replaced(level: Level, depth: int, parameters: tuple[str, ...]) -> Level:
-    """``level`` with the parameters of the level ``depth`` below it ``parameters``."""
-    if depth == 0:
-        return replace(level, parameters=parameters)
-    assert level.inner is not None
-    return replace(level, inner=_replaced(level.inner, depth - 1, parameters))
-
-
-def _level(m: Mapping[str, Any], path: str, spec: ProblemSpec, *, top: bool) -> Level:
-    """One level of ``optimization`` at ``path``, and those below it; its parameters may be
-    empty, for :func:`_optimization` to fill in."""
-    if not top and "strategy" in m:
-        raise _fail(f"{path}.strategy", _PER_LEVEL)
-    if top and "objective" in m:
-        raise _fail(
-            f"{path}.objective",
-            "the problem's objectives judge the top level; objective: says how a level below "
-            "picks the best trial of each of its studies",
-        )
-    if not top and "trials" not in m:
-        raise _fail(
-            path,
-            "missing trials: how many trials each study of this level runs before its best is "
-            "chosen",
-        )
-    names = [parameter.name for parameter in spec.parameters]
-    listed: list[str] = []
-    if "parameters" in m:
-        listed = _FIELDS.sequence(m["parameters"], f"{path}.parameters")
-        if not listed:
-            raise _fail(f"{path}.parameters", "must list at least one parameter")
-        for index, name in enumerate(listed):
-            where = f"{path}.parameters[{index}]"
-            if _FIELDS.text(name, where) not in names:
-                raise _fail(
-                    where,
-                    f"{name!r} is no parameter of the problem; its parameters are "
-                    f"{', '.join(names)}",
-                )
-            if name in listed[:index]:
-                raise _fail(where, f"{name!r} is listed twice")
-    elif "inner" in m:
-        raise _fail(
-            f"{path}.parameters",
-            "missing: only the deepest level may leave its parameters out, to search the rest",
-        )
-    trials = _FIELDS.integer(m["trials"], f"{path}.trials", minimum=1) if "trials" in m else None
-    objective = None
-    if not top:
-        try:
-            objective = objective_of(spec, m.get("objective"), path)
-        except ProblemConfigError as exc:
-            raise _fail(f"{path}.objective", str(exc)) from None
-    inner = None
-    if "inner" in m:
-        below = _FIELDS.mapping(m["inner"], f"{path}.inner", _LEVEL)
-        inner = _level(below, f"{path}.inner", spec, top=False)
-    return Level(tuple(listed), trials, objective, inner)
 
 
 def _strategy(raw: object, root: Path) -> StrategySpec:
@@ -402,25 +400,13 @@ def _strategy(raw: object, root: Path) -> StrategySpec:
 
 
 def _settings(name: str, settings: Mapping[str, Any], where: str) -> None:
-    """The settings of the strategy ``name`` k4opt has: Optuna's ``seed``, in [0, 2**32), and the
-    grid's ``values``, a list of values by parameter (checked against the study when it starts)."""
+    """The settings of the strategy ``name`` k4opt has: Optuna's ``seed``, in [0, 2**32); the
+    grid takes none (it enumerates the study's finite search domains)."""
     unknown = [key for key in settings if key not in _SETTINGS[name]]
     if unknown:
-        raise _fail(
-            where,
-            f"unknown setting(s) {unknown} of the strategy {name}; it takes "
-            f"{', '.join(_SETTINGS[name])}",
-        )
+        takes = ", ".join(_SETTINGS[name]) or "no settings"
+        raise _fail(where, f"unknown setting(s) {unknown} of the strategy {name}; it takes {takes}")
     if "seed" in settings:
         seed = _FIELDS.integer(settings["seed"], f"{where}.seed", minimum=0)
         if seed >= 2**32:
             raise _fail(f"{where}.seed", f"must be in [0, 2**32), got {seed}")
-    if "values" in settings:
-        values = _FIELDS.mapping(
-            settings["values"],
-            f"{where}.values",
-            tuple(settings["values"]) if isinstance(settings["values"], Mapping) else (),
-        )
-        for key, items in values.items():
-            if not isinstance(items, Sequence) or isinstance(items, str) or not items:
-                raise _fail(f"{where}.values.{key}", "must be a non-empty list of values")

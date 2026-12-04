@@ -23,8 +23,7 @@ from k4opt.optimization._proposal import EXHAUSTED, Answer, Feedback, Proposal
 from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem import CandidateError, Parameter
-from k4opt.problem.candidate import validate_value
+from k4opt.problem import Domain, Parameter
 
 NAME = "grid"
 LIMIT = 10_000
@@ -41,84 +40,60 @@ def _searched(scope: StudyScope) -> list[Parameter]:
     return [p for p in scope.spec.parameters if p.name in names and p.name not in scope.fixed]
 
 
-def grid_values(
-    scope: StudyScope, given: Mapping[str, Sequence[object]] | None
-) -> dict[str, list[Scalar]]:
-    """The values the grid takes for each parameter the studies of ``scope`` search, in problem
-    order: those ``given`` (each of its parameter's type and in its domain, none twice; a
-    continuous parameter's integers as the floats they are), or every choice of a categorical
-    parameter, every integer of an integer one; a continuous parameter needs them given. Raises
-    :class:`OptimizationError` for values of a parameter the studies do not search, or a grid of
-    a study of more than :data:`LIMIT` points."""
-    searched = _searched(scope)
-    names = [p.name for p in searched]
-    given = dict(given or {})
-    for name in given:
-        if name in scope.fixed:
-            raise OptimizationError(f"grid: {name} is fixed, so the grid does not search it")
-        if name not in names:
-            raise OptimizationError(
-                f"grid: {name} is no parameter the study searches ({', '.join(names)})"
-            )
-    values: dict[str, list[Scalar]] = {}
-    for parameter in searched:
-        name = parameter.name
-        if name in given:
-            values[name] = _given(parameter, given[name])
-        elif parameter.kind == "categorical":
-            assert parameter.choices is not None
-            values[name] = list(parameter.choices)
-        elif parameter.kind == "integer":
-            assert parameter.bounds is not None
-            low, high = (int(bound) for bound in parameter.bounds)
-            if high - low + 1 > LIMIT:
-                raise OptimizationError(
-                    f"grid: {name} has {high - low + 1} integers in [{low}, {high}], more than a "
-                    f"grid takes ({LIMIT}); give the values it takes, as {name}=V1,V2,..."
-                )
-            values[name] = list(range(low, high + 1))
-        else:
-            raise OptimizationError(
-                f"grid: {name} is continuous, so the grid needs the values it takes, as "
-                f"{name}=V1,V2,..."
-            )
-    study = scope.study
-    for level in range(scope.level, study.depth + 1):
-        own = [n for n in names if n in study.parameters_of(level)]
-        size = math.prod(len(values[n]) for n in own)
-        if size > LIMIT:
-            sizes = " by ".join(f"{n} {len(values[n])}" for n in own)
-            where = "" if study.depth == 0 else f" of level {level}"
-            raise OptimizationError(
-                f"grid: the grid{where} has {size} points ({sizes}), more than {LIMIT}; give "
-                "fewer values"
-            )
-    return values
+def _length(parameter: Parameter, domain: Domain) -> int:
+    """How many values the grid takes of ``parameter`` in ``domain``, without making them: each
+    of its choices, or each integer of integer bounds. Raises :class:`OptimizationError` for
+    continuous bounds, which hold no finite set."""
+    if domain.choices is not None:
+        return len(domain.choices)
+    assert domain.bounds is not None
+    if parameter.kind != "integer":
+        raise OptimizationError(
+            f"grid: {parameter.name} is searched in continuous bounds; a grid takes each value "
+            "of a finite domain (choices: [...])"
+        )
+    low, high = (int(bound) for bound in domain.bounds)
+    return high - low + 1
 
 
-def _given(parameter: Parameter, items: object) -> list[Scalar]:
-    name = parameter.name
-    if isinstance(items, (str, bytes)) or not isinstance(items, Sequence) or not items:
-        raise OptimizationError(f"grid: {name} needs a list of one value or more, not {items!r}")
+def _axis(parameter: Parameter, domain: Domain) -> list[Scalar]:
+    """The values the grid takes of ``parameter`` in ``domain``, in order: its choices (a
+    continuous parameter's integers as the floats they are), or each integer of its bounds."""
+    if domain.bounds is not None:
+        low, high = (int(bound) for bound in domain.bounds)
+        return list(range(low, high + 1))
+    assert domain.choices is not None
     values: list[Scalar] = []
-    seen: set[tuple[str, str]] = set()
-    for item in items:
-        try:
-            key = validate_value(parameter, item)
-        except CandidateError as exc:
-            raise OptimizationError(f"grid: {exc}") from None
-        if key in seen:
-            raise OptimizationError(f"grid: {name} takes {item!r} more than once")
-        seen.add(key)
-        if parameter.kind == "continuous" and isinstance(item, int):
-            if float(item) != item:
-                raise OptimizationError(f"grid: {name}: no float holds {item} exactly")
+    for item in domain.choices:
+        if parameter.kind == "continuous" and isinstance(item, int) and not isinstance(item, bool):
             item = float(item)
-        elif parameter.kind == "categorical" and not isinstance(item, (str, bool)):
-            assert parameter.choices is not None  # the choice itself, as declared: 1, not 1.0
-            item = next(c for c in parameter.choices if not isinstance(c, bool) and c == item)
         values.append(item)
     return values
+
+
+def grid_values(scope: StudyScope) -> dict[str, list[Scalar]]:
+    """The values the grid takes for each parameter the studies of ``scope`` search (its level's
+    and those below), in problem order: each value of its finite search domain. The number of
+    points of each level's grid is checked against :data:`LIMIT` from the domains' sizes before
+    any value is made, so a huge integer range is refused without being made. Raises
+    :class:`OptimizationError`."""
+    study = scope.study
+    domains: dict[str, Domain] = {}
+    for level in range(scope.level, study.depth + 1):
+        domains |= dict(study.domains(level))
+    searched = _searched(scope)
+    lengths = {p.name: _length(p, domains[p.name]) for p in searched}
+    for level in range(scope.level, study.depth + 1):
+        own = [p.name for p in searched if p.name in study.parameters_of(level)]
+        size = math.prod(lengths[name] for name in own)
+        if size > LIMIT:
+            sizes = " by ".join(f"{name} {lengths[name]}" for name in own)
+            where = "" if study.depth == 0 else f" of level {level}"
+            raise OptimizationError(
+                f"grid: the grid{where} has {size} points ({sizes}), more than {LIMIT}; search "
+                "fewer values"
+            )
+    return {p.name: _axis(p, domains[p.name]) for p in searched}
 
 
 def config(scope: StudyScope, values: Mapping[str, Sequence[Scalar]]) -> dict[str, Any]:
@@ -133,13 +108,13 @@ def config(scope: StudyScope, values: Mapping[str, Sequence[Scalar]]) -> dict[st
 
 
 def recorded_values(recorded: Mapping[str, Any], scope: StudyScope) -> dict[str, list[Scalar]]:
-    """The values a study's recorded grid gives, checked against the problem as
-    :func:`grid_values` checks them; :class:`OptimizationError` for a grid that is not one of
+    """The values a study's recorded grid gives, which must be those the study's search domains
+    make (:func:`grid_values`); :class:`OptimizationError` for a grid that is not one of
     ``scope``."""
     values = recorded.get("values")
     if not isinstance(values, Mapping):
         raise OptimizationError(f"the recorded grid has no values: {recorded!r}")
-    checked = grid_values(scope, {name: list(items) for name, items in values.items()})
+    checked = grid_values(scope)
     if not same_json(dict(recorded), config(scope, checked)):
         raise OptimizationError(
             f"the recorded grid {dict(recorded)!r} is not the one its values make for the study"

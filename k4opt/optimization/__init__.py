@@ -1,11 +1,12 @@
 """Optimization component: search a problem's parameters for its best candidates.
 
-A *study* says how a problem is optimized (:class:`StudySpec`): the parameters it holds at one
-value, its levels (one for a flat study; a level below the top tunes, for each candidate of the
-level above, its own parameters by an objective of its own) and the *strategy* that proposes the
-candidates. A study file (:func:`load_study`, ``k4opt.study/v1alpha1``) names its problem and says
-all that; :func:`study_of` makes the flat study of a problem file and the direct-mode settings.
-Neither changes the problem, which means the same whichever study runs it.
+A *study* says what to optimize of a problem, and how (:class:`StudySpec`): the objectives and
+constraints its candidates are judged by, the parameters it searches, each in a search domain,
+those it holds at one value, its levels (one for a flat study; a level below the top tunes, for
+each candidate of the level above, its own parameters by an objective of its own) and the
+*strategy* that proposes the candidates. A study file (:func:`load_study`,
+``k4opt.study/v1alpha1``) names its problem and says all that; :func:`parse_study` reads one from
+a document. Neither changes the problem, which means the same whichever study runs it.
 
 :func:`optimize` runs a study: the strategy proposes candidates, each is evaluated as ``k4opt
 evaluate`` evaluates one, into a trial directory of the study, and the study keeps each trial in
@@ -41,10 +42,9 @@ import os
 from collections.abc import Callable, Sequence
 from typing import Literal
 
-from k4opt.evaluation import EvaluatorProtocol
-from k4opt.execution import Activity
+from k4opt.execution import Activity, Implementations
 from k4opt.optimization import _run
-from k4opt.optimization._config import SCHEMA_VERSION, is_study, load_study, parse_study, study_of
+from k4opt.optimization._config import SCHEMA_VERSION, load_study, parse_study
 from k4opt.optimization._custom import load_strategy
 from k4opt.optimization._proposal import (
     EXHAUSTED,
@@ -93,7 +93,6 @@ __all__ = [
     "load_study",
     "optimize",
     "parse_study",
-    "study_of",
     "trade_offs",
 ]
 
@@ -103,7 +102,7 @@ def optimize(
     output: str | os.PathLike[str],
     *,
     trials: int | None = None,
-    implementations: Sequence[type[EvaluatorProtocol]] = (),
+    implementations: Implementations = (),
     resume: bool = False,
     workers: int | Literal["auto", "inline"] = "inline",
     reuse: Sequence[str | os.PathLike[str]] = (),
@@ -115,18 +114,17 @@ def optimize(
     """Run ``study`` in ``output`` until it has ``trials`` trials in all (the study's own total
     without it, or a grid's every point), or its strategy has nothing more to propose.
 
-    ``study`` is a :class:`StudySpec`, or the path of a study file (:func:`load_study`) or of a
-    problem file (a flat study of it with Optuna's sampler, :func:`study_of`). The problem's
-    evaluators are measured by the classes its entries name; ``implementations`` (evaluator
-    classes, as :func:`~k4opt.evaluation.load_evaluator` returns them) supply those whose entries
-    name none, and a class given for one that names its own is refused. Every trial gets new
+    ``study`` is a :class:`StudySpec` or the path of a study file (:func:`load_study`). The
+    problem's evaluators are measured by the classes their entries name; ``implementations``
+    (evaluator classes, as :func:`~k4opt.evaluation.load_evaluator` returns them: by binding, or
+    each for the binding named as the evaluator it declares) supply those whose entries name none,
+    and a class given for one that names its own is refused. Every trial gets new
     instances. A new study needs an ``output`` that does not exist or is empty. ``resume``
     continues the study in ``output``: it must have been made with the same problem, files,
     evaluators, geometry, Key4hep stack and k4opt code (and Optuna version, for its strategy), the
     same optimization (values held, levels, their budgets and objectives below the top) and the
-    same strategy, and is refused otherwise; a study that states its strategy must state the
-    recorded one (a seed it leaves out is the recorded one), one that does not (:func:`study_of`
-    without a strategy) runs the recorded one. Trials an interrupted session left are finished
+    same strategy, and is refused otherwise; the study must state the recorded strategy (a seed it
+    leaves out is the recorded one). Trials an interrupted session left are finished
     first; every trial counts toward ``trials``, interrupted ones too, so a resume with as many as
     the study has only finishes those. Each trial of a study with levels below its top stands for
     a study of the level below (``docs/optimization.md``), in ``output/inner``. ``workers`` says
@@ -157,7 +155,7 @@ def optimize(
     the study ends the others the same way.
     """
     if not isinstance(study, StudySpec):
-        study = load_study(study) if is_study(study) else study_of(study)
+        study = load_study(study)
     return _run.optimize(
         study,
         output,

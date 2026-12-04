@@ -37,7 +37,7 @@ from k4opt.optimization._study import (
 )
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import CandidateError
-from k4opt.problem.candidate import validate_value
+from k4opt.problem.candidate import in_domain
 from k4opt.problem.plan import judged_plan, rejecting
 from k4opt.record import SUMMARY_NAME
 
@@ -138,10 +138,10 @@ def _check_values(scope: StudyScope, entry: Entry) -> None:
             f"trial {entry.number} was proposed with values of {sorted(entry.values)}, but the "
             f"study searches {list(scope.searched)}"
         )
-    parameters = {parameter.name: parameter for parameter in scope.spec.parameters}
+    parameters, domains = {p.name: p for p in scope.spec.parameters}, scope.domains
     for name, value in entry.values.items():
         try:
-            validate_value(parameters[name], value)
+            in_domain(parameters[name], domains[name], value)
         except CandidateError as exc:
             raise OptimizationError(f"trial {entry.number} was proposed with {exc}") from None
 

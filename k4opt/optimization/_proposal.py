@@ -51,8 +51,8 @@ from k4opt.evaluation import Scalar
 from k4opt.frozen import FrozenMap, Json, freeze
 from k4opt.optimization._scope import StudyScope
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem import CandidateError, Constraint, Objective, Parameter
-from k4opt.problem.candidate import validate_value
+from k4opt.problem import CandidateError, Constraint, Domain, Objective, Parameter
+from k4opt.problem.candidate import in_domain
 
 if TYPE_CHECKING:
     from k4opt.optimization._results import TrialResult
@@ -122,15 +122,19 @@ class Feedback:
 class StudyContext:
     """What a strategy of one's own is made with of the study it proposes for: the study's
     ``study`` id (the same whenever it opens: to name what the strategy keeps elsewhere, or to
-    derive a seed), the ``parameters`` it searches, in problem order, as the problem declares them
-    (kind, bounds or choices, unit, title, what each sets), the values every trial has
-    (``fixed``: ``k4opt optimize --fix``), the ``objectives`` its trials are judged by (label,
-    direction, title), in the order of :attr:`Feedback.values`, its ``constraints`` and the name of
-    each of their limits, as :attr:`Feedback.constraints` names them (``limits``). Read-only: the
-    problem is the study's, not the strategy's."""
+    derive a seed), the ``parameters`` it searches, in problem order, as the problem defines them
+    (kind, unit, title, what each sets, a categorical one's choices), the search domain of each
+    (``domains``, by name: :class:`~k4opt.problem.Domain`, ``bounds`` or ``choices``), the values
+    every trial has (``fixed``: those the study holds, the problem's defaults of the others and,
+    below the top, those of the trial it was started for), the ``objectives`` its trials are judged
+    by (label, direction, title), in the order of :attr:`Feedback.values`, its ``constraints`` and
+    the name of each of their limits, as :attr:`Feedback.constraints` names them (``limits``).
+    Read-only, and no document or optimizer's type: the problem and the study are not the
+    strategy's."""
 
     study: str
     parameters: tuple[Parameter, ...]
+    domains: Mapping[str, Domain]
     fixed: Mapping[str, Scalar]
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...]
@@ -144,6 +148,7 @@ class StudyContext:
         return cls(
             study,
             tuple(declared[name] for name in scope.searched),
+            FrozenMap(scope.domains),
             scope.fixed,
             criteria.objectives,
             criteria.constraints,
@@ -273,10 +278,10 @@ def checked(scope: StudyScope, values: Mapping[str, Json]) -> dict[str, Scalar]:
         if missing:
             said.append(f"no value of {', '.join(missing)}")
         raise MalformedError(f"the strategy proposed {' and '.join(said)}")
-    by_name = {parameter.name: parameter for parameter in scope.spec.parameters}
+    by_name, domains = {p.name: p for p in scope.spec.parameters}, scope.domains
     for name in searched:
         try:
-            validate_value(by_name[name], values[name])
+            in_domain(by_name[name], domains[name], values[name])
         except CandidateError as exc:
             raise MalformedError(
                 f"the strategy proposed a value outside the study's domain: {exc}"

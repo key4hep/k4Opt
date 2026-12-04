@@ -58,8 +58,13 @@ class CompassSearch:
         prefer: str | None = None,
         prefer_direction: str = "minimize",
     ) -> None:
-        if any(parameter.kind == "categorical" for parameter in study.parameters):
-            raise ValueError("it searches numeric parameters only; fix the others with --fix")
+        # the interval each parameter is searched in: its domain's bounds (study.domains)
+        self.bounds = {name: domain.bounds for name, domain in study.domains.items()}
+        if any(bounds is None for bounds in self.bounds.values()):
+            raise ValueError(
+                "it searches parameters in bounds only; give each searched parameter bounds: "
+                "[low, high] in the study, or fix it"
+            )
         labels = [o.label for o in study.objectives]
         if objective is not None and objective not in labels:
             raise ValueError(f"objective {objective!r} is none of {labels}")
@@ -74,7 +79,7 @@ class CompassSearch:
         self.parameters = study.parameters
         self.step, self.min_step = step, min_step
         self.center = self._point(
-            {p.name: (p.bounds[0] + p.bounds[1]) / 2 for p in study.parameters}
+            {p.name: (self._low(p.name) + self._high(p.name)) / 2 for p in study.parameters}
         )
         self.best: Score | None = None  # the score of the center, once measured
         self.round = [self.center]  # the points of this round
@@ -141,10 +146,20 @@ class CompassSearch:
                 return
         self.round, self.queue = [], []
 
+    def _low(self, name: str) -> float:
+        bounds = self.bounds[name]
+        assert bounds is not None  # checked when it was made
+        return bounds[0]
+
+    def _high(self, name: str) -> float:
+        bounds = self.bounds[name]
+        assert bounds is not None
+        return bounds[1]
+
     def _neighbors(self) -> list[dict[str, float | int]]:
         found = []
         for parameter in self.parameters:
-            low, high = parameter.bounds
+            low, high = self._low(parameter.name), self._high(parameter.name)
             step = self.step * (high - low)
             if parameter.kind == "integer":  # at least to the next integer, however small the step
                 step = max(round(step), 1)

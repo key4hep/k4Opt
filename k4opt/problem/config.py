@@ -64,15 +64,12 @@ _TOP_KEYS = (
     "stages",
     "samples",
     "evaluators",
-    "objectives",
-    "constraints",
 )
 _REQUIRED_TOP = (
     "schema_version",
     "geometry",
     "parameters",
     "evaluators",
-    "objectives",
 )
 _DIRECTIONS = ("minimize", "maximize")
 _SCHEMA_FAMILY = "k4opt.problem/"
@@ -217,8 +214,6 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     else:
         samples, places = {}, {}
     evaluators = _evaluators(top["evaluators"], list(samples))
-    objectives = _objectives(top["objectives"], evaluators)
-    constraints = _constraints(top["constraints"], evaluators) if "constraints" in top else ()
     parameters = _destinations(declared, samples, places, evaluators)
     _check_options(samples, places, parameters)
     _check_pipeline(samples, places, evaluators, parameters)
@@ -229,8 +224,6 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
         parameters=parameters,
         samples=samples,
         evaluators=evaluators,
-        objectives=objectives,
-        constraints=constraints,
         timeout=_seconds(top["timeout"], "timeout") if "timeout" in top else None,
     )
 
@@ -346,17 +339,36 @@ def _owner(
     return evaluations[0]
 
 
-def _objectives(raw: object, evaluators: tuple[EvaluatorSpec, ...]) -> tuple[Objective, ...]:
-    items = _sequence(raw, "objectives")
+def objectives_of(
+    spec: ProblemSpec, raw: object, path: str = "objectives"
+) -> tuple[Objective, ...]:
+    """The objectives ``raw`` lists at ``path`` (a study's), each a metric of an evaluation of
+    ``spec``, none twice. Raises :class:`ProblemConfigError`."""
+    return _objectives(raw, spec.evaluators, path)
+
+
+def constraints_of(
+    spec: ProblemSpec, raw: object, path: str = "constraints"
+) -> tuple[Constraint, ...]:
+    """The constraints ``raw`` lists at ``path`` (a study's), each a limit on a metric of an
+    evaluation of ``spec``, with a scale where there are several. Raises
+    :class:`ProblemConfigError`."""
+    return _constraints(raw, spec.evaluators, path)
+
+
+def _objectives(
+    raw: object, evaluators: tuple[EvaluatorSpec, ...], at: str = "objectives"
+) -> tuple[Objective, ...]:
+    items = _sequence(raw, at)
     if not items:
-        raise _fail("objectives", "must list at least one objective")
+        raise _fail(at, "must list at least one objective")
     objectives: list[Objective] = []
     first: dict[MetricRef, int] = {}
     for index, item in enumerate(items):
-        path = f"objectives[{index}]"
+        path = f"{at}[{index}]"
         objective = _objective(item, path, evaluators)
         if objective.ref in first:
-            raise _fail(path, f"duplicates objectives[{first[objective.ref]}] ({objective.label})")
+            raise _fail(path, f"duplicates {at}[{first[objective.ref]}] ({objective.label})")
         first[objective.ref] = index
         objectives.append(objective)
     return tuple(objectives)
@@ -381,19 +393,20 @@ def _objective(item: object, path: str, evaluators: tuple[EvaluatorSpec, ...]) -
     )
 
 
-def objective_of(spec: ProblemSpec, raw: object, path: str) -> Objective:
-    """The objective ``raw`` names at ``path`` of a document about ``spec`` (a study's level):
-    one of the problem's objectives, by label or metric, or any metric of an evaluation of the
-    problem, with its direction; the problem's objective if it has one and ``raw`` is ``None``.
-    Raises :class:`ProblemConfigError`."""
-    objectives = spec.objectives
+def objective_of(
+    spec: ProblemSpec, raw: object, path: str, objectives: tuple[Objective, ...]
+) -> Objective:
+    """The objective ``raw`` names at ``path`` of a document about ``spec`` (a study's level
+    below its top): one of ``objectives`` (the top level's), by label or metric, or any metric of
+    an evaluation of the problem, with its direction; the one of ``objectives`` if there is one
+    and ``raw`` is ``None``. Raises :class:`ProblemConfigError`."""
     labels = ", ".join(objective.label for objective in objectives)
     if raw is None:
         if len(objectives) == 1:
             return objectives[0]
         raise _fail(
             path,
-            f"the problem has the objectives {labels}; say which one (objective: METRIC or "
+            f"the study has the objectives {labels}; say which one (objective: METRIC or "
             "LABEL), or give one of any metric (objective: {evaluator, sample, stage, metric, "
             "direction})",
         )
@@ -410,7 +423,7 @@ def objective_of(spec: ProblemSpec, raw: object, path: str) -> Objective:
         )
     raise _fail(
         f"{path}.objective",
-        f"{raw!r} is no objective of the problem ({labels}); name one by its metric or label, or "
+        f"{raw!r} is no objective of the study ({labels}); name one by its metric or label, or "
         "give one of any metric (objective: {evaluator, sample, stage, metric, direction})",
     )
 
@@ -419,21 +432,19 @@ def criteria_of(spec: ProblemSpec, data: object, path: str = "criteria") -> Crit
     """The criteria a record holds (:meth:`Criteria.to_dict`), each a metric of an evaluation of
     ``spec``. Raises :class:`ProblemConfigError`."""
     m = _mapping(data, path, ("objectives", "constraints"), ("objectives", "constraints"))
-    objectives = tuple(
-        _objective(item, f"{path}.objectives[{index}]", spec.evaluators)
-        for index, item in enumerate(_sequence(m["objectives"], f"{path}.objectives"))
-    )
-    if not objectives:
-        raise _fail(f"{path}.objectives", "must list at least one objective")
-    constraints = _constraints(m["constraints"], spec.evaluators) if m["constraints"] else ()
+    objectives = _objectives(m["objectives"], spec.evaluators, f"{path}.objectives")
+    raw = m["constraints"]
+    constraints = _constraints(raw, spec.evaluators, f"{path}.constraints") if raw else ()
     return Criteria(objectives, constraints)
 
 
-def _constraints(raw: object, evaluators: tuple[EvaluatorSpec, ...]) -> tuple[Constraint, ...]:
+def _constraints(
+    raw: object, evaluators: tuple[EvaluatorSpec, ...], at: str = "constraints"
+) -> tuple[Constraint, ...]:
     constraints: list[Constraint] = []
     first: dict[MetricRef, int] = {}
-    for index, item in enumerate(_sequence(raw, "constraints")):
-        path = f"constraints[{index}]"
+    for index, item in enumerate(_sequence(raw, at)):
+        path = f"{at}[{index}]"
         m = _mapping(
             item,
             path,
@@ -465,12 +476,10 @@ def _constraints(raw: object, evaluators: tuple[EvaluatorSpec, ...]) -> tuple[Co
             title=_title(m, path),
         )
         if constraint.ref in first:
-            raise _fail(
-                path, f"duplicates constraints[{first[constraint.ref]}] ({constraint.label})"
-            )
+            raise _fail(path, f"duplicates {at}[{first[constraint.ref]}] ({constraint.label})")
         first[constraint.ref] = index
         constraints.append(constraint)
-    unscaled = [f"constraints[{i}]" for i, c in enumerate(constraints) if c.scale is None]
+    unscaled = [f"{at}[{i}]" for i, c in enumerate(constraints) if c.scale is None]
     if len(constraints) > 1 and unscaled:
         raise _fail(
             ", ".join(unscaled),

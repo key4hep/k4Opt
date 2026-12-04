@@ -49,8 +49,6 @@ class OnePlusOne:
         min_sigma: float = 0.01,
         objective: str | None = None,
     ) -> None:
-        if any(parameter.kind == "categorical" for parameter in study.parameters):
-            raise ValueError("it searches numeric parameters only; fix the others with --fix")
         labels = [o.label for o in study.objectives]
         if objective is not None and objective not in labels:
             raise ValueError(f"objective {objective!r} is none of {labels}")
@@ -62,11 +60,18 @@ class OnePlusOne:
         self.index = labels.index(objective) if objective is not None else 0
         self.sign = 1 if study.objectives[self.index].direction == "minimize" else -1
         self.parameters = study.parameters
+        # the interval each parameter is searched in: its domain's bounds (study.domains)
+        self.bounds = {name: domain.bounds for name, domain in study.domains.items()}
+        if any(bounds is None for bounds in self.bounds.values()):
+            raise ValueError(
+                "it searches parameters in bounds only; give each searched parameter bounds: "
+                "[low, high] in the study, or fix it"
+            )
         self.min_sigma = min_sigma
         self.rng = random.Random(seed)
         self.sigma = sigma
         self.center = {
-            p.name: self._value(p, (p.bounds[0] + p.bounds[1]) / 2) for p in study.parameters
+            p.name: self._value(p, sum(self.bounds[p.name] or (0, 0)) / 2) for p in study.parameters
         }
         self.best: float | None = None  # the score of the center, once measured
         self.started = False  # whether the center itself was proposed
@@ -124,7 +129,7 @@ class OnePlusOne:
         """A point one Gaussian step from the center: reflected once at a bound, then clipped."""
         point = {}
         for parameter in self.parameters:
-            low, high = parameter.bounds
+            low, high = self.bounds[parameter.name] or (0, 0)
             value = self.center[parameter.name] + self.rng.gauss(0.0, self.sigma * (high - low))
             if value < low:
                 value = 2 * low - value

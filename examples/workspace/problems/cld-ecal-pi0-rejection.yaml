@@ -7,8 +7,9 @@
 #   k4opt evaluate examples/workspace/problems/cld-ecal-pi0-rejection.yaml \
 #       --param ecal_cell_size=8.0 --output runs/cld-pi0-8mm
 #
-# or let the optimizer search the cell size (k4opt optimize, with
-# --trials 30 --seed 42 --workers 8 in place of --param; docs/optimization.md).
+# or let the optimizer search the cell size, as studies/cld-ecal-pi0-rejection.yaml says:
+#
+#   k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 --output runs/cld-ecal-pi0-rejection
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 11 minutes per sample on one core.
 schema_version: k4opt.problem/v1alpha1
@@ -19,7 +20,7 @@ parameters:
   ecal_cell_size:
     title: ECAL cell size
     type: continuous
-    bounds: [2.5, 20.0]
+    default: 5.1  # its reference value
     unit: mm
     # one value, two targets: the geometry's constant, and the cell size the readout cost
     # (the evaluator bound as readout) computes with
@@ -30,10 +31,9 @@ parameters:
 # every sample starts from these stages and adds what differs: the particle and the seed
 stages:
   generation:
-    executor: gun
     energy: {value: 50, unit: GeV}
     direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
-  simulation: {executor: ddsim, events: 500, physics.list: FTFP_BERT}
+  simulation: {events: 500, physics.list: FTFP_BERT}
 samples:
   gamma_50gev:
     title: 50 GeV γ
@@ -44,8 +44,7 @@ samples:
     generation: {particle: pi0}
     simulation: {seed: 2}
 evaluators:
-  - name: calo.shower_shape
-    version: "1"
+  calo.shower_shape:
     implementation: evaluators/shower_shape.py:ShowerShape
     stage: simulation
     samples: [gamma_50gev, pi0_50gev]
@@ -56,29 +55,14 @@ evaluators:
       radius: {value: 10, unit: mm}
       bins: {low: 0, high: 1, count: 1000}
 
-  - name: calo.separation
-    as: pi0_rejection
-    version: "1"
+  pi0_rejection:
     implementation: evaluators/separation.py:Separation
     roles:
       signal: {sample: gamma_50gev, evaluator: calo.shower_shape}
       background: {sample: pi0_50gev, evaluator: calo.shower_shape}
     settings: {signal_efficiency: 0.9}
 
-  - name: ecal.channels
-    as: readout
-    version: "1"
+  readout:
     implementation: evaluators/ecal_channels.py:EcalChannels
     settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
 
-objectives:
-  - evaluator: pi0_rejection
-    stage: analysis
-    metric: background_rejection
-    title: π⁰ rejection
-    direction: maximize
-  - evaluator: readout
-    stage: geometry
-    metric: ecal_barrel.channels
-    title: Readout channels
-    direction: minimize

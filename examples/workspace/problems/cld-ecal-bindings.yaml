@@ -16,8 +16,7 @@
 # then replace --dry-run with --output runs/cld-ecal-bindings to evaluate it, or search all three
 # (docs/optimization.md):
 #
-#   k4opt optimize examples/workspace/problems/cld-ecal-bindings.yaml \
-#       --trials 30 --seed 42 --output runs/cld-ecal-bindings-study
+#   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --output runs/cld-ecal-bindings
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate
 # on one core.
@@ -31,7 +30,7 @@ parameters:
   ecal_cell_size:
     title: ECAL cell size
     type: continuous
-    bounds: [2.5, 20.0]
+    default: 5.1  # its reference value
     unit: mm
     targets:
       geometry: ECal_cell_size
@@ -39,7 +38,7 @@ parameters:
   range_cut:
     title: Range cut
     type: continuous
-    bounds: [0.1, 1.0]
+    default: 0.7  # its reference value
     unit: mm
     targets:
       simulation:
@@ -50,7 +49,7 @@ parameters:
   cell_threshold:
     title: Cell threshold
     type: continuous
-    bounds: [30.0, 150.0]
+    default: 70.0  # its reference value
     unit: keV
     targets:
       evaluators:
@@ -59,7 +58,6 @@ parameters:
 # what both samples start from: photons into the middle of the barrel, simulated by ddsim
 stages:
   generation:
-    executor: gun
     particle: gamma
     direction:
       distribution: uniform
@@ -67,7 +65,6 @@ stages:
       phi: [0, 360]
       unit: deg
   simulation:
-    executor: ddsim
     events: 1000
     physics.list: FTFP_BERT
 
@@ -86,8 +83,7 @@ samples:
       seed: 43
 
 evaluators:
-  - name: calo.photon
-    version: "1"
+  calo.photon:
     implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     samples: [gamma_10gev, gamma_50gev]
@@ -95,17 +91,3 @@ evaluators:
       hits: ECalBarrelCollection
     # no threshold here: cell_threshold sets it for every candidate
 
-# The angular residual of each sample. The number of fired cells is not an objective here: with
-# the threshold varied, raising the threshold alone would lower it, and the optimizer would
-# find that rather than a better detector (docs/problem.md, "What a target changes").
-objectives:
-  - sample: gamma_10gev
-    stage: simulation
-    metric: ecal_barrel.angular_residual
-    title: Angular residual
-    direction: minimize
-  - sample: gamma_50gev
-    stage: simulation
-    metric: ecal_barrel.angular_residual
-    title: Angular residual
-    direction: minimize

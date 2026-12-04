@@ -24,8 +24,7 @@ from types import FrameType
 from typing import Any, Literal
 
 from k4opt.errors import ConfigError
-from k4opt.evaluation import EvaluatorProtocol
-from k4opt.execution import Activity, EvaluationSession
+from k4opt.execution import Activity, EvaluationSession, Implementations
 from k4opt.frozen import same_json
 from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._custom import Custom, load_strategy, resolved
@@ -144,7 +143,7 @@ def optimize(
     activity: Watch | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
-    implementations: Sequence[type[EvaluatorProtocol]] = (),
+    implementations: Implementations = (),
 ) -> StudyResults:
     if not study.runnable:
         raise OptimizationError(
@@ -164,7 +163,9 @@ def optimize(
         study.problem_path,
         implementations,
         root=study.problem_root,
-        judgings=study.judgings[1:],
+        judgings=study.judgings,
+        domains=study.all_domains,
+        fixed=study.fixed,
         workers=workers,
         observe=observe,
     ) as session:
@@ -246,9 +247,8 @@ def _run_study(
             warn(warning)
         if custom is None:
             name = asked.name or STRATEGIES[0]
-            settings = asked.settings
-            seed, values = settings.get("seed"), settings.get("values")
-            chosen = new_strategy(name, scope, seed=seed, grid=values)  # type: ignore[arg-type]
+            seed = asked.settings.get("seed")
+            chosen = new_strategy(name, scope, seed=seed)  # type: ignore[arg-type]
         else:
             for warning in custom.dirty():
                 warn(warning)

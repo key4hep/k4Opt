@@ -1,0 +1,21 @@
+# cld-ecal-granularity: what to optimize of problems/cld-ecal-granularity.yaml, and how.
+#
+#   k4opt explain examples/workspace/studies/cld-ecal-granularity.yaml
+#   k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --workers 8 --output runs/cld-ecal-granularity
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+optimization:
+  parameters:
+    ecal_cell_size: {bounds: [2.5, 20.0]}
+  objectives:
+    - stage: simulation
+      metric: ecal_barrel.angular_residual
+      title: Angular residual
+      direction: minimize
+
+    - stage: simulation
+      metric: ecal_barrel.fired_cells
+      title: Fired cells
+      direction: minimize
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 30

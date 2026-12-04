@@ -31,12 +31,12 @@ from typing import Literal
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
-    EvaluatorProtocol,
     Scalar,
 )
 from k4opt.execution._backends import Backend, InlineBackend
 from k4opt.execution._baseline import Baseline, candidate_reads, recorded_footprint
 from k4opt.execution._binding import (
+    Implementations,
     _bind_problem,
     _Binding,
     _context,
@@ -66,7 +66,7 @@ from k4opt.problem.candidate import (
 )
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import ProblemSpec, ResolvedProblem
+from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages
 from k4opt.program import OBSERVATIONS, Observation, unobservable
@@ -120,14 +120,22 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path
     return named
 
 
-def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryRuns) -> None:
+def _try_reconstructions(
+    problem: ResolvedProblem,
+    binding: _Binding,
+    runs: DryRuns,
+    domains: Mapping[str, Domain],
+    fixed: Mapping[str, Scalar],
+) -> None:
     """Raise :class:`~k4opt.evaluation.EvaluationContractError` if the job of a reconstruction
     that runs does not take its arguments
-    (:func:`~k4opt.execution._reconstruction.try_reconstruction`): before anything is simulated,
-    so that a misspelt argument costs a second, not a simulation."""
+    (:func:`~k4opt.execution._reconstruction.try_reconstruction`, with the search ``domains`` and
+    the ``fixed`` values the session's candidates take): before anything is simulated, so that a
+    misspelt argument costs a second, not a simulation."""
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
-            try_reconstruction(binding.contexts[task.id.sample], problem.spec, runs)
+            context = binding.contexts[task.id.sample]
+            try_reconstruction(context, problem.spec, runs, domains, fixed)
 
 
 def _run_reference(run: Mapping[str, Json] | None) -> object:
@@ -366,21 +374,28 @@ class EvaluationSession:
     def open(
         cls,
         problem_path: str | os.PathLike[str],
-        implementations: Sequence[type[EvaluatorProtocol]] = (),
+        implementations: Implementations = (),
         *,
         root: str | os.PathLike[str] | None = None,
         judgings: Sequence[Judging] = (),
+        domains: Mapping[str, Domain] | None = None,
+        fixed: Mapping[str, Scalar] | None = None,
         inputs: Mapping[str, str | os.PathLike[str]] | None = None,
         workers: int | Literal["auto", "inline"] = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
-        """Load the problem file ``problem_path`` to evaluate its candidates with
-        ``implementations``.
+        """Load the problem file ``problem_path`` to evaluate its candidates.
 
-        ``implementations`` (evaluator classes, as :func:`~k4opt.evaluation.load_evaluator`
-        returns them) implement the problem's ``evaluators``, in any order; each is bound to the
-        problem by what its class declares, without creating it, and every evaluation of every
-        candidate creates one new instance where it runs. ``inputs`` maps a stage of a sample,
+        Each binding of the problem's ``evaluators`` is measured by the class its entry names
+        (``implementation:``), or by the one ``implementations`` gives for it (evaluator classes,
+        as :func:`~k4opt.evaluation.load_evaluator` returns them: by binding, or each for the
+        binding named as the evaluator it declares); each is bound without creating it, and
+        every evaluation of every candidate creates one new instance where it runs. ``judgings``
+        are what the candidates are evaluated for (a study's levels: the first is the default of a
+        request); without them each is a standalone evaluation, every evaluation required.
+        ``domains`` and ``fixed`` are the search domains and held values of a study, at whose
+        edges the reconstructions are dry-run when the session opens (with the parameters'
+        defaults for the rest). ``inputs`` maps a stage of a sample,
         ``SAMPLE/STAGE``, to a file that stands in for it (``k4opt evaluate --input``): that stage
         does not run, nor do the stages of the sample only it needs, and a supplied stage that the
         parameters change was not made from the candidate, which every outcome says
@@ -440,7 +455,7 @@ class EvaluationSession:
                     )
         runs = DryRuns(problem.source.root / problem.source.compact)
         try:
-            _try_reconstructions(problem, binding, runs)
+            _try_reconstructions(problem, binding, runs, domains or {}, fixed or {})
             baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
         except BaseException:
             runs.close()
