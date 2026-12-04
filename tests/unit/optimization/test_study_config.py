@@ -168,7 +168,7 @@ def test_a_search_domain_is_an_interval_or_a_set_of_values_the_parameter_takes(
             {"physics": {"values": ["QBBC"]}},
             "optimization.parameters.physics.values[0]: not a value it takes",
         ),
-        ({"physics": {"range": [0, 1]}}, "a categorical parameter is searched by its choices"),
+        ({"physics": {"range": [0, 1]}}, "a categorical parameter is searched by its values"),
         ({"threshold": {}}, "a continuous parameter needs range: [low, high] or values: [...]"),
         ({"threshold": {"range": [1.0, 0.1]}}, "optimization.parameters.threshold.range"),
         ({"threshold": {"range": [0.1, 1.0], "values": [0.5]}}, "needs one of range:"),
