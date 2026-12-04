@@ -134,7 +134,9 @@ One problem, one candidate, in an active Key4hep environment (`ddsim`, `podio`, 
 Python, an [`EvaluationSession`](#evaluating-candidates-evaluationsession)
 evaluates many candidates of a problem the same way.
 `--param NAME=VALUE` names a parameter of the problem file and is repeated for each of
-them. `--output` must not exist. Before anything is created, the candidate
+them; a number is read as written, exactly: `5` is the integer 5 and `5.0` the float, as a
+study's choices are, so a trial of a study is evaluated again with the very values it had.
+`--output` must not exist. Before anything is created, the candidate
 (keys, types, the values its parameters take), the supplied inputs, the evaluators (each binding's
 class, declaring the version the entry expects, if it expects one, and the stage it reads), the
 settings and collections of each binding and the stages of each sample (see

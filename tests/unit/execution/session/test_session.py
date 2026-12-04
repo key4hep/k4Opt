@@ -523,9 +523,11 @@ def test_integer_literals_of_a_continuous_parameter_stay_exact(
     (value,) = parse_candidate(spec, [f"ecal_cell_size={text}"]).values()
     assert value == int(text)
     assert isinstance(value, int)  # not rounded through float, no overflow to infinity
-    assert parse_candidate(spec, ["ecal_cell_size=6"]) == {"ecal_cell_size": 6}
+    # any integer literal is the integer it says, as a study's choice [6, ...] is; 6.0 a float
     (small,) = parse_candidate(spec, ["ecal_cell_size=6"]).values()
-    assert isinstance(small, float)  # ordinary values stay floats: "6.0*mm"
+    assert (type(small), small) == (int, 6)
+    (written,) = parse_candidate(spec, ["ecal_cell_size=6.0"]).values()
+    assert (type(written), written) == (float, 6.0)
 
 
 @pytest.mark.parametrize("kind", ["continuous", "integer"])

@@ -491,10 +491,10 @@ def test_the_example_of_every_destination_previews_on_the_installed_geometry(
         "    gamma_10gev: 0.5*mm",
         "    gamma_50gev: 0.5*mm",
     ]
-    at = lines.index("cell_threshold = 70.0 keV")
+    at = lines.index("cell_threshold = 70 keV")  # as written: an integer
     assert lines[at + 1 : at + 3] == [
         "  evaluator calo.photon: threshold",
-        "    gamma_10gev, gamma_50gev: 70.0 keV",
+        "    gamma_10gev, gamma_50gev: 70 keV",
     ]
     assert lines[-1] == "No simulation executed; no evaluation output created."
 

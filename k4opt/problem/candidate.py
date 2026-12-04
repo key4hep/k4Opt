@@ -233,12 +233,10 @@ def _parse_value(parameter: Parameter, text: str) -> Scalar:
         # never round an unmatched value into a neighboring choice
         raise CandidateError(f"{name}: {text!r} is not one of {list(choices)!r}")
     if _INTEGER.fullmatch(text):
-        # an integer literal stays exact where float would change it (above 2**53) or overflow
-        number = _int(name, text)
-        try:
-            return float(number) if float(number) == number else number
-        except OverflowError:
-            return number
+        # an integer literal is the integer it says, as a study's choice of a continuous
+        # parameter is (1, not 1.0): the same candidate, its settings and texts, whichever way
+        # it is evaluated; exact at any size
+        return _int(name, text)
     return float(text)
 
 

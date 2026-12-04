@@ -195,7 +195,7 @@ Before anything runs, it prints the grid under the outline (`grid: 12 points: ec
 
 | Domain | The grid takes |
 | --- | --- |
-| `choices` | each choice, in the order the study gives them; a whole number of a continuous parameter is the float it is (`5` is `5.0`) |
+| `choices` | each choice as the study gives it, in its order: `5` stays the integer it is, and `5.0` the float (as `--param x=5` and `--param x=5.0` of `k4opt evaluate` give them) |
 | integer `bounds` | every integer between the bounds |
 | categorical `{}` | every choice of the parameter, in the declared order |
 | continuous `bounds` | nothing: refused when the study is read, since they hold no finite set; give `choices` |

@@ -50,7 +50,7 @@ def test_command_prints_the_result_and_exits_zero(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
     )
     assert code == 0, err
-    assert out.startswith(f"candidate:   {RADIUS} = 450.0 mm\nstatus:      valid\n")
+    assert out.startswith(f"candidate:   {RADIUS} = 450 mm\nstatus:      valid\n")
     assert "evaluator:   test.cell_count 1 on gamma: valid" in out
     assert "simulation/ecal_barrel.mean_hit_cells = 3 +- 0.57735 [1]" in out
     assert "feasible:" not in out and "limit:" not in out  # judged by no criteria
@@ -72,11 +72,11 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
     assert out.splitlines() == [
         "Candidate",
         "",
-        f"{RADIUS} = 450.0 mm",
+        f"{RADIUS} = 450 mm",  # as written: an integer
         "  geometry: constants.InnerTracker_Barrel_radius_1 (compact/det_v1/tracker.xml)",
-        "    400*mm -> 450.0*mm",
+        "    400*mm -> 450*mm",
         "  simulation: physics.rangecut",
-        "    gamma: 450.0*mm",
+        "    gamma: 450*mm",
         "",
         "Configuration validated: the candidate's values, the options of every stage it runs, and "
         "every evaluator's settings and check().",
@@ -92,8 +92,8 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
     ("given", "radius", "inner"),
     [
         ((), 400.0, 127.0),  # every parameter at its default
-        ((f"{RADIUS}=450",), 450.0, 127.0),  # the one given, the other at its default
-        ((f"{RADIUS}=450", "inner=130"), 450.0, 130.0),  # every default overridden
+        ((f"{RADIUS}=450",), 450, 127.0),  # the one given, the other at its default
+        ((f"{RADIUS}=450", "inner=130.0"), 450, 130.0),  # every default overridden
     ],
     ids=["none", "partial", "all"],
 )
@@ -125,7 +125,11 @@ def test_a_parameter_left_out_takes_its_default_in_a_dry_run_and_an_evaluation(
     code, out, err = evaluate(str(problem_file), *params, "--output", str(tmp_path / "a"))
     assert code == 0, err
     summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
-    assert summary["candidate"] == {"inner": inner, RADIUS: radius}
+    found = summary["candidate"]
+    assert [(type(v), v) for v in (found["inner"], found[RADIUS])] == [
+        (type(inner), inner),
+        (type(radius), radius),
+    ]
 
 
 def test_a_default_the_geometry_cannot_give_is_needed_only_by_a_candidate_without_a_value(
@@ -141,7 +145,7 @@ def test_a_default_the_geometry_cannot_give_is_needed_only_by_a_candidate_withou
     assert "which is no number in cm; give the default as a number" in err
     code, out, err = evaluate(str(problem_file), "--param", f"{RADIUS}=45", "--dry-run")
     assert code == 0, err
-    assert f"{RADIUS} = 45.0 cm" in out.splitlines()
+    assert f"{RADIUS} = 45 cm" in out.splitlines()
 
 
 def test_a_dry_run_checks_a_problem_whose_evaluations_have_time_limits(
@@ -193,10 +197,10 @@ def test_a_dry_run_shows_a_setting_in_every_entry_of_its_binding(
     out = io.StringIO()
     _preview(preview, out)
     lines = out.getvalue().splitlines()
-    at = lines.index("threshold = 70.0 keV")
+    at = lines.index("threshold = 70 keV")
     assert lines[at + 1 : at + 4] == [
         "  evaluator test.cell_count: threshold",
-        "    gamma, pion: 70.0 keV",
+        "    gamma, pion: 70 keV",
         "",
     ]
 
