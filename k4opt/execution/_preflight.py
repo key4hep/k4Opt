@@ -31,8 +31,10 @@ from k4opt.evaluation import (
     with_defaults,
 )
 from k4opt.execution._binding import _Binding
+from k4opt.execution._conditions import StageContext
 from k4opt.execution._instances import _check_unchanged
-from k4opt.execution._stages import DryRuns, StageContext, check_stages, try_candidate
+from k4opt.execution._reconstruction import DryRuns, try_candidate
+from k4opt.execution._stages import check_stages
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec
@@ -100,8 +102,8 @@ def _preflight(
     required evaluation whose ``check`` rejects it (:class:`~k4opt.evaluation.CandidateRejected`);
     a diagnostic's rejection only keeps that diagnostic from running (``declined``). Then, with
     ``dry_runs``, each required reconstruction whose arguments the candidate sets is dry-run
-    (:func:`~k4opt.execution._stages.try_candidate`): the ends of a parameter's domain, which the
-    session tried, do not decide every value between them. Raises
+    (:func:`~k4opt.execution._reconstruction.try_candidate`): the ends of a parameter's domain,
+    which the session tried, do not decide every value between them. Raises
     :class:`EvaluationContractError` for settings that do not match what an evaluator declares
     and for a ``check`` that ends with ``EvaluationFailed`` or ``EvaluationInvalid`` (nothing ran
     that could fail or be invalid), and whatever else a ``check`` or a stage's check raises.

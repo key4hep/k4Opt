@@ -42,9 +42,10 @@ from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._publish import RunOutcome, publish
+from k4opt.execution._reconstruction import DryRuns, try_reconstruction
 from k4opt.execution._reuse import Reuse, is_run, run_directories
 from k4opt.execution._schedule import Scheduler
-from k4opt.execution._stages import DryRuns, input_files, try_reconstruction
+from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._worker import session_spec
 from k4opt.execution.errors import ProvenanceError, RunError
@@ -115,8 +116,9 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path
 
 def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryRuns) -> None:
     """Raise :class:`~k4opt.evaluation.EvaluationContractError` if the job of a reconstruction
-    that runs does not take its arguments (:func:`~k4opt.execution._stages.try_reconstruction`):
-    before anything is simulated, so that a misspelt argument costs a second, not a simulation."""
+    that runs does not take its arguments
+    (:func:`~k4opt.execution._reconstruction.try_reconstruction`): before anything is simulated,
+    so that a misspelt argument costs a second, not a simulation."""
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
             try_reconstruction(binding.contexts[task.id.sample], problem.spec.parameters, runs)
@@ -471,6 +473,12 @@ class EvaluationSession:
         return self._baseline.problem.targets
 
     @property
+    def edits(self) -> tuple[Resolved, ...]:
+        """Each value in a file of a stage that a parameter sets, where the session found it, with
+        its value there, in problem order."""
+        return self._baseline.edits
+
+    @property
     def problem_path(self) -> Path:
         """The absolute path of the problem file."""
         return self._baseline.path
@@ -807,8 +815,17 @@ class EvaluationSession:
         """What is checked of each result as it comes: that the geometry made changes the
         attributes the session resolved, to the values the candidate's configuration gives them,
         and that the references only the candidate's geometry names read what they read for the
-        candidates already recorded. A geometry that was not made (it ran out of time, its worker
-        died) has none to check."""
+        candidates already recorded; that a stage prepared with values in its files set them where
+        the session found them, in the files it identified. A geometry that was not made (it ran
+        out of time, its worker died) has none to check, nor a stage that was not prepared."""
+        if result.id.kind is Kind.STAGE and "edits" in result.provenance:
+            assert run.prepared is not None
+            try:
+                self._baseline.check_edits(result, run.prepared.configuration)
+            except RunError as exc:
+                run_dir = run.workspace.root
+                raise type(exc)(f"{exc} (in {run_dir}, which has no {SUMMARY_NAME})") from None
+            return
         if result.id != GEOMETRY or result.status != DONE or outcome is None:
             return
         run.own_refs = outcome.own_refs

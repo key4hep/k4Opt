@@ -25,7 +25,7 @@ from __future__ import annotations
 import difflib
 import json
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from k4opt.evaluation import (
@@ -37,12 +37,14 @@ from k4opt.evaluation import (
     declared_collections,
     with_defaults,
 )
+from k4opt.execution._conditions import StageContext
 from k4opt.execution._instances import _Bound, _Declared, _declared, _stage
 from k4opt.execution._stages import (
-    StageContext,
+    Resolved,
     check_stages,
     expected_collections,
     no_edm4hep_file,
+    resolve_edits,
     stage_cpus,
 )
 from k4opt.execution._tasks import Measuring, SessionContext
@@ -52,6 +54,7 @@ from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import MetricKey, check_bindings, check_entries
 from k4opt.problem.models import (
     EvaluatorSpec,
+    FileDestination,
     Parameter,
     ProblemSpec,
     SettingDestination,
@@ -144,12 +147,19 @@ def _identical(
         warnings[warning] = None
     first: dict[object, str] = {}
     for name, sample in spec.samples.items():
-        # with the parameter that sets each option: two samples alike but for which parameter
-        # sets an option are simulated alike for no candidate
+        # with the parameter that sets each option or value in a file: two samples alike but for
+        # which parameter sets one are made alike for no candidate
         set_by = sorted(
-            (destination.stage, destination.option, parameter.name)
+            (
+                destination.stage,
+                destination.option
+                if isinstance(destination, StageDestination)
+                else f"{destination.file}: {destination.xpath}",
+                parameter.name,
+            )
             for parameter, destination in spec.destinations
-            if isinstance(destination, StageDestination) and name in destination.samples
+            if isinstance(destination, (StageDestination, FileDestination))
+            and name in destination.samples
         )
         stages = (tuple(sample.stages.items()), tuple(set_by))
         if stages in first:
@@ -265,6 +275,9 @@ class _Binding:
     timeout: float | None = None
     # by level, the tasks that may reject a candidate before anything of it is created
     rejecting: Mapping[int, tuple[TaskId, ...]] = FrozenMap({})
+    # each value in a file of a stage that runs that a parameter sets, where the session found it,
+    # in problem order
+    edits: tuple[Resolved, ...] = ()
 
     @property
     def plan(self) -> Plan:
@@ -357,6 +370,16 @@ def _bind_problem(
         )
         for sample, context in contexts.items()
     }
+    edits = _edits(spec, contexts, runs)
+    sources: dict[str, dict[str, dict[str, Mapping[str, Json]]]] = {}
+    for found in edits:
+        sources.setdefault(found.sample, {}).setdefault(found.stage, {})[found.location.file] = (
+            found.source
+        )
+    contexts = {
+        sample: replace(context, sources=FrozenMap(sources.get(sample, {})))
+        for sample, context in contexts.items()
+    }
     return _Binding(
         contexts,
         evaluators,
@@ -370,7 +393,35 @@ def _bind_problem(
         FrozenMap(
             {level: rejecting(each, spec.samples, spec.parameters) for level, each in plans.items()}
         ),
+        edits,
     )
+
+
+def _edits(
+    spec: ProblemSpec, contexts: Mapping[str, StageContext], runs: Collection[TaskId]
+) -> tuple[Resolved, ...]:
+    """Where each value in a file of a stage that runs, that a parameter sets, lies
+    (:func:`~k4opt.execution._stages.resolve_edits`), in problem order: by destination, then by
+    sample in its order. A stage that does not run (given as a file, or supplied) is not
+    edited."""
+    found: dict[tuple[str, str, str, str, str], Resolved] = {}
+    for sample, context in contexts.items():
+        for name, targets in spec.file_targets(sample).items():
+            if stage_task(name, sample) not in runs:
+                continue
+            for (parameter, destination), resolved in zip(
+                targets, resolve_edits(context, name, targets), strict=True
+            ):
+                key = (parameter.name, sample, name, destination.file, destination.xpath)
+                found[key] = resolved
+    ordered = []
+    for parameter, each in spec.destinations:
+        if isinstance(each, FileDestination):
+            for sample in each.samples:
+                at = (parameter.name, sample, each.stage, each.file, each.xpath)
+                if at in found:
+                    ordered.append(found[at])
+    return tuple(ordered)
 
 
 def _context(

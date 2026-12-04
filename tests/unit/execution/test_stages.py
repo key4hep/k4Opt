@@ -26,10 +26,9 @@ from k4opt.evaluation import (
     edm4hep,
 )
 from k4opt.execution import _stages as stages_module
+from k4opt.execution._conditions import StageContext, StageOutcome
 from k4opt.execution._preflight import _request
 from k4opt.execution._stages import (
-    StageContext,
-    StageOutcome,
     check_stages,
     input_files,
     make_stage,

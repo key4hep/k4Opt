@@ -34,6 +34,7 @@ from k4opt.evaluation import (
     declared_collections,
     result_from,
 )
+from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
     Made,
     Tree,
@@ -279,6 +280,37 @@ def _changed_before(refs: Sequence[str]) -> str:
     return f"not run: {', '.join(refs)} changed after it was made"
 
 
+def _opened(outcome: StageOutcome, opened: frozenset[str] | None) -> StageOutcome:
+    """``outcome`` with whether its program opened each file k4opt prepared for it (``opened``:
+    the paths it opened, ``None`` if that is not known): ``edited.<file>.opened``, ``True``,
+    ``False`` or ``None``. A file it never opened fails the stage: the values set in it reached
+    nothing, so every candidate that differs only in them would measure the same."""
+    edited = outcome.provenance.get("edited")
+    assert isinstance(edited, Mapping)
+    said = {
+        file: None if opened is None else str(path) in opened
+        for file, path in outcome.prepared.items()
+    }
+    provenance = {
+        **outcome.provenance,
+        "edited": {
+            file: {**found, "opened": said[file]}
+            for file, found in edited.items()
+            if isinstance(found, Mapping)
+        },
+    }
+    unopened = [file for file, was in said.items() if was is False]
+    error = outcome.error
+    if unopened and error is None:
+        paths = ", ".join(str(outcome.prepared[file]) for file in unopened)
+        error = (
+            f"the program never opened {paths}, in which k4opt set the values the parameters give "
+            "it: they had no effect. Does the job read its settings from the directory it runs "
+            "in, or from where they were copied?"
+        )
+    return replace(outcome, provenance=provenance, error=error)
+
+
 def _changed_during(refs: Sequence[str]) -> str:
     return f"{', '.join(refs)} changed while it ran, so the record cannot say what it read"
 
@@ -308,13 +340,14 @@ def _stage(
     )
     if "argv" in outcome.provenance and own is not None:  # it ran a program
         declared = [*inputs.values(), *_declared(outcome.provenance), *stages.files().values()]
-        summary, footprint = observe(
+        summary, footprint, opened = observe(
             outcome.trace,
             outcome.observed,
             directory=own,
             own=[p for p in (root, spec.tree, own) if p is not None] + declared,
             local=context.local,
             since=since,
+            watched=list(outcome.prepared.values()),
         )
         artifacts = dict(outcome.artifacts)
         if footprint is not None:
@@ -324,6 +357,8 @@ def _stage(
             artifacts=artifacts,
             provenance={**outcome.provenance, "observed": summary},
         )
+        if outcome.prepared:
+            outcome = _opened(outcome, opened)
         unknown = _unknown_inputs(summary)
         if unknown and outcome.error is None:  # as for a file of the problem that changed
             outcome = replace(outcome, error=_changed_during(unknown))

@@ -1,0 +1,412 @@
+"""Values in files of a reconstruction that parameters set: found when the session opens, set in
+each candidate's own copy of the job's directory, recorded, signed and reused (the fake ddsim and
+the fake k4run of ``tests/support/fake_stack``, a real process)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from k4opt.errors import XmlError
+from k4opt.evaluation import EvaluationContractError
+from k4opt.execution import EvaluationSession, ProvenanceError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from tests.support import simulation
+from tests.support.evaluators import implementations, reco_cells
+from tests.support.simulation import COLLECTION, events_with
+from tests.support.stack import install_k4run
+from tests.unit.execution.session.conftest import RADIUS
+
+SETTINGS = "PandoraSettingsCLD/Settings.xml"
+CUT = "/pandora/algorithm[@type='A']/Cut"
+XML = """<!--
+-- the license header of a file of the stack, with "--" in its comment
+  -->
+<pandora>
+  <algorithm type = "A">
+    <Cut>1.5</Cut>
+  </algorithm>
+  <Mode name="fast"/>
+</pandora>
+"""
+
+
+@pytest.fixture
+def job(tmp_path: Path) -> Path:
+    """A reconstruction's directory: its options file and the XML settings the job reads."""
+    directory = tmp_path / "CLDConfig"
+    (directory / "PandoraSettingsCLD").mkdir(parents=True)
+    (directory / "CLDReconstruction.py").write_text("# the job\n")
+    (directory / SETTINGS).write_text(XML)
+    return directory
+
+
+@pytest.fixture
+def reco_file(problem_file: Path, job: Path) -> Path:
+    """The problem, whose evaluator reads a reconstruction whose cut ``cut`` sets."""
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["samples"]["gamma"]["reconstruction"] = {
+        "executor": "k4run",
+        "directory": str(job),
+        "options": "CLDReconstruction.py",
+        "geometry": "compactFile",
+    }
+    doc["parameters"]["cut"] = {
+        "type": "continuous",
+        "bounds": [0.5, 3.0],
+        "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
+    }
+    doc["evaluators"] = [
+        {
+            "name": "test.reco_cells",
+            "version": "1",
+            "stage": "reconstruction",
+            "collections": {"hits": COLLECTION},
+        }
+    ]
+    doc["objectives"] = [
+        {"stage": "reconstruction", "metric": "ecal_barrel.mean_hit_cells", "direction": "minimize"}
+    ]
+    problem_file.write_text(yaml.safe_dump(doc))
+    return problem_file
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> simulation.FakeDdsim:
+    """The fake ddsim, and the fake k4run, which reads its settings where it runs, as CLD's
+    Pandora does."""
+    fake = simulation.install(monkeypatch, events_with([1, 1, 2], [4, 5], [6, 7, 8, 9]))
+    install_k4run(monkeypatch, read=[SETTINGS])
+    return fake
+
+
+def stage(run: Path) -> dict[str, Any]:
+    data = json.loads((run / SUMMARY_NAME).read_text())
+    found: dict[str, Any] = data["samples"]["gamma"]["stages"]["reconstruction"]
+    return found
+
+
+def rewrite(problem: Path, change: Any) -> None:
+    doc = yaml.safe_load(problem.read_text())
+    change(doc)
+    problem.write_text(yaml.safe_dump(doc))
+
+
+def test_the_job_runs_with_the_candidate_s_values_in_its_copy_and_the_record_says_so(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, job: Path
+) -> None:
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        outcome = session.evaluate({RADIUS: 450.0, "cut": 2.25}, tmp_path / "run")
+        assert outcome.candidate.status == "valid"
+        CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+        identity = session.identity()
+    assert (job / SETTINGS).read_text() == XML  # the original is never written
+    copy = tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "job" / SETTINGS
+    assert "<Cut>2.25</Cut>" in copy.read_text()
+    log = tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "k4run.stdout.log"
+    assert "<Cut>2.25</Cut>" in log.read_text()  # what the job read
+    record = stage(tmp_path / "run")
+    assert record["definition"]["edits"] == [{"file": SETTINGS, "xpath": CUT, "text": "2.25"}]
+    assert record["edits"] == [
+        {
+            "file": SETTINGS,
+            "xpath": CUT,
+            "location": "/pandora/algorithm/Cut",
+            "attribute": None,
+            "line": 6,
+            "old_value": "1.5",
+            "new_value": "2.25",
+        }
+    ]
+    (edited,) = record["edited"].values()
+    assert edited["source"] == {
+        key: record["files"][f"directory/{SETTINGS}"][key] for key in ("bytes", "sha256")
+    }
+    assert edited["opened"] is True  # observed: the job opened its copy
+    assert record["signature"]["document"]["definition"]["edits"] == record["definition"]["edits"]
+    assert record["varies"] == ["cut", RADIUS]  # in problem order: the YAML's
+    assert identity["edits"] == [
+        {
+            "parameter": "cut",
+            "sample": "gamma",
+            "stage": "reconstruction",
+            "file": SETTINGS,
+            "xpath": CUT,
+            "location": "/pandora/algorithm/Cut",
+            "attribute": None,
+            "line": 6,
+            "value": "1.5",
+        }
+    ]
+
+
+def test_only_the_reconstruction_runs_again_for_other_values_in_its_files(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        for name, cut in (("a", 1.0), ("b", 2.0), ("c", 1.0)):
+            outcome = session.evaluate({RADIUS: 450.0, "cut": cut}, tmp_path / name)
+            assert outcome.candidate.status == "valid"
+            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+    assert len(fake.calls) == 1  # one simulation for all three
+    a, b, c = (stage(tmp_path / name) for name in "abc")
+    assert a["signature"]["sha256"] != b["signature"]["sha256"]  # other values: run again
+    assert "reused" not in b and b["edits"][0]["new_value"] == "2.0"
+    assert c["reused"]["task"] == "gamma/reconstruction"  # the same values: reused
+    assert c["signature"] == a["signature"] and "edits" not in c and "edited" not in c
+    simulations = [
+        json.loads((tmp_path / name / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"][
+            "simulation"
+        ]
+        for name in "abc"
+    ]
+    assert [("reused" in each) for each in simulations] == [False, True, True]
+
+
+def test_values_in_files_are_set_alike_by_parallel_workers(
+    tmp_path: Path, reco_file: Path, job: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support import stack
+
+    stack.install(monkeypatch)  # the fake ddsim and podio, for the workers too
+    install_k4run(monkeypatch, read=[SETTINGS])
+    with EvaluationSession.open(reco_file, implementations(reco_cells()), workers=2) as session:
+        outcomes = [
+            session.evaluate({RADIUS: 450.0 + index, "cut": cut}, tmp_path / str(index))
+            for index, cut in enumerate((0.5, 3.0))
+        ]
+    assert [o.candidate.status for o in outcomes] == ["valid", "valid"]
+    for index, cut in enumerate((0.5, 3.0)):
+        assert stage(tmp_path / str(index))["edits"][0]["new_value"] == repr(cut)
+    assert (job / SETTINGS).read_text() == XML
+
+
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        (
+            {"file": "PandoraSettingsCLD/Other.xml", "xpath": CUT},
+            "parameters.cut.targets.reconstruction (samples.gamma.reconstruction): "
+            "PandoraSettingsCLD/Other.xml is no file of",
+        ),
+        ({"file": SETTINGS, "xpath": "//Nope"}, "'//Nope' selects nothing"),
+        ({"file": SETTINGS, "xpath": "/pandora/algorithm"}, "holds more than text"),
+        ({"file": SETTINGS, "xpath": "/pandora/Mode/@size"}, "selects nothing"),
+        ({"file": "CLDReconstruction.py", "xpath": CUT}, "not well-formed XML"),
+        (
+            [{"file": SETTINGS, "xpath": CUT}, {"file": SETTINGS, "xpath": "//Cut"}],
+            "'//Cut' selects /pandora/algorithm/Cut in PandoraSettingsCLD/Settings.xml, which "
+            "parameters.cut sets already",
+        ),
+    ],
+)
+def test_a_value_that_is_not_where_its_target_says_stops_the_session_opening(
+    reco_file: Path, fake: simulation.FakeDdsim, target: object, message: str
+) -> None:
+    def change(doc: dict[str, Any]) -> None:
+        doc["parameters"]["cut"]["targets"]["reconstruction"] = target
+
+    rewrite(reco_file, change)
+    with (
+        pytest.raises(
+            EvaluationContractError, match=message.replace("(", r"\(").replace(")", r"\)")
+        ),
+        EvaluationSession.open(reco_file, implementations(reco_cells())),
+    ):
+        pass
+
+
+def test_two_parameters_that_set_one_value_are_refused(
+    reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    def change(doc: dict[str, Any]) -> None:
+        doc["parameters"]["other"] = {
+            "type": "continuous",
+            "bounds": [0.5, 3.0],
+            "targets": {"reconstruction": {"file": SETTINGS, "xpath": "//Cut"}},
+        }
+
+    rewrite(reco_file, change)
+    with (
+        pytest.raises(EvaluationContractError, match=r"which parameters\.cut sets already"),
+        EvaluationSession.open(reco_file, implementations(reco_cells())),
+    ):
+        pass
+
+
+def test_a_file_that_changed_while_the_session_opened_is_refused(
+    reco_file: Path, fake: simulation.FakeDdsim, job: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _session
+
+    tried = _session._try_reconstructions
+
+    def try_then_change(*args: Any) -> Any:
+        tried(*args)
+        (job / SETTINGS).write_text(XML.replace("1.5", "1.6"))  # before the baseline hashes it
+        return None
+
+    monkeypatch.setattr(_session, "_try_reconstructions", try_then_change)
+    with (
+        pytest.raises(ProvenanceError, match="changed while the session opened"),
+        EvaluationSession.open(reco_file, implementations(reco_cells())),
+    ):
+        pass
+
+
+def test_a_file_that_changed_before_the_dry_run_is_refused_by_it(
+    reco_file: Path, fake: simulation.FakeDdsim, job: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _binding
+
+    found = _binding.resolve_edits
+
+    def resolve_then_change(*args: Any) -> Any:
+        resolved = found(*args)
+        (job / SETTINGS).write_text(XML.replace("1.5", "1.6"))
+        return resolved
+
+    monkeypatch.setattr(_binding, "resolve_edits", resolve_then_change)
+    with (
+        pytest.raises(
+            EvaluationContractError, match="the copy is not the file that was identified"
+        ),
+        EvaluationSession.open(reco_file, implementations(reco_cells())),
+    ):
+        pass
+
+
+def test_a_job_that_never_opens_its_edited_file_fails_and_its_record_says_so(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_k4run(monkeypatch)  # it reads its settings from elsewhere
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
+        CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # readable
+        assert outcome.candidate.status == "failed"
+        again = session.evaluate({RADIUS: 450.0, "cut": 2.5}, tmp_path / "again")
+        assert again.candidate.status == "failed"  # the session goes on
+    record = stage(tmp_path / "run")
+    assert record["status"] == "failed"
+    assert "the program never opened" in record["message"]
+    assert "they had no effect" in record["message"]
+    (edited,) = record["edited"].values()
+    assert edited["opened"] is False
+
+
+def test_an_edit_that_fails_in_the_copy_fails_its_stage_with_a_readable_record(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.k4run import run
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise XmlError("PandoraSettingsCLD/Settings.xml: refused for the test")
+
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        monkeypatch.setattr(run, "apply_edits", refuse)  # after the dry run, which prepared one
+        outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
+        CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+    assert outcome.candidate.status == "failed"
+    record = stage(tmp_path / "run")
+    assert "cannot prepare the reconstruction" in record["message"]
+    assert "refused for the test" in record["message"]
+    assert "edits" not in record and "edited" not in record and record["argv"] == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda r: r["edits"][0].update(new_value="9.0"), "but its candidate sets"),
+        (lambda r: r.pop("edited"), "edits without edited"),
+        (lambda r: (r.pop("edits"), r.pop("edited")), "says nothing of the values set"),
+        (lambda r: r["edits"].append(dict(r["edits"][0])), "2 edits, but its candidate sets 1"),
+        (
+            lambda r: next(iter(r["edited"].values())).update(opened=False),
+            "never opened it, but the stage is done",
+        ),
+        (
+            lambda r: next(iter(r["edited"].values()))["source"].update(bytes=1),
+            "its source is not the file the stage identifies",
+        ),
+    ],
+)
+def test_a_record_whose_edits_do_not_hold_up_is_refused(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, change: Any, message: str
+) -> None:
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
+        spec = session.spec
+    summary = json.loads(json.dumps(outcome.summary))
+    change(summary["samples"]["gamma"]["stages"]["reconstruction"])
+    with pytest.raises(RecordError, match=message):
+        CheckedRecord.from_summary(spec, summary)
+
+
+def test_a_record_is_read_back_without_the_job_s_directory(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, job: Path
+) -> None:
+    import shutil
+
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        outcome = session.evaluate({RADIUS: 450.0, "cut": 2.0}, tmp_path / "run")
+        spec = session.spec
+    shutil.rmtree(job)
+    shutil.rmtree(tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "job")
+    summary = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
+    assert CheckedRecord.from_summary(spec, summary).status == outcome.candidate.status
+
+
+def test_the_dry_run_shows_each_value_from_now_to_the_candidate_s(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    import io
+
+    from k4opt.cli import main
+
+    out = io.StringIO()
+    code = main(
+        [
+            "evaluate",
+            str(reco_file),
+            "--evaluator",
+            "tests/support/reco_cells.py:RecoCells",
+            "--param",
+            f"{RADIUS}=450",
+            "--param",
+            "cut=2.5",
+            "--dry-run",
+        ],
+        stdout=out,
+        stderr=io.StringIO(),
+    )
+    assert code == 0, out.getvalue()
+    text = out.getvalue()
+    assert f"  reconstruction: {SETTINGS}: {CUT}\n    gamma: 1.5 -> 2.5\n" in text
+
+
+def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_alone_again(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    def change(doc: dict[str, Any]) -> None:
+        pion = json.loads(json.dumps(doc["samples"]["gamma"]))
+        pion["generation"]["particle"] = "pi-"
+        doc["samples"]["pion"] = pion
+        doc["evaluators"][0]["samples"] = ["gamma", "pion"]
+        doc["objectives"][0]["sample"] = "gamma"
+        doc["parameters"]["cut"]["targets"]["reconstruction"]["samples"] = ["pion"]
+
+    rewrite(reco_file, change)
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        for name, cut in (("a", 1.0), ("b", 2.0)):
+            outcome = session.evaluate({RADIUS: 450.0, "cut": cut}, tmp_path / name)
+            assert outcome.candidate.status == "valid"
+            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+    stages = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())["samples"]
+    assert stages["gamma"]["stages"]["reconstruction"]["reused"]["task"] == "gamma/reconstruction"
+    assert "reused" not in stages["pion"]["stages"]["reconstruction"]
+    assert stages["pion"]["stages"]["reconstruction"]["edits"][0]["new_value"] == "2.0"
+    assert "edits" not in stages["gamma"]["stages"]["reconstruction"]["definition"]
