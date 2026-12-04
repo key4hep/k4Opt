@@ -18,7 +18,7 @@ from k4opt.cli import main
 from k4opt.execution import WAIT, EvaluationSession, RunError, RunRequest, Wait
 from k4opt.problem import CandidateError, load_problem, parse_problem
 from k4opt.problem.candidate import REPLICATES, check_replicate, configure, replicate_seed
-from k4opt.record import SUMMARY_NAME, Assessment, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.evaluators import cell_count
@@ -143,7 +143,7 @@ def test_a_replicate_runs_records_and_reads_back_with_its_own_seeds(
         other = session.evaluate({RADIUS: 450.0}, tmp_path / "b", replicate=1)
         again = session.evaluate({RADIUS: 450.0}, tmp_path / "c", replicate=1)
         for outcome in (first, other, again):
-            Assessment.from_summary(session.spec, summary(outcome.run_dir))  # each holds up
+            CheckedRecord.from_summary(session.spec, summary(outcome.run_dir))  # each holds up
     assert seeds(fake) == [SEED, replicate_seed(SEED, 1)]  # c reused b's events, not a's
     assert [summary(tmp_path / name)["replicate"] for name in "abc"] == [0, 1, 1]
     made, replicated = simulated(summary(tmp_path / "a")), simulated(summary(tmp_path / "b"))
@@ -161,7 +161,7 @@ def test_a_record_whose_replicate_is_not_its_seeds_is_refused(
         data = summary(outcome.run_dir)
         data["replicate"] = replicate
         with pytest.raises(RecordError, match=r"definition|replicate must be an integer"):
-            Assessment.from_summary(session.spec, data)
+            CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_record_whose_seed_is_resigned_to_another_replicate_is_refused(
@@ -175,7 +175,7 @@ def test_a_record_whose_seed_is_resigned_to_another_replicate_is_refused(
         stage["signature"]["document"]["definition"]["seed"] = replicate_seed(SEED, 2)
         stage["signature"]["sha256"] = digest(stage["signature"]["document"])
         with pytest.raises(RecordError, match="definition"):  # but not with the record's replicate
-            Assessment.from_summary(session.spec, data)
+            CheckedRecord.from_summary(session.spec, data)
 
 
 def test_a_replicate_with_a_supplied_stage_is_refused_before_anything_is_created(

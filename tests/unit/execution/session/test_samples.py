@@ -28,8 +28,9 @@ from k4opt.evaluation import (
 )
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.frozen import thaw
+from k4opt.problem import load_problem
 from k4opt.problem.plan import Kind, TaskId
-from k4opt.record import SUMMARY_NAME, Assessment, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.common import counted_hashes, scientific
 from tests.support.evaluators import (
@@ -307,7 +308,7 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     ]
     assert outcome.events == {"gamma": (3, 3), "pion": (3, 3)}
     written = json.loads(outcome.summary_path.read_text())
-    assert Assessment.from_summary(session.spec, written) == outcome.assessment
+    assert CheckedRecord.from_summary(session.spec, written).assessment == outcome.assessment
     # one warning for the binding, however many samples ddsim simulates for it
     assert len([w for w in session.warnings if w.startswith(UNEXPECTED)]) == 1
 
@@ -366,7 +367,7 @@ def test_a_sample_whose_simulation_fails_blocks_only_its_own_evaluations(
         "pion/simulation"
     ]
     assert written["samples"]["gamma"]["stages"]["simulation"]["status"] == "done"
-    Assessment.from_summary(session.spec, written)  # and the record holds up
+    CheckedRecord.from_summary(session.spec, written)  # and the record holds up
 
 
 def test_a_file_read_by_two_samples_is_hashed_once_and_named_for_each(
@@ -407,6 +408,11 @@ def test_a_supplied_stage_of_one_sample_leaves_the_other_simulated(
     gamma = summary["samples"]["gamma"]["stages"]  # type: ignore[index]
     assert list(gamma) == ["generation", "simulation"]
     assert outcome.assessment.feasible is None  # measured, but not judged
+    # read back, it says so itself: valid and measured, yet no evaluation of its candidate
+    checked = CheckedRecord.from_summary(load_problem(problem_file), dict(summary))
+    assert (checked.status, checked.represents_candidate) == ("valid", False)
+    assert checked.assessment.feasible is None and checked.measurements
+    assert checked.tasks["pion/simulation"].status == "done"
 
 
 def test_a_file_that_changes_while_the_second_sample_runs_leaves_no_record(
@@ -550,7 +556,7 @@ def test_a_combined_evaluator_reads_the_evaluations_of_its_samples_by_role(
     assert summary["problem"]["definition"]["samples"]["zz"]["properties"] == {
         "cross_section": {"value": 1360, "unit": "fb"}
     }
-    assert Assessment.from_summary(session.spec, summary) == outcome.assessment
+    assert CheckedRecord.from_summary(session.spec, summary).assessment == outcome.assessment
 
 
 def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
@@ -634,7 +640,7 @@ def test_a_combined_evaluator_is_blocked_by_an_input_that_did_not_succeed(
     assert blocked_record["message"] == "not run: ww/simulation failed"
     assert blocked_record["workdir"] is None
     assert not (tmp_path / "a" / "evaluators" / "significance").exists()
-    Assessment.from_summary(session.spec, written)
+    CheckedRecord.from_summary(session.spec, written)
 
 
 def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is_invalid(
@@ -672,7 +678,7 @@ def test_an_invalid_input_blocks_a_combined_evaluator_and_an_empty_background_is
     assert outcome.candidate.message == (
         "ww/test.yields invalid: too few events selected; blocked: significance"
     )
-    Assessment.from_summary(session.spec, json.loads(outcome.summary_path.read_text()))
+    CheckedRecord.from_summary(session.spec, json.loads(outcome.summary_path.read_text()))
 
 
 def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_nothing(
@@ -743,7 +749,7 @@ def test_what_a_role_reads_reaches_the_evaluator_unchanged_and_k4opt_computes_no
         "inputs": ["zz/test.yields", "ww/test.yields"]
     }
     assert "measurements" not in json.dumps(summary["evaluations"]["test.echo"]["roles"])
-    Assessment.from_summary(session.spec, summary)
+    CheckedRecord.from_summary(session.spec, summary)
 
 
 def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
@@ -795,7 +801,7 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
         "ww/simulation",
     ]
     assert list(summary["samples"]["zz"]["evaluations"]) == []
-    Assessment.from_summary(session.spec, summary)
+    CheckedRecord.from_summary(session.spec, summary)
 
 
 def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
@@ -860,7 +866,7 @@ def test_a_record_whose_roles_disagree_with_its_problem_is_refused(
         tampered = copy.deepcopy(written)
         change(tampered, path, value)
         with pytest.raises(RecordError, match=re.escape(message)):
-            Assessment.from_summary(session.spec, tampered)
+            CheckedRecord.from_summary(session.spec, tampered)
 
 
 _SELECTED = ("analysis", "selected.sum_weights")
@@ -921,7 +927,7 @@ def test_a_record_of_roles_is_refused_as_a_live_session_refuses_them(
     written = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
     change(written, path, value)
     with pytest.raises(RecordError) as recorded:
-        Assessment.from_summary(session.spec, written)
+        CheckedRecord.from_summary(session.spec, written)
     assert str(recorded.value) == str(live.value)
 
 
@@ -943,7 +949,7 @@ def test_a_record_without_what_a_role_reads_is_refused_as_a_live_session_refuses
     written = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
     change(written, "samples/sig/evaluations/test.yields/measurements", [])
     with pytest.raises(RecordError) as recorded:
-        Assessment.from_summary(session.spec, written)
+        CheckedRecord.from_summary(session.spec, written)
     assert str(recorded.value) == str(live.value)
 
 
@@ -1005,4 +1011,7 @@ def test_a_threshold_alone_is_evaluated_on_a_fixed_simulation_file(
         assert stage["file"] == str(events_file) and stage["varies"] == []
         evaluation = outcome.summary["samples"]["gamma"]["evaluations"]["test.cell_count"]  # type: ignore[index]
         assert evaluation["varies"] == ["threshold"]
-        assert Assessment.from_summary(session.spec, outcome.summary) == outcome.assessment
+        assert (
+            CheckedRecord.from_summary(session.spec, outcome.summary).assessment
+            == outcome.assessment
+        )

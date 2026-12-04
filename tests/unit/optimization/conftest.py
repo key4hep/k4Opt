@@ -20,7 +20,13 @@ from tests.support.software import VIEW
 
 RADIUS = "radius"
 # each reads the candidate from its setting x
-READERS = ("test.trade_off", "test.candidate_check", "test.file_size", "test.slashed")
+READERS = (
+    "test.trade_off",
+    "test.partial",
+    "test.candidate_check",
+    "test.file_size",
+    "test.slashed",
+)
 A = ("analysis", "a")
 B = ("analysis", "b")
 

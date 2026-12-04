@@ -36,7 +36,7 @@ from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
 from k4opt.problem import CandidateError, ProblemConfigError, load_problem, parse_problem
 from k4opt.problem.candidate import configure, parse_candidate
-from k4opt.record import SUMMARY_NAME, Assessment, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.revision import code_fingerprint, code_identity
 from k4opt.software import Software
 from tests.support import simulation
@@ -243,7 +243,10 @@ def test_summary_is_written_and_truthful(
         ],
         "limits": [],
     }
-    assert Assessment.from_summary(load_problem(problem_file), on_disk) == outcome.assessment
+    assert (
+        CheckedRecord.from_summary(load_problem(problem_file), on_disk).assessment
+        == outcome.assessment
+    )
     assert "revision" in implementation["source"]  # of the checkout that tracks it, if one does
     # what it declares: every measurement of a metric it declares carries the declared unit
     assert implementation["metrics"] == [
@@ -720,21 +723,23 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     )
     summary = json.loads(outcome.summary_path.read_text())
     spec = load_problem(problem_file)
-    assessment = Assessment.from_summary(spec, summary)
+    assessment = CheckedRecord.from_summary(spec, summary).assessment
     assert assessment.feasible is True and summary["diagnostics"][0]["status"] == "invalid"
     # read back strictly: never called, so a record that says it measured, printed or was invalid
     # for another reason does not hold up
     evaluations = summary["samples"]["gamma"]["evaluations"]
+    assert evaluations["test.veto"]["peak_memory_bytes"] is None  # it took nothing
     measured = evaluations["test.cell_count"]["measurements"]
     for key, value, refusal in (
         ("measurements", measured, "never called, yet it holds measurements"),
         ("log", "samples/gamma/evaluators/test.veto/evaluator.log", "yet it holds log"),
+        ("peak_memory_bytes", {"process": 1, "program": None}, "yet it holds peak_memory_bytes"),
         ("message", "unusable", "only a diagnostic whose check\\(\\) rejected the candidate"),
     ):
         forged = copy.deepcopy(summary)
         forged["samples"]["gamma"]["evaluations"]["test.veto"][key] = value
         with pytest.raises(RecordError, match=refusal):
-            Assessment.from_summary(spec, forged)
+            CheckedRecord.from_summary(spec, forged)
 
 
 @pytest.mark.parametrize("ending", [EvaluationFailed, EvaluationInvalid, ValueError])

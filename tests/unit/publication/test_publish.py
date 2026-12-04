@@ -14,8 +14,9 @@ import pytest
 
 from k4opt.cli import main
 from k4opt.credentials import KEYED, secrets_in
+from k4opt.evaluation import Measurement
 from k4opt.frozen import thaw
-from k4opt.optimization import StudyResults, load_study, optimize
+from k4opt.optimization import StudyResults, TrialResult, load_study, optimize
 from k4opt.publication import (
     CATALOG_NAME,
     Catalog,
@@ -26,6 +27,7 @@ from k4opt.publication import (
     publish,
 )
 from k4opt.publication.exposure import WITHHELD, exposed, public_snapshot
+from k4opt.record.results import recorded_message
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
 from tests.support.software import LABEL
@@ -199,7 +201,10 @@ def test_the_local_paths_a_snapshot_carries_are_listed_before_anything_is_publis
             "the problem's definition.evaluators[0].settings.calibration",
             "/eos/user/m/me/calibration.json",
         ),
-        *((f"trial {number}'s message", "/home/me/logs/ddsim.log") for number in invalid),
+        *(
+            (f"trial {number}'s task test.trade_off", "/home/me/logs/ddsim.log")
+            for number in invalid
+        ),
     ]
     assert invalid and local_paths(results) == expected  # not /cvmfs, which is public; nor "1/mm"
     assert list(offer(results).paths) == expected  # what its author reviews
@@ -216,7 +221,7 @@ def test_the_local_paths_a_snapshot_carries_are_listed_before_anything_is_publis
     command = ["publish", str(output), "--output", str(tmp_path / "pub"), "--yes"]
     assert main(command, stdout=out, stderr=io.StringIO()) == 0
     listed = out.getvalue()
-    said = f"trial {invalid[0]}'s message holds the local path /home/me/logs/ddsim.log"
+    said = f"trial {invalid[0]}'s task test.trade_off holds the local path /home/me/logs/ddsim.log"
     assert said in listed and listed.index(said) < listed.index("published   ")
 
 
@@ -280,7 +285,7 @@ def test_a_message_that_looks_like_it_holds_a_secret_is_published_as_a_note(
     assert not found.findings  # the study itself holds none: it is published
     what = "a secret assigned in the open"
     assert [(w.label, w.what, w.line) for w in found.withheld] == [
-        (f"trial {number}'s message", what, 1) for number in invalid
+        (f"trial {number}'s task test.trade_off", what, 1) for number in invalid
     ]
     entry = publish(results, tmp_path / "pub", release=found.release(code=True))
     assert entry.snapshot.sha256 == found.snapshot  # what was reviewed is what was published
@@ -289,16 +294,24 @@ def test_a_message_that_looks_like_it_holds_a_secret_is_published_as_a_note(
     told: list[str] = []
     publish(results, tmp_path / "api", warn=told.append)  # no offer reviewed: it is told
     assert told == [
-        f"trial {number}'s message looks like it holds {what}: published as a note saying so"
+        f"trial {number}'s task test.trade_off looks like it holds {what}: published as a note "
+        "saying so"
         for number in invalid
     ]
+    note = WITHHELD.format(what=what)  # in the task, and in the trial's message made of it
     assert [t.message for t in published.trials] == [
-        WITHHELD.format(what=what) if t.number in invalid else t.message for t in results.trials
+        f"test.trade_off invalid: {note}" if t.number in invalid else t.message
+        for t in results.trials
     ]
+    assert [t.tasks["test.trade_off"].message for t in published.trials if t.number in invalid]
+    assert all(
+        t.tasks["test.trade_off"].message == note for t in published.trials if t.number in invalid
+    )
     out = io.StringIO()
     command = ["publish", str(output), "--output", str(tmp_path / "pub2"), "--yes"]
     assert main(command, stdout=out, stderr=io.StringIO()) == 0
-    assert f"withheld    trial {invalid[0]}'s message looks like it holds {what}" in out.getvalue()
+    withheld = f"withheld    trial {invalid[0]}'s task test.trade_off looks like it holds {what}"
+    assert withheld in out.getvalue()
 
 
 def test_a_secret_in_the_study_itself_blocks_publishing_it(tmp_path: Path) -> None:
@@ -410,22 +423,60 @@ def test_a_message_that_names_a_credential_is_withheld_as_a_mapping_would_be(
 ) -> None:
     results = load_study(mixed_study(tmp_path / "s", trials=2))
     first, second = results.trials
-    diagnostic = {"task": "readout", "status": "failed", "message": said}
     shown = dataclasses.replace(
         results,
         trials=(
-            dataclasses.replace(first, message=said),
-            dataclasses.replace(second, diagnostics=(diagnostic,)),
+            dataclasses.replace(first, tasks={}, message=said),  # a trial without a record
+            saying(second, said),
         ),
     )
     public = public_snapshot(shown)
     assert [w.label for w in public.withheld] == [
         f"trial {first.number}'s message",
-        f"trial {second.number}'s diagnostic readout",
+        f"trial {second.number}'s task test.trade_off",
     ]
     assert said not in public.text and not public.findings
     # the same names as keys of a mapping are found by the key they are under
     assert [f.what for f in exposed({key: "hunter2" * 2}, "the study's")] == [KEYED]
+
+
+def test_a_snapshot_a_reader_would_refuse_is_not_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt import frozen
+
+    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    values = json.dumps(results.to_dict()).count(",")  # about as many values as it holds
+    monkeypatch.setattr(frozen, "_MAX_VALUES", values // 2)  # small enough for its size alone
+    with pytest.raises(PublicationError, match=r"would not read back, so it is not published"):
+        publish(results, tmp_path / "pub")
+    assert not (tmp_path / "pub").exists() or files(tmp_path / "pub") == {}
+
+
+def saying(trial: TrialResult, message: str) -> TrialResult:
+    """``trial`` with its evaluation ``invalid`` for ``message``, and the trial's message made of
+    it, as a record says it."""
+    task = dataclasses.replace(trial.tasks["test.trade_off"], status="invalid", message=message)
+    tasks = {**trial.tasks, "test.trade_off": task}
+    return dataclasses.replace(trial, tasks=tasks, message=recorded_message(tasks.values()))
+
+
+def test_a_local_path_in_a_measurement_no_objective_names_is_listed(tmp_path: Path) -> None:
+    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    first, second = results.trials
+    task = first.tasks["test.trade_off"]
+    extra = Measurement("analysis", "from /home/me/calibration.json", 1.0, "/home/me/units.txt")
+    tasks = {
+        **first.tasks,
+        "test.trade_off": dataclasses.replace(task, measurements=(*task.measurements, extra)),
+    }
+    shown = dataclasses.replace(results, trials=(dataclasses.replace(first, tasks=tasks), second))
+    own = f"trial {first.number}'s task test.trade_off"
+    assert local_paths(shown) == [
+        (f"{own} measurements[2].metric", "/home/me/calibration.json"),
+        (f"{own} measurements[2].unit", "/home/me/units.txt"),
+    ]
+    assert list(public_snapshot(shown).paths) == local_paths(shown)
 
 
 def test_the_messages_of_the_studies_of_a_nested_study_are_checked_too(tmp_path: Path) -> None:
@@ -434,17 +485,17 @@ def test_the_messages_of_the_studies_of_a_nested_study_are_checked_too(tmp_path:
     inner = dataclasses.replace(
         results,
         trials=(
-            dataclasses.replace(first, message="see /home/me/inner.log"),
-            dataclasses.replace(second, message="auth_token" + ": abc123456789"),
+            saying(first, "see /home/me/inner.log"),
+            saying(second, "auth_token" + ": abc123456789"),
         ),
     )
     nested = dataclasses.replace(results, trials=(dataclasses.replace(first, inner=inner), second))
     public = public_snapshot(nested)
     within = f"trial {first.number}'s inner trial"
     assert [(w.label, w.what) for w in public.withheld] == [
-        (f"{within} {second.number}'s message", "a secret assigned in the open")
+        (f"{within} {second.number}'s task test.trade_off", "a secret assigned in the open")
     ]
-    assert (f"{within} {first.number}'s message", "/home/me/inner.log") in public.paths
+    assert (f"{within} {first.number}'s task test.trade_off", "/home/me/inner.log") in public.paths
     assert "abc123456789" not in public.text and not public.findings
 
 

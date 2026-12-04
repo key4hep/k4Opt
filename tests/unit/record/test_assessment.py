@@ -18,7 +18,7 @@ import yaml
 from k4opt.evaluation import EvaluationRequest, EvaluationResult, Measurement, Quantity
 from k4opt.execution import EvaluationSession
 from k4opt.problem import ProblemSpec, parse_problem
-from k4opt.record import Assessment, ObjectiveValue, RecordError
+from k4opt.record import Assessment, CheckedRecord, ObjectiveValue, RecordError
 from k4opt.record.assess import assess
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import implementations
@@ -368,7 +368,7 @@ def session(tmp_path: Path) -> EvaluationSession:
 def summary_of(session: EvaluationSession, value: float, output: Path) -> dict[str, Any]:
     outcome = session.evaluate({RADIUS: value}, output)
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
-    assert Assessment.from_summary(session.spec, data) == outcome.assessment
+    assert CheckedRecord.from_summary(session.spec, data).assessment == outcome.assessment
     return data
 
 
@@ -380,7 +380,7 @@ def test_a_record_read_back_gives_the_assessment_it_holds(
     session: EvaluationSession, tmp_path: Path, value: float, feasible: bool | None, assessed: bool
 ) -> None:
     data = summary_of(session, value, tmp_path / "run")
-    assessment = Assessment.from_summary(session.spec, data)
+    assessment = CheckedRecord.from_summary(session.spec, data).assessment
     assert assessment.feasible is feasible
     assert (assessment.objectives is not None) is assessed
 
@@ -390,7 +390,7 @@ def test_a_record_of_a_problem_that_differs_only_in_its_name_is_accepted(
 ) -> None:
     data = summary_of(session, 450.0, tmp_path / "run")
     data["problem"]["definition"]["name"] = "renamed"  # a label, as the file name is
-    assert Assessment.from_summary(session.spec, data).feasible is True
+    assert CheckedRecord.from_summary(session.spec, data).assessment.feasible is True
 
 
 def test_a_record_of_a_problem_that_differs_only_in_its_titles_is_accepted(
@@ -400,7 +400,7 @@ def test_a_record_of_a_problem_that_differs_only_in_its_titles_is_accepted(
     definition = data["problem"]["definition"]
     next(iter(definition["parameters"].values()))["title"] = "Radius"  # what a reader is shown
     definition["objectives"][0]["title"] = "Echo"
-    assert Assessment.from_summary(session.spec, data).feasible is True
+    assert CheckedRecord.from_summary(session.spec, data).assessment.feasible is True
 
 
 def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
@@ -570,7 +570,7 @@ def test_a_record_that_disagrees_with_itself_or_the_problem_is_refused(
     changed = copy.deepcopy(data)
     change(changed)
     with pytest.raises(RecordError, match=re.escape(message)):
-        Assessment.from_summary(session.spec, changed)
+        CheckedRecord.from_summary(session.spec, changed)
 
 
 def test_a_record_is_checked_against_the_problem_it_is_read_for(
@@ -579,9 +579,9 @@ def test_a_record_is_checked_against_the_problem_it_is_read_for(
     data = summary_of(session, 450.0, tmp_path / "run")
     looser = parse_problem({**data["problem"]["definition"], "constraints": []})
     with pytest.raises(RecordError, match="its constraints differ"):
-        Assessment.from_summary(looser, data)
+        CheckedRecord.from_summary(looser, data)
     with pytest.raises(RecordError, match="record must be a mapping"):
-        Assessment.from_summary(session.spec, [])  # type: ignore[arg-type]
+        CheckedRecord.from_summary(session.spec, [])  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -603,7 +603,7 @@ def test_an_unusable_record_must_say_why(
     assert data["message"] == "test.echo invalid: too far out"
     change(data)
     with pytest.raises(RecordError, match=re.escape(message)):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 def _moved(data: dict[str, Any]) -> None:
@@ -655,7 +655,7 @@ def test_each_value_of_a_record_is_that_of_the_evaluator_its_metric_names(
     }
     change(data)
     with pytest.raises(RecordError, match=re.escape(message)):
-        Assessment.from_summary(pair.spec, data)
+        CheckedRecord.from_summary(pair.spec, data)
 
 
 def _twice(tmp_path: Path) -> EvaluationSession:
@@ -698,7 +698,7 @@ def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(
     assert data["assessment"]["limits"][0]["evaluator"] == "again"
     change(data)
     with pytest.raises(RecordError, match=re.escape(message)):
-        Assessment.from_summary(session.spec, data)
+        CheckedRecord.from_summary(session.spec, data)
 
 
 # --- normalized margins: what an optimizer is told of each limit ------------------------------

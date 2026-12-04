@@ -41,7 +41,13 @@ published/
 `k4opt study export --format json` writes, but for a message [withheld](#what-else-is-published)
 because it looks like it holds a secret: the problem definition, every trial with its
 candidate, objectives (values, units, uncertainties), limits (values, margins, verdicts),
-outcome, times and messages, the Pareto front, and `study.json` without its locations. It is
+outcome, times and messages, each task of its record with **every measurement its evaluations
+returned** (not only those the objectives and constraints name: also every other metric, and
+what an invalid or failed evaluation still returned), the Pareto front, and `study.json` without
+its locations. An evaluator that returns a metric it should not publish should not return it.
+Before anything is written, the snapshot is read back as a reader reads it
+(`StudyResults.from_dict`, within the size and the number of JSON values a reader takes): one a
+reader would refuse is not published. It is
 named by the first 16 hex digits of its SHA-256, so a name stands for one content: a snapshot is
 never changed, a later state of the study is another file, and a reader that has a snapshot by
 its name has exactly what was published.
@@ -51,7 +57,7 @@ What leaves the machine with a snapshot, and what does not:
 | Published | Not published |
 | --- | --- |
 | the problem's definition, as written | the problem file's path |
-| each trial's candidate, assessment, outcome, times, message and diagnostics | the trial directories and every file in them (records, events, geometries, logs) |
+| each trial's candidate, assessment, outcome, times, message, and its tasks with every measurement they returned | the trial directories and every file in them (records, events, geometries, logs) |
 | each record's id and SHA-256, to identify it | the record's path or any link to it: the record stays in the study |
 | size and SHA-256 of every file the problem names, the evaluators' versions, source hashes and git commits, the geometry's compact file, fingerprint, targets and the hashes of what its external references read | the paths of those files, the geometry's source root, `K4GEO`, `KEY4HEP_STACK` (the build identifies the stack) |
 | the [software](software.md)'s `id`, build and system, the programs the stages ran (size and SHA-256 of `ddsim`, `k4run`), k4opt's version, hash and commit, and the [software sheet](#what-else-is-published) | |
@@ -68,7 +74,7 @@ trials and their messages, at every level of a nested study (a geometry target's
 is no path):
 
 ```text
-warning:    trial 7's message holds the local path /home/me/logs/ddsim.log; it is published
+warning:    trial 7's task gamma_10gev/calo.photon holds the local path /home/me/logs/ddsim.log; it is published
 ```
 
 Publish into a staging directory first if a study may hold what should not be public, look at
@@ -254,11 +260,16 @@ decides what happens:
 
 - **in a file listed**, it **blocks** with the file and line, nothing is written, and only removing
   or `--exclude`-ing the file lifts it;
-- **in a trial's message** or a diagnostic's, at any level of a nested study, the message is
-  **withheld**: the snapshot holds `[withheld by k4opt publish: it looks like it holds a GitHub
-  token]` in its place, and the list says so. A message is what a program printed (the last lines
-  of its error output) or an evaluator wrote, which no one can change once the study ran;
-- **anywhere else in the snapshot** (the problem's definition, `study.json`), it **blocks**,
+- **in a trial's message** or the message of one of its tasks, at any level of a nested study,
+  the message is **withheld**: the snapshot holds `[withheld by k4opt publish: it looks like it
+  holds a GitHub token]` in its place, and the list says so (`trial 3's task
+  gamma_10gev/calo.photon`). A message is what a program printed (the last lines of its error
+  output) or an evaluator wrote, which no one can change once the study ran. The message of a
+  trial with a record is made of its required tasks' messages, so it is made again from the
+  withheld ones (`gamma_10gev/calo.photon invalid: [withheld ...]`), and the snapshot reads back,
+  checked, as any JSON form;
+- **anywhere else in the snapshot** (the problem's definition, `study.json`, a metric's name or
+  unit), it **blocks**,
   naming the field (`the study's problem.definition.evaluators[0].settings.calibration`): that is
   the study itself, whose identity digest a reader checks, so it is published as it is or not at
   all. Such a study is not published;

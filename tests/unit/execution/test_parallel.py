@@ -53,7 +53,7 @@ from k4opt.frozen import FrozenMap
 from k4opt.problem import CandidateError, load_problem
 from k4opt.problem.plan import GEOMETRY, Task, stage_task
 from k4opt.program import Observation
-from k4opt.record import SUMMARY_NAME, Assessment
+from k4opt.record import SUMMARY_NAME, CheckedRecord
 from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
 from tests.support import stack
@@ -184,7 +184,7 @@ def verified(outcome: RunOutcome) -> dict[str, Any]:
     """The summary on disk, which verifies as a record of its problem without the session."""
     summary = json.loads(outcome.summary_path.read_text())
     spec = load_problem(Path(summary["problem"]["path"]))
-    assert Assessment.from_summary(spec, summary).to_dict() == summary["assessment"]
+    assert CheckedRecord.from_summary(spec, summary).assessment.to_dict() == summary["assessment"]
     return summary
 
 
@@ -310,11 +310,12 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
         "import json, sys\n"
         "sys.modules['optuna'] = None\n"
         "from k4opt.problem import load_problem\n"
-        "from k4opt.record import Assessment\n"
+        "from k4opt.record import CheckedRecord\n"
         "for path in sys.argv[1:]:\n"
         "    summary = json.load(open(path))\n"
         "    spec = load_problem(summary['problem']['path'])\n"
-        "    assert Assessment.from_summary(spec, summary).to_dict() == summary['assessment']\n"
+        "    checked = CheckedRecord.from_summary(spec, summary)\n"
+        "    assert checked.assessment.to_dict() == summary['assessment']\n"
     )
     paths = [str(one.summary_path), str(four.summary_path)]
     done = subprocess.run([sys.executable, "-c", check, *paths], capture_output=True, text=True)

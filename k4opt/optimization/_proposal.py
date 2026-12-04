@@ -29,10 +29,11 @@ in it (:meth:`~k4opt.optimization._trials.OpenStudy.detach`).
 
 What it is told of a trial is what the study holds of it: its status, and for a valid one the
 objective values and the normalized margin of each limit (``margin / scale``), computed from its
-record, checked (:func:`~k4opt.optimization._trials.feedback`); never a value no evaluation
-produced. A proposal the ledger cannot keep as given (no :class:`Proposal`, values or a note that
-are no plain JSON object, more than :data:`LIMIT` bytes of them, or something that looks like a
-credential) is no trial at all: :func:`recordable` refuses it, and the study stops.
+record, checked (:func:`~k4opt.optimization._trials.feedback`), with the trial as it reads back
+(every task of its record, and every measurement of its valid evaluations); never a value no
+evaluation produced. A proposal the ledger cannot keep as given (no :class:`Proposal`, values or a
+note that are no plain JSON object, more than :data:`LIMIT` bytes of them, or something that looks
+like a credential) is no trial at all: :func:`recordable` refuses it, and the study stops.
 """
 
 from __future__ import annotations
@@ -93,12 +94,19 @@ class Feedback:
     ``interrupted``, ``error`` or ``malformed``), and ``result`` the trial as
     :func:`~k4opt.optimization.load_study` reads it back (without the study of the level below a
     trial may stand for): its candidate, the assessment of its record (objectives with value,
-    unit and uncertainty; limits with their margins), its diagnostics and times. A valid trial has
+    unit and uncertainty; limits with their bound, value, margin and normalized margin), and each
+    task of its record (``result.tasks``: how it ended, its time and peak memory, an evaluation's
+    own measurements whatever its status), of which ``result.measurements`` are those of its valid
+    evaluations, by :class:`~k4opt.problem.MetricRef`, objectives, constraints and every other
+    metric alike (``result.measurement("gamma/calo.photon/simulation/x")``; ``None`` when there is
+    none, never 0). A trial without a record has no tasks and no measurements. A valid trial has
     its objective ``values``, in the problem's order, as floats, the normalized margin of each
     limit by name (``constraints``: zero or below when satisfied) and whether every limit is
-    satisfied (``feasible``); no other trial has any, whatever its record holds. ``record`` is the
-    trial's ``summary.json``, with every measurement, for a trial that has one; ``message`` says
-    why a trial without values ended as it did.
+    satisfied (``feasible``); no other trial has any, whatever its tasks measured. ``record`` is
+    the trial's ``summary.json`` for a trial that has one, which ``result`` holds checked, so a
+    strategy need not read it; ``message`` says why a trial without values ended as it did. It is
+    the same whenever the trial is told: live, and when the study opens again (it is read from the
+    record the ledger names alone).
     """
 
     status: str

@@ -251,7 +251,7 @@ def check_record(
     ``level`` (the study's scope), or was made with something the study does not compare equal;
     a trial that stands for a study of the level below names the trial ``selected`` of it. Return
     the warnings of :func:`revision_warnings`. Its assessment is checked apart, by
-    :meth:`k4opt.record.Assessment.from_summary`."""
+    :meth:`k4opt.record.CheckedRecord.from_summary`."""
     where = f"trial {number}: {trial_directory(number)}/summary.json"
     if not isinstance(summary, Mapping):
         raise OptimizationError(f"{where} is not a run record")

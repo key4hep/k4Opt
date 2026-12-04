@@ -4,7 +4,8 @@ record.
 A session checks each binding of the problem against the
 :class:`~k4opt.evaluation.Declaration` of the implementation it is given, once
 (:func:`check_entries`, :func:`check_bindings`), and each result of an evaluation as it comes
-(:func:`check_result`). Reading a record back checks the declarations and results the record
+(:func:`check_result`: its measurements, :func:`check_measurements`, and its artifacts,
+:func:`check_artifacts`). Reading a record back checks the declarations and results the record
 holds with the same functions, without the implementation. Each caller passes its own error
 (:class:`~k4opt.evaluation.EvaluationContractError` live, a record error when read back), so a
 record holds up only where a live evaluation would have accepted what it says. What only an
@@ -165,12 +166,27 @@ def check_result(
     error: type[K4OptError],
 ) -> None:
     """The result of the evaluation ``task``, by the implementation ``declaration`` says,
-    returned with ``status``, ``measurements`` and the ``artifacts`` named: every measurement
-    of a metric it declares carries the declared unit, whatever the status (diagnostic values of
-    an ``invalid`` result are recorded too), and it returns no artifact it does not declare. A
-    ``valid`` one carries every metric an objective or a constraint of any level names of it,
-    in the unit a constraint declares, every metric the roles that read it ``demanded`` and
-    every artifact it declares. Raises ``error``."""
+    returned with ``status``, ``measurements`` and the ``artifacts`` named: its measurements
+    (:func:`check_measurements`) and its artifacts (:func:`check_artifacts`). Raises ``error``."""
+    check_measurements(spec, task, declaration, demanded, status, measurements, error)
+    check_artifacts(task, declaration, status, artifacts, error)
+
+
+def check_measurements(
+    spec: ProblemSpec,
+    task: TaskId,
+    declaration: Declaration,
+    demanded: Sequence[MetricKey],
+    status: Status,
+    measurements: Sequence[Measurement],
+    error: type[K4OptError],
+) -> None:
+    """The measurements the evaluation ``task`` returned with ``status``, by the implementation
+    ``declaration`` says: every measurement of a metric it declares carries the declared unit,
+    whatever the status (diagnostic values of an ``invalid`` result are recorded too). A
+    ``valid`` one carries every metric an objective or a constraint of any level names of it, in
+    the unit a constraint declares, and every metric the roles that read it ``demanded``. What a
+    study's JSON form, which names no artifact, is checked with as well. Raises ``error``."""
     declared = declaration.metrics
     if declared is not None:
         for m in measurements:
@@ -180,25 +196,38 @@ def check_result(
                     f"measurement {m.stage}/{m.metric} has unit {m.unit!r} but evaluator "
                     f"{declaration.name!r} declares {unit!r}"
                 )
-    if status is Status.VALID:
-        measured = {(m.stage, m.metric): m for m in measurements}
-        owned = [(r.stage, r.metric) for r in spec.measured if r.invocation == task.label]
-        wanted = dict.fromkeys([*owned, *demanded])
-        missing = [key for key in wanted if key not in measured]
-        if missing:
+    if status is not Status.VALID:
+        return
+    measured = {(m.stage, m.metric): m for m in measurements}
+    owned = [(r.stage, r.metric) for r in spec.measured if r.invocation == task.label]
+    wanted = dict.fromkeys([*owned, *demanded])
+    missing = [key for key in wanted if key not in measured]
+    if missing:
+        raise error(
+            f"evaluator {task.label!r} returned a valid result without required metric(s): "
+            f"{show(missing)}"
+        )
+    for constraint in spec.constraints:
+        if constraint.ref.invocation != task.label:
+            continue
+        unit = measured[(constraint.stage, constraint.metric)].unit
+        if constraint.unit is not None and unit != constraint.unit:
             raise error(
-                f"evaluator {task.label!r} returned a valid result without required metric(s): "
-                f"{show(missing)}"
+                f"constraint on {constraint.label} declares unit {constraint.unit!r} but the "
+                f"measurement has unit {unit!r}"
             )
-        for constraint in spec.constraints:
-            if constraint.ref.invocation != task.label:
-                continue
-            unit = measured[(constraint.stage, constraint.metric)].unit
-            if constraint.unit is not None and unit != constraint.unit:
-                raise error(
-                    f"constraint on {constraint.label} declares unit {constraint.unit!r} but the "
-                    f"measurement has unit {unit!r}"
-                )
+
+
+def check_artifacts(
+    task: TaskId,
+    declaration: Declaration,
+    status: Status,
+    artifacts: Collection[str],
+    error: type[K4OptError],
+) -> None:
+    """The artifacts the evaluation ``task`` returned with ``status``, by name: none that
+    ``declaration`` does not declare, and for a ``valid`` one every one it declares. Raises
+    ``error``."""
     names = declaration.artifacts
     if names is not None:
         where = f"evaluator {task.label!r}"

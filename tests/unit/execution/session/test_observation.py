@@ -16,7 +16,7 @@ import pytest
 from k4opt.execution import EvaluationSession, ProvenanceError, RunError, _session
 from k4opt.problem import load_problem
 from k4opt.program import Observation, unobservable
-from k4opt.record import SUMMARY_NAME, Assessment, unused_local
+from k4opt.record import SUMMARY_NAME, CheckedRecord, unused_local
 from k4opt.software import Software
 from k4opt.software.observe import FOOTPRINT, load
 from tests.support import stack
@@ -103,7 +103,7 @@ def test_a_record_holds_one_digest_of_the_variables_and_holds_up(
     software = record["environment"]["observed"]["software"]
     assert software["variables"] == Software.now().variables_sha256
     assert software["id"] == Software.now().id
-    Assessment.from_summary(load_problem(problem_file), record)
+    CheckedRecord.from_summary(load_problem(problem_file), record)
 
 
 def test_an_undeclared_input_that_changes_stops_the_session(

@@ -17,7 +17,8 @@ from k4opt.optimization import StudyResults, TrialResult
 from k4opt.optimization._render import BAR_WIDTH, Progress, trial_line
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.problem import parse_problem
-from k4opt.record import Assessment, Limit, ObjectiveValue
+from k4opt.problem.plan import Kind, TaskId
+from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
 from tests.support.evaluators import TRADE_OFF
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
@@ -307,6 +308,7 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
     )
     measured = (ObjectiveValue(evaluator, "analysis", f"a{esc}", "minimize", 1.0, f"mm{esc}"),)
     limit = Limit(evaluator, "analysis", f"a{esc}", "max", 1, f"mm{esc}", 1.0, None, 0.0, True)
+    stage = RecordedTask(TaskId(Kind.STAGE, f"simulation{esc}"), "done", True, elapsed_seconds=1.0)
     trial = TrialResult(
         0,
         "valid",
@@ -316,7 +318,7 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
         sha256="0" * 64,
         message=f"note{esc}",
         elapsed_seconds=1.0,
-        stage_seconds={f"simulation{esc}": 1.0},
+        tasks={stage.label: stage},
     )
     metric = FrozenMap({"stage": "analysis", "metric": f"a{esc}", "unit": f"mm{esc}"})
     document = FrozenMap(

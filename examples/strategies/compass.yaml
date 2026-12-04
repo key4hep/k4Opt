@@ -2,3 +2,6 @@
 # the study, and given again to resume it.
 step: 0.25      # the first step, a fraction of each parameter's range
 min_step: 0.02  # nothing more to propose once the step is below this
+# To weigh another measurement within steps of the objective (see compass.py), for instance:
+# resolution: 0.05  # mrad: angular residuals this close are taken as equal
+# prefer: gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells  # then fewer cells win

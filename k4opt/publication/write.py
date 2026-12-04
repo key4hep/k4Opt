@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from k4opt import jsonio
-from k4opt.optimization import StudyResults
+from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
 from k4opt.publication.catalog import (
     CATALOG_NAME,
@@ -61,7 +61,9 @@ def publish(
     of a study again checks what a
     rerun needs again and adds no snapshot: its software sheet says when it was last checked. Raises
     :class:`PublicationError` if what would be published looks like it holds a secret (the
-    software sheet included), the catalog is malformed, another publication holds its lock, or
+    software sheet included), its snapshot would not read back as a reader reads it
+    (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
+    values a reader takes), the catalog is malformed, another publication holds its lock, or
     the catalog's entry of this study is further along (more
     trials, or more of them ended): a publisher that read the study earlier never takes it back
     to that state.
@@ -82,6 +84,13 @@ def publish(
             f"the snapshot of study {results.name} would be {len(data)} bytes, more than the "
             f"{MAX_SNAPSHOT_BYTES} a publication holds ({len(results.trials)} trials)"
         )
+    try:  # what a reader reads back, checked within its limits, before anything is written
+        StudyResults.from_dict(json.loads(data))
+    except OptimizationError as exc:
+        raise PublicationError(
+            f"the snapshot of study {results.name} would not read back, so it is not published "
+            f"({len(results.trials)} trials): {exc}"
+        ) from None
     sha256 = hashlib.sha256(data).hexdigest()
     snapshot = Snapshot(snapshot_path(results.id, sha256), sha256, len(data))
     approved = release if release is not None else offer(results).release()

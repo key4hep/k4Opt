@@ -6,13 +6,15 @@ What looks like a secret is found by the rules of :mod:`k4opt.credentials`:
 software sheet.
 
 :func:`public_snapshot` is a study's snapshot as it is published: its JSON form, but that each
-message of a trial (its own, and those of its diagnostics, at every level of a nested study) that
-looks like it holds a secret is withheld, replaced by a note that says what it looked like. A
-message is what a program printed or an evaluator wrote, which the study's author cannot change,
-and nothing reads it back. What looks like a secret anywhere else is a finding, which blocks
-publishing: the problem's definition and ``study.json`` are the study itself, whose identity
-digest a reader checks, so they are published as they are or not at all. Each is checked as text,
-as a reader of the snapshot reads it, not as JSON escapes it (``password=\\"...\\"``).
+message of a trial (its own, and those of its tasks, at every level of a nested study) that looks
+like it holds a secret is withheld, replaced by a note that says what it looked like; the message of
+a trial with a record, which its required tasks' messages make, is made again from theirs. A message
+is what a program printed or an evaluator wrote, which the study's author cannot change, and no
+value is judged on it. What looks like a secret anywhere else is a finding, which blocks publishing
+(a metric's name or unit too, which an evaluator chose): the problem's definition and ``study.json``
+are the study itself, whose identity digest a reader checks, so they are published as they are or
+not at all. Each is checked as text, as a reader of the snapshot reads it, not as JSON escapes it
+(``password=\\"...\\"``).
 
 :func:`local_paths` names each absolute path outside ``/cvmfs`` that the snapshot carries where a
 person writes text.
@@ -27,6 +29,7 @@ from dataclasses import dataclass, replace
 
 from k4opt.credentials import line_of, secrets_in, suspected, texts
 from k4opt.optimization import StudyResults
+from k4opt.record.results import recorded_message
 
 PUBLIC_PREFIXES = ("/cvmfs/",)
 """Absolute paths that are public by nature, which :func:`local_paths` does not report."""
@@ -126,22 +129,24 @@ def _withheld_text(text: str | None, where: str, withheld: list[Finding]) -> str
 
 def _withheld(results: StudyResults, trials: str, withheld: list[Finding]) -> StudyResults:
     """``results`` with each message of its trials, at every level, that looks like it holds a
-    secret replaced by :data:`WITHHELD`; each noted in ``withheld``."""
+    secret replaced by :data:`WITHHELD`; each noted in ``withheld``. A message of a task is
+    withheld in it, and the message of a trial with a record, which its required tasks' messages
+    make, is made again from them, so that the JSON form still holds up as it is read back."""
     kept = []
     for trial in results.trials:
         own = f"{trials}trial {trial.number}"
-        message = _withheld_text(trial.message, f"{own}'s message", withheld)
-        diagnostics = tuple(
-            {
-                **entry,
-                "message": _withheld_text(
-                    entry.get("message"), f"{own}'s diagnostic {entry.get('task')}", withheld
-                ),
-            }
-            for entry in trial.diagnostics
-        )
+        tasks = {
+            label: replace(
+                task, message=_withheld_text(task.message, f"{own}'s task {label}", withheld)
+            )
+            for label, task in trial.tasks.items()
+        }
+        if tasks:
+            message = recorded_message(tasks.values())
+        else:
+            message = _withheld_text(trial.message, f"{own}'s message", withheld)
         inner = None if trial.inner is None else _withheld(trial.inner, f"{own}'s inner ", withheld)
-        kept.append(replace(trial, message=message, diagnostics=diagnostics, inner=inner))
+        kept.append(replace(trial, message=message, tasks=tasks, inner=inner))
     return replace(results, trials=tuple(kept))
 
 
@@ -166,9 +171,9 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
     carries, with where it is: in the problem's definition as written (a stage's ``file``, an
     evaluator setting), anywhere else in ``study.json`` (an external reference of the geometry
     written as an absolute path, ``the study's geometry.externals``) and in the trials, their
-    messages and diagnostics, at every level of a nested study (``trial 3's inner trial 12's
-    message``). A path that ``study.json`` repeats at a level below is named once; the locator of
-    a geometry target, an XPath (``/lccdd/define/constant``), is no path."""
+    messages and those of their tasks, at every level of a nested study (``trial 3's inner trial
+    12's message``). A path that ``study.json`` repeats at a level below is named once; the locator
+    of a geometry target, an XPath (``/lccdd/define/constant``), is no path."""
     found: list[tuple[str, str]] = []
     named: set[str] = set()  # of study.json, at any level
 
@@ -211,10 +216,15 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
         listed = data.get("trials")
         for trial in listed if isinstance(listed, list) else ():
             own = f"{trials}trial {trial['number']}"
-            scan(trial.get("message"), f"{own}'s message")
-            for diagnostic in trial.get("diagnostics") or ():
-                scan(diagnostic.get("message"), f"{own}'s diagnostic {diagnostic.get('task')}")
-            kept = ("message", "diagnostics", "inner")
+            tasks = trial.get("tasks")
+            tasks = tasks if isinstance(tasks, Mapping) else {}
+            if not tasks:  # with tasks, the trial's message is made of theirs
+                scan(trial.get("message"), f"{own}'s message")
+            for label, task in tasks.items():
+                scan(task.get("message"), f"{own}'s task {label}")
+                rest = {key: value for key, value in task.items() if key != "message"}
+                scan(rest, f"{own}'s task {label}")  # its measurements: names and units
+            kept = ("message", "tasks", "inner")
             scan({key: value for key, value in trial.items() if key not in kept}, f"{own}'s")
             if isinstance(trial.get("inner"), Mapping):
                 level(trial["inner"], f"{own}'s inner study's", f"{own}'s inner ")

@@ -15,7 +15,7 @@ import yaml
 
 from k4opt.execution import EvaluationSession, RunRequest
 from k4opt.problem import load_problem
-from k4opt.record import SUMMARY_NAME, Assessment, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
 from tests.support.evaluators import cell_count
 from tests.support.software import lcg_view, republish
@@ -41,7 +41,7 @@ def test_a_candidate_whose_simulation_was_made_already_reuses_it(
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         first = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
         second = session.evaluate({RADIUS: 450.0}, tmp_path / "b")
-        Assessment.from_summary(session.spec, dict(second.summary))  # the record holds up
+        CheckedRecord.from_summary(session.spec, dict(second.summary))  # the record holds up
     assert len(fake.calls) == 1  # one simulation for both
     assert second.candidate.status == "valid"
     made, reused = simulated(summary(tmp_path / "a")), simulated(summary(tmp_path / "b"))
@@ -315,7 +315,7 @@ def test_a_record_that_claims_a_reuse_it_could_not_have_made_is_refused(
     with session:
         tamper(simulated(data))
         with pytest.raises(RecordError, match=re.escape(message)):
-            Assessment.from_summary(session.spec, data)
+            CheckedRecord.from_summary(session.spec, data)
 
 
 def test_k4opt_evaluate_reuses_the_runs_it_is_given(
@@ -380,7 +380,7 @@ def verified(outcome: Any) -> dict[str, Any]:
     """The summary on disk of a valid candidate, which holds up without the session."""
     assert outcome.candidate.status == "valid"
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
-    Assessment.from_summary(load_problem(Path(data["problem"]["path"])), data)
+    CheckedRecord.from_summary(load_problem(Path(data["problem"]["path"])), data)
     return data
 
 

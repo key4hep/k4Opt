@@ -9,6 +9,18 @@ measured values: a trial without one (invalid, failed, rejected, malformed, inte
 that misses a limit (infeasible) is never compared, and a point measured once is not proposed
 again.
 
+It can also weigh a measurement other than its objective (another objective, or a metric the problem
+does not name at all), by one fixed rule: with ``resolution`` the objective counts in steps of that
+size (in its unit: values within one step are taken as equal), and among points in the same step the
+one with the better value of the measurement ``prefer`` wins (``prefer_direction``, ``minimize`` by
+default), read from what each trial measured (``feedback.result.measurement``). A point whose
+evaluation did not measure it ranks after any that did: a missing value is not 0. For the CLD study,
+a cell size whose angular residual is as good to 0.05 mrad, but that fires fewer cells, is the
+better one::
+
+    resolution: 0.05
+    prefer: gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells
+
 It decides in ``propose`` and remembers in ``proposed`` and ``tell``, so that a study made again
 from its ledger (a resume) tells it everything it was told before, in the same order, and it goes
 on exactly where it was::
@@ -22,12 +34,19 @@ on exactly where it was::
 
 from __future__ import annotations
 
+import math
+
 from k4opt.optimization import EXHAUSTED, WAITING, Answer, Feedback, Proposal, StudyContext
+
+type Score = tuple[float, ...]
+"""How good a point is, lower being better, compared element by element."""
 
 
 class CompassSearch:
     """Compass search: settings ``step`` (the first step, a fraction of each range), ``min_step``
-    (exhausted below it) and ``objective`` (its label; the first objective by default)."""
+    (exhausted below it), ``objective`` (its label; the first objective by default) and, to weigh
+    another measurement, ``resolution`` (the objective's step, in its unit), ``prefer`` (the label
+    of the measurement that decides within a step) and ``prefer_direction``."""
 
     def __init__(
         self,
@@ -36,24 +55,33 @@ class CompassSearch:
         step: float = 0.25,
         min_step: float = 0.02,
         objective: str | None = None,
+        resolution: float | None = None,
+        prefer: str | None = None,
+        prefer_direction: str = "minimize",
     ) -> None:
         if any(parameter.kind == "categorical" for parameter in study.parameters):
             raise ValueError("it searches numeric parameters only; fix the others with --fix")
         labels = [o.label for o in study.objectives]
         if objective is not None and objective not in labels:
             raise ValueError(f"objective {objective!r} is none of {labels}")
+        if resolution is not None and not (resolution > 0 and math.isfinite(resolution)):
+            raise ValueError(f"resolution {resolution!r} is no positive step of the objective")
+        if prefer_direction not in ("minimize", "maximize"):
+            raise ValueError(f"prefer_direction {prefer_direction!r} is no direction")
         self.index = labels.index(objective) if objective is not None else 0
         self.sign = 1 if study.objectives[self.index].direction == "minimize" else -1
+        self.resolution, self.prefer = resolution, prefer
+        self.prefer_sign = 1 if prefer_direction == "minimize" else -1
         self.parameters = study.parameters
         self.step, self.min_step = step, min_step
         self.center = self._point(
             {p.name: (p.bounds[0] + p.bounds[1]) / 2 for p in study.parameters}
         )
-        self.best: float | None = None  # the score of the center, once measured
+        self.best: Score | None = None  # the score of the center, once measured
         self.round = [self.center]  # the points of this round
         self.queue = [self.center]  # those of them still to propose
         self.open: dict[int, dict[str, float | int]] = {}  # trial -> point, under way
-        self.scores: dict[tuple[float | int, ...], float | None] = {}  # None: no value
+        self.scores: dict[tuple[float | int, ...], Score | None] = {}  # None: no value
 
     def propose(self, trial: int) -> Proposal | Answer:
         if self.queue:
@@ -69,11 +97,27 @@ class CompassSearch:
     def tell(self, trial: int, feedback: Feedback) -> None:
         point = self.open.pop(trial)
         measured = feedback.status == "valid" and feedback.feasible and feedback.values
-        self.scores[self._key(point)] = (
-            self.sign * feedback.values[self.index] if measured and feedback.values else None
-        )
+        self.scores[self._key(point)] = self._score(feedback) if measured else None
         if not self.open and not self.queue:
             self._next_round()
+
+    def _score(self, feedback: Feedback) -> Score:
+        """How good a feasible valid trial is, lower being better: its objective (in steps of
+        ``resolution``, if given), then the measurement it prefers (missing: worst)."""
+        assert feedback.values is not None
+        value = self.sign * feedback.values[self.index]
+        if self.resolution is None:
+            score: Score = (value,)
+        else:
+            steps = value / self.resolution
+            if not math.isfinite(steps):  # a step too small for the value: no float holds it
+                too = f"resolution {self.resolution!r} is too small"
+                raise ValueError(f"{too} for the objective's value {value!r}")
+            score = (math.floor(steps),)
+        if self.prefer is not None:
+            other = feedback.result.measurement(self.prefer)
+            score += (math.inf if other is None else self.prefer_sign * other.value,)
+        return score
 
     @property
     def exhausted(self) -> bool:

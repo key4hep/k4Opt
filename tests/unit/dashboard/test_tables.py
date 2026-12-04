@@ -214,17 +214,27 @@ def test_the_tuned_value_stands_beside_the_objective_it_tuned(
 def test_the_tuned_value_is_headed_with_the_unit_the_tuning_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from k4opt.optimization import StudyResults
+    from dataclasses import replace
+
+    from k4opt.optimization import TrialResult
     from tests.support.studies import nested_study
 
     import tables
 
-    data = load_study(nested_study(tmp_path / "s", monkeypatch)).to_dict()
-    for trial in data["trials"]:  # an inner-only metric measured in mm
-        for inner in trial["inner"]["trials"]:
-            for value in inner["assessment"]["objectives"]:
-                value["unit"] = "mm"
-    (row, *_) = tables.trials(StudyResults.from_dict(data))
+    def in_mm(trial: TrialResult) -> TrialResult:  # an inner-only metric measured in mm
+        assessment = trial.assessment
+        if assessment is None or assessment.objectives is None:
+            return trial
+        objectives = tuple(replace(value, unit="mm") for value in assessment.objectives)
+        return replace(trial, assessment=replace(assessment, objectives=objectives))
+
+    results = load_study(nested_study(tmp_path / "s", monkeypatch))
+    trials = tuple(
+        replace(t, inner=replace(t.inner, trials=tuple(map(in_mm, t.inner.trials))))
+        for t in results.trials
+        if t.inner is not None
+    )
+    (row, *_) = tables.trials(replace(results, trials=trials))
     assert "seen, tuned [mm]" in row
 
 

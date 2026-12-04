@@ -19,7 +19,8 @@ pytest.importorskip("plotly")
 from k4opt.frozen import FrozenMap
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.problem import ProblemSpec, names, parse_problem
-from k4opt.problem.plan import level_costs, stage_task
+from k4opt.problem.plan import evaluator_task, level_costs, stage_task
+from k4opt.record import RecordedTask
 from k4opt.visualization import (
     COLLAPSED,
     TaskGraph,
@@ -59,8 +60,23 @@ def study(spec: ProblemSpec, trials: list[TrialResult]) -> StudyResults:
     return StudyResults("pi0", "id", "now", spec, FrozenMap({}), tuple(trials), ())
 
 
-def trial(number: int, **fields: Any) -> TrialResult:
-    return TrialResult(number, "valid", {"ecal_cell_size": 5.0}, record="r", **fields)
+def trial(
+    number: int,
+    stage_seconds: dict[str, float] | None = None,
+    diagnostics: tuple[dict[str, str], ...] = (),
+    **fields: Any,
+) -> TrialResult:
+    """A valid trial whose stages took ``stage_seconds`` (by label) and whose ``diagnostics``
+    (``task``, an evaluator of the candidate; ``status``; ``message``) did not succeed."""
+    tasks = [
+        RecordedTask(stage_task(*reversed(label.split("/"))), "done", True, elapsed_seconds=time)
+        for label, time in (stage_seconds or {}).items()
+    ] + [
+        RecordedTask(evaluator_task(d["task"]), d["status"], False, d["message"])
+        for d in diagnostics
+    ]
+    held = {task.label: task for task in tasks}
+    return TrialResult(number, "valid", {"ecal_cell_size": 5.0}, record="r", tasks=held, **fields)
 
 
 def with_constraint() -> ProblemSpec:

@@ -2,7 +2,7 @@
 
 :func:`assemble` makes the record: each task's part from that task's result, and what the
 candidate's status, message, required tasks, diagnostics and metrics derive from them, as
-:meth:`~k4opt.record.Assessment.from_summary` derives them again. Every path the record holds
+:meth:`~k4opt.record.CheckedRecord.from_summary` derives them again. Every path the record holds
 of a file in the run directory is relative to it, so a record stays true wherever the directory
 is moved; the run directory itself is recorded once, as ``run_dir``. :func:`peak_memory` reads
 back what a record says of the memory its tasks took, :func:`observed_stages` what its stages used
@@ -22,8 +22,7 @@ from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import GEOMETRY, Kind, Task, evaluations
 from k4opt.record.assess import Assessment
-from k4opt.record.errors import RecordError
-from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
+from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
 from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
 from k4opt.software import Software
 
@@ -115,7 +114,8 @@ def _evaluation(
         # what it printed while it was called in a worker process; none in the caller's process
         "log": _relative(log, run_dir) if (log := result.artifacts.get("log")) else None,
         "elapsed_seconds": record.elapsed_seconds,
-        **_memory(result),
+        # what calling it took; nothing if it was not called (blocked, or its check() declined)
+        **({"peak_memory_bytes": None} if request.workdir is None else _memory(result)),
     }
 
 
@@ -141,7 +141,7 @@ def assemble(
     ``evaluations`` of the candidate) is made from that task's result alone; the candidate's
     ``status``, ``message``, ``required``, ``diagnostics``, ``metrics`` and ``assessment`` derive
     from them and the plan, as
-    :meth:`Assessment.from_summary` derives them again.
+    :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again.
     ``record_id`` is the record's identity; the rest is what the session holds: the problem,
     what it recorded of each implementation (``taken``: its version, stage, source and metrics)
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
@@ -266,16 +266,9 @@ def peak_memory(summary: Mapping[str, object]) -> dict[str, PeakMemory]:
     found: dict[str, PeakMemory] = {}
     for label, entry in entries.items():
         value = entry.get("peak_memory_bytes") if isinstance(entry, Mapping) else None
-        if value is None:
-            continue
-        if not isinstance(value, Mapping) or set(value) != {"process", "program"}:
-            raise RecordError(f"{label}: peak_memory_bytes is no process and program: {value!r}")
-        for key, count in value.items():
-            if count is not None and (
-                isinstance(count, bool) or not isinstance(count, int) or count < 0
-            ):
-                raise RecordError(f"{label}: peak_memory_bytes.{key} is no number of bytes")
-        found[label] = PeakMemory(value["process"], value["program"])
+        memory = peak(value, f"{label}: peak_memory_bytes")
+        if memory is not None:
+            found[label] = memory
     return found
 
 

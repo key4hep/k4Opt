@@ -241,7 +241,7 @@ is created for every evaluation of every candidate. Candidate-level evaluators c
 inputs yet, so combined evaluators cannot be chained.
 
 Records store each role's ordered input labels, and store upstream measurements and artifacts
-once at their producer. `Assessment.from_summary` rechecks the wiring, required metrics and
+once at their producer. `CheckedRecord.from_summary` rechecks the wiring, required metrics and
 blocking against the problem and recorded declarations. Studies compare role declarations,
 wiring and sample properties when resuming.
 
@@ -297,6 +297,14 @@ is their unweighted mean and the uncertainty the standard error of the mean, `s 
 `s` the sample standard deviation (`ddof=1`); a single value has no uncertainty. Every value
 counts once, so events with weights (signed ones included) need the evaluator's own weighted
 estimate. Statistical uncertainty only: it says nothing about systematic effects.
+
+Every measurement a result returns is recorded, whatever its status, and read back with it
+([`CheckedRecord`](record.md#reading-a-record-back-checkedrecord-and-its-tasks)). A study gives
+its strategy those of the `valid` evaluations as the trial's `measurements`, by
+`[sample/]evaluator/stage/metric`, whether or not an objective or a constraint names them; those
+of an `invalid` or `failed` result stay with its task and status
+([optimization](optimization.md#what-a-strategy-is-told-of-a-trial)). A metric that only helps a
+strategy decide needs no objective: returning it is enough.
 
 Build a result with the constructor that matches the outcome:
 

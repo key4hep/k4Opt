@@ -1,16 +1,18 @@
 """Internal: a candidate's ``summary.json``, read back and checked before anything trusts it.
 
 :func:`check_summary` checks a record against its problem as
-:meth:`~k4opt.record.Assessment.from_summary` documents: its form, that it was made for this
+:meth:`~k4opt.record.CheckedRecord.from_summary` documents: its form, that it was made for this
 problem and candidate, its implementations and roles, each task's part against the plan the
 problem gives (what it reads, whether and by what it is blocked, the parameters that reach it,
 the files it made, named relative to the run directory in its own directory), what the
 candidate configures (each stage's definition, each evaluator's settings, the attributes of the
 geometry it changes, as :func:`~k4opt.problem.candidate.configure` makes them from the problem
 and the candidate), and the candidate's status, message, required tasks, diagnostics and metrics
-recomputed from them. It returns what the candidate's
-assessment is made from, which the caller judges as a live evaluation is judged. It reads the
-record alone: no file the record names is opened, so an old record stays readable without them.
+recomputed from them. It returns each task as it is read back
+(:class:`~k4opt.record.RecordedTask`: how it ended, its time and memory, an evaluation's own
+measurements) and what the candidate's assessment is made from, which the caller judges as a
+live evaluation is judged. It reads the record alone: no file the record names is opened, so an
+old record stays readable without them.
 """
 
 from __future__ import annotations
@@ -43,7 +45,6 @@ from k4opt.problem.plan import (
     Plan,
     TaskId,
     evaluations,
-    evaluator_task,
     level_plan,
     represents_candidate,
     stage_task,
@@ -53,11 +54,15 @@ from k4opt.record.errors import RecordError
 from k4opt.record.results import (
     DECLINED,
     DONE,
+    PeakMemory,
+    RecordedTask,
     TaskResult,
-    blocked,
     candidate_message,
     candidate_status,
+    check_recorded,
     diagnostics,
+    measured,
+    settle,
 )
 from k4opt.record.signature import (
     SIGNATURE,
@@ -80,11 +85,6 @@ def _measurement(m: Measurement | None) -> dict[str, object]:
         "unit": None if m is None else m.unit,
         "uncertainty": None if m is None else m.uncertainty,
     }
-
-
-def _task(ref: MetricRef) -> TaskId:
-    """The evaluation that measures the metric ``ref``."""
-    return evaluator_task(ref.evaluator, ref.sample)
 
 
 def _plain(value: object) -> object:
@@ -113,25 +113,73 @@ def seconds(value: object, where: str) -> float | None:
     return value
 
 
-def _times(record: Mapping[str, object]) -> None:
-    """Every ``elapsed_seconds`` of the record is a time: the candidate's, the geometry's and
-    each task's."""
-    seconds(record.get("elapsed_seconds"), "elapsed_seconds")
-    geometry = record.get("geometry")
-    if isinstance(geometry, Mapping):
-        seconds(geometry.get("elapsed_seconds"), "geometry.elapsed_seconds")
-    samples = record.get("samples")
-    for sample, part in (samples if isinstance(samples, Mapping) else {}).items():
-        for kind in ("stages", "evaluations"):
-            tasks = part.get(kind) if isinstance(part, Mapping) else None
-            for name, entry in (tasks if isinstance(tasks, Mapping) else {}).items():
-                if isinstance(entry, Mapping):
-                    where = f"samples.{sample}.{kind}.{name}.elapsed_seconds"
-                    seconds(entry.get("elapsed_seconds"), where)
-    evaluations = record.get("evaluations")
-    for name, entry in (evaluations if isinstance(evaluations, Mapping) else {}).items():
-        if isinstance(entry, Mapping):
-            seconds(entry.get("elapsed_seconds"), f"evaluations.{name}.elapsed_seconds")
+def peak(value: object, where: str) -> PeakMemory | None:
+    """A task's peak memory as a record holds it (``peak_memory_bytes``): ``None`` where it
+    records none, or the bytes of the k4opt process that did its work and of the program a stage
+    ran (``process``, ``program``), each a number of bytes or ``None``; raises
+    :class:`~k4opt.record.RecordError` for anything else."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value) != {"process", "program"}:
+        raise RecordError(f"{where} is no process and program: {value!r}")
+    for key, count in value.items():
+        if count is not None and (
+            isinstance(count, bool) or not isinstance(count, int) or count < 0
+        ):
+            raise RecordError(f"{where}.{key} is no number of bytes")
+    return PeakMemory(value["process"], value["program"])
+
+
+def _where(task: TaskId) -> str:
+    """Where the part of ``task`` is in a record: ``geometry``, ``samples.gamma.stages.simulation``,
+    ``samples.gamma.evaluations.calo.photon``, ``evaluations.readout``."""
+    if task == GEOMETRY:
+        return "geometry"
+    kind = "stages" if task.kind is Kind.STAGE else "evaluations"
+    return (
+        f"{kind}.{task.name}"
+        if task.sample is None
+        else f"samples.{task.sample}.{kind}.{task.name}"
+    )
+
+
+def _tasks(
+    record: Mapping[str, object],
+    plan: Plan,
+    results: Mapping[TaskId, TaskResult],
+    evaluators: Mapping[TaskId, _Evaluator],
+) -> dict[str, RecordedTask]:
+    """Each task of the record as it is read back, by label, in plan order: how it ended
+    (``results``, checked), whether it is required, its time and peak memory, whether it reused
+    another stage's output, and an evaluation's own measurements (``evaluators``, checked)."""
+    tasks: dict[str, RecordedTask] = {}
+    for task in plan.tasks:
+        at = _where(task.id)
+        if task.id == GEOMETRY:
+            entry = _within(record, "geometry")
+        elif task.id.sample is None:
+            entry = _within(record, "evaluations", task.id.name)
+        else:
+            kind = "stages" if task.id.kind is Kind.STAGE else "evaluations"
+            entry = _within(record, "samples", task.id.sample, kind, task.id.name)
+        result = results[task.id]
+        own = evaluators.get(task.id)
+        recorded = RecordedTask(
+            task.id,
+            str(result.status),
+            task.required,
+            result.message,
+            seconds(entry.get("elapsed_seconds"), f"{at}.elapsed_seconds"),
+            peak(entry.get("peak_memory_bytes"), f"{at}.peak_memory_bytes"),
+            task.id.kind is Kind.STAGE and entry.get("reused") is not None,  # checked: _reused
+            () if own is None else tuple(own.measured.values()),
+        )
+        try:
+            check_recorded(recorded, RecordError)
+        except RecordError as exc:
+            raise RecordError(f"{at}: {exc}") from None
+        tasks[task.id.label] = recorded
+    return tasks
 
 
 def _list(value: object, where: str) -> list[object]:
@@ -434,7 +482,9 @@ def _check_declined(entry: Mapping[str, object], fragment: _Fragment, where: str
             f"rejected the candidate is, but its message is {message!r}"
         )
     ran = [key for key in ("measurements", "artifacts", "provenance") if entry.get(key)]
-    ran += [key for key in ("log", "elapsed_seconds") if entry.get(key) is not None]
+    ran += [
+        key for key in ("log", "elapsed_seconds", "peak_memory_bytes") if entry.get(key) is not None
+    ]
     if ran:
         raise RecordError(
             f"{where}: its check() rejected the candidate, so it was never called, yet it holds "
@@ -542,7 +592,6 @@ def _results(
     else:
         raise RecordError(f"geometry: status {status!r}, but a geometry is done or failed")
     fragments |= {task: e.fragment for task, e in evaluators.items()}
-    results: dict[TaskId, TaskResult] = {GEOMETRY: geometry_result}
     for task in plan.tasks:
         if task.id == GEOMETRY:
             continue
@@ -558,25 +607,12 @@ def _results(
                 f"{where} varies with {fragment.varies}, but the parameters that reach it are "
                 f"{list(task.varies)}"
             )
-        expected = blocked(task, results)
-        if expected is None:
-            if fragment.status == Status.BLOCKED or fragment.blocked_by:
-                raise RecordError(f"{where} is blocked, but every task it reads succeeded")
-            results[task.id] = TaskResult(task.id, fragment.status, fragment.message)
-            continue
-        causes = [cause.label for cause in expected.blocked_by]
-        if (fragment.status, fragment.blocked_by, fragment.message) != (
-            Status.BLOCKED,
-            causes,
-            expected.message,
-        ):
-            raise RecordError(
-                f"{where} is {fragment.status} (blocked by {fragment.blocked_by}, message "
-                f"{fragment.message!r}), but what it reads makes it blocked by {causes} "
-                f"({expected.message!r})"
-            )
-        results[task.id] = expected
-    return results
+    ended = {GEOMETRY: geometry_result} | {
+        task: TaskResult(task, fragment.status, fragment.message)
+        for task, fragment in fragments.items()
+    }
+    causes = {task: fragment.blocked_by for task, fragment in fragments.items()}
+    return settle(plan, ended, RecordError, causes)
 
 
 _MADE = (
@@ -677,15 +713,17 @@ def _check_metrics(criteria: Criteria, record: Mapping[str, object], value: _Loo
 
 
 class Recorded(NamedTuple):
-    """What a record that holds up says its candidate's assessment is made from: the
-    candidate's status, whether it represents its candidate, the measurement of each objective
-    and constraint metric by the evaluation that names it (``value``), and the ``criteria`` of
-    the level it was made for."""
+    """What a record that holds up says, but its assessment, which the caller makes from it
+    (:class:`~k4opt.record.CheckedRecord`): the candidate's status and message, whether it
+    represents its candidate, the ``criteria`` of the level it was made for, each task as it is
+    read back (by label, in plan order) and the wall time of the whole evaluation."""
 
     status: Status
+    message: str | None
     represents: bool
-    value: _Lookup
     criteria: Criteria
+    tasks: dict[str, RecordedTask]
+    elapsed_seconds: float | None
 
 
 def _within(value: object, *keys: str) -> Mapping[str, object]:
@@ -766,7 +804,7 @@ def _check_signatures(
 
 def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     """Check the run record ``summary`` (``summary.json`` as read back) against the problem
-    ``spec`` as :meth:`~k4opt.record.Assessment.from_summary` documents, all but its
+    ``spec`` as :meth:`~k4opt.record.CheckedRecord.from_summary` documents, all but its
     ``assessment``, which the caller recomputes from what this returns. Raises
     :class:`~k4opt.record.RecordError`."""
     record = _mapping(summary, "record")
@@ -815,15 +853,10 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
             f"required supplied stages make it {represents}"
         )
 
-    def value(ref: MetricRef) -> Measurement | None:
-        owner = evaluators[_task(ref)]
-        if owner.status is not Status.VALID:
-            return None
-        return owner.measured[(ref.stage, ref.metric)]  # a valid one measured it: check_result
-
-    _check_metrics(criteria, record, value)
-    _times(record)
-    return Recorded(status, represents, value, criteria)
+    tasks = _tasks(record, plan, results, evaluators)
+    _check_metrics(criteria, record, lambda ref: measured(tasks, ref))
+    elapsed = seconds(record.get("elapsed_seconds"), "elapsed_seconds")
+    return Recorded(status, message, represents, criteria, tasks, elapsed)
 
 
 def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria, int]:

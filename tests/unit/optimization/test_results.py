@@ -21,7 +21,7 @@ from k4opt.optimization._ledger import LedgerWriter
 from k4opt.optimization._results import OUTCOMES, pareto_front, recorded, recorded_scope
 from k4opt.optimization._study import read_study
 from k4opt.problem import parse_problem
-from k4opt.record import Assessment
+from k4opt.record import Assessment, CheckedRecord
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF, cell_count, hit_energy, trade_off
@@ -531,7 +531,7 @@ def test_a_replicate_of_the_trials_candidate_does_not_stand_in_for_its_record(
         outcome = session.evaluate(
             params, replicated, run={"study": document["id"], "trial": 0}, replicate=1
         )
-        Assessment.from_summary(session.spec, dict(outcome.summary))
+        CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     shutil.rmtree(output / "trial-000000")
     shutil.copytree(replicated, output / "trial-000000")
     path = output / "trial-000000" / "summary.json"

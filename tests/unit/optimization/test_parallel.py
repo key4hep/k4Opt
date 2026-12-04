@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from k4opt.execution import Activity, Evaluations
+from k4opt.frozen import same_json
 from k4opt.optimization import OptimizationError, load_study, optimize
 from tests.support import stack
 from tests.support.stack import alive, eventually
@@ -298,6 +299,12 @@ def test_a_reopened_strategy_is_told_what_ended_in_the_order_it_ended(
     # made again from the ledger, it is told what it was told live, in the same order: not the
     # order of the trials' numbers
     assert reopened.calls == live.calls
+    study = load_study(output)
+    for (kind, number, said), (_, _, again) in zip(live.calls, reopened.calls, strict=True):
+        if kind == "told":  # every measurement, as the record holds it, whichever ended first
+            assert said.result.measurements and said.result.tasks
+            assert same_json(said.result.to_dict(), again.result.to_dict())
+            assert same_json(said.result.to_dict(), study.trial(number).to_dict())
     stopped(output, marks)
 
 
