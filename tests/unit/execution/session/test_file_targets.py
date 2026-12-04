@@ -332,6 +332,18 @@ def test_an_edit_that_fails_in_the_copy_fails_its_stage_with_a_readable_record(
             lambda r: next(iter(r["edited"].values()))["source"].update(bytes=1),
             "its source is not the file the stage identifies",
         ),
+        (
+            lambda r: r["files"].pop(f"directory/{SETTINGS}"),
+            f"the stage identifies no files.directory/{SETTINGS}",
+        ),
+        (
+            lambda r: next(iter(r["edited"].values())).update(opened=0),
+            "opened must be true, false or null, got 0",
+        ),
+        (
+            lambda r: next(iter(r["edited"].values()))["prepared"].update(sha256="z" * 64),
+            "prepared.sha256 must be 64 hexadecimal digits",
+        ),
     ],
 )
 def test_a_record_whose_edits_do_not_hold_up_is_refused(
@@ -410,3 +422,40 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
     assert "reused" not in stages["pion"]["stages"]["reconstruction"]
     assert stages["pion"]["stages"]["reconstruction"]["edits"][0]["new_value"] == "2.0"
     assert "edits" not in stages["gamma"]["stages"]["reconstruction"]["definition"]
+
+
+def test_a_dry_run_gives_every_destination_of_a_parameter_its_one_value(
+    reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    """One parameter sets two values of the settings and an argument of the job: each variant the
+    dry runs try is one its candidates can be, never the two values apart."""
+    from k4opt.execution._conditions import StageContext
+    from k4opt.execution._reconstruction import _variants
+    from k4opt.problem import load_problem
+
+    def change(doc: dict[str, Any]) -> None:
+        doc["parameters"]["cut"]["targets"]["reconstruction"] = [
+            {"file": SETTINGS, "xpath": CUT},
+            {"file": SETTINGS, "xpath": "/pandora/Mode/@name"},
+            "cms",
+        ]
+        doc["parameters"]["other"] = {
+            "type": "categorical",
+            "choices": ["fast", "slow"],
+            "targets": {"reconstruction": {"file": SETTINGS, "xpath": "//algorithm/@type"}},
+        }
+
+    rewrite(reco_file, change)
+    spec = load_problem(reco_file)
+    variants = _variants(StageContext.of(spec, "gamma"), spec)
+    seen = []
+    for _, stage in variants:
+        texts = {edit.xpath: edit.text for edit in stage.edits}
+        assert texts[CUT] == texts["/pandora/Mode/@name"] == repr(stage.options["cms"])
+        seen.append((texts[CUT], texts["//algorithm/@type"]))
+    assert seen == [("0.5", "fast"), ("3.0", "fast"), ("0.5", "slow")]
+    first = "parameters.cut = 0.5, parameters.other = 'fast'"
+    assert variants[0][0] == f"{first}, at the first end of each domain"
+    assert variants[1][0] == "parameters.cut = 3.0"
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        assert session.spec == spec  # every variant taken: the session opens

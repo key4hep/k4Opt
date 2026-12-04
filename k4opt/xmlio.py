@@ -93,11 +93,29 @@ _DECLARATION_RE = re.compile(rb"\A\s*<\?xml\s(?P<body>.*?)\?>", re.DOTALL)
 _STANDALONE_RE = re.compile(rb"standalone\s*=\s*['\"](yes|no)['\"]")
 
 
+_MARKS = (
+    (UTF8_BOM, "utf-8"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xfe\xff", "utf-16-be"),
+    (b"", "utf-16-be", b"\x00<"),
+    (b"", "utf-16-le", b"<\x00"),
+)
+
+
+def _prolog(data: bytes) -> bytes:
+    """The start of ``data`` as ASCII, whatever its encoding: UTF-8 or another that writes ASCII
+    as ASCII, or UTF-16, told by its byte order mark or by how it writes ``<``."""
+    for mark, codec, *start in _MARKS:
+        if (start and data.startswith(start[0])) or (mark and data.startswith(mark)):
+            text = data[len(mark) : len(mark) + 1024].decode(codec, errors="ignore")
+            return text.encode("ascii", errors="ignore")
+    return data[:1024]
+
+
 def xml_declaration(data: bytes) -> tuple[bool, bool | None]:
-    """Sniff the prolog: (has an XML declaration, explicit ``standalone`` value or None)."""
-    if data.startswith(UTF8_BOM):
-        data = data[len(UTF8_BOM) :]
-    match = _DECLARATION_RE.match(data)
+    """Sniff the prolog: (has an XML declaration, explicit ``standalone`` value or None), in
+    UTF-8, UTF-16 or an encoding that writes ASCII as ASCII."""
+    match = _DECLARATION_RE.match(_prolog(data))
     if match is None:
         return False, None
     standalone = _STANDALONE_RE.search(match.group("body"))
@@ -242,41 +260,73 @@ def _shown(tree: etree._ElementTree, items: Sequence[object], at_most: int = 5) 
     return "".join(f"\n  {place}" for place in [*places, *more])
 
 
+def _name(tag: str) -> str:
+    """An XPath step that selects an element or attribute named ``tag`` (Clark notation,
+    ``{uri}local`` in a namespace) without any namespace prefix: ``algorithm``, or
+    ``*[local-name()='threshold']``."""
+    if tag.startswith("{"):
+        return f"*[local-name()='{tag.partition('}')[2]}']"
+    return tag
+
+
+def _attribute(name: str) -> str:
+    """The XPath step of the attribute ``name`` (Clark notation)."""
+    return f"@{_name(name)}"
+
+
+def structural(element: etree._Element) -> str:
+    """The structural path of ``element``: each step from the root its name and, among siblings
+    of that name, its position, where it has any (``/pandora/algorithm[4]/Cut``); an expression
+    that selects it alone and needs no namespace prefix (``/settings/*[local-name()='cut']``)."""
+    steps = []
+    for node in [element, *element.iterancestors()]:
+        tag = str(node.tag)
+        parent = node.getparent()
+        alike = [] if parent is None else [each for each in parent if each.tag == tag]
+        index = f"[{alike.index(node) + 1}]" if len(alike) > 1 else ""
+        steps.append(_name(tag) + index)
+    return "/" + "/".join(reversed(steps))
+
+
 def shortest(
     tree: etree._ElementTree, element: etree._Element, attribute: str | None = None
 ) -> str:
     """A short XPath expression that selects ``element`` of ``tree`` alone (its ``attribute``, if
-    one is named): the element's tag below the nearest ancestor (itself first) that one of its
-    attributes, or its tag alone, tells apart, as a person would write it
+    one is named): the element's name below the nearest ancestor (itself first) that one of its
+    attributes, or its name alone, tells apart, as a person would write it
     (``//algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation``); its
-    structural path where nothing shorter does (``/pandora/algorithm[4]/Cut``)."""
-    tail = "" if attribute is None else f"/@{attribute}"
+    :func:`structural` path where nothing shorter does. It needs no namespace prefix."""
+    tail = "" if attribute is None else f"/{_attribute(attribute)}"
     below = ""  # the steps from the ancestor tried to the element
     for ancestor in [element, *element.iterancestors()]:
-        tag = ancestor.tag
-        if not isinstance(tag, str) or "{" in tag:  # a namespace: its structural path
-            break
-        tried = [f"//{tag}{below}"]
+        step = _name(str(ancestor.tag))
+        tried = [f"//{step}{below}"]
         tried += [
-            f"//{tag}[@{key}='{value}']{below}"
+            f"//{step}[{_attribute(key)}='{value}']{below}"
             for key, value in ancestor.attrib.items()
-            if isinstance(key, str)
-            and isinstance(value, str)
-            and "{" not in key
-            and "'" not in value
+            if isinstance(key, str) and isinstance(value, str) and "'" not in value
         ]
         for expression in tried:
-            found = tree.xpath(expression)
+            try:
+                found = tree.xpath(expression)
+            except etree.XPathError:  # a name XPath cannot hold: try the next
+                continue
             if isinstance(found, list) and found == [element]:
                 return expression + tail
-        below = f"/{tag}{below}"
-    return tree.getpath(element) + tail
+        below = f"/{step}{below}"
+    return structural(element) + tail
 
 
 def locate(tree: etree._ElementTree, file: str, xpath: str) -> Location:
     """Where ``xpath`` lands in ``tree`` (the file ``file``): exactly one element without child
     nodes (no element, comment, processing instruction or entity in it), whose text is the value,
-    or one attribute; :class:`XmlError` says why not."""
+    or one attribute; :class:`XmlError` says why not. Where it is, ``location``, is the element's
+    :func:`structural` path, which needs no namespace prefix."""
+    return _locate(tree, file, xpath)[0]
+
+
+def _locate(tree: etree._ElementTree, file: str, xpath: str) -> tuple[Location, etree._Element]:
+    """:func:`locate`, with the element itself."""
     try:
         found = etree.XPath(xpath)(tree)
     except etree.XPathError as exc:
@@ -301,17 +351,18 @@ def locate(tree: etree._ElementTree, file: str, xpath: str) -> Location:
         element = item.getparent()
         assert element is not None
         assert item.attrname is not None
-        path = tree.getpath(element)
-        return Location(file, xpath, path, str(item.attrname), _line(element), str(item))
+        path = structural(element)
+        name = str(item.attrname)
+        return Location(file, xpath, path, name, _line(element), str(item)), element
     if isinstance(item, etree._Element) and isinstance(item.tag, str):
-        path = tree.getpath(item)
+        path = structural(item)
         if len(item):
             raise XmlError(
                 f"{file}: {xpath!r} selects {path}, which holds more than text (an element, a "
                 "comment or an entity); it must select an element that holds a value alone, or an "
                 "attribute"
             )
-        return Location(file, xpath, path, None, _line(item), item.text or "")
+        return Location(file, xpath, path, None, _line(item), item.text or ""), item
     what = "text" if isinstance(item, etree._ElementUnicodeResult) else type(item).__name__
     raise XmlError(
         f"{file}: {xpath!r} selects {what}, not an element or an attribute; select the element "
@@ -413,11 +464,12 @@ def apply_edits(
                 f"{str(expected.get('sha256'))[:12]}…)"
             )
         trees[file] = (path, data, parse(data, file))
-    located = [locate(trees[edit.file][2], edit.file, edit.xpath) for edit in edits]
+    found = [_locate(trees[edit.file][2], edit.file, edit.xpath) for edit in edits]
+    located = [where for where, _ in found]
     _distinct(located)
-    for edit, where in zip(edits, located, strict=True):
+    steps = [_steps(element) for _, element in found]  # where each is, in the file as written
+    for edit, (where, element) in zip(edits, found, strict=True):
         check_text(edit.text)
-        element = _element(trees[edit.file][2], where)
         if where.attribute is None:
             element.text = edit.text
         else:
@@ -427,11 +479,11 @@ def apply_edits(
         path, data, tree = trees[file]
         declared, standalone = xml_declaration(data)
         written = serialize_tree(tree, declaration=declared, standalone=standalone)
-        if data.endswith(b"\n") and not written.endswith(b"\n"):
+        if data.endswith(b"\n") and _ascii_newline(tree) and not written.endswith(b"\n"):
             written += b"\n"
         check = parse(written, file)  # what is written reads back, each value as it was set
-        for edit, where in zip(edits, located, strict=True):
-            if edit.file == file and _value(check, where) != edit.text:
+        for edit, where, at in zip(edits, located, steps, strict=True):
+            if edit.file == file and _value(check, at, where.attribute) != edit.text:
                 raise XmlError(f"{file}: {edit.xpath!r} does not read back as {edit.text!r}")
         mode = stat.S_IMODE(os.stat(path).st_mode)
         replace(path, written)
@@ -441,16 +493,31 @@ def apply_edits(
     return applied, identities
 
 
-def _value(tree: etree._ElementTree, where: Location) -> str:
-    element = _element(tree, where)
-    if where.attribute is None:
+def _ascii_newline(tree: etree._ElementTree) -> bool:
+    """Whether the document's encoding writes a newline as the one byte ``\\n`` (UTF-8, Latin-1;
+    not UTF-16), so that one appended to it is a newline."""
+    try:
+        return "\n".encode(tree.docinfo.encoding or "UTF-8") == b"\n"
+    except LookupError:
+        return False
+
+
+def _steps(element: etree._Element) -> tuple[int, ...]:
+    """Where ``element`` is below the root: its position, and each ancestor's, among the nodes of
+    its parent."""
+    found = []
+    node = element
+    while (parent := node.getparent()) is not None:
+        found.append(parent.index(node))
+        node = parent
+    return tuple(reversed(found))
+
+
+def _value(tree: etree._ElementTree, steps: tuple[int, ...], attribute: str | None) -> str:
+    """The value at ``steps`` (:func:`_steps`) of ``tree``: its text, or its ``attribute``."""
+    element = tree.getroot()
+    for index in steps:
+        element = element[index]
+    if attribute is None:
         return element.text or ""
-    return element.get(where.attribute) or ""
-
-
-def _element(tree: etree._ElementTree, where: Location) -> etree._Element:
-    found = tree.xpath(where.location)
-    assert isinstance(found, list)
-    assert len(found) == 1
-    assert isinstance(found[0], etree._Element)
-    return found[0]
+    return element.get(attribute) or ""

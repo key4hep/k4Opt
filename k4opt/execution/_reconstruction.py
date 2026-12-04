@@ -14,21 +14,16 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from k4opt import k4run
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
+from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
-from k4opt.problem.candidate import edges, stage_value
-from k4opt.problem.models import FileDestination, Parameter, Stage, StageDestination
-from k4opt.problem.stages import (
-    executors,
-)
-from k4opt.xmlio import Edit, xml_text
+from k4opt.problem.candidate import configure, edges
+from k4opt.problem.models import FileDestination, ProblemSpec, Stage, StageDestination
 
 
 def _variable_hint(context: StageContext, value: str) -> str:
@@ -194,51 +189,39 @@ def _inspect_reconstruction(
     return observed, None
 
 
-def _variants(
-    context: StageContext, stage: Stage, parameters: Sequence[Parameter]
-) -> list[tuple[str, Stage]]:
-    """The reconstruction ``stage`` as a dry run tries it, each with what it writes in, for
-    messages: with the options that parameters set, and the values they set in its files, at the
-    first end of each one's domain, then each other end of each, one at a time; as the problem
-    writes it if no parameter sets anything of it."""
-    executor = executors("reconstruction")[stage.executor or "k4run"]
-    set_by: dict[str, Parameter] = {}  # an option, or a value in a file, by its name
-    ends: dict[str, list[Json]] = {}
-    files: dict[str, tuple[str, str]] = {}  # a value in a file by its name: (file, xpath)
-    for parameter in parameters:
-        for destination in parameter.targets:
-            if not isinstance(destination, (StageDestination, FileDestination)):
-                continue
-            if destination.stage != "reconstruction" or context.sample not in destination.samples:
-                continue
-            if isinstance(destination, StageDestination):
-                name = destination.option
-                settable = executor.settable(name)
-                ends[name] = [stage_value(settable, parameter, end) for end in edges(parameter)]
-            else:
-                name = f"{destination.file}: {destination.xpath}"
-                files[name] = (destination.file, destination.xpath)
-                ends[name] = [xml_text(end) for end in edges(parameter)]
-            set_by[name] = parameter
-
-    def written(values: Mapping[str, Json]) -> Stage:
-        options = {name: value for name, value in values.items() if name not in files}
-        edits = [Edit(*files[name], str(value)) for name, value in values.items() if name in files]
-        return replace(stage, options={**stage.options, **options}, edits=tuple(edits))
-
-    first = {name: values[0] for name, values in ends.items()}
-    variants: list[tuple[str, Stage]] = [("", written(first))]
-    variants.extend(
-        (
-            f"{name} = {value!r}, as parameters.{set_by[name].name} sets it",
-            written({**first, name: value}),
+def _variants(context: StageContext, spec: ProblemSpec) -> list[tuple[str, Stage]]:
+    """The reconstruction of ``context``'s sample as a dry run tries it, each with what its
+    parameters are, for messages: every parameter that sets an option of it or a value in its
+    files at the first end of its domain, then each other end of each, one parameter at a time.
+    Each is configured as a candidate of those values would be (:func:`configure`; the other
+    parameters at the first end of theirs, which reach nothing of it), so every destination of a
+    parameter has its one value, as in any candidate; the stage as the problem writes it if no
+    parameter sets anything of it."""
+    reaching = [
+        parameter
+        for parameter in spec.parameters
+        if any(
+            isinstance(destination, (StageDestination, FileDestination))
+            and destination.stage == "reconstruction"
+            and context.sample in destination.samples
+            for destination in parameter.targets
         )
-        for name, values in ends.items()
-        for value in values[1:]
+    ]
+    first = {parameter.name: edges(parameter)[0] for parameter in spec.parameters}
+
+    def stage(values: Mapping[str, Scalar]) -> Stage:
+        assert context.sample is not None
+        return configure(spec, values).samples[context.sample].stages["reconstruction"]
+
+    variants: list[tuple[str, Stage]] = [("", stage(first))]
+    if reaching:
+        shown = ", ".join(f"parameters.{p.name} = {first[p.name]!r}" for p in reaching)
+        variants[0] = (f"{shown}, at the first end of each domain", variants[0][1])
+    variants.extend(
+        (f"parameters.{parameter.name} = {value!r}", stage({**first, parameter.name: value}))
+        for parameter in reaching
+        for value in edges(parameter)[1:]
     )
-    if first:
-        shown = ", ".join(f"{name} = {value!r}" for name, value in first.items())
-        variants[0] = (f"{shown}, as the parameters set them", variants[0][1])
     return variants
 
 
@@ -292,17 +275,14 @@ class DryRuns:
             self._scratch = None
 
 
-def try_reconstruction(
-    context: StageContext, parameters: Sequence[Parameter], runs: DryRuns
-) -> None:
+def try_reconstruction(context: StageContext, spec: ProblemSpec, runs: DryRuns) -> None:
     """Raise :class:`EvaluationContractError` if the job of the reconstruction of ``context``'s
     sample does not take its arguments: a dry run (:class:`DryRuns`) for each of its variants
     (each end of the domain of a parameter that sets one of its options or a value in its files,
     which its options files may read). The ends do not decide every value between them (an
     argument of a few choices: CLD's ``cms``), so each candidate that sets an argument is tried as
     well (:func:`try_candidate`)."""
-    stage = context.stages["reconstruction"]
-    for written, variant in _variants(context, stage, parameters):
+    for written, variant in _variants(context, spec):
         reason = runs.said(context, variant)
         if reason is not None:
             raise EvaluationContractError(

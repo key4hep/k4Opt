@@ -304,6 +304,11 @@ it must select exactly one, so say which (or name each as a target of its own):
   //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
 ```
 
+An element or attribute in a namespace is named without a prefix, which the problem could not
+bind: `//*[local-name()='threshold']`, `@*[local-name()='unit']`; the locations k4opt records and
+the expressions it suggests are written so too. The file may be in any encoding XML allows
+(UTF-8, UTF-16, Latin-1, ...), and is written back in it.
+
 A value is changed only where it exists: the expression must select exactly one element that
 holds text alone (no element, comment or entity in it), or one attribute the element has. One
 that selects nothing, several values, text nodes or a computed value is refused; k4opt creates no element and removes none. Two targets that select one

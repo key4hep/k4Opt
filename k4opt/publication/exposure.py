@@ -166,15 +166,27 @@ def _snapshot_found(
             yield from _snapshot_found(trial["inner"], f"{own}'s inner study's", f"{own}'s inner ")
 
 
+_LITERAL = re.compile(r"'([^']*)'|\"([^\"]*)\"")
+
+
+def _literals(xpath: object) -> object:
+    """The strings an XPath expression writes (``'/home/me/c.xml'`` in
+    ``//c[@source='/home/me/c.xml']``), which may be paths, though the expression is none."""
+    if not isinstance(xpath, str):
+        return xpath
+    return [first or second for first, second in _LITERAL.findall(xpath)]
+
+
 def _without_xpaths(definition: object) -> object:
-    """A problem's ``definition`` without the XPath expression of each value a parameter sets in
-    a file of a stage (``targets.<stage>: {file, xpath}``), which is no path."""
+    """A problem's ``definition`` with each XPath expression of a value a parameter sets in a
+    file of a stage (``targets.<stage>: {file, xpath}``), which is no path, as the strings it
+    writes (:func:`_literals`), which may be."""
     if not isinstance(definition, Mapping) or not isinstance(definition.get("parameters"), Mapping):
         return definition
 
     def target(item: object) -> object:
         if isinstance(item, Mapping) and "xpath" in item:
-            return {key: value for key, value in item.items() if key != "xpath"}
+            return {**item, "xpath": _literals(item["xpath"])}
         return item
 
     parameters = {}
@@ -203,7 +215,8 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
     12's message``). A path that ``study.json`` repeats at a level below is named once; the locator
     of a geometry target, an XPath (``/lccdd/define/constant``), is no path, nor is the XPath
     expression of a value in a file of a stage, in the problem or in ``study.json``'s ``edits``,
-    nor where it lies there."""
+    nor where it lies there; a path written in such an expression as a string
+    (``//calibration[@source='/home/me/calibration.xml']``) is one."""
     found: list[tuple[str, str]] = []
     named: set[str] = set()  # of study.json, at any level
 
@@ -244,7 +257,10 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
             }
         if isinstance(document.get("edits"), list):
             rest["edits"] = [
-                {key: value for key, value in entry.items() if key not in ("xpath", "location")}
+                {
+                    **{k: v for k, v in entry.items() if k not in ("xpath", "location")},
+                    "xpath": _literals(entry.get("xpath")),
+                }
                 if isinstance(entry, Mapping)
                 else entry
                 for entry in document["edits"]

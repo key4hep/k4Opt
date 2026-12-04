@@ -153,9 +153,11 @@ reconstructed. The first dry run of a session writes the input, in about five se
 takes about a second, and a job asked once is not asked again.
 
 - When a session opens, before anything is simulated, each reconstruction that runs is dry-run,
-  with the options and the values in its files that parameters set at the first end of each
-  domain and once for each other end, each in a copy prepared as its run would be (its options
-  files may read those files). A job that refuses an argument refuses the problem:
+  configured as a candidate would configure it: every parameter that sets one of its options or a
+  value in its files at the first end of its domain, then each other end of one parameter at a
+  time; a parameter that sets several options and values gives each the same value, as in any
+  candidate. Each is prepared in a copy as its run would be (its options files may read those
+  files). A job that refuses an argument refuses the problem:
 
       samples.pi0_50gev.reconstruction: the job does not take its arguments: k4run: error:
       argument --cms: invalid choice: '250' (choose from 91, 160, 240, 365)

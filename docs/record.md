@@ -75,8 +75,8 @@ record alone can:
 
 | The stage | `edits` and `edited` |
 | --- | --- |
-| `done`, ran | both, one edit for each of the definition's, in its order, of its file and expression, to its text; no value set twice; each edited file's `source` the file the stage's `files` identifies; none left unopened (`opened: false` fails a stage) |
-| `failed` | none, if it failed before its job was prepared (the copy, or an edit, could not be made), or both, complete, if it failed after |
+| `done`, ran | both, one edit for each of the definition's, in its order, of its file and expression, to its text; no value set twice; each edited file's `source` the file the stage's `files` identifies, which `files` must hold (and the signature signs); `opened` `true`, or `null` where not known (`false` fails a stage) |
+| `failed` | none, if it failed before its job was prepared (the copy, or an edit, could not be made), or both, complete and as checked as a `done` stage's, if it failed after |
 | `blocked`, reused or given as a file | neither: it prepared nothing (a reused stage's record names the record that did) |
 
 Where each value lies in its file and what it held there need the file, which a record is read

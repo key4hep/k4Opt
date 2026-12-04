@@ -121,7 +121,7 @@ def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryR
     so that a misspelt argument costs a second, not a simulation."""
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
-            try_reconstruction(binding.contexts[task.id.sample], problem.spec.parameters, runs)
+            try_reconstruction(binding.contexts[task.id.sample], problem.spec, runs)
 
 
 def _run_reference(run: Mapping[str, Json] | None) -> object:

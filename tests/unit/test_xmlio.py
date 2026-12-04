@@ -18,6 +18,7 @@ from k4opt.xmlio import (
     parse,
     resolve,
     shortest,
+    xml_declaration,
     xml_text,
 )
 
@@ -253,3 +254,53 @@ def test_an_expression_must_compile() -> None:
     with pytest.raises(XmlError, match="is no XPath expression"):
         check_xpath("/a[")
     assert check_xpath(CONE) == CONE
+
+
+NAMESPACED = b"""<settings xmlns="urn:default" xmlns:cfg="urn:configuration">
+  <cfg:threshold cfg:unit="mm">1.0</cfg:threshold>
+  <cfg:threshold>2.0</cfg:threshold>
+</settings>
+"""
+
+
+def test_values_of_namespaced_xml_are_located_and_set_without_prefixes(root: Path) -> None:
+    (root / "ns.xml").write_bytes(NAMESPACED)
+    first = "(//*[local-name()='threshold'])[1]"
+    unit = "//*[local-name()='threshold']/@*[local-name()='unit']"
+    cut, mm = resolve(NAMESPACED, "ns.xml", [first, unit])
+    # where they are needs no prefix, and selects them in the file
+    assert cut.location == "/*[local-name()='settings']/*[local-name()='threshold'][1]"
+    assert (mm.location, mm.attribute) == (cut.location, "{urn:configuration}unit")
+    assert parse(NAMESPACED, "ns.xml").xpath(cut.location)[0].text == "1.0"
+    apply_edits(root, [Edit("ns.xml", first, "7"), Edit("ns.xml", unit, "cm")])
+    written = (root / "ns.xml").read_bytes()
+    assert b'<cfg:threshold cfg:unit="cm">7</cfg:threshold>' in written
+    assert b"<cfg:threshold>2.0</cfg:threshold>" in written
+
+
+def test_an_ambiguous_expression_in_namespaced_xml_is_answered_with_ones_that_work() -> None:
+    with pytest.raises(XmlError, match="selects 2 values") as caught:
+        resolve(NAMESPACED, "ns.xml", ["//*[local-name()='threshold']"])
+    suggested = [line.strip() for line in str(caught.value).splitlines()[1:]]
+    assert suggested == [
+        "//*[local-name()='threshold'][@*[local-name()='unit']='mm']",
+        "/*[local-name()='settings']/*[local-name()='threshold'][2]",
+    ]
+    for expression in suggested:  # each selects its value alone
+        assert len(resolve(NAMESPACED, "ns.xml", [expression])) == 1
+
+
+@pytest.mark.parametrize(
+    ("encoding", "bom"),
+    [("UTF-16BE", ""), ("UTF-16LE", ""), ("UTF-16", "﻿")],
+)
+def test_a_utf_16_document_is_written_back_in_utf_16(root: Path, encoding: str, bom: str) -> None:
+    codec = {"UTF-16": "utf-16-le"}.get(encoding, encoding.lower())
+    text = f'{bom}<?xml version="1.0" encoding="{encoding}"?>\n<a><b>1</b></a>\n'
+    data = text.encode(codec)
+    assert xml_declaration(data) == (True, None)
+    (root / "wide.xml").write_bytes(data)
+    apply_edits(root, [Edit("wide.xml", "/a/b", "2")])
+    written = (root / "wide.xml").read_bytes()
+    assert parse(written, "wide.xml").xpath("/a/b")[0].text == "2"
+    assert len(written) % 2 == 0  # every character two bytes: no lone newline byte appended

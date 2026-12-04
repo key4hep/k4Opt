@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -349,14 +350,17 @@ def _reused(
     return True
 
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
 def _identity_of(value: object, where: str) -> dict[str, object]:
     """``{bytes, sha256}`` of a file a record identifies."""
     item = _mapping(value, where)
     size, sha256 = item.get("bytes"), item.get("sha256")
     if isinstance(size, bool) or not isinstance(size, int) or size < 0:
         raise RecordError(f"{where}.bytes must be a size, got {size!r}")
-    if not isinstance(sha256, str) or len(sha256) != 64:
-        raise RecordError(f"{where}.sha256 must be a SHA-256, got {sha256!r}")
+    if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
+        raise RecordError(f"{where}.sha256 must be 64 hexadecimal digits, got {sha256!r}")
     return {"bytes": size, "sha256": sha256}
 
 
@@ -416,24 +420,28 @@ def _check_edits(
     files = list(dict.fromkeys(edit.file for edit in stage.edits))
     if sorted(edited) != sorted(files):
         raise RecordError(f"{at}: edited {sorted(edited)}, but it edits {sorted(files)}")
-    read = part.get("files")
+    # a stage prepared with its edits identified its job's files: each source must be one of them
+    read = _mapping(part.get("files"), f"{at}: files")
     for file in files:
         where = f"{at}: edited.{file}"
         item = _mapping(edited[file], where)
         source = _identity_of(item.get("source"), f"{where}.source")
         _identity_of(item.get("prepared"), f"{where}.prepared")
         opened = item.get("opened")
-        if opened not in (True, False, None):
+        if opened is not None and not isinstance(opened, bool):
             raise RecordError(f"{where}.opened must be true, false or null, got {opened!r}")
         if opened is False and status == DONE:
             raise RecordError(f"{where}: its program never opened it, but the stage is done")
-        if isinstance(read, Mapping) and isinstance(read.get(f"directory/{file}"), Mapping):
-            original = read[f"directory/{file}"]
-            if {key: original.get(key) for key in ("bytes", "sha256")} != source:
-                raise RecordError(
-                    f"{where}: its source is not the file the stage identifies as "
-                    f"files.directory/{file}"
-                )
+        label = f"directory/{file}"
+        if label not in read:
+            raise RecordError(
+                f"{where}: the stage identifies no files.{label}, the file its copy was made of"
+            )
+        original = _identity_of(read[label], f"{at}: files.{label}")
+        if original != source:
+            raise RecordError(
+                f"{where}: its source is not the file the stage identifies as files.{label}"
+            )
 
 
 def _samples(spec: ProblemSpec, record: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
