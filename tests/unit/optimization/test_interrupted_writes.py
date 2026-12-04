@@ -143,50 +143,107 @@ def _accounted(output: Path, strategy: str, name: str, before: int, where: str) 
         assert len(entries) == before + TRIALS, where
 
 
+LINES = 12
+"""More than the lines an uninterrupted study of :data:`TRIALS` trials writes to its ledger, of
+either problem with either strategy: each interrupted line is a test of its own, so that they run
+at once; those past the last are skipped."""
+
+
+@dataclass(frozen=True)
+class _Clean:
+    """An uninterrupted study an interruption is compared with: its problem, the lines it wrote
+    to its ledger, by event, and how its trials ended."""
+
+    problem: Path
+    writes: list[str]
+    statuses: set[str]
+
+
+@pytest.fixture(scope="module")
+def clean(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str, str], _Clean]:
+    """The uninterrupted study of a problem with a strategy, made once per process for each."""
+    import yaml
+
+    from tests.support.geometry import MINI_GEO
+    from tests.support.software import VIEW
+    from tests.unit.optimization.conftest import problem_document
+
+    made: dict[tuple[str, str], _Clean] = {}
+
+    def of(name: str, strategy: str) -> _Clean:
+        if (name, strategy) in made:
+            return made[name, strategy]
+        root = tmp_path_factory.mktemp(f"{name}-{strategy}")
+
+        def write_problem(**changes: Any) -> Path:
+            path = root / "problem.yaml"
+            path.write_text(yaml.safe_dump(problem_document(**changes)), encoding="utf-8")
+            return path
+
+        make, kind = PROBLEMS[name]
+        problem = make(write_problem)
+        with pytest.MonkeyPatch.context() as patch:  # as the autouse fixture sets it for each test
+            patch.setenv("K4GEO", str(MINI_GEO))
+            patch.setenv("KEY4HEP_STACK", str(VIEW))
+            with _writes(None, "sigterm") as writes:
+                _study(problem, root / "clean", kind, name, strategy)
+            statuses = {t.status for t in load_study(root / "clean").trials}
+        assert len(writes) <= LINES, f"{name} with {strategy} writes {len(writes)} lines"
+        made[name, strategy] = _Clean(problem, list(writes), statuses)
+        return made[name, strategy]
+
+    return of
+
+
+@pytest.mark.parametrize("at", range(LINES))
 @pytest.mark.parametrize("how", ["sigterm", "synced", "sigkill", "torn", "error"])
 @pytest.mark.parametrize("name", list(PROBLEMS))
 def test_an_interrupt_at_any_write_leaves_a_readable_and_resumable_study(
-    tmp_path: Path, write_problem: Callable[..., Path], name: str, how: str, strategy: str
+    tmp_path: Path,
+    clean: Callable[[str, str], _Clean],
+    name: str,
+    how: str,
+    strategy: str,
+    at: int,
 ) -> None:
+    reference = clean(name, strategy)
+    if at >= len(reference.writes):
+        pytest.skip(f"a study of {TRIALS} trials writes {len(reference.writes)} lines")
+    # the problem gives the trials the test means to interrupt
+    statuses = reference.statuses
+    assert statuses >= ({"rejected", "valid"} if name == "rejecting" else {"valid", "invalid"})
     # an ordinary error stops the study with an error of its own (OptimizationError)
     interrupt = {"sigterm": KeyboardInterrupt, "synced": KeyboardInterrupt, "error": Exception}
     stops = interrupt.get(how, Killed)
-    make, kind = PROBLEMS[name]
-    problem = make(write_problem)
-    with _writes(None, how) as writes:
-        _study(problem, tmp_path / "clean", kind, name, strategy)
-    statuses = {t.status for t in load_study(tmp_path / "clean").trials}
-    # the problem gives the trials the test means to interrupt
-    assert statuses >= ({"rejected", "valid"} if name == "rejecting" else {"valid", "invalid"})
-    for at, what in enumerate(writes):
-        output = tmp_path / f"at-{at}"
-        with _writes(at, how), pytest.raises(stops):
-            _study(problem, output, kind, name, strategy)
-        where = f"interrupted at write {at} ({what})"
-        (output / ".lock").unlink(missing_ok=True)  # a kill leaves it
-        if at == 0 and how != "synced":  # its ledger names no study: a resume sets it up
-            with pytest.raises(OptimizationError, match="never set up"):
-                load_study(output)
-            before = 0
-        else:
-            try:
-                read = load_study(output)
-            except Exception as exc:  # pragma: no cover - the failure is the message
-                pytest.fail(f"{where}: load_study refuses the study: {exc}")
-            assert {t.status for t in read.trials} <= {*statuses, "interrupted", "running"}, where
-            before = len(read.trials)
-        left = [] if at == 0 else [e.number for e in ledger(output).entries if e.running]
+    problem, kind = reference.problem, PROBLEMS[name][1]
+    output = tmp_path / f"at-{at}"
+    with _writes(at, how), pytest.raises(stops):
+        _study(problem, output, kind, name, strategy)
+    where = f"interrupted at write {at} ({reference.writes[at]})"
+    (output / ".lock").unlink(missing_ok=True)  # a kill leaves it
+    if at == 0 and how != "synced":  # its ledger names no study: a resume sets it up
+        with pytest.raises(OptimizationError, match="never set up"):
+            load_study(output)
+        before = 0
+    else:
         try:
-            resumed = _study(problem, output, kind, name, strategy, resume=True)
+            read = load_study(output)
         except Exception as exc:  # pragma: no cover - the failure is the message
-            pytest.fail(f"{where}: the resume refuses the study: {exc}")
-        assert "running" not in {t.status for t in resumed.trials}, where
-        final = load_study(output)
-        assert final.to_dict() == resumed.to_dict(), where
-        assert {t.status for t in final.trials} <= {*statuses, "interrupted"}, where
-        # what the interrupted session left running, the resume ended: those, and only those
-        assert [t.number for t in final.trials if t.recovered] == left, where
-        _accounted(output, strategy, name, before, where)
+            pytest.fail(f"{where}: load_study refuses the study: {exc}")
+        assert {t.status for t in read.trials} <= {*statuses, "interrupted", "running"}, where
+        before = len(read.trials)
+    left = [] if at == 0 else [e.number for e in ledger(output).entries if e.running]
+    try:
+        resumed = _study(problem, output, kind, name, strategy, resume=True)
+    except Exception as exc:  # pragma: no cover - the failure is the message
+        pytest.fail(f"{where}: the resume refuses the study: {exc}")
+    assert "running" not in {t.status for t in resumed.trials}, where
+    final = load_study(output)
+    assert final.to_dict() == resumed.to_dict(), where
+    assert {t.status for t in final.trials} <= {*statuses, "interrupted"}, where
+    # what the interrupted session left running, the resume ended: those, and only those
+    assert [t.number for t in final.trials if t.recovered] == left, where
+    _accounted(output, strategy, name, before, where)
 
 
 # --- a strategy that keeps a state of its own ---------------------------------------------------
