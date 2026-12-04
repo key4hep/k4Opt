@@ -166,6 +166,34 @@ def _snapshot_found(
             yield from _snapshot_found(trial["inner"], f"{own}'s inner study's", f"{own}'s inner ")
 
 
+def _without_xpaths(definition: object) -> object:
+    """A problem's ``definition`` without the XPath expression of each value a parameter sets in
+    a file of a stage (``targets.<stage>: {file, xpath}``), which is no path."""
+    if not isinstance(definition, Mapping) or not isinstance(definition.get("parameters"), Mapping):
+        return definition
+
+    def target(item: object) -> object:
+        if isinstance(item, Mapping) and "xpath" in item:
+            return {key: value for key, value in item.items() if key != "xpath"}
+        return item
+
+    parameters = {}
+    for name, parameter in definition["parameters"].items():
+        targets = parameter.get("targets") if isinstance(parameter, Mapping) else None
+        if isinstance(targets, Mapping):
+            parameter = {
+                **parameter,
+                "targets": {
+                    kind: [target(item) for item in value]
+                    if isinstance(value, list)
+                    else target(value)
+                    for kind, value in targets.items()
+                },
+            }
+        parameters[name] = parameter
+    return {**definition, "parameters": parameters}
+
+
 def local_paths(results: StudyResults) -> list[tuple[str, str]]:
     """Each absolute path, outside :data:`PUBLIC_PREFIXES`, that the JSON form of ``results``
     carries, with where it is: in the problem's definition as written (a stage's ``file``, an
@@ -173,7 +201,9 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
     written as an absolute path, ``the study's geometry.externals``) and in the trials, their
     messages and those of their tasks, at every level of a nested study (``trial 3's inner trial
     12's message``). A path that ``study.json`` repeats at a level below is named once; the locator
-    of a geometry target, an XPath (``/lccdd/define/constant``), is no path."""
+    of a geometry target, an XPath (``/lccdd/define/constant``), is no path, nor is the XPath
+    expression of a value in a file of a stage, in the problem or in ``study.json``'s ``edits``,
+    nor where it lies there."""
     found: list[tuple[str, str]] = []
     named: set[str] = set()  # of study.json, at any level
 
@@ -196,7 +226,7 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
         problem = document.get("problem")
         problem = problem if isinstance(problem, Mapping) else {}
         top = study == "the study's"
-        written = problem.get("definition", definition)
+        written = _without_xpaths(problem.get("definition", definition))
         where = "the problem's definition" if top else f"{study} problem.definition"
         scan(written, where, ".", once=True)
         rest = {key: value for key, value in document.items() if key != "problem"}
@@ -212,6 +242,13 @@ def local_paths(results: StudyResults) -> list[tuple[str, str]]:
                     for target in geometry["targets"]
                 ],
             }
+        if isinstance(document.get("edits"), list):
+            rest["edits"] = [
+                {key: value for key, value in entry.items() if key not in ("xpath", "location")}
+                if isinstance(entry, Mapping)
+                else entry
+                for entry in document["edits"]
+            ]
         scan(rest, study, once=True)
         listed = data.get("trials")
         for trial in listed if isinstance(listed, list) else ():
