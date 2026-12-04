@@ -111,10 +111,10 @@ jobs:
           -p pytest_split.plugin --splits "${SHARDS}" --group "${SHARD}"
           --durations-path tests/integration/durations.json
 
-      # also after a failed test (pytest-cov writes the report); not from nightly or manual runs,
-      # which would report the same commit again, on another stack
+      # also after a failed test (pytest-cov writes the report); from nightly and manual runs, the
+      # only ones of these tests: Codecov adds it to the unit tests' coverage of the same commit
       - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        if: ${{ !cancelled() }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -123,7 +123,7 @@ jobs:
           flags: integration
 
       - name: Upload test results to Codecov
-        if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        if: ${{ !cancelled() }}
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
