@@ -44,8 +44,9 @@ class Keeper:
         self._snapshot = taken.path.name
         if os.path.realpath(self.directory).startswith("/afs/"):
             self._warn(
-                f"{self.directory} keeps private copies of local code and inputs; on AFS its "
-                "access list decides who can read them (fs listacl), not its permissions"
+                f"{self.directory} keeps private copies of local code and inputs (and strategy/ "
+                "the state a strategy of one's own keeps); on AFS the access list decides who "
+                "can read them (fs listacl), not their permissions"
             )
         self._say(list(taken.problems))
 

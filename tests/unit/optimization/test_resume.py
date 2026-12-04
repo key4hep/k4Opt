@@ -917,7 +917,9 @@ def test_a_study_whose_setup_was_cut_short_resumes(
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     with monkeypatch.context() as patched:  # killed once study.json is written
-        patched.setattr(LedgerWriter, "create", lambda *args: (_ for _ in ()).throw(Crash))
+        patched.setattr(
+            LedgerWriter, "create", lambda *args, **kwargs: (_ for _ in ()).throw(Crash)
+        )
         with pytest.raises(Crash):
             run(problem, output, 1, seed=1)
     (output / ".lock").unlink(missing_ok=True)  # a kill leaves it

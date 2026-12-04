@@ -1,9 +1,10 @@
 """Publish complete files (JSON records, exports) atomically: without replacing an existing
-destination (:func:`publish`), or, for the one file that is rewritten (a publication's catalog),
-replacing it whole (:func:`replace`)."""
+destination (:func:`publish`), or replacing it whole (:func:`replace`); and make a new entry of a
+directory durable (:func:`sync_directory`)."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -64,8 +65,9 @@ def publish(path: Path, text: str | bytes, private: bool = False) -> None:
         staged.unlink(missing_ok=True)
 
 
-def replace(path: Path, text: str, private: bool = False) -> None:
-    """Write ``text`` (UTF-8) as :func:`publish` does, then move it over ``path``, which may exist.
+def replace(path: Path, text: str | bytes, private: bool = False) -> None:
+    """Write ``text`` (UTF-8, or the bytes as they are) as :func:`publish` does, then move it over
+    ``path``, which may exist.
 
     A reader of ``path`` sees the file before or after, whole, never a part of either: the rename
     is atomic within the directory (also on EOS and AFS), and the bytes are on disk before it. A
@@ -78,3 +80,24 @@ def replace(path: Path, text: str, private: bool = False) -> None:
         os.replace(staged, path)
     finally:
         staged.unlink(missing_ok=True)
+
+
+UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})
+"""What ``fsync`` of a directory gives where the filesystem cannot sync one at all (POSIX:
+``EINVAL`` for a file that does not support synchronization): nothing is lost by it."""
+
+
+def sync_directory(directory: Path) -> None:
+    """Make the entries just created, renamed or removed in ``directory`` durable: fsync of the
+    directory, which local filesystems, AFS and EOS all accept (measured on lxplus). A
+    filesystem that cannot sync a directory at all (:data:`UNSUPPORTED`) is no error; any other
+    failure, to open the directory or to sync it (``EIO``, ``ENOSPC``, ``EDQUOT``), means the
+    entries may not be durable, and raises :class:`OSError`, so that nothing is built on them."""
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    except OSError as exc:
+        if exc.errno not in UNSUPPORTED:
+            raise
+    finally:
+        os.close(descriptor)

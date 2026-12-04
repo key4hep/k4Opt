@@ -26,6 +26,7 @@ from typing import Any, Literal
 from k4opt.evaluation import EvaluatorProtocol
 from k4opt.execution import Activity, EvaluationSession
 from k4opt.frozen import same_json
+from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._custom import Custom
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._identity import (
@@ -274,14 +275,17 @@ def _run_study(
         else:
             _refuse_used(directory, LOCK_NAME)  # again, now that no one else can start here
             write_study(directory, document)
-        ledger, cut = open_ledger(directory, document, resume)
+        states = custom is not None and capable(custom.strategy)
+        ledger, cut = open_ledger(directory, document, resume, states)
         try:
             if cut:
                 warn(f"{ledger.path}: a line a killed process cut short was removed")
             keeper = Keeper(directory, warn)
             # before any trial runs, or a resume recovers one
             keeper.open(identity, None if custom is None else custom.kept())
-            study = OpenStudy(directory, document, scope, ledger, warn, keeper=keeper)
+            study = OpenStudy(
+                directory, document, scope, ledger, warn, keeper=keeper, custom=custom
+            )
             tree = Tree(
                 session,
                 study,

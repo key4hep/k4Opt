@@ -3,9 +3,10 @@ any strategy.
 
 A study directory holds ``study.json``, written once with what the study is made with
 (:func:`new_document`), its ledger ``trials.jsonl`` (:mod:`._ledger`), a ``.lock`` while a process
-works on the study (:mod:`._lock`), and a ``trial-NNNNNN`` directory for each trial that got as
-far as its evaluation, laid out as ``k4opt evaluate`` lays out its output; a trial whose
-candidate an evaluator rejected, or a malformed proposal, has none.
+works on the study (:mod:`._lock`), for a strategy that keeps a state of its own the state it
+committed last in ``strategy/`` (:mod:`._checkpoint`), and a ``trial-NNNNNN`` directory for
+each trial that got as far as its evaluation, laid out as ``k4opt evaluate`` lays out its
+output; a trial whose candidate an evaluator rejected, or a malformed proposal, has none.
 :func:`check_record` refuses the record of a trial that is not its study's, by the comparison of
 :mod:`._identity`. A file that only candidates name (a ``ref`` parameter) is not known before they
 do: each record must read it as every earlier record of the study did

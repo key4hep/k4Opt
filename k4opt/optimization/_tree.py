@@ -55,6 +55,7 @@ from typing import Any
 
 from k4opt.execution import WAIT, EvaluationSession, Rejected, RunOutcome, RunRequest, Wait
 from k4opt.frozen import same_json
+from k4opt.optimization._checkpoint import restored
 from k4opt.optimization._custom import Custom
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter, NotSetUpError
 from k4opt.optimization._proposal import (
@@ -141,15 +142,15 @@ def _shares(scope: StudyScope) -> bool:
 
 
 def open_ledger(
-    directory: Path, document: Mapping[str, Any], resume: bool
+    directory: Path, document: Mapping[str, Any], resume: bool, states: bool = False
 ) -> tuple[LedgerWriter, bool]:
     """The ledger of the study ``document`` describes in ``directory`` to write, committed to its
-    strategy: made for a new study; for a resumed one opened, a line a killed process cut short
-    removed (then ``True``), or made if the process that made the study stopped before it made
-    its ledger (nothing ran in it)."""
+    strategy, which keeps a state of its own if ``states``: made for a new study; for a resumed
+    one opened, a line a killed process cut short removed (then ``True``), or made if the process
+    that made the study stopped before it made its ledger (nothing ran in it)."""
     study, strategy = document["id"], strategy_digest(document["strategy"])
     if not resume:
-        return LedgerWriter.create(directory, study, strategy), False
+        return LedgerWriter.create(directory, study, strategy, states=states), False
     try:
         return LedgerWriter.open(directory, study, strategy)
     except NotSetUpError:
@@ -159,7 +160,7 @@ def open_ledger(
                 "without it"
             ) from None
     (directory / LEDGER_NAME).unlink(missing_ok=True)  # not one line of it was written
-    return LedgerWriter.create(directory, study, strategy), False
+    return LedgerWriter.create(directory, study, strategy, states=states), False
 
 
 class Tree:
@@ -206,20 +207,20 @@ class Tree:
         to ask for: new ones, or with ``total`` as many as the study runs in all, those that ran
         or go on counted (those an interruption stopped not). A resumed study is read first, so
         that nothing changes on a tree that does not hold up: every trial and its study of the
-        level below, checked to their records. Then the session begins in its ledger, the trials
-        it left running are recovered (``progress``), the strategy is made and told every
-        proposal and ending the ledger holds, in order (:func:`~._trials.replay`), and each trial
-        that stands for a study of the level below is opened again. ``made`` is its strategy,
-        if it was made already."""
+        level below, checked to their records, and its strategy made (``made``, if it was made
+        already), which, if it keeps a state of its own, is given the state it committed last
+        (:func:`~._checkpoint.restored`): a strategy that cannot be made as it was changes
+        nothing. Then the session begins in its ledger, the trials it left running are recovered
+        (``progress``), the strategy is told every proposal and ending the ledger holds, in order
+        (:func:`~._trials.replay`; for one that keeps a state, those after the state it
+        committed, each committed as it took it, and then the states it no longer needs
+        removed), and each trial that stands for a study of the level below is opened again."""
         results: list[TrialResult] = []
         if resume:
             if study.scope.nested:
                 ledger = study.ledger.ledger
                 results_of(study.directory, study.document, study.scope, ledger)
             results = check_trials(study)
-        study.ledger.session(now())
-        if resume:
-            results = recover(study, results, progress)
         if made is None:
             made = open_strategy(
                 study.document["strategy"],
@@ -227,8 +228,18 @@ class Tree:
                 study=study.document["id"],
                 custom=self._custom,
             )
+        try:  # refused before anything is written: a strategy made otherwise than it was
+            study.states, since = restored(made, study.ledger.ledger, study.directory, self._warn)
+        except OptimizationError as exc:
+            raise OptimizationError(f"{study.document['name']}: {exc}") from exc
+        study.ledger.session(now())
+        if resume:
+            results = recover(study, results, progress)
         study.strategy = made
-        replay(study, results)
+        replay(study, results, since)  # each event it took committed, if it keeps a state
+        if study.states is not None:
+            committed = study.ledger.committed
+            study.states.prune(None if committed is None else committed[1])
         # resumed too: what its trials share may never have been made, or be gone since
         held = study.scope.level > 0 and _shares(study.scope)
         node = _Node(study, budget, held=held)
@@ -351,6 +362,7 @@ class Tree:
                     f"{study.document['name']}: the strategy waits for a trial to end, but none "
                     "of the study's trials is under way"
                 )
+            study.commit(changed_only=True)  # what it did as it decided to wait, if anything
             return WAIT
         try:
             given, note = recordable(answer)
@@ -375,7 +387,7 @@ class Tree:
             if node is self._root:
                 self._progress(result)
             return None
-        study.ledger.proposed(number, values, note)
+        study.decided(lambda state: study.ledger.proposed(number, values, note, state))
         told_proposed(study, number)
         self._exhausted(node)  # its last proposal: kept as such at once, whatever the budget
         if study.scope.nested:
@@ -468,40 +480,35 @@ class Tree:
         answered so when ``asked``, or says it after a proposal or an ending it was told (its
         last proposal, or a result that ends its search), whether or not it is asked again; once
         only. Asked after every call that tells a strategy of one's own something, it is where
-        what it runs and reads is checked again (:meth:`_unchanged`), before anything it decided
-        from them is kept."""
+        what it runs and reads is checked again (:meth:`~._trials.OpenStudy.unchanged`), before
+        anything it decided from them is kept. ``exhausted`` is asked, never changes the
+        strategy: a decision it says is kept with the state the strategy has."""
         study = node.study
         assert study.strategy is not None
         try:
             said = asked or exhausted(study.strategy)
         except OptimizationError as exc:
             raise OptimizationError(f"{study.document['name']}: {exc}") from exc
-        self._unchanged(study)
+        study.unchanged()
         if not said:
             node.exhausted = study.ledger.exhausted
             return
         if not study.ledger.exhausted:
-            study.ledger.exhaust()
+            study.decided(study.ledger.exhaust)
         node.exhausted = True
 
-    def _unchanged(self, study: OpenStudy) -> None:
-        """Refuse to go on with a strategy of one's own whose code or files changed since the
-        session began (:meth:`~._custom.Custom.changed`): what it decided from them (that it is
-        exhausted, what it learnt as it was told a trial) is no part of the study. The trials the
-        ledger kept stay; a resume with what the study was made with goes on from them."""
-        changed = [] if self._custom is None else self._custom.changed()
-        if changed:
-            raise OptimizationError(
-                f"{study.document['name']}: the strategy is asked nothing more: "
-                f"{', '.join(changed)} changed since the session began, so what it decides from "
-                "them would be no part of the study; resume the study with the strategy it was "
-                "made with"
-            )
-
     def close(self) -> None:
-        """Nothing runs any more: end the trials still under way as interrupted, in number order
-        (one that cannot be is left running for a resume, as a parent trial is), and close the
-        ledgers of the studies below."""
+        """Nothing runs any more: end the trials still under way as interrupted, or kept with
+        the record each published, in number order (one that cannot be is left running for a
+        resume, as a parent trial is), and close the ledgers of the studies below.
+
+        Trials are under way here only when something stopped the run, which may be a strategy
+        that failed halfway through a call, or was interrupted in one: no strategy is told
+        anything any more, nor is its state committed (:meth:`~._trials.OpenStudy.detach`). What
+        the ledger keeps here, a resume tells the strategy, made from the state it committed
+        before."""
+        for node in self._nodes.values():
+            node.study.detach()
         for node in self._nodes.values():
             for number in sorted(node.in_flight):
                 with contextlib.suppress(Exception):  # one that cannot be ended: --resume
