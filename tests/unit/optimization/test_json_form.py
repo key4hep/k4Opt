@@ -69,6 +69,22 @@ def test_a_study_reads_back_from_its_json_form_as_it_is(
     assert (back.directory, back.warnings, back.study_path) == (None, (), None)
     assert back.record_path(back.trials[0]) is None
     assert back.to_json() == study.to_json()  # the same form again
+    for ours, theirs in zip(study.trials, back.trials, strict=True):
+        assert (theirs.tasks, theirs.measurements) == (ours.tasks, ours.measurements)
+
+
+def test_the_tasks_of_a_trial_read_back_in_plan_order_whatever_the_order_of_their_keys(
+    tmp_path: Path, mixed_problem: Path
+) -> None:
+    run(mixed_problem, tmp_path / "s", 4)
+    study = load_study(tmp_path / "s")
+    data = json.loads(study.to_json())
+    for trial in data["trials"]:  # JSON gives the keys of an object no order
+        tasks = reversed(list(trial["tasks"].items()))
+        trial["tasks"] = {label: dict(reversed(list(task.items()))) for label, task in tasks}
+    back = StudyResults.from_dict(data)
+    assert [list(t.tasks) for t in back.trials] == [list(t.tasks) for t in study.trials]
+    assert back.to_json() == study.to_json()
 
 
 def test_the_programs_of_the_stack_leave_by_content_and_read_back(
@@ -156,24 +172,24 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "another objective": (
         lambda d: _valid(d)["assessment"]["objectives"][0].update(direction="maximize"),
-        "is not the objective",
+        "measurements judge it",
     ),
     "an objective value of a failed trial": (
         lambda d: _failed(d)["assessment"].update(objectives=_valid(d)["assessment"]["objectives"]),
-        "are given, but the trial is failed",
+        "measurements judge it",
     ),
-    "a limit less": (lambda d: _valid(d)["assessment"]["limits"].clear(), "one of each"),
+    "a limit less": (lambda d: _valid(d)["assessment"]["limits"].clear(), "measurements judge it"),
     "another limit": (
         lambda d: _valid(d)["assessment"]["limits"][0].update(limit=1),
-        "has limit 1, but the limit test.trade_off/analysis/a:max judges limit 400",
+        "measurements judge it",
     ),
     "a verdict its limits do not give": (
         lambda d: _valid(d)["assessment"].update(feasible=not _valid(d)["assessment"]["feasible"]),
-        "its limits give",
+        "measurements judge it",
     ),
     "a text where a number is": (
         lambda d: _valid(d)["assessment"]["objectives"][0].update(value="1"),
-        "not a number",
+        "measurements judge it",
     ),
     "another front": (lambda d: d.update(pareto=[]), "the front of its trials"),
     "a flag off the front": (
@@ -196,21 +212,104 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "a verdict its value does not give": (
         lambda d: _limits(_valid(d)).update(satisfied=not _limits(_valid(d))["satisfied"]),
-        "judges satisfied",
+        "measurements judge it",
     ),
     "a margin its value does not give": (
         lambda d: _limits(_valid(d)).update(margin=-_limits(_valid(d))["margin"] - 1),
-        "judges margin",
+        "measurements judge it",
     ),
     "a value beyond the limit called satisfied": (
         lambda d: _limits(_valid(d)).update(value=1500.0),
-        "judges",
+        "measurements judge it",
     ),
     "a judged value of a failed trial": (
         lambda d: _limits(_failed(d)).update(value=1.0, satisfied=True),
-        "judges value None",
+        "measurements judge it",
+    ),
+    # what the trial's tasks hold, checked as a record's are
+    "a measurement an objective reads, changed": (
+        lambda d: _measured(_valid(d)).update(value=_measured(_valid(d))["value"] + 1),
+        "measurements judge it",
+    ),
+    "a task less": (lambda d: _valid(d)["tasks"].pop("geometry"), "not the tasks of its plan"),
+    "a task more": (
+        lambda d: _valid(d)["tasks"].update(extra=_valid(d)["tasks"]["geometry"]),
+        "not the tasks of its plan",
+    ),
+    "a diagnostic called required": (
+        lambda d: _evaluation(_valid(d)).update(required=False),
+        "its plan says True",
+    ),
+    "an evaluation that ran though the geometry failed": (
+        lambda d: _valid(d)["tasks"]["geometry"].update(status="failed", message="no"),
+        "makes it blocked by",
+    ),
+    "a blocked evaluation that measured": (
+        lambda d: _evaluation(_valid(d)).update(status="blocked", message="not run"),
+        "yet it measured",
+    ),
+    "a measurement on the geometry": (
+        lambda d: _valid(d)["tasks"]["geometry"].update(measurements=[_measured(_valid(d))]),
+        "geometry that is done, yet it measured",
+    ),
+    "a metric measured twice": (
+        lambda d: _evaluation(_valid(d))["measurements"].append(_measured(_valid(d))),
+        "measure a metric twice",
+    ),
+    "a unit its evaluator does not declare": (
+        lambda d: _measured(_valid(d)).update(unit="m"),
+        "declares 'mm'",
+    ),
+    "a valid evaluation without its objective's metric": (
+        lambda d: _evaluation(_valid(d))["measurements"].pop(0),
+        "without required metric",
+    ),
+    "an evaluation the status of which its trial does not take": (
+        lambda d: _evaluation(_valid(d)).update(status="invalid", message="no"),
+        "its required tasks make it invalid",
+    ),
+    "a message its tasks do not give": (
+        lambda d: _failed(d).update(message="something else"),
+        "its required tasks make it failed",
+    ),
+    "an evaluation that reused an output": (
+        lambda d: _evaluation(_valid(d)).update(reused=True),
+        "reused another stage's output",
+    ),
+    "a memory of another form": (
+        lambda d: _evaluation(_valid(d)).update(peak_memory_bytes={"process": -1, "program": 1}),
+        "no number of bytes",
+    ),
+    "a task without a status a task has": (
+        lambda d: _evaluation(_valid(d)).update(status="done"),
+        "not how a evaluator ends",
+    ),
+    "a measurement that is none": (
+        lambda d: _measured(_valid(d)).update(uncertainty=-1.0),
+        "is no measurement",
+    ),
+    "tasks without a record": (
+        lambda d: _valid(d).update(
+            status="interrupted",
+            outcome="interrupted",
+            record=None,
+            assessment=None,
+            elapsed_seconds=None,
+            pareto=False,
+        ),
+        "are given, but the trial is interrupted",
     ),
 }
+
+
+def _evaluation(trial: dict[str, Any]) -> dict[str, Any]:
+    task: dict[str, Any] = trial["tasks"]["test.trade_off"]
+    return task
+
+
+def _measured(trial: dict[str, Any]) -> dict[str, Any]:
+    """The measurement of ``a``, the metric the objective and the constraint read."""
+    return next(m for m in _evaluation(trial)["measurements"] if m["metric"] == "a")
 
 
 def _limits(trial: dict[str, Any]) -> dict[str, Any]:

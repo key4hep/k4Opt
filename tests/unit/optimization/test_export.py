@@ -357,16 +357,24 @@ def test_the_exports_and_the_trial_view_list_what_the_diagnostics_left_out(
     exported = json.loads(study.to_json())["trials"]
     for trial, row, data in zip(study.trials, rows, exported, strict=True):
         assert trial.status == "valid"
-        assert [dict(d) for d in trial.diagnostics] == summary(output, trial.number)["diagnostics"]
-        assert data["diagnostics"] == [dict(d) for d in trial.diagnostics]
+        listed = [
+            {"task": d.label, "status": d.status, "message": d.message} for d in trial.diagnostics
+        ]
+        assert listed == summary(output, trial.number)["diagnostics"]
+        exported_tasks = data["tasks"]  # the JSON form holds every task, diagnostics included
+        assert [
+            {"task": label, "status": task["status"], "message": task["message"]}
+            for label, task in exported_tasks.items()
+            if not task["required"] and task["status"] not in ("done", "valid")
+        ] == listed
         assert row["diagnostics"] == str(len(trial.diagnostics))
         out = io.StringIO()
         render_trial(study, trial, out)
         shown = [line for line in out.getvalue().splitlines() if line.startswith("diagnostics:")]
         if trial.diagnostics:
             (entry,) = trial.diagnostics
-            assert entry["task"] == "check" and entry["status"] == "failed"
-            assert shown == [f"{'diagnostics:':{LABEL}}check failed: {entry['message']}"]
+            assert entry.label == "check" and entry.status == "failed"
+            assert shown == [f"{'diagnostics:':{LABEL}}check failed: {entry.message}"]
         else:
             assert shown == []
     assert {row["diagnostics"] for row in rows} == {"0", "1"}  # both ways, to mean much

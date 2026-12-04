@@ -176,7 +176,7 @@ def task_graph(
     times = {} if results is None else _times(results)
     failures: dict[str, list[int]] = {}  # a level below runs no diagnostic
     for trial in results.trials if results is not None else ():
-        for label in dict.fromkeys(str(entry["task"]) for entry in trial.diagnostics):
+        for label in dict.fromkeys(entry.label for entry in trial.diagnostics):
             failures.setdefault(label, []).append(trial.number)
     called = names(spec)
     sets: dict[TaskId, list[tuple[str, str]]] = {}  # (what, parameter name) by task

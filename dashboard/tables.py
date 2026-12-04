@@ -373,9 +373,9 @@ def task_trials(results: StudyResults, node: GraphNode) -> list[Row]:
         if node.seconds:  # the trial's own run, not those of the study it stands for
             row["Time [s]"] = node.seconds.get((trial.number,))
         if not node.required:
-            ended = next((d for d in trial.diagnostics if d.get("task") == node.id), None)
-            row["Did not succeed"] = None if ended is None else ended.get("status")
-            row["Message"] = None if ended is None else ended.get("message")
+            ended = next((d for d in trial.diagnostics if d.label == node.id), None)
+            row["Did not succeed"] = None if ended is None else ended.status
+            row["Message"] = None if ended is None else ended.message
         rows.append(row)
     return rows if any(len(row) > 2 for row in rows) else []
 
@@ -416,8 +416,7 @@ def trial_stages(trial: TrialResult) -> list[Row]:
 def trial_diagnostics(trial: TrialResult) -> list[Row]:
     """Each diagnostic of ``trial`` that did not succeed: how it ended, and why."""
     return [
-        {"Diagnostic": d.get("task"), "Status": d.get("status"), "Message": d.get("message")}
-        for d in trial.diagnostics
+        {"Diagnostic": d.label, "Status": d.status, "Message": d.message} for d in trial.diagnostics
     ]
 
 

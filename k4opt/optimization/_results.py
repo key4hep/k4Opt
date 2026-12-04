@@ -15,14 +15,14 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, NoReturn
+from typing import Any, NoReturn
 
-from k4opt.evaluation import EvaluationContractError, Measurement, Scalar
+from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
 from k4opt.optimization._identity import digest
-from k4opt.optimization._scope import StudyScope, limit_names
+from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._strategy import derived
 from k4opt.optimization._study import (
     STUDY_NAME,
@@ -34,17 +34,27 @@ from k4opt.optimization._study import (
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import (
     CandidateError,
-    Constraint,
     Criteria,
-    Objective,
+    MetricRef,
     ProblemConfigError,
     ProblemSpec,
     parse_problem,
 )
 from k4opt.problem.candidate import validate_value
-from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, Limit, ObjectiveValue, RecordError
-from k4opt.record.assess import judge_limit
-from k4opt.record.read import seconds
+from k4opt.problem.contract import Demands, check_bindings, check_entries, check_measurements
+from k4opt.problem.plan import Kind, Plan, TaskId, level_plan
+from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, RecordedTask, RecordError
+from k4opt.record.assess import judge_tasks
+from k4opt.record.read import peak, seconds
+from k4opt.record.results import (
+    DONE,
+    TaskResult,
+    candidate_message,
+    candidate_status,
+    recorded_diagnostics,
+    settle,
+    valid_measurements,
+)
 from k4opt.software import Build, SoftwareError
 
 RESULTS_FORMAT = "k4opt.study-results/1"
@@ -81,11 +91,14 @@ class TrialResult:
     each is satisfied; feasibility) is that of the record, ``None`` without one. ``record`` and
     ``sha256`` identify the
     ``summary.json`` read, which is ``trial-NNNNNN/summary.json`` in the study directory
-    (:meth:`StudyResults.record_path`); ``elapsed_seconds`` (the whole evaluation) and
-    ``stage_seconds`` (each stage that ran, by label: ``gamma/simulation``; not one that reused
-    the output of another) are the wall-clock times it records, no estimate. ``diagnostics``
-    holds, as the record does, each diagnostic that did not succeed (``task``, ``status``,
-    ``message``): what the status leaves out. ``recovered``
+    (:meth:`StudyResults.record_path`); ``elapsed_seconds`` is the wall-clock time of the whole
+    evaluation it records, no estimate. ``tasks`` holds each task of the record as it is read back
+    (:class:`~k4opt.record.RecordedTask`), by label (``geometry``, ``gamma/simulation``,
+    ``gamma/calo.photon``), in plan order: how it ended, whether it is required, its time and
+    peak memory, and an evaluation's own measurements, whatever its status; empty without a
+    record. :attr:`measurements` are those of its valid evaluations, :attr:`stage_seconds` and
+    :attr:`diagnostics` what its tasks say of the stages that ran and of the diagnostics that did
+    not succeed. ``recovered``
     marks a trial a resume finished. A trial that stands for a study of the level below holds
     that study (``inner``) and the best trial of it, evaluated again for its record (``selected``:
     ``study``, ``trial`` and the ``values`` it adds to the candidate); it is ``unscored``, with
@@ -100,17 +113,52 @@ class TrialResult:
     sha256: str | None = None
     message: str | None = None
     elapsed_seconds: float | None = None
-    stage_seconds: Mapping[str, float] = field(default_factory=lambda: FrozenMap({}))
+    tasks: Mapping[str, RecordedTask] = field(default_factory=lambda: FrozenMap({}))
     recovered: bool = False
-    diagnostics: tuple[Mapping[str, str | None], ...] = ()
     selected: Mapping[str, Json] | None = None
     inner: StudyResults | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "candidate", FrozenMap(self.candidate))
-        object.__setattr__(self, "stage_seconds", FrozenMap(self.stage_seconds))
-        diagnostics = tuple(FrozenMap(entry) for entry in self.diagnostics)
-        object.__setattr__(self, "diagnostics", diagnostics)
+        object.__setattr__(self, "tasks", FrozenMap(self.tasks))
+
+    @property
+    def measurements(self) -> Mapping[MetricRef, Measurement]:
+        """Every measurement of each ``valid`` evaluation of the trial, by the reference of its
+        metric (``[sample/]evaluator/stage/metric``), in plan order, whatever the trial's status:
+        an ``invalid`` or ``failed`` trial keeps those of the evaluations that were valid. The
+        values an ``invalid`` or ``failed`` evaluation returned are only in its task
+        (:attr:`tasks`); a trial without a record has none."""
+        return valid_measurements(self.tasks)
+
+    def measurement(self, ref: MetricRef | str) -> Measurement | None:
+        """The measurement of the metric ``ref`` (a :class:`~k4opt.problem.MetricRef`, or its
+        label: ``gamma/calo.photon/simulation/ecal_barrel.fired_cells``) by a ``valid``
+        evaluation of the trial; ``None`` if there is none, never 0."""
+        if isinstance(ref, MetricRef):
+            return self.measurements.get(ref)
+        return next((m for key, m in self.measurements.items() if key.label == ref), None)
+
+    @property
+    def stage_seconds(self) -> Mapping[str, float]:
+        """The wall-clock time of each stage that ran, by label (``gamma/simulation``), as the
+        record holds it: not of one that reused the output of another, nor of one that did not
+        run."""
+        return FrozenMap(
+            {
+                label: task.elapsed_seconds
+                for label, task in self.tasks.items()
+                if task.id.kind is Kind.STAGE
+                and not task.reused
+                and task.elapsed_seconds is not None
+            }
+        )
+
+    @property
+    def diagnostics(self) -> tuple[RecordedTask, ...]:
+        """Each task that is not required and did not succeed, in plan order: what the status
+        leaves out."""
+        return recorded_diagnostics(self.tasks)
 
     @property
     def feasible(self) -> bool | None:
@@ -142,9 +190,8 @@ class TrialResult:
             "candidate": dict(self.candidate),
             "assessment": None if self.assessment is None else self.assessment.to_dict(),
             "elapsed_seconds": self.elapsed_seconds,
-            "stage_seconds": dict(self.stage_seconds),
             "message": self.message,
-            "diagnostics": [dict(entry) for entry in self.diagnostics],
+            "tasks": {label: task.to_dict() for label, task in self.tasks.items()},
             "record": None if self.record is None else {"id": self.record, "sha256": self.sha256},
             "selected": None if self.selected is None else thaw(self.selected),
             "inner": None if self.inner is None else self.inner.to_dict(),
@@ -251,12 +298,17 @@ class StudyResults:
     def from_dict(cls, data: object) -> StudyResults:
         """The study whose JSON form (:meth:`to_dict`) ``data`` is, checked.
 
-        What is checked is the form, not the measurements, whose records it does not hold: the
-        identity digest of its ``study.json`` (so its problem definition is the study's), each
-        trial's status, outcome, candidate, assessment and record against the problem and each
-        other, and the outcome counts and the Pareto front, recomputed. Raises
-        :class:`OptimizationError` naming what does not hold up. The study has no ``directory``
-        and no ``warnings``.
+        What is checked is what the form holds, never more than a record is checked
+        (``docs/optimization.md``): the identity digest of its ``study.json`` (so its problem
+        definition and its evaluators' declarations are the study's); each trial's status,
+        outcome, candidate and record; its tasks against the plan of its level (any order of
+        their keys), each blocked exactly when a task it reads did not succeed, their
+        measurements against what their evaluators declare and a valid one must carry, and the
+        trial's status and message against its required tasks; its assessment, judged again from
+        those measurements; and the outcome counts and the Pareto front, recomputed. That the
+        measurements were made as they say only the records show, which the form does not hold.
+        Raises :class:`OptimizationError` naming what does not hold up. The study has no
+        ``directory`` and no ``warnings``.
         """
         return _from_dict(data)
 
@@ -335,27 +387,20 @@ def record_of(
         raise OptimizationError(f"{where} has no record id")
     check_candidate_files(read, summary, number)
     try:
-        assessment = CheckedRecord.from_summary(scope.spec, summary).assessment
+        checked = CheckedRecord.from_summary(scope.spec, summary)
     except RecordError as exc:
         raise OptimizationError(f"{where}: {exc}") from None
-    timed = {  # every time was checked by from_summary; a stage that reused an output ran nothing
-        f"{sample}/{stage}": seconds(entry.get("elapsed_seconds"), stage)
-        for sample, part in summary["samples"].items()
-        for stage, entry in part["stages"].items()
-        if "reused" not in entry
-    }
     references = [parameter.name for parameter in scope.spec.parameters]
     result = TrialResult(
         number=number,
-        status=summary["status"],
+        status=str(checked.status),
         candidate={key: summary["candidate"][key] for key in references},
-        assessment=assessment,
+        assessment=checked.assessment,
         record=summary["id"],
         sha256=hashlib.sha256(data).hexdigest(),
-        message=summary.get("message"),
-        elapsed_seconds=seconds(summary.get("elapsed_seconds"), "elapsed_seconds"),
-        stage_seconds={stage: seconds for stage, seconds in timed.items() if seconds is not None},
-        diagnostics=summary["diagnostics"],  # checked by from_summary
+        message=checked.message,
+        elapsed_seconds=checked.elapsed_seconds,
+        tasks=checked.tasks,
         selected=selected,
     )
     return result, warnings
@@ -564,9 +609,8 @@ _TRIAL = (
     "candidate",
     "assessment",
     "elapsed_seconds",
-    "stage_seconds",
     "message",
-    "diagnostics",
+    "tasks",
     "record",
     "selected",
     "inner",
@@ -575,11 +619,22 @@ _TRIAL = (
 _RECORDED = ("valid", "invalid", "failed")  # with a record, always; an error trial may have one
 _UNRECORDED = ("rejected", "malformed", "unscored", "interrupted", "running")  # never
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_OBJECTIVE = tuple(f.name for f in fields(ObjectiveValue))
-_LIMIT = tuple(f.name for f in fields(Limit))
+_TASK = (
+    "status",
+    "required",
+    "message",
+    "elapsed_seconds",
+    "peak_memory_bytes",
+    "reused",
+    "measurements",
+)
+_MEASUREMENT = ("stage", "metric", "value", "unit", "uncertainty")
+_STATUSES = {  # how a task of each kind can end, as a record says
+    Kind.GEOMETRY: (DONE, Status.FAILED),
+    Kind.STAGE: (DONE, Status.FAILED, Status.BLOCKED),
+    Kind.EVALUATOR: tuple(Status),
+}
 _MISSING = object()  # a parameter a candidate gives no value
-
-_BOUNDS: tuple[Literal["min", "max"], ...] = ("min", "max")  # in the order of limit_names
 
 
 def _refuse(where: str, problem: str) -> NoReturn:
@@ -629,13 +684,14 @@ def _from_dict(data: object) -> StudyResults:
     scope = recorded_scope(document)  # its identity digest is that of its parts
     if portable(document) != document:
         _refuse("study", "holds more of study.json than its JSON form keeps")
+    declared = _Declared.of(study, scope)
     entries = form["trials"]
     if not isinstance(entries, tuple):
         _refuse("trials", "is not a list")
     trials: list[TrialResult] = []
     flags: list[object] = []
     for index, entry in enumerate(entries):
-        trial, flag = _trial(entry, scope, f"trials[{index}]")
+        trial, flag = _trial(entry, scope, declared, f"trials[{index}]")
         if trials and trial.number <= trials[-1].number:
             _refuse(f"trials[{index}]", f"is trial {trial.number}, after trial {trials[-1].number}")
         held = trial.inner is not None or trial.selected is not None
@@ -666,7 +722,35 @@ def _from_dict(data: object) -> StudyResults:
     return results
 
 
-def _trial(entry: object, scope: StudyScope, where: str) -> tuple[TrialResult, object]:
+@dataclass(frozen=True, slots=True)
+class _Declared:
+    """What a study's evaluators declare, as its ``study.json`` records their implementations,
+    and the level plan of its trials: what each trial's tasks are checked against."""
+
+    plan: Plan
+    implementations: Mapping[str, Declaration]  # by binding
+    demands: Demands
+
+    @classmethod
+    def of(cls, study: Mapping[str, Json], scope: StudyScope) -> _Declared:
+        spec = scope.spec
+        recorded = _mapping(study.get("implementations"), "study's implementations", None)
+        try:
+            declared = {
+                name: Declaration.from_dict(name, entry, RecordError)
+                for name, entry in recorded.items()
+            }
+            check_entries(spec, declared, RecordError)
+            demands = check_bindings(spec, declared, RecordError)
+        except (RecordError, KeyError) as exc:
+            _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
+        bound = {entry.binding: declared[entry.name] for entry in spec.evaluators}
+        return cls(level_plan(spec, scope.level), FrozenMap(bound), demands)
+
+
+def _trial(
+    entry: object, scope: StudyScope, declared: _Declared, where: str
+) -> tuple[TrialResult, object]:
     """One trial of the JSON form, as :func:`record_of` and the ledger make it, and
     its ``pareto`` flag."""
     data = _mapping(entry, where, _TRIAL)
@@ -681,34 +765,141 @@ def _trial(entry: object, scope: StudyScope, where: str) -> tuple[TrialResult, o
     held = record_id is not None
     if (status in _RECORDED and not held) or (status in _UNRECORDED and held):
         _refuse(where, f"is {status} {'with' if held else 'without'} a record")
-    stage_seconds: dict[str, float] = {}
-    for stage, value in _mapping(data["stage_seconds"], f"{where}'s stage_seconds", None).items():
-        seconds = _seconds(value, f"{where}'s stage_seconds.{stage}")
-        if seconds is None:
-            _refuse(f"{where}'s stage_seconds.{stage}", "is null")
-        stage_seconds[stage] = seconds
-    diagnostics = _diagnostics(data["diagnostics"], where)
     elapsed = _seconds(data["elapsed_seconds"], f"{where}'s elapsed_seconds")
-    if not held and (elapsed is not None or stage_seconds or diagnostics):
-        _refuse(where, "has times or diagnostics of a record, without a record")
+    if not held and elapsed is not None:
+        _refuse(where, "has the time of a record, without a record")
+    message = _text(data["message"], f"{where}'s message", optional=True)
+    tasks = _tasks(data["tasks"], scope, declared, status, message, where)
     trial = TrialResult(
         number=number,
         status=status,
         candidate=_candidate(data["candidate"], scope, held, where),
-        assessment=_assessment(data["assessment"], scope.criteria, status, where),
+        assessment=_assessment(data["assessment"], scope, status, tasks, where),
         record=record_id,
         sha256=sha256,
-        message=_text(data["message"], f"{where}'s message", optional=True),
+        message=message,
         elapsed_seconds=elapsed,
-        stage_seconds=stage_seconds,
+        tasks=tasks,
         recovered=_flag(data["recovered"], f"{where}'s recovered"),
-        diagnostics=diagnostics,
         selected=_selected(data["selected"], where),
         inner=None if data["inner"] is None else _from_dict(data["inner"]),
     )
     if data["outcome"] != trial.outcome:
         _refuse(f"{where}'s outcome", f"is {data['outcome']!r}, its status gives {trial.outcome!r}")
     return trial, data["pareto"]
+
+
+def _tasks(
+    value: object,
+    scope: StudyScope,
+    declared: _Declared,
+    status: str,
+    message: str | None,
+    where: str,
+) -> dict[str, RecordedTask]:
+    """The tasks of a trial of the JSON form, in plan order, checked as far as the JSON form
+    allows (``docs/optimization.md``), never further than a record is: those of the level plan,
+    whatever the order of their keys, each with a status its kind can end with, required as the
+    plan says, blocked exactly when a task it reads did not succeed, its measurements well formed
+    and, for an evaluation that was called, what its implementation declares and a valid one must
+    carry; and the trial's status and message those its required tasks give. None for a trial
+    without a record of its evaluation (``valid``, ``invalid``, ``failed``)."""
+    at = f"{where}'s tasks"
+    named = _mapping(value, at, None)
+    if status not in _RECORDED:
+        if named:
+            _refuse(at, f"are given, but the trial is {status}")
+        return {}
+    plan = declared.plan
+    labels = [task.id.label for task in plan.tasks]
+    if sorted(named) != sorted(labels):
+        _refuse(at, f"are {sorted(named)}, not the tasks of its plan {labels}")
+    tasks = {
+        task.id.label: _task(named[task.id.label], task.id, task.required, f"{at}.{task.id.label}")
+        for task in plan.tasks
+    }
+    ended = {
+        task.id: TaskResult(task.id, tasks[task.id.label].status, tasks[task.id.label].message)
+        for task in plan.tasks
+    }
+    try:
+        settled = settle(plan, ended, RecordError)
+        for task in plan.of(Kind.EVALUATOR):
+            recorded = tasks[task.id.label]
+            if recorded.status != Status.BLOCKED:
+                check_measurements(
+                    scope.spec,
+                    task.id,
+                    declared.implementations[task.id.name],
+                    declared.demands.get(task.id, ()),
+                    Status(recorded.status),
+                    recorded.measurements,
+                    RecordError,
+                )
+    except RecordError as exc:
+        _refuse(at, f"do not hold up: {exc}")
+    expected = (candidate_status(plan, settled), candidate_message(plan, settled))
+    if (status, message) != expected:
+        _refuse(
+            where,
+            f"is {status} ({message!r}), but its required tasks make it {expected[0]} "
+            f"({expected[1]!r})",
+        )
+    return tasks
+
+
+def _task(value: object, task: TaskId, required: bool, at: str) -> RecordedTask:
+    """One task of a trial of the JSON form, as :meth:`~k4opt.record.RecordedTask.to_dict`
+    writes it, checked as a record's is."""
+    data = _mapping(value, at, _TASK)
+    status = _text(data["status"], f"{at}.status")
+    if status not in _STATUSES[task.kind]:
+        _refuse(f"{at}.status", f"is {status!r}, not how a {task.kind} ends")
+    if _flag(data["required"], f"{at}.required") is not required:
+        _refuse(f"{at}.required", f"is {data['required']!r}, but its plan says {required!r}")
+    message = _text(data["message"], f"{at}.message", optional=True)
+    if status not in (DONE, Status.VALID) and not (message and message.strip()):
+        _refuse(at, f"is {status}, without a message saying why")
+    reused = _flag(data["reused"], f"{at}.reused")
+    if reused and (task.kind is not Kind.STAGE or status != DONE):
+        _refuse(at, f"reused another stage's output, but it is a {task.kind} that is {status}")
+    try:
+        memory = peak(data["peak_memory_bytes"], f"{at}.peak_memory_bytes")
+    except RecordError as exc:
+        _refuse(at, str(exc))
+    items = data["measurements"]
+    if not isinstance(items, tuple):
+        _refuse(f"{at}.measurements", "is not a list")
+    measurements = [_measurement(item, f"{at}.measurements[{i}]") for i, item in enumerate(items)]
+    if measurements and (task.kind is not Kind.EVALUATOR or status == Status.BLOCKED):
+        _refuse(at, f"is a {task.kind} that is {status}, yet it measured")
+    keys = [(m.stage, m.metric) for m in measurements]
+    if len(set(keys)) != len(keys):
+        _refuse(f"{at}.measurements", "measure a metric twice")
+    return RecordedTask(
+        task,
+        status,
+        required,
+        message,
+        _seconds(data["elapsed_seconds"], f"{at}.elapsed_seconds"),
+        memory,
+        reused,
+        tuple(measurements),
+    )
+
+
+def _measurement(value: object, at: str) -> Measurement:
+    data = _mapping(value, at, _MEASUREMENT)
+    try:
+        return Measurement(
+            _text(data["stage"], f"{at}.stage"),  # type: ignore[arg-type]
+            _text(data["metric"], f"{at}.metric"),  # type: ignore[arg-type]
+            _number(data["value"], f"{at}.value"),  # type: ignore[arg-type]
+            _text(data["unit"], f"{at}.unit", optional=True),
+            _number(data["uncertainty"], f"{at}.uncertainty", optional=True),
+        )
+    except EvaluationContractError as exc:
+        _refuse(at, f"is no measurement: {exc}")
 
 
 def _selected(value: object, where: str) -> Mapping[str, Json] | None:
@@ -732,24 +923,6 @@ def _record(value: object, where: str) -> tuple[str | None, str | None]:
     if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
         _refuse(f"{where}'s record sha256", f"is {sha256!r}, not a SHA-256")
     return record_id, sha256
-
-
-def _diagnostics(value: object, where: str) -> tuple[Mapping[str, str | None], ...]:
-    """Each diagnostic of a trial's record that did not succeed: its task, status and message."""
-    if not isinstance(value, tuple):
-        _refuse(f"{where}'s diagnostics", "is not a list")
-    found: list[Mapping[str, str | None]] = []
-    for index, entry in enumerate(value):
-        at = f"{where}'s diagnostics[{index}]"
-        data = _mapping(entry, at, ("task", "status", "message"))
-        found.append(
-            {
-                "task": _text(data["task"], f"{at}.task"),
-                "status": _text(data["status"], f"{at}.status"),
-                "message": _text(data["message"], f"{at}.message", optional=True),
-            }
-        )
-    return tuple(found)
 
 
 def _candidate(value: object, scope: StudyScope, held: bool, where: str) -> dict[str, Scalar]:
@@ -781,99 +954,23 @@ def _candidate(value: object, scope: StudyScope, held: bool, where: str) -> dict
     return candidate  # type: ignore[return-value]  # scalars, checked above
 
 
-def _assessment(value: object, criteria: Criteria, status: str, where: str) -> Assessment | None:
-    """The assessment of a trial with a valid, invalid or failed record, against the problem:
-    the objectives of a valid one, each bound of each constraint, and whether all are kept."""
+def _assessment(
+    value: object, scope: StudyScope, status: str, tasks: Mapping[str, RecordedTask], where: str
+) -> Assessment | None:
+    """The assessment of a trial with a valid, invalid or failed record: exactly the one its
+    tasks' measurements give against the criteria of its level, judged as a record is
+    (:func:`~k4opt.record.assess.judge_tasks`; a study's trials represent their candidates)."""
     if status not in _RECORDED:
         if value is not None:
             _refuse(f"{where}'s assessment", f"is given, but the trial is {status}")
         return None
-    data = _mapping(value, f"{where}'s assessment", ("feasible", "objectives", "limits"))
-    valid = status == "valid"
-    objectives: tuple[ObjectiveValue, ...] | None = None
-    measured = data["objectives"]
-    if valid:
-        if not isinstance(measured, tuple) or len(measured) != len(criteria.objectives):
-            _refuse(
-                f"{where}'s objectives", f"are not one value of each of {len(criteria.objectives)}"
-            )
-        objectives = tuple(
-            _objective(entry, objective, f"{where}'s objectives[{index}]")
-            for index, (entry, objective) in enumerate(
-                zip(measured, criteria.objectives, strict=True)
-            )
+    try:
+        judged = judge_tasks(scope.criteria, Status(status), True, tasks)
+    except RecordError as exc:
+        _refuse(f"{where}'s assessment", f"cannot be made from its tasks: {exc}")
+    if not same_json(value, judged.to_dict()):
+        _refuse(
+            f"{where}'s assessment",
+            f"is {thaw(value)!r}, but its tasks' measurements judge it {judged.to_dict()!r}",  # type: ignore[arg-type]
         )
-    elif measured is not None:
-        _refuse(f"{where}'s objectives", f"are given, but the trial is {status}")
-    bounds: list[tuple[Constraint, Literal["min", "max"]]] = [
-        (constraint, bound)
-        for constraint in criteria.constraints
-        for bound in _BOUNDS
-        if getattr(constraint, bound) is not None
-    ]
-    entries = data["limits"]
-    if not isinstance(entries, tuple) or len(entries) != len(bounds):
-        _refuse(f"{where}'s limits", f"are not one of each of the limits {limit_names(criteria)}")
-    limits = tuple(
-        _limit(entry, constraint, bound, valid, f"{where}'s limits[{index}]")
-        for index, (entry, (constraint, bound)) in enumerate(zip(entries, bounds, strict=True))
-    )
-    feasible = all(limit.satisfied for limit in limits) if valid else None
-    if data["feasible"] != feasible:
-        _refuse(f"{where}'s feasible", f"is {data['feasible']!r}, its limits give {feasible!r}")
-    return Assessment(objectives, limits, feasible)
-
-
-def _objective(entry: object, objective: Objective, where: str) -> ObjectiveValue:
-    data = _mapping(entry, where, _OBJECTIVE)
-    named = (data["evaluator"], data["sample"], data["stage"], data["metric"], data["direction"])
-    if named != (
-        objective.evaluator,
-        objective.sample,
-        objective.stage,
-        objective.metric,
-        objective.direction,
-    ):
-        _refuse(where, f"is not the objective {objective.label} ({objective.direction})")
-    value = _number(data["value"], f"{where}.value")
-    assert value is not None
-    return ObjectiveValue(
-        objective.evaluator,
-        objective.stage,
-        objective.metric,
-        objective.direction,
-        value,
-        _text(data["unit"], f"{where}.unit", optional=True),
-        _number(data["uncertainty"], f"{where}.uncertainty", optional=True),
-        objective.sample,
-    )
-
-
-def _limit(
-    entry: object, constraint: Constraint, bound: Literal["min", "max"], valid: bool, where: str
-) -> Limit:
-    """A limit as it is judged (:func:`~k4opt.record.assess.judge_limit`) on the value, unit and
-    uncertainty recorded: its margin, normalized margin and verdict must be exactly those."""
-    data = _mapping(entry, where, _LIMIT)
-    measurement = None
-    if valid:
-        value = _number(data["value"], f"{where}.value")
-        assert value is not None
-        try:
-            measurement = Measurement(
-                constraint.stage,
-                constraint.metric,
-                value,
-                _text(data["unit"], f"{where}.unit", optional=True),
-                _number(data["uncertainty"], f"{where}.uncertainty", optional=True),
-            )
-        except EvaluationContractError as exc:
-            _refuse(where, f"is no measurement: {exc}")
-    judged = judge_limit(constraint, bound, measurement)
-    expected = judged.to_dict()
-    differ = [key for key in _LIMIT if data[key] != expected[key]]
-    if differ:
-        found = ", ".join(f"{key} {data[key]!r}" for key in differ)
-        wanted = ", ".join(f"{key} {expected[key]!r}" for key in differ)
-        _refuse(where, f"has {found}, but the limit {constraint.label}:{bound} judges {wanted}")
     return judged

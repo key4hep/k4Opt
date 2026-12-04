@@ -31,6 +31,7 @@ Typical use::
 
     study = load_study("runs/cld-ecal-study")  # later, anywhere the directory is
     study.trial(12).assessment.objectives  # each with its value, unit and uncertainty
+    study.trial(12).measurements  # every measurement of its valid evaluations, by MetricRef
     trade_offs(study, 12, [Rule("gamma/calo.photon/simulation/res", "worsen", 0.05)]).matches
 """
 

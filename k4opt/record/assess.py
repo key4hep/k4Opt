@@ -254,12 +254,7 @@ class CheckedRecord:
         """
         recorded = check_summary(spec, summary)
         tasks = recorded.tasks
-        assessment = _judge(
-            recorded.criteria,
-            recorded.status,
-            recorded.represents,
-            lambda ref: measured(tasks, ref),
-        )
+        assessment = judge_tasks(recorded.criteria, recorded.status, recorded.represents, tasks)
         if summary.get("assessment") != _plain(assessment.to_dict()):
             raise RecordError(
                 "its assessment is not the one its measurements give: "
@@ -279,6 +274,17 @@ def assess(criteria: Criteria, candidate: CandidateRecord) -> Assessment:
     """The assessment of a candidate just evaluated, with the ``criteria`` of the level it was
     evaluated for (:meth:`~k4opt.problem.ProblemSpec.criteria`)."""
     return _judge(criteria, candidate.status, candidate.represents_candidate, candidate.value)
+
+
+def judge_tasks(
+    criteria: Criteria, status: Status, represents: bool, tasks: Mapping[str, RecordedTask]
+) -> Assessment:
+    """The assessment of a candidate whose tasks read back as ``tasks`` (by label), with the
+    ``criteria`` of the level it was evaluated for: each objective and constraint value taken from
+    the evaluation it names, if that is valid (:func:`~k4opt.record.results.measured`). The one
+    judgment of a record (:meth:`CheckedRecord.from_summary`) and of a study's JSON form; raises
+    :class:`~k4opt.record.RecordError` for a ``valid`` candidate whose evaluation lacks one."""
+    return _judge(criteria, status, represents, lambda ref: measured(tasks, ref))
 
 
 def _judge(criteria: Criteria, status: Status, represents: bool, value: _Lookup) -> Assessment:

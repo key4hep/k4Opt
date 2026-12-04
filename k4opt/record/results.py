@@ -374,6 +374,12 @@ def valid_measurements(tasks: Mapping[str, RecordedTask]) -> FrozenMap[MetricRef
     )
 
 
+def recorded_message(tasks: Iterable[RecordedTask]) -> str | None:
+    """The message of a candidate from its ``tasks`` as read back, in plan order: what
+    :func:`candidate_message` gives from its required tasks, each of which says it is required."""
+    return _message([TaskResult(t.id, t.status, t.message) for t in tasks if t.required])
+
+
 def recorded_diagnostics(tasks: Mapping[str, RecordedTask]) -> tuple[RecordedTask, ...]:
     """Each task among ``tasks`` that is not required and did not succeed, in plan order: what
     the candidate's status leaves out."""
