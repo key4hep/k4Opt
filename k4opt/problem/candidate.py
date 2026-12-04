@@ -119,7 +119,11 @@ def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
             raise CandidateError(f"{name}: {value!r} is outside the bounds [{low}, {high}]")
         return
     assert domain.choices is not None
-    if not any(validate_value(parameter, choice) == (tag, canonical) for choice in domain.choices):
+    # the very values the study gives: 2 is no choice of [1.0, 2.0], nor 2.0 of [1, 2]
+    if not any(
+        type(choice) is type(value) and validate_value(parameter, choice) == (tag, canonical)
+        for choice in domain.choices
+    ):
         raise CandidateError(f"{name}: {value!r} is not one of {list(domain.choices)!r}")
 
 

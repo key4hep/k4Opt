@@ -368,3 +368,21 @@ def test_includes_nested_too_deep_are_refused(root: Path) -> None:
     message = refused(deeper, root)
     assert f"includes are nested more than {depth} deep" in message
     assert message.startswith(f"f{depth - 1}.yaml, line 1: !include f{depth}.yaml")
+
+
+def test_an_entry_of_another_workspace_is_not_read_against_this_root(
+    root: Path, tmp_path: Path
+) -> None:
+    # its references would be read against a root it does not belong to
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / ROOT_MARKER).touch()
+    write(root, "samples.yaml", "pi0: {}\n")
+    entry = write(other, "p.yaml", "samples: !include samples.yaml\n")
+    message = refused(entry, root)
+    assert "entry:" in message and "outside the workspace" in message
+    inner = root / "nested"
+    inner.mkdir()
+    (inner / ROOT_MARKER).touch()  # a workspace of its own, inside this one
+    assert "entry:" in refused(write(inner, "p.yaml", "a: 1\n"), root)
+    assert compose(write(root, "p.yaml", "a: 1\n"), root).data == {"a": 1}

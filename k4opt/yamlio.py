@@ -375,6 +375,10 @@ def compose(entry: str | os.PathLike[str], root: str | os.PathLike[str]) -> Comp
     name = os.path.relpath(os.path.realpath(path), os.path.realpath(base))
     if not path.is_file():
         raise CompositionError(f"{path}: file not found")
+    try:  # the entry too: its references are read against this root alone
+        check_belongs(base, path, "entry")
+    except ConfigError as exc:
+        raise CompositionError(str(exc)) from None
     composer = _Composer(base)
     try:
         data, loader = composer.load(path, name, ())

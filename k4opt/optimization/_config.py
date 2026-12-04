@@ -249,10 +249,12 @@ def _top(
     constraints, which an inner level's ``objective`` may name."""
     try:
         objectives = objectives_of(spec, m["objectives"], "optimization.objectives")
+        # omitted, empty (constraints:) or [] is none; false, 0 or {} is no list, and refused
+        given = m.get("constraints")
         constraints = (
-            constraints_of(spec, m["constraints"], "optimization.constraints")
-            if m.get("constraints")
-            else ()
+            ()
+            if given is None or (isinstance(given, (list, tuple)) and not given)
+            else constraints_of(spec, given, "optimization.constraints")
         )
     except ProblemConfigError as exc:
         raise StudyConfigError(str(exc)) from None

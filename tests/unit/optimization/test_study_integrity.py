@@ -147,6 +147,26 @@ def test_a_published_trial_outside_the_study_s_domains_is_refused(
         StudyResults.from_dict(data)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda grid: grid.update(values={"radius": [10.0, 20.0], "layers": [1, 2]}),
+        lambda grid: grid.update(points=3),
+    ],
+    ids=["axes", "points"],
+)
+def test_a_published_grid_other_than_the_study_s_domains_make_is_refused(
+    tmp_path: Path, change: Any
+) -> None:
+    # its trials each lie in the domains, but the grid it says it ran is another
+    run(traded(tmp_path), tmp_path / "s")
+    data = json.loads(load_results(tmp_path / "s").to_json())
+    StudyResults.from_dict(copy.deepcopy(data))
+    change(data["study"]["strategy"])
+    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+        StudyResults.from_dict(data)
+
+
 # --- a nested study resumed with other titles ---------------------------------------------------
 
 

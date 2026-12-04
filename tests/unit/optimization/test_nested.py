@@ -643,8 +643,13 @@ def test_an_inner_study_runs_the_strategy_its_parent_derives_or_is_refused(
             recorded["sampler"]["seed"] = 7
 
     _restrategize(inner, change)
-    load_results(inner)  # on its own, it holds together
     message = "is not the strategy its parent's gives it"
+    if strategy == "grid":  # on its own, a grid is the one its domains make, and this is not
+        message = f"{message}|is not the one its values make for the study"
+        with pytest.raises(OptimizationError, match="is not the one its values make"):
+            load_results(inner)
+    else:
+        load_results(inner)  # on its own, it holds together
     with pytest.raises(OptimizationError, match=message):
         run(nested, output, 0, strategy, resume=True)
     # a tree that ended reads back, and its JSON form, only with each inner study's own

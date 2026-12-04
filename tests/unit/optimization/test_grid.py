@@ -267,8 +267,8 @@ def test_a_grid_changed_after_the_study_began_neither_reads_back_nor_resumes(
     document["strategy"]["values"][RADIUS] = [150.0, 250.0, 450.0]
     path.write_text(json.dumps(document))
     before = tree_digest(output)
-    message = "records another strategy than the one the study was made with"
-    with pytest.raises(OptimizationError, match=message):
+    # read back too: a grid is the one the study's domains make
+    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
         load_results(output)
     with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
         optimize_problem(problem, [trade_off()], output, more=2, resume=True)

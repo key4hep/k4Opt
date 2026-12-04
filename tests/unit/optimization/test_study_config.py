@@ -592,3 +592,12 @@ def test_a_recorded_study_runs_a_strategy_of_a_kind_k4opt_has(
 def test_fixed_values_are_a_mapping(parse: Any, value: object) -> None:
     reject(parse, flat() | {"fixed": value}, "fixed: must be a mapping")
     assert dict(parse(flat() | {"fixed": None}).fixed) == {}  # an empty fixed: holds nothing
+
+
+@pytest.mark.parametrize("value", [False, 0, {}, "none"])
+def test_constraints_are_a_list(parse: Any, value: object) -> None:
+    # malformed, they would otherwise judge every candidate feasible
+    with pytest.raises(StudyConfigError, match=re.escape("optimization.constraints")):
+        parse(flat(constraints=value))
+    for empty in (None, []):
+        assert parse(flat(constraints=empty)).constraints == ()

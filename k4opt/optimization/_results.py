@@ -21,6 +21,7 @@ from typing import Any, NoReturn
 
 from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
+from k4opt.optimization import _grid
 from k4opt.optimization._config import recorded_study
 from k4opt.optimization._identity import digest
 from k4opt.optimization._scope import StudyScope
@@ -381,7 +382,13 @@ def recorded_scope(document: Mapping[str, Any]) -> StudyScope:
         study = recorded_study(spec, document.get("optimization"), strategy, str(named[2]))
     except StudyConfigError as exc:
         raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
-    return StudyScope.recorded(study, document)
+    scope = StudyScope.recorded(study, document)
+    if strategy["name"] == _grid.NAME:  # its axes and points, those the study's domains make
+        try:
+            _grid.recorded_values(strategy, scope)
+        except OptimizationError as exc:
+            raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
+    return scope
 
 
 def record_of(

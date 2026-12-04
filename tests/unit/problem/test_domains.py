@@ -110,6 +110,17 @@ def test_a_value_is_in_a_domain_by_its_bounds_or_its_choices() -> None:
     in_domain(SCALE, Domain(choices=(1,)), 1)
     with pytest.raises(CandidateError, match="expected a number, got True"):
         in_domain(SCALE, Domain(choices=(1,)), True)
+    with pytest.raises(CandidateError, match=re.escape("scale: 1.0 is not one of [1]")):
+        in_domain(SCALE, Domain(choices=(1,)), 1.0)
+    # so too of a set of numbers of a continuous parameter: the very values the study gives
+    whole, floats = Domain(choices=(1, 2, 3)), Domain(choices=(1.0, 2.0))
+    in_domain(CELL, whole, 2)
+    in_domain(CELL, floats, 2.0)
+    with pytest.raises(CandidateError, match=re.escape("cell: 2.0 is not one of [1, 2, 3]")):
+        in_domain(CELL, whole, 2.0)
+    with pytest.raises(CandidateError, match=re.escape("cell: 2 is not one of [1.0, 2.0]")):
+        in_domain(CELL, floats, 2)
+    in_domain(CELL, Domain(bounds=(1.0, 3.0)), 2)  # an interval holds numbers, whatever their type
     in_domain(MODE, Domain(choices=("safe",)), "safe")
     with pytest.raises(CandidateError, match="'fast' is not one of \\['safe'\\]"):
         in_domain(MODE, Domain(choices=("safe",)), "fast")
