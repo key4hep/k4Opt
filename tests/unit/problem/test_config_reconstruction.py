@@ -216,7 +216,7 @@ def test_a_flag_cannot_be_switched_off_so_a_boolean_parameter_is_refused_at_fals
     with pytest.raises(
         ProblemConfigError,
         match=re.escape(
-            "parameters.truth: at its choice False, samples.gamma.reconstruction.truthTracking: "
+            "parameters.truth: at its value False, samples.gamma.reconstruction.truthTracking: "
             "false cannot be passed"
         ),
     ):

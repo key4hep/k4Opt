@@ -475,7 +475,7 @@ def test_a_held_value_its_destination_refuses_is_refused_before_anything_runs(
         flat(
             parameters={"ecal_cell_size": CELLS, "threshold": CUT, "energy": {"range": [-10, 10]}}
         ),
-        "parameters.energy: at its bound -10, samples.gamma.generation.energy.value",
+        "parameters.energy: at its end -10, samples.gamma.generation.energy.value",
     )
     reject(
         parsed,
