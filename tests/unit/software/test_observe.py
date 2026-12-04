@@ -242,7 +242,7 @@ def test_a_path_that_is_no_text_is_kept_and_comes_back(tmp_path: Path) -> None:
     escaped = name.replace(b"\xe9", b"\\351")
     line = b'openat(AT_FDCWD</work>, "' + escaped + b'", O_RDONLY) = 3<' + escaped + b">\n"
     (raw / "t.1").write_bytes(STARTED.encode() + b"\n" + line)
-    summary, path = observe(raw, "files", directory=tmp_path, own=[])
+    summary, path, _ = observe(raw, "files", directory=tmp_path, own=[])
     assert path is not None and summary["complete"] is True
     assert os.fsdecode(name) in load(path).read
 
@@ -684,7 +684,7 @@ def test_observe_keeps_the_footprint_and_removes_the_traces(tmp_path: Path) -> N
     file = tmp_path / "input"
     file.write_text("x")
     raw = traces(tmp_path / "raw", opened(file))
-    summary, path = observe(raw, "files", directory=tmp_path, own=[])
+    summary, path, _ = observe(raw, "files", directory=tmp_path, own=[])
     assert path == tmp_path / FOOTPRINT and not raw.exists()
     data = path.read_bytes()
     assert summary["footprint"] == {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -698,7 +698,7 @@ def test_the_same_run_makes_the_same_footprint_file(tmp_path: Path) -> None:
     for name in ("one", "two"):
         directory = tmp_path / name
         directory.mkdir()
-        summary, _ = observe(
+        summary, _, _ = observe(
             traces(directory / "raw", opened(file)), "files", directory=directory, own=[]
         )
         made.append(summary["footprint"])
@@ -709,12 +709,13 @@ def test_a_run_not_observed_says_so_and_keeps_nothing(tmp_path: Path) -> None:
     assert observe(None, "none", directory=tmp_path, own=[]) == (
         {"level": "none", "complete": False},
         None,
+        None,
     )
 
 
 def test_a_footprint_that_cannot_be_kept_says_why_and_the_stage_goes_on(tmp_path: Path) -> None:
     raw = traces(tmp_path / "raw", opened("/usr/bin/true"))
-    summary, path = observe(raw, "files", directory=tmp_path / "absent", own=[])
+    summary, path, _ = observe(raw, "files", directory=tmp_path / "absent", own=[])
     assert path is None and summary["complete"] is False
     assert "footprint not kept" in str(summary["problem"])
 
@@ -982,5 +983,5 @@ def test_traces_in_which_no_program_started_are_no_complete_footprint(tmp_path: 
     # what a tracer that died at once, or a full disk, leaves: nothing that says nothing was read
     raw = tmp_path / "raw"
     raw.mkdir()
-    summary, _ = observe(raw, "files", directory=tmp_path, own=[])
+    summary, _, _ = observe(raw, "files", directory=tmp_path, own=[])
     assert summary["complete"] is False

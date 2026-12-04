@@ -617,6 +617,13 @@ def footprint(
     checks what it finds there against the source, whoever wrote it.
     Traces in which no program started are incomplete, whatever they say: every run starts one,
     so they are what a tracer that died or a full disk left."""
+    return _footprint(trace, level, own, since)[0]
+
+
+def _footprint(
+    trace: Path, level: Observation, own: Sequence[Path], since: int | None
+) -> tuple[Footprint, _Seen]:
+    """The :func:`footprint`, and everything its traces said, the stage's own files included."""
     seen = _traced(trace) if level == "files" else _loaded(trace)
     if level == "files" and not seen.ran:
         seen.unread += 1
@@ -645,7 +652,7 @@ def footprint(
     absent = [path for path in kept(seen.missing) if "__pycache__" not in path.split("/")]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]
-    return Footprint(
+    found = Footprint(
         level,
         read,
         tuple(sorted(absent)),
@@ -655,6 +662,15 @@ def footprint(
         seen.unread,
         tuple(seen.unreadable),
         tuple(made),
+    )
+    return found, seen
+
+
+def _read_of(seen: _Seen, paths: Sequence[Path]) -> frozenset[str]:
+    """Those of ``paths`` that a process opened to read, by the path given or where it leads."""
+    read = {*seen.read, *seen.aliases}
+    return frozenset(
+        str(path) for path in paths if str(path) in read or os.path.realpath(path) in read
     )
 
 
@@ -686,22 +702,27 @@ def observe(
     own: Sequence[Path],
     local: Sequence[Local] = (),
     since: int | None = None,
-) -> tuple[dict[str, Json], Path | None]:
+    watched: Sequence[Path] = (),
+) -> tuple[dict[str, Json], Path | None, frozenset[str] | None]:
     """What a stage's record says of how the run whose raw traces are in ``run_trace`` was
     observed (:meth:`Footprint.summary`, of the ``local`` entries, with the size and SHA-256 of
-    its ``footprint``), and its footprint file: written into ``directory`` as :data:`FOOTPRINT`,
-    the traces removed; ``since`` is when the run began (:func:`footprint`). Unobserved
-    (``run_trace`` ``None``), the record says only its ``level``,
-    ``none``; traces that cannot be read make no footprint, and the record says why (``problem``).
-    Never raises for the traces: a stage runs whether or not it can be observed."""
+    its ``footprint``), its footprint file: written into ``directory`` as :data:`FOOTPRINT`,
+    the traces removed; ``since`` is when the run began (:func:`footprint`), and which of the
+    files ``watched`` (the stage's own, which no footprint holds: a file k4opt prepared for it) a
+    process opened to read, ``None`` unless its footprint is complete: then it is not known.
+    Unobserved (``run_trace`` ``None``), the record says only its ``level``, ``none``; traces that
+    cannot be read make no footprint, and the record says why (``problem``). Never raises for the
+    traces: a stage runs whether or not it can be observed."""
     if run_trace is None or level == "none":
-        return {"level": "none", "complete": False}, None
+        return {"level": "none", "complete": False}, None, None
     try:
-        found = footprint(run_trace, level, own, since)
+        found, seen = _footprint(run_trace, level, own, since)
     except OSError as exc:
-        return {"level": level, "complete": False, "problem": f"traces unreadable: {exc}"}, None
+        problem = f"traces unreadable: {exc}"
+        return {"level": level, "complete": False, "problem": problem}, None, None
     finally:
         shutil.rmtree(run_trace, ignore_errors=True)
+    opened = _read_of(seen, watched) if found.complete else None
     # ASCII: a path need not be text, and comes back as it was
     data = json.dumps(found.to_dict(), separators=(",", ":")).encode()
     compressed = gzip.compress(data, mtime=0)
@@ -710,9 +731,10 @@ def observe(
     try:
         path.write_bytes(compressed)
     except OSError as exc:
-        return {**summary, "complete": False, "problem": f"footprint not kept: {exc}"}, None
+        problem = f"footprint not kept: {exc}"
+        return {**summary, "complete": False, "problem": problem}, None, opened
     sha256 = hashlib.sha256(compressed).hexdigest()
-    return {**summary, "footprint": {"bytes": len(compressed), "sha256": sha256}}, path
+    return {**summary, "footprint": {"bytes": len(compressed), "sha256": sha256}}, path, opened
 
 
 def load(path: Path) -> Footprint:
