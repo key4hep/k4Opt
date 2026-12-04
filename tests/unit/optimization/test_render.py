@@ -269,7 +269,9 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
     assert lines[5].startswith("study:    trade-")
 
     out, err = Terminal(), io.StringIO()  # a study that cannot start: its error, and no bar
-    argv = ["optimize", str(problem), "--evaluator", TRADE_OFF, "--trials", "2", "--resume"]
+    study = write_study(problem, settings={"seed": 1})
+    argv = ["optimize", str(study), "--evaluator", f"test.trade_off={TRADE_OFF}", "--trials", "2"]
+    argv += ["--resume"]
     code = main([*argv, "--output", str(tmp_path / "none")], stdout=out, stderr=err)
     assert code == 1 and "no study to resume" in err.getvalue()
     assert screen(out.getvalue()) == [""]
