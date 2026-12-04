@@ -1,5 +1,5 @@
 """A study that does not search some parameters: each has one value, ``fixed``, for every trial
-(``k4opt optimize --fix``), part of its scope. With the geometry fixed and an evaluator's setting
+(the study file's ``fixed``), part of its scope. With the geometry fixed and an evaluator's setting
 searched, it simulates once."""
 
 from __future__ import annotations
@@ -14,11 +14,12 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import K4OptError
 from k4opt.cli import main
 from k4opt.optimization import OptimizationError, StudyResults, load_results
 from tests.support import simulation
 from tests.support.evaluators import candidate_check, cell_count
-from tests.support.studies import budget, optimize_problem
+from tests.support.studies import budget, optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, RADIUS, summary
 
 
@@ -97,39 +98,43 @@ def test_a_study_with_the_geometry_fixed_searches_the_rest_and_simulates_once(
     # a resume with the same values goes on; with others it is refused
     resumed = _optimize(two_parameters, output, 1, fixed={RADIUS: 300.0}, resume=True)
     assert len(resumed.trials) == 4 and len(fake.calls) == 1
-    for other in ({RADIUS: 310.0}, None):  # another value, or none fixed
-        with pytest.raises(OptimizationError, match=r"give the same --fix as when it was made"):
+    for other in ({RADIUS: 310.0}, {}):  # another value, or none fixed (the radius searched)
+        with pytest.raises(OptimizationError, match=r"the study's values held.* changed"):
             _optimize(two_parameters, output, 1, fixed=other, resume=True)
 
 
 @pytest.mark.parametrize(
     ("fixed", "message"),
     [
-        ({"nope": 1.0}, "fixed: nope is no parameter of the problem; this study searches"),
-        ({RADIUS: 9999.0}, "fixed: radius"),
-        ({RADIUS: 300.0, "x": 1.5}, "every parameter the study searches is fixed"),
+        ({"nope": 1.0}, "fixed: nope is no parameter of the problem; its parameters are radius, x"),
+        ({RADIUS: "far"}, "fixed: radius"),
+        ({RADIUS: 300.0, "x": 1.5}, "optimization.parameters: must name at least one parameter"),
     ],
 )
 def test_fixed_values_are_checked_before_anything_is_created(
     tmp_path: Path, two_parameters: Path, fixed: dict[str, Any], message: str
 ) -> None:
-    with pytest.raises(OptimizationError, match=message.replace("(", r"\(").replace(")", r"\)")):
+    with pytest.raises(K4OptError, match=message.replace("(", r"\(").replace(")", r"\)")):
         _optimize(two_parameters, tmp_path / "s", 1, seed=1, fixed=fixed)
     assert not (tmp_path / "s").exists()
 
 
-def test_the_command_line_fixes_a_parameter(
+def test_the_command_line_runs_a_study_file_that_fixes_a_parameter(
     tmp_path: Path, two_parameters: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tests.support.evaluators import CANDIDATE_CHECK, CELL_COUNT
 
     simulation.install(monkeypatch)
+    study = write_study(two_parameters, settings={"seed": 1}, fixed={RADIUS: 320.0})
     out, err = io.StringIO(), io.StringIO()
-    argv = ["optimize", str(two_parameters), "--evaluator", CELL_COUNT, "--evaluator"]
-    argv += [CANDIDATE_CHECK, "--output", str(tmp_path / "s"), "--trials", "2", "--seed", "1"]
-    argv += ["--fix", f"{RADIUS}=320", "--workers", "inline"]
+    argv = ["optimize", str(study), "--evaluator", f"test.cell_count={CELL_COUNT}"]
+    argv += ["--evaluator", f"test.candidate_check={CANDIDATE_CHECK}"]
+    argv += ["--output", str(tmp_path / "s"), "--trials", "2", "--workers", "inline"]
     assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
     assert {t.candidate[RADIUS] for t in load_results(tmp_path / "s").trials} == {320.0}
+    for flag in ("--fix", "--seed"):  # the study says so, not the command line
+        with pytest.raises(SystemExit):
+            main([*argv, flag, "1"], stdout=out, stderr=err)
 
 
 def test_a_fixed_parameter_needs_no_distribution_the_sampler_could_draw(
@@ -172,7 +177,7 @@ def test_a_resume_needs_the_fixed_values_of_the_same_type(
     # 300 and 300.0 are equal numbers, but another candidate, as its records say
     simulation.install(monkeypatch)
     _optimize(two_parameters, tmp_path / "s", 1, seed=1, fixed={RADIUS: made})
-    with pytest.raises(OptimizationError, match=r"give the same --fix as when it was made"):
+    with pytest.raises(OptimizationError, match=r"the study's values held changed"):
         _optimize(two_parameters, tmp_path / "s", 1, fixed={RADIUS: resumed}, resume=True)
     resumed_study = _optimize(two_parameters, tmp_path / "s", 1, fixed={RADIUS: made}, resume=True)
     assert [type(t.candidate[RADIUS]) for t in resumed_study.trials] == [type(made)] * 2

@@ -220,8 +220,8 @@ def _fixed(spec: ProblemSpec, raw: object, where: str) -> dict[str, Scalar]:
     given = _FIELDS.mapping(raw, where, tuple(raw) if isinstance(raw, Mapping) else ())
     try:
         check_fixed(spec, given)
-    except CandidateError as exc:
-        raise _fail(where, str(exc)) from None
+    except CandidateError as exc:  # said of the study's values, at where they are
+        raise _fail(where, str(exc).removeprefix("fixed: ")) from None
     return {p.name: given[p.name] for p in spec.parameters if p.name in given}
 
 

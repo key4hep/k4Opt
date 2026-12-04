@@ -19,8 +19,10 @@ from tests.support.evaluators import candidate_check, trade_off
 from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import RADIUS, endings, ledger
 
-GRID = {"strategy": "grid", "grid": {RADIUS: [300.0]}}
-"""What ``study.json`` records; the scripted strategies take its place when it runs."""
+DOMAIN = [150.0, 175.0, 200.0, 225.0, 250.0, 300.0, 400.0]
+GRID = {"strategy": "grid", "grid": {RADIUS: DOMAIN}}
+"""What ``study.json`` records, a grid of the values the tests here propose; the scripted
+strategies take its place when it runs."""
 
 
 def run(problem: Path, output: Path, trials: int, **kwargs: Any) -> StudyResults:
@@ -34,7 +36,7 @@ def run(problem: Path, output: Path, trials: int, **kwargs: Any) -> StudyResults
 MALFORMED = [
     (
         Proposal({RADIUS: 700.0}),
-        r"outside the study's domain: radius: 700\.0 is outside the bounds",
+        r"outside the study's domain: radius: 700\.0 is not one of \[150\.0, ",
     ),
     (Proposal({RADIUS: "far"}), "radius: expected a number, got 'far'"),
     (Proposal({RADIUS: True}), "expected a number, got True"),
@@ -119,7 +121,7 @@ def test_a_malformed_proposal_is_not_a_rejected_candidate(
     rejected, malformed, _ = report.trials
     assert rejected.message == "test.candidate_check: this evaluator cannot measure 250.0"
     assert rejected.candidate == {RADIUS: 250.0}  # a candidate of the study, which it refused
-    assert malformed.candidate == {} and "outside the bounds" in (malformed.message or "")
+    assert malformed.candidate == {} and "is not one of" in (malformed.message or "")
 
 
 def test_a_strategy_that_waits_with_nothing_under_way_stops_the_study(
@@ -195,7 +197,7 @@ def test_optuna_proposes_what_a_sampler_that_held_the_study_all_along_would(
     from optuna.trial import TrialState, create_trial
 
     from k4opt.optimization._optuna import CONSTANT_LIAR, STARTUP_TRIALS, search_space, session_seed
-    from k4opt.problem import load_problem
+    from k4opt.optimization import load_study
 
     settings = {"invalid_below": 250.0}  # some trials without values: FAIL for TPE
     problem = write_problem(
@@ -204,7 +206,8 @@ def test_optuna_proposes_what_a_sampler_that_held_the_study_all_along_would(
     output, seed = tmp_path / "s", 17
     first = optimize_problem(problem, [trade_off()], output, trials=12, seed=seed)
     resumed = optimize_problem(problem, [trade_off()], output, more=4, resume=True)
-    space = search_space(load_problem(problem))
+    study = load_study(problem.with_name(f"{problem.stem}.study.yaml"))
+    space = search_space(study.problem, study.domains(0))
 
     def tpe(session: int) -> Any:
         sampler = optuna.samplers.TPESampler(

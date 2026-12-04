@@ -126,7 +126,7 @@ def write_study(
     problem written beside it as ``<stem>.problem.yaml``, the study as ``<stem>.study.yaml``, in
     the same directory, so that the problem's relative paths read the same files. A strategy
     file of one's own is named by its absolute path, made relative to that directory when it is
-    in it."""
+    in it, and copied into it when it is not (a study's code is of its workspace)."""
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     problem, study = split(document, strategy=strategy, settings=settings, grid=grid, fixed=fixed)
     problem_path = path.with_name(f"{path.stem}.problem.yaml")
@@ -137,8 +137,12 @@ def write_study(
         where, _, attribute = stated["implementation"].rpartition(":")
         if where.endswith(".py") and Path(where).is_absolute():
             relative = os.path.relpath(where, path.parent)
-            if not relative.startswith(".."):
-                stated["implementation"] = f"{relative}:{attribute}"
+            if relative.startswith(".."):  # a file of no workspace of the study's: a copy in it
+                relative = Path(where).name
+                copy_of = path.parent / relative
+                if not copy_of.exists():
+                    copy_of.write_bytes(Path(where).read_bytes())
+            stated["implementation"] = f"{relative}:{attribute}"
     study_path = path.with_name(f"{path.stem}.study.yaml")
     study_path.write_text(yaml.safe_dump(study, sort_keys=False), encoding="utf-8")
     return study_path

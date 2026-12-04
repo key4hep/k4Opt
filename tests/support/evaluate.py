@@ -47,24 +47,23 @@ def evaluate_candidate(
     """Evaluate one complete ``candidate`` of ``spec``, whose file is in ``directory``, with an
     instance of each implementation.
 
-    The candidate maps each parameter's name to a scalar; ``implementations`` (evaluator
-    classes, by binding or, in any order, each for the binding of its declared name) implement the
-    problem's ``evaluators`` that name no implementation of their own. ``judging`` is what the
-    candidate is evaluated for (a standalone evaluation, every evaluation required, by default).
-    Before any stage runs, raises :class:`~k4opt.problem.CandidateError` for a candidate outside the declared
-    domains and :class:`EvaluationContractError` for implementations that cannot be created or
-    do not match the problem (missing, undeclared, given twice, another version), settings an
-    evaluator's ``check()`` rejects, a stage that cannot run, or an objective or constraint
-    metric its evaluator does not declare. ``inputs["geometry"]`` is the candidate's geometry,
-    already prepared; any other entry of ``inputs`` supplies the file of the stage of a sample
-    it is named after (``gamma/simulation``). The stages the evaluators read and ``inputs`` does
-    not supply then run once each, in ``workdir``. An evaluator whose stage failed, or whose
-    stage output lacks the requested events, is ``blocked`` and not called, as is a combined
-    evaluator an item of whose roles did not succeed (failed, invalid or blocked); the others
-    are still called. An evaluator that raises :class:`~k4opt.evaluation.EvaluationFailed` or
-    :class:`~k4opt.evaluation.EvaluationInvalid` gets that result; any other exception
-    propagates, and so does an :class:`EvaluationContractError` for a result that breaks the
-    contract.
+    The candidate maps each parameter's name to a scalar; ``implementations`` (evaluator classes, by
+    binding or, in any order, each for the binding of its declared name) implement the problem's
+    ``evaluators`` that name no implementation of their own. ``judging`` is what the candidate is
+    evaluated for (a standalone evaluation, every evaluation required, by default). Before any stage
+    runs, raises :class:`~k4opt.problem.CandidateError` for a value a parameter does not take and
+    :class:`EvaluationContractError` for implementations that cannot be created or do not match the
+    problem (missing, undeclared, given twice, another version), settings an evaluator's ``check()``
+    rejects, a stage that cannot run, or an objective or constraint metric (of ``judging``) its
+    evaluator does not declare. ``inputs["geometry"]`` is the candidate's geometry, already
+    prepared; any other entry of ``inputs`` supplies the file of the stage of a sample it is named
+    after (``gamma/simulation``). The stages the evaluators read and ``inputs`` does not supply then
+    run once each, in ``workdir``. An evaluator whose stage failed, or whose stage output lacks the
+    requested events, is ``blocked`` and not called, as is a combined evaluator an item of whose
+    roles did not succeed (failed, invalid or blocked); the others are still called. An evaluator
+    that raises :class:`~k4opt.evaluation.EvaluationFailed` or
+    :class:`~k4opt.evaluation.EvaluationInvalid` gets that result; any other exception propagates,
+    and so does an :class:`EvaluationContractError` for a result that breaks the contract.
     """
     started = time.perf_counter()
     values, key = validate_candidate(spec, candidate)
@@ -129,7 +128,15 @@ def _execute_plan(
     binding = prepared.binding
     stages = binding.plan.of(Kind.STAGE)
     check_run_inputs([t.id.name for t in stages if t.given is None], geometry is not None, workdir)
-    run = _Run(Workspace("candidate", workdir), prepared, key, supplied, geometry, started)
+    run = _Run(
+        Workspace("candidate", workdir),
+        prepared,
+        key,
+        supplied,
+        geometry,
+        started,
+        judging=prepared.judging,  # what its preflight settled, as a session sets it
+    )
     backend = InlineBackend(_context(spec, binding), dict(binding.evaluations))
     pulled = iter([run])
     driven = _drive(

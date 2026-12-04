@@ -16,17 +16,23 @@ import pytest
 
 from k4opt.evaluation import Measurement, load_evaluator
 from k4opt.execution import EvaluationSession
-from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_results
+from k4opt.optimization import (
+    OptimizationError,
+    StudyResults,
+    TrialResult,
+    load_results,
+    load_study,
+)
 from k4opt.optimization._ledger import LedgerWriter
 from k4opt.optimization._results import OUTCOMES, pareto_front, recorded, recorded_scope
 from k4opt.optimization._study import read_study
-from k4opt.problem import parse_problem
+from k4opt.problem import Criteria, parse_problem
 from k4opt.record import Assessment, CheckedRecord
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF, cell_count, hit_energy, trade_off
 from tests.support.simulation import COLLECTION
-from tests.support.studies import budget, optimize_problem
+from tests.support.studies import budget, optimize_problem, split, study_of
 from tests.unit.optimization.conftest import (
     OUTCOME,
     RADIUS,
@@ -157,6 +163,12 @@ def test_one_objective_has_all_its_best_trials_on_the_front(
     assert study.pareto == optuna_front(study)
 
 
+def criteria_of(objectives: list[tuple[str, str, str]]) -> Criteria:
+    """The criteria of a study of :func:`problem_document`'s problem with these objectives."""
+    problem, study = split(problem_document(objectives=objectives))
+    return study_of(parse_problem(problem), study["optimization"]).criteria(0)  # type: ignore[no-any-return]
+
+
 def _trial(number: int, values: list[int], feasible: bool) -> TrialResult:
     """A valid trial with these objective values, ``analysis/m0``, ``analysis/m1``, ..."""
     measured = tuple(Measurement("analysis", f"m{i}", v, unit="1") for i, v in enumerate(values))
@@ -175,7 +187,7 @@ def _trial(number: int, values: list[int], feasible: bool) -> TrialResult:
 )
 def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[str, ...]) -> None:
     objectives = [("analysis", f"m{i}", d) for i, d in enumerate(directions)]
-    spec = parse_problem(problem_document(objectives=objectives))
+    criteria = criteria_of(objectives)
     rng = random.Random(len(directions))
     trials = [  # few distinct values, so many ties, and some infeasible trials that would win
         _trial(n, [rng.randrange(5) for _ in directions], rng.random() > 0.2) for n in range(400)
@@ -194,18 +206,16 @@ def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[
         n for n, p in points.items() if not any(dominates(q, p) for q in points.values())
     )
     assert len(expected) > 1  # ties stay
-    assert pareto_front(trials, spec.criteria) == expected
+    assert pareto_front(trials, criteria) == expected
 
 
 def test_a_large_front_takes_a_sort_and_one_pass_not_a_comparison_of_every_pair() -> None:
     objectives = [("analysis", "m0", "minimize"), ("analysis", "m1", "minimize")]
-    spec = parse_problem(problem_document(objectives=objectives))
+    criteria = criteria_of(objectives)
     trials = [_trial(n, [n, -n], True) for n in range(20_000)]  # none dominates another
-    assert pareto_front(trials, spec.criteria) == tuple(
-        range(20_000)
-    )  # all 2e8 pairs would take minutes
+    assert pareto_front(trials, criteria) == tuple(range(20_000))  # 2e8 pairs would take minutes
     tied = [_trial(n, [1, 1], True) for n in range(20_000)]
-    assert pareto_front(tied, spec.criteria) == tuple(range(20_000))
+    assert pareto_front(tied, criteria) == tuple(range(20_000))
 
 
 def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_times(
@@ -380,7 +390,7 @@ def test_reading_changes_nothing_and_hands_out_nothing_mutable(
     with pytest.raises(TypeError):
         study.document["id"] = "other"  # type: ignore[index]
     with pytest.raises(TypeError):
-        study.document["problem"]["definition"]["objectives"][0]["direction"] = "maximize"  # type: ignore[index]
+        study.document["optimization"]["objectives"][0]["direction"] = "maximize"  # type: ignore[index]
     with pytest.raises(TypeError):
         study.trials[0].candidate[RADIUS] = 1  # type: ignore[index]
     with pytest.raises(AttributeError):
@@ -480,9 +490,13 @@ RECORD_CHANGES: dict[str, tuple[Callable[[Path, dict[str, Any]], None], str]] = 
         lambda path, told: _rewrite(path, lambda d: d["run"].update(study="another")),
         r"was made for \{'study': 'another', 'trial': 0\}, not this trial",
     ),
-    "another level's": (
-        lambda path, told: _rewrite(path, lambda d: d.update(level=1)),
-        r"was evaluated for level 1 of a nested optimization, judged by its criteria",
+    "other criteria": (
+        lambda path, told: _rewrite(path, lambda d: d["criteria"]["objectives"].pop()),
+        r"is judged by .*; the trial asked for",
+    ),
+    "no diagnostics": (  # as a trial of a level below the top is evaluated
+        lambda path, told: _rewrite(path, lambda d: d.update(diagnosed=False)),
+        r"ran the problem's other evaluations as diagnostics \(False\); the trial asked for True",
     ),
     "another candidate's": (
         lambda path, told: _rewrite(path, lambda d: d["candidate"].update({RADIUS: 999})),
@@ -534,7 +548,10 @@ def test_a_replicate_of_the_trials_candidate_does_not_stand_in_for_its_record(
     params = dict(ledger(output).entries[0].values)
     # the same candidate, made for the same trial, on other events: a record that holds up
     replicated = tmp_path / "replicate"
-    with EvaluationSession.open(sampled_problem, [cell_count()]) as session:
+    study = load_study(sampled_problem.with_name(f"{sampled_problem.stem}.study.yaml"))
+    with EvaluationSession.open(
+        study.problem_path, [cell_count()], judgings=study.judgings
+    ) as session:
         outcome = session.evaluate(
             params, replicated, run={"study": document["id"], "trial": 0}, replicate=1
         )
@@ -552,11 +569,12 @@ STUDY_CHANGES: dict[str, tuple[Callable[[Path], None], str]] = {
         lambda path: _rewrite(path, lambda d: d.update(schema="k4opt.study/2")),
         r"schema 'k4opt\.study/2' is not 'k4opt\.study/1'",
     ),
-    "another problem": (
+    "another optimization": (
         lambda path: _rewrite(
-            path, lambda d: d["problem"]["definition"]["objectives"][0].update(direction="maximize")
+            path, lambda d: d["optimization"]["objectives"][0].update(direction="maximize")
         ),
-        r"study\.json does not hold together: its identity digest is not that of its parts",
+        # the optimization is no part of the identity: each record says what it was judged by
+        r"trial-000000/summary\.json is judged by .*; the trial asked for",
     ),
     "no strategy": (
         lambda path: _rewrite(path, lambda d: d.pop("strategy")),
@@ -565,6 +583,12 @@ STUDY_CHANGES: dict[str, tuple[Callable[[Path], None], str]] = {
     "no name": (
         lambda path: _rewrite(path, lambda d: d.pop("name")),
         r"study\.json lacks the study's id, its creation time or its name",
+    ),
+    "another problem": (
+        lambda path: _rewrite(
+            path, lambda d: d["problem"]["definition"]["parameters"]["radius"].update(unit="cm")
+        ),
+        r"study\.json does not hold together: its identity digest is not that of its parts",
     ),
     "another scope": (
         lambda path: _rewrite(path, lambda d: d["scope"].update(replicate=1)),

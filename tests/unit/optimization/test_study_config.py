@@ -1,7 +1,7 @@
-"""A study file: its problem, the values it holds, its levels (each parameter fixed or in exactly
-one, each inner level with its trials and the objective that picks its best trial), its strategy
-and the criteria a candidate is judged by at each level; and that the problem means the same
-whichever study reads it."""
+"""A study file: its problem, the values it holds, its levels (each parameter searched by one
+level in its search domain, fixed, or at the problem's default; each inner level with its trials
+and the objective that picks its best trial), its strategy and the criteria a candidate is judged
+by at each level; and that the problem means the same whichever study reads it."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.frozen import thaw
 from k4opt.optimization import (
     Level,
     StrategySpec,
@@ -22,24 +21,24 @@ from k4opt.optimization import (
     StudySpec,
     load_study,
     parse_study,
-    study_of,
 )
-from k4opt.problem import Criteria, Objective, read_problem
+from k4opt.problem import Criteria, Domain, Objective, read_problem
 from k4opt.problem.models import essential
-from tests.support.problems import document
+from tests.support.problems import document, optimization
 
 THRESHOLD = {
     "type": "continuous",
-    "bounds": [0.1, 1.0],
     "unit": "GeV",
     "targets": {"evaluators": {"calo.single_particle_shower": "threshold"}},
 }
 SCHEMA = "k4opt.study/v1alpha1"
+CELLS = {"bounds": [4.0, 8.0]}
+CUT = {"bounds": [0.1, 1.0]}
 
 
 @pytest.fixture
 def problem() -> dict[str, Any]:
-    """A problem with a second parameter, the shower's threshold."""
+    """A problem with a second parameter, the shower's threshold, which has no default."""
     doc: dict[str, Any] = document()
     doc["parameters"]["threshold"] = copy.deepcopy(THRESHOLD)
     return doc
@@ -47,14 +46,23 @@ def problem() -> dict[str, Any]:
 
 @pytest.fixture
 def nested() -> dict[str, Any]:
-    """The study document of :func:`problem` tuning the threshold for each cell size."""
+    """The study document of :func:`problem` tuning the threshold for each cell size, by the
+    study's one objective."""
     return {
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
-        "optimization": {
-            "parameters": ["ecal_cell_size"],
-            "inner": {"parameters": ["threshold"], "trials": 5},
-        },
+        "optimization": optimization()
+        | {"inner": {"parameters": {"threshold": CUT}, "trials": 5}},
+    }
+
+
+def flat(**optimized: Any) -> dict[str, Any]:
+    """A flat study of :func:`problem` searching both parameters, with ``optimized`` changed."""
+    searched = {"ecal_cell_size": CELLS, "threshold": CUT}
+    return {
+        "schema_version": SCHEMA,
+        "problem": "problem.yaml",
+        "optimization": optimization() | {"parameters": searched} | optimized,
     }
 
 
@@ -78,48 +86,98 @@ def test_a_nested_study_has_its_levels_and_their_criteria(
     parse: Any, nested: dict[str, Any]
 ) -> None:
     study = parse(nested)
-    (objective,) = study.problem.objectives
+    (objective,) = study.objectives
+    assert objective.metric == "a.rms"
+    cells, cut = Domain(bounds=(4.0, 8.0)), Domain(bounds=(0.1, 1.0))
     assert study.optimization == Level(
-        ("ecal_cell_size",), inner=Level(("threshold",), trials=5, objective=objective)
+        {"ecal_cell_size": cells}, inner=Level({"threshold": cut}, trials=5, objective=objective)
     )
-    assert [level.parameters for level in study.levels] == [("ecal_cell_size",), ("threshold",)]
+    assert [level.parameters for level in study.levels] == [
+        {"ecal_cell_size": cells},
+        {"threshold": cut},
+    ]
+    assert study.all_domains == {"ecal_cell_size": cells, "threshold": cut}
     assert study.depth == 1
     assert study.strategy == StrategySpec("optuna")  # stated by default
-    # the problem's one objective picks the best trial of each inner study, by default
-    assert study.criteria(0) == Criteria(study.problem.objectives, study.problem.constraints)
-    assert study.criteria(1) == Criteria((objective,), study.problem.constraints)
+    # the study's one objective picks the best trial of each inner study, by default
+    assert study.criteria(0) == Criteria(study.objectives, study.constraints)
+    assert [c.metric for c in study.constraints] == ["a.cells"]
+    assert study.criteria(1) == Criteria((objective,), study.constraints)
     assert [j.diagnostics for j in study.judgings] == [True, False]
     for level in (2, -1, True, 1.0):  # True is no level 1
         with pytest.raises(ValueError, match="the study's levels are 0 to 1"):
             study.criteria(level)
     assert study.recorded() == {
         "fixed": {},
-        "parameters": ["ecal_cell_size"],
-        "inner": {"parameters": ["threshold"], "trials": 5, "objective": objective.to_dict()},
+        "objectives": [objective.to_dict()],
+        "constraints": [c.to_dict() for c in study.constraints],
+        "parameters": {"ecal_cell_size": {"bounds": [4.0, 8.0]}},
+        "inner": {
+            "parameters": {"threshold": {"bounds": [0.1, 1.0]}},
+            "trials": 5,
+            "objective": objective.to_dict(),
+        },
     }
 
 
-def test_a_flat_study_searches_every_parameter_not_fixed(
-    parse: Any, nested: dict[str, Any]
+def test_what_a_study_does_not_search_is_fixed_or_at_the_problems_default(
+    parse: Any, problem: dict[str, Any]
 ) -> None:
-    flat = {"schema_version": SCHEMA, "problem": "problem.yaml"}
-    study = parse(flat)
-    assert study.parameters_of(0) == ("ecal_cell_size", "threshold") and study.depth == 0
-    held = parse(flat | {"fixed": {"threshold": 0.5}})
-    assert held.parameters_of(0) == ("ecal_cell_size",) and dict(held.fixed) == {"threshold": 0.5}
-    # the deepest level may leave its parameters out: it searches the rest
-    del nested["optimization"]["inner"]["parameters"]
-    assert parse(nested).parameters_of(1) == ("threshold",)
+    threshold = flat(parameters={"threshold": CUT})
+    study = parse(threshold)
+    assert study.parameters_of(0) == ("threshold",) and study.depth == 0
+    assert dict(study.fixed) == {"ecal_cell_size": 6.0}  # the problem's default
+    held = parse(threshold | {"fixed": {"ecal_cell_size": 5.0}})
+    assert dict(held.fixed) == {"ecal_cell_size": 5.0}  # the study's value wins
+    # a parameter without a default is searched or fixed by the study
+    reject(
+        parse,
+        flat(parameters={"ecal_cell_size": CELLS}),
+        "fixed: threshold is neither searched by a level, fixed by the study nor given a default "
+        "by the problem: fix it, or search it",
+    )
+    assert dict(parse(flat(parameters={"ecal_cell_size": CELLS}) | {"fixed": {"threshold": 0.3}})
+                .fixed) == {"threshold": 0.3}
+
+
+def test_a_search_domain_is_an_interval_or_a_set_of_values_the_parameter_takes(
+    parse: Any, problem: dict[str, Any]
+) -> None:
+    problem["parameters"]["physics"] = {
+        "type": "categorical",
+        "choices": ["FTFP_BERT", "QGSP_BERT"],
+        "default": "FTFP_BERT",
+        "targets": {"simulation": "physics.list"},
+    }
+    del problem["samples"]["gamma"]["simulation"]["physics.list"]
+    # a continuous parameter searched through a finite set: the problem is unchanged
+    study = parse(flat(parameters={"ecal_cell_size": {"choices": [4, 5.5]}, "threshold": CUT}))
+    assert study.domains(0)["ecal_cell_size"] == Domain(choices=(4, 5.5))
+    every = parse(flat(parameters={"physics": {}}) | {"fixed": {"threshold": 0.3}})
+    assert every.domains(0)["physics"] == Domain(choices=("FTFP_BERT", "QGSP_BERT"))
+    subset = parse(flat(parameters={"physics": {"choices": ["QGSP_BERT"]}}) | {"fixed": {"threshold": 0.3}})
+    assert subset.domains(0)["physics"] == Domain(choices=("QGSP_BERT",))
+    for searched, message in (
+        ({"physics": {"choices": ["QBBC"]}}, "optimization.parameters.physics.choices[0]: not a value it takes"),
+        ({"physics": {"bounds": [0, 1]}}, "a categorical parameter is searched by its choices"),
+        ({"threshold": {}}, "a continuous parameter needs bounds: [low, high] or choices: [...]"),
+        ({"threshold": {"bounds": [1.0, 0.1]}}, "optimization.parameters.threshold.bounds"),
+        ({"threshold": {"bounds": [0.1, 1.0], "choices": [0.5]}}, "needs one of bounds:"),
+    ):
+        reject(parse, flat(parameters=searched) | {"fixed": {"ecal_cell_size": 5.0}}, message)
 
 
 def test_the_problem_means_the_same_whatever_study_reads_it(
     tmp_path: Path, parse: Any, nested: dict[str, Any]
 ) -> None:
-    flat = parse({"schema_version": SCHEMA, "problem": "problem.yaml"})
+    one = parse(flat())
+    other = parse(flat(parameters={"ecal_cell_size": {"choices": [5.0]}, "threshold": CUT}))
     deep = parse(nested)
     alone = read_problem(tmp_path / "problem.yaml")
-    assert flat.problem == deep.problem == alone
-    assert essential(flat.problem.to_dict()) == essential(deep.problem.to_dict())
+    assert one.problem == other.problem == deep.problem == alone
+    assert essential(one.problem.to_dict()) == essential(deep.problem.to_dict())
+    # what differs is the study's: its configuration, compared on a resume
+    assert one.compared() != other.compared() != deep.compared()
 
 
 def test_an_inner_objective_may_be_any_metric_and_stays_out_of_the_top_criteria(
@@ -134,46 +192,49 @@ def test_an_inner_objective_may_be_any_metric_and_stays_out_of_the_top_criteria(
     shower = "calo.single_particle_shower"
     inner = Objective(shower, "simulation", "a.efficiency", "maximize", sample="gamma")
     assert study.criteria(1).objectives == (inner,)
-    assert inner.ref not in study.problem.references  # the top level is judged without it
+    assert inner not in study.criteria(0).objectives  # the top level is judged without it
     assert study.inner_objectives == (inner,)
+    assert study.all_objectives == (*study.objectives, inner)
 
 
 def test_an_inner_objective_is_named_by_metric_or_label(
-    parse: Any, problem: dict[str, Any], nested: dict[str, Any]
+    parse: Any, nested: dict[str, Any]
 ) -> None:
-    problem["objectives"].append(
+    nested["optimization"]["objectives"].append(
         {"stage": "simulation", "metric": "a.mean", "direction": "maximize"}
     )
     for name in ("a.mean", "gamma/calo.single_particle_shower/simulation/a.mean"):
         nested["optimization"]["inner"]["objective"] = name
         study = parse(nested)
-        assert study.criteria(1).objectives == (study.problem.objectives[1],)
+        assert study.criteria(1).objectives == (study.objectives[1],)
 
 
 def test_three_levels(parse: Any, problem: dict[str, Any], nested: dict[str, Any]) -> None:
     cut = copy.deepcopy(THRESHOLD)
     cut["targets"] = {"evaluators": {"calo.single_particle_shower": "cut"}}
     problem["parameters"]["cut"] = cut
-    nested["optimization"]["inner"]["inner"] = {"parameters": ["cut"], "trials": 3}
+    nested["optimization"]["inner"]["inner"] = {"parameters": {"cut": CUT}, "trials": 3}
     study = parse(nested)
     assert study.depth == 2
     assert [level.trials for level in study.levels] == [None, 5, 3]
     assert study.criteria(2) == study.criteria(1)
 
 
-def test_strategies_and_their_settings(parse: Any, nested: dict[str, Any]) -> None:
-    flat = {"schema_version": SCHEMA, "problem": "problem.yaml"}
-    grid = {"name": "grid", "settings": {"values": {"ecal_cell_size": [5.0, 6.0]}}}
-    study = parse(flat | {"optimization": {"strategy": grid}})
-    assert study.strategy.name == "grid" and thaw(study.strategy.settings) == grid["settings"]
-    assert study.trials is None  # a grid's every point
-    optuna = parse(flat | {"optimization": {"strategy": {"name": "optuna"}, "trials": 9}})
-    assert (optuna.strategy.settings, optuna.trials) == ({}, 9)
+def test_strategies_and_their_settings(parse: Any) -> None:
+    grid = parse(
+        flat(
+            parameters={"ecal_cell_size": {"choices": [5.0, 6.0]}, "threshold": {"choices": [0.5]}},
+            strategy={"name": "grid"},
+        )
+    )
+    assert grid.strategy == StrategySpec("grid") and grid.trials is None  # a grid's every point
+    optuna = parse(flat(strategy={"name": "optuna", "settings": {"seed": 3}}, trials=9))
+    assert (dict(optuna.strategy.settings), optuna.trials) == ({"seed": 3}, 9)
     own = {"implementation": "strategies/mine.py:Mine", "settings": {"step": 0.1}}
-    custom = parse(flat | {"optimization": {"strategy": own}})
+    custom = parse(flat(strategy=own))
     assert custom.strategy.implementation is not None
     assert custom.strategy.implementation.endswith("/strategies/mine.py:Mine")  # by the root
-    package = parse(flat | {"optimization": {"strategy": {"implementation": "pkg.mod:Mine"}}})
+    package = parse(flat(strategy={"implementation": "pkg.mod:Mine"}))
     assert package.strategy.implementation == "pkg.mod:Mine"
 
 
@@ -188,36 +249,40 @@ def _inner(**update: Any) -> Callable[[dict[str, Any]], None]:
 REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "no parameters above an inner level": (
         lambda d: d["optimization"].pop("parameters"),
-        "optimization.parameters: missing: only the deepest level may leave its parameters out",
+        "optimization: missing required key(s) ['parameters']",
+    ),
+    "no objectives": (
+        lambda d: d["optimization"].pop("objectives"),
+        "optimization: missing required key(s) ['objectives']",
     ),
     "empty parameters": (
-        _inner(parameters=[]),
-        "optimization.inner.parameters: must list at least one parameter",
+        _inner(parameters={}),
+        "optimization.inner.parameters: must name at least one parameter to search",
+    ),
+    "parameters listed": (
+        _inner(parameters=["threshold"]),
+        "optimization.inner.parameters: must be a mapping",
     ),
     "unknown parameter": (
-        lambda d: d["optimization"]["inner"]["parameters"].append("pitch"),
-        "optimization.inner.parameters[1]: 'pitch' is no parameter of the problem; its "
+        lambda d: d["optimization"]["inner"]["parameters"].update(pitch=CUT),
+        "optimization.inner.parameters.pitch: 'pitch' is no parameter of the problem; its "
         "parameters are ecal_cell_size, threshold",
     ),
-    "listed twice": (
-        lambda d: d["optimization"]["inner"]["parameters"].append("threshold"),
-        "optimization.inner.parameters[1]: 'threshold' is listed twice",
-    ),
     "in two levels": (
-        lambda d: d["optimization"]["inner"]["parameters"].append("ecal_cell_size"),
-        "optimization.inner.parameters: 'ecal_cell_size' is in optimization.parameters already",
+        lambda d: d["optimization"]["inner"]["parameters"].update(ecal_cell_size=CELLS),
+        "optimization.inner.parameters.ecal_cell_size: is in optimization.parameters already",
     ),
     "fixed and searched": (
         lambda d: d.update(fixed={"threshold": 0.5}),
-        "optimization.inner.parameters: 'threshold' is in fixed already",
+        "optimization.inner.parameters.threshold: is in fixed already",
     ),
-    "a value outside its domain": (
-        lambda d: d.update(fixed={"threshold": 9.0}),
-        "fixed: fixed: threshold",
+    "a value it does not take": (
+        lambda d: d.update(fixed={"threshold": "high"}),
+        "fixed: threshold",
     ),
     "an objective at the top": (
         _level(objective="a.rms"),
-        "optimization.objective: the problem's objectives judge the top level",
+        "optimization: unknown key(s) ['objective']",
     ),
     "no inner trials": (
         lambda d: d["optimization"]["inner"].pop("trials"),
@@ -226,7 +291,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "no trial": (_inner(trials=0), "optimization.inner.trials"),
     "an unknown objective": (
         _inner(objective="a.mean"),
-        "'a.mean' is no objective of the problem "
+        "'a.mean' is no objective of the study "
         "(gamma/calo.single_particle_shower/simulation/a.rms)",
     ),
     "an unknown key": (_inner(sampler="tpe"), "optimization.inner"),
@@ -247,6 +312,14 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
         _level(strategy={"name": "optuna", "settings": {"sampler": "tpe"}}),
         "unknown setting(s) ['sampler'] of the strategy optuna",
     ),
+    "a grid of settings": (
+        _level(strategy={"name": "grid", "settings": {"values": {}}}),
+        "unknown setting(s) ['values'] of the strategy grid; it takes no settings",
+    ),
+    "a grid of an interval": (
+        _level(strategy={"name": "grid"}),
+        "optimization.parameters.ecal_cell_size: a grid takes each value of a finite domain",
+    ),
     "a seed out of range": (
         _level(strategy={"name": "optuna", "settings": {"seed": 2**32}}),
         "optimization.strategy.settings.seed: must be in [0, 2**32)",
@@ -256,6 +329,10 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
         "must not go up with '..'",
     ),
     "another schema": (lambda d: d.update(schema_version="k4opt.study/v9"), "unsupported version"),
+    "a problem's schema": (
+        lambda d: d.update(schema_version="k4opt.problem/v1alpha1"),
+        "is not a k4opt study schema",
+    ),
     "a problem going up": (lambda d: d.update(problem="../problem.yaml"), "must not go up"),
     "a problem that is not there": (lambda d: d.update(problem="none.yaml"), "no such file"),
 }
@@ -266,15 +343,6 @@ def test_what_a_study_may_not_say(parse: Any, nested: dict[str, Any], case: str)
     edit, message = REFUSED[case]
     edit(nested)
     reject(parse, nested, message)
-
-
-def test_a_parameter_left_out_needs_a_level(
-    parse: Any, problem: dict[str, Any], nested: dict[str, Any]
-) -> None:
-    cut = copy.deepcopy(THRESHOLD)
-    cut["targets"] = {"evaluators": {"calo.single_particle_shower": "cut"}}
-    problem["parameters"]["cut"] = cut
-    reject(parse, nested, "optimization: the parameter(s) cut are neither fixed nor searched")
 
 
 def test_levels_need_events_made_from_seeds(
@@ -289,13 +357,11 @@ def test_levels_need_events_made_from_seeds(
     )
 
 
-def test_several_objectives_need_an_inner_objective(
-    parse: Any, problem: dict[str, Any], nested: dict[str, Any]
-) -> None:
-    problem["objectives"].append(
+def test_several_objectives_need_an_inner_objective(parse: Any, nested: dict[str, Any]) -> None:
+    nested["optimization"]["objectives"].append(
         {"stage": "simulation", "metric": "a.mean", "direction": "maximize"}
     )
-    reject(parse, nested, "the problem has the objectives")
+    reject(parse, nested, "the study has the objectives")
 
 
 def test_a_metric_of_several_objectives_is_named_by_label(
@@ -303,12 +369,12 @@ def test_a_metric_of_several_objectives_is_named_by_label(
 ) -> None:
     problem["samples"]["pion"] = copy.deepcopy(problem["samples"]["gamma"])
     problem["samples"]["pion"]["simulation"]["seed"] = 43
-    problem["evaluators"][0]["samples"] = ["gamma", "pion"]
-    problem["objectives"] = [
+    problem["evaluators"]["calo.single_particle_shower"]["samples"] = ["gamma", "pion"]
+    nested["optimization"]["objectives"] = [
         {"sample": "gamma", "stage": "simulation", "metric": "a.rms", "direction": "minimize"},
         {"sample": "pion", "stage": "simulation", "metric": "a.rms", "direction": "minimize"},
     ]
-    problem["constraints"][0]["sample"] = "gamma"
+    nested["optimization"]["constraints"][0]["sample"] = "gamma"
     nested["optimization"]["inner"]["objective"] = "a.rms"
     reject(parse, nested, "'a.rms' is the metric of the objectives gamma/")
     nested["optimization"]["inner"]["objective"] = (
@@ -329,12 +395,48 @@ def test_a_study_file_says_where_its_problem_is_and_is_named_by_its_stem(
     assert [source.name for source in study.sources] == ["tuned.yaml"]
 
 
-def test_direct_mode_is_a_flat_study_of_the_flags(tmp_path: Path, problem: dict[str, Any]) -> None:
+def test_a_study_composed_of_files_says_where_a_wrong_value_is(
+    tmp_path: Path, problem: dict[str, Any], nested: dict[str, Any]
+) -> None:
+    (tmp_path / ".k4opt-root").write_text("")
     (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
-    study = study_of(tmp_path / "problem.yaml", fixed={"threshold": 0.5}, trials=4)
-    assert study.parameters_of(0) == ("ecal_cell_size",) and study.trials == 4
-    assert study.strategy == StrategySpec(authored=False)  # the recorded one on a resume
-    grid = study_of(tmp_path / "problem.yaml", strategy="grid", settings={"values": {}})
-    assert grid.strategy == StrategySpec("grid", None, {"values": {}}, authored=False)
-    with pytest.raises(StudyConfigError, match="nothing to search"):
-        study_of(tmp_path / "problem.yaml", fixed={"threshold": 0.5, "ecal_cell_size": 5.0})
+    (tmp_path / "levels").mkdir()
+    inner = nested["optimization"].pop("inner")
+    (tmp_path / "levels" / "inner.yaml").write_text(yaml.safe_dump(inner), encoding="utf-8")
+    optimized = yaml.safe_dump({"optimization": nested["optimization"]}, sort_keys=False)
+    study_file = tmp_path / "tuned.yaml"
+    study_file.write_text(
+        f"schema_version: {SCHEMA}\nproblem: problem.yaml\n{optimized}"
+        "  inner: !include levels/inner.yaml\n",
+        encoding="utf-8",
+    )
+    study = load_study(study_file)
+    assert study.depth == 1
+    assert [source.name for source in study.sources] == ["tuned.yaml", "levels/inner.yaml"]
+    inner["trials"] = 0
+    (tmp_path / "levels" / "inner.yaml").write_text(yaml.safe_dump(inner), encoding="utf-8")
+    with pytest.raises(StudyConfigError, match=r"optimization\.inner\.trials.*levels/inner\.yaml"):
+        load_study(study_file)
+
+
+def test_a_study_reads_no_code_of_its_problem_or_strategy(
+    tmp_path: Path, problem: dict[str, Any]
+) -> None:
+    sentinel = tmp_path / "imported"
+    code = f"open({str(sentinel)!r}, 'w').close()\nclass Mine:\n    pass\n"
+    (tmp_path / "mine.py").write_text(code, encoding="utf-8")
+    (tmp_path / "shower.py").write_text(code.replace("Mine", "Shower"), encoding="utf-8")
+    problem["evaluators"]["calo.single_particle_shower"]["implementation"] = "shower.py:Shower"
+    (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
+    study = flat(strategy={"implementation": "mine.py:Mine"})
+    (tmp_path / "study.yaml").write_text(yaml.safe_dump(study), encoding="utf-8")
+    from k4opt.cli import main
+
+    assert load_study(tmp_path / "study.yaml").strategy.custom
+    import io
+
+    out, err = io.StringIO(), io.StringIO()
+    for argv in (["explain", str(tmp_path / "study.yaml"), "--trials", "2"],
+                 ["explain", str(tmp_path / "problem.yaml")]):
+        assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
+    assert not sentinel.exists()

@@ -24,7 +24,7 @@ CERN OpenShift at `k4opt-dashboard.app.cern.ch`, after the pattern of
 
 | Part | Where | Depends on |
 | --- | --- | --- |
-| Reading and checking a study | `k4opt.optimization` (`load_results`, `StudyResults`) | Optuna, only to read a study directory |
+| Reading and checking a study | `k4opt.optimization` (`load_results`, `StudyResults`) | nothing beyond k4opt's own dependencies |
 | Publishing and reading publications | `k4opt.publication` | `k4opt.optimization`'s `StudyResults` and its JSON form; the standard library |
 | Figures | `k4opt.visualization` | `StudyResults`, Plotly |
 | Pages | `dashboard/` | the two above, Streamlit |
@@ -52,7 +52,7 @@ again. Nothing in the dashboard depends on Optuna or on where a publication is k
 ```bash
 pip install -r dashboard/requirements.txt && pip install --no-deps -e .
 # and Graphviz, whose dot lays out how a candidate is evaluated: apt/dnf/brew install graphviz
-k4opt publish runs/cld-ecal-study --output published/      # needs Optuna, which reads the study
+k4opt publish runs/cld-ecal-study --output published/
 K4OPT_DASHBOARD_DATA=published/ streamlit run dashboard/app.py
 ```
 

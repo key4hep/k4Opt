@@ -20,7 +20,7 @@ from k4opt.optimization import OptimizationError
 from k4opt.optimization._lock import Lock
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
-from tests.support.studies import optimize_problem
+from tests.support.studies import optimize_problem, write_study
 from tests.unit.optimization.conftest import GRID, endings, evaluator_from, ledger
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -127,14 +127,17 @@ def test_a_lock_whose_owner_cannot_be_written_is_not_left_behind(
 
 
 def _optimize_command(problem: Path, output: Path, evaluator: str, *extra: str) -> list[str]:
+    """``k4opt optimize`` in a new process of a grid study (radius 200 and 300) of the
+    one-document study ``problem``, with ``evaluator`` for ``test.trade_off``."""
+    study = write_study(problem, grid={"radius": [200.0, 300.0]})
     return [
         sys.executable,
         "-m",
         "k4opt",
         "optimize",
-        str(problem),
+        str(study),
         "--evaluator",
-        evaluator,
+        f"test.trade_off={evaluator}",
         "--output",
         str(output),
         *extra,
@@ -147,8 +150,7 @@ def test_of_processes_starting_one_study_at_once_exactly_one_runs_it(
     from tests.support.evaluators import TRADE_OFF
 
     problem, output = write_problem(), tmp_path / "s"
-    grid = ("--strategy", "grid", "--grid", "radius=200,300")
-    command = _optimize_command(problem, output, TRADE_OFF, "--trials", "2", *grid)
+    command = _optimize_command(problem, output, TRADE_OFF, "--trials", "2")
     processes = [
         subprocess.Popen(command, cwd=REPOSITORY, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for _ in range(4)
@@ -229,8 +231,7 @@ def blocked(tmp_path: Path, write_problem: Callable[..., Path]) -> Callable[[], 
     reference = f"{tmp_path / 'evaluators' / 'blocking.py'}:Probe"
 
     def start() -> Blocked:
-        grid = ("--strategy", "grid", "--grid", "radius=200,300")
-        command = _optimize_command(problem, output, reference, "--trials", "2", *grid)
+        command = _optimize_command(problem, output, reference, "--trials", "2")
         process = subprocess.Popen(
             command,
             cwd=REPOSITORY,
