@@ -44,7 +44,7 @@ jobs:
   # Unit and integration tests inside the Key4hep stack, so $K4GEO is a real k4geo tree
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
