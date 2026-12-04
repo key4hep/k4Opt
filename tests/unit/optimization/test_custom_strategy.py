@@ -643,7 +643,9 @@ def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
     top = json.loads((tmp_path / "s" / "study.json").read_text())
     assert (top["strategy"]["name"], top["strategy"]["seed"]) == ("custom", 11)
     levels = top["optimization"]
-    assert levels["strategy"]["class"] == "Recorder" and levels["inner"]["strategy"]["name"] == "grid"
+    assert (
+        levels["strategy"]["class"] == "Recorder" and levels["inner"]["strategy"]["name"] == "grid"
+    )
     for trial in study.trials:  # each inner study a grid of its own level, every point of it
         inner = trial.inner
         assert inner is not None and inner.document["strategy"]["name"] == "grid"

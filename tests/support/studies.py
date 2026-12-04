@@ -460,3 +460,39 @@ def budget(trials: int, resume: bool) -> dict[str, int]:
     """What :func:`optimize_problem` is given for ``trials`` new trials: the total for a new
     study, as many more than the study has for a resume."""
     return {"more": trials} if resume else {"trials": trials}
+
+
+SAMPLER = {
+    "name": "TPESampler",
+    "n_startup_trials": 10,
+    "constant_liar": True,
+    "seeding": "per session, from the seed and the number of trials",
+}
+"""What a study records of Optuna's sampler, but its seed (``_optuna.sampler``), for the tests
+that run where Optuna is not installed (the dashboard's)."""
+
+
+def offline(study: Any, version: str = "5.1.0", seed: int = 1) -> Any:
+    """``study`` with each level's strategy resolved as :func:`~k4opt.optimization._strategy.
+    resolve` would, without importing Optuna (Optuna ``version``; a seed the study leaves out
+    is ``seed``): what a test that records a study by hand, where Optuna may be missing, needs."""
+    records: list[dict[str, Any]] = []
+    for strategy in study.strategies:
+        if strategy.inherited:
+            records.append(records[-1] | {"inherited": True})
+        elif strategy.kind == "grid":
+            records.append({"name": "grid", "inherited": False})
+        else:
+            assert strategy.kind == "optuna", strategy
+            drawn = strategy.seed is None
+            records.append(
+                {
+                    "name": "optuna",
+                    "version": version,
+                    "sampler": dict(SAMPLER),
+                    "seed": seed if drawn else strategy.seed,
+                    "drawn": drawn,
+                    "inherited": False,
+                }
+            )
+    return study.resolved(records)

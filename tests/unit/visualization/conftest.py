@@ -18,7 +18,7 @@ from k4opt.optimization._results import pareto_front
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import ProblemSpec, parse_problem
 from k4opt.yamlio import compose
-from tests.support.studies import mini_environment, split
+from tests.support.studies import mini_environment, offline, split
 
 WORKSPACE = Path(__file__).resolve().parents[3] / "examples" / "workspace"
 GEOMETRY_DEFAULTS: Mapping[str, Scalar] = {"ecal_cell_size": 5.1}
@@ -53,10 +53,9 @@ def study_from(
     name: str = "s",
 ) -> StudySpec:
     """The study of ``spec`` an ``optimization`` (and ``fixed`` values) of a study file make, its
-    strategy aside, settled with :data:`GEOMETRY_DEFAULTS`: as ``load_study`` reads it, without
+    settled with :data:`GEOMETRY_DEFAULTS`: as ``load_study`` reads it, without
     a problem file."""
-    raw = {key: value for key, value in optimization.items() if key != "strategy"}
-    level, objectives, constraints = _top(raw, spec)
+    level, objectives, constraints = _top(dict(optimization), spec, root=WORKSPACE)
     held, pending = _effective(spec, level, fixed or {})
     study = StudySpec(spec, level, objectives, constraints, fixed=held, name=name, pending=pending)
     return study.settled(GEOMETRY_DEFAULTS)
@@ -79,13 +78,13 @@ def results_of(study: StudySpec, trials: Sequence[TrialResult] = ()) -> StudyRes
         document: Mapping[str, Any] = FrozenMap({})
         front: tuple[int, ...] = ()
     else:
+        study = offline(study)  # its strategies as a study records them, without Optuna
         scope = StudyScope.of(study)
         recorded = {
             "name": name,
             "optimization": study.recorded(),
             "scope": scope.to_dict(),
-            # Optuna searches any domain; a grid only finite ones, which these need not be
-            "strategy": {"name": "optuna"},
+            "strategy": {"name": study.strategies[0].kind},
         }
         held = freeze(recorded, "study", ValueError)
         assert isinstance(held, Mapping)

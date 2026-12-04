@@ -165,7 +165,9 @@ def test_a_grid_whose_record_was_changed_does_not_resume(
     document = json.loads(path.read_text())
     document["strategy"]["points"] = 7
     path.write_text(json.dumps(document))
-    with pytest.raises(OptimizationError, match="is not (the one its level's search domains make|its level's)"):
+    with pytest.raises(
+        OptimizationError, match=r"is not (the one its level's search domains make|its level's)"
+    ):
         optimize_problem(problem, [trade_off()], output, more=1, resume=True)
 
 
@@ -273,9 +275,13 @@ def test_a_grid_changed_after_the_study_began_neither_reads_back_nor_resumes(
     path.write_text(json.dumps(document))
     before = tree_digest(output)
     # read back too: a grid is the one the study's domains make
-    with pytest.raises(OptimizationError, match="is not (the one its level's search domains make|its level's)"):
+    with pytest.raises(
+        OptimizationError, match=r"is not (the one its level's search domains make|its level's)"
+    ):
         load_results(output)
-    with pytest.raises(OptimizationError, match="is not (the one its level's search domains make|its level's)"):
+    with pytest.raises(
+        OptimizationError, match=r"is not (the one its level's search domains make|its level's)"
+    ):
         optimize_problem(problem, [trade_off()], output, more=2, resume=True)
     assert tree_digest(output) == before
 
