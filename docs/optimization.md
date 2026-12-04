@@ -129,8 +129,11 @@ is the study's search space, distinct from a constraint on a measurement.
 
 **The value of every parameter.** A parameter is searched by one level, held by `fixed`, or else
 takes the problem's `default`; one with none of them is refused, naming it, and so is one both
-searched and fixed. The values a study holds, defaults included, are its *fixed* values, recorded
-in `study.json` as numbers (a `default: geometry` read from the geometry when the study starts):
+searched and fixed. The values a study holds, defaults included, are its *fixed* values, each
+checked as a search domain is, before anything runs: it must be one its parameter can be written
+as wherever it goes (a particle gun's energy above zero, a double exactly where one is read).
+They are recorded in `study.json` as numbers (a `default: geometry` read from the geometry when
+the study starts):
 the study does not change when the problem's default does, it refuses to resume. Say a value in
 `fixed` to make that explicit.
 
@@ -224,7 +227,7 @@ the parameter's name:
 | --- | --- | --- |
 | continuous `bounds: [low, high]` | uniformly between the bounds, both included; no log scale, no step | a bound that is not exactly a float (`10**400`, `2**53 + 1`), or a range that is not finite |
 | integer `bounds: [low, high]` | every integer between the bounds | a bound beyond 2**53 in magnitude: the sampler draws integers through floats |
-| `choices` (categorical, or a finite set of numbers) | one of the choices, as the study gives them (string, boolean or number; a continuous parameter's whole numbers as floats) | nothing |
+| `choices` (categorical, or a finite set of numbers) | one of the choices, as the study gives them (string, boolean or number; a whole number stays the integer it is, never rounded to a float) | nothing |
 
 A proposed candidate is checked against the study's domains, then as any other candidate is.
 Its values are written into the geometry as they are, with nothing rounded or snapped

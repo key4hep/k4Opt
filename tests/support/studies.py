@@ -428,7 +428,7 @@ def study_of(
     level, objectives, constraints = _top(raw, problem)
     held, pending = _effective(problem, level, _fixed(problem, dict(fixed or {}), "fixed"))
     study = StudySpec(problem, level, objectives, constraints, strategy, held, pending=pending)
-    _check(study)
+    _check(study, "fixed")
     return study
 
 

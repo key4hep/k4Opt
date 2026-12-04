@@ -108,7 +108,7 @@ def test_a_grid_is_previewed_run_in_order_and_ends_when_exhausted(
     code, out, err = optimize(grid, "--trials", "5", "--output", str(output))
     assert code == 0, err
     lines = out.splitlines()
-    assert lines[0] == f"grid: 3 points: {RADIUS} 200.0, 300.5, 400.0"
+    assert lines[0] == f"grid: 3 points: {RADIUS} 200, 300.5, 400"
     for line, value in zip(lines[3:6], ("200", "300.5", "400"), strict=True):
         assert line.startswith("trial ") and f"{RADIUS}={value} " in line
     assert lines[-1] == "strategy: exhausted: it has nothing more to propose"

@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from k4opt.optimization import (
     load_study,
     parse_study,
 )
+from k4opt.optimization._config import recorded_study
 from k4opt.problem import Criteria, Domain, Objective, read_problem
 from k4opt.problem.models import essential
 from tests.support.problems import document, optimization
@@ -445,3 +447,109 @@ def test_a_study_reads_no_code_of_its_problem_or_strategy(
     ):
         assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
     assert not sentinel.exists()
+
+
+# --- the values a study holds, its record, its root -----------------------------------------
+
+
+GUN = {"type": "continuous", "unit": "GeV", "targets": {"generation": "energy"}}
+
+
+def test_a_held_value_its_destination_refuses_is_refused_before_anything_runs(
+    tmp_path: Path, problem: dict[str, Any]
+) -> None:
+    # the gun's energy goes where a searched one would: a study that searches [-10, 10] is
+    # refused, and so is one that holds -10, which every candidate would take
+    del problem["samples"]["gamma"]["generation"]["energy"]
+    problem["parameters"]["energy"] = GUN | {"default": 10.0}
+    (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
+
+    def parsed(study: dict[str, Any]) -> StudySpec:
+        return parse_study(study, root=tmp_path)
+
+    assert dict(parsed(flat()).fixed) == {"energy": 10.0}
+    reject(
+        parsed,
+        flat(
+            parameters={"ecal_cell_size": CELLS, "threshold": CUT, "energy": {"bounds": [-10, 10]}}
+        ),
+        "parameters.energy: at its bound -10, samples.gamma.generation.energy.value",
+    )
+    reject(
+        parsed,
+        flat() | {"fixed": {"energy": -10.0}},
+        "fixed.energy: -10.0, samples.gamma.generation.energy.value",
+    )
+    problem["parameters"]["energy"]["default"] = -10.0  # the problem's default, held
+    (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
+    reject(
+        parsed,
+        flat(),
+        "problem: parameters.energy: -10.0, samples.gamma.generation.energy.value",
+    )
+    # a value of its own in the study replaces the default the gun refuses
+    assert dict(parsed(flat() | {"fixed": {"energy": 5.0}}).fixed) == {"energy": 5.0}
+
+
+def test_a_default_the_geometry_gives_is_held_once_known_and_checked(
+    parse: Any, problem: dict[str, Any]
+) -> None:
+    problem["parameters"]["radius"] = {
+        "type": "continuous",
+        "unit": "mm",
+        "default": "geometry",
+        "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+    }
+    study = parse(flat())
+    assert study.pending == ("radius",) and "radius" not in study.fixed
+    assert dict(study.settled({"radius": 400.0}).fixed) == {"radius": 400.0}
+    # the geometry holds none: why, from the problem resolved, and what to do
+    with pytest.raises(StudyConfigError, match=re.escape("R: an expression; or search radius")):
+        study.settled({}, {"radius": "R: an expression"})
+    # a value the geometry reads as a double, which cannot hold this one exactly
+    with pytest.raises(
+        StudyConfigError, match=re.escape("parameters.radius: the value is written as text")
+    ):
+        study.settled({"radius": 2**53 + 1})
+
+
+def test_a_recorded_study_holds_every_parameter_once(parse: Any, nested: dict[str, Any]) -> None:
+    study = parse(nested)
+    recorded = study.recorded()
+    assert recorded_study(study.problem, recorded, {"name": "optuna"}) == replace(
+        study, strategy=StrategySpec("optuna"), problem_path=None, problem_root=None, root=None
+    )
+    twice = copy.deepcopy(recorded)
+    twice["parameters"] = {"threshold": {"bounds": [0.1, 1.0]}}  # searched by both levels
+    with pytest.raises(StudyConfigError, match=re.escape("is in optimization.parameters already")):
+        recorded_study(study.problem, twice, {"name": "optuna"})
+    held_and_searched = copy.deepcopy(recorded) | {"fixed": {"threshold": 0.5}}
+    with pytest.raises(StudyConfigError, match=re.escape("is in fixed already")):
+        recorded_study(study.problem, held_and_searched, {"name": "optuna"})
+    # a parameter neither searched nor held: a study without trials holds none that says so
+    flat_record = copy.deepcopy(recorded)
+    del flat_record["inner"]
+    with pytest.raises(
+        StudyConfigError,
+        match=re.escape("threshold is neither searched by a level nor held by the study"),
+    ):
+        recorded_study(study.problem, flat_record, {"name": "optuna"})
+
+
+def test_a_study_read_against_a_relative_root_does_not_follow_the_working_directory(
+    tmp_path: Path, problem: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    space = tmp_path / "space"
+    (space / "strategies").mkdir(parents=True)
+    (space / "strategies" / "mine.py").write_text("class Mine:\n    pass\n", encoding="utf-8")
+    (space / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    study = parse_study(flat(strategy={"implementation": "strategies/mine.py:Mine"}), root="space")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)  # what a caller may do between reading a study and running it
+    assert study.root == study.problem_root == space
+    assert study.problem_path == space / "problem.yaml"
+    assert study.strategy.implementation == f"{space / 'strategies' / 'mine.py'}:Mine"
+    for path in (study.root, study.problem_root, study.problem_path):
+        assert path is not None and path.is_absolute() and path.exists()

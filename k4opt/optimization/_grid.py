@@ -56,19 +56,15 @@ def _length(parameter: Parameter, domain: Domain) -> int:
     return high - low + 1
 
 
-def _axis(parameter: Parameter, domain: Domain) -> list[Scalar]:
-    """The values the grid takes of ``parameter`` in ``domain``, in order: its choices (a
-    continuous parameter's integers as the floats they are), or each integer of its bounds."""
+def _axis(domain: Domain) -> list[Scalar]:
+    """The values the grid takes in ``domain``, in order: its choices as the study gives them (a
+    whole number stays the integer it is: no float rounds it into its neighbor), or each integer
+    of its bounds."""
     if domain.bounds is not None:
         low, high = (int(bound) for bound in domain.bounds)
         return list(range(low, high + 1))
     assert domain.choices is not None
-    values: list[Scalar] = []
-    for item in domain.choices:
-        if parameter.kind == "continuous" and isinstance(item, int) and not isinstance(item, bool):
-            item = float(item)
-        values.append(item)
-    return values
+    return list(domain.choices)
 
 
 def grid_values(scope: StudyScope) -> dict[str, list[Scalar]]:
@@ -93,7 +89,7 @@ def grid_values(scope: StudyScope) -> dict[str, list[Scalar]]:
                 f"grid: the grid{where} has {size} points ({sizes}), more than {LIMIT}; search "
                 "fewer values"
             )
-    return {p.name: _axis(p, domains[p.name]) for p in searched}
+    return {p.name: _axis(domains[p.name]) for p in searched}
 
 
 def config(scope: StudyScope, values: Mapping[str, Sequence[Scalar]]) -> dict[str, Any]:

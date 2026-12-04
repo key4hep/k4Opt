@@ -191,8 +191,9 @@ samples: !include samples/pi0.yaml
 
 Nothing is overridden or merged deeper, and nothing is executed: an included file is YAML data,
 validated with the rest once composed. Includes are followed to any depth but not in a cycle, a
-YAML alias may not refer to a value that holds it, and a composed document holds at most a
-million values (aliases expanded). An error names the file and line a value was written in, and
+YAML alias may not refer to a value that holds it, a YAML merge key (`<<:`) is refused (it
+overrides keys silently, and PyYAML expands nested merges before anything can bound them: use
+`!join`), and a composed document holds at most a million values (aliases expanded). An error names the file and line a value was written in, and
 the includes that lead there. `k4opt problem resolve PROBLEM` prints the composed problem as one
 YAML document, as k4opt reads it.
 
@@ -254,10 +255,14 @@ Default. An optional `default` is the parameter's reference value, the one a can
 unless it gives one: `k4opt evaluate` without `--param` evaluates the defaults, and a study takes
 the default of each parameter it neither searches nor fixes. It must be a value of the parameter
 (its type, one of its choices, written exactly as below). `default: geometry`, for a continuous or
-integer parameter with a geometry target, is the value the geometry holds there, read from its
-(first) geometry target when the problem is loaded with its geometry: a plain number in the
-parameter's unit (`5.1*mm` for a parameter in mm), else it is refused with what to write instead
-(an expression, or another unit, is not converted). A record holds it as the number it is.
+integer parameter with a geometry target, is the value the geometry holds there, read when the
+problem is loaded with its geometry: a plain number in the parameter's unit (`5.1*mm` for a
+parameter in mm), the same at every geometry target of the parameter, so that the default
+writes the geometry back as it is. Where the geometry holds none (an expression, another unit,
+which are not converted, or targets that hold different values, between which k4opt does not
+choose), a candidate or a study that needs the default is refused, saying why and what to write
+instead; one that gives the parameter a value of its own needs none. A record holds it as the
+number it is.
 Without a default, every candidate must give the parameter a value. A default is never taken
 from software files other than the geometry.
 
@@ -1203,8 +1208,8 @@ parameters/cld/geometry.yaml, line 12)`):
   with a `stage`). `collections` maps roles to non-empty collection names and needs a `stage`.
   Booleans are not numbers anywhere.
 - `parameters`: a `default` is a value of its parameter; `default: geometry` only for a numeric
-  parameter with a geometry target, and a plain number in its unit where the geometry holds it
-  (checked when the problem is loaded with its geometry).
+  parameter with a geometry target, and one plain number in its unit at every geometry target
+  (checked when the default is needed: a candidate or a study that leaves the parameter out).
 - Local paths (an `!include`, an `implementation`, a stage's `file`, a reconstruction's
   `directory`, `options` and `data`) are workspace references: relative without `..`, or, for
   data, absolute, `~` or `$VARIABLE`.

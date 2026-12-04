@@ -87,9 +87,9 @@ class Source:
 @dataclass(frozen=True, slots=True)
 class Composed:
     """A composed document: its plain ``data``, the files it was read from (``sources``, each
-    once, in the order they were read, the entry first) and where each of its mappings and
-    lists was written (``origins``, by the place a reader names it: ``samples.pi0``,
-    ``evaluators[2]``)."""
+    once by each name it was read as, in the order they were read, the entry first) and where
+    each of its mappings and lists was written (``origins``, by the place a reader names it:
+    ``samples.pi0``, ``evaluators[2]``)."""
 
     data: object
     sources: tuple[Source, ...]
@@ -143,14 +143,16 @@ class _ComposingLoader(UniqueKeyLoader):
         return value
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
-        for key, value in node.value:
-            if key.tag == "tag:yaml.org,2002:merge" and value.tag in (INCLUDE, JOIN):
+        # PyYAML expands a merge key here, before anything can count what it makes: nested merges
+        # of aliases grow without bound from a few lines, and override keys silently
+        for key, _ in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
                 raise yaml.constructor.ConstructorError(
                     None,
                     None,
-                    f"'<<' cannot merge {value.tag}: it would override keys; use !join, which "
-                    "refuses a key given twice",
-                    value.start_mark,
+                    "'<<' (a YAML merge key) is not read in a configuration file: it overrides "
+                    "keys silently; use !join, which refuses a key given twice",
+                    key.start_mark,
                 )
         super().flatten_mapping(node)
 
@@ -185,6 +187,8 @@ class _Composer:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.read: dict[str, tuple[object, _ComposingLoader, Source]] = {}
+        # each file by every name it was read as: one file included under two names is both
+        self.sources: dict[tuple[str, str], Source] = {}
         self.origins: dict[str, tuple[str, int]] = {}
         self.nodes = 0
 
@@ -214,7 +218,11 @@ class _Composer:
                 loader.dispose()
             source = Source(name, str(path.absolute()), len(raw), hashlib.sha256(raw).hexdigest())
             self.read[real] = (data, loader, source)
-        data, loader, _ = self.read[real]
+        data, loader, source = self.read[real]
+        if (real, name) not in self.sources:
+            self.sources[real, name] = Source(
+                name, str(path.absolute()), source.bytes, source.sha256
+            )
         return data, loader
 
     def walk(
@@ -297,12 +305,27 @@ class _Composer:
     ) -> object:
         at = f"{name}, line {value.line}"
         items = []
-        for index, item in enumerate(value.items):
-            origin = item.path if isinstance(item, _Include) else f"item {index} of !join at {at}"
-            items.append((self.walk(item, where, name, loader, chain, active), str(origin)))
+        placed = []  # where each item's values were written, by their place in the item
+        held = self.origins
+        try:
+            for index, item in enumerate(value.items):
+                origin = (
+                    item.path if isinstance(item, _Include) else f"item {index} of !join at {at}"
+                )
+                self.origins = {}
+                items.append((self.walk(item, where, name, loader, chain, active), str(origin)))
+                placed.append(self.origins)
+        finally:
+            self.origins = held
         if not items:
             raise CompositionError(f"{at}: !join needs at least one item")
-        if all(isinstance(item, list) for item, _ in items):
+        lists = all(isinstance(item, list) for item, _ in items)
+        offset = 0
+        for (item, _), origins in zip(items, placed, strict=True):
+            for place, found in origins.items():  # a list's items, at their place in the join
+                self.origins.setdefault(_shifted(place, where, offset) if lists else place, found)
+            offset += len(item) if isinstance(item, list) else 0
+        if lists:
             return [entry for item, _ in items for entry in cast(list[object], item)]
         if all(isinstance(item, dict) for item, _ in items):
             joined: dict[object, object] = {}
@@ -322,6 +345,19 @@ class _Composer:
         )
 
 
+def _shifted(place: str, where: str, offset: int) -> str:
+    """``place``, a place inside the item of a ``!join`` of lists at ``where``, as it is in the
+    joined list, whose items of that one start at ``offset``: ``where[i]...`` is
+    ``where[i + offset]...``."""
+    head = f"{where}["
+    if not offset or not place.startswith(head):
+        return place
+    index, bracket, rest = place[len(head) :].partition("]")
+    if not bracket or not index.isdigit():
+        return place
+    return f"{head}{int(index) + offset}]{rest}"
+
+
 def compose(entry: str | os.PathLike[str], root: str | os.PathLike[str]) -> Composed:
     """The document of the configuration file ``entry``, with every ``!include`` (a path relative
     to the workspace ``root``) replaced by the content of its file and every ``!join`` by its
@@ -335,5 +371,4 @@ def compose(entry: str | os.PathLike[str], root: str | os.PathLike[str]) -> Comp
     composer = _Composer(base)
     data, loader = composer.load(path, name, ())
     value = composer.walk(data, "", name, loader, (os.path.realpath(path),), frozenset())
-    sources = tuple(source for _, _, source in composer.read.values())
-    return Composed(value, sources, dict(composer.origins))
+    return Composed(value, tuple(composer.sources.values()), dict(composer.origins))

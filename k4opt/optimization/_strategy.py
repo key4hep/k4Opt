@@ -64,7 +64,9 @@ def new_strategy(
 ) -> dict[str, Any]:
     """What ``study.json`` records of the strategy ``name`` of a new study of ``scope``: Optuna's
     sampler with ``seed`` (drawn without it), or the grid of the study's finite search
-    domains."""
+    domains. The search domains of every level below are checked too (:func:`_optuna.search_space`,
+    :func:`_grid.grid_values`), so that a domain the strategy cannot search is refused before
+    the study starts, not when its first inner study does."""
     if name not in STRATEGIES:
         raise OptimizationError(f"strategy {name!r} is none of {', '.join(STRATEGIES)}")
     if name == _grid.NAME:
@@ -73,6 +75,9 @@ def new_strategy(
         return _grid.config(scope, _grid.grid_values(scope))
     with needs_optuna("the strategy optuna"):
         from k4opt.optimization import _optuna
+    study = scope.study
+    for level in range(scope.level + 1, study.depth + 1):
+        _optuna.search_space(scope.spec, study.domains(level))
     return _optuna.config(scope, secrets.randbelow(2**32) if seed is None else seed)
 
 
@@ -113,10 +118,9 @@ def differences(recorded: object, scope: StudyScope, custom: Custom | None = Non
 
 
 def requested(recorded: object, asked: StrategySpec, scope: StudyScope) -> list[str]:
-    """Why the strategy ``asked`` for is not the recorded one a resume goes on with. A study that
-    states its strategy (``authored``) must name the recorded one, a default included; a strategy
-    not stated (``k4opt optimize PROBLEM`` without the flags) is the recorded one. Either way a
-    setting given must be the recorded one: a seed (one the study leaves out is the one drawn).
+    """Why the strategy ``asked`` for is not the recorded one a resume goes on with. The study
+    must name the recorded one, the default (Optuna) included, and a setting it gives must be
+    the recorded one: a seed (one the study leaves out is the one drawn).
     The grid's values are the study's domains, compared with them. A strategy of one's own is
     compared as it is given
     (:func:`differences`). Each said for a person; none if it is."""
@@ -125,10 +129,8 @@ def requested(recorded: object, asked: StrategySpec, scope: StudyScope) -> list[
     except OptimizationError as exc:
         return [str(exc)]
     assert isinstance(recorded, Mapping)
-    stated = _custom.NAME if asked.custom else asked.name
-    if stated is None and asked.authored:
-        stated = STRATEGIES[0]
-    if stated is not None and stated != name:
+    stated = _custom.NAME if asked.custom else (asked.name or STRATEGIES[0])
+    if stated != name:
         said = recorded.get("class") if name == _custom.NAME else name
         return [
             f"it was made with the strategy {said}, not {asked.implementation or stated} (a "

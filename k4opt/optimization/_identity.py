@@ -3,8 +3,8 @@
 Whether a study may be resumed, and whether the record of a trial belongs to its study, are
 decided by one comparison (:func:`compared`) of what must be equal: the problem's definition (but
 not its name, titles or where its evaluators' classes are), the content of every file it names,
-each evaluator implementation's name, version, class, source hash, declared metrics and declared
-artifacts, the unmodified geometry's
+each binding's implementation (:func:`implementation`: the name and version it declares, its
+stage, class, source hash, declared metrics, artifacts and roles), the unmodified geometry's
 fingerprint, the attribute each geometry destination of the parameters resolves to and the
 content of the files its external references read, where each value a parameter sets in a file
 of a stage lies (``edits``, present only where there are any), the software it runs on (the
@@ -42,6 +42,45 @@ def _contents(externals: object) -> object:
     }
 
 
+IMPLEMENTATION_PARTS = {
+    "name": "declares another evaluator name than",
+    "version": "declares another version than",
+    "stage": "declares another stage than",
+    "class": "was measured by another class than",
+    "sha256": "ran other code than",
+    "helpers": "ran other code than",
+    "metrics": "declared other metrics or units than",
+    "artifacts": "declared other artifacts than",
+    "roles": "declared other roles than",
+}
+"""What :func:`implementation` holds of an implementation, each as a record that differs from its
+study in it is said to (``... the study's``)."""
+
+
+def implementation(entry: object) -> dict[str, Any]:
+    """What identifies the implementation of a binding, from what a record, a session's identity
+    or ``study.json`` holds of it (:func:`k4opt.execution` ``implementations``, by binding): the
+    evaluator it declares (its ``name`` and ``version``), its ``stage``, the ``class`` the
+    reference selects (one file may define several alike), the identity of its source
+    (``sha256``, ``helpers``) and the units, artifacts and roles it declares (an instance can
+    declare them otherwise). The one form every comparison of implementations uses: a resume, a
+    trial's record against its study, a published study. Absent parts are ``None``."""
+    held: Mapping[str, Any] = entry if isinstance(entry, Mapping) else {}
+    source = held.get("source")
+    source = source if isinstance(source, Mapping) else {}
+    return {
+        "name": held.get("name"),
+        "version": held.get("version"),
+        "stage": held.get("stage"),
+        "class": held.get("class"),
+        "sha256": source.get("sha256"),
+        "helpers": source.get("helpers"),
+        "metrics": held.get("metrics"),
+        "artifacts": held.get("artifacts"),
+        "roles": held.get("roles"),
+    }
+
+
 def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
     """What must be equal for two runs to belong to one study, from an identity
     (:meth:`k4opt.execution.EvaluationSession.identity`, or ``study.json`` which holds one)."""
@@ -54,18 +93,8 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
                 for label, entry in identity["inputs"].items()
             },
             "implementations": {
-                name: {
-                    "version": entry["version"],
-                    # the class the reference selects: one file may define several alike
-                    "class": entry.get("class"),
-                    "sha256": entry["source"].get("sha256"),
-                    "helpers": entry["source"].get("helpers"),
-                    # the units its values are in: an instance can declare them otherwise
-                    "metrics": entry.get("metrics"),
-                    "artifacts": entry.get("artifacts"),
-                    "roles": entry.get("roles"),
-                }
-                for name, entry in identity["implementations"].items()
+                binding: implementation(entry)
+                for binding, entry in identity["implementations"].items()
             },
             "geometry": {
                 "fingerprint": identity["geometry"]["fingerprint"],
@@ -134,13 +163,22 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
             path = current["inputs"][label]["path"]
             found.append(f"{label}: {path} is not the file the study read (other bytes)")
     old_implementations, new_implementations = then["implementations"], now_["implementations"]
-    named = {name: e["version"] for name, e in old_implementations.items()}
-    if named != {name: e["version"] for name, e in new_implementations.items()}:
-        found.append(f"the evaluators are not {list(named.items())}")
+    if set(old_implementations) != set(new_implementations):
+        bound, then_bound = list(new_implementations), list(old_implementations)
+        found.append(f"the problem binds the evaluators {bound}, not {then_bound}")
     else:
         for name, old in old_implementations.items():
             new, entry = new_implementations[name], current["implementations"][name]
-            if old["class"] != new["class"]:
+            if (old["name"], old["version"]) != (new["name"], new["version"]):
+                found.append(
+                    f"evaluator {name!r} is implemented by {new['name']} {new['version']}, not "
+                    f"{old['name']} {old['version']}"
+                )
+            elif old["stage"] != new["stage"]:
+                found.append(
+                    f"evaluator {name!r} declares the stage {new['stage']!r}, not {old['stage']!r}"
+                )
+            elif old["class"] != new["class"]:
                 found.append(
                     f"evaluator {name!r} is measured by the class {new['class']}, not "
                     f"{old['class']}"

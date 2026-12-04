@@ -15,6 +15,7 @@ do: each record must read it as every earlier record of the study did
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -24,12 +25,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from k4opt.frozen import freeze, thaw
+from k4opt.frozen import freeze, same_json, thaw
 from k4opt.jsonio import write_json
 from k4opt.optimization._identity import (
+    IMPLEMENTATION_PARTS,
     _contents,
     compared,
     digest,
+    implementation,
     program_differences,
     revision_warnings,
 )
@@ -90,6 +93,7 @@ PORTABLE: Mapping[str, _Kept] = {
     "inputs": {"*": {"bytes": True, "sha256": True}},
     "implementations": {
         "*": {
+            "name": True,
             "version": True,
             "class": True,
             "stage": True,
@@ -168,13 +172,16 @@ def new_document(
     identity: Mapping[str, Any],
     strategy: Mapping[str, Any],
     study_id: str | None = None,
+    optimization: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``study.json`` of a new study of ``scope``, run in a session of ``identity`` with the
     ``strategy`` it records; ``study_id`` is its id if it has one already (a study of a level
     below the top, whose id its parent trial decides). Its name is the study's (or else the
     problem's) with the start of its id, or its whole id below the top, where the studies are
     many. The top study records the files it and its problem were composed of (``sources``) and
-    where their workspaces are (``workspaces``, locations); a study below has the same ones."""
+    where their workspaces are (``workspaces``, locations); a study below has the same ones, and
+    records the ``optimization`` of the study above as it recorded it (a resume may have given
+    its objectives other titles, which it keeps as they were)."""
     study_id = study_id or str(uuid.uuid4())
     named = scope.study.name or scope.spec.name
     name = f"{named}-{study_id if scope.parent else study_id[:8]}"
@@ -187,7 +194,9 @@ def new_document(
     document |= dict(identity)
     document["identity"] = digest(identity)
     document["scope"] = scope.to_dict()
-    document["optimization"] = scope.study.recorded()
+    document["optimization"] = (
+        scope.study.recorded() if optimization is None else copy.deepcopy(dict(optimization))
+    )
     document["strategy"] = dict(strategy)
     if scope.parent is None:
         document["sources"] = sources_of(scope.study, identity)
@@ -381,28 +390,11 @@ def check_record(
         study["implementations"]
     ):
         raise OptimizationError(f"{where} does not hold the study's evaluators")
-    for name, old in study["implementations"].items():
-        new = implementations[name]
-        if _get(new, "class") != old.get("class"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} was measured by another class than the study's"
-            )
-        if _get(new, "source", "sha256") != old["source"].get("sha256") or _get(
-            new, "source", "helpers"
-        ) != old["source"].get("helpers"):
-            raise OptimizationError(f"{where}: evaluator {name!r} ran other code than the study's")
-        if _get(new, "metrics") != old.get("metrics"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} declared other metrics or units than in the study"
-            )
-        if _get(new, "artifacts") != old.get("artifacts"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} declared other artifacts than in the study"
-            )
-        if _get(new, "roles") != old.get("roles"):
-            raise OptimizationError(
-                f"{where}: evaluator {name!r} declared other roles than in the study"
-            )
+    for binding, old in study["implementations"].items():
+        then, now_ = implementation(old), implementation(implementations[binding])
+        for part, said in IMPLEMENTATION_PARTS.items():
+            if not same_json(now_[part], then[part]):
+                raise OptimizationError(f"{where}: evaluator {binding!r} {said} the study's")
     observed = _get(summary, "environment", "observed")
     if _get(observed, "software", "id") != study["software"]["id"]:
         raise OptimizationError(f"{where} ran on other software than the study")

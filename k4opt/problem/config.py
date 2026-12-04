@@ -15,6 +15,7 @@ bounds are physically sensible, is deliberately not decided. See ``docs/problem.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -50,6 +51,7 @@ from k4opt.problem.models import (
     MetricRef,
     Number,
     Objective,
+    Parameter,
     ProblemSpec,
     ResolvedProblem,
     Sample,
@@ -188,9 +190,17 @@ def _resolve_geometry(
             )
         first[attribute] = parameter.name
         targets.append(target)
-    defaults = _defaults(spec, tuple(targets), problem_path)
+    defaults, unsettled = _defaults(spec, tuple(targets), problem_path)
     return ResolvedProblem(
-        spec, problem_path.absolute(), root, source, catalog, tuple(targets), sources, defaults
+        spec,
+        problem_path.absolute(),
+        root,
+        source,
+        catalog,
+        tuple(targets),
+        sources,
+        defaults,
+        unsettled,
     )
 
 
@@ -200,41 +210,63 @@ _GEOMETRY_VALUE = re.compile(
 )
 
 
+def _geometry_value(parameter: Parameter, target: GeometryParameter) -> Number | str:
+    """The number the geometry holds at ``target`` for ``parameter``, in its unit; or why it holds
+    none (text): an expression, another unit, no integer of an integer parameter, or a number no
+    double holds (``1e999``)."""
+    match = _GEOMETRY_VALUE.fullmatch(target.value)
+    at = f"{target.target} is {target.value!r} in {target.file}"
+    if match is None or match.group(2) != parameter.unit:
+        unit = f"in {parameter.unit}" if parameter.unit else "without a unit"
+        return f"{at}, which is no number {unit}"
+    text = match.group(1)
+    if parameter.kind == "integer":
+        if not re.fullmatch(r"[+-]?[0-9]+", text):
+            return f"{at}, no integer"
+        return int(text)
+    number = float(text)
+    if not math.isfinite(number):
+        return f"{at}, which no double holds"
+    return number
+
+
 def _defaults(
     spec: ProblemSpec, targets: tuple[GeometryParameter, ...], problem_path: Path
-) -> dict[str, str | bool | Number]:
+) -> tuple[dict[str, str | bool | Number], dict[str, str]]:
     """The reference value of each parameter that has one, in problem order: its ``default``, or
-    for ``default: geometry`` the value the geometry holds at the parameter's (first) geometry
-    destination, which must be a number in the parameter's unit (``5.1*mm``): an expression, or
-    another unit, is not converted, and is refused with what to do."""
-    attribute = {
-        parameter.name: target
-        for (parameter, _), target in reversed(
-            list(zip(spec.geometry_destinations, targets, strict=True))
-        )
-    }
+    for ``default: geometry`` the value the geometry holds at every geometry destination of the
+    parameter, which must be one number in the parameter's unit (``5.1*mm``) at all of them, so
+    that its default writes back the geometry as it is; and, apart, why the geometry gives no such
+    value for a parameter whose default is the geometry's (an expression or another unit is not
+    converted, attributes that differ are not chosen between), which is said only where that
+    default is needed: a candidate or a study that gives the parameter a value of its own needs
+    none."""
+    held: dict[str, list[GeometryParameter]] = {}
+    for (parameter, _), target in zip(spec.geometry_destinations, targets, strict=True):
+        held.setdefault(parameter.name, []).append(target)
     found: dict[str, str | bool | Number] = {}
+    unsettled: dict[str, str] = {}
     for parameter in spec.parameters:
         if not parameter.geometry_default:
             if parameter.default is not None:
                 found[parameter.name] = parameter.default
             continue
-        target = attribute[parameter.name]
-        where = f"{problem_path}: parameters.{parameter.name}.default"
-        match = _GEOMETRY_VALUE.fullmatch(target.value)
-        if match is None or match.group(2) != parameter.unit:
-            unit = f"in {parameter.unit}" if parameter.unit else "without a unit"
-            raise ProblemConfigError(
-                f"{where}: geometry: {target.target} is {target.value!r} in {target.file}, which "
-                f"is no number {unit}; give the default as a number"
+        where = f"{problem_path}: parameters.{parameter.name}.default: geometry"
+        values = [_geometry_value(parameter, target) for target in held[parameter.name]]
+        why = next((value for value in values if isinstance(value, str)), None)
+        if why is not None:
+            unsettled[parameter.name] = f"{where}: {why}; give the default as a number"
+        elif any(value != values[0] for value in values[1:]):
+            shown = ", ".join(
+                f"{target.target} = {target.value!r}" for target in held[parameter.name]
             )
-        text = match.group(1)
-        if parameter.kind == "integer" and not re.fullmatch(r"[+-]?[0-9]+", text):
-            raise ProblemConfigError(
-                f"{where}: geometry: {target.target} is {target.value!r}, no integer"
+            unsettled[parameter.name] = (
+                f"{where}: the geometry holds different values where the parameter sets it "
+                f"({shown}), and no one of them is its reference; give the default as a number"
             )
-        found[parameter.name] = int(text) if parameter.kind == "integer" else float(text)
-    return found
+        else:
+            found[parameter.name] = values[0]
+    return found, unsettled
 
 
 # --- sections --------------------------------------------------------------------------

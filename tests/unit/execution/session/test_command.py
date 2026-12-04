@@ -88,6 +88,62 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
     assert code == 1 and "expected a number, got 'inf'" in err
 
 
+@pytest.mark.parametrize(
+    ("given", "radius", "inner"),
+    [
+        ((), 400.0, 127.0),  # every parameter at its default
+        ((f"{RADIUS}=450",), 450.0, 127.0),  # the one given, the other at its default
+        ((f"{RADIUS}=450", "inner=130"), 450.0, 130.0),  # every default overridden
+    ],
+    ids=["none", "partial", "all"],
+)
+def test_a_parameter_left_out_takes_its_default_in_a_dry_run_and_an_evaluation(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    given: tuple[str, ...],
+    radius: float,
+    inner: float,
+) -> None:
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["parameters"][RADIUS]["default"] = "geometry"  # 400*mm in the mini geometry
+    doc["parameters"]["inner"] = {
+        "targets": {"geometry": "InnerTracker_Barrel_radius_0"},
+        "type": "continuous",
+        "unit": "mm",
+        "default": 127.0,
+    }
+    problem_file.write_text(yaml.safe_dump(doc))
+    params = [item for assignment in given for item in ("--param", assignment)]
+    code, out, err = evaluate(str(problem_file), *params, "--dry-run")
+    assert code == 0, err
+    lines = out.splitlines()
+    assert f"{RADIUS} = {radius} mm" in lines and f"inner = {inner} mm" in lines
+    assert f"    400*mm -> {radius}*mm" in lines and f"    127*mm -> {inner}*mm" in lines
+    assert fake.calls == []
+    # what the dry run showed is what runs, and what the record says
+    code, out, err = evaluate(str(problem_file), *params, "--output", str(tmp_path / "a"))
+    assert code == 0, err
+    summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
+    assert summary["candidate"] == {"inner": inner, RADIUS: radius}
+
+
+def test_a_default_the_geometry_cannot_give_is_needed_only_by_a_candidate_without_a_value(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["parameters"][RADIUS]["default"] = "geometry"
+    doc["parameters"][RADIUS]["unit"] = "cm"  # the geometry holds 400*mm: not converted
+    problem_file.write_text(yaml.safe_dump(doc))
+    code, _, err = evaluate(str(problem_file), "--dry-run")
+    assert code == 1
+    assert f"{RADIUS}: given no value, and its default is not known: " in err
+    assert "which is no number in cm; give the default as a number" in err
+    code, out, err = evaluate(str(problem_file), "--param", f"{RADIUS}=45", "--dry-run")
+    assert code == 0, err
+    assert f"{RADIUS} = 45.0 cm" in out.splitlines()
+
+
 def test_a_dry_run_checks_a_problem_whose_evaluations_have_time_limits(
     tmp_path: Path, problem_file: Path
 ) -> None:

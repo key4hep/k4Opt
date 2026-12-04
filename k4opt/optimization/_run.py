@@ -50,8 +50,6 @@ from k4opt.optimization._study import LOCK_NAME, new_document, read_study, write
 from k4opt.optimization._tree import Tree, open_ledger
 from k4opt.optimization._trials import OpenStudy, Progress, Warn
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem import ProblemSpec
-from k4opt.problem.models import essential
 from k4opt.program import Observation
 from k4opt.workspace import check_belongs
 
@@ -186,11 +184,13 @@ def optimize(
         workers=workers,
         observe=observe,
     ) as session:
-        if essential(_plain(session.spec)) != essential(_plain(study.problem)):
+        # all of it, the evaluators' implementations included: the study runs the problem it was
+        # read with, not only one alike in what it means
+        if not same_json(session.spec.to_dict(), study.problem.to_dict()):
             raise OptimizationError(
-                f"{study.problem_path} changed while the study was read; run it again"
+                f"{study.problem_path} changed since the study was read; read the study again"
             )
-        study = study.settled(session.defaults)  # the values the geometry gives
+        study = study.settled(session.defaults, session.unsettled)  # the geometry's values
         session.reuse(reuse)
         return _run_study(
             session,
@@ -205,10 +205,6 @@ def optimize(
         )
 
 
-def _plain(spec: ProblemSpec) -> dict[str, object]:
-    return spec.to_dict()
-
-
 def _custom(study: StudySpec) -> Custom | None:
     """The strategy of one's own the study runs, if it states one, loaded and made with its
     settings, a file setting relative to the root of the study's workspace."""
@@ -218,7 +214,7 @@ def _custom(study: StudySpec) -> Custom | None:
     assert study.root is not None
     reference = strategy.implementation
     where = reference.rpartition(":")[0]
-    if strategy.authored and (where.endswith(".py") or "/" in where):
+    if where.endswith(".py") or "/" in where:
         try:
             check_belongs(study.root, Path(where), f"strategy {reference}")
         except ConfigError as exc:
@@ -260,6 +256,7 @@ def _run_study(
                 f"{directory} is a study of a level below the top, which runs with the study it "
                 "belongs to; resume that study"
             )
+        total = _total(trials, document["strategy"])
     else:
         for warning in dirty_checkouts(identity["implementations"]):
             warn(warning)
@@ -272,6 +269,7 @@ def _run_study(
                 warn(warning)
             chosen = custom.record()
         document = new_document(scope, identity, chosen)
+        total = _total(trials, document["strategy"])  # before anything is created
         _refuse_used(directory)
         if custom is not None:  # made before anything is created: a bad setting creates nothing
             made = custom.make(StudyContext.of(scope, document["id"]))
@@ -279,7 +277,6 @@ def _run_study(
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise OptimizationError(f"cannot create {directory}: {exc}") from exc
-    total = _total(trials, document["strategy"])
 
     def check(document: Mapping[str, Any], identity: Mapping[str, Any], scope: StudyScope) -> None:
         check_resume(document, identity, scope, warn, custom)

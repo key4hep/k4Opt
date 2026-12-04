@@ -22,7 +22,12 @@ from k4opt.execution._session import EvaluationSession
 from k4opt.execution._stages import Resolved
 from k4opt.execution.errors import RunError
 from k4opt.geometry import Parameter as GeometryParameter
-from k4opt.problem.candidate import Configuration, parse_candidate, validate_candidate
+from k4opt.problem.candidate import (
+    Configuration,
+    parse_candidate,
+    validate_candidate,
+    with_defaults,
+)
 from k4opt.problem.models import ProblemSpec
 from k4opt.program import Observation
 
@@ -74,8 +79,7 @@ def preview_candidate(
     with EvaluationSession.open(
         problem_path, implementations, inputs=_parse_inputs(inputs), observe="none"
     ) as session:
-        values = parse_candidate(session.spec, assignments)
-        checked, _ = validate_candidate(session.spec, values)
+        checked, _ = validate_candidate(session.spec, _complete(session, assignments))
         if warn is not None:
             for warning in session.warnings:
                 warn(warning)
@@ -117,12 +121,19 @@ def run_candidate(
         observe=observe,
     ) as session:
         session.reuse(reuse)
-        values = parse_candidate(session.spec, assignments)
         # a wrong candidate is reported before the warnings
-        validate_candidate(session.spec, values)
+        values, _ = validate_candidate(session.spec, _complete(session, assignments))
         if warn is not None:
             for warning in session.warnings:
                 warn(warning)
             if (notice := session.notice()) is not None:
                 warn(notice)
         return session.evaluate(values, output, replicate=replicate)
+
+
+def _complete(session: EvaluationSession, assignments: Sequence[str]) -> dict[str, Scalar]:
+    """The candidate ``NAME=VALUE`` strings give, each parameter they leave out at its reference
+    value (:func:`~k4opt.problem.candidate.with_defaults`, the geometry's included): the one
+    candidate a preview shows and an evaluation runs."""
+    given = parse_candidate(session.spec, assignments)
+    return with_defaults(session.spec, given, session.defaults, session.unsettled)

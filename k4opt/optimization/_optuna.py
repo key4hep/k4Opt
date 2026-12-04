@@ -67,7 +67,7 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
     step; continuous bounds must be floats exactly, and so must their range; integer bounds must
     stay within 2**53, below which the sampler's floats hold every integer. A parameter searched
     in choices (categorical, or a finite set of numbers) takes one of them, as the study gives
-    them (a continuous parameter's integers as the floats they are).
+    them: a whole number stays the integer it is, which no float rounds into its neighbor.
     """
     space: dict[str, BaseDistribution] = {}
     for parameter in spec.parameters:
@@ -76,13 +76,7 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
         if domain is None:
             continue
         if domain.choices is not None:
-            choices = [
-                float(c)
-                if parameter.kind == "continuous" and isinstance(c, int) and not isinstance(c, bool)
-                else c
-                for c in domain.choices
-            ]
-            space[name] = CategoricalDistribution(choices)
+            space[name] = CategoricalDistribution(list(domain.choices))
             continue
         assert domain.bounds is not None
         low, high = domain.bounds

@@ -290,7 +290,9 @@ class Tree:
                 )
         else:
             strategy = child(parent.document["strategy"], scope, number)
-            document = new_document(scope, self._identity, strategy, study_id)
+            document = new_document(
+                scope, self._identity, strategy, study_id, parent.document["optimization"]
+            )
             try:
                 directory.mkdir(parents=True, exist_ok=True)
             except OSError as exc:

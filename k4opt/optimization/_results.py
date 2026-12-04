@@ -24,7 +24,7 @@ from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
 from k4opt.optimization._config import recorded_study
 from k4opt.optimization._identity import digest
 from k4opt.optimization._scope import StudyScope
-from k4opt.optimization._spec import StudySpec
+from k4opt.optimization._spec import StudySpec, compared_levels
 from k4opt.optimization._strategy import derived
 from k4opt.optimization._study import (
     STUDY_NAME,
@@ -37,6 +37,7 @@ from k4opt.optimization.errors import OptimizationError, StudyConfigError
 from k4opt.problem import (
     CandidateError,
     Criteria,
+    Domain,
     MetricRef,
     Names,
     ProblemConfigError,
@@ -44,7 +45,7 @@ from k4opt.problem import (
     names,
     parse_problem,
 )
-from k4opt.problem.candidate import validate_value
+from k4opt.problem.candidate import in_domain, validate_value
 from k4opt.problem.contract import Demands, check_bindings, check_entries, check_measurements
 from k4opt.problem.plan import Kind, Plan, TaskId, judged_plan
 from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, RecordedTask, RecordError
@@ -549,7 +550,9 @@ def check_inner(document: Mapping[str, Any], scope: StudyScope, trial: TrialResu
     )
     if problems:
         raise OptimizationError(f"{where}: its inner study's strategy: {'; '.join(problems)}")
-    if not same_json(inner.document.get("optimization"), document.get("optimization")):
+    # as a resume compares them: titles only name things for a reader
+    theirs, ours = inner.document.get("optimization"), document.get("optimization")
+    if not same_json(compared_levels(theirs), compared_levels(ours)):
         raise OptimizationError(
             f"{where}: its inner study is not of the study's optimization (its recorded levels "
             "differ)"
@@ -780,7 +783,7 @@ class _Declared:
         recorded = _mapping(study.get("implementations"), "study's implementations", None)
         try:
             declared = {
-                binding: Declaration.from_dict(str(entry.get("name")), entry, RecordError)  # type: ignore[union-attr]
+                binding: Declaration.from_dict(_declared_name(binding, entry), entry, RecordError)
                 for binding, entry in recorded.items()
             }
             check_entries(spec, declared, RecordError)
@@ -790,6 +793,15 @@ class _Declared:
             _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
         bound = {entry.binding: declared[entry.binding] for entry in spec.evaluators}
         return cls(judged_plan(spec, scope.judging), FrozenMap(bound), demands)
+
+
+def _declared_name(binding: str, entry: object) -> str:
+    """The name of the evaluator the implementation of ``binding`` declares, as a study records
+    it: the binding names the problem's use of it, never the implementation."""
+    name = entry.get("name") if isinstance(entry, Mapping) else None
+    if not isinstance(name, str) or not name.strip():
+        raise RecordError(f"implementation of {binding!r} names no evaluator: {name!r}")
+    return name
 
 
 def _trial(
@@ -978,9 +990,16 @@ def _candidate(value: object, scope: StudyScope, held: bool, where: str) -> dict
         _refuse(f"{where}'s candidate", f"names {list(named)}, not the parameters {expected}")
     candidate = {name: named[name] for name in expected}
     parameters = {parameter.name: parameter for parameter in spec.parameters}
+    study = scope.study
+    domains: dict[str, Domain] = {}  # what this level and those below it search
+    for level in range(scope.level, study.depth + 1):
+        domains |= dict(study.domains(level))
     for name, item in candidate.items():
-        try:  # its type and domain, as a live evaluation checks them
-            validate_value(parameters[name], item)
+        try:  # its type, and the search domain of a value searched, as the ledger checks them
+            if name in domains and name not in scope.fixed:
+                in_domain(parameters[name], domains[name], item)
+            else:  # held: compared with the study's value below
+                validate_value(parameters[name], item)
         except CandidateError as exc:
             _refuse(f"{where}'s candidate", f"does not hold up: {exc}")
     for name, fixed in scope.fixed.items():

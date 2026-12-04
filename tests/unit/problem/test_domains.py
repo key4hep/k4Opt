@@ -11,7 +11,8 @@ import pytest
 
 from k4opt.problem import CandidateError, Domain, Parameter, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import in_domain, validate_value
-from k4opt.problem.domains import check_domains, domain_of
+from k4opt.problem.domains import check_domains, check_values, domain_of
+from tests.support.problems import document
 
 SHOWER = "calo.single_particle_shower"
 CELL = Parameter("cell", "continuous", ())
@@ -163,6 +164,23 @@ def test_a_stage_option_is_checked_at_both_ends_and_at_every_choice(doc: dict[st
             match=re.escape(f"parameters.x: at its {end}, samples.gamma.generation.energy.value"),
         ):
             check(spec, raw)
+
+
+def test_a_held_value_is_checked_as_a_domain_of_one_value(doc: dict[str, Any]) -> None:
+    # a study's fixed value, or a default it holds, goes where a searched value goes
+    del doc["samples"]["gamma"]["generation"]["energy"]
+    spec = problem(doc, unit="GeV", targets={"generation": "energy"})
+    check_values(spec, {"x": 10.0}, "fixed")
+    with pytest.raises(
+        ProblemConfigError,
+        match=re.escape("fixed.x: -10.0, samples.gamma.generation.energy.value"),
+    ):
+        check_values(spec, {"x": -10.0}, "fixed")
+    exact = problem(document(), targets={"geometry": "X"})
+    with pytest.raises(ProblemConfigError, match=re.escape("fixed.x: the value is written as")):
+        check_values(exact, {"x": 2**53 + 1}, "fixed")
+    with pytest.raises(ProblemConfigError, match=re.escape("fixed.x: expected a number")):
+        check_values(exact, {"x": "big"}, "fixed")
 
 
 def test_the_problem_alone_checks_no_domain(doc: dict[str, Any]) -> None:

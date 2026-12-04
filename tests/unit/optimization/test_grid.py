@@ -48,8 +48,8 @@ def scope_of(document: dict[str, Any], **domains: Any) -> StudyScope:
 
 def test_the_grid_takes_each_value_of_the_finite_domains() -> None:
     values = grid_values(scope_of(two_parameters(), radius={"choices": [300, 150.5]}))
-    assert values == {RADIUS: [300.0, 150.5], "world": [1, 2, 3]}  # the given order is kept
-    assert [type(v) for v in values[RADIUS]] == [float, float]  # a continuous one's floats
+    assert values == {RADIUS: [300, 150.5], "world": [1, 2, 3]}  # the given order is kept
+    assert [type(v) for v in values[RADIUS]] == [int, float]  # as the study gives them
     choices = two_parameters(type="categorical", choices=["b", "a"], bounds=None)
     assert grid_values(scope_of(choices, radius={"choices": [200.0]}))["world"] == ["b", "a"]
     subset = grid_values(scope_of(choices, radius={"choices": [200.0]}, world={"choices": ["a"]}))

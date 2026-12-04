@@ -52,7 +52,7 @@ from k4opt.problem import (
 )
 from k4opt.problem.candidate import check_fixed
 from k4opt.problem.config import constraints_of, objective_of, objectives_of
-from k4opt.problem.domains import check_domains, domain_of
+from k4opt.problem.domains import check_domains, check_values, domain_of
 from k4opt.problem.models import fixed_events
 from k4opt.workspace import check_reference, find_root, same_root
 from k4opt.yamlio import compose
@@ -107,8 +107,9 @@ def load_study(path: str | os.PathLike[str]) -> StudySpec:
 def parse_study(data: object, *, root: str | os.PathLike[str]) -> StudySpec:
     """The study the decoded document ``data`` describes, whose references are relative to the
     workspace ``root`` (an in-memory document has no file to find one from), validated as
-    :func:`load_study` validates a file."""
-    return _parse(data, Path(root), None)
+    :func:`load_study` validates a file. A relative ``root`` is taken from the working directory
+    once, here: nothing of the study depends on it afterwards."""
+    return _parse(data, Path(os.path.abspath(Path(root).expanduser())), None)
 
 
 def recorded_study(
@@ -124,16 +125,24 @@ def recorded_study(
     level, objectives, constraints = _top(
         {k: v for k, v in m.items() if k != "fixed"}, problem, recorded=True
     )
-    held = _held(problem, m["fixed"], "optimization.fixed")
+    held = _fixed(problem, m["fixed"], "optimization.fixed")
+    claimed = _claims(level, held, "optimization")
+    unclaimed = [p.name for p in problem.parameters if p.name not in claimed]
+    if unclaimed:  # recorded: the defaults are held too
+        raise _fail(
+            "optimization.fixed",
+            f"{', '.join(unclaimed)} is neither searched by a level nor held by the study",
+        )
     study = StudySpec(
         problem,
         level,
         objectives,
         constraints,
-        StrategySpec(named if named in STRATEGIES else None, None, {}, authored=False),
+        StrategySpec(named if named in STRATEGIES else None, None, {}),
         held,
         name,
     )
+    _check(study, "optimization.fixed")
     if not same_json(study.recorded(), recorded):
         raise _fail("optimization", "it does not hold together as k4opt records a study")
     return study
@@ -158,6 +167,10 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     strategy = _strategy(raw.get("strategy"), root) if "strategy" in raw else StrategySpec("optuna")
     level, objectives, constraints = _top({k: v for k, v in raw.items() if k != "strategy"}, spec)
     held, pending = _effective(spec, level, fixed)
+    try:  # the problem's defaults the study holds, which only a study holds against its domains
+        check_values(spec, {k: v for k, v in held.items() if k not in fixed}, "parameters")
+    except ProblemConfigError as exc:
+        raise _fail("problem", f"{exc} (its default, which the study holds)") from None
     study = StudySpec(
         spec,
         level,
@@ -171,7 +184,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
         root=root,
         pending=pending,
     )
-    _check(study)
+    _check(study, "fixed", only=fixed)
     return study
 
 
@@ -223,11 +236,6 @@ def _fixed(spec: ProblemSpec, raw: object, where: str) -> dict[str, Scalar]:
     except CandidateError as exc:  # said of the study's values, at where they are
         raise _fail(where, str(exc).removeprefix("fixed: ")) from None
     return {p.name: given[p.name] for p in spec.parameters if p.name in given}
-
-
-def _held(spec: ProblemSpec, raw: object, where: str) -> dict[str, Scalar]:
-    """Recorded held values (``fixed``, defaults included), checked as the study's fixed are."""
-    return _fixed(spec, raw, where)
 
 
 def _top(
@@ -297,16 +305,12 @@ def _level(
     return Level(ordered, trials, objective, inner)
 
 
-def _effective(
-    spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]
-) -> tuple[dict[str, Scalar], tuple[str, ...]]:
-    """The value of every parameter no level searches, in problem order: the one the study fixes,
-    else the problem's default; and those whose default is the geometry's, which is known once
-    the problem is loaded with it. A parameter searched twice, searched and fixed, or neither
-    searched, fixed nor given a default by the problem is refused."""
+def _claims(level: Level, fixed: Mapping[str, Scalar], where: str) -> dict[str, str]:
+    """Where each parameter the study holds (``fixed``) or a level searches is said to be, by
+    name; a parameter searched twice, or searched and held, is refused: of an authored study and
+    of a recorded one alike."""
     claimed: dict[str, str] = dict.fromkeys(fixed, "fixed")
     at: Level | None = level
-    where = "optimization"
     while at is not None:
         for name in at.parameters:
             if name in claimed:
@@ -316,6 +320,17 @@ def _effective(
                 )
             claimed[name] = f"{where}.parameters"
         at, where = at.inner, f"{where}.inner"
+    return claimed
+
+
+def _effective(
+    spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]
+) -> tuple[dict[str, Scalar], tuple[str, ...]]:
+    """The value of every parameter no level searches, in problem order: the one the study fixes,
+    else the problem's default; and those whose default is the geometry's, which is known once
+    the problem is loaded with it. A parameter searched twice, searched and fixed, or neither
+    searched, fixed nor given a default by the problem is refused."""
+    claimed = _claims(level, fixed, "optimization")
     held: dict[str, Scalar] = {}
     pending: list[str] = []
     for parameter in spec.parameters:
@@ -334,10 +349,16 @@ def _effective(
     return held, tuple(pending)
 
 
-def _check(study: StudySpec) -> None:
-    """What holds of a study as a whole: every search domain can be written where its parameter
-    sends it (:func:`k4opt.problem.domains.check_domains`); a study with levels below its top
-    makes its events from seeds, and runs a strategy k4opt has; a grid searches finite domains."""
+def _check(study: StudySpec, where: str, only: Mapping[str, Scalar] | None = None) -> None:
+    """What holds of a study as a whole, from its definition alone (no geometry, no code): every
+    search domain, and every value it holds (``only`` those, if given, at ``where``), can be
+    written where its parameter sends it (:func:`k4opt.problem.domains.check_domains`,
+    :func:`~k4opt.problem.domains.check_values`); a study with levels below its top makes its
+    events from seeds, and runs a strategy k4opt has; a grid searches finite domains."""
+    try:
+        check_values(study.problem, study.fixed if only is None else only, where)
+    except ProblemConfigError as exc:
+        raise StudyConfigError(str(exc)) from None
     for index, level in enumerate(study.levels):
         path = "optimization" + ".inner" * index
         try:

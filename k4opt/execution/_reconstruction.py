@@ -203,9 +203,9 @@ def _variants(
     end of its bounds, every other of its choices), one at a time. Each is configured as a
     candidate of those values would be (:func:`configure`), so every destination of a parameter has
     its one value, as in any candidate. A reconstruction no parameter reaches is tried as the
-    problem writes it, whatever the values. None if a parameter has no base value (a problem
-    without defaults evaluated directly) and one reaches it: each candidate's own dry run decides
-    then (:func:`try_candidate`)."""
+    problem writes it, whatever the values. None if a parameter has no base value (a standalone
+    evaluation, whose candidates are anyone's, is given no defaults) and one reaches it: each
+    candidate's own dry run decides then (:func:`try_candidate`)."""
     first: dict[str, Scalar] = {}
     for parameter in spec.parameters:
         name = parameter.name

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("optuna")
 
@@ -18,13 +19,15 @@ from optuna.distributions import (
     IntDistribution,
 )
 
-from k4opt.optimization import OptimizationError
+from k4opt.optimization import OptimizationError, parse_study
+from k4opt.optimization._grid import grid_values
 from k4opt.optimization._optuna import search_space
-from k4opt.optimization._scope import limit_names
+from k4opt.optimization._scope import StudyScope, limit_names
 from k4opt.optimization._trials import constraint_values, objective_values
 from k4opt.problem import parse_problem
 from k4opt.record import Assessment, Limit, ObjectiveValue
 from tests.support.evaluators import candidate_check
+from tests.support.problems import document, optimization
 from tests.support.studies import optimize_problem, split, study_of
 from tests.unit.optimization.conftest import Log, problem_document, summary
 
@@ -148,10 +151,10 @@ def test_optuna_searches_a_continuous_parameter_through_the_values_a_study_gives
         trials=6,
         strategy="optuna",
         seed=3,
-        grid={"radius": [150, 250.5]},  # the study's domain: these two values, as floats
+        grid={"radius": [150, 250.5]},  # the study's domain: these two values, as it gives them
     )
     values = [trial.candidate["radius"] for trial in report.trials]
-    assert set(values) <= {150.0, 250.5} and all(type(v) is float for v in values)
+    assert {(type(v), v) for v in values} <= {(int, 150), (float, 250.5)}
     assert report.study.domains(0)["radius"].choices == (150, 250.5)
 
 
@@ -214,3 +217,29 @@ def test_each_bound_of_a_constraint_is_a_limit_of_its_own() -> None:
         "test.trade_off/analysis/a:max",
         "test.trade_off/analysis/b:max",
     ]
+
+
+def test_whole_numbers_no_double_tells_apart_stay_two_values(tmp_path: Path) -> None:
+    # a continuous parameter only an evaluator's setting reads takes any number: the study's
+    # choices reach the grid and Optuna as given, never rounded into one
+    big = 2**53
+    problem = document()
+    problem["parameters"]["size"] = {  # type: ignore[index]
+        "type": "continuous",
+        "targets": {"evaluators": {"calo.single_particle_shower": "size"}},
+    }
+    (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
+    searched = {"size": {"choices": [big, big + 1]}}
+    study = parse_study(
+        {
+            "schema_version": "k4opt.study/v1alpha1",
+            "problem": "problem.yaml",
+            "optimization": optimization() | {"parameters": searched},
+        },
+        root=tmp_path,
+    )
+    assert float(big) == float(big + 1)  # what a float would have made of them
+    assert grid_values(StudyScope.of(study))["size"] == [big, big + 1]
+    distribution = search_space(study.problem, study.domains(0))["size"]
+    assert isinstance(distribution, CategoricalDistribution)
+    assert [(type(c), c) for c in distribution.choices] == [(int, big), (int, big + 1)]

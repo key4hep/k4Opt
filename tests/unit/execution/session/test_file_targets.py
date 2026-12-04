@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt import k4run
 from k4opt.errors import XmlError
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected
@@ -478,3 +479,28 @@ def test_a_dry_run_gives_every_destination_of_a_parameter_its_one_value(
     assert variants[1][0] == "parameters.cut = 3.0"
     with opened(reco_file, domains=domains) as session:
         assert session.spec == spec  # every variant taken: the session opens
+
+
+def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # evaluated alone, a candidate may give any value: the job is tried with its own, not only
+    # once with the defaults when the session opens
+    doc = yaml.safe_load(reco_file.read_text())
+    doc["parameters"][RADIUS]["default"] = 450.0
+    doc["parameters"]["cut"]["default"] = 1.5
+    reco_file.write_text(yaml.safe_dump(doc))
+    install_k4run(monkeypatch)
+    tried: list[list[str]] = []
+    dry_run = k4run.dry_run
+
+    def spy(**kwargs: Any) -> Any:
+        tried.append([edit.text for edit in kwargs["edits"]])
+        return dry_run(**kwargs)
+
+    monkeypatch.setattr(k4run, "dry_run", spy)
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        assert tried == []  # no candidate yet: nothing to try
+        session.check({"cut": 2.5})
+        session.check({})  # the default
+    assert tried == [["2.5"], ["1.5"]]

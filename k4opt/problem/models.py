@@ -810,3 +810,7 @@ class ResolvedProblem:
     # the reference value of each parameter that has one, by name, in problem order: its
     # ``default``, or what the geometry holds for one whose default is the geometry's
     defaults: Mapping[str, str | bool | Number] = field(default_factory=lambda: FrozenMap({}))
+    # why the geometry gives no reference value to a parameter whose default is the geometry's
+    # (an expression, another unit, different values where it sets it), by name: said where that
+    # default is needed, never before
+    unsettled: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))

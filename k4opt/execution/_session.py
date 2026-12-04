@@ -125,18 +125,23 @@ def _try_reconstructions(
     problem: ResolvedProblem,
     binding: _Binding,
     runs: DryRuns,
-    domains: Mapping[str, Domain],
+    domains: Mapping[str, Domain] | None,
     fixed: Mapping[str, Scalar],
 ) -> None:
     """Raise :class:`~k4opt.evaluation.EvaluationContractError` if the job of a reconstruction
     that runs does not take its arguments
     (:func:`~k4opt.execution._reconstruction.try_reconstruction`, with the search ``domains`` and
-    the ``fixed`` values the session's candidates take): before anything is simulated, so that a
-    misspelt argument costs a second, not a simulation."""
+    the ``fixed`` values the session's candidates take, the rest at the problem's defaults):
+    before anything is simulated, so that a misspelt argument costs a second, not a simulation.
+    Without ``domains`` (a standalone evaluation) the candidates may give any value, so a
+    reconstruction a parameter reaches is not tried at the defaults, which no candidate need
+    take: each candidate's own dry run tries it
+    (:func:`~k4opt.execution._reconstruction.try_candidate`)."""
+    defaults = problem.defaults if domains is not None else {}
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
             context = binding.contexts[task.id.sample]
-            try_reconstruction(context, problem.spec, runs, domains, fixed, problem.defaults)
+            try_reconstruction(context, problem.spec, runs, domains or {}, fixed, defaults)
 
 
 def _run_reference(run: Mapping[str, Json] | None) -> object:
@@ -396,7 +401,9 @@ class EvaluationSession:
         request); without them each is a standalone evaluation, every evaluation required.
         ``domains`` and ``fixed`` are the search domains and held values of a study, at whose
         edges the reconstructions are dry-run when the session opens (with the parameters'
-        defaults for the rest). ``inputs`` maps a stage of a sample,
+        defaults for the rest); without ``domains``, the candidates are anyone's, and a
+        reconstruction a parameter reaches is dry-run with each candidate's values instead.
+        ``inputs`` maps a stage of a sample,
         ``SAMPLE/STAGE``, to a file that stands in for it (``k4opt evaluate --input``): that stage
         does not run, nor do the stages of the sample only it needs, and a supplied stage that the
         parameters change was not made from the candidate, which every outcome says
@@ -456,7 +463,7 @@ class EvaluationSession:
                     )
         runs = DryRuns(problem.source.root / problem.source.compact)
         try:
-            _try_reconstructions(problem, binding, runs, domains or {}, fixed or {})
+            _try_reconstructions(problem, binding, runs, domains, fixed or {})
             baseline = Baseline.take(problem, binding, lambda: _named(binding, supplied))
         except BaseException:
             runs.close()
@@ -519,6 +526,12 @@ class EvaluationSession:
         """The reference value of each parameter that has one, by name: its ``default``, or what
         the geometry holds for one whose default is the geometry's."""
         return self._baseline.problem.defaults
+
+    @property
+    def unsettled(self) -> Mapping[str, str]:
+        """Why the geometry gives no reference value to a parameter whose default is the
+        geometry's, by name: a candidate that gives it no value is refused with this."""
+        return self._baseline.problem.unsettled
 
     @property
     def root(self) -> Path:
@@ -945,7 +958,9 @@ class EvaluationSession:
         seeds of ``replicate``, which a stage the caller supplies would not follow, judged by
         ``judging``."""
         spec = self._baseline.spec
-        values, key = validate_candidate(spec, with_defaults(spec, candidate, self.defaults))
+        values, key = validate_candidate(
+            spec, with_defaults(spec, candidate, self.defaults, self.unsettled)
+        )
         try:
             judging = self._binding.judged(judging)
         except ValueError as exc:

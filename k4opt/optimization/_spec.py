@@ -27,7 +27,16 @@ from pathlib import Path
 
 from k4opt.evaluation import Scalar
 from k4opt.frozen import FrozenMap, Json, thaw
-from k4opt.problem import Constraint, Criteria, Domain, Objective, ProblemSpec
+from k4opt.optimization.errors import StudyConfigError
+from k4opt.problem import (
+    Constraint,
+    Criteria,
+    Domain,
+    Objective,
+    ProblemConfigError,
+    ProblemSpec,
+)
+from k4opt.problem.domains import check_values
 from k4opt.problem.plan import Judging
 from k4opt.yamlio import Source
 
@@ -40,16 +49,13 @@ class StrategySpec:
     ``optuna`` takes ``{seed}``, ``grid`` nothing (it enumerates the finite search domains), a
     class of one's own its own keyword arguments.
 
-    ``authored`` says the study states its strategy (a study file, which always does, a default
-    included): a resume must then run the very strategy the study records, of which it takes only
-    a seed that was drawn. A strategy that is not ``authored`` (``k4opt optimize PROBLEM`` with
-    the flags left out) is the recorded one on a resume, but for the settings it gives, which must
-    be the recorded ones. With neither ``name`` nor ``implementation``, a new study runs Optuna."""
+    A resume must run the very strategy the study records, of which it takes only a seed that
+    was drawn. With neither ``name`` nor ``implementation`` (a study read back from its record,
+    whose strategy is none k4opt has), it names Optuna, the default of a study file."""
 
     name: str | None = None
     implementation: str | None = None
     settings: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
-    authored: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "settings", FrozenMap(self.settings))
@@ -100,7 +106,7 @@ def _untitled(level: Mapping[str, object]) -> dict[str, object]:
     found = dict(level)
     for key in ("objectives", "constraints"):
         items = found.get(key)
-        if isinstance(items, list):
+        if isinstance(items, (list, tuple)):  # plain, or frozen (a study read back)
             found[key] = [_plain(item) for item in items]
     if "objective" in found:
         found["objective"] = _plain(found["objective"])
@@ -154,13 +160,32 @@ class StudySpec:
         and it says nothing a run needs."""
         return cls(problem, Level({}))
 
-    def settled(self, defaults: Mapping[str, Scalar]) -> StudySpec:
+    def settled(
+        self, defaults: Mapping[str, Scalar], unsettled: Mapping[str, str] | None = None
+    ) -> StudySpec:
         """The study with the value of each ``pending`` parameter from ``defaults`` (those of the
         problem loaded with its geometry: :attr:`~k4opt.problem.models.ResolvedProblem.defaults`)
-        in ``fixed``, in problem order: what it records and runs with."""
+        in ``fixed``, in problem order: what it records and runs with. Raises
+        :class:`~k4opt.optimization.StudyConfigError` for one the geometry gives no value
+        (``unsettled`` says why: :attr:`~k4opt.problem.models.ResolvedProblem.unsettled`), and
+        for one that cannot be written where its parameter sends it
+        (:func:`k4opt.problem.domains.check_values`), before anything runs."""
         if not self.pending:
             return self
-        held = {**self.fixed, **{name: defaults[name] for name in self.pending}}
+        missing = [name for name in self.pending if name not in defaults]
+        if missing:
+            why = [(unsettled or {}).get(name, f"{name}: no value") for name in missing]
+            raise StudyConfigError(
+                f"{'; '.join(why)}; or search {', '.join(missing)}, or fix it in the study"
+            )
+        settled = {name: defaults[name] for name in self.pending}
+        try:
+            check_values(self.problem, settled, "parameters")
+        except ProblemConfigError as exc:
+            raise StudyConfigError(
+                f"{exc} (its default, read from the geometry, which the study holds)"
+            ) from None
+        held = {**self.fixed, **settled}
         ordered = {p.name: held[p.name] for p in self.problem.parameters if p.name in held}
         return replace(self, fixed=ordered, pending=())
 

@@ -127,17 +127,27 @@ def with_defaults(
     spec: ProblemSpec,
     candidate: Mapping[str, Scalar],
     defaults: Mapping[str, Scalar] | None = None,
+    unsettled: Mapping[str, str] | None = None,
 ) -> dict[str, Scalar]:
     """``candidate`` with the reference value of each parameter it gives no value: from
     ``defaults`` (:attr:`~k4opt.problem.models.ResolvedProblem.defaults`, which holds those the
     geometry gives too), else its ``default``; a parameter without either stays missing, which
-    :func:`validate_candidate` refuses."""
+    :func:`validate_candidate` refuses. Raises :class:`CandidateError` for a missing parameter
+    whose default is the geometry's when the geometry gives it none, with why (``unsettled``:
+    :attr:`~k4opt.problem.models.ResolvedProblem.unsettled`)."""
+    if not isinstance(candidate, Mapping):  # validate_candidate says so
+        return candidate
     found = dict(candidate)
     for parameter in spec.parameters:
         if parameter.name in found:
             continue
         if defaults is not None and parameter.name in defaults:
             found[parameter.name] = defaults[parameter.name]
+        elif unsettled is not None and parameter.name in unsettled:
+            raise CandidateError(
+                f"{parameter.name}: given no value, and its default is not known: "
+                f"{unsettled[parameter.name]}, or give the parameter a value"
+            )
         elif parameter.default is not None:
             found[parameter.name] = parameter.default
     return found

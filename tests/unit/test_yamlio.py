@@ -89,6 +89,16 @@ def test_a_file_included_twice_is_read_once_and_a_source_once(root: Path) -> Non
     assert [s.name for s in composed.sources] == ["p.yaml", "unit.yaml"]
 
 
+def test_a_file_included_under_two_names_is_a_source_under_each(root: Path) -> None:
+    write(root, "unit.yaml", "{value: 1, unit: GeV}\n")
+    (root / "alias.yaml").symlink_to("unit.yaml")  # in the workspace: the same file
+    entry = write(root, "p.yaml", "a: !include unit.yaml\nb: !include alias.yaml\n")
+    composed = compose(entry, root)
+    assert composed.data == {"a": {"value": 1, "unit": "GeV"}, "b": {"value": 1, "unit": "GeV"}}
+    assert [s.name for s in composed.sources] == ["p.yaml", "unit.yaml", "alias.yaml"]
+    assert composed.sources[1].sha256 == composed.sources[2].sha256
+
+
 def test_join_puts_lists_one_after_another(root: Path) -> None:
     write(root, "a.yaml", "[1, 2]\n")
     entry = write(root, "p.yaml", "items: !join [!include a.yaml, [3], !include a.yaml]\n")
@@ -165,6 +175,18 @@ def test_each_mapping_and_list_knows_its_file_and_line(root: Path) -> None:
     assert composed.located(None) == ""
 
 
+def test_the_items_of_joined_lists_are_where_their_own_file_wrote_them(root: Path) -> None:
+    write(root, "a.yaml", "- {x: 1}\n- {x: 2}\n")
+    write(root, "b.yaml", "# b\n- {y: 1}\n")
+    entry = write(root, "p.yaml", "items: !join [!include a.yaml, !include b.yaml]\n")
+    composed = compose(entry, root)
+    assert composed.data == {"items": [{"x": 1}, {"x": 2}, {"y": 1}]}
+    assert composed.origin("items[0].x") == ("a.yaml", 1)
+    assert composed.origin("items[1].x") == ("a.yaml", 2)
+    assert composed.origin("items[2].y") == ("b.yaml", 2)  # not a.yaml's item 0
+    assert composed.located("items[2]") == " (in b.yaml, line 2)"
+
+
 # --- what it refuses -----------------------------------------------------------------------------
 
 
@@ -213,22 +235,27 @@ def test_the_bound_counts_what_includes_bring(root: Path, monkeypatch: pytest.Mo
     assert "more than 80 values" in refused(entry, root)
 
 
-def test_a_merge_of_an_include_is_refused(root: Path) -> None:
+@pytest.mark.parametrize(
+    "merged",
+    ["!include f.yaml", "!join [{a: 1}, {b: 2}]", "*b"],
+    ids=["include", "join", "alias"],
+)
+def test_a_merge_key_is_refused(root: Path, merged: str) -> None:
     write(root, "f.yaml", "y: 2\n")
-    entry = write(root, "p.yaml", "m:\n  <<: !include f.yaml\n  x: 1\n")
+    entry = write(root, "p.yaml", f"base: &b {{x: 1}}\nm:\n  <<: {merged}\n  x: 1\n")
     message = refused(entry, root)
-    assert "'<<' cannot merge !include" in message and "use !join" in message
-    assert "line 2" in message
+    assert "'<<' (a YAML merge key) is not read" in message and "use !join" in message
+    assert "line 3" in message
 
 
-def test_a_merge_of_a_join_is_refused(root: Path) -> None:
-    entry = write(root, "p.yaml", "m:\n  <<: !join [{a: 1}, {b: 2}]\n")
-    assert "'<<' cannot merge !join" in refused(entry, root)
-
-
-def test_a_plain_merge_key_is_still_yaml(root: Path) -> None:
-    entry = write(root, "p.yaml", "base: &b {x: 1}\nm:\n  <<: *b\n  y: 2\n")
-    assert compose(entry, root).data["m"] == {"x": 1, "y": 2}  # type: ignore[index]
+def test_nested_merges_are_refused_before_they_grow(root: Path) -> None:
+    # each level merges the one below twice: 2**30 keys from a few lines, were they expanded
+    lines = ["l0: &l0 {k: 1}"] + [
+        f"l{level}: &l{level} {{<<: [*l{level - 1}, *l{level - 1}], k{level}: 1}}"
+        for level in range(1, 31)
+    ]
+    entry = write(root, "p.yaml", "\n".join(lines) + "\n")
+    assert "'<<' (a YAML merge key) is not read" in refused(entry, root)
 
 
 @pytest.mark.parametrize(

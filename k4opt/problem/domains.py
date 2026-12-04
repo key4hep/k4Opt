@@ -7,7 +7,8 @@ or integer parameter, or ``choices``, a finite set of any kind of parameter (a c
 parameter's own, or a subset of them; for a number, the representation it is searched through).
 :func:`domain_of` reads one, :func:`check_domains` checks that every value a domain holds can be
 written where its parameter sends it: as a double exactly where a destination reads one, and as
-an option its stage's executor takes, at each end of an interval and at every value of a set.
+an option its stage's executor takes, at each end of an interval and at every value of a set;
+:func:`check_values` checks the same of the values a study holds.
 Nothing here imports user code or reads the geometry.
 """
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+from k4opt.evaluation import Scalar
 from k4opt.problem._fields import _fail, _integer, _is_number, _mapping, _number, _sequence, _show
 from k4opt.problem._parameters import _EXACT_INTEGERS, _choices, _double
 from k4opt.problem.candidate import stage_value, validate_value
@@ -76,6 +78,28 @@ def _bounds(raw: object, path: str, kind: str) -> tuple[Number, Number]:
     return (low, high)
 
 
+def check_values(spec: ProblemSpec, values: Mapping[str, Scalar], where: str) -> None:
+    """Raise :class:`ProblemConfigError` (naming ``WHERE.NAME``) unless each of ``values``, one
+    value of a parameter by its name that every candidate takes (a study's fixed values and the
+    problem's defaults it holds), can be written where its parameter sends it, as each value of a
+    search domain must (:func:`check_domains`): held, it is a domain of one value."""
+    by_name = {parameter.name: parameter for parameter in spec.parameters}
+    for name, value in values.items():
+        parameter = by_name[name]
+        path = f"{where}.{name}"
+        try:
+            validate_value(parameter, value)
+        except CandidateError as exc:
+            raise _fail(path, str(exc).partition(": ")[2] or str(exc)) from None
+        domain = Domain(choices=(value,))
+        if any(
+            isinstance(destination, (GeometryDestination, StageDestination))
+            for destination in parameter.targets
+        ):
+            _check_exact(parameter, domain, path, held=True)
+        _check_options(spec, parameter, domain, path, held=True)
+
+
 def check_domains(spec: ProblemSpec, domains: Mapping[str, Domain]) -> None:
     """Raise :class:`ProblemConfigError` (naming ``parameters.NAME``) unless every value of each
     domain (by parameter name) can be written where its parameter sends it: exactly as a double
@@ -96,18 +120,21 @@ def check_domains(spec: ProblemSpec, domains: Mapping[str, Domain]) -> None:
         _check_options(spec, parameter, domain, path)
 
 
-def _check_exact(parameter: Parameter, domain: Domain, path: str) -> None:
+def _check_exact(parameter: Parameter, domain: Domain, path: str, *, held: bool = False) -> None:
+    what = "the value" if held else "the domain"
     reason = "is written as text the destination reads as a double, which cannot hold"
     if parameter.kind == "integer" and domain.bounds is not None:
         if max(abs(bound) for bound in domain.bounds) > _EXACT_INTEGERS:
-            raise _fail(path, f"the domain {reason} every integer beyond 2**53")
+            raise _fail(path, f"{what} {reason} every integer beyond 2**53")
         return
     for number in (value for value in domain.edges if _is_number(value)):
         if not _double(cast(Any, number)):
-            raise _fail(path, f"the domain {reason} {_show(number)} exactly")
+            raise _fail(path, f"{what} {reason} {_show(number)} exactly")
 
 
-def _check_options(spec: ProblemSpec, parameter: Parameter, domain: Domain, path: str) -> None:
+def _check_options(
+    spec: ProblemSpec, parameter: Parameter, domain: Domain, path: str, *, held: bool = False
+) -> None:
     for destination in parameter.targets:
         if not isinstance(destination, StageDestination):
             continue
@@ -126,6 +153,5 @@ def _check_options(spec: ProblemSpec, parameter: Parameter, domain: Domain, path
                     executor.options(written, pending - {destination.option})
                 except ProgramError as exc:
                     end = "bound" if domain.bounds is not None else "choice"
-                    raise ProblemConfigError(
-                        f"{path}: at its {end} {edge!r}, samples.{sample}.{exc}"
-                    ) from exc
+                    at = f"{edge!r}" if held else f"at its {end} {edge!r}"
+                    raise ProblemConfigError(f"{path}: {at}, samples.{sample}.{exc}") from exc

@@ -14,7 +14,7 @@ import yaml
 from k4opt.problem import CandidateError, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import validate_candidate, with_defaults
 from k4opt.problem.config import resolve_problem
-from k4opt.problem.models import essential
+from k4opt.problem.models import ResolvedProblem, essential
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 SHOWER = "calo.single_particle_shower"
@@ -167,6 +167,34 @@ def mini_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, radius: str) -> N
     monkeypatch.setenv("K4GEO", str(tree))
 
 
+def resolved_radius(
+    doc: dict[str, Any], tmp_path: Path, targets: object, kind: str = "continuous", **unit: str
+) -> ResolvedProblem:
+    """The problem of ``doc`` with one parameter, ``radius``, whose default is the geometry's,
+    set at ``targets`` of the mini geometry, resolved."""
+    doc["geometry"] = MINI_COMPACT
+    doc["parameters"] = {
+        "radius": {"type": kind, "default": "geometry", "targets": {"geometry": targets}} | unit
+    }
+    path = tmp_path / "problem.yaml"
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return resolve_problem(path)
+
+
+def unsettled(problem: ResolvedProblem, message: str) -> None:
+    """``radius`` has no reference value, for why ``message`` says: a candidate that gives it a
+    value needs none, one that does not is refused, saying why."""
+    assert "radius" not in problem.defaults
+    why = problem.unsettled["radius"]
+    assert why.startswith(f"{problem.path}: parameters.radius.default: geometry: ")
+    assert message in why
+    spec = problem.spec
+    given = with_defaults(spec, {"radius": 3.0}, problem.defaults, problem.unsettled)
+    assert given == {"radius": 3.0}
+    with pytest.raises(CandidateError, match=re.escape(why)):
+        with_defaults(spec, {}, problem.defaults, problem.unsettled)
+
+
 @pytest.mark.parametrize(
     ("kind", "unit", "value", "message"),
     [
@@ -180,10 +208,11 @@ def mini_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, radius: str) -> N
         ("continuous", "mm", "2*200*mm", "which is no number in mm"),  # an expression
         ("continuous", "mm", "Tracker_cooling_gap*80", "which is no number in mm"),
         ("continuous", None, "400*mm", "which is no number without a unit"),
-        ("integer", "mm", "400.5*mm", "is '400.5*mm', no integer"),
+        ("integer", "mm", "400.5*mm", "is '400.5*mm' in compact/det_v1/tracker.xml, no integer"),
+        ("continuous", "mm", "1e999*mm", "which no double holds"),  # no finite default
     ],
 )
-def test_a_geometry_value_that_is_no_plain_number_in_the_unit_is_refused(
+def test_a_geometry_value_that_is_no_plain_number_in_the_unit_is_refused_where_needed(
     doc: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -193,18 +222,27 @@ def test_a_geometry_value_that_is_no_plain_number_in_the_unit_is_refused(
     message: str,
 ) -> None:
     mini_copy(tmp_path, monkeypatch, value)
-    doc["geometry"] = MINI_COMPACT
-    radius: dict[str, Any] = {
-        "type": kind,
-        "default": "geometry",
-        "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-    }
-    if unit is not None:
-        radius["unit"] = unit
-    doc["parameters"] = {"radius": radius}
-    path = tmp_path / "problem.yaml"
-    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with pytest.raises(ProblemConfigError) as info:
-        resolve_problem(path)
-    assert f"{path}: parameters.radius.default: geometry: " in str(info.value)
-    assert message in str(info.value)
+    units = {} if unit is None else {"unit": unit}
+    # the problem loads: a study that searches the parameter needs no default
+    problem = resolved_radius(doc, tmp_path, "InnerTracker_Barrel_radius_1", kind, **units)
+    unsettled(problem, message)
+
+
+def test_a_default_from_several_geometry_targets_is_their_one_value(
+    doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = ["InnerTracker_Barrel_radius_0", "InnerTracker_Barrel_radius_1"]
+    monkeypatch.setenv("K4GEO", str(MINI_GEO))  # 127*mm and 400*mm
+    problem = resolved_radius(doc, tmp_path, both, unit="mm")
+    # neither is the reference: writing either to both would change the geometry it starts from
+    unsettled(
+        problem,
+        "the geometry holds different values where the parameter sets it "
+        "(constants.InnerTracker_Barrel_radius_0 = '127*mm', "
+        "constants.InnerTracker_Barrel_radius_1 = '400*mm')",
+    )
+    # nor does their order choose one
+    unsettled(resolved_radius(doc, tmp_path, both[::-1], unit="mm"), "holds different values")
+    mini_copy(tmp_path, monkeypatch, "127*mm")  # now both hold 127*mm
+    agreed = resolved_radius(doc, tmp_path, both, unit="mm")
+    assert dict(agreed.defaults) == {"radius": 127.0} and not agreed.unsettled

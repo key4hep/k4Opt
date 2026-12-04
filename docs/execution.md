@@ -330,8 +330,11 @@ as the evaluator it declares); `root` the workspace root, found from the file wi
 `k4opt.problem.plan`: a study's levels, the first the default of a request), and without them
 each candidate is a standalone evaluation, every evaluation required; `domains` and `fixed` a
 study's search domains and held values, at whose edges the reconstructions are dry-run when the
-session opens. `session.defaults` holds the reference value of each parameter that has one
-(`default: geometry` read from the geometry) and `session.root` the workspace root.
+session opens; without `domains` the candidates may take any value, so a reconstruction a
+parameter reaches is dry-run with each candidate's own values instead. `session.defaults` holds
+the reference value of each parameter that has one (`default: geometry` read from the geometry),
+`session.unsettled` why the geometry gives none to a parameter whose default is the geometry's,
+and `session.root` the workspace root.
 
 | Once, when the session opens | For every candidate, in `check()` and `evaluate()` |
 | --- | --- |
