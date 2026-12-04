@@ -58,4 +58,3 @@ evaluators:
       threshold:
         value: 70
         unit: keV
-

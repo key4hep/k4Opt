@@ -65,4 +65,3 @@ evaluators:
   readout:
     implementation: evaluators/ecal_channels.py:EcalChannels
     settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
-

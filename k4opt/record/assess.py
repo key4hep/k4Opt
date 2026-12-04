@@ -238,13 +238,13 @@ class CheckedRecord:
         and is ``done``, never hashed, and the artifacts of an evaluation, each hashed, those its
         implementation declares and, for a ``valid`` one, every one of them. Which tasks are
         ``required`` is recomputed from the criteria the record was judged by (every evaluation
-        without criteria) and the problem's required evaluators; the candidate's status and message from its required tasks' (``failed`` before
-        ``invalid`` before ``valid``), its ``diagnostics`` from the other tasks that did not
-        succeed, and whether it represents its candidate from the required stages supplied. Each
+        without criteria) and the problem's required evaluators; the candidate's status and
+        message from its required tasks' (``failed`` before ``invalid`` before ``valid``), its
+        ``diagnostics`` from the other tasks that did not succeed, and whether it represents its candidate from the required stages supplied. Each
         objective and constraint value is taken from the own measurements of the evaluation it
         names, if that evaluation is ``valid``. The rules a live evaluation enforces are checked
-        again: each value of the candidate is valid for its parameter and ``candidate_key`` is its key, an
-        ``invalid`` or ``failed`` task has a message, a blocked evaluator measured nothing, a
+        again: each value of the candidate is valid for its parameter and ``candidate_key`` is its
+        key, an ``invalid`` or ``failed`` task has a message, a blocked evaluator measured nothing, a
         measurement of a metric its implementation declares carries the declared unit, a binding
         whose implementation declares metrics declares those named of it, and a constraint's unit is
         that of its metric. Every time it records is a number of seconds, and every peak memory a

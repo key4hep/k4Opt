@@ -111,7 +111,9 @@ def _columns(
     # what each trial's tuning reached, beside the objective on the same metric, if any
     below = None
     if results.scope.nested and not trade_off:
-        (below,) = results.study.criteria(results.scope.level + 1).objectives
+        inner = results.study.criteria(results.scope.level + 1)
+        assert inner is not None  # every level below the top is judged by its objective
+        (below,) = inner.objectives
     tuned_options: list[str] = []
     if below is not None:  # its unit as the tuning recorded it, if this study measures it not
         unit = shown.get(below.label) or next(

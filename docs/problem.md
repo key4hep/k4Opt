@@ -1165,7 +1165,8 @@ from k4opt.problem import load_problem, parse_problem
 problem = load_problem("problems/cld-ecal-granularity.yaml")  # geometry and targets resolved
 problem.parameters[0].unit, problem.parameters[0].geometry_default  # ("mm", True)
 problem.samples["gamma_10gev"].stages["simulation"].options  # {"physics.list": "FTFP_BERT"}
-problem.evaluators[0].binding, problem.evaluators[0].implementation  # "calo.photon", "evaluators/..."
+problem.evaluators[0].binding  # "calo.photon"
+problem.evaluators[0].implementation  # "evaluators/calo_photon.py:CaloPhoton"
 data = problem.to_dict()  # plain JSON-compatible data, a fresh copy each call
 assert parse_problem(data) == problem  # parse already-decoded data, no file needed
 ```
