@@ -16,6 +16,7 @@ HIT_ENERGY = f"{Path(__file__).with_name('hit_energy.py')}:HitEnergy"
 RECO_CELLS = f"{Path(__file__).with_name('reco_cells.py')}:RecoCells"
 PARAMETER_ECHO = f"{Path(__file__).with_name('parameter_echo.py')}:ParameterEcho"
 TRADE_OFF = f"{Path(__file__).with_name('trade_off.py')}:TradeOff"
+PARTIAL = f"{Path(__file__).with_name('partial.py')}:Partial"
 CANDIDATE_CHECK = f"{Path(__file__).with_name('candidate_check.py')}:CandidateCheck"
 YIELDS = f"{Path(__file__).with_name('yields.py')}:Yields"
 TOY_SIGNIFICANCE = f"{Path(__file__).with_name('toy_significance.py')}:ToySignificance"
@@ -52,6 +53,11 @@ def parameter_echo() -> type[Evaluator]:
 def trade_off() -> type[Evaluator]:
     """The class of the test evaluator ``test.trade_off``, which reads no stage."""
     return load_evaluator(TRADE_OFF)
+
+
+def partial() -> type[Evaluator]:
+    """The class of ``test.partial``, which keeps what it measured when it says it is invalid."""
+    return load_evaluator(PARTIAL)
 
 
 def candidate_check() -> type[Evaluator]:
