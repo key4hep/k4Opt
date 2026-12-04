@@ -194,6 +194,7 @@ def _variants(
     spec: ProblemSpec,
     domains: Mapping[str, Domain],
     fixed: Mapping[str, Scalar],
+    defaults: Mapping[str, Scalar],
 ) -> list[tuple[str, Stage]]:
     """The reconstruction of ``context``'s sample as a dry run tries it, each with what its
     parameters are, for messages: a base candidate (each parameter at its ``fixed`` value, else
@@ -210,8 +211,8 @@ def _variants(
             first[name] = fixed[name]
         elif name in domains:
             first[name] = domains[name].edges[0]
-        elif parameter.default is not None:
-            first[name] = parameter.default
+        elif name in defaults:
+            first[name] = defaults[name]
         else:
             return []
     reaching = [
@@ -298,6 +299,7 @@ def try_reconstruction(
     runs: DryRuns,
     domains: Mapping[str, Domain] | None = None,
     fixed: Mapping[str, Scalar] | None = None,
+    defaults: Mapping[str, Scalar] | None = None,
 ) -> None:
     """Raise :class:`EvaluationContractError` if the job of the reconstruction of ``context``'s
     sample does not take its arguments: a dry run (:class:`DryRuns`) for each of its variants
@@ -305,7 +307,7 @@ def try_reconstruction(
     which its options files may read). The ends do not decide every value between them (an
     argument of a few choices: CLD's ``cms``), so each candidate that sets an argument is tried as
     well (:func:`try_candidate`)."""
-    for written, variant in _variants(context, spec, domains or {}, fixed or {}):
+    for written, variant in _variants(context, spec, domains or {}, fixed or {}, defaults or {}):
         reason = runs.said(context, variant)
         if reason is not None:
             raise EvaluationContractError(

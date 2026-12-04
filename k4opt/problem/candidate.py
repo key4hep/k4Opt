@@ -123,12 +123,22 @@ def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
         raise CandidateError(f"{name}: {value!r} is not one of {list(domain.choices)!r}")
 
 
-def with_defaults(spec: ProblemSpec, candidate: Mapping[str, Scalar]) -> dict[str, Scalar]:
-    """``candidate`` with the ``default`` of each parameter it gives no value; a parameter
-    without either stays missing, which :func:`validate_candidate` refuses."""
+def with_defaults(
+    spec: ProblemSpec,
+    candidate: Mapping[str, Scalar],
+    defaults: Mapping[str, Scalar] | None = None,
+) -> dict[str, Scalar]:
+    """``candidate`` with the reference value of each parameter it gives no value: from
+    ``defaults`` (:attr:`~k4opt.problem.models.ResolvedProblem.defaults`, which holds those the
+    geometry gives too), else its ``default``; a parameter without either stays missing, which
+    :func:`validate_candidate` refuses."""
     found = dict(candidate)
     for parameter in spec.parameters:
-        if parameter.name not in found and parameter.default is not None:
+        if parameter.name in found:
+            continue
+        if defaults is not None and parameter.name in defaults:
+            found[parameter.name] = defaults[parameter.name]
+        elif parameter.default is not None:
             found[parameter.name] = parameter.default
     return found
 

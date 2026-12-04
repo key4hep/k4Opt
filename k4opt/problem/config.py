@@ -16,6 +16,7 @@ bounds are physically sensible, is deliberately not decided. See ``docs/problem.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -47,6 +48,7 @@ from k4opt.problem.models import (
     Direction,
     EvaluatorSpec,
     MetricRef,
+    Number,
     Objective,
     ProblemSpec,
     ResolvedProblem,
@@ -186,9 +188,49 @@ def _resolve_geometry(
             )
         first[attribute] = parameter.name
         targets.append(target)
+    defaults = _defaults(spec, tuple(targets), problem_path)
     return ResolvedProblem(
-        spec, problem_path.absolute(), root, source, catalog, tuple(targets), sources
+        spec, problem_path.absolute(), root, source, catalog, tuple(targets), sources, defaults
     )
+
+
+_GEOMETRY_VALUE = re.compile(r"\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?:\*\s*([A-Za-z]+))?\s*")
+
+
+def _defaults(
+    spec: ProblemSpec, targets: tuple[GeometryParameter, ...], problem_path: Path
+) -> dict[str, str | bool | Number]:
+    """The reference value of each parameter that has one, in problem order: its ``default``, or
+    for ``default: geometry`` the value the geometry holds at the parameter's (first) geometry
+    destination, which must be a number in the parameter's unit (``5.1*mm``): an expression, or
+    another unit, is not converted, and is refused with what to do."""
+    attribute = {
+        parameter.name: target
+        for (parameter, _), target in reversed(list(zip(spec.geometry_destinations, targets)))
+    }
+    found: dict[str, str | bool | Number] = {}
+    for parameter in spec.parameters:
+        if not parameter.geometry_default:
+            if parameter.default is not None:
+                found[parameter.name] = parameter.default
+            continue
+        target = attribute[parameter.name]
+        where = f"{problem_path}: parameters.{parameter.name}.default"
+        match = _GEOMETRY_VALUE.fullmatch(target.value)
+        if match is None or match.group(2) != parameter.unit:
+            unit = f"in {parameter.unit}" if parameter.unit else "without a unit"
+            raise ProblemConfigError(
+                f"{where}: geometry: {target.target} is {target.value!r} in {target.file}, which "
+                f"is no number {unit}; give the default as a number"
+            )
+        text = match.group(1)
+        value: Number = int(text) if parameter.kind == "integer" else float(text)
+        if parameter.kind == "integer" and not re.fullmatch(r"[+-]?[0-9]+", text):
+            raise ProblemConfigError(
+                f"{where}: geometry: {target.target} is {target.value!r}, no integer"
+            )
+        found[parameter.name] = value
+    return found
 
 
 # --- sections --------------------------------------------------------------------------

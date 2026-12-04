@@ -150,7 +150,7 @@ def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
     about it."""
     spec = study.problem
     called = names(spec, study.all_objectives, study.constraints)
-    given = study.fixed
+    given: dict[str, object] = {**study.fixed, **dict.fromkeys(study.pending, "the geometry's")}
     searched = _listed(called.parameter(n) for n in study.parameters_of(0))
     held_at = [p.name for p in spec.parameters if p.name in given]
     values = [f"{called.parameter(name)} = {given[name]}" for name in held_at]
@@ -189,6 +189,8 @@ def problem_outline(spec: ProblemSpec) -> list[str]:
     lines = [f"Evaluate a candidate of {spec.name or 'the problem'}:"]
     for parameter in spec.parameters:
         value = "no default" if parameter.default is None else f"default {parameter.default!r}"
+        if parameter.geometry_default:
+            value = "default: the geometry's value"
         unit = f" {parameter.unit}" if parameter.unit else ""
         lines.append(f"  {called.parameter(parameter.name)}: {parameter.kind}{unit}, {value}")
     for task in judged_plan(spec).tasks:

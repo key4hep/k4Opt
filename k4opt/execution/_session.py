@@ -63,6 +63,7 @@ from k4opt.problem.candidate import (
     configure,
     geometry_overrides,
     validate_candidate,
+    with_defaults,
 )
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
@@ -135,7 +136,7 @@ def _try_reconstructions(
     for task in binding.plan.of(Kind.STAGE):
         if task.id.name == "reconstruction" and task.given is None and task.id.sample is not None:
             context = binding.contexts[task.id.sample]
-            try_reconstruction(context, problem.spec, runs, domains, fixed)
+            try_reconstruction(context, problem.spec, runs, domains, fixed, problem.defaults)
 
 
 def _run_reference(run: Mapping[str, Json] | None) -> object:
@@ -512,6 +513,12 @@ class EvaluationSession:
     def problem_path(self) -> Path:
         """The absolute path of the problem file."""
         return self._baseline.path
+
+    @property
+    def defaults(self) -> Mapping[str, Scalar]:
+        """The reference value of each parameter that has one, by name: its ``default``, or what
+        the geometry holds for one whose default is the geometry's."""
+        return self._baseline.problem.defaults
 
     @property
     def root(self) -> Path:
@@ -938,7 +945,7 @@ class EvaluationSession:
         seeds of ``replicate``, which a stage the caller supplies would not follow, judged by
         ``judging``."""
         spec = self._baseline.spec
-        values, key = validate_candidate(spec, candidate)
+        values, key = validate_candidate(spec, with_defaults(spec, candidate, self.defaults))
         try:
             judging = self._binding.judged(judging)
         except ValueError as exc:

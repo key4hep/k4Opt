@@ -8,7 +8,7 @@ ecal_cell_size:
   title: ECAL cell size
   type: continuous
   unit: mm
-  default: 5.1
+  default: geometry  # CLD's value, as its compact XML gives ECal_cell_size
   targets:
     geometry: ECal_cell_size
     evaluators:

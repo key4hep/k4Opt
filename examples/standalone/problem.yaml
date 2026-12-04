@@ -14,7 +14,7 @@ parameters:
     title: ECAL cell size
     type: continuous
     unit: mm
-    default: 5.1  # CLD's
+    default: geometry  # CLD's, as its compact XML gives ECal_cell_size
     targets:
       geometry: ECal_cell_size
 samples:

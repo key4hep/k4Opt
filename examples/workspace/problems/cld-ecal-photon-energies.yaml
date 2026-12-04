@@ -17,7 +17,7 @@ parameters:
   ecal_cell_size:
     title: ECAL cell size
     type: continuous
-    default: 5.1  # its reference value
+    default: geometry  # CLD's value, from ECal_cell_size in its compact XML
     unit: mm
     # what it varies: the constant ECal_cell_size of the geometry, written as <value>*mm
     targets:

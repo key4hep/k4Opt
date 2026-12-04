@@ -132,8 +132,10 @@ class Parameter:
     (``integer``) or one of its ``choices`` (``categorical``: the values that exist, which also
     fix their type). Which values a study searches is the study's (:class:`Domain`), never the
     problem's. ``default`` is its reference value, if it has one: what a candidate that gives it
-    no value, and a study that neither searches nor fixes it, takes. ``unit`` is the unit of its
-    numbers. ``targets`` holds
+    no value, and a study that neither searches nor fixes it, takes; with ``geometry_default``
+    (``default: geometry``), the value the geometry it starts from holds where the parameter sets
+    it, read when the problem is loaded with its geometry
+    (:attr:`ResolvedProblem.defaults`). ``unit`` is the unit of its numbers. ``targets`` holds
     every destination its value is written into, at least one, grouped by kind in the order the
     problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage and
     values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of evaluators
@@ -148,6 +150,7 @@ class Parameter:
     unit: str | None = None
     title: str | None = None
     default: str | bool | Number | None = None
+    geometry_default: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "targets", tuple(self.targets))
@@ -162,7 +165,9 @@ class Parameter:
             data["choices"] = list(self.choices)
         if self.unit is not None:
             data["unit"] = self.unit
-        if self.default is not None:
+        if self.geometry_default:
+            data["default"] = "geometry"
+        elif self.default is not None:
             data["default"] = self.default
         grouped: dict[str, list[object]] = {}
         settings: dict[str, list[object]] = {}
@@ -802,3 +807,6 @@ class ResolvedProblem:
     catalog: Catalog
     targets: tuple[GeometryParameter, ...]
     sources: tuple[Source, ...] = ()
+    # the reference value of each parameter that has one, by name, in problem order: its
+    # ``default``, or what the geometry holds for one whose default is the geometry's
+    defaults: Mapping[str, str | bool | Number] = field(default_factory=lambda: FrozenMap({}))

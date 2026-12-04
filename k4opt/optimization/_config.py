@@ -157,7 +157,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     )
     strategy = _strategy(raw.get("strategy"), root) if "strategy" in raw else StrategySpec("optuna")
     level, objectives, constraints = _top({k: v for k, v in raw.items() if k != "strategy"}, spec)
-    held = _effective(spec, level, fixed)
+    held, pending = _effective(spec, level, fixed)
     study = StudySpec(
         spec,
         level,
@@ -169,6 +169,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
         problem_path=problem_path,
         problem_root=problem_root,
         root=root,
+        pending=pending,
     )
     _check(study)
     return study
@@ -296,9 +297,12 @@ def _level(
     return Level(ordered, trials, objective, inner)
 
 
-def _effective(spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]) -> dict[str, Scalar]:
+def _effective(
+    spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]
+) -> tuple[dict[str, Scalar], tuple[str, ...]]:
     """The value of every parameter no level searches, in problem order: the one the study fixes,
-    else the problem's default. A parameter searched twice, searched and fixed, or neither
+    else the problem's default; and those whose default is the geometry's, which is known once
+    the problem is loaded with it. A parameter searched twice, searched and fixed, or neither
     searched, fixed nor given a default by the problem is refused."""
     claimed: dict[str, str] = dict.fromkeys(fixed, "fixed")
     at: Level | None = level
@@ -313,9 +317,12 @@ def _effective(spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]) -> 
             claimed[name] = f"{where}.parameters"
         at, where = at.inner, f"{where}.inner"
     held: dict[str, Scalar] = {}
+    pending: list[str] = []
     for parameter in spec.parameters:
         if parameter.name in fixed:
             held[parameter.name] = fixed[parameter.name]
+        elif parameter.name not in claimed and parameter.geometry_default:
+            pending.append(parameter.name)
         elif parameter.name not in claimed:
             if parameter.default is None:
                 raise _fail(
@@ -324,7 +331,7 @@ def _effective(spec: ProblemSpec, level: Level, fixed: Mapping[str, Scalar]) -> 
                     "given a default by the problem: fix it, or search it",
                 )
             held[parameter.name] = parameter.default
-    return held
+    return held, tuple(pending)
 
 
 def _check(study: StudySpec) -> None:

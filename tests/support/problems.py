@@ -17,8 +17,8 @@ _BASE: dict[str, object] = {
     "parameters": {
         "ecal_cell_size": {
             "type": "continuous",
-            "bounds": [4.0, 8.0],
             "unit": "mm",
+            "default": 6.0,
             "targets": {"geometry": "ECal_cell_size"},
         }
     },
@@ -43,14 +43,15 @@ _BASE: dict[str, object] = {
             },
         },
     },
-    "evaluators": [
-        {
-            "name": "calo.single_particle_shower",
-            "version": "1",
+    "evaluators": {
+        "calo.single_particle_shower": {
             "stage": "simulation",
             "settings": {"collection": "ECalBarrelCollection"},
         }
-    ],
+    },
+}
+_STUDY: dict[str, object] = {
+    "parameters": {"ecal_cell_size": {"bounds": [4.0, 8.0]}},
     "objectives": [{"stage": "simulation", "metric": "a.rms", "direction": "minimize"}],
     "constraints": [{"stage": "simulation", "metric": "a.cells", "max": 100}],
 }
@@ -58,6 +59,12 @@ _BASE: dict[str, object] = {
 
 BASE = _BASE
 """A valid problem document; :func:`document` gives a copy to change."""
+
+
+def optimization() -> dict[str, Any]:
+    """The ``optimization`` of a study of :func:`document`: its cell size in [4, 8] mm, the
+    objective ``a.rms`` and the limit ``a.cells <= 100``; a fresh copy a test may change."""
+    return copy.deepcopy(_STUDY)  # type: ignore[return-value]
 
 
 def document() -> dict[str, object]:
@@ -88,8 +95,10 @@ def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
     pion["generation"]["particle"] = "pi-"
     pion["simulation"]["seed"] = 43
     doc["samples"]["pion"] = pion
-    doc["evaluators"][0]["samples"] = ["gamma", "pion"]
-    for item in (*doc["objectives"], *doc["constraints"]):
+    for entry in doc["evaluators"].values():
+        if entry.get("stage") is not None:
+            entry["samples"] = ["gamma", "pion"]
+    for item in (*doc.get("objectives", ()), *doc.get("constraints", ())):
         item["sample"] = "gamma"
     return doc
 

@@ -8,6 +8,7 @@ the environment :func:`mini_environment` sets.
 
 from __future__ import annotations
 
+import copy
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -18,6 +19,128 @@ import yaml
 
 from tests.support.geometry import MINI_GEO
 from tests.support.software import VIEW
+
+
+def split(
+    document: Mapping[str, Any],
+    *,
+    strategy: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+    grid: Mapping[str, Sequence[Any]] | None = None,
+    fixed: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The problem and the study a test's one-document notation stands for: a problem document
+    that also holds what a study says (each parameter's ``bounds``, the ``objectives`` and
+    ``constraints``, an ``optimization`` block of levels that list their parameters, evaluators
+    as a list with ``name``/``as``/``version``), split as a user writes them. ``strategy`` (a name
+    or a reference), its ``settings``, ``grid`` values (finite domains of those parameters) and
+    ``fixed`` values are the study's; without levels, the study searches every parameter not
+    fixed. Returns ``(problem, study)`` documents; the study's ``problem`` is left to the
+    caller."""
+    problem = copy.deepcopy(dict(document))
+    domains: dict[str, dict[str, Any]] = {}
+    for name, parameter in problem.get("parameters", {}).items():
+        if "bounds" in parameter:
+            domains[name] = {"bounds": parameter.pop("bounds")}
+        else:
+            domains[name] = {}
+    for name, values in (grid or {}).items():
+        domains[name] = {"choices": list(values)}
+    evaluators = problem.get("evaluators")
+    if isinstance(evaluators, list):
+        mapping: dict[str, Any] = {}
+        for entry in evaluators:
+            entry = dict(entry)
+            binding = entry.pop("as", None) or entry["name"]
+            entry.pop("name", None)
+            entry.pop("version", None)
+            if binding in mapping:  # one binding on other samples: samples with their own
+                first = mapping[binding]
+                listed = first.pop("samples", [])
+                own = first.pop("own", None) or {
+                    sample: {k: first[k] for k in ("settings", "collections") if k in first}
+                    for sample in listed
+                }
+                for key in ("settings", "collections"):
+                    first.pop(key, None)
+                own |= {
+                    sample: {k: entry[k] for k in ("settings", "collections") if k in entry}
+                    for sample in entry.get("samples", [])
+                }
+                first["own"] = own
+                continue
+            mapping[binding] = entry
+        for entry in mapping.values():
+            if "own" in entry:
+                entry["samples"] = entry.pop("own")
+        problem["evaluators"] = mapping
+    held = dict(fixed or {})
+    levels = problem.pop("optimization", None)
+
+    def level(raw: Mapping[str, Any]) -> dict[str, Any]:
+        found = {k: v for k, v in raw.items() if k not in ("parameters", "inner")}
+        found["parameters"] = {n: domains[n] for n in raw["parameters"] if n not in held}
+        if "inner" in raw:
+            found["inner"] = level(raw["inner"])
+        return found
+
+    if levels is None:
+        top: dict[str, Any] = {
+            "parameters": {n: d for n, d in domains.items() if n not in held}
+        }
+    else:
+        top = level(levels)
+    top["objectives"] = problem.pop("objectives", [])
+    constraints = problem.pop("constraints", None)
+    if constraints:
+        top["constraints"] = constraints
+    if strategy is not None or settings or grid:
+        stated: dict[str, Any] = {}
+        if strategy is not None and ":" in strategy:
+            stated["implementation"] = strategy
+        else:
+            stated["name"] = strategy or ("grid" if grid else "optuna")
+        if settings:
+            stated["settings"] = dict(settings)
+        top["strategy"] = stated
+    study: dict[str, Any] = {
+        "schema_version": "k4opt.study/v1alpha1",
+        "name": problem.get("name", "study"),
+        "optimization": top,
+    }
+    if held:
+        study["fixed"] = held
+    return problem, study
+
+
+def write_study(
+    path: Path,
+    *,
+    strategy: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+    grid: Mapping[str, Sequence[Any]] | None = None,
+    fixed: Mapping[str, Any] | None = None,
+) -> Path:
+    """The study file of the one-document study in the file ``path`` (:func:`split`): the
+    problem written beside it as ``<stem>.problem.yaml``, the study as ``<stem>.study.yaml``, in
+    the same directory, so that the problem's relative paths read the same files. A strategy
+    file of one's own is named by its absolute path, made relative to that directory when it is
+    in it."""
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    problem, study = split(document, strategy=strategy, settings=settings, grid=grid, fixed=fixed)
+    problem_path = path.with_name(f"{path.stem}.problem.yaml")
+    problem_path.write_text(yaml.safe_dump(problem, sort_keys=False), encoding="utf-8")
+    study["problem"] = problem_path.name
+    stated = study["optimization"].get("strategy", {})
+    if "implementation" in stated:
+        where, _, attribute = stated["implementation"].rpartition(":")
+        if where.endswith(".py") and Path(where).is_absolute():
+            relative = os.path.relpath(where, path.parent)
+            if not relative.startswith(".."):
+                stated["implementation"] = f"{relative}:{attribute}"
+    study_path = path.with_name(f"{path.stem}.study.yaml")
+    study_path.write_text(yaml.safe_dump(study, sort_keys=False), encoding="utf-8")
+    return study_path
 
 
 def optimize_problem(
@@ -34,81 +157,36 @@ def optimize_problem(
     more: int | None = None,
     **rest: Any,
 ) -> Any:
-    """``k4opt optimize PROBLEM`` from Python: the flat study of the problem file ``problem`` the
-    direct-mode settings give (:func:`k4opt.optimization.study_of`; a strategy class loaded by
-    :func:`~k4opt.optimization.load_strategy` is named by its reference), run with
-    ``implementations`` for the evaluators whose entries name none, to ``trials`` in all.
-
-    A test may write a study with levels as one document: a problem with an ``optimization``
-    block. It is then split, as a user writes it, into the problem (``split/<stem>.yaml``
-    beside it) and a study file of that problem (``split/<stem>.study.yaml``, named as the
-    problem) that states the strategy the settings say, and the study file is run."""
-    from k4opt.optimization import load_study, optimize, study_of
+    """A study of the one-document study in the file ``problem`` (:func:`write_study`), run
+    with ``implementations`` for the bindings whose entries name none, to ``trials`` in all;
+    ``more`` (a resume's) is a total of as many more trials as the study has in its ledger now.
+    A strategy class loaded by :func:`~k4opt.optimization.load_strategy` is named by its
+    reference."""
+    from k4opt.optimization import load_study, optimize
     from k4opt.optimization._read import trials_of
     from k4opt.usercode import source_of
 
     if more is not None:
         trials = trials_of(output) + more
-
     settings: dict[str, Any] = dict(strategy_settings or {})
-    if grid is not None:
-        settings["values"] = {name: list(values) for name, values in grid.items()}
     if seed is not None:
         settings["seed"] = seed
     named = strategy
     if isinstance(strategy, type):
         named = str(source_of(strategy).get("reference"))
-    document = yaml.safe_load(Path(problem).read_text(encoding="utf-8"))
-    if isinstance(document, dict) and "optimization" in document:
-        study_file = split_study(Path(problem), named, settings, fixed)
-        return optimize(
-            load_study(study_file),
-            output,
-            trials=trials,
-            implementations=implementations,
-            **rest,
-        )
-    study = study_of(problem, strategy=named, settings=settings, fixed=fixed)
-    return optimize(study, output, trials=trials, implementations=implementations, **rest)
-
-
-def split_study(
-    problem: Path,
-    strategy: str | None = None,
-    settings: Mapping[str, Any] | None = None,
-    fixed: Mapping[str, Any] | None = None,
-) -> Path:
-    """The study file of the one-document study ``problem`` (a problem with an ``optimization``
-    block), split as :func:`optimize_problem` splits it: the path of the study file."""
-    document = yaml.safe_load(problem.read_text(encoding="utf-8"))
-    levels = dict(document.pop("optimization"))
-    directory = problem.parent / "split"
-    directory.mkdir(exist_ok=True)
-    (directory / problem.name).write_text(yaml.safe_dump(document), encoding="utf-8")
-    if strategy is not None or settings:
-        stated: dict[str, Any] = {}
-        if strategy is not None and ":" in strategy:
-            stated["implementation"] = (
-                os.path.relpath(strategy.rpartition(":")[0], directory)
-                + ":"
-                + strategy.rpartition(":")[2]
-            )
-        else:
-            stated["name"] = strategy or "optuna"
-        if settings:
-            stated["settings"] = dict(settings)
-        levels["strategy"] = stated
-    study: dict[str, Any] = {
-        "schema_version": "k4opt.study/v1alpha1",
-        "name": document.get("name", problem.stem),
-        "problem": problem.name,
-        "optimization": levels,
-    }
-    if fixed:
-        study["fixed"] = dict(fixed)
-    path = directory / f"{problem.stem}.study.yaml"
-    path.write_text(yaml.safe_dump(study, sort_keys=False), encoding="utf-8")
-    return path
+    path = Path(problem)
+    study_file = path.with_name(f"{path.stem}.study.yaml")
+    given = named is not None or settings or grid is not None or fixed is not None
+    if rest.get("resume") and not given and study_file.is_file():
+        # the study as it was made, with its problem as the test writes it now
+        kept = study_file.read_text(encoding="utf-8")
+        write_study(path)
+        study_file.write_text(kept, encoding="utf-8")
+    else:
+        study_file = write_study(path, strategy=named, settings=settings, grid=grid, fixed=fixed)
+    return optimize(
+        load_study(study_file), output, trials=trials, implementations=implementations, **rest
+    )
 
 
 # what each radius gives with invalid_below 200, failed_below 150 and the limit a <= 400

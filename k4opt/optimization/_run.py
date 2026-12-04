@@ -173,6 +173,7 @@ def optimize(
             raise OptimizationError(
                 f"{study.problem_path} changed while the study was read; run it again"
             )
+        study = study.settled(session.defaults)  # the values the geometry gives
         session.reuse(reuse)
         return _run_study(
             session,

@@ -22,7 +22,7 @@ a study, which keeps that record whole.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from k4opt.evaluation import Scalar
@@ -141,6 +141,9 @@ class StudySpec:
     problem_root: Path | None = None
     root: Path | None = None
     sources: tuple[Source, ...] = ()
+    # held at the problem's default the geometry gives (default: geometry), not known before the
+    # problem is loaded with its geometry; :meth:`settled` puts their values into ``fixed``
+    pending: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fixed", FrozenMap(self.fixed))
@@ -150,6 +153,16 @@ class StudySpec:
         """The problem shown without a study: no level searches anything, no criteria judge it,
         and it says nothing a run needs."""
         return cls(problem, Level({}))
+
+    def settled(self, defaults: Mapping[str, Scalar]) -> StudySpec:
+        """The study with the value of each ``pending`` parameter from ``defaults`` (those of the
+        problem loaded with its geometry: :attr:`~k4opt.problem.models.ResolvedProblem.defaults`)
+        in ``fixed``, in problem order: what it records and runs with."""
+        if not self.pending:
+            return self
+        held = {**self.fixed, **{name: defaults[name] for name in self.pending}}
+        ordered = {p.name: held[p.name] for p in self.problem.parameters if p.name in held}
+        return replace(self, fixed=ordered, pending=())
 
     @property
     def runnable(self) -> bool:
@@ -233,6 +246,7 @@ class StudySpec:
         holds (``fixed``, defaults included), its objectives and constraints, each level's
         parameters with their search domains, and below the top its budget and objective. No
         strategy (recorded apart), no top budget, no location."""
+        assert not self.pending  # settled, with the problem's geometry, before it is recorded
         return {
             "fixed": thaw(self.fixed),
             "objectives": [objective.to_dict() for objective in self.objectives],

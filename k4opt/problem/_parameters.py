@@ -108,6 +108,7 @@ class _Declared:
     targets: tuple[tuple[str, _Draft], ...]
     title: str | None
     default: str | bool | Number | None = None
+    geometry_default: bool = False
 
 
 def _parameters(raw: object) -> list[_Declared]:
@@ -151,6 +152,13 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
     if "default" not in m:
         return declared
     default = m["default"]
+    if default == "geometry" and kind != "categorical":
+        if not any(isinstance(draft, GeometryDestination) for _, draft in targets):
+            raise _fail(
+                f"{path}.default",
+                "geometry: the value the geometry holds, but the parameter sets nothing of it",
+            )
+        return replace(declared, geometry_default=True)
     probe = Parameter(name, kind, (), declared.choices, unit)
     try:
         validate_value(probe, default)
@@ -324,6 +332,7 @@ def _destinations(
                 item.unit,
                 item.title,
                 item.default,
+                item.geometry_default,
             )
         )
     return tuple(parameters)
