@@ -281,7 +281,7 @@ def continuous(name: str, *targets: object) -> Parameter:
 
 def level(names: tuple[str, ...], **fields: Any) -> Level:
     """A level that searches each of ``names`` in [0, 1]."""
-    return Level({name: Domain(bounds=(0.0, 1.0)) for name in names}, **fields)
+    return Level({name: Domain(range=(0.0, 1.0)) for name in names}, **fields)
 
 
 def costs_of(study: StudySpec, trials: int, fixed: tuple[str, ...] = ()) -> dict[str, int]:

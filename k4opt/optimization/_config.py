@@ -7,7 +7,7 @@ A study file names its problem and says what to optimize of it, and how::
     fixed: {physics_list: QGSP_BERT}      # optional; what no level searches takes its default
     optimization:
       parameters:                         # what the level searches, each in its domain
-        ecal_cell_size: {bounds: [2.5, 10.0]}
+        ecal_cell_size: {range: [2.5, 10.0]}
       objectives:
         - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, direction: maximize}
       constraints: []                     # optional, each with its scale where there are several
@@ -15,7 +15,7 @@ A study file names its problem and says what to optimize of it, and how::
       trials: 8                           # the total a run goes to
       inner:
         parameters:
-          ecal_mip_threshold: {bounds: [0.1, 4.0]}
+          ecal_mip_threshold: {range: [0.1, 4.0]}
         objective: pi0.resolved           # an objective of the top level, or any metric
         trials: 12
 
@@ -383,11 +383,11 @@ def _check(
         if study.strategy.name == "grid":
             for name, domain in level.parameters.items():
                 parameter = next(p for p in study.problem.parameters if p.name == name)
-                if domain.bounds is not None and parameter.kind == "continuous":
+                if domain.range is not None and parameter.kind == "continuous":
                     raise _fail(
                         f"{path}.parameters.{name}",
                         "a grid takes each value of a finite domain: give the continuous "
-                        "parameter choices: [...] to search it on a grid",
+                        "parameter values: [...] to search it on a grid",
                     )
     if study.depth:
         reason = fixed_events(study.problem.samples)

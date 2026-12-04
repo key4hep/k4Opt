@@ -16,7 +16,7 @@ from tests.support.problems import document, optimization
 from tests.support.studies import study_of
 
 SETTING = {"type": "continuous", "unit": "GeV"}
-DOMAIN = {"bounds": [0.1, 1.0]}
+DOMAIN = {"range": [0.1, 1.0]}
 
 
 def nested(fixed: dict[str, Any] | None = None) -> StudySpec:
@@ -50,7 +50,7 @@ def test_a_flat_study_searches_every_parameter_but_those_it_fixes() -> None:
         {},
         0,
     )
-    assert scope.domains == {"ecal_cell_size": Domain(bounds=(4.0, 8.0))}
+    assert scope.domains == {"ecal_cell_size": Domain(range=(4.0, 8.0))}
     assert scope.criteria == study.criteria(0)
     assert [o.metric for o in scope.criteria.objectives] == ["a.rms"]
     assert scope.judging == study.judging(0) and scope.judging.diagnostics

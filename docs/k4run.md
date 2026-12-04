@@ -156,7 +156,7 @@ takes about a second, and a job asked once is not asked again.
   configured as a candidate would configure it: a base candidate first, each parameter at the
   value a study holds, else the first end of the study's search domain, else its default; then
   each parameter that sets one of its options or a value in its files at each other value its
-  domain is tried at (the other end of its bounds, every other of its choices), one parameter at
+  domain is tried at (the other end of its range, every other of its values), one parameter at
   a time; a parameter that sets several options and values gives each the same value, as in any
   candidate. A problem evaluated alone has no domains, so its defaults are tried; where a
   parameter has no value to start from (no default), nothing is dry-run when the session opens,
@@ -167,13 +167,13 @@ takes about a second, and a job asked once is not asked again.
       argument --cms: invalid choice: '250' (choose from 91, 160, 240, 365)
 
 - The ends of a domain do not decide the values between them: an argument may take only a few
-  choices (CLD's `--cms` takes 91, 160, 240 and 365, so a study's `bounds: [91, 365]` passes at
+  choices (CLD's `--cms` takes 91, 160, 240 and 365, so a study's `range: [91, 365]` passes at
   both ends).
   So each candidate that sets an argument of a required reconstruction is dry-run as well, before
   anything of it is created, and one whose values the job does not take is **rejected**, as an
   evaluator's `check` rejects one (`rejected by pi0_50gev/reconstruction: ...`; an optimizer's
   FAIL trial marked rejected, and the study goes on). Search an argument of a few choices in a
-  domain of `choices`, whose every value is tried when the session opens.
+  domain of `values`, whose every value is tried when the session opens.
 - A candidate that sets only values in the job's files is not dry-run: candidates are prepared one
   after the other in the session's own process, so a dry run each would hold up every worker. What
   is guaranteed before anything runs: each value is where its target says, in the file the session

@@ -564,7 +564,7 @@ parameters:
 
 and its study,
 [`studies/cld-pi0-pandora.yaml`](../examples/workspace/studies/cld-pi0-pandora.yaml), takes three
-values of it on a grid (`photon_cone_separation: {choices: [50.0, 250.0, 1000.0]}`, `strategy:
+values of it on a grid (`photon_cone_separation: {values: [50.0, 250.0, 1000.0]}`, `strategy:
 {name: grid}`):
 
 ```text

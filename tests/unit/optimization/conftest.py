@@ -51,7 +51,7 @@ def problem_document(
     parameter = copy.deepcopy(parameter) or {
         "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
         "type": "continuous",
-        "bounds": [100.0, 600.0],
+        "range": [100.0, 600.0],
     }
     # the evaluators that read the candidate read it from their setting x, which it sets
     readers = dict.fromkeys(e.get("as", e["name"]) for e in evaluators if e["name"] in READERS)
@@ -236,11 +236,11 @@ def proposal(problem: Path) -> dict[str, Any]:
     kinds = {parameter.name: parameter.kind for parameter in study.problem.parameters}
     values: dict[str, Any] = {}
     for name, domain in study.all_domains.items():
-        if domain.choices is not None:
-            values[name] = domain.choices[0]
+        if domain.values is not None:
+            values[name] = domain.values[0]
         else:
-            assert domain.bounds is not None
-            low, high = domain.bounds
+            assert domain.range is not None
+            low, high = domain.range
             values[name] = low if kinds[name] == "integer" else (low + high) / 2
     return values
 

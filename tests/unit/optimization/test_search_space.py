@@ -37,7 +37,7 @@ SEEN = [("analysis", "seen", "minimize")]
 
 def space(document: dict[str, Any], **domains: Any) -> Any:
     """The search space of the one-document study ``document`` (its parameters searched in their
-    bounds or choices, or in ``domains``), as the study's own domains give it Optuna."""
+    range or values, or in ``domains``), as the study's own domains give it Optuna."""
     from k4opt.problem.domains import domain_of
 
     problem, study = split(document)
@@ -58,8 +58,8 @@ def parameter(kind: str, **declared: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("declared", "distribution"),
     [
-        (parameter("continuous", bounds=[100, 600.5], unit="mm"), FloatDistribution(100.0, 600.5)),
-        (parameter("integer", bounds=[-3, 7]), IntDistribution(-3, 7)),
+        (parameter("continuous", range=[100, 600.5], unit="mm"), FloatDistribution(100.0, 600.5)),
+        (parameter("integer", range=[-3, 7]), IntDistribution(-3, 7)),
         (parameter("categorical", choices=["a", "b"]), CategoricalDistribution(["a", "b"])),
         (parameter("categorical", choices=[True, False]), CategoricalDistribution([True, False])),
         (
@@ -85,20 +85,20 @@ def test_a_number_searched_through_a_set_of_values_takes_one_of_them(
     kind: str, choices: list[Any], distribution: Any
 ) -> None:
     # the parameter stays continuous (or integer) in the problem; the study searches a set
-    document = problem_document(parameter=parameter(kind, bounds=[0, 1000]))
-    assert space(document, radius={"choices": choices}) == {"radius": distribution}
+    document = problem_document(parameter=parameter(kind, range=[0, 1000]))
+    assert space(document, radius={"values": choices}) == {"radius": distribution}
 
 
 @pytest.mark.parametrize(
     ("declared", "message"),
     [
-        (parameter("continuous", bounds=[0, 10**400]), "the bound 100000000000... (401 digits)"),
-        (parameter("continuous", bounds=[0, 2**53 + 1]), "is no float"),
-        (parameter("continuous", bounds=[-1e308, 1e308]), "too wide to sample"),
-        (parameter("integer", bounds=[0, 2**53 + 1]), "beyond 2**53"),
+        (parameter("continuous", range=[0, 10**400]), "the bound 100000000000... (401 digits)"),
+        (parameter("continuous", range=[0, 2**53 + 1]), "is no float"),
+        (parameter("continuous", range=[-1e308, 1e308]), "too wide to sample"),
+        (parameter("integer", range=[0, 2**53 + 1]), "beyond 2**53"),
     ],
 )
-def test_bounds_the_sampler_cannot_draw_exactly_are_refused(
+def test_ranges_the_sampler_cannot_draw_exactly_are_refused(
     declared: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(OptimizationError, match=re.escape(message)):
@@ -108,8 +108,8 @@ def test_bounds_the_sampler_cannot_draw_exactly_are_refused(
 @pytest.mark.parametrize(
     "declared",
     [
-        parameter("continuous", bounds=[100, 600]),
-        parameter("integer", bounds=[100, 105]),
+        parameter("continuous", range=[100, 600]),
+        parameter("integer", range=[100, 105]),
         parameter("categorical", choices=[150, 250.5, 400]),
     ],
 )
@@ -127,8 +127,8 @@ def test_proposed_values_are_in_their_domain_with_their_type_and_recorded_as_pro
     for trial in report.trials:
         (value,) = trial.candidate.values()
         assert type(value) in kinds and not isinstance(value, bool)
-        if "bounds" in declared:
-            low, high = declared["bounds"]
+        if "range" in declared:
+            low, high = declared["range"]
             assert low <= value <= high
         else:
             assert value in declared["choices"]
@@ -142,7 +142,7 @@ def test_proposed_values_are_in_their_domain_with_their_type_and_recorded_as_pro
 def test_optuna_searches_a_continuous_parameter_through_the_values_a_study_gives(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
-    declared = parameter("continuous", bounds=[100, 600])
+    declared = parameter("continuous", range=[100, 600])
     problem = write_problem(parameter=declared, evaluators=CHECK, objectives=SEEN)
     report = optimize_problem(
         problem,
@@ -155,7 +155,7 @@ def test_optuna_searches_a_continuous_parameter_through_the_values_a_study_gives
     )
     values = [trial.candidate["radius"] for trial in report.trials]
     assert {(type(v), v) for v in values} <= {(int, 150), (float, 250.5)}
-    assert report.study.domains(0)["radius"].choices == (150, 250.5)
+    assert report.study.domains(0)["radius"].values == (150, 250.5)
 
 
 def assessment(*limits: Limit, objectives: tuple[ObjectiveValue, ...] = ()) -> Assessment:
@@ -221,7 +221,7 @@ def test_each_bound_of_a_constraint_is_a_limit_of_its_own() -> None:
 
 def test_whole_numbers_no_double_tells_apart_stay_two_values(tmp_path: Path) -> None:
     # a continuous parameter only an evaluator's setting reads takes any number: the study's
-    # choices reach the grid and Optuna as given, never rounded into one
+    # values reach the grid and Optuna as given, never rounded into one
     big = 2**53
     problem = document()
     problem["parameters"]["size"] = {  # type: ignore[index]
@@ -229,7 +229,7 @@ def test_whole_numbers_no_double_tells_apart_stay_two_values(tmp_path: Path) -> 
         "targets": {"evaluators": {"calo.single_particle_shower": "size"}},
     }
     (tmp_path / "problem.yaml").write_text(yaml.safe_dump(problem), encoding="utf-8")
-    searched = {"size": {"choices": [big, big + 1]}}
+    searched = {"size": {"values": [big, big + 1]}}
     study = parse_study(
         {
             "schema_version": "k4opt.study/v1alpha1",

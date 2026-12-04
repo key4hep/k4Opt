@@ -42,29 +42,29 @@ def _searched(scope: StudyScope) -> list[Parameter]:
 
 def _length(parameter: Parameter, domain: Domain) -> int:
     """How many values the grid takes of ``parameter`` in ``domain``, without making them: each
-    of its choices, or each integer of integer bounds. Raises :class:`OptimizationError` for
-    continuous bounds, which hold no finite set."""
-    if domain.choices is not None:
-        return len(domain.choices)
-    assert domain.bounds is not None
+    of its values, or each integer of an integer range. Raises :class:`OptimizationError` for
+    a continuous range, which holds no finite set."""
+    if domain.values is not None:
+        return len(domain.values)
+    assert domain.range is not None
     if parameter.kind != "integer":
         raise OptimizationError(
-            f"grid: {parameter.name} is searched in continuous bounds; a grid takes each value "
-            "of a finite domain (choices: [...])"
+            f"grid: {parameter.name} is searched in a continuous range; a grid takes each value "
+            "of a finite domain (values: [...])"
         )
-    low, high = (int(bound) for bound in domain.bounds)
+    low, high = (int(end) for end in domain.range)
     return high - low + 1
 
 
 def _axis(domain: Domain) -> list[Scalar]:
-    """The values the grid takes in ``domain``, in order: its choices as the study gives them (a
+    """The values the grid takes in ``domain``, in order: its values as the study gives them (a
     whole number stays the integer it is: no float rounds it into its neighbor), or each integer
-    of its bounds."""
-    if domain.bounds is not None:
-        low, high = (int(bound) for bound in domain.bounds)
+    of its range."""
+    if domain.range is not None:
+        low, high = (int(end) for end in domain.range)
         return list(range(low, high + 1))
-    assert domain.choices is not None
-    return list(domain.choices)
+    assert domain.values is not None
+    return list(domain.values)
 
 
 def grid_values(scope: StudyScope) -> dict[str, list[Scalar]]:

@@ -144,7 +144,7 @@ schema_version: k4opt.study/v1alpha1
 problem: problems/cld-ecal-granularity.yaml
 optimization:
   parameters:
-    ecal_cell_size: {bounds: [2.5, 20.0]}   # the search domain
+    ecal_cell_size: {range: [2.5, 20.0]}   # the search domain
   objectives:
     - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
     - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}

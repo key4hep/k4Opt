@@ -2,21 +2,31 @@
 #
 #   k4opt explain examples/workspace/studies/cld-ecal-pi0-rejection.yaml
 #   k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 --output runs/cld-ecal-pi0-rejection
+
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-ecal-pi0-rejection.yaml
+
 optimization:
   parameters:
-    ecal_cell_size: {bounds: [2.5, 20.0]}
+    ecal_cell_size:
+      range: [2.5, 20.0]
+
   objectives:
     - evaluator: pi0_rejection
       stage: analysis
       metric: background_rejection
       title: π⁰ rejection
       direction: maximize
+
     - evaluator: readout
       stage: geometry
       metric: ecal_barrel.channels
       title: Readout channels
       direction: minimize
-  strategy: {name: optuna, settings: {seed: 42}}
+
+  strategy:
+    name: optuna
+    settings:
+      seed: 42
+
   trials: 30

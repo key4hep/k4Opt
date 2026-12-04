@@ -49,7 +49,7 @@ def problem(tmp_path: Path, nested: bool = False) -> Path:
     )
     doc["parameters"]["cut"] = {
         "type": "continuous",
-        "bounds": [0.5, 3.0],
+        "range": [0.5, 3.0],
         "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
     }
     doc["samples"] = {

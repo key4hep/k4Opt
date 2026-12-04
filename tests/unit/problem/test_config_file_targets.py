@@ -205,9 +205,9 @@ def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
     tmp_path: Path,
 ) -> None:
     optimization = {
-        "parameters": {"ecal_cell_size": {"bounds": [4.0, 8.0]}},
+        "parameters": {"ecal_cell_size": {"range": [4.0, 8.0]}},
         "objectives": [{"stage": "reconstruction", "metric": "a.rms", "direction": "minimize"}],
-        "inner": {"parameters": {"cone": {"bounds": [100.0, 500.0]}}, "trials": 5},
+        "inner": {"parameters": {"cone": {"range": [100.0, 500.0]}}, "trials": 5},
     }
     study = study_beside(tmp_path, reco, optimization)
     costs = {task.label: count for task, count in level_costs(study, trials=4).items()}
@@ -233,4 +233,4 @@ def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, 
     ]
     problem = parse_problem(reco)
     with pytest.raises(ProblemConfigError, match=re.escape("cannot hold every integer beyond")):
-        check_domains(problem, {"cone": Domain(bounds=(0, 2**60))})
+        check_domains(problem, {"cone": Domain(range=(0, 2**60))})

@@ -117,13 +117,13 @@ def test_loads_the_checked_in_example() -> None:
 def test_a_problem_holds_no_domains_and_no_criteria(doc: dict[str, Any]) -> None:
     spec = parse_problem(doc)
     assert not any(key in spec.to_dict() for key in ("objectives", "constraints", "optimization"))
-    assert "bounds" not in spec.to_dict()["parameters"]["ecal_cell_size"]  # type: ignore[index]
+    assert "range" not in spec.to_dict()["parameters"]["ecal_cell_size"]  # type: ignore[index]
     for key, value in optimization().items():
         if key == "parameters":
             continue
         reject(doc | {key: value}, f"top level: unknown key(s) ['{key}']")
-    doc["parameters"]["ecal_cell_size"]["bounds"] = [4.0, 8.0]
-    reject(doc, "parameters.ecal_cell_size: unknown key(s) ['bounds']")
+    doc["parameters"]["ecal_cell_size"]["range"] = [4.0, 8.0]
+    reject(doc, "parameters.ecal_cell_size: unknown key(s) ['range']")
 
 
 def test_parses_in_memory_data_without_a_file(doc: dict[str, Any]) -> None:
@@ -741,8 +741,8 @@ def test_non_string_keys_in_schema_objects(doc: dict[str, Any]) -> None:
             "takes any number; what a study searches of it is the study's",
         ),
         (
-            {"targets": {"geometry": "X"}, "type": "integer", "bounds": [1, 2]},
-            "parameters.added: unknown key(s) ['bounds']",
+            {"targets": {"geometry": "X"}, "type": "integer", "range": [1, 2]},
+            "parameters.added: unknown key(s) ['range']",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": ["a"], "unit": "mm"},
@@ -760,7 +760,7 @@ def test_non_string_keys_in_schema_objects(doc: dict[str, Any]) -> None:
         # choices
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": []},
-            "must list at least one choice",
+            "must list at least one value",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": "ab"},
@@ -768,27 +768,27 @@ def test_non_string_keys_in_schema_objects(doc: dict[str, Any]) -> None:
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": ["a", "a"]},
-            "choices[1]: duplicate choice 'a'",
+            "choices[1]: duplicate value 'a'",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": [1, 1.0]},
-            "duplicate choice 1.0",
+            "duplicate value 1.0",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": ["a", 1]},
-            "choices must all be of one kind",
+            "values must all be of one kind",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": [1, True]},
-            "choices must all be of one kind",
+            "values must all be of one kind",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": [None]},
-            "choices[0]: choices must be strings",
+            "choices[0]: values must be strings",
         ),
         (
             {"targets": {"geometry": "X"}, "type": "categorical", "choices": [[1]]},
-            "choices[0]: choices must be strings",
+            "choices[0]: values must be strings",
         ),
         (
             {

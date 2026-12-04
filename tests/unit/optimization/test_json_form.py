@@ -199,7 +199,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "other counts": (lambda d: d["outcomes"].update(feasible=99), "outcomes"),
     "a negative time": (lambda d: _valid(d).update(elapsed_seconds=-1), "not a time"),
-    "a value outside the bounds": (
+    "a value outside the range": (
         lambda d: _valid(d)["candidate"].update(radius=99999),
         "is not one of",
     ),

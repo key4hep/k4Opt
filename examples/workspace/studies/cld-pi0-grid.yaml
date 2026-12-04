@@ -1,12 +1,28 @@
 # Every combination of a few cell sizes and thresholds, in order: the finite domains are the
 # grid, 12 points, the study's every point since it gives no trials of its own.
+
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-pi0.yaml
+
 optimization:
   parameters:
-    ecal_cell_size: {choices: [2.5, 5.1, 7.5, 10.0]}
-    ecal_mip_threshold: {choices: [0.1, 0.5, 1.0]}
+    ecal_cell_size:
+      values: [2.5, 5.1, 7.5, 10.0]
+    ecal_mip_threshold:
+      values: [0.1, 0.5, 1.0]
+
   objectives:
-    - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, title: π⁰ photons resolved, direction: maximize}
-    - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, title: Readout channels, direction: minimize}
-  strategy: {name: grid}
+    - evaluator: pi0
+      stage: reconstruction
+      metric: pi0.resolved
+      title: π⁰ photons resolved
+      direction: maximize
+
+    - evaluator: readout
+      stage: geometry
+      metric: ecal_barrel.channels
+      title: Readout channels
+      direction: minimize
+
+  strategy:
+    name: grid

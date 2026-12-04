@@ -2,7 +2,7 @@
 
 Shared by the documents k4opt reads (a problem, a study): :class:`Fields` reads values and raises
 its ``error``, a :class:`~k4opt.errors.ConfigError` whose message starts with where the value is
-(``parameters.x.bounds``) and whose ``path`` holds that place, so that a loader can say which
+(``parameters.x.range``) and whose ``path`` holds that place, so that a loader can say which
 file of a composed document it came from (:func:`k4opt.yamlio.compose`).
 """
 

@@ -41,11 +41,11 @@ def _domain(parameter: Parameter, domain: Domain | None) -> str:
     """A parameter's kind and the domain the study searches it in."""
     if domain is None:
         text: str = parameter.kind
-    elif domain.choices is not None:
-        text = f"{parameter.kind} {{{', '.join(map(repr, domain.choices))}}}"
+    elif domain.values is not None:
+        text = f"{parameter.kind} {{{', '.join(map(repr, domain.values))}}}"
     else:
-        assert domain.bounds is not None
-        low, high = domain.bounds
+        assert domain.range is not None
+        low, high = domain.range
         text = f"{parameter.kind} [{low!r}, {high!r}]"
     return printable(f"{text} {parameter.unit}" if parameter.unit else text)
 

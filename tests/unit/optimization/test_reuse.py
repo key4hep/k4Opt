@@ -35,7 +35,7 @@ def analysis_problem(write_problem: Callable[..., Path]) -> Path:
             },
             {"name": "test.candidate_check", "version": "1"},
         ],
-        parameter={"type": "continuous", "bounds": [1.0, 2.0], "targets": {}},
+        parameter={"type": "continuous", "range": [1.0, 2.0], "targets": {}},
         objectives=[
             ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize"),
             ("test.candidate_check", "analysis", "seen", "minimize"),

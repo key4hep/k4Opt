@@ -47,7 +47,7 @@ def two_parameters(write_problem: Callable[..., Path]) -> Path:
     document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
     document["parameters"]["x"] = {
         "type": "continuous",
-        "bounds": [1.0, 2.0],
+        "range": [1.0, 2.0],
         "targets": {"evaluators": {"test.candidate_check": "x"}},
     }
     document["samples"] = {
@@ -144,7 +144,7 @@ def test_a_fixed_parameter_needs_no_distribution_the_sampler_could_draw(
     document = yaml.safe_load(two_parameters.read_text())
     document["parameters"]["huge"] = {
         "type": "integer",
-        "bounds": [0, 2**60],
+        "range": [0, 2**60],
         "targets": {"evaluators": {"test.candidate_check": "refuse"}},
     }
     two_parameters.write_text(yaml.safe_dump(document))

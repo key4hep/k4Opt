@@ -68,7 +68,7 @@ def reco_file(problem_file: Path, job: Path) -> Path:
     return problem_file
 
 
-DOMAINS = {RADIUS: Domain(bounds=(100.0, 600.0)), "cut": Domain(bounds=(0.5, 3.0))}
+DOMAINS = {RADIUS: Domain(range=(100.0, 600.0)), "cut": Domain(range=(0.5, 3.0))}
 """What the studies of these tests search, at whose edges a session dry-runs the job."""
 
 
@@ -466,7 +466,7 @@ def test_a_dry_run_gives_every_destination_of_a_parameter_its_one_value(
 
     rewrite(reco_file, change)
     spec = load_problem(reco_file)
-    domains = DOMAINS | {"other": Domain(choices=("fast", "slow"))}
+    domains = DOMAINS | {"other": Domain(values=("fast", "slow"))}
     variants = _variants(StageContext.of(spec, "gamma"), spec, domains, {}, {})
     seen = []
     for _, stage in variants:

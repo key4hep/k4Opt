@@ -221,7 +221,7 @@ def test_a_flag_cannot_be_switched_off_so_a_boolean_parameter_is_refused_at_fals
         ),
     ):
         check_domains(problem, {"truth": domain_of(truth, {}, "optimization.parameters.truth")})
-    check_domains(problem, {"truth": domain_of(truth, {"choices": [True]}, "truth")})
+    check_domains(problem, {"truth": domain_of(truth, {"values": [True]}, "truth")})
 
 
 def test_a_reconstruction_rejects_candidates_only_where_a_parameter_sets_its_arguments(

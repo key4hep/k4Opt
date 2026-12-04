@@ -108,23 +108,23 @@ def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
 
 def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
     """Raise :class:`CandidateError` unless ``value``, one ``parameter`` takes, is in the search
-    ``domain``: between its bounds, or one of its choices (of the same type: 1, 1.0 and True are
+    ``domain``: within its range, or one of its values (of the same type: 1, 1.0 and True are
     different values)."""
     tag, canonical = validate_value(parameter, value)
     name = parameter.name
-    if domain.bounds is not None:
-        low, high = domain.bounds
+    if domain.range is not None:
+        low, high = domain.range
         assert isinstance(value, (int, float))
         if not low <= value <= high:
-            raise CandidateError(f"{name}: {value!r} is outside the bounds [{low}, {high}]")
+            raise CandidateError(f"{name}: {value!r} is outside the range [{low}, {high}]")
         return
-    assert domain.choices is not None
-    # the very values the study gives: 2 is no choice of [1.0, 2.0], nor 2.0 of [1, 2]
+    assert domain.values is not None
+    # the very values the study gives: 2 is not one of [1.0, 2.0], nor 2.0 of [1, 2]
     if not any(
         type(choice) is type(value) and validate_value(parameter, choice) == (tag, canonical)
-        for choice in domain.choices
+        for choice in domain.values
     ):
-        raise CandidateError(f"{name}: {value!r} is not one of {list(domain.choices)!r}")
+        raise CandidateError(f"{name}: {value!r} is not one of {list(domain.values)!r}")
 
 
 def with_defaults(

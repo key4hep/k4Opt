@@ -17,20 +17,35 @@
 #       --output runs/cld-pi0-8mm
 #
 # Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
+
 schema_version: k4opt.problem/v1alpha1
 name: cld-pi0
 geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+
 parameters: !join
   - !include parameters/cld/geometry.yaml
   - !include parameters/cld/pandora.yaml
+
 samples: !include samples/pi0.yaml
+
 evaluators:
   pi0:
     implementation: evaluators/pfo_pi0.py:PfoPi0
     stage: reconstruction
-    collections: {pfos: PandoraPFOs}
+    collections:
+      pfos: PandoraPFOs
     settings:
-      min_energy: {value: 1, unit: GeV}
+      min_energy:
+        value: 1
+        unit: GeV
+
   readout:
     implementation: evaluators/ecal_channels.py:EcalChannels
-    settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
+    settings:
+      layers: 40
+      radius:
+        value: 2150
+        unit: mm
+      length:
+        value: 4420
+        unit: mm

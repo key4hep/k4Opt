@@ -99,7 +99,7 @@ schema_version: k4opt.study/v1alpha1
 problem: problems/cld-ecal-granularity.yaml
 optimization:
   parameters:
-    ecal_cell_size: {bounds: [2.5, 20.0]}
+    ecal_cell_size: {range: [2.5, 20.0]}
   objectives:
     - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
     - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
@@ -343,8 +343,8 @@ parameter's, not a target's), no placeholder. Its stages are checked in two
 phases. Each stage is first read on its own; once the parameters are known, its executor checks
 it with the options parameters set *pending*: a required one (the gun's `energy`) may be missing,
 and every option the stage gives is checked in full. When a study is read, each such option is
-checked at each end of the study's search domain of its parameter (both bounds, or every
-choice), written in as a candidate would write it: `bounds: [0, 50]` on an `energy` is refused at
+checked at each end of the study's search domain of its parameter (both ends of a range, or
+every value), written in as a candidate would write it: `range: [0, 50]` on an `energy` is refused at
 `0`, since the gun takes a positive energy. Every settable option's check decides a value by an
 interval or a set, so the ends decide every value between them. Each candidate's stages,
 complete, are checked again before anything is created, so a value given to `k4opt evaluate` is
@@ -354,8 +354,8 @@ checked as it is, and `k4opt evaluate --dry-run` shows what a candidate sets
 Precision. A candidate's values are exact: its key holds the exact decimal of each number. A
 target that reads its value as text (the geometry, a stage option) has it evaluated as a
 double, so its parameter's choices and default, and every study's search domain of it, must hold
-only numbers a double holds exactly (integer bounds within 2⁵³, numeric choices and continuous
-bounds that are doubles), and a candidate value that is not one is refused: no record says a
+only numbers a double holds exactly (an integer range within 2⁵³, numeric choices and values
+and the ends of a continuous range that are doubles), and a candidate value that is not one is refused: no record says a
 value the tool rounded. An evaluator `Quantity` setting
 receives a float, the exact value scaled and then rounded once (the record keeps both, as
 written and as received); one that would be infinite, or zero or subnormal although it is not
