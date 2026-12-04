@@ -24,9 +24,12 @@ from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from k4opt.problem.plan import evaluator_task
 from k4opt.record import RecordedTask
+from tests.support.studies import flat_study
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
-COMPASS = Path(__file__).resolve().parents[3] / "examples" / "strategies" / "compass.py"
+COMPASS = (
+    Path(__file__).resolve().parents[3] / "examples" / "workspace" / "strategies" / "compass.py"
+)
 
 type Measure = Callable[[float], float | tuple[float, float | None] | None]
 """The first objective of a radius, or nothing (invalid); with what it measures of ``hits``,
@@ -44,7 +47,7 @@ def context(**parameter: Any) -> StudyContext:
     """The context of a study of the trade-off problem, its radius declared as ``parameter``
     says (a continuous one in [100, 600] by default)."""
     document = problem_document(parameter=parameter or None)
-    return StudyContext.of(StudyScope.of(parse_problem(document)), "a-study")
+    return StudyContext.of(StudyScope.of(flat_study(parse_problem(document))), "a-study")
 
 
 def ended(number: int, radius: float, measure: Measure) -> Feedback:

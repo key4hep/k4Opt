@@ -9,8 +9,7 @@
 # them all: only the reconstruction runs again. pfo.pi0 measures how often each generated photon
 # is reconstructed as a photon of its own (docs/evaluators.md).
 #
-#   k4opt optimize examples/problem/cld-pi0-pandora.yaml \
-#       --evaluator examples/evaluators/pfo_pi0.py:PfoPi0 \
+#   k4opt optimize examples/workspace/problems/cld-pi0-pandora.yaml \
 #       --strategy grid --grid photon_cone_separation=50,250,1000 --trials 3 \
 #       --output runs/cld-pi0-pandora
 #
@@ -53,6 +52,7 @@ samples:
 evaluators:
   - name: pfo.pi0
     version: "1"
+    implementation: evaluators/pfo_pi0.py:PfoPi0
     stage: reconstruction
     collections: {pfos: PandoraPFOs}
     settings:

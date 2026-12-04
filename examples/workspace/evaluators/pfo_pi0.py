@@ -2,11 +2,9 @@
 of a neutral pion as a photon of its own, and how many photons it finds.
 
 A complete, working evaluator that reads a reconstruction. It is not part of the k4opt package;
-name it on the command line::
+a problem names it (``implementation: evaluators/pfo_pi0.py:PfoPi0``)::
 
-    k4opt evaluate examples/problem/cld-ecal-pi0-reco.yaml \\
-        --evaluator examples/evaluators/pfo_pi0.py:PfoPi0 \\
-        --evaluator examples/evaluators/ecal_channels.py:EcalChannels \\
+    k4opt evaluate examples/workspace/problems/cld-ecal-pi0-reco.yaml \\
         --param ecal_cell_size=10.0 --output runs/cld-pi0-reco-10mm
 
 ``stage = "reconstruction"`` makes k4opt run the problem's stages (the gun, ``ddsim`` and the

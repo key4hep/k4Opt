@@ -12,7 +12,7 @@ pytest.importorskip("plotly")
 
 from streamlit.testing.v1 import AppTest
 
-from k4opt.optimization import StudyResults, load_study
+from k4opt.optimization import StudyResults, load_results
 from k4opt.publication import CATALOG_NAME, Catalog, CatalogEntry, Snapshot, publish
 from k4opt.visualization import task_graph
 from tests.support.published import local_study
@@ -47,7 +47,7 @@ def study_page(
 
 
 def published(tmp_path: Path, name: str = "s", trials: int = 8) -> StudyResults:
-    results = load_study(mixed_study(tmp_path / name, trials))
+    results = load_results(mixed_study(tmp_path / name, trials))
     publish(results, tmp_path / "pub")
     return results
 
@@ -379,7 +379,7 @@ def test_a_study_of_a_level_below_opens_by_the_url_and_a_bad_path_is_dropped(
 ) -> None:
     from tests.support.studies import nested_study
 
-    results = load_study(nested_study(tmp_path / "s", monkeypatch))
+    results = load_results(nested_study(tmp_path / "s", monkeypatch))
     publish(results, tmp_path / "pub")
     at = study_page(monkeypatch, tmp_path, results, inner="1")
     assert not at.exception
@@ -428,7 +428,7 @@ def test_the_software_tab_shows_local_work_and_only_as_text(
     # text that would format, link or embed anywhere but in a code block
     edited = tmp_path / "src" / "DDMarlinPandora" / "src" / "DDCaloHitCreator.cc"
     assert "1.05" in edited.read_text()
-    results = load_study(study)
+    results = load_results(study)
     publish(results, tmp_path / "pub", release=offer(results).release(code=True))
     at = study_page(monkeypatch, tmp_path, results, view="Software")
     assert not at.exception
@@ -447,7 +447,7 @@ def test_a_study_published_from_its_json_form_says_it_has_no_sheet(
 ) -> None:
     from k4opt.publication import publish
 
-    results = load_study(mixed_study(tmp_path / "s", 2))
+    results = load_results(mixed_study(tmp_path / "s", 2))
     publish(StudyResults.from_dict(results.to_dict()), tmp_path / "pub")
     at = study_page(monkeypatch, tmp_path, results, view="Software")
     assert not at.exception and "says nothing of the software" in texts(at)
@@ -458,7 +458,7 @@ def test_a_published_input_can_be_downloaded_from_the_software_tab(
 ) -> None:
     from k4opt.publication import offer, publish
 
-    results = load_study(local_study(tmp_path, monkeypatch))
+    results = load_results(local_study(tmp_path, monkeypatch))
     publish(results, tmp_path / "pub", release=offer(results).release(inputs=["ecal_scale.json"]))
     at = study_page(monkeypatch, tmp_path, results, view="Software")
     assert not at.exception
@@ -478,7 +478,7 @@ def test_two_published_files_of_equal_bytes_each_get_their_button(
         path.parent.mkdir()
         path.write_text('{"scale": 1}\n')
         add_input(study, path)
-    results = load_study(study)
+    results = load_results(study)
     publish(results, tmp_path / "pub", release=offer(results).release(inputs=True))
     at = study_page(monkeypatch, tmp_path, results, view="Software")
     assert not at.exception
@@ -495,7 +495,7 @@ def test_a_published_input_of_no_input_requirement_can_still_be_downloaded(
     from k4opt.publication import offer, publish
     from k4opt.publication.catalog import sheet_path
 
-    results = load_study(local_study(tmp_path, monkeypatch))
+    results = load_results(local_study(tmp_path, monkeypatch))
     entry = publish(results, tmp_path / "pub", release=offer(results).release(inputs=True))
     assert entry.software is not None
     sheet = json.loads((tmp_path / "pub" / entry.software.path).read_text())

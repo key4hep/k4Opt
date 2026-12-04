@@ -37,16 +37,19 @@ from k4opt.evaluation import (
 from k4opt.frozen import thaw
 from k4opt.geometry import parse_reference
 from k4opt.problem.candidate import Configuration, configure, validate_candidate
+from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
-from k4opt.problem.errors import CandidateError
+from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import Criteria, MetricRef, ProblemSpec, Stage, essential
+from k4opt.problem.models import measured as judged_metrics
 from k4opt.problem.plan import (
     GEOMETRY,
+    Judging,
     Kind,
     Plan,
     TaskId,
     evaluations,
-    level_plan,
+    judged_plan,
     represents_candidate,
     stage_task,
 )
@@ -271,6 +274,10 @@ def _implementations(spec: ProblemSpec, record: Mapping[str, object]) -> dict[st
         name: Declaration.from_dict(name, entry, RecordError)
         for name, entry in implementations.items()
     }
+    for name, entry in implementations.items():
+        named = _mapping(entry, f"implementation {name!r}").get("class")
+        if not isinstance(named, str) or not named:
+            raise RecordError(f"implementation {name!r} names no class: {named!r}")
     check_entries(spec, declared, RecordError)
     return declared
 
@@ -910,14 +917,14 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     if record.get("schema") != SUMMARY_SCHEMA:
         raise RecordError(f"schema is {record.get('schema')!r}, not {SUMMARY_SCHEMA!r}")
     _check_problem(spec, record)
-    criteria, level = _criteria(spec, record)
+    criteria, diagnosed = _criteria(spec, record)
     configuration = _check_candidate(spec, record)
     _text(record.get("run_dir"), "run_dir")  # where it was made: provenance only
     declared = _implementations(spec, record)
-    demands = check_bindings(spec, declared, RecordError)
+    demands = check_bindings(spec, declared, RecordError, judged_metrics([spec.criteria, criteria]))
     samples = _samples(spec, record)
     supplied = _supplied(spec, record)
-    plan = level_plan(spec, level, supplied)
+    plan = judged_plan(spec, Judging(criteria, diagnosed), supplied)
     evaluators = _evaluations(spec, configuration, record, samples, declared, demands, plan)
     results = _results(spec, configuration, record, samples, supplied, evaluators, plan)
     _check_signatures(configuration, record, plan)
@@ -958,14 +965,15 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     return Recorded(status, message, represents, criteria, tasks, elapsed)
 
 
-def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria, int]:
-    """The criteria of the level the record was made for (its ``level``), and that level:
+def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria, bool]:
+    """What the record says it is judged by (its ``criteria``, each a metric of an evaluation of
+    the problem) and whether the problem's other evaluations ran as diagnostics (``diagnosed``):
     which tasks it planned and required, and which metrics it names and judges."""
-    level = record.get("level")
     try:
-        checked = spec.check_level(level)
-        return spec.criteria(checked), checked
-    except ValueError:
-        raise RecordError(
-            f"level is {level!r}, but the problem's levels are 0 to {spec.depth}"
-        ) from None
+        criteria = criteria_of(spec, record.get("criteria"))
+    except ProblemConfigError as exc:
+        raise RecordError(str(exc)) from None
+    diagnosed = record.get("diagnosed")
+    if not isinstance(diagnosed, bool):
+        raise RecordError(f"diagnosed is {diagnosed!r}, not true or false")
+    return criteria, diagnosed

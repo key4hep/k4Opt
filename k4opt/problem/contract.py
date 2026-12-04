@@ -20,14 +20,15 @@ from collections.abc import Collection, Mapping, Sequence
 
 from k4opt.errors import K4OptError
 from k4opt.evaluation import Declaration, Measurement, Status
-from k4opt.problem.models import EvaluatorSpec, ProblemSpec
-from k4opt.problem.plan import TaskId, reference_task
+from k4opt.problem.models import EvaluatorSpec, MetricRef, ProblemSpec
+from k4opt.problem.plan import TaskId, evaluator_task, reference_task
 
 type MetricKey = tuple[str, str]
 """A metric as an evaluator declares and measures it: ``(stage, metric)``."""
 
 type Demands = Mapping[TaskId, tuple[MetricKey, ...]]
-"""The metrics the roles of combined evaluators read, by the evaluation that measures them."""
+"""The metrics a valid evaluation must carry, by the evaluation that measures them: those the
+criteria it may be judged by name, and those the roles of combined evaluators read."""
 
 
 def show(metrics: Collection[MetricKey]) -> str:
@@ -76,18 +77,23 @@ def check_entries(
 
 
 def check_bindings(
-    spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
+    spec: ProblemSpec,
+    declarations: Mapping[str, Declaration],
+    error: type[K4OptError],
+    measured: Sequence[MetricRef] | None = None,
 ) -> dict[TaskId, tuple[MetricKey, ...]]:
-    """Each objective and constraint, of every level (:attr:`ProblemSpec.measured`), names a
-    metric its evaluator measures, if that one declares its ``metrics``, and a constraint
-    ``unit`` is the unit it declares for it; otherwise the result decides. Each combined
-    evaluator gets for its roles what its implementation declares: every role and no other,
-    one item unless the role reads ``many``, evaluations where the role reads them (of
+    """Each metric ``measured`` names (those of every criteria a candidate may be judged by:
+    :func:`~k4opt.problem.models.measured`; the problem's own objectives and constraints by
+    default) is one its evaluator measures, if that one declares its ``metrics``, and a
+    constraint ``unit`` is the unit it declares for it; otherwise the result decides. Each
+    combined evaluator gets for its roles what its implementation declares: every role and no
+    other, one item unless the role reads ``many``, evaluations where the role reads them (of
     evaluators that declare the metrics and artifacts it reads) and the files of its stage
-    otherwise. Returns the metrics the roles read of each evaluation,
-    which a ``valid`` result of that evaluation must carry. Raises ``error``."""
+    otherwise. Returns what a ``valid`` result of each evaluation must carry: the metrics of it
+    ``measured`` names, then those the roles read. Raises ``error``."""
     of = {entry.binding: declarations[entry.name] for entry in spec.evaluators}
-    for ref in spec.measured:  # those of every level
+    refs = spec.references if measured is None else tuple(measured)
+    for ref in refs:
         metrics = of[ref.evaluator].metrics
         if metrics is not None and (ref.stage, ref.metric) not in metrics:
             raise error(
@@ -105,6 +111,10 @@ def check_bindings(
                 f"evaluator {constraint.evaluator!r} measures it in {unit!r}"
             )
     demands: dict[TaskId, dict[MetricKey, None]] = {}
+    for ref in refs:
+        demands.setdefault(evaluator_task(ref.evaluator, ref.sample), {})[
+            (ref.stage, ref.metric)
+        ] = None
     for entry in spec.evaluators:
         declared = declarations[entry.name].roles
         if not entry.roles or declared is None:
@@ -184,8 +194,8 @@ def check_measurements(
     """The measurements the evaluation ``task`` returned with ``status``, by the implementation
     ``declaration`` says: every measurement of a metric it declares carries the declared unit,
     whatever the status (diagnostic values of an ``invalid`` result are recorded too). A
-    ``valid`` one carries every metric an objective or a constraint of any level names of it, in
-    the unit a constraint declares, and every metric the roles that read it ``demanded``. What a
+    ``valid`` one carries every metric ``demanded`` of it (:func:`check_bindings`: those the
+    criteria name and those the roles read), a constraint's metric in the unit it declares. What a
     study's JSON form, which names no artifact, is checked with as well. Raises ``error``."""
     declared = declaration.metrics
     if declared is not None:
@@ -199,9 +209,7 @@ def check_measurements(
     if status is not Status.VALID:
         return
     measured = {(m.stage, m.metric): m for m in measurements}
-    owned = [(r.stage, r.metric) for r in spec.measured if r.invocation == task.label]
-    wanted = dict.fromkeys([*owned, *demanded])
-    missing = [key for key in wanted if key not in measured]
+    missing = [key for key in dict.fromkeys(demanded) if key not in measured]
     if missing:
         raise error(
             f"evaluator {task.label!r} returned a valid result without required metric(s): "

@@ -8,6 +8,8 @@ the environment :func:`mini_environment` sets.
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,98 @@ import yaml
 
 from tests.support.geometry import MINI_GEO
 from tests.support.software import VIEW
+
+
+def optimize_problem(
+    problem: str | os.PathLike[str],
+    implementations: Sequence[Any],
+    output: str | os.PathLike[str],
+    *,
+    trials: int | None = None,
+    strategy: str | type | None = None,
+    strategy_settings: Mapping[str, Any] | None = None,
+    grid: Mapping[str, Sequence[Any]] | None = None,
+    seed: int | None = None,
+    fixed: Mapping[str, Any] | None = None,
+    more: int | None = None,
+    **rest: Any,
+) -> Any:
+    """``k4opt optimize PROBLEM`` from Python: the flat study of the problem file ``problem`` the
+    direct-mode settings give (:func:`k4opt.optimization.study_of`; a strategy class loaded by
+    :func:`~k4opt.optimization.load_strategy` is named by its reference), run with
+    ``implementations`` for the evaluators whose entries name none, to ``trials`` in all.
+
+    A test may write a study with levels as one document: a problem with an ``optimization``
+    block. It is then split, as a user writes it, into the problem (``split/<stem>.yaml``
+    beside it) and a study file of that problem (``split/<stem>.study.yaml``, named as the
+    problem) that states the strategy the settings say, and the study file is run."""
+    from k4opt.optimization import load_study, optimize, study_of
+    from k4opt.optimization._read import trials_of
+    from k4opt.usercode import source_of
+
+    if more is not None:
+        trials = trials_of(output) + more
+
+    settings: dict[str, Any] = dict(strategy_settings or {})
+    if grid is not None:
+        settings["values"] = {name: list(values) for name, values in grid.items()}
+    if seed is not None:
+        settings["seed"] = seed
+    named = strategy
+    if isinstance(strategy, type):
+        named = str(source_of(strategy).get("reference"))
+    document = yaml.safe_load(Path(problem).read_text(encoding="utf-8"))
+    if isinstance(document, dict) and "optimization" in document:
+        study_file = split_study(Path(problem), named, settings, fixed)
+        return optimize(
+            load_study(study_file),
+            output,
+            trials=trials,
+            implementations=implementations,
+            **rest,
+        )
+    study = study_of(problem, strategy=named, settings=settings, fixed=fixed)
+    return optimize(study, output, trials=trials, implementations=implementations, **rest)
+
+
+def split_study(
+    problem: Path,
+    strategy: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+    fixed: Mapping[str, Any] | None = None,
+) -> Path:
+    """The study file of the one-document study ``problem`` (a problem with an ``optimization``
+    block), split as :func:`optimize_problem` splits it: the path of the study file."""
+    document = yaml.safe_load(problem.read_text(encoding="utf-8"))
+    levels = dict(document.pop("optimization"))
+    directory = problem.parent / "split"
+    directory.mkdir(exist_ok=True)
+    (directory / problem.name).write_text(yaml.safe_dump(document), encoding="utf-8")
+    if strategy is not None or settings:
+        stated: dict[str, Any] = {}
+        if strategy is not None and ":" in strategy:
+            stated["implementation"] = (
+                os.path.relpath(strategy.rpartition(":")[0], directory)
+                + ":"
+                + strategy.rpartition(":")[2]
+            )
+        else:
+            stated["name"] = strategy or "optuna"
+        if settings:
+            stated["settings"] = dict(settings)
+        levels["strategy"] = stated
+    study: dict[str, Any] = {
+        "schema_version": "k4opt.study/v1alpha1",
+        "name": document.get("name", problem.stem),
+        "problem": problem.name,
+        "optimization": levels,
+    }
+    if fixed:
+        study["fixed"] = dict(fixed)
+    path = directory / f"{problem.stem}.study.yaml"
+    path.write_text(yaml.safe_dump(study, sort_keys=False), encoding="utf-8")
+    return path
+
 
 # what each radius gives with invalid_below 200, failed_below 150 and the limit a <= 400
 MIXED = {
@@ -56,7 +150,6 @@ def study(
     """A grid study of ``trials`` trials in ``directory`` (fewer if the grid has fewer points),
     its problem written beside it, measured by ``implementations`` (``test.trade_off`` by
     default); ``changes`` are those of :func:`tests.unit.optimization.conftest.problem_document`."""
-    from k4opt.optimization import optimize
     from tests.support.evaluators import trade_off
     from tests.unit.optimization.conftest import problem_document
 
@@ -64,7 +157,7 @@ def study(
     problem = directory.with_name(f"{directory.name}.yaml")
     problem.write_text(yaml.safe_dump(document), encoding="utf-8")
     grid = grid_of(document, trials)
-    optimize(
+    optimize_problem(
         problem,
         implementations or [trade_off()],
         directory,
@@ -98,7 +191,6 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
     the top, compared by the cells of a simulation (fake ddsim, in this process); for each radius,
     a study of 3 trials of the setting ``x`` of ``test.candidate_check`` (1.5, 1.0 and 2.0), tuned
     by its metric ``analysis/seen`` (minimized), which no objective of the problem names."""
-    from k4opt.optimization import optimize
     from tests.support import simulation
     from tests.support.evaluators import candidate_check, cell_count
     from tests.unit.optimization.conftest import GUN, RADIUS, problem_document
@@ -138,5 +230,42 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
     simulation.install(monkeypatch)
     grid = grid_of(document, trials) | {"x": [1.5, 1.0, 2.0]}
     implementations = [cell_count(), candidate_check()]
-    optimize(problem, implementations, directory, trials=trials, strategy="grid", grid=grid)
+    optimize_problem(problem, implementations, directory, trials=trials, strategy="grid", grid=grid)
     return directory
+
+
+def study_beside(
+    directory: Path,
+    problem: Mapping[str, Any],
+    optimization: Mapping[str, Any] | None = None,
+    **study: Any,
+) -> Any:
+    """The study file of the problem document ``problem`` with ``optimization`` (and the other
+    keys ``study`` gives), both written in ``directory`` (``problem.yaml``, ``study.yaml``),
+    loaded as :func:`k4opt.optimization.load_study` loads it."""
+    from k4opt.optimization import load_study
+
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "problem.yaml").write_text(yaml.safe_dump(dict(problem)), encoding="utf-8")
+    document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": "problem.yaml"}
+    if optimization is not None:
+        document["optimization"] = dict(optimization)
+    document |= study
+    (directory / "study.yaml").write_text(yaml.safe_dump(document, sort_keys=False), "utf-8")
+    return load_study(directory / "study.yaml")
+
+
+def flat_study(problem: Any, fixed: Mapping[str, Any] | None = None) -> Any:
+    """The flat study of the problem ``problem`` (a :class:`~k4opt.problem.ProblemSpec`) that
+    holds ``fixed`` and searches every other parameter."""
+    from k4opt.optimization import Level, StudySpec
+
+    held = dict(fixed or {})
+    names = tuple(p.name for p in problem.parameters if p.name not in held)
+    return StudySpec(problem, Level(names), fixed=held)
+
+
+def budget(trials: int, resume: bool) -> dict[str, int]:
+    """What :func:`optimize_problem` is given for ``trials`` new trials: the total for a new
+    study, as many more than the study has for a resume."""
+    return {"more": trials} if resume else {"trials": trials}

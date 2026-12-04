@@ -34,7 +34,8 @@ from k4opt.hashing import file_identity
 from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization.errors import OptimizationError
-from k4opt.usercode import changed_code, load_class, source_of
+from k4opt.usercode import changed_code, class_name, load_class, source_of
+from k4opt.workspace import check_reference
 
 NAME = "custom"
 """What ``study.json`` records as the name of a strategy of one's own."""
@@ -74,8 +75,10 @@ def resolved(
     strategy: type, settings: Mapping[str, Any], base: str | os.PathLike[str]
 ) -> dict[str, Any]:
     """``settings`` with each setting ``strategy`` says names a file (:func:`declared_files`) as
-    an absolute path, a relative one being relative to ``base``; :class:`OptimizationError` for
-    settings that are no mapping by name."""
+    an absolute path, a relative one being relative to ``base``, the root of the study's
+    workspace (:mod:`k4opt.workspace`: without a ``..`` component); an absolute one, or one that
+    starts with ``~``, names a file elsewhere. :class:`OptimizationError` for settings that are
+    no mapping by name."""
     if not isinstance(settings, Mapping) or not all(isinstance(key, str) for key in settings):
         raise OptimizationError(
             f"strategy {strategy.__name__}: its settings are a JSON object by name, not "
@@ -88,6 +91,10 @@ def resolved(
             continue
         if not isinstance(value, str) or not value:
             raise OptimizationError(f"strategy setting {name}: {value!r} names no file")
+        problem = check_reference(value, external=True)
+        if problem is not None or value.startswith("$"):
+            why = problem or "names an environment variable, which a study does not read"
+            raise OptimizationError(f"strategy setting {name}: {value!r} {why}")
         given[name] = os.path.abspath(Path(base) / Path(value).expanduser())
     return given
 
@@ -228,8 +235,7 @@ class Custom:
 
 def _name(strategy: type) -> str:
     """The name a strategy class was loaded by: the attribute its reference names."""
-    reference = source_of(strategy).get("reference")
-    return str(reference).rpartition(":")[2] if reference else strategy.__name__
+    return class_name(strategy)
 
 
 def _identity(key: str, path: Path) -> dict[str, Json]:

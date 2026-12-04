@@ -20,7 +20,7 @@ from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import GEOMETRY, Kind, Task, evaluations
+from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, evaluations, own_judging
 from k4opt.record.assess import Assessment
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
 from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
@@ -133,7 +133,7 @@ def assemble(
     configuration: Configuration,
     execution: Mapping[str, Json],
     replicate: int = 0,
-    level: int = 0,
+    judging: Judging | None = None,
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
@@ -147,11 +147,14 @@ def assemble(
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
     evaluator's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), and the
-    ``replicate`` its seeds are of (:func:`k4opt.problem.configure`); the ``level`` of the
-    optimization it was evaluated for decides which metrics it names (its criteria:
-    :meth:`~k4opt.problem.ProblemSpec.criteria`), as the ``assessment`` and the plan's required
-    tasks were made for it.
+    ``replicate`` its seeds are of (:func:`k4opt.problem.configure`); what it is evaluated for
+    (``judging``, the problem's own by default) decides which metrics it names, as the
+    ``assessment`` and the plan were made for its criteria, and whether the problem's other
+    evaluations ran as diagnostics (:func:`~k4opt.problem.plan.judged_plan`). The record holds
+    both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
+    evaluated for.
     """
+    judged, diagnosed = own_judging(spec, judging)
     plan, results = candidate.plan, candidate.results
     environment = thaw(process["environment"])
     assert isinstance(environment, dict)
@@ -179,8 +182,9 @@ def assemble(
         "candidate_key": [list(part) for part in candidate.candidate_key],
         # 0, or the replicate whose seeds its stages ran with: the same candidate on other events
         "replicate": replicate,
-        # 0, or the level of a nested optimization it was evaluated for: what it is judged by
-        "level": level,
+        # what it is judged by, and whether the problem's other evaluations ran as diagnostics
+        "criteria": judged.to_dict(),
+        "diagnosed": diagnosed,
         "status": candidate.status,
         "message": candidate.message,
         # the tasks the status is decided by: what the objectives, constraints and the evaluators
@@ -200,7 +204,7 @@ def assemble(
             {"evaluator": ref.evaluator, "sample": ref.sample, "stage": ref.stage}
             | {"metric": ref.metric, "label": ref.label}
             | _measurement(candidate.value(ref))
-            for ref in spec.criteria(level).references
+            for ref in judged.references
         ],
         # the objectives and the constraints judged, from those metrics
         "assessment": assessment.to_dict(),

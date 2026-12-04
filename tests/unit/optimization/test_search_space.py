@@ -18,13 +18,14 @@ from optuna.distributions import (
     IntDistribution,
 )
 
-from k4opt.optimization import OptimizationError, optimize
+from k4opt.optimization import OptimizationError
 from k4opt.optimization._optuna import search_space
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._trials import constraint_values, objective_values
 from k4opt.problem import parse_problem
 from k4opt.record import Assessment, Limit, ObjectiveValue
 from tests.support.evaluators import candidate_check
+from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import Log, problem_document, summary
 
 CHECK = [{"name": "test.candidate_check", "version": "1"}]
@@ -86,7 +87,7 @@ def test_proposed_values_are_in_their_domain_with_their_type_and_recorded_as_pro
 ) -> None:
     problem = write_problem(parameter=declared, evaluators=CHECK, objectives=SEEN)
     log = Log()
-    report = optimize(
+    report = optimize_problem(
         problem, [candidate_check()], tmp_path / "s", trials=6, seed=3, **log.kwargs()
     )
     kinds = {"continuous": (float,), "integer": (int,), "categorical": (int, float)}[
@@ -160,7 +161,7 @@ def test_each_bound_of_a_constraint_is_a_limit_of_its_own() -> None:
         {"stage": "analysis", "metric": "b", "max": 0.01, "scale": 0.001},
     ]
     spec = parse_problem(problem_document(constraints=constraints))
-    assert limit_names(spec.criteria()) == [
+    assert limit_names(spec.criteria) == [
         "test.trade_off/analysis/a:min",
         "test.trade_off/analysis/a:max",
         "test.trade_off/analysis/b:max",

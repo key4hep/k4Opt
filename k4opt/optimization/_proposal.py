@@ -92,7 +92,7 @@ class Feedback:
 
     ``status`` is the trial's (``valid``, ``invalid``, ``failed``, ``rejected``, ``unscored``,
     ``interrupted``, ``error`` or ``malformed``), and ``result`` the trial as
-    :func:`~k4opt.optimization.load_study` reads it back (without the study of the level below a
+    :func:`~k4opt.optimization.load_results` reads it back (without the study of the level below a
     trial may stand for): its candidate, the assessment of its record (objectives with value,
     unit and uncertainty; limits with their bound, value, margin and normalized margin), and each
     task of its record (``result.tasks``: how it ended, its time and peak memory, an evaluation's

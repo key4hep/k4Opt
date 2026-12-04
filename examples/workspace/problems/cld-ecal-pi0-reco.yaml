@@ -6,13 +6,11 @@
 # matched, so split showers do not count); ecal.channels the approximate readout cost
 # (docs/evaluators.md).
 #
-#   k4opt evaluate examples/problem/cld-ecal-pi0-reco.yaml \
-#       --evaluator examples/evaluators/pfo_pi0.py:PfoPi0 \
-#       --evaluator examples/evaluators/ecal_channels.py:EcalChannels \
+#   k4opt evaluate examples/workspace/problems/cld-ecal-pi0-reco.yaml \
 #       --param ecal_cell_size=10.0 --output runs/cld-pi0-reco-10mm
 #
-# or let the optimizer search the cell size, with the same --evaluator arguments and
-# --trials 20 --seed 42 --workers 8 in place of --param (docs/optimization.md).
+# or let the optimizer search the cell size (k4opt optimize, with
+# --trials 20 --seed 42 --workers 8 in place of --param; docs/optimization.md).
 #
 # Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
 schema_version: k4opt.problem/v1alpha1
@@ -51,6 +49,7 @@ samples:
 evaluators:
   - name: pfo.pi0
     version: "1"
+    implementation: evaluators/pfo_pi0.py:PfoPi0
     stage: reconstruction
     collections: {pfos: PandoraPFOs}
     settings:
@@ -58,6 +57,7 @@ evaluators:
   - name: ecal.channels
     as: readout
     version: "1"
+    implementation: evaluators/ecal_channels.py:EcalChannels
     settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
 objectives:
   - evaluator: pfo.pi0

@@ -66,12 +66,12 @@ def test_text_never_formats_as_markdown() -> None:
 
 
 def test_a_choice_of_axis_is_said_by_what_the_figures_call_it(tmp_path: Path) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from tests.support.studies import mixed_study
 
     import labels
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     assert labels.axis("objective:test.trade_off/analysis/b", results) == "b · objective"
     assert labels.axis("parameter:radius", results) == "radius · parameter"
     assert (labels.axis("trial", results), labels.axis("outcome", results)) == (

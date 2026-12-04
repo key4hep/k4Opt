@@ -24,7 +24,7 @@ pytest.importorskip("optuna")
 import optuna
 
 from k4opt.evaluation import load_evaluator
-from k4opt.optimization import OptimizationError, _trials, load_study, optimize
+from k4opt.optimization import OptimizationError, _trials, load_results
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter
 from k4opt.usercode import source_of
 from tests.support import simulation
@@ -34,6 +34,7 @@ from tests.support.geometry import MINI_GEO
 from tests.support.imports import FromFile
 from tests.support.problems import add_targets
 from tests.support.software import VIEW, lcg_view, republish
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import (
     RADIUS,
     TRADE,
@@ -50,7 +51,9 @@ from tests.unit.optimization.conftest import (
 
 def run(problem: Path, output: Path, trials: int, **kwargs: Any) -> Any:
     evaluators = kwargs.pop("evaluators", None) or [trade_off()]
-    return optimize(problem, evaluators, output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem, evaluators, output, **budget(trials, kwargs.get("resume", False)), **kwargs
+    )
 
 
 def test_a_resumed_study_continues_with_new_proposals_and_keeps_its_trials(
@@ -207,7 +210,7 @@ def test_a_problem_that_only_has_other_titles_resumes(
     resumed = run(problem, output, 1, resume=True)
     assert len(resumed.trials) == 2
     # the study's own titles, as study.json records them: what load_study reads back too
-    assert resumed.problem == load_study(output).problem
+    assert resumed.problem == load_results(output).problem
     assert resumed.problem.parameters[0].title is None
 
 
@@ -909,7 +912,7 @@ def test_a_finished_trial_holds_what_its_record_gives_or_the_resume_refuses(
         run(problem, output, 1, resume=True)
     assert tree_digest(output) == before
     with pytest.raises(OptimizationError, match=message):  # read back alike
-        load_study(output)
+        load_results(output)
 
 
 def test_a_study_whose_setup_was_cut_short_resumes(

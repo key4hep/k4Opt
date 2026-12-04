@@ -22,9 +22,10 @@ import pytest
 
 from k4opt.execution import Activity, Evaluations
 from k4opt.frozen import same_json
-from k4opt.optimization import OptimizationError, load_study, optimize
+from k4opt.optimization import OptimizationError, load_results
 from tests.support import stack
 from tests.support.stack import alive, eventually
+from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import RADIUS, STRATEGY_KWARGS, Told, endings, evaluator_from
 
 GRID = {"strategy": "grid", "grid": {RADIUS: [150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 450.0]}}
@@ -126,7 +127,7 @@ def test_trials_run_at_once_and_the_strategy_is_asked_only_for_an_idle_job(
     gate(monkeypatch, marks, gate=3)  # the first three trials wait for each other
     output = tmp_path / "s"
     seen: list[Activity] = []
-    report = optimize(
+    report = optimize_problem(
         write_problem(),
         [gated],
         output,
@@ -148,7 +149,7 @@ def test_trials_run_at_once_and_the_strategy_is_asked_only_for_an_idle_job(
     assert all(activity.busy <= 3 for activity in seen) and seen[-1].candidates == 0
     assert sorted(told_numbers) == list(range(7))
     assert len(set(started(marks).values())) == 3  # one worker per job, reused
-    results = load_study(output)  # every record verifies as the study's
+    results = load_results(output)  # every record verifies as the study's
     assert [trial.number for trial in results.trials] == list(range(7))
     for number in range(7):
         record = json.loads((output / f"trial-{number:06d}" / "summary.json").read_text())
@@ -171,9 +172,9 @@ def test_a_trial_that_stops_the_study_closes_the_trials_still_running_as_interru
     output = tmp_path / "s"
     match = r"trial 1 stops the study \(trial-000001 is an error"
     with pytest.raises(OptimizationError, match=match):
-        optimize(write_problem(), [gated], output, trials=5, workers=3, **GRID)
+        optimize_problem(write_problem(), [gated], output, trials=5, workers=3, **GRID)
     assert states(output) == {0: "interrupted", 1: "error", 2: "interrupted"}
-    read = load_study(output)
+    read = load_results(output)
     assert "trial-000001 is broken" in (read.trial(1).message or "")
     for number in (0, 2):  # interrupted: no error of their own, their directories kept
         assert read.trial(number).message is None
@@ -267,7 +268,7 @@ def test_a_trial_that_cannot_be_kept_settles_with_the_trials_still_running(
     output = tmp_path / "s"
     expected = KeyboardInterrupt if error is None else OptimizationError
     with pytest.raises(expected) as info:
-        optimize(write_problem(), [gated], output, trials=5, workers=3, **GRID)
+        optimize_problem(write_problem(), [gated], output, trials=5, workers=3, **GRID)
     if error is not None:
         head = f"trial-000000 {became}" if became else "the ledger could not be written; "
         assert str(info.value).startswith(f"trial 0 stops the study ({head}")
@@ -291,15 +292,15 @@ def test_a_reopened_strategy_is_told_what_ended_in_the_order_it_ended(
     gate(monkeypatch, marks, **{"await": {"trial-000000": str(marks / "trial-000002.started")}})
     made = scripted([Proposal({RADIUS: r}) for r in (150.0, 200.0, 250.0)])
     output, problem = tmp_path / "s", write_problem()
-    optimize(problem, [gated], output, trials=3, workers=2, **GRID)
-    optimize(problem, [gated], output, trials=0, resume=True)
+    optimize_problem(problem, [gated], output, trials=3, workers=2, **GRID)
+    optimize_problem(problem, [gated], output, more=0, resume=True)
     live, reopened = made
     calls = [(kind, number) for kind, number, _ in live.calls]
     assert calls[:4] == [("proposed", 0), ("proposed", 1), ("told", 1), ("proposed", 2)]
     # made again from the ledger, it is told what it was told live, in the same order: not the
     # order of the trials' numbers
     assert reopened.calls == live.calls
-    study = load_study(output)
+    study = load_results(output)
     for (kind, number, said), (_, _, again) in zip(live.calls, reopened.calls, strict=True):
         if kind == "told":  # every measurement, as the record holds it, whichever ended first
             assert said.result.measurements and said.result.tasks
@@ -330,7 +331,7 @@ def test_a_strategy_that_fails_once_it_is_told_is_not_told_again(
     gate(monkeypatch, marks, gate=3, **{"await": held(marks, "trial-000001", "trial-000002")})
     output, problem = tmp_path / "s", write_problem()
     with pytest.raises(OptimizationError) as info:
-        optimize(problem, [gated], output, trials=5, workers=3, **GRID)
+        optimize_problem(problem, [gated], output, trials=5, workers=3, **GRID)
     assert str(info.value).startswith(
         "trial 0 stops the study (trial-000000 is recorded): OptimizationError: trial 0: the "
         "strategy could not take how it ended: RuntimeError: the strategy lost its answer"
@@ -339,7 +340,7 @@ def test_a_strategy_that_fails_once_it_is_told_is_not_told_again(
     assert states(output) == {0: "recorded", 1: "interrupted", 2: "interrupted"}
     stopped(output, marks)
     gate(monkeypatch, marks)
-    report = optimize(problem, [gated], output, trials=1, resume=True, workers=2)
+    report = optimize_problem(problem, [gated], output, more=1, resume=True, workers=2)
     # the resumed strategy was made from the ledger, told the trial as the live one was, once
     assert (
         calls.count(0) == 2
@@ -370,12 +371,12 @@ def test_a_ledger_that_cannot_be_written_leaves_the_trials_to_the_resume(
     write = _lost_write(monkeypatch)
     output, problem = tmp_path / "s", write_problem()
     with pytest.raises(OptimizationError, match="the ledger could not be written"):
-        optimize(problem, [gated], output, trials=5, workers=3, **GRID)
+        optimize_problem(problem, [gated], output, trials=5, workers=3, **GRID)
     monkeypatch.setattr(_ledger.os, "write", write)
     assert states(output) == dict.fromkeys(range(3))
     stopped(output, marks)
     gate(monkeypatch, marks)
-    report = optimize(problem, [gated], output, trials=1, resume=True, workers=2)
+    report = optimize_problem(problem, [gated], output, more=1, resume=True, workers=2)
     assert [(t.number, t.status, t.recovered) for t in report.trials] == [
         (0, "valid", True),  # its record was published before the ledger could not be written
         (1, "interrupted", True),
@@ -415,13 +416,13 @@ def test_an_interrupt_as_a_record_is_synced_leaves_the_trials_still_running_to_t
     monkeypatch.setattr(_ledger.os, "fsync", synced)
     output, problem = tmp_path / "s", write_problem()
     with pytest.raises(KeyboardInterrupt):
-        optimize(problem, [gated], output, trials=5, workers=3, **GRID)
+        optimize_problem(problem, [gated], output, trials=5, workers=3, **GRID)
     monkeypatch.setattr(_ledger.os, "write", write)
     monkeypatch.setattr(_ledger.os, "fsync", sync)
     assert states(output) == {0: "recorded", 1: None, 2: None}
     stopped(output, marks)
     gate(monkeypatch, marks)
-    report = optimize(problem, [gated], output, trials=1, resume=True, workers=2)
+    report = optimize_problem(problem, [gated], output, more=1, resume=True, workers=2)
     assert [(t.number, t.status, t.recovered) for t in report.trials] == [
         (0, "valid", False),
         (1, "interrupted", True),
@@ -483,7 +484,7 @@ def test_an_interrupted_parallel_study_stops_everything_and_resumes_with_other_j
         assert states(output) == {0: None, 1: None}
         (output / ".lock").unlink()  # nothing works on the study any more
     gate(monkeypatch, marks)
-    report = optimize(problem, [gated], output, trials=2, resume=True, workers=3)
+    report = optimize_problem(problem, [gated], output, more=2, resume=True, workers=3)
     recovered = how == "sigkill"
     assert [(t.status, t.recovered) for t in report.trials] == [
         ("interrupted", recovered),
@@ -491,5 +492,5 @@ def test_an_interrupted_parallel_study_stops_everything_and_resumes_with_other_j
         ("valid", False),
         ("valid", False),
     ]
-    assert len(load_study(output).trials) == 4
+    assert len(load_results(output).trials) == 4
     stopped(output, marks)

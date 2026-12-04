@@ -16,7 +16,7 @@ import pytest
 
 from k4opt.evaluation import Measurement, load_evaluator
 from k4opt.execution import EvaluationSession
-from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_study, optimize
+from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_results
 from k4opt.optimization._ledger import LedgerWriter
 from k4opt.optimization._results import OUTCOMES, pareto_front, recorded, recorded_scope
 from k4opt.optimization._study import read_study
@@ -26,6 +26,7 @@ from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF, cell_count, hit_energy, trade_off
 from tests.support.simulation import COLLECTION
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import (
     OUTCOME,
     RADIUS,
@@ -44,7 +45,13 @@ def run(
 ) -> Any:
     if "seed" in kwargs:
         pytest.importorskip("optuna")
-    return optimize(problem, evaluators or [trade_off()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem,
+        evaluators or [trade_off()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
+    )
 
 
 def optuna_front(study: StudyResults) -> tuple[int, ...]:
@@ -80,7 +87,7 @@ def test_a_study_reads_back_with_its_problem_and_every_trial_as_recorded(
 ) -> None:
     output = tmp_path / "s"
     report = run(mixed_problem, output, 12, seed=1)
-    study = load_study(output)
+    study = load_results(output)
     assert isinstance(study, StudyResults)
     assert (study.name, study.id, study.directory) == (report.name, report.id, output)
     (parameter,) = study.problem.parameters
@@ -125,7 +132,7 @@ def test_the_front_follows_every_direction_as_the_optimizer_does(
         constraints=[{"stage": "analysis", "metric": "a", "max": 450, "unit": "mm"}],
     )
     report = run(problem, tmp_path / "s", 10, seed=4)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     assert study.pareto == report.pareto == optuna_front(study)
     assert study.pareto  # something to compare
     assert all(study.trial(n).outcome == "feasible" for n in study.pareto)
@@ -144,7 +151,7 @@ def test_one_objective_has_all_its_best_trials_on_the_front(
         objectives=[("analysis", "a", "maximize")],
     )
     run(problem, tmp_path / "s", 10, seed=1)
-    study = load_study(tmp_path / "s")
+    study = load_results(tmp_path / "s")
     best = tuple(t.number for t in study.trials if t.candidate[RADIUS] == 500)
     assert len(best) > 1 and study.pareto == best
     assert study.pareto == optuna_front(study)
@@ -187,18 +194,18 @@ def test_the_front_is_every_feasible_trial_no_other_dominates(directions: tuple[
         n for n, p in points.items() if not any(dominates(q, p) for q in points.values())
     )
     assert len(expected) > 1  # ties stay
-    assert pareto_front(trials, spec.criteria()) == expected
+    assert pareto_front(trials, spec.criteria) == expected
 
 
 def test_a_large_front_takes_a_sort_and_one_pass_not_a_comparison_of_every_pair() -> None:
     objectives = [("analysis", "m0", "minimize"), ("analysis", "m1", "minimize")]
     spec = parse_problem(problem_document(objectives=objectives))
     trials = [_trial(n, [n, -n], True) for n in range(20_000)]  # none dominates another
-    assert pareto_front(trials, spec.criteria()) == tuple(
+    assert pareto_front(trials, spec.criteria) == tuple(
         range(20_000)
     )  # all 2e8 pairs would take minutes
     tied = [_trial(n, [1, 1], True) for n in range(20_000)]
-    assert pareto_front(tied, spec.criteria()) == tuple(range(20_000))
+    assert pareto_front(tied, spec.criteria) == tuple(range(20_000))
 
 
 def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_times(
@@ -230,7 +237,7 @@ def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_tim
     }
     problem.write_text(__import__("yaml").safe_dump(document))
     run(problem, tmp_path / "s", 2, seed=1, evaluators=[cell_count(), hit_energy()])
-    for trial in load_study(tmp_path / "s").trials:
+    for trial in load_results(tmp_path / "s").trials:
         record = summary(tmp_path / "s", trial.number)
         measured = [(m.value, m.unit, m.uncertainty) for m in trial.assessment.objectives]
         assert measured == [(m["value"], m["unit"], m["uncertainty"]) for m in record["metrics"]]
@@ -252,7 +259,7 @@ def test_a_resumed_study_reads_back_with_every_session_and_its_recovered_trial(
     run(problem, output, 2, seed=1)
     left_running(output, problem)
     report = run(problem, output, 2, resume=True)
-    study = load_study(output)
+    study = load_results(output)
     assert [(t.number, t.status, t.recovered) for t in study.trials] == [
         (0, "valid", False),
         (1, "valid", False),
@@ -290,7 +297,7 @@ def test_a_running_trial_is_shown_unchecked_and_left_running(
     # and one proposed, being evaluated
     left_running(output, problem, directory=True, values={RADIUS: 350.0}, note={"point": 1})
     before = tree_digest(output)
-    study = load_study(output)
+    study = load_results(output)
     assert [(t.status, t.record, t.assessment) for t in study.trials] == [
         ("running", None, None)
     ] * 2
@@ -320,7 +327,7 @@ def test_a_trial_that_stopped_the_study_is_an_error_without_a_result(
     broken = evaluator_from(tmp_path / "evaluators", "broken", BROKEN)
     with pytest.raises(OptimizationError, match="trial 0 stops the study"):
         run(write_problem(), tmp_path / "s", 1, seed=1, evaluators=[broken])
-    (trial,) = load_study(tmp_path / "s").trials
+    (trial,) = load_results(tmp_path / "s").trials
     assert (trial.status, trial.outcome, trial.record, trial.assessment) == (
         "error",
         "error",
@@ -352,7 +359,7 @@ def test_a_valid_record_the_ledger_could_not_keep_is_kept_on_resume(
     monkeypatch.setattr(_ledger.os, "write", write)
     # nothing more was written after the write that failed: the trial is left running
     assert endings(output) == [None]
-    assert [t.status for t in load_study(output).trials] == ["running"]
+    assert [t.status for t in load_results(output).trials] == ["running"]
     trial = run(problem, output, 1, resume=True).trials[0]
     assert (trial.status, trial.recovered) == ("valid", True)
     assert trial.record == summary(output, 0)["id"]
@@ -367,8 +374,8 @@ def test_reading_changes_nothing_and_hands_out_nothing_mutable(
     # a session at work on the study, elsewhere
     (output / ".lock").write_text('{"host": "elsewhere", "pid": 1, "started": "now"}\n')
     before = tree_digest(output)
-    study = load_study(output)
-    assert load_study(output).to_dict() == study.to_dict()
+    study = load_results(output)
+    assert load_results(output).to_dict() == study.to_dict()
     assert tree_digest(output) == before  # no lock of its own, no recovery, the lock untouched
     with pytest.raises(TypeError):
         study.document["id"] = "other"  # type: ignore[index]
@@ -393,13 +400,13 @@ def test_a_moved_study_reads_without_its_problem_evaluators_geometry_or_stack(
     copy.parent.mkdir()
     copy.write_text(Path(TRADE_OFF.partition(":")[0]).read_text())
     run(mixed_problem, tmp_path / "s", 4, seed=1, evaluators=[load_evaluator(f"{copy}:TradeOff")])
-    before = load_study(tmp_path / "s").to_dict()
+    before = load_results(tmp_path / "s").to_dict()
     shutil.move(tmp_path / "s", tmp_path / "moved")
     mixed_problem.unlink()
     shutil.rmtree(copy.parent)
     monkeypatch.delenv("K4GEO")
     monkeypatch.delenv("KEY4HEP_STACK")
-    after = load_study(tmp_path / "moved")
+    after = load_results(tmp_path / "moved")
     assert after.directory == tmp_path / "moved"
     assert after.to_dict() == before  # the JSON form names no location
 
@@ -409,9 +416,9 @@ def test_the_files_of_a_moved_study_are_found_where_its_records_now_are(
 ) -> None:
     simulation.install(monkeypatch, simulation.events_with([1, 2], [3]))
     run(sampled_problem, tmp_path / "s", 2, seed=1, evaluators=[cell_count()])
-    before = load_study(tmp_path / "s").to_dict()
+    before = load_results(tmp_path / "s").to_dict()
     shutil.move(tmp_path / "s", tmp_path / "moved")
-    after = load_study(tmp_path / "moved")
+    after = load_results(tmp_path / "moved")
     assert after.to_dict() == before
     for trial in after.trials:
         summary_path = after.record_path(trial)
@@ -444,7 +451,7 @@ def test_a_record_that_changed_or_is_gone_is_refused(
     else:
         path.write_text(path.read_text() + " ")  # the same JSON, other bytes
     with pytest.raises(OptimizationError, match=message):
-        load_study(tmp_path / "s")
+        load_results(tmp_path / "s")
 
 
 def _told(path: Path) -> dict[str, Any]:
@@ -579,7 +586,7 @@ def test_a_study_json_that_is_missing_or_does_not_hold_together_is_refused(
     edit(tmp_path / "s" / "study.json")
     before = tree_digest(tmp_path / "s")
     with pytest.raises(OptimizationError, match=message):
-        load_study(tmp_path / "s")
+        load_results(tmp_path / "s")
     assert tree_digest(tmp_path / "s") == before
 
 
@@ -591,11 +598,11 @@ def test_a_study_without_its_ledger_is_refused_and_none_is_made(
     held = output / "trials.jsonl"
     held.unlink()
     with pytest.raises(OptimizationError, match=r"trials\.jsonl does not exist"):
-        load_study(output)
+        load_results(output)
     assert not held.exists()
     held.write_bytes(b'{"seq":0,"event":"st')  # as a process killed while it made it leaves it
     with pytest.raises(OptimizationError, match=r"holds no event: the study was never set up"):
-        load_study(output)
+        load_results(output)
     assert held.read_bytes() == b'{"seq":0,"event":"st'
 
 
@@ -605,7 +612,7 @@ def test_a_trial_directory_of_no_trial_is_warned_about_and_an_unknown_trial_refu
     output = tmp_path / "s"
     run(write_problem(), output, 2, seed=1)
     (output / "trial-000099").mkdir()
-    study = load_study(output)
+    study = load_results(output)
     assert study.warnings == (
         f"trial-000099 in {output} belongs to no trial of the study, so it is not shown",
     )

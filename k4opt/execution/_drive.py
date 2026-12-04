@@ -54,7 +54,7 @@ from k4opt.execution._work import asked
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
-from k4opt.problem.plan import Kind, Task, TaskId, represents_candidate
+from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.signature import SIGNATURE
 
@@ -92,7 +92,7 @@ class _Run:
     reference: object = None
     signatures: dict[TaskId, Mapping[str, Json]] = field(default_factory=dict)
     replicate: int = 0  # the request's: the seeds its stages were configured with
-    level: int = 0  # the request's: the level whose criteria judge it
+    judging: Judging | None = None  # the request's: what it is evaluated for
     relies: set[str] = field(default_factory=set)
 
 

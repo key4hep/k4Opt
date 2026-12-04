@@ -15,7 +15,7 @@ import yaml
 
 from k4opt.evaluation import edm4hep
 from k4opt.execution import _session
-from k4opt.optimization import OptimizationError, StudyResults, load_study, optimize
+from k4opt.optimization import OptimizationError, StudyResults, load_results
 from k4opt.optimization import _tree as tree
 from k4opt.optimization._ledger import LEDGER_NAME
 from k4opt.optimization._show import render_results
@@ -23,6 +23,7 @@ from k4opt.optimization._study import trial_directory
 from k4opt.problem.candidate import replicate_seed
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count, trade_off
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, summary
 
 SEED = 1  # the simulation's
@@ -92,7 +93,9 @@ def run(problem: Path, output: Path, trials: int, strategy: str = "optuna", **kw
     kwargs = chosen(strategy, kwargs.get("resume", False)) | kwargs
     if "grid" in kwargs:  # the values of the parameters the problem has
         kwargs["grid"] = {k: v for k, v in kwargs["grid"].items() if k in document["parameters"]}
-    return optimize(problem, [cell_count(), candidate_check()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem, [cell_count(), candidate_check()], output, trials=trials, **kwargs
+    )
 
 
 def record(output: Path, number: int) -> dict[str, Any]:
@@ -143,7 +146,7 @@ def test_each_top_trial_is_its_inner_studys_best_trial_on_new_events(
         below = record(output / "inner" / f"trial-{trial.number:06d}", best.number)
         assert (below["level"], below["replicate"]) == (1, 0)
         assert below["samples"]["gamma"]["stages"] == {}  # nothing of the sample ran
-    read = load_study(output)
+    read = load_results(output)
     assert read.to_dict() == study.to_dict()
 
 
@@ -216,7 +219,7 @@ def test_the_json_form_reads_back_whatever_the_order_of_its_keys(
     assert len(studies) == 2  # the top study's, and its inner study's, which searches x and r
     for study_json in studies:
         study_json.write_text(json.dumps(reordered(json.loads(study_json.read_text()))))
-    assert load_study(tmp_path / "s").to_dict() == data
+    assert load_results(tmp_path / "s").to_dict() == data
     assert run(nested, tmp_path / "s", 2, resume=True).to_dict()["trials"][0] == data["trials"][0]
 
 
@@ -249,7 +252,7 @@ def test_a_top_trial_without_a_feasible_inner_trial_is_unscored_and_says_why(
     assert study.trials[0].record is None and study.trials[0].assessment is None
     assert study.pareto == () and study.outcomes["unscored"] == 2
     assert fake.calls == [] and not (tmp_path / "s" / "trial-000000").exists()
-    assert load_study(tmp_path / "s").to_dict() == study.to_dict()
+    assert load_results(tmp_path / "s").to_dict() == study.to_dict()
     assert StudyResults.from_dict(json.loads(study.to_json())).to_dict() == study.to_dict()
 
 
@@ -310,7 +313,7 @@ def test_three_levels_each_select_on_events_the_level_below_did_not_tune_on(
     output = tmp_path / "s"
     implementations = [cell_count(), candidate_check(), trade_off()]
     kwargs = chosen(strategy)
-    study = optimize(three_levels(nested), implementations, output, trials=1, **kwargs)
+    study = optimize_problem(three_levels(nested), implementations, output, trials=1, **kwargs)
     (top,) = study.trials
     assert top.status == "valid" and set(top.candidate) == {RADIUS, "x", "z"}
     middle = top.inner
@@ -324,7 +327,7 @@ def test_three_levels_each_select_on_events_the_level_below_did_not_tune_on(
         "x": middle.trials[0].candidate["x"],
     }
     assert record(output / "inner" / "trial-000000" / "inner" / "trial-000000", 0)["replicate"] == 0
-    assert load_study(output).to_dict() == study.to_dict()
+    assert load_results(output).to_dict() == study.to_dict()
 
 
 def test_with_workers_the_inner_studies_run_side_by_side(
@@ -334,7 +337,7 @@ def test_with_workers_the_inner_studies_run_side_by_side(
     study = run(nested, tmp_path / "s", 3, strategy, workers=2)
     assert [t.status for t in study.trials] == ["valid"] * 3
     assert all(len(t.inner.trials) == 3 for t in study.trials)
-    assert load_study(tmp_path / "s").to_dict() == study.to_dict()
+    assert load_results(tmp_path / "s").to_dict() == study.to_dict()
 
 
 def test_stages_are_shared_within_an_inner_study_and_across_a_resume(
@@ -467,7 +470,7 @@ def test_a_run_stopped_anywhere_goes_on_from_where_it_was(
     assert trial.recovered and [(t.number, t.recovered) for t in told] == [(0, True)]
     assert len([t for t in trial.inner.trials if t.status == "valid"]) == 3
     assert len(fake.calls) == 1  # the new events, once
-    assert load_study(output).to_dict() == study.to_dict()
+    assert load_results(output).to_dict() == study.to_dict()
     # each inner trial proposed once, whatever the strategy: none twice, none lost
     proposed = [e.values["x"] for e in ledger(output / "inner" / "trial-000000").entries]
     assert len(proposed) == 3 and len(set(proposed)) == 3
@@ -535,7 +538,7 @@ def test_an_interrupted_inner_trial_takes_no_part_of_its_studys_budget(
         assert [t.status for t in inner.trials] == ["valid", "interrupted", "valid", "valid"]
         assert not inner.exhausted
     assert study.trials[0].status == "valid"
-    assert load_study(output).to_dict() == study.to_dict()
+    assert load_results(output).to_dict() == study.to_dict()
 
 
 @pytest.mark.parametrize(
@@ -569,11 +572,11 @@ def test_a_running_trial_does_not_hide_an_inner_study_that_does_not_hold_up(
         with pytest.raises(Stop):
             run(nested, output, 1)
     (output / ".lock").unlink(missing_ok=True)
-    assert load_study(output).trials[0].inner is not None  # as it stands, it reads back
+    assert load_results(output).trials[0].inner is not None  # as it stands, it reads back
     path = output / "inner" / "trial-000000" / "trial-000000" / "summary.json"
     path.write_text(path.read_text() + " ")
     with pytest.raises(OptimizationError, match="is not the record the ledger names"):
-        load_study(output)
+        load_results(output)
 
 
 def test_an_inner_study_whose_making_was_cut_short_is_no_error_and_is_made_on_resume(
@@ -591,7 +594,7 @@ def test_an_inner_study_whose_making_was_cut_short_is_no_error_and_is_made_on_re
             run(nested, output, 1)
     (output / ".lock").unlink(missing_ok=True)
     assert (output / "inner" / "trial-000000" / "study.json").is_file()
-    read = load_study(output)
+    read = load_results(output)
     assert read.trials[0].status == "running" and read.trials[0].inner is None
     study = run(nested, output, 0, resume=True)
     assert study.trials[0].status == "valid" and len(study.trials[0].inner.trials) == 3
@@ -630,20 +633,20 @@ def test_an_inner_study_runs_the_strategy_its_parent_derives_or_is_refused(
             recorded["sampler"]["seed"] = 7
 
     _restrategize(inner, change)
-    load_study(inner)  # on its own, it holds together
+    load_results(inner)  # on its own, it holds together
     message = "is not the strategy its parent's gives it"
     with pytest.raises(OptimizationError, match=message):
         run(nested, output, 0, strategy, resume=True)
     # a tree that ended reads back, and its JSON form, only with each inner study's own
     finished = tmp_path / "f"
     run(nested, finished, 1, strategy)
-    data = json.loads(load_study(finished).to_json())
+    data = json.loads(load_results(finished).to_json())
     change(data["trials"][0]["inner"]["study"]["strategy"])
     with pytest.raises(OptimizationError, match=message):
         StudyResults.from_dict(data)
     _restrategize(finished / "inner" / "trial-000000", change)
     with pytest.raises(OptimizationError, match=message):
-        load_study(finished)
+        load_results(finished)
 
 
 def test_an_inner_study_of_another_problem_or_other_programs_is_refused(
@@ -694,10 +697,10 @@ def test_a_selection_needs_its_inner_study_though_its_trial_still_runs(
         with pytest.raises(Stop):
             run(nested, output, 1)
     (output / ".lock").unlink(missing_ok=True)
-    assert load_study(output).trials[0].selected is not None  # as it stands, it reads back
+    assert load_results(output).trials[0].selected is not None  # as it stands, it reads back
     (output / "inner" / "trial-000000" / lost).unlink()
     with pytest.raises(OptimizationError):
-        load_study(output)
+        load_results(output)
     with pytest.raises(OptimizationError):
         run(nested, output, 0, resume=True)
 
@@ -714,7 +717,7 @@ def test_a_lost_ledger_is_no_study_never_set_up_once_trials_ran(
     (output / ".lock").unlink(missing_ok=True)
     (output / "inner" / "trial-000000" / LEDGER_NAME).unlink()  # its trials' records stay
     with pytest.raises(OptimizationError, match=r"trials\.jsonl does not exist"):
-        load_study(output)
+        load_results(output)
     with pytest.raises(OptimizationError, match=r"trials\.jsonl does not exist"):
         run(nested, output, 0, resume=True)  # refused as the tree is read, before anything runs
 
@@ -728,7 +731,7 @@ def test_the_json_form_of_a_running_trial_that_selected_needs_its_inner_study(
         stop_before_the_new_events(patched)
         with pytest.raises(Stop):
             run(nested, output, 1)
-    data = json.loads(load_study(output).to_json())
+    data = json.loads(load_results(output).to_json())
     assert data["trials"][0]["status"] == "running" and data["trials"][0]["selected"] is not None
     assert StudyResults.from_dict(data).to_dict() == data  # as it stands, it reads back
     data["trials"][0]["inner"] = None
@@ -748,7 +751,7 @@ def test_a_running_trial_does_not_hide_an_inner_study_that_lost_its_study_json(
     (output / ".lock").unlink(missing_ok=True)
     (output / "inner" / "trial-000000" / "study.json").unlink()  # its ledger and records stay
     with pytest.raises(OptimizationError, match=r"holds a study's files, but no study\.json"):
-        load_study(output)
+        load_results(output)
     with pytest.raises(OptimizationError, match=r"holds a study's files, but no study\.json"):
         run(nested, output, 0, resume=True)  # not a new study over what is there
 
@@ -764,7 +767,7 @@ def test_an_empty_inner_directory_is_a_study_not_made_yet(
             run(nested, output, 1)
     (output / ".lock").unlink(missing_ok=True)
     assert (output / "inner" / "trial-000000").is_dir()
-    assert load_study(output).trials[0].inner is None
+    assert load_results(output).trials[0].inner is None
     assert run(nested, output, 0, resume=True).trials[0].status == "valid"
 
 
@@ -838,7 +841,7 @@ def test_an_inner_study_that_shares_no_stage_asks_for_its_trials_at_once(
     stack.install(monkeypatch, **{"*": {"sleep": 1}})
     output = tmp_path / "s"
     grid = {"strategy": "grid", "grid": {RADIUS: [300.0], "x": [5.0, 7.5, 10.0]}}
-    optimize(nested, [cell_count()], output, trials=1, workers=2, **grid)
+    optimize_problem(nested, [cell_count()], output, trials=1, workers=2, **grid)
     (_, ended), (start, _), _ = asked(told, output, 0)
     assert start < ended  # nothing to wait for: the second ran beside the first
 
@@ -870,7 +873,14 @@ FIXED = {RADIUS: 450.0}
 def optimize_repeated(problem: Path, output: Path, trials: int, **kwargs: Any) -> StudyResults:
     implementations = [cell_count(), candidate_check(), trade_off()]
     kwargs.setdefault("seed", None if kwargs.get("resume") else 1)
-    return optimize(problem, implementations, output, trials=trials, fixed=FIXED, **kwargs)
+    return optimize_problem(
+        problem,
+        implementations,
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        fixed=FIXED,
+        **kwargs,
+    )
 
 
 def simulation_of(run_dir: Path) -> dict[str, Any]:
@@ -895,7 +905,7 @@ def test_a_resume_reuses_what_the_inner_studies_of_ended_top_trials_made(
     assert all(
         simulation_of(second / trial_directory(n))["reused"]["record"] == made for n in range(3)
     )
-    assert load_study(output).to_dict() == study.to_dict()
+    assert load_results(output).to_dict() == study.to_dict()
 
 
 def test_a_resume_of_three_levels_reuses_what_every_level_made(
@@ -912,7 +922,7 @@ def test_a_resume_of_three_levels_reuses_what_every_level_made(
     study = optimize_repeated(repeated, output, 1, resume=True)
     assert [t.status for t in study.trials] == ["valid", "valid"]
     assert sorted(seeds(fake)) == made  # every level of the second top trial reused
-    assert load_study(output).to_dict() == study.to_dict()
+    assert load_results(output).to_dict() == study.to_dict()
 
 
 @pytest.mark.parametrize("change", ["rewritten", "removed"])

@@ -1,11 +1,10 @@
 """Example evaluator ``calo.photon``: how well the ECAL measures a photon's direction, and how
 many cells it fires doing so.
 
-A complete, working evaluator to copy from. It is not part of the k4opt package; name it on the
-command line::
+A complete, working evaluator to copy from. It is not part of the k4opt package; a problem names
+it (``implementation: evaluators/calo_photon.py:CaloPhoton``)::
 
-    k4opt evaluate examples/problem/cld-ecal-granularity.yaml \\
-        --evaluator examples/evaluators/calo_photon.py:CaloPhoton \\
+    k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \\
         --param ecal_cell_size=10.0 --output runs/cld-ecal-10mm
 
 It only reads: ``stage = "simulation"`` makes k4opt run the problem's stages (the gun and

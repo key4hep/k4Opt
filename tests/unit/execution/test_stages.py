@@ -544,7 +544,7 @@ def test_a_file_named_in_a_ddsim_option_is_passed_absolute_and_recorded(
     (tmp_path / "particles.tbl").write_bytes(b"pdg table")
     options = {"physics.pdgfile": "particles.tbl"}
     sim = Stage("simulation", executor="ddsim", events=3, options=options)
-    ctx = dataclasses.replace(with_stages(spec, simulation=sim), directory=tmp_path)
+    ctx = dataclasses.replace(with_stages(spec, simulation=sim), root=tmp_path)
     check_stages(ctx, "simulation")
     outcome = run_stage(
         ctx, "simulation", inputs={"geometry": geometry}, workdir=tmp_path / "run" / "simulation"
@@ -575,7 +575,7 @@ def test_a_ddsim_option_file_that_changes_during_the_run_fails_the_stage(
 
     monkeypatch.setattr(stages_module, "simulate", replacing)
     sim = Stage("simulation", executor="ddsim", events=3, options={"physics.pdgfile": table.name})
-    ctx = dataclasses.replace(with_stages(spec, simulation=sim), directory=tmp_path)
+    ctx = dataclasses.replace(with_stages(spec, simulation=sim), root=tmp_path)
     outcome = run_stage(
         ctx, "simulation", inputs={"geometry": geometry}, workdir=tmp_path / "run" / "simulation"
     )
@@ -593,7 +593,7 @@ def test_the_files_a_problem_names_are_those_its_stages_read(
     sim = Stage("simulation", executor="ddsim", events=3, options=options)
     generation = Stage("generation", file="zh.hepmc")
     ctx = dataclasses.replace(
-        with_stages(spec, generation=generation, simulation=sim), directory=tmp_path
+        with_stages(spec, generation=generation, simulation=sim), root=tmp_path
     )
     assert input_files(ctx, "simulation") == {
         "samples.gamma.generation.file": tmp_path / "zh.hepmc",

@@ -22,7 +22,7 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.k4run import properties
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 from k4opt.problem.candidate import replicate_seed
 from tests.support.evaluators import EXAMPLES
 from tests.support.geometry import CLD_COMPACT
@@ -31,8 +31,8 @@ pytestmark = pytest.mark.integration
 
 EXAMPLE = EXAMPLES / "nested" / "cld-pi0-nested.yaml"
 EVALUATORS = (
-    f"{EXAMPLES / 'evaluators' / 'pfo_pi0.py'}:PfoPi0",
-    f"{EXAMPLES / 'evaluators' / 'ecal_channels.py'}:EcalChannels",
+    f"{EXAMPLES / 'workspace' / 'evaluators' / 'pfo_pi0.py'}:PfoPi0",
+    f"{EXAMPLES / 'workspace' / 'evaluators' / 'ecal_channels.py'}:EcalChannels",
 )
 EVENTS = 6
 TUNING = 3
@@ -82,7 +82,7 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
     assert "simulation 2 · reconstruction 4 · pfo.pi0 4 · readout 1" in first, first
     resumed = optimize(problem, output, "--trials", "1", "--resume", "--workers", "4")
     assert "For each" not in resumed, resumed
-    study = load_study(output)
+    study = load_results(output)
     assert len(study.trials) == 2
     for trial in study.trials:
         inner, selected = trial.inner, trial.selected

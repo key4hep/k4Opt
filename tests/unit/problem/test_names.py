@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import yaml
 
 from k4opt.problem import names, parse_problem
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "problem"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 RESIDUAL = "calo.photon/simulation/ecal_barrel.angular_residual"
 
 
@@ -109,12 +110,9 @@ def test_an_objective_and_a_constraint_on_one_metric_are_each_called_by_their_ow
 
 
 def test_an_objective_only_an_inner_level_names_is_called_too() -> None:
+    """A study's inner objective (:attr:`~k4opt.optimization.StudySpec.inner_objectives`) is
+    named with the problem's things when it is given."""
     document = bindings()
-    objective = dict(document["objectives"][0], metric="ecal_barrel.other", title="Other")
-    document["optimization"] = {
-        "parameters": ["ecal_cell_size", "range_cut"],
-        "inner": {"parameters": ["cell_threshold"], "trials": 2, "objective": objective},
-    }
     spec = parse_problem(document)
-    level = spec.levels[1].objective
-    assert level is not None and names(spec).objective(level.label) == "Other"
+    other = replace(spec.objectives[0], metric="ecal_barrel.other", title="Other")
+    assert names(spec, (other,)).objective(other.label) == "Other"

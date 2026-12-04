@@ -24,6 +24,7 @@ from k4opt.problem.models import (
 )
 from k4opt.problem.plan import RESERVED_NAMES
 from k4opt.problem.stages import STAGE_TYPES
+from k4opt.workspace import check_reference
 
 _EVALUATOR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -67,6 +68,7 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
                 "roles",
                 "required",
                 "timeout",
+                "implementation",
             ),
             ("name", "version"),
         )
@@ -106,8 +108,31 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
         roles = _roles(m["roles"], f"{path}.roles") if "roles" in m else {}
         required = _required(m["required"], f"{path}.required") if "required" in m else False
         timeout = _seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None
+        implementation = (
+            _implementation(m["implementation"], f"{path}.implementation")
+            if "implementation" in m
+            else None
+        )
+        if implementation is not None:
+            for other in evaluators:
+                if other.name == name and other.implementation not in (None, implementation):
+                    raise _fail(
+                        f"{path}.implementation",
+                        f"{implementation!r}, but another entry of {name!r} names "
+                        f"{other.implementation!r}; one evaluator has one implementation",
+                    )
         entry = EvaluatorSpec(
-            name, version, settings, stage, collections, binding, measured, roles, required, timeout
+            name,
+            version,
+            settings,
+            stage,
+            collections,
+            binding,
+            measured,
+            roles,
+            required,
+            timeout,
+            implementation,
         )
         folded = binding.casefold()  # run directories may be on a file system that folds case
         for earlier in bound.get(folded, []):
@@ -117,6 +142,25 @@ def _evaluators(raw: object, samples: list[str]) -> tuple[EvaluatorSpec, ...]:
     for index, entry in enumerate(evaluators):  # once all are known: a role may read a later one
         _check_roles(entry, f"evaluators[{index}].roles", evaluators, samples)
     return tuple(evaluators)
+
+
+_MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def _implementation(value: object, path: str) -> str:
+    """Where an evaluator's class is: ``FILE.py:Class``, a file of the workspace (relative to its
+    root), or ``package.module:Class``, imported as Python imports it. Read, never imported."""
+    reference = _text(value, path)
+    where, colon, attribute = reference.rpartition(":")
+    if not colon or not where or not attribute.isidentifier():
+        raise _fail(path, f"{_show(reference)}: expected FILE.py:Class or package.module:Class")
+    if where.endswith(".py") or "/" in where:
+        problem = check_reference(where, external=False)
+        if problem is not None:
+            raise _fail(path, f"{_show(where)} {problem}")
+    elif not _MODULE.fullmatch(where):
+        raise _fail(path, f"{_show(where)} is neither a .py file nor a module name")
+    return reference
 
 
 def _required(value: object, path: str) -> bool:

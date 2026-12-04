@@ -361,12 +361,13 @@ def test_an_input_given_twice_is_rejected(tmp_path: Path, problem_file: Path) ->
         )
 
 
-def test_the_command_needs_an_evaluator(problem_file: Path, tmp_path: Path) -> None:
+def test_the_command_needs_an_evaluator_the_problem_does_not_name(
+    problem_file: Path, tmp_path: Path
+) -> None:
     out, err = io.StringIO(), io.StringIO()
-    with pytest.raises(SystemExit):
-        main(
-            ["evaluate", str(problem_file), "--output", str(tmp_path / "o")], stdout=out, stderr=err
-        )
+    argv = ["evaluate", str(problem_file), "--output", str(tmp_path / "o")]
+    assert main(argv, stdout=out, stderr=err) == 1
+    assert "no evaluator given for 'test.cell_count'" in err.getvalue()
     assert not (tmp_path / "o").exists()
 
 

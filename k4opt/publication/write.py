@@ -1,6 +1,6 @@
 """Publishing a study: its snapshot and what its author approved first, then its catalog entry.
 
-:func:`publish` writes the JSON form of a study that :func:`~k4opt.optimization.load_study` has
+:func:`publish` writes the JSON form of a study that :func:`~k4opt.optimization.load_results` has
 read and checked into a publication directory: the snapshot
 (:func:`~k4opt.publication.exposure.public_snapshot`), under the name its content gives,
 written whole and never over another file, the files its author approved

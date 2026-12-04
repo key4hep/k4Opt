@@ -1,5 +1,5 @@
-# The settings of examples/strategies/compass.py:CompassSearch (--strategy-settings): recorded with
-# the study, and given again to resume it.
+# The settings of strategies/compass.py:CompassSearch: included by studies/cld-pi0-compass.yaml,
+# or given with --strategy-settings; recorded with the study, and the same again to resume it.
 step: 0.25      # the first step, a fraction of each parameter's range
 min_step: 0.02  # nothing more to propose once the step is below this
 # To weigh another measurement within steps of the objective (see compass.py), for instance:

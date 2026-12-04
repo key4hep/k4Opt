@@ -3,7 +3,7 @@
     k4opt publish DIR --output PUBLICATION [--yes] [--include-inputs NAME ...]
                       [--include NAME ...] [--exclude NAME ...] [--include-large]
 
-A thin wrapper over :func:`k4opt.optimization.load_study`, :func:`k4opt.publication.offer` and
+A thin wrapper over :func:`k4opt.optimization.load_results`, :func:`k4opt.publication.offer` and
 :func:`k4opt.publication.publish`; :func:`register` plugs it into the top-level ``k4opt`` command
 (:mod:`k4opt.cli`). It lists what would be published, asks about the code and then, separately,
 about the inputs, and publishes exactly what was approved. It exits 0 once the study's snapshot is
@@ -18,7 +18,7 @@ import sys
 from collections.abc import Sequence
 from typing import TextIO
 
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.exposure import said_of_path, said_of_withheld
 from k4opt.terminal import Style, color, is_tty, printable
@@ -86,7 +86,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    results = load_study(args.study)
+    results = load_results(args.study)
     for warning in results.warnings:
         print(f"k4opt: warning: {printable(warning)}", file=err)
 

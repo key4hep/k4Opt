@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from k4opt.frozen import FrozenMap
-from k4opt.optimization import Rule, load_study, trade_offs
+from k4opt.optimization import Rule, load_results, trade_offs
 from k4opt.publication import PublishedArtifact, PublishedRequirement, SoftwareSheet
 from tests.support.software import LABEL
 from tests.support.studies import mixed_study
@@ -20,7 +20,7 @@ from tests.support.studies import mixed_study
 def test_a_trial_row_holds_its_values_and_nothing_made_up(tmp_path: Path) -> None:
     import tables
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     rows = tables.trials(results)
     assert [row["Trial"] for row in rows] == [t.number for t in results.trials]
     a, margin = "a [mm]", "margin a max [mm]"  # the metric's name; its label is the column's help
@@ -56,7 +56,7 @@ def test_the_best_of_each_objective_is_the_first_feasible_trial_to_reach_it(
 ) -> None:
     import tables
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     feasible = [t for t in results.trials if t.outcome == "feasible"]
     bests = tables.bests(results)
     assert [best.name for best in bests] == ["a", "b"]
@@ -71,7 +71,7 @@ def test_the_best_of_each_objective_is_the_first_feasible_trial_to_reach_it(
 def test_a_trial_is_shown_with_all_it_recorded(tmp_path: Path) -> None:
     import tables
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     trial = next(t for t in results.trials if t.outcome == "infeasible")
     record = {row[""]: row["Value"] for row in tables.trial_record(trial)}
     assert record == {"Record": trial.record, "Record SHA-256": trial.sha256}
@@ -91,7 +91,7 @@ def test_a_trial_is_shown_with_all_it_recorded(tmp_path: Path) -> None:
 def test_a_trade_off_lists_the_reference_and_each_match_with_its_changes(tmp_path: Path) -> None:
     import tables
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     feasible = [t for t in results.trials if t.outcome == "feasible"]
     reference = feasible[0]
     found = trade_offs(
@@ -116,7 +116,7 @@ def test_parameters_titled_alike_each_keep_a_column_of_their_own() -> None:
 
     import tables
 
-    examples = Path(__file__).resolve().parents[3] / "examples" / "problem"
+    examples = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
     document = yaml.safe_load((examples / "cld-ecal-bindings.yaml").read_text())
     document["parameters"]["ecal_cell_size"]["title"] = "Size"
     document["parameters"]["range_cut"]["title"] = "Size"  # in mm too: one heading but for names
@@ -134,7 +134,7 @@ def test_no_column_takes_the_place_of_another_whatever_the_titles(tmp_path: Path
 
     import tables
 
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     document = results.problem.to_dict()
     document["parameters"]["radius"]["title"] = "Message"  # a fixed column's heading
     document["objectives"][0]["title"] = "b"  # the other objective's metric, in another unit
@@ -184,7 +184,7 @@ def test_a_study_of_a_level_below_is_tabled_by_the_objective_it_is_judged_by(
 
     import tables
 
-    inner = load_study(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
+    inner = load_results(nested_study(tmp_path / "s", monkeypatch)).trial(0).inner
     assert inner is not None
     (row, *_) = tables.trials(inner)
     assert "seen" in row and not any("cells" in heading for heading in row)
@@ -199,7 +199,7 @@ def test_the_tuned_value_stands_beside_the_objective_it_tuned(
 
     import tables
 
-    top = load_study(nested_study(tmp_path / "s", monkeypatch))
+    top = load_results(nested_study(tmp_path / "s", monkeypatch))
     (row, *_) = tables.trials(top)
     headings = list(row)
     # the inner objective is no objective of the top: its tuned value comes after the objectives
@@ -228,7 +228,7 @@ def test_the_tuned_value_is_headed_with_the_unit_the_tuning_recorded(
         objectives = tuple(replace(value, unit="mm") for value in assessment.objectives)
         return replace(trial, assessment=replace(assessment, objectives=objectives))
 
-    results = load_study(nested_study(tmp_path / "s", monkeypatch))
+    results = load_results(nested_study(tmp_path / "s", monkeypatch))
     trials = tuple(
         replace(t, inner=replace(t.inner, trials=tuple(map(in_mm, t.inner.trials))))
         for t in results.trials

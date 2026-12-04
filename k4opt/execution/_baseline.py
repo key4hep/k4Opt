@@ -198,7 +198,17 @@ class Baseline:
         process = thaw(self.process)
         assert isinstance(process, dict)
         return {
-            "problem": {"path": str(self.path), "definition": self.spec.to_dict()},
+            "problem": {
+                "path": str(self.path),
+                # where its workspace is, and the files it was composed of: locations and
+                # provenance, never compared
+                "root": str(self.problem.root),
+                "sources": [
+                    {"name": s.name, "path": s.path, "bytes": s.bytes, "sha256": s.sha256}
+                    for s in self.problem.sources
+                ],
+                "definition": self.spec.to_dict(),
+            },
             "inputs": {
                 label: {"path": str(file), **(identity or {})}
                 for label, (file, identity) in self.files.items()

@@ -16,7 +16,13 @@ from k4opt.problem import ProblemConfigError, parse_problem
 from tests.support.problems import two_samples
 
 Write = Callable[..., Path]
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "problem" / "cld-ecal-granularity.yaml"
+EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "examples"
+    / "workspace"
+    / "problems"
+    / "cld-ecal-granularity.yaml"
+)
 
 
 @pytest.fixture

@@ -21,14 +21,14 @@ from k4opt.optimization import (
     Proposal,
     StudyResults,
     TrialResult,
+    load_results,
     load_strategy,
-    load_study,
-    optimize,
 )
 from k4opt.problem import MetricRef
 from k4opt.problem.plan import Kind
 from tests.support import simulation
 from tests.support.evaluators import cell_count, partial, toy_significance, trade_off, yields
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import CELLS, RADIUS, Told, ledger
 from tests.unit.optimization.test_checkpoint import committed
 from tests.unit.optimization.test_custom_strategy import strategy_file
@@ -56,7 +56,13 @@ def partial_problem(write_problem: Callable[..., Path]) -> Path:
 
 def run(problem: Path, output: Path, trials: int = 4, **given: Any) -> Any:
     kwargs: dict[str, Any] = given or {"strategy": "grid", "grid": GRID}
-    return optimize(problem, [partial(), trade_off()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem,
+        [partial(), trade_off()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
+    )
 
 
 def told_of(told: Told) -> dict[int, Feedback]:
@@ -136,7 +142,7 @@ def test_a_strategy_is_told_the_same_live_when_the_study_opens_again_and_as_it_r
     live = told_of(told)
     ((_, _, replayed),) = told.opened[1:]  # the second study opened
     again = {number: feedback for kind, number, feedback in replayed if kind == "told"}
-    study = load_study(output)
+    study = load_results(output)
     assert sorted(live) == sorted(again) == [0, 1, 2, 3]
     for number, feedback in live.items():
         form = feedback.result.to_dict()
@@ -220,7 +226,7 @@ def test_a_trial_result_holds_nothing_it_could_change(
     tmp_path: Path, partial_problem: Path
 ) -> None:
     run(partial_problem, tmp_path / "s", trials=4)
-    trial: TrialResult = load_study(tmp_path / "s").trial(3)
+    trial: TrialResult = load_results(tmp_path / "s").trial(3)
     with pytest.raises(TypeError):
         trial.tasks["geometry"] = trial.tasks["test.partial"]  # type: ignore[index]
     with pytest.raises(TypeError):
@@ -234,8 +240,8 @@ def told_and_read_back(
     """Two trials of ``problem`` with the grid; what the strategy was told of each, once that is
     what ``load_study`` and the JSON form read back."""
     grid = {RADIUS: [300.0, 450.0]}
-    optimize(problem, implementations, output, trials=2, strategy="grid", grid=grid)
-    study = load_study(output)
+    optimize_problem(problem, implementations, output, trials=2, strategy="grid", grid=grid)
+    study = load_results(output)
     back = StudyResults.from_dict(json.loads(study.to_json()))
     live = told_of(told)
     for number, feedback in live.items():

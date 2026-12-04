@@ -15,9 +15,10 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.optimization import OptimizationError, StudyResults, load_study, optimize
+from k4opt.optimization import OptimizationError, StudyResults, load_results
 from tests.support import simulation
 from tests.support.evaluators import candidate_check, cell_count
+from tests.support.studies import budget, optimize_problem
 from tests.unit.optimization.conftest import GUN, RADIUS, summary
 
 
@@ -59,7 +60,13 @@ def two_parameters(write_problem: Callable[..., Path]) -> Path:
 
 
 def _optimize(problem: Path, output: Path, trials: int, **kwargs: Any) -> Any:
-    return optimize(problem, [cell_count(), candidate_check()], output, trials=trials, **kwargs)
+    return optimize_problem(
+        problem,
+        [cell_count(), candidate_check()],
+        output,
+        **budget(trials, kwargs.get("resume", False)),
+        **kwargs,
+    )
 
 
 def test_a_study_with_the_geometry_fixed_searches_the_rest_and_simulates_once(
@@ -83,7 +90,7 @@ def test_a_study_with_the_geometry_fixed_searches_the_rest_and_simulates_once(
         "parent": None,
     }
     assert list(document["strategy"]["distributions"]) == ["x"]  # what the sampler searches
-    read = load_study(output)
+    read = load_results(output)
     assert read.scope.fixed == {RADIUS: 300.0} and read.scope.searched == ("x",)
     assert [t.candidate for t in read.trials] == [t.candidate for t in study.trials]
     assert read.to_dict()["study"]["scope"] == document["scope"]  # it leaves with its study
@@ -122,7 +129,7 @@ def test_the_command_line_fixes_a_parameter(
     argv += [CANDIDATE_CHECK, "--output", str(tmp_path / "s"), "--trials", "2", "--seed", "1"]
     argv += ["--fix", f"{RADIUS}=320", "--workers", "inline"]
     assert main(argv, stdout=out, stderr=err) == 0, err.getvalue()
-    assert {t.candidate[RADIUS] for t in load_study(tmp_path / "s").trials} == {320.0}
+    assert {t.candidate[RADIUS] for t in load_results(tmp_path / "s").trials} == {320.0}
 
 
 def test_a_fixed_parameter_needs_no_distribution_the_sampler_could_draw(

@@ -4,14 +4,11 @@
 # cell is a readout channel. The example evaluators measure both (docs/evaluators.md): the
 # rejection from simulated showers, without reconstruction, and an approximate channel count.
 #
-#   k4opt evaluate examples/problem/cld-ecal-pi0-rejection.yaml \
-#       --evaluator examples/evaluators/shower_shape.py:ShowerShape \
-#       --evaluator examples/evaluators/separation.py:Separation \
-#       --evaluator examples/evaluators/ecal_channels.py:EcalChannels \
+#   k4opt evaluate examples/workspace/problems/cld-ecal-pi0-rejection.yaml \
 #       --param ecal_cell_size=8.0 --output runs/cld-pi0-8mm
 #
-# or let the optimizer search the cell size, with the same three --evaluator arguments and
-# --trials 30 --seed 42 --workers 8 in place of --param (docs/optimization.md).
+# or let the optimizer search the cell size (k4opt optimize, with
+# --trials 30 --seed 42 --workers 8 in place of --param; docs/optimization.md).
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 11 minutes per sample on one core.
 schema_version: k4opt.problem/v1alpha1
@@ -49,6 +46,7 @@ samples:
 evaluators:
   - name: calo.shower_shape
     version: "1"
+    implementation: evaluators/shower_shape.py:ShowerShape
     stage: simulation
     samples: [gamma_50gev, pi0_50gev]
     collections: {hits: ECalBarrelCollection}
@@ -61,6 +59,7 @@ evaluators:
   - name: calo.separation
     as: pi0_rejection
     version: "1"
+    implementation: evaluators/separation.py:Separation
     roles:
       signal: {sample: gamma_50gev, evaluator: calo.shower_shape}
       background: {sample: pi0_50gev, evaluator: calo.shower_shape}
@@ -69,6 +68,7 @@ evaluators:
   - name: ecal.channels
     as: readout
     version: "1"
+    implementation: evaluators/ecal_channels.py:EcalChannels
     settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
 
 objectives:

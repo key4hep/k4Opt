@@ -21,8 +21,9 @@ from k4opt.evaluation import Scalar
 from k4opt.frozen import same_json
 from k4opt.optimization._proposal import EXHAUSTED, Answer, Feedback, Proposal
 from k4opt.optimization._scope import StudyScope
+from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem import CandidateError, Parameter, ProblemSpec
+from k4opt.problem import CandidateError, Parameter
 from k4opt.problem.candidate import validate_value
 
 NAME = "grid"
@@ -33,11 +34,11 @@ LIMIT = 10_000
 def _searched(scope: StudyScope) -> list[Parameter]:
     """The parameters the studies of ``scope`` search, at its level and every level below, in
     problem order."""
-    spec = scope.spec
+    study = scope.study
     names = {
-        name for level in range(scope.level, spec.depth + 1) for name in spec.parameters_of(level)
+        name for level in range(scope.level, study.depth + 1) for name in study.parameters_of(level)
     }
-    return [p for p in spec.parameters if p.name in names and p.name not in scope.fixed]
+    return [p for p in scope.spec.parameters if p.name in names and p.name not in scope.fixed]
 
 
 def grid_values(
@@ -81,13 +82,13 @@ def grid_values(
                 f"grid: {name} is continuous, so the grid needs the values it takes, as "
                 f"{name}=V1,V2,..."
             )
-    spec = scope.spec
-    for level in range(scope.level, spec.depth + 1):
-        own = [n for n in names if n in spec.parameters_of(level)]
+    study = scope.study
+    for level in range(scope.level, study.depth + 1):
+        own = [n for n in names if n in study.parameters_of(level)]
         size = math.prod(len(values[n]) for n in own)
         if size > LIMIT:
             sizes = " by ".join(f"{n} {len(values[n])}" for n in own)
-            where = "" if spec.depth == 0 else f" of level {level}"
+            where = "" if study.depth == 0 else f" of level {level}"
             raise OptimizationError(
                 f"grid: the grid{where} has {size} points ({sizes}), more than {LIMIT}; give "
                 "fewer values"
@@ -161,10 +162,10 @@ def child(recorded: Mapping[str, Any], scope: StudyScope) -> dict[str, Any]:
     return config(scope, recorded["values"])
 
 
-def size(spec: ProblemSpec, values: Mapping[str, Sequence[Scalar]], level: int) -> int:
+def size(study: StudySpec, values: Mapping[str, Sequence[Scalar]], level: int) -> int:
     """How many points the grid of a study of ``level`` has, of the parameters of its level
     that ``values`` gives (those it does not give are fixed)."""
-    return math.prod(len(values[n]) for n in spec.parameters_of(level) if n in values)
+    return math.prod(len(values[n]) for n in study.parameters_of(level) if n in values)
 
 
 class Grid:

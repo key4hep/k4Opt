@@ -51,7 +51,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from k4opt.execution import WAIT, EvaluationSession, Rejected, RunOutcome, RunRequest, Wait
 from k4opt.frozen import same_json
@@ -97,7 +97,7 @@ from k4opt.optimization._trials import (
     unscore,
 )
 from k4opt.optimization.errors import OptimizationError
-from k4opt.problem.plan import Kind, level_plan
+from k4opt.problem.plan import Kind, judged_plan
 
 type Check = Callable[[Mapping[str, Any], Mapping[str, Any], StudyScope], None]
 """What refuses to resume a study with what this session runs: ``study.json``, the session's
@@ -128,16 +128,16 @@ def _shares(scope: StudyScope) -> bool:
     level (its trials, or for a study whose trials stand for studies below, their selected
     candidates on new events) and those of every level below it, each evaluated as its level
     plans it."""
-    spec = scope.spec
-    levels = range(scope.level, spec.depth + 1)
-    searched = {n for level in levels for n in spec.parameters_of(level)} - set(scope.fixed)
+    study = scope.study
+    levels = range(scope.level, study.depth + 1)
+    searched = {n for level in levels for n in study.parameters_of(level)} - set(scope.fixed)
     return any(
         task.id.kind is Kind.STAGE
         and task.given is None
         and task.directory is not None
         and not searched & set(task.varies)
         for level in levels
-        for task in level_plan(spec, level).tasks
+        for task in judged_plan(study.problem, study.judging(level)).tasks
     )
 
 
@@ -200,12 +200,15 @@ class Tree:
         budget: int,
         resume: bool,
         progress: Progress,
-        total: bool = False,
+        counting: Literal["outcomes", "numbers"] = "numbers",
         made: Strategy | None = None,
     ) -> _Node:
-        """The node of ``study``, whose strategy is made from its trials, with ``budget`` trials
-        to ask for: new ones, or with ``total`` as many as the study runs in all, those that ran
-        or go on counted (those an interruption stopped not). A resumed study is read first, so
+        """The node of ``study``, whose strategy is made from its trials, with ``budget`` the
+        total of trials it runs to, counted as ``counting`` says: by ``numbers``, every trial the
+        study has, however it ended, interrupted ones too (a run of the top level goes to so many
+        trials); by ``outcomes``, those that ran or go on, not those an interruption stopped (a
+        study of a level below runs its budget of trials, as its level's method says). A resumed
+        study is read first, so
         that nothing changes on a tree that does not hold up: every trial and its study of the
         level below, checked to their records, and its strategy made (``made``, if it was made
         already), which, if it keeps a state of its own, is given the state it committed last
@@ -249,11 +252,13 @@ class Tree:
         for result in results:
             if result.status == "running":  # it stands for a study of the level below
                 self._open(node, result.number)
-        if total:
+        if counting == "outcomes":
             node.budget -= sum(
                 result.status not in ("interrupted", "running") for result in results
             )
             node.budget = max(node.budget - len(node.open), 0)
+        else:  # every trial number counts, also one that goes on (a study of the level below)
+            node.budget = max(node.budget - len(results), 0)
         return node
 
     def _open(self, node: _Node, number: int) -> None:
@@ -262,7 +267,7 @@ class Tree:
         parent = node.study
         values = parent.ledger.entry(number).values
         scope = StudyScope.of(
-            parent.scope.spec,
+            parent.scope.study,
             {**parent.scope.fixed, **values},
             level=parent.scope.level + 1,
             parent={"study": parent.document["id"], "trial": number},
@@ -296,7 +301,9 @@ class Tree:
             if cut:
                 self._warn(f"{ledger.path}: a line a killed process cut short was removed")
             study = OpenStudy(directory, document, scope, ledger, self._warn, keeper=parent.keeper)
-            opened = self._node(study, parent.scope.child_trials, resume, _quiet, total=True)
+            opened = self._node(
+                study, parent.scope.child_trials, resume, _quiet, counting="outcomes"
+            )
         except BaseException:
             ledger.close()
             raise
@@ -398,7 +405,7 @@ class Tree:
         # the complete candidate: what the strategy proposed, with the values the study fixes
         candidate = study.scope.candidate(values)
         made_for = {"study": study.document["id"], "trial": number}
-        return RunRequest(candidate, output, made_for, study.scope.replicate, study.scope.level)
+        return RunRequest(candidate, output, made_for, study.scope.replicate, study.scope.judging)
 
     def _score(self, node: _Node, number: int, below: _Node) -> RunRequest | None:
         """The study ``below`` that trial ``number`` of ``node`` stands for ended: its best trial,
@@ -448,7 +455,7 @@ class Tree:
             "selected": {"study": selected["study"], "trial": selected["trial"]},
         }
         candidate = parent.scope.candidate({**entry.values, **selected["values"]})
-        return RunRequest(candidate, output, made_for, parent.scope.replicate, parent.scope.level)
+        return RunRequest(candidate, output, made_for, parent.scope.replicate, parent.scope.judging)
 
     def ended(self, request: RunRequest, result: RunOutcome | Rejected | Exception) -> None:
         """End the trial of ``request`` as its candidate's evaluation ended; raise to stop the

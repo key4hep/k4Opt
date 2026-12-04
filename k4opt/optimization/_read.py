@@ -1,4 +1,4 @@
-"""Internal: a study read back by :func:`k4opt.optimization.load_study`, without changing it.
+"""Internal: a study read back by :func:`k4opt.optimization.load_results`, without changing it.
 
 Which trials a study has and how each ended come from its ledger (:mod:`._ledger`), read without
 writing; what each measured from its record, read and checked by
@@ -38,7 +38,7 @@ from k4opt.optimization._study import (
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import CandidateError
 from k4opt.problem.candidate import validate_value
-from k4opt.problem.plan import level_plan, rejecting
+from k4opt.problem.plan import judged_plan, rejecting
 from k4opt.record import SUMMARY_NAME
 
 
@@ -109,7 +109,7 @@ def trial_result(
         return TrialResult(number, kind, scope.candidate({}), message=message), []
     if kind == "rejected":
         spec = scope.spec
-        plan = level_plan(spec, scope.level)
+        plan = judged_plan(spec, scope.judging)
         if ending.by not in [task.label for task in rejecting(plan, spec.samples, spec.parameters)]:
             raise OptimizationError(
                 f"{where} by {ending.by!r}, which is neither a required evaluation of the problem "
@@ -154,7 +154,7 @@ def results_of(
     warnings: Sequence[str] = (),
 ) -> StudyResults:
     """The study ``document`` describes, whose trials ``ledger`` holds, as its records hold it:
-    each trial read by :func:`trial_result`, as :func:`k4opt.optimization.load_study` reads it,
+    each trial read by :func:`trial_result`, as :func:`k4opt.optimization.load_results` reads it,
     with ``warnings`` first."""
     trials: list[TrialResult] = []
     notes = list(warnings)
@@ -231,7 +231,7 @@ def _with_inner(
 
 def load(directory: str | os.PathLike[str]) -> StudyResults:
     """The study in ``directory`` as its ledger and records hold it, read without changing
-    anything; see :func:`k4opt.optimization.load_study`."""
+    anything; see :func:`k4opt.optimization.load_results`."""
     path = Path(os.path.abspath(Path(directory).expanduser()))
     if not (path / STUDY_NAME).is_file():
         raise OptimizationError(f"{path} is not a study directory: it holds no {STUDY_NAME}")
@@ -239,3 +239,18 @@ def load(directory: str | os.PathLike[str]) -> StudyResults:
     scope = recorded_scope(document)
     ledger = read_ledger(path, document["id"], strategy_digest(document["strategy"]))
     return results_of(path, document, scope, ledger)
+
+
+def trials_of(directory: str | os.PathLike[str]) -> int:
+    """How many trials the study in ``directory`` has, as its ledger holds them (0 for a
+    directory with no study yet), read without checking its records: what a resume counts
+    toward its total."""
+    path = Path(os.path.abspath(Path(directory).expanduser()))
+    if not (path / STUDY_NAME).is_file():
+        return 0
+    document = read_study(path)
+    try:
+        ledger = read_ledger(path, document["id"], strategy_digest(document["strategy"]))
+    except NotSetUpError:
+        return 0
+    return len(ledger.entries)

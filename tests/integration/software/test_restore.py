@@ -32,7 +32,7 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.optimization import load_study
+from k4opt.optimization import load_results
 from k4opt.publication import offer, open_publication, publish
 from k4opt.software.readiness import ALL_AVAILABLE, REBUILD, UNVERIFIED, requirements
 from k4opt.software.source import build_id
@@ -218,7 +218,7 @@ def test_a_restored_candidate_measures_what_it_measured(
     assert "a copy of cldconfig" in steering.identified and "1 changed" in steering.identified
     scale = next(r for r in readiness.requirements if r.label == "ecal_scale.json")
     assert "MY_ECAL_SCALE_FILE" in scale.identified and scale.available
-    results = load_study(output)
+    results = load_results(output)
     found = offer(results)  # from what the stages were really seen to read
     assert not found.findings
     release = found.release(code=True, inputs=["ecal_scale.json"])

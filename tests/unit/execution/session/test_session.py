@@ -60,7 +60,7 @@ from tests.unit.execution.session.conftest import (
     spied,
 )
 
-EXAMPLES = Path(__file__).resolve().parents[4] / "examples" / "problem"
+EXAMPLES = Path(__file__).resolve().parents[4] / "examples" / "workspace" / "problems"
 # an evaluator setting, which takes any number; the geometry takes those a double holds
 SETTING = {"evaluators": {"calo.single_particle_shower": "n"}}
 
@@ -923,8 +923,18 @@ def test_the_identity_of_a_session_is_what_it_evaluates_with(
     hepmc, table = named_files
     session = EvaluationSession.open(problem_file, [cell_count()])
     identity = session.identity()
+    raw = problem_file.read_bytes()
     assert identity["problem"] == {
         "path": str(problem_file.absolute()),
+        "root": str(problem_file.parent),  # no marker: the problem's own directory
+        "sources": [
+            {
+                "name": "problem.yaml",
+                "path": str(problem_file.absolute()),
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        ],
         "definition": session.spec.to_dict(),
     }
     assert identity["inputs"] == {

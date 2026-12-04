@@ -16,7 +16,7 @@ from k4opt.problem.models import Stage, StageDestination
 from k4opt.problem.plan import Kind, plan_tasks, rejecting
 from tests.support.problems import two_samples
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "problem"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 CLD = {
     "executor": "k4run",
     "directory": "$CLDCONFIG/share/CLDConfig",

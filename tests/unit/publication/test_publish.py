@@ -16,7 +16,7 @@ from k4opt.cli import main
 from k4opt.credentials import KEYED, secrets_in
 from k4opt.evaluation import Measurement
 from k4opt.frozen import thaw
-from k4opt.optimization import StudyResults, TrialResult, load_study, optimize
+from k4opt.optimization import StudyResults, TrialResult, load_results
 from k4opt.publication import (
     CATALOG_NAME,
     Catalog,
@@ -31,7 +31,7 @@ from k4opt.record.results import recorded_message
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
 from tests.support.software import LABEL
-from tests.support.studies import TRADE, mixed_study, study
+from tests.support.studies import TRADE, mixed_study, optimize_problem, study
 from tests.unit.optimization.conftest import evaluator_from
 
 
@@ -42,7 +42,7 @@ def files(root: Path) -> dict[str, bytes]:
 
 
 def test_a_study_is_published_as_its_json_form_and_named_in_its_catalog(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     before = tree_digest(tmp_path / "s")
     entry = publish(results, tmp_path / "pub")
     assert tree_digest(tmp_path / "s") == before  # the study is only read
@@ -73,10 +73,10 @@ def test_publishing_the_same_state_again_at_the_same_check_changes_nothing(
     from k4opt.software import readiness
 
     monkeypatch.setattr(readiness, "_now", lambda: "2026-11-01T10:00:00+00:00")
-    results = load_study(mixed_study(tmp_path / "s"))
+    results = load_results(mixed_study(tmp_path / "s"))
     first = publish(results, tmp_path / "pub")
     held = files(tmp_path / "pub")
-    assert publish(load_study(tmp_path / "s"), tmp_path / "pub") == first
+    assert publish(load_results(tmp_path / "s"), tmp_path / "pub") == first
     assert files(tmp_path / "pub") == held  # nor the catalog's time
 
 
@@ -84,11 +84,11 @@ def test_a_later_state_gets_its_own_snapshot_and_an_earlier_one_is_refused(
     tmp_path: Path,
 ) -> None:
     output = mixed_study(tmp_path / "s", trials=4)
-    earlier = load_study(output)
+    earlier = load_results(output)
     first = publish(earlier, tmp_path / "pub")
     old = (tmp_path / "pub" / first.snapshot.path).read_bytes()
-    optimize(tmp_path / "s.yaml", [trade_off()], output, trials=2, resume=True)
-    later = publish(load_study(output), tmp_path / "pub")
+    optimize_problem(tmp_path / "s.yaml", [trade_off()], output, more=2, resume=True)
+    later = publish(load_results(output), tmp_path / "pub")
     assert later.snapshot != first.snapshot and later.trials == 6
     assert (tmp_path / "pub" / first.snapshot.path).read_bytes() == old  # never changed
     catalog = (tmp_path / "pub" / CATALOG_NAME).read_bytes()
@@ -99,14 +99,14 @@ def test_a_later_state_gets_its_own_snapshot_and_an_earlier_one_is_refused(
 
 
 def test_studies_share_a_catalog_each_by_its_id(tmp_path: Path) -> None:
-    one = publish(load_study(mixed_study(tmp_path / "one", trials=2)), tmp_path / "pub")
-    two = publish(load_study(mixed_study(tmp_path / "two", trials=3)), tmp_path / "pub")
+    one = publish(load_results(mixed_study(tmp_path / "one", trials=2)), tmp_path / "pub")
+    two = publish(load_results(mixed_study(tmp_path / "two", trials=3)), tmp_path / "pub")
     catalog = Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes())
     assert catalog.studies == tuple(sorted((one, two), key=lambda entry: entry.id))
 
 
 def test_a_publication_inside_the_study_is_refused(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     os.symlink(tmp_path / "s", tmp_path / "link")
     for inside in (tmp_path / "s" / "pub", tmp_path / "link" / "pub"):
         with pytest.raises(PublicationError, match="in the study directory"):
@@ -115,7 +115,7 @@ def test_a_publication_inside_the_study_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_malformed_catalog_is_refused_and_left_as_it_is(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     (tmp_path / "pub").mkdir()
     (tmp_path / "pub" / CATALOG_NAME).write_text('{"format": "k4opt.catalog/1", "studies": [1]}')
     with pytest.raises(PublicationError, match=r"is left as it is: .*studies\[0\] is not an obj"):
@@ -126,7 +126,7 @@ def test_a_malformed_catalog_is_refused_and_left_as_it_is(tmp_path: Path) -> Non
 
 
 def test_a_held_lock_refuses_and_stays(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     (tmp_path / "pub").mkdir()
     (tmp_path / "pub" / ".catalog.lock").touch()
     with pytest.raises(PublicationError, match=r"\.catalog\.lock exists: another publication"):
@@ -138,7 +138,7 @@ def test_a_held_lock_refuses_and_stays(tmp_path: Path) -> None:
 def test_a_catalog_that_cannot_be_written_stays_as_it_was(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first = publish(load_study(mixed_study(tmp_path / "one", trials=2)), tmp_path / "pub")
+    first = publish(load_results(mixed_study(tmp_path / "one", trials=2)), tmp_path / "pub")
     catalog = (tmp_path / "pub" / CATALOG_NAME).read_bytes()
 
     def failing(path: Path, text: str) -> None:
@@ -146,14 +146,14 @@ def test_a_catalog_that_cannot_be_written_stays_as_it_was(
 
     monkeypatch.setattr("k4opt.jsonio.replace", failing)
     with pytest.raises(PublicationError, match=r"cannot write .*catalog\.json: disk full"):
-        publish(load_study(mixed_study(tmp_path / "two", trials=2)), tmp_path / "pub")
+        publish(load_results(mixed_study(tmp_path / "two", trials=2)), tmp_path / "pub")
     assert (tmp_path / "pub" / CATALOG_NAME).read_bytes() == catalog
     assert Catalog.from_json(catalog).studies == (first,)
     assert not (tmp_path / "pub" / ".catalog.lock").exists()
 
 
 def test_a_file_in_place_of_a_snapshot_is_never_replaced(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     entry = publish(results, tmp_path / "elsewhere")
     path = tmp_path / "pub" / entry.snapshot.path
     path.parent.mkdir(parents=True)
@@ -194,7 +194,7 @@ def test_the_local_paths_a_snapshot_carries_are_listed_before_anything_is_publis
         },
         evaluators=[TRADE | {"settings": {"calibration": "/eos/user/m/me/calibration.json"}}],
     )
-    results = load_study(output)
+    results = load_results(output)
     invalid = [t.number for t in results.trials if t.status == "invalid"]
     expected = [
         (
@@ -228,7 +228,7 @@ def test_the_local_paths_a_snapshot_carries_are_listed_before_anything_is_publis
 def test_a_local_path_anywhere_in_study_json_is_listed_once_and_a_locator_is_none(
     tmp_path: Path,
 ) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     document = thaw(results.document)
     assert isinstance(document, dict)
     locators = [target["locator"] for target in document["geometry"]["targets"]]
@@ -278,7 +278,7 @@ def test_a_message_that_looks_like_it_holds_a_secret_is_published_as_a_note(
         },
         evaluators=[TRADE],
     )
-    results = load_study(output)
+    results = load_results(output)
     invalid = [t.number for t in results.trials if t.status == "invalid"]
     assert invalid and '\\"hunter2hunter2\\"' in results.to_json()  # escaped, as JSON writes it
     found = offer(results)
@@ -323,7 +323,7 @@ def test_a_secret_in_the_study_itself_blocks_publishing_it(tmp_path: Path) -> No
         implementations=[probe],
         evaluators=[TRADE | {"settings": {"calibration": f"https://example.org/c.json?{token}"}}],
     )
-    results = load_study(output)
+    results = load_results(output)
     found = offer(results)
     (finding,) = found.findings  # once, wherever study.json repeats it
     assert finding.snapshot and finding.what == "a GitHub token"
@@ -355,7 +355,7 @@ def test_a_credential_under_a_key_that_names_one_blocks_publishing_too(tmp_path:
         implementations=[probe],
         evaluators=[TRADE | {"settings": {"db_password": plain}}],
     )
-    results = load_study(output)
+    results = load_results(output)
     assert plain in results.to_json() and not secrets_in(plain.encode())
     (finding,) = offer(results).findings
     assert (finding.what, finding.snapshot) == (KEYED, True)
@@ -421,7 +421,7 @@ def test_a_key_that_names_no_credential_or_a_value_that_is_none_is_left_alone(
 def test_a_message_that_names_a_credential_is_withheld_as_a_mapping_would_be(
     tmp_path: Path, said: str, key: str
 ) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     first, second = results.trials
     shown = dataclasses.replace(
         results,
@@ -445,7 +445,7 @@ def test_a_snapshot_a_reader_would_refuse_is_not_published(
 ) -> None:
     from k4opt import frozen
 
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     values = json.dumps(results.to_dict()).count(",")  # about as many values as it holds
     monkeypatch.setattr(frozen, "_MAX_VALUES", values // 2)  # small enough for its size alone
     with pytest.raises(PublicationError, match=r"would not read back, so it is not published"):
@@ -462,7 +462,7 @@ def saying(trial: TrialResult, message: str) -> TrialResult:
 
 
 def test_a_local_path_in_a_measurement_no_objective_names_is_listed(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     first, second = results.trials
     task = first.tasks["test.trade_off"]
     extra = Measurement("analysis", "from /home/me/calibration.json", 1.0, "/home/me/units.txt")
@@ -480,7 +480,7 @@ def test_a_local_path_in_a_measurement_no_objective_names_is_listed(tmp_path: Pa
 
 
 def test_the_messages_of_the_studies_of_a_nested_study_are_checked_too(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     first, second = results.trials
     inner = dataclasses.replace(
         results,
@@ -504,7 +504,7 @@ def test_a_software_sheet_that_would_hold_a_secret_is_never_written(
 ) -> None:
     from k4opt.publication import write
 
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     made = write.public_form
 
     def leaky(*args: Any, **kwargs: Any) -> Any:
@@ -543,7 +543,7 @@ def test_k4opt_publish_says_what_it_published_and_reads_the_study_as_k4opt_study
 
 
 def test_a_study_whose_id_is_no_uuid_is_never_written_anywhere(tmp_path: Path) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     crafted = dataclasses.replace(results, id="../../outside")  # a study.json made to escape
     with pytest.raises(PublicationError, match="is not the id of a study"):
         publish(crafted, tmp_path / "pub")
@@ -553,7 +553,7 @@ def test_a_study_whose_id_is_no_uuid_is_never_written_anywhere(tmp_path: Path) -
 def test_a_snapshot_larger_than_a_reader_reads_is_never_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    results = load_study(mixed_study(tmp_path / "s", trials=2))
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
     monkeypatch.setattr("k4opt.publication.write.MAX_SNAPSHOT_BYTES", 1000)
     with pytest.raises(PublicationError, match=r"would be \d+ bytes, more than the 1000"):
         publish(results, tmp_path / "pub")
@@ -580,12 +580,12 @@ def test_the_state_a_strategy_keeps_is_never_published(tmp_path: Path) -> None:
     problem = tmp_path / "problem.yaml"
     problem.write_text(yaml.safe_dump(problem_document()), encoding="utf-8")
     try:
-        optimize(problem, [trade_off()], tmp_path / "s", trials=2, strategy=stateful)
+        optimize_problem(problem, [trade_off()], tmp_path / "s", trials=2, strategy=stateful)
     finally:
         control.clear()
     kept = [p.read_bytes() for p in (tmp_path / "s" / "strategy").iterdir()]
     assert any(marker.encode() in data for data in kept)  # kept privately
-    results = load_study(tmp_path / "s")
+    results = load_results(tmp_path / "s")
     held = offer(results)
     assert marker not in json.dumps(thaw(results.to_dict()))
     assert marker not in repr(held) and f"{tmp_path / 's' / 'strategy'}" not in repr(held)

@@ -25,7 +25,7 @@ from k4opt.execution._work import candidate_externals
 from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
-from k4opt.problem.plan import GEOMETRY, Kind
+from k4opt.problem.plan import GEOMETRY, Kind, own_judging
 from k4opt.program import TRACE
 from k4opt.record.assess import Assessment, assess
 from k4opt.record.results import CandidateRecord, TaskResult
@@ -169,7 +169,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         raise type(exc)(
             f"{exc} (while the candidate in {run_dir} ran, which has no {SUMMARY_NAME})"
         ) from None
-    assessment = assess(spec.criteria(run.level), record)
+    assessment = assess(own_judging(spec, run.judging).criteria, record)
     summary = assemble(
         run.workspace.id,
         baseline.path,
@@ -184,7 +184,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         run.prepared.configuration,
         execution,
         run.replicate,
-        run.level,
+        run.judging,
     )
     try:
         run_dir.mkdir(parents=True, exist_ok=True)  # a geometry that was not made made none

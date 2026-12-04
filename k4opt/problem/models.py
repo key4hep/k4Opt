@@ -12,7 +12,7 @@ aliases the stored state.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -23,6 +23,7 @@ from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.xmlio import Edit
+from k4opt.yamlio import Source
 
 SCHEMA_VERSION = "k4opt.problem/v1alpha1"
 
@@ -210,7 +211,10 @@ class EvaluatorSpec:
     evaluation that none of them needs is a diagnostic, recorded but not deciding the status.
     ``timeout`` is how many seconds each of its evaluations may take, its instance's creation
     included (``None``: the problem's ``timeout``, if any): one that takes longer is stopped, and
-    fails.
+    fails. ``implementation`` names the class that measures, ``FILE.py:Class`` (relative to the
+    workspace root) or ``package.module:Class``, ``None`` if the caller gives it; it is never
+    imported here, and names a location, not what is measured: the class's source and name
+    identify that (:mod:`k4opt.optimization`'s identity).
     """
 
     name: str
@@ -223,6 +227,7 @@ class EvaluatorSpec:
     roles: Mapping[str, tuple[Reference, ...]] = field(default_factory=lambda: FrozenMap({}))
     required: bool = False
     timeout: Number | None = None
+    implementation: str | None = None
 
     def __post_init__(self) -> None:
         # Direct construction gets the same defensive copy as parsing does.
@@ -246,6 +251,8 @@ class EvaluatorSpec:
         if self.binding != self.name:
             data["as"] = self.binding
         data["version"] = self.version
+        if self.implementation is not None:
+            data["implementation"] = self.implementation
         if self.stage is not None:
             data["stage"] = self.stage
         if self.samples:
@@ -524,9 +531,10 @@ class Constraint:
 
 @dataclass(frozen=True, slots=True)
 class Criteria:
-    """How a candidate is judged at one level of an optimization: the ``objectives`` it is
-    scored by and the ``constraints`` its feasibility is judged by (:meth:`ProblemSpec.criteria`).
-    """
+    """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
+    ``constraints`` its feasibility is judged by. A problem's own are
+    :attr:`ProblemSpec.criteria`; a study may judge the candidates of a level below its top by
+    another objective, which must be a metric the problem measures."""
 
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...] = ()
@@ -537,32 +545,18 @@ class Criteria:
         refs = [o.ref for o in self.objectives] + [c.ref for c in self.constraints]
         return tuple(dict.fromkeys(refs))
 
-
-@dataclass(frozen=True, slots=True)
-class Level:
-    """One level of a nested optimization (the problem's ``optimization`` block): the
-    ``parameters`` it searches, and, for each candidate of the level above, a study of them of
-    ``trials`` trials whose best trial by ``objective`` stands for that candidate. The top level
-    has neither ``trials`` (its budget is the run's) nor ``objective`` (the problem's objectives
-    judge it); ``inner`` is the level below, if any."""
-
-    parameters: tuple[str, ...]
-    trials: int | None = None
-    objective: Objective | None = None
-    inner: Level | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "parameters", tuple(self.parameters))
-
     def to_dict(self) -> dict[str, object]:
-        data: dict[str, object] = {"parameters": list(self.parameters)}
-        if self.trials is not None:
-            data["trials"] = self.trials
-        if self.objective is not None:
-            data["objective"] = self.objective.to_dict()
-        if self.inner is not None:
-            data["inner"] = self.inner.to_dict()
-        return data
+        """What a record holds of them: each objective and constraint as a problem writes it."""
+        return {
+            "objectives": [objective.to_dict() for objective in self.objectives],
+            "constraints": [constraint.to_dict() for constraint in self.constraints],
+        }
+
+
+def measured(criteria: Iterable[Criteria]) -> tuple[MetricRef, ...]:
+    """The metrics any of ``criteria`` judges by, each once: every one an evaluation must carry
+    when it is valid, whichever of them it is judged by."""
+    return tuple(dict.fromkeys(ref for each in criteria for ref in each.references))
 
 
 def fixed_events(samples: Mapping[str, Sample]) -> str | None:
@@ -603,63 +597,20 @@ class ProblemSpec:
     name: str | None = None
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
-    # the levels of a nested optimization, the top one first; None for an ordinary one
-    optimization: Level | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
 
     @property
-    def levels(self) -> tuple[Level, ...]:
-        """The levels of the optimization, the top one first; none without ``optimization``."""
-        found, level = [], self.optimization
-        while level is not None:
-            found.append(level)
-            level = level.inner
-        return tuple(found)
-
-    @property
-    def depth(self) -> int:
-        """How many levels lie below the top one: 0 for an ordinary optimization."""
-        return max(len(self.levels) - 1, 0)
-
-    def parameters_of(self, level: int = 0) -> tuple[str, ...]:
-        """The parameters a study at ``level`` searches: those of the level, or every parameter
-        of a problem without levels."""
-        if not self.levels:
-            return tuple(parameter.name for parameter in self.parameters)
-        return self.levels[level].parameters
-
-    def check_level(self, level: object) -> int:
-        """``level`` as a level of the problem: an integer from 0 (the top) to :attr:`depth`.
-        Raises :class:`ValueError` for anything else (``True`` is no level)."""
-        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= self.depth:
-            raise ValueError(f"level {level!r}: the problem's levels are 0 to {self.depth}")
-        return level
-
-    def criteria(self, level: int = 0) -> Criteria:
-        """How a candidate is judged at ``level``: by the problem's objectives at the top
-        (``0``), by the level's ``objective`` below; by the problem's constraints at every level.
-        Raises :class:`ValueError` for a level the problem does not have (:meth:`check_level`)."""
-        if self.check_level(level) == 0:
-            return Criteria(self.objectives, self.constraints)
-        objective = self.levels[level].objective
-        assert objective is not None  # parse_problem: every inner level has one
-        return Criteria((objective,), self.constraints)
+    def criteria(self) -> Criteria:
+        """How the problem judges a candidate: by its objectives and constraints."""
+        return Criteria(self.objectives, self.constraints)
 
     @property
     def references(self) -> tuple[MetricRef, ...]:
-        """The metrics the objectives and constraints name, each once, objectives first: those
-        the top level judges by (:meth:`criteria`)."""
-        return self.criteria(0).references
-
-    @property
-    def measured(self) -> tuple[MetricRef, ...]:
-        """The metrics any level judges by, each once: every one an evaluation must carry when
-        it is valid, whatever level it was made for."""
-        refs = [ref for level in range(self.depth + 1) for ref in self.criteria(level).references]
-        return tuple(dict.fromkeys(refs))
+        """The metrics the objectives and constraints name, each once, objectives first."""
+        return self.criteria.references
 
     @property
     def destinations(self) -> tuple[tuple[Parameter, Destination], ...]:
@@ -715,8 +666,6 @@ class ProblemSpec:
         data["objectives"] = [objective.to_dict() for objective in self.objectives]
         if self.constraints:
             data["constraints"] = [constraint.to_dict() for constraint in self.constraints]
-        if self.optimization is not None:
-            data["optimization"] = self.optimization.to_dict()
         return data
 
 
@@ -746,26 +695,16 @@ def _untitled(item: object) -> object:
     return item
 
 
-def _untitled_level(level: object) -> object:
-    """A level of ``optimization`` without the ``title`` of its objective, and so each below."""
-    if not isinstance(level, Mapping):
-        return level
-    found = dict(level)
-    if "objective" in found:
-        found["objective"] = _untitled(found["objective"])
-    if "inner" in found:
-        found["inner"] = _untitled_level(found["inner"])
-    return found
-
-
 def essential(definition: Mapping[str, object]) -> dict[str, object]:
     """``definition`` (:meth:`ProblemSpec.to_dict` data) as two are compared: :func:`ordered`,
-    without what only names things for a reader, its ``name`` and every ``title``. Two problems
-    that differ only in those are one problem: a study goes on, and keeps its records."""
+    without what only names things for a reader, its ``name`` and every ``title``, and without
+    where the evaluators' classes are (``implementation``), which their identity covers. Two
+    problems that differ only in those are one problem: a study goes on, and keeps its records."""
     found = ordered(definition)
     found.pop("name", None)
-    if "optimization" in found:
-        found["optimization"] = _untitled_level(found["optimization"])
+    evaluators = found.get("evaluators")
+    if isinstance(evaluators, list):
+        found["evaluators"] = [without_implementation(entry) for entry in evaluators]
     for key in _TITLED:
         value = found.get(key)
         if not isinstance(value, list):
@@ -775,6 +714,13 @@ def essential(definition: Mapping[str, object]) -> dict[str, object]:
             for entry in value
         ]
     return found
+
+
+def without_implementation(entry: object) -> object:
+    """An evaluator of a definition without its ``implementation``: where its class is."""
+    if isinstance(entry, Mapping):
+        return {key: value for key, value in entry.items() if key != "implementation"}
+    return entry
 
 
 def pending(parameters: tuple[Parameter, ...], sample: str) -> dict[str, frozenset[str]]:
@@ -790,18 +736,16 @@ def pending(parameters: tuple[Parameter, ...], sample: str) -> dict[str, frozens
 @dataclass(frozen=True, slots=True)
 class ResolvedProblem:
     """A problem as loaded from its file: its definition (``spec``), the file (``path``,
-    absolute), the geometry it starts from, discovered once (``source``, ``catalog``), and the
-    attribute each geometry destination sets, in the order of
+    absolute), the root of its workspace (``root``, :mod:`k4opt.workspace`), against which every
+    relative path it names is read, the files it was composed of (``sources``,
+    :func:`k4opt.yamlio.compose`), the geometry it starts from, discovered once (``source``,
+    ``catalog``), and the attribute each geometry destination sets, in the order of
     :attr:`ProblemSpec.geometry_destinations` (``targets``)."""
 
     spec: ProblemSpec
     path: Path
+    root: Path
     source: GeometrySource
     catalog: Catalog
     targets: tuple[GeometryParameter, ...]
-
-    @property
-    def directory(self) -> Path:
-        """The directory of the problem file, against which a relative stage ``file`` is
-        read."""
-        return self.path.parent
+    sources: tuple[Source, ...] = ()

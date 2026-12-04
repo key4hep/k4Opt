@@ -33,7 +33,7 @@ from tests.support.evaluators import calo_photon
 from tests.support.problems import two_samples
 
 EVALUATOR = "calo.single_particle_shower"
-EXAMPLES = Path(__file__).parents[3] / "examples" / "problem"
+EXAMPLES = Path(__file__).parents[3] / "examples" / "workspace" / "problems"
 
 
 def reject(data: object, message: str) -> None:

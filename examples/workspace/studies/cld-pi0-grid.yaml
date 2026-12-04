@@ -1,0 +1,13 @@
+# Every combination of a few cell sizes and thresholds of problems/cld-pi0.yaml, in order: 12
+# trials, the grid's every point, since the study gives no trials of its own.
+#
+#   k4opt optimize examples/workspace/studies/cld-pi0-grid.yaml --workers 8 --output runs/cld-pi0-grid
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+optimization:
+  strategy:
+    name: grid
+    settings:
+      values:
+        ecal_cell_size: [2.5, 5.1, 7.5, 10.0]
+        ecal_mip_threshold: [0.1, 0.5, 1.0]

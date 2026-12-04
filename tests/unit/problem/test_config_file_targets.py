@@ -4,16 +4,19 @@ configured and planned (no Key4hep, no files: where a value lies is the session'
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from k4opt.optimization._outline import level_costs
 from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.models import FileDestination, StageDestination
-from k4opt.problem.plan import Kind, level_costs, level_plan, rejecting
+from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.xmlio import Edit
 from tests.support.problems import two_samples
+from tests.support.studies import study_beside
 
 CLD = {
     "executor": "k4run",
@@ -106,13 +109,13 @@ def test_only_the_reconstruction_and_what_reads_it_vary_with_a_value_in_its_file
     reco: dict[str, Any],
 ) -> None:
     problem = parse_problem(reco)
-    varies = {task.id.label: task.varies for task in level_plan(problem).tasks}
+    varies = {task.id.label: task.varies for task in judged_plan(problem).tasks}
     assert varies["gamma/generation"] == ()
     assert varies["gamma/simulation"] == ("ecal_cell_size",)
     assert varies["gamma/reconstruction"] == ("ecal_cell_size", "cone")
     assert varies["gamma/calo.single_particle_shower"] == ("ecal_cell_size", "cone")
     # a value in a file is no argument the job's dry run is asked about for each candidate
-    found = rejecting(level_plan(problem), problem.samples, problem.parameters)
+    found = rejecting(judged_plan(problem), problem.samples, problem.parameters)
     assert [task.label for task in found if task.kind is Kind.STAGE] == []
 
 
@@ -121,7 +124,7 @@ def test_a_value_in_a_file_of_one_sample_reaches_that_sample_alone(reco: dict[st
     doc["samples"]["pion"]["reconstruction"] = dict(CLD)
     doc["parameters"]["cone"]["targets"]["reconstruction"]["samples"] = ["pion"]
     problem = parse_problem(doc)
-    varies = {task.id.label: task.varies for task in level_plan(problem).tasks}
+    varies = {task.id.label: task.varies for task in judged_plan(problem).tasks}
     assert varies["gamma/reconstruction"] == ("ecal_cell_size",)
     assert varies["pion/reconstruction"] == ("ecal_cell_size", "cone")
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": 200.0})
@@ -202,6 +205,7 @@ def test_a_problem_does_not_write_edits_itself(reco: dict[str, Any]) -> None:
 
 def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
     reco: dict[str, Any],
+    tmp_path: Path,
 ) -> None:
     objective = {
         "evaluator": reco["evaluators"][0]["name"],
@@ -209,12 +213,12 @@ def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
         "metric": reco["objectives"][0]["metric"],
         "direction": "minimize",
     }
-    reco["optimization"] = {
+    optimization = {
         "parameters": ["ecal_cell_size"],
         "inner": {"parameters": ["cone"], "trials": 5, "objective": objective},
     }
-    problem = parse_problem(reco)
-    costs = {task.label: count for task, count in level_costs(problem, trials=4).items()}
+    study = study_beside(tmp_path, reco, optimization)
+    costs = {task.label: count for task, count in level_costs(study, trials=4).items()}
     # 4 outer trials: each simulates once for its inner study and once on its own events
     assert costs["gamma/simulation"] == 8
     assert costs["gamma/reconstruction"] == 4 * 5 + 4  # each inner trial reconstructs

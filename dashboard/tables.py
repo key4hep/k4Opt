@@ -20,7 +20,7 @@ from k4opt.optimization import StudyResults, TradeOffs, TrialResult
 from k4opt.problem import Parameter
 from k4opt.publication import PublishedArtifact, PublishedRequirement, SoftwareSheet
 from k4opt.record import Limit, ObjectiveValue
-from k4opt.visualization import GraphNode, names
+from k4opt.visualization import GraphNode
 
 import labels
 
@@ -87,7 +87,7 @@ def _columns(
     by one with the whole name or label of what it shows (``Size (ecal_cell_size) [mm]``), and
     one still alike then by a number after it (``a (2)``), so that no column ever takes the place
     of another; a fixed one is never replaced."""
-    shown, called = units(results), names(results.problem)
+    shown, called = units(results), results.names
     uncertain = {
         value.label
         for trial in results.trials
@@ -108,7 +108,7 @@ def _columns(
     # what each trial's tuning reached, beside the objective on the same metric, if any
     below = None
     if results.scope.nested and not trade_off:
-        (below,) = results.problem.criteria(results.scope.level + 1).objectives
+        (below,) = results.study.criteria(results.scope.level + 1).objectives
     tuned_options: list[str] = []
     if below is not None:  # its unit as the tuning recorded it, if this study measures it not
         unit = shown.get(below.label) or next(
@@ -264,7 +264,7 @@ class Best:
 
 def bests(results: StudyResults) -> list[Best]:
     """The best of each objective that a feasible trial measured; none of one that none did."""
-    called = names(results.problem)
+    called = results.names
     found = []
     for index, objective in enumerate(results.scope.criteria.objectives):
         sign = -1 if objective.direction == "maximize" else 1
@@ -389,7 +389,7 @@ def trial_record(trial: TrialResult) -> list[Row]:
 def trial_limits(results: StudyResults, trial: TrialResult) -> list[Row]:
     """Each limit of ``trial``: the value, the bound, its margin (zero or below when satisfied)."""
     assessment = trial.assessment
-    called = names(results.problem)
+    called = results.names
     return [
         {
             "Constraint": called.constraint(limit.label),

@@ -23,6 +23,7 @@ from k4opt.optimization import _custom, _grid
 from k4opt.optimization._custom import Custom
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization._scope import StudyScope
+from k4opt.optimization._spec import StrategySpec
 from k4opt.optimization.errors import OptimizationError
 
 STRATEGIES = ("optuna", "grid")
@@ -111,6 +112,48 @@ def differences(recorded: object, scope: StudyScope, custom: Custom | None = Non
     with needs_optuna("resuming a study of the strategy optuna"):
         from k4opt.optimization import _optuna
     return _optuna.differences(recorded, scope)
+
+
+def requested(recorded: object, asked: StrategySpec, scope: StudyScope) -> list[str]:
+    """Why the strategy ``asked`` for is not the recorded one a resume goes on with. A study that
+    states its strategy (``authored``) must name the recorded one, a default included; a strategy
+    not stated (``k4opt optimize PROBLEM`` without the flags) is the recorded one. Either way a
+    setting given must be the recorded one: a seed (one the study leaves out is the one drawn),
+    the grid's values. A strategy of one's own is compared as it is given
+    (:func:`differences`). Each said for a person; none if it is."""
+    try:
+        name = _name(recorded)
+    except OptimizationError as exc:
+        return [str(exc)]
+    assert isinstance(recorded, Mapping)
+    stated = _custom.NAME if asked.custom else asked.name
+    if stated is None and asked.authored:
+        stated = STRATEGIES[0]
+    if stated is not None and stated != name:
+        said = recorded.get("class") if name == _custom.NAME else name
+        return [
+            f"it was made with the strategy {said}, not {asked.implementation or stated} (a "
+            "resume runs the strategy a study was made with)"
+        ]
+    settings = asked.settings
+    if name == _grid.NAME:
+        found = ["the grid draws nothing at random: it takes no seed"] if "seed" in settings else []
+        if "values" in settings:
+            expected = _grid.config(scope, _grid.grid_values(scope, settings["values"]))  # type: ignore[arg-type]
+            if not same_json(expected, recorded):
+                found.append(
+                    f"its grid is {thaw(recorded.get('values'))!r}, not "
+                    f"{thaw(expected.get('values'))!r}"
+                )
+        return found
+    if name == _custom.NAME:
+        return []  # compared as the session is given it
+    found = ["Optuna's sampler takes no grid values"] if "values" in settings else []
+    sampler = recorded.get("sampler")
+    seed = sampler.get("seed") if isinstance(sampler, Mapping) else None
+    if "seed" in settings and settings["seed"] != seed:
+        found.append(f"its sampler's seed is {seed!r}, not {settings['seed']!r}")
+    return found
 
 
 def child(recorded: Mapping[str, Any], scope: StudyScope, number: int) -> dict[str, Any]:

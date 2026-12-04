@@ -1,0 +1,9 @@
+# Both parameters of problems/cld-pi0.yaml searched together by Optuna's TPE sampler: the cell
+# size and the threshold of every trial are proposed at once.
+#
+#   k4opt optimize examples/workspace/studies/cld-pi0-flat.yaml --workers 8 --output runs/cld-pi0-flat
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+optimization:
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 30

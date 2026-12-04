@@ -1,0 +1,15 @@
+# The geometry parameters of CLD's ECAL barrel, for problems that include them
+# (parameters: !join [!include parameters/cld/geometry.yaml, ...]).
+
+# CLD uses 5.1 mm; from 10 mm on the particle flow almost never resolves the photons of a 50 GeV
+# π⁰, at any Pandora threshold tried (docs/evaluators.md). It sets the cell size of the evaluator
+# bound as readout too, which counts the channels.
+ecal_cell_size:
+  title: ECAL cell size
+  type: continuous
+  bounds: [2.5, 10.0]
+  unit: mm
+  targets:
+    geometry: ECal_cell_size
+    evaluators:
+      readout: cell_size

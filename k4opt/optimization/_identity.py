@@ -2,8 +2,9 @@
 
 Whether a study may be resumed, and whether the record of a trial belongs to its study, are
 decided by one comparison (:func:`compared`) of what must be equal: the problem's definition (but
-not its name or titles), the content of every file it names, each evaluator implementation's
-name, version, source hash, declared metrics and declared artifacts, the unmodified geometry's
+not its name, titles or where its evaluators' classes are), the content of every file it names,
+each evaluator implementation's name, version, class, source hash, declared metrics and declared
+artifacts, the unmodified geometry's
 fingerprint, the attribute each geometry destination of the parameters resolves to and the
 content of the files its external references read, where each value a parameter sets in a file
 of a stage lies (``edits``, present only where there are any), the software it runs on (the
@@ -55,6 +56,8 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
             "implementations": {
                 name: {
                     "version": entry["version"],
+                    # the class the reference selects: one file may define several alike
+                    "class": entry.get("class"),
                     "sha256": entry["source"].get("sha256"),
                     "helpers": entry["source"].get("helpers"),
                     # the units its values are in: an instance can declare them otherwise
@@ -137,7 +140,12 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
     else:
         for name, old in old_implementations.items():
             new, entry = new_implementations[name], current["implementations"][name]
-            if old["sha256"] != new["sha256"]:
+            if old["class"] != new["class"]:
+                found.append(
+                    f"evaluator {name!r} is measured by the class {new['class']}, not "
+                    f"{old['class']}"
+                )
+            elif old["sha256"] != new["sha256"]:
                 found.append(f"evaluator {name!r}: {entry['source'].get('path')} changed")
             elif old["helpers"] != new["helpers"]:
                 then_, now_helpers = old["helpers"] or {}, new["helpers"] or {}

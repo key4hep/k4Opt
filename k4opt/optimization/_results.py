@@ -1,6 +1,6 @@
 """Internal: a study as its records hold it, read back and checked; nothing of Optuna.
 
-:func:`k4opt.optimization.load_study` returns a :class:`StudyResults`: the problem as
+:func:`k4opt.optimization.load_results` returns a :class:`StudyResults`: the problem as
 ``study.json`` records it, and every trial of the study with what its ``summary.json`` holds,
 once that record has been checked against the study and against the record its ledger names. The
 ledger says which trials there are and how each ended; how a record is read, the Pareto front and
@@ -21,8 +21,10 @@ from typing import Any, NoReturn
 
 from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
+from k4opt.optimization._config import recorded_study
 from k4opt.optimization._identity import digest
 from k4opt.optimization._scope import StudyScope
+from k4opt.optimization._spec import StudySpec
 from k4opt.optimization._strategy import derived
 from k4opt.optimization._study import (
     STUDY_NAME,
@@ -31,18 +33,20 @@ from k4opt.optimization._study import (
     portable,
     trial_directory,
 )
-from k4opt.optimization.errors import OptimizationError
+from k4opt.optimization.errors import OptimizationError, StudyConfigError
 from k4opt.problem import (
     CandidateError,
     Criteria,
     MetricRef,
+    Names,
     ProblemConfigError,
     ProblemSpec,
+    names,
     parse_problem,
 )
 from k4opt.problem.candidate import validate_value
 from k4opt.problem.contract import Demands, check_bindings, check_entries, check_measurements
-from k4opt.problem.plan import Kind, Plan, TaskId, level_plan
+from k4opt.problem.plan import Kind, Plan, TaskId, judged_plan
 from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, RecordedTask, RecordError
 from k4opt.record.assess import judge_tasks
 from k4opt.record.read import peak, seconds
@@ -207,7 +211,7 @@ class TrialResult:
 
 @dataclass(frozen=True, slots=True)
 class StudyResults:
-    """A study as :func:`k4opt.optimization.load_study` reads it back from its directory, or as
+    """A study as :func:`k4opt.optimization.load_results` reads it back from its directory, or as
     :meth:`from_dict` reads its JSON form.
 
     ``problem`` is the problem as ``study.json`` records it (parameters with their domains and
@@ -260,12 +264,35 @@ class StudyResults:
     @property
     def scope(self) -> StudyScope:
         """What the study searches and how its trials are judged (its parameters, but those it
-        fixes, and the criteria of its level), as ``study.json`` records it; an ordinary study of
+        fixes, and the criteria of its level), as ``study.json`` records it; a flat study of
         :attr:`problem` for a document that records none (one made by hand: every study read
         back records it, checked)."""
         if "scope" not in self.document:
-            return StudyScope.of(self.problem)
-        return StudyScope.recorded(self.problem, self.document)
+            return StudyScope.of(StudySpec.flat(self.problem))
+        return StudyScope.recorded(self.study, self.document)
+
+    @property
+    def study(self) -> StudySpec:
+        """How the study optimizes its problem, as ``study.json`` records it: the values it holds
+        and its levels (a flat study of :attr:`problem` for a document that records none). It
+        says nothing a run needs: a study read back is inspected, not run."""
+        if "optimization" not in self.document:
+            return StudySpec.flat(self.problem)
+        try:
+            return recorded_study(
+                self.problem,
+                self.document["optimization"],
+                self.document.get("strategy"),
+                str(self.document.get("name")),
+            )
+        except StudyConfigError as exc:
+            raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
+
+    @property
+    def names(self) -> Names:
+        """What the things of the study are called: its problem's, with the objectives its levels
+        below the top judge by (:func:`~k4opt.problem.names`)."""
+        return names(self.problem, self.study.inner_objectives)
 
     @property
     def outcomes(self) -> Mapping[str, int]:
@@ -348,8 +375,11 @@ def recorded_scope(document: Mapping[str, Any]) -> StudyScope:
     strategy = document.get("strategy")
     if not isinstance(strategy, Mapping) or not isinstance(strategy.get("name"), str):
         raise OptimizationError(f"{STUDY_NAME} records no strategy of the study: {strategy!r}")
-    scope = StudyScope.recorded(spec, document)
-    return scope
+    try:
+        study = recorded_study(spec, document.get("optimization"), strategy, str(named[2]))
+    except StudyConfigError as exc:
+        raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
+    return StudyScope.recorded(study, document)
 
 
 def record_of(
@@ -387,7 +417,7 @@ def record_of(
     added = {} if selected is None else selected["values"]
     candidate = scope.candidate({**params, **added})
     found = check_record(
-        document, summary, number, candidate, scope.replicate, scope.level, selected
+        document, summary, number, candidate, scope.replicate, scope.judging, selected
     )
     warnings = [f"trial {number}: {w}" for w in found]
     if not isinstance(summary.get("id"), str):
@@ -518,6 +548,11 @@ def check_inner(document: Mapping[str, Any], scope: StudyScope, trial: TrialResu
     )
     if problems:
         raise OptimizationError(f"{where}: its inner study's strategy: {'; '.join(problems)}")
+    if not same_json(inner.document.get("optimization"), document.get("optimization")):
+        raise OptimizationError(
+            f"{where}: its inner study is not of the study's optimization (its recorded levels "
+            "differ)"
+        )
     if inner.document.get("identity") != document.get("identity"):
         raise OptimizationError(
             f"{where}: its inner study is not of the study's problem, files, code and stack (its "
@@ -748,11 +783,12 @@ class _Declared:
                 for name, entry in recorded.items()
             }
             check_entries(spec, declared, RecordError)
-            demands = check_bindings(spec, declared, RecordError)
+            measured = [ref for j in scope.study.judgings for ref in j.criteria.references]
+            demands = check_bindings(spec, declared, RecordError, measured)
         except (RecordError, KeyError) as exc:
             _refuse("study's implementations", f"do not declare what its problem binds: {exc}")
         bound = {entry.binding: declared[entry.name] for entry in spec.evaluators}
-        return cls(level_plan(spec, scope.level), FrozenMap(bound), demands)
+        return cls(judged_plan(spec, scope.judging), FrozenMap(bound), demands)
 
 
 def _trial(

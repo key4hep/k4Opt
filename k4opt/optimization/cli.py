@@ -1,21 +1,28 @@
-"""Command-line interface of the optimization component: ``k4opt optimize`` and ``k4opt study``.
+"""Command-line interface of the optimization component: ``k4opt optimize``, ``k4opt explain``
+and ``k4opt study``.
 
-    k4opt optimize PROBLEM --evaluator FILE.py:Class [--evaluator ...] --trials N --output DIR
-        [--strategy optuna|grid|FILE.py:Class] [--strategy-settings FILE] [--grid NAME=V1,V2,...]
-        [--seed S] [--resume] [--fix NAME=VALUE] [--reuse DIR] [--workers N|auto|inline]
-        [--observe files|libraries|none]
+    k4opt optimize FILE --output DIR [--trials N] [--evaluator FILE.py:Class ...] [--resume]
+        [--reuse DIR] [--workers N|auto|inline] [--observe files|libraries|none]
+        [--strategy optuna|grid|FILE.py:Class] [--strategy-settings FILE] [--grid NAME=V1,...]
+        [--seed S] [--fix NAME=VALUE]
+    k4opt explain FILE [--trials N] [--strategy ...] [--strategy-settings FILE] [--grid ...]
+        [--seed S] [--fix NAME=VALUE]
     k4opt study show DIR
     k4opt study trial DIR NUMBER
     k4opt study export DIR --format {csv,json} [--output FILE]
 
-Thin wrappers over :func:`k4opt.optimization.optimize` and :func:`k4opt.optimization.load_study`;
-:func:`register` plugs them into the top-level ``k4opt`` command (:mod:`k4opt.cli`). ``optimize``
-exits 0 when every trial asked for has ended, whatever its candidate's status, and 1 when the
-study cannot start or resume, a trial stops it, or it is interrupted; a new study first prints
-what it will do, as ``k4opt problem explain`` does, and the grid of a grid study. ``study`` exits
-0 once it
-has printed or exported the study, and 1 when the study cannot be read; it changes nothing in the
-study, and an export writes only the data to its output, any warning to stderr.
+FILE is a study file (``k4opt.study/v1alpha1``: :func:`k4opt.optimization.load_study`) or a
+problem file, which is then a flat study of the strategy flags (:func:`study_of`); with a study
+file those flags are refused, since the file says how it is optimized. Thin wrappers over
+:func:`k4opt.optimization.optimize` and :func:`k4opt.optimization.load_results`; :func:`register`
+plugs them into the top-level ``k4opt`` command (:mod:`k4opt.cli`). ``optimize`` exits 0 when the
+study has as many trials as asked for in all (or its strategy has nothing more to propose),
+whatever its candidates' statuses, and 1 when the study cannot start or resume, a trial stops it,
+or it is interrupted; a new study first prints what it will do, as ``k4opt explain`` does, and
+the grid of a grid study. ``explain`` reads the files alone (no geometry, no code) and needs no
+Key4hep. ``study`` exits 0 once it has printed or exported the study, and 1 when the study cannot
+be read; it changes nothing in the study, and an export writes only the data to its output, any
+warning to stderr.
 """
 
 from __future__ import annotations
@@ -25,86 +32,80 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-import yaml
-
+from k4opt.errors import ConfigError
 from k4opt.evaluation import Scalar, load_evaluator
 from k4opt.execution.cli import workers
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
-    load_strategy,
-    load_study,
+    load_results,
     optimize,
 )
-from k4opt.optimization._custom import resolved
+from k4opt.optimization._config import is_study, load_study, study_of
 from k4opt.optimization._export import FORMATS, export
 from k4opt.optimization._grid import grid_values, size
+from k4opt.optimization._outline import render_outline
+from k4opt.optimization._read import trials_of
 from k4opt.optimization._render import Progress, render_study
-from k4opt.optimization._scope import StudyScope, check_trials
+from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._show import render_results, render_trial
-from k4opt.problem import CandidateError, ProblemSpec, load_problem
+from k4opt.optimization._spec import StudySpec
+from k4opt.problem import CandidateError, ProblemSpec, read_problem
 from k4opt.problem.candidate import parse_candidate
-from k4opt.problem.outline import render_outline
 from k4opt.program import OBSERVATIONS
 from k4opt.terminal import color, interactive, printable
-from k4opt.yamlio import UniqueKeyLoader
+from k4opt.workspace import find_root
+from k4opt.yamlio import compose
+
+_DIRECT = ("strategy", "strategy_settings", "grid", "seed", "fix")
 
 
-def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add the ``optimize`` and ``study`` commands to the top-level parser."""
-    parser = commands.add_parser(
-        "optimize",
-        help="search the parameters of a problem for its best candidates",
-        description=(
-            "Run a study of a problem: a strategy (Optuna's TPE sampler, a grid, or one of your "
-            "own) proposes candidates, and each is evaluated as k4opt evaluate evaluates one, "
-            "into a trial directory of the study. Needs the Key4hep environment, and Optuna for "
-            "its strategy."
-        ),
-    )
-    parser.add_argument("problem", help="path to a k4opt problem YAML file")
+def _study_arguments(parser: argparse.ArgumentParser) -> None:
+    """The arguments that say which study: its file, and for a problem file the strategy."""
     parser.add_argument(
-        "--evaluator",
-        action="append",
-        required=True,
-        metavar="FILE.py:Class",
-        help="an evaluator of the problem, as for k4opt evaluate (repeatable)",
+        "file",
+        metavar="FILE",
+        help=(
+            "a study file, or a problem file to optimize as a flat study of the flags below; "
+            "the paths inside it are relative to its workspace root, never to the current "
+            "directory"
+        ),
     )
     parser.add_argument(
         "--trials",
         type=int,
-        required=True,
         metavar="N",
-        help="how many new trials to run; trials a resume finishes do not count",
+        help=(
+            "how many trials the study has in all once the run ends (a resume finishes the trials "
+            "an interrupted session left, and adds new ones up to N); default: the study file's "
+            "trials, or a grid's every point"
+        ),
     )
-    parser.add_argument(
-        "--output",
-        required=True,
-        metavar="DIR",
-        help="the study directory: new or empty for a new study, the study's own with --resume",
+    direct = parser.add_argument_group(
+        "with a problem file", "how the flat study of a problem file searches; refused with a study"
     )
-    parser.add_argument(
+    direct.add_argument(
         "--strategy",
         metavar="optuna|grid|FILE.py:Class",
         help=(
-            "what proposes the candidates: 'optuna' (default), Optuna's TPE sampler; 'grid', every "
-            "combination of the values --grid gives (each choice of a categorical parameter and "
-            "each integer of an integer one without), in order; or a strategy of your own, a "
-            "class with propose, proposed and tell, as FILE.py:Class or package.module:Class, "
-            "for a problem without inner levels. A resume keeps the study's, and is given a "
-            "strategy of its own again"
+            "what proposes the candidates: 'optuna' (default for a new study), Optuna's TPE "
+            "sampler; 'grid', every combination of the values --grid gives (each choice of a "
+            "categorical parameter and each integer of an integer one without), in order; or a "
+            "strategy of your own, a class with propose, proposed and tell, as FILE.py:Class "
+            "(relative to the current directory) or package.module:Class. A resume left without "
+            "it runs the study's own, and a strategy of your own is given again"
         ),
     )
-    parser.add_argument(
+    direct.add_argument(
         "--strategy-settings",
         metavar="FILE",
         help=(
             "the settings of a strategy of your own, a YAML mapping, passed to it by name and "
-            "recorded with the study; a file a setting names, as the class says, is identified "
-            "by its content (a relative path is relative to FILE). A resume is given the same"
+            "recorded with the study; a file a setting names, as the class says, is relative to "
+            "the problem's workspace root, as in a study file. A resume is given the same"
         ),
     )
-    parser.add_argument(
+    direct.add_argument(
         "--grid",
         action="append",
         default=[],
@@ -114,18 +115,13 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             "(repeatable); a continuous parameter needs them. With --strategy grid"
         ),
     )
-    parser.add_argument(
+    direct.add_argument(
         "--seed",
         type=int,
         metavar="S",
         help="seed of Optuna's sampler, in [0, 2**32); drawn and recorded without it",
     )
-    parser.add_argument(
-        "--resume",
-        action="store_true",
-        help="continue the study in DIR, made with exactly the same problem, files and code",
-    )
-    parser.add_argument(
+    direct.add_argument(
         "--fix",
         action="append",
         default=[],
@@ -134,6 +130,44 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             "give a parameter one value for every trial, which the optimizer then does not "
             "search, e.g. ecal_cell_size=6.0 (repeatable); part of the study: a resume needs the "
             "same"
+        ),
+    )
+
+
+def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add the ``optimize``, ``explain`` and ``study`` commands to the top-level parser."""
+    parser = commands.add_parser(
+        "optimize",
+        help="search the parameters of a problem for its best candidates",
+        description=(
+            "Run a study: a strategy (Optuna's TPE sampler, a grid, or one of your own) proposes "
+            "candidates, and each is evaluated as k4opt evaluate evaluates one, into a trial "
+            "directory of the study. Needs the Key4hep environment, and Optuna for its strategy."
+        ),
+    )
+    _study_arguments(parser)
+    parser.add_argument(
+        "--output",
+        required=True,
+        metavar="DIR",
+        help="the study directory: new or empty for a new study, the study's own with --resume",
+    )
+    parser.add_argument(
+        "--evaluator",
+        action="append",
+        default=[],
+        metavar="FILE.py:Class",
+        help=(
+            "the class of an evaluator whose entries in the problem name no implementation, as "
+            "for k4opt evaluate (repeatable)"
+        ),
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=(
+            "continue the study in DIR: the same problem, files, code and optimization, and the "
+            "same strategy (a seed the study file leaves out is the one drawn)"
         ),
     )
     parser.add_argument(
@@ -174,6 +208,19 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         ),
     )
     parser.set_defaults(func=cmd_optimize)
+    explain = commands.add_parser(
+        "explain",
+        help="what a study does, and at most what it runs",
+        description=(
+            "Print what a new run of a study does, as k4opt optimize does when it starts: its "
+            "levels as loops, each with its budget and what picks its best trial, what judges "
+            "the top level, and at most how many times each stage and evaluation runs if every "
+            "stage succeeds. Reads the files alone: it does not check the geometry, imports no "
+            "code, and needs no Key4hep."
+        ),
+    )
+    _study_arguments(explain)
+    explain.set_defaults(func=cmd_explain)
     _register_study(commands)
 
 
@@ -226,40 +273,64 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
     exported.set_defaults(func=cmd_export)
 
 
+def _study(args: argparse.Namespace) -> StudySpec:
+    """The study FILE is: a study file, with no strategy flags, or a problem file and the flags."""
+    if is_study(args.file):
+        given = [f"--{name.replace('_', '-')}" for name in _DIRECT if getattr(args, name)]
+        if given:
+            raise OptimizationError(
+                f"{', '.join(given)}: {args.file} is a study file, which says how it is "
+                "optimized; change it there (or start from its problem file)"
+            )
+        return load_study(args.file)
+    spec = read_problem(args.file)
+    settings: dict[str, Any] = {}
+    if args.strategy_settings is not None:
+        settings = _strategy_settings(args.strategy_settings, find_root(args.file))
+    if args.grid:
+        settings["values"] = _grid(spec, args.grid)
+    if args.seed is not None:
+        settings["seed"] = args.seed
+    fixed = parse_candidate(spec, args.fix, "--fix") if args.fix else None
+    return study_of(args.file, strategy=args.strategy, settings=settings, fixed=fixed)
+
+
+def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
+    """How many trials a new run of ``study`` has in all, printing the grid of a grid study."""
+    total = study.trials if trials is None else trials
+    if study.strategy.name == "grid":
+        points = _preview(study, study.strategy.settings.get("values"), out)  # type: ignore[arg-type]
+        total = points if total is None else min(total, points)
+    if total is None:
+        raise OptimizationError(
+            "say how many trials the study runs in all: trials: in its optimization, or --trials"
+        )
+    if total < 1:
+        raise OptimizationError(f"trials must be a positive integer, got {total}")
+    return total
+
+
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     implementations = [load_evaluator(reference) for reference in args.evaluator]
-    named: str | None = args.strategy
-    strategy: str | type | None = named
-    if named is not None and ":" in named:  # a strategy of one's own
-        strategy = load_strategy(named)
-    settings = None
-    if args.strategy_settings is not None:
-        settings = _strategy_settings(args.strategy_settings, strategy)
-    spec = load_problem(args.problem)
-    fixed = parse_candidate(spec, args.fix, "--fix") if args.fix else None
-    grid = _grid(spec, args.grid) if args.grid else None
-    expected = args.trials  # the trials the progress bar counts toward
-    if not args.resume:
-        check_trials(args.trials)
-        render_outline(spec, args.trials, out, fixed=fixed, color=color(out))
-        if args.strategy == "grid":
-            expected = min(expected, _preview(spec, fixed, grid, out))
+    study = _study(args)
+    if args.resume:
+        known = trials_of(args.output)
+        total = study.trials if args.trials is None else args.trials
+        expected = max((total or known) - known, 0)
+    else:
+        expected = _planned(study, args.trials, out)
+        render_outline(study, expected, out, color=color(out))
     try:
         with Progress(expected, out, err, bar=interactive(out), color=color(out)) as progress:
             report = optimize(
-                args.problem,
-                implementations,
+                study,
                 args.output,
                 trials=args.trials,
-                strategy=strategy,
-                strategy_settings=settings,
-                grid=grid,
-                seed=args.seed,
+                implementations=implementations,
                 resume=args.resume,
                 workers=args.workers,
                 reuse=args.reuse,
                 observe=args.observe,
-                fixed=fixed,
                 warn=progress.warning,
                 progress=progress.trial,
                 activity=progress.activity,
@@ -273,21 +344,24 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return 0
 
 
-def _strategy_settings(path: str, strategy: str | type | None) -> dict[str, Any]:
-    """The settings ``--strategy-settings`` gives: a YAML mapping, read strictly, each setting the
-    strategy's class says names a file as an absolute path, relative to the file's directory."""
+def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    study = _study(args)
+    render_outline(study, _planned(study, args.trials, out), out, color=color(out))
+    return 0
+
+
+def _strategy_settings(path: str, root: Path) -> dict[str, Any]:
+    """The settings ``--strategy-settings`` gives: a YAML mapping (composed in the workspace of
+    ``root``, the problem's, as a study file's settings are), its file settings relative to
+    that root."""
     try:
-        text = Path(path).expanduser().read_text(encoding="utf-8")
-        settings = yaml.load(text, Loader=UniqueKeyLoader)  # a safe loader
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        settings = compose(Path(path).expanduser(), root).data
+    except ConfigError as exc:
         raise OptimizationError(f"--strategy-settings {path}: {exc}") from exc
     if settings is None:
         settings = {}
     if not isinstance(settings, dict) or not all(isinstance(key, str) for key in settings):
         raise OptimizationError(f"--strategy-settings {path}: settings are a mapping by name")
-    if isinstance(strategy, type):
-        directory = Path(path).expanduser().resolve().parent
-        return resolved(strategy, settings, directory)
     return settings
 
 
@@ -305,25 +379,20 @@ def _grid(spec: ProblemSpec, assignments: list[str]) -> dict[str, list[Scalar]]:
     return grid
 
 
-def _preview(
-    spec: ProblemSpec,
-    fixed: Mapping[str, Scalar] | None,
-    grid: Mapping[str, Sequence[Scalar]] | None,
-    out: TextIO,
-) -> int:
+def _preview(study: StudySpec, grid: Mapping[str, Sequence[Scalar]] | None, out: TextIO) -> int:
     """Print the grid of each level, before anything is made: how many points, of which values;
     refuse one that is not a grid of the study. How many points the top level has."""
-    values = grid_values(StudyScope.of(spec, fixed), grid)
-    for level in range(spec.depth + 1):
-        own = [name for name in spec.parameters_of(level) if name in values]
+    values = grid_values(StudyScope.of(study), grid)
+    for level in range(study.depth + 1):
+        own = [name for name in study.parameters_of(level) if name in values]
         axes = "; ".join(f"{name} {', '.join(map(repr, values[name]))}" for name in own)
-        where = "grid" if spec.depth == 0 else f"grid of level {level}"
-        print(printable(f"{where}: {size(spec, values, level)} points: {axes}"), file=out)
-    return size(spec, values, 0)
+        where = "grid" if study.depth == 0 else f"grid of level {level}"
+        print(printable(f"{where}: {size(study, values, level)} points: {axes}"), file=out)
+    return size(study, values, 0)
 
 
 def _load(args: argparse.Namespace, err: TextIO) -> StudyResults:
-    results = load_study(args.study)
+    results = load_results(args.study)
     for warning in results.warnings:  # it can name a path or what a record holds
         print(f"k4opt: warning: {printable(warning)}", file=err)
     return results

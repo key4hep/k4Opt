@@ -1,0 +1,13 @@
+# problems/cld-pi0.yaml searched by a strategy of one's own, strategies/compass.py: a compass
+# search that steps each parameter in turn and halves its step once no step improves. Its
+# settings are those of strategies/compass.yaml; the study records them with the class's source,
+# and a resume runs the same class with the same settings again.
+#
+#   k4opt optimize examples/workspace/studies/cld-pi0-compass.yaml --output runs/cld-pi0-compass
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+optimization:
+  strategy:
+    implementation: strategies/compass.py:CompassSearch
+    settings: !include strategies/compass.yaml
+  trials: 20

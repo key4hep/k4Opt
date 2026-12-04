@@ -1,9 +1,9 @@
-"""What a study of a problem will do, in words, before anything of it runs.
+"""Internal: what a study will do, in words, before anything of it runs.
 
-``k4opt problem explain`` prints it, and ``k4opt optimize`` when a new study starts. It follows
-from the problem alone: the levels as loops around one another, each with its budget and
-what picks its best trial, what judges the top level, and at most how many stages and evaluations
-run (:func:`~k4opt.problem.plan.level_costs`)::
+``k4opt explain`` prints it, and ``k4opt optimize`` when a new study starts. It follows from the
+study alone (:class:`~k4opt.optimization._spec.StudySpec`): the levels as loops around one
+another, each with its budget and what picks its best trial, what judges the top level, and at
+most how many stages and evaluations run (:func:`level_costs`)::
 
     For each ECAL cell size (8 trials):
       tune Pandora ECAL hit threshold: 12 trials maximizing π⁰ photons resolved
@@ -17,14 +17,15 @@ Everything is called as the problem titles it (:func:`~k4opt.problem.names`).
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
+from math import prod
 from typing import TextIO
 
-from k4opt.evaluation import Scalar
-from k4opt.problem.candidate import check_fixed, replicate_seed
+from k4opt.optimization._spec import StudySpec
+from k4opt.problem.candidate import replicate_seed
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.names import Names, names
-from k4opt.problem.plan import Kind, level_costs, level_plan
+from k4opt.problem.plan import Kind, TaskId, judged_plan
 from k4opt.problem.stages import executors
 from k4opt.terminal import Style, printable
 
@@ -47,22 +48,47 @@ def _seeds(spec: ProblemSpec, replicate: int) -> str:
     return f"seed {', '.join(pairs)}" if len(pairs) == 1 else f"seeds {', '.join(pairs)}"
 
 
-def _inner(spec: ProblemSpec, called: Names, level: int) -> list[str]:
+def level_costs(study: StudySpec, trials: int) -> dict[TaskId, int]:
+    """How many times each task of the study's problem that does work runs at most, if every
+    stage succeeds, in a run of ``trials`` trials at the top: its stages that run and its
+    evaluations, in plan order, each counted over all the levels of the tree of studies.
+
+    A candidate of a level is evaluated once for each trial of that level, in all the studies of
+    that level. An evaluation runs each time. A stage is reused otherwise (its signature), so it
+    runs once for each trial down to the deepest level whose parameters reach it, the budgets of
+    the levels above that one included, since each of their studies proposes values of its own;
+    the levels below share it, and without any parameter that reaches it it runs once. The levels
+    do not share a stage, each evaluating on events of its own. A stage that fails is tried again
+    by the next candidate that needs it, which this does not count."""
+    searched = [set(study.parameters_of(level)) for level in range(study.depth + 1)]
+    budgets = [trials, *(level.trials or 0 for level in study.levels[1:])]
+    costs: Counter[TaskId] = Counter()
+    for level in range(study.depth + 1):
+        for task in judged_plan(study.problem, study.judging(level)).tasks:
+            if task.id.kind is Kind.GEOMETRY or task.directory is None:
+                continue
+            reach = [depth for depth, own in enumerate(searched) if own & set(task.varies)]
+            deepest = level if task.id.kind is Kind.EVALUATOR else max(reach, default=-1)
+            costs[task.id] += prod(budgets[: min(deepest, level) + 1])
+    return dict(costs)
+
+
+def _inner(study: StudySpec, called: Names, level: int) -> list[str]:
     """The lines of the studies of ``level``, below the top, and of the levels below it."""
     indent = "  " * level
-    searched = _listed(called.parameter(name) for name in spec.levels[level].parameters)
-    trials = spec.levels[level].trials
-    assert trials is not None  # parse_problem: every inner level has them
-    (objective,) = spec.criteria(level).objectives
+    searched = _listed(called.parameter(name) for name in study.levels[level].parameters)
+    trials = study.levels[level].trials
+    assert trials is not None  # parse_study: every level below the top has them
+    (objective,) = study.criteria(level).objectives
     verb = "maximizing" if objective.direction == "maximize" else "minimizing"
     # its own title, which may differ from that of the problem's objective on the same metric
     budget = f"{_trials(trials)} {verb} {objective.title or called.objective(objective.label)}"
-    if level == spec.depth:
+    if level == study.depth:
         lines = [f"{indent}tune {searched}: {budget}"]
     else:
-        lines = [f"{indent}for each {searched} ({budget}):", *_inner(spec, called, level + 1)]
+        lines = [f"{indent}for each {searched} ({budget}):", *_inner(study, called, level + 1)]
     # the replicate of the level above, whose trial the best stands for
-    seeds = _seeds(spec, spec.depth - level + 1)
+    seeds = _seeds(study.problem, study.depth - level + 1)
     return [*lines, f"{indent}evaluate the best again on new events ({seeds})"]
 
 
@@ -75,15 +101,15 @@ def _judged(spec: ProblemSpec, called: Names) -> str:
     return f"{goals}, within the limits on {limits}"
 
 
-def _resimulated(spec: ProblemSpec, called: Names) -> list[str]:
+def _resimulated(study: StudySpec, called: Names) -> list[str]:
     """A warning for each inner level with parameters that reach a simulation: its trials cannot
     share it, which is rarely what a level below the geometry is meant for."""
     warnings = []
-    for level in range(1, spec.depth + 1):
-        own = spec.levels[level].parameters
+    for level in range(1, study.depth + 1):
+        own = study.levels[level].parameters
         reach = {
             name
-            for task in level_plan(spec, level).of(Kind.STAGE)
+            for task in judged_plan(study.problem, study.judging(level)).of(Kind.STAGE)
             if task.id.name == "simulation"
             for name in task.varies
             if name in own
@@ -97,12 +123,13 @@ def _resimulated(spec: ProblemSpec, called: Names) -> list[str]:
     return warnings
 
 
-def _unseeded(spec: ProblemSpec, called: Names) -> list[str]:
-    """A warning for each stage of a nested problem that could take a seed and has none (a
-    reconstruction): the best of an inner study is evaluated again on new events, on which it
+def _unseeded(study: StudySpec, called: Names) -> list[str]:
+    """A warning for each stage of a nested study's problem that could take a seed and has none
+    (a reconstruction): the best of an inner study is evaluated again on new events, on which it
     draws, event by event, the random numbers it drew before."""
-    if not spec.depth:
+    if not study.depth:
         return []
+    spec = study.problem
     warnings = []
     for name, sample in spec.samples.items():
         for stage_name, stage in sample.stages.items():
@@ -117,46 +144,36 @@ def _unseeded(spec: ProblemSpec, called: Names) -> list[str]:
     return warnings
 
 
-def outline(
-    spec: ProblemSpec, trials: int, fixed: Mapping[str, Scalar] | None = None
-) -> tuple[list[str], list[str]]:
-    """What a new study of ``spec`` of ``trials`` trials with the parameters ``fixed`` does, line
-    by line, and the warnings about it. Raises :class:`~k4opt.problem.CandidateError` for values
-    such a study refuses."""
-    given = dict(fixed or {})
-    check_fixed(spec, given)
-    called = names(spec)
-    searched = _listed(called.parameter(n) for n in spec.parameters_of() if n not in given)
+def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
+    """What a new run of ``study`` of ``trials`` trials does, line by line, and the warnings
+    about it."""
+    spec = study.problem
+    called = names(spec, study.inner_objectives)
+    given = study.fixed
+    searched = _listed(called.parameter(n) for n in study.parameters_of(0))
     held_at = [p.name for p in spec.parameters if p.name in given]
     values = [f"{called.parameter(name)} = {given[name]}" for name in held_at]
     held = f", with {_listed(values)}" if values else ""
-    if spec.depth:
+    if study.depth:
         lines = [
             f"For each {searched} ({_trials(trials)}){held}:",
-            *_inner(spec, called, 1),
+            *_inner(study, called, 1),
             f"compare them by {_judged(spec, called)}",
         ]
     else:
         lines = [f"Search {searched}{held}: {_trials(trials)} by {_judged(spec, called)}"]
     costs: Counter[str] = Counter()
-    for task, count in level_costs(spec, trials, given).items():
+    for task, count in level_costs(study, trials).items():
         costs[task.name] += count
     counted = " · ".join(f"{name} {count}" for name, count in costs.items())
     lines.append(f"at most, if every stage succeeds: {counted}")
-    return lines, [*_resimulated(spec, called), *_unseeded(spec, called)]
+    return lines, [*_resimulated(study, called), *_unseeded(study, called)]
 
 
-def render_outline(
-    spec: ProblemSpec,
-    trials: int,
-    out: TextIO,
-    *,
-    fixed: Mapping[str, Scalar] | None = None,
-    color: bool = False,
-) -> None:
-    """Print the :func:`outline` of a study of ``spec``."""
+def render_outline(study: StudySpec, trials: int, out: TextIO, *, color: bool = False) -> None:
+    """Print the :func:`outline` of a run of ``study``."""
     style = Style(color)
-    lines, warnings = outline(spec, trials, fixed)
+    lines, warnings = outline(study, trials)
     for line in lines:
         print(printable(line), file=out)
     for warning in warnings:

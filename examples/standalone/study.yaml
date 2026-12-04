@@ -1,0 +1,5 @@
+# Search the cell size of problem.yaml with Optuna's sampler, 20 trials in all.
+schema_version: k4opt.study/v1alpha1
+problem: problem.yaml
+optimization:
+  trials: 20

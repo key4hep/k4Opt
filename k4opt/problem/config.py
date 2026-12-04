@@ -1,5 +1,9 @@
 """Loading and validation of the problem YAML document (``k4opt.problem/v1alpha1``).
 
+A problem file is composed first (``!include``, ``!join``: :func:`k4opt.yamlio.compose`) in its
+workspace (:mod:`k4opt.workspace`), whose root every relative path of the problem is relative to;
+the composed document is validated as one, and an error names the file a value came from.
+
 :func:`parse_problem` makes the checks that need no Key4hep, in two phases: each section on its
 own (shape, types, ranges, syntactic duplicates), then across sections: where each parameter
 sends its value, the executors and options of each sample's stages (its own, or the shared
@@ -16,15 +20,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-import yaml
-
+from k4opt import ddsim, k4run
+from k4opt.errors import ConfigError
 from k4opt.geometry import AmbiguousTargetError, GeometrySource, TargetError
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem._evaluators import _evaluators
 from k4opt.problem._fields import (
     _choice,
     _fail,
-    _integer,
     _mapping,
     _number,
     _optional_text,
@@ -40,18 +43,17 @@ from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import (
     SCHEMA_VERSION,
     Constraint,
+    Criteria,
     Direction,
     EvaluatorSpec,
-    Level,
     MetricRef,
     Objective,
-    Parameter,
     ProblemSpec,
     ResolvedProblem,
     Sample,
-    fixed_events,
 )
-from k4opt.yamlio import UniqueKeyLoader
+from k4opt.workspace import check_reference, find_root
+from k4opt.yamlio import Composed, Source, compose
 
 _TOP_KEYS = (
     "schema_version",
@@ -64,7 +66,6 @@ _TOP_KEYS = (
     "evaluators",
     "objectives",
     "constraints",
-    "optimization",
 )
 _REQUIRED_TOP = (
     "schema_version",
@@ -77,43 +78,61 @@ _DIRECTIONS = ("minimize", "maximize")
 _SCHEMA_FAMILY = "k4opt.problem/"
 
 
-def load_problem(path: str | os.PathLike[str]) -> ProblemSpec:
+def load_problem(
+    path: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
+) -> ProblemSpec:
     """Read the UTF-8 YAML file ``path``, validate it and resolve its geometry destinations.
 
-    The geometry is located in the active k4geo tree (``$K4GEO`` for a relative path) and discovered
-    once; every ``geometry`` destination of a parameter must then select exactly one attribute of
-    it, and no two the same. Raises :class:`ProblemConfigError` for an invalid document or an
-    unresolvable target and :class:`~k4opt.geometry.GeometryError` when the geometry itself cannot
-    be located or read."""
-    return resolve_problem(path).spec
+    The file is composed in the workspace of ``root``, found from the file when not given
+    (:func:`k4opt.workspace.find_root`). The geometry is located in the active k4geo tree
+    (``$K4GEO`` for a relative path) and discovered once; every ``geometry`` destination of a
+    parameter must then select exactly one attribute of it, and no two the same. Raises
+    :class:`ProblemConfigError` for an invalid document or an unresolvable target and
+    :class:`~k4opt.geometry.GeometryError` when the geometry itself cannot be located or read."""
+    return resolve_problem(path, root).spec
 
 
-def resolve_problem(path: str | os.PathLike[str]) -> ResolvedProblem:
-    """:func:`load_problem`, keeping what it resolved: the discovered geometry and the attribute
-    each parameter sets."""
+def resolve_problem(
+    path: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
+) -> ResolvedProblem:
+    """:func:`load_problem`, keeping what it resolved: the workspace root, the files the problem
+    was composed of, the discovered geometry and the attribute each parameter sets."""
     problem_path = Path(path).expanduser()
-    return _resolve_geometry(read_problem(problem_path), problem_path)
+    base = find_root(problem_path) if root is None else Path(root)
+    spec, sources = _read(problem_path, base)
+    return _resolve_geometry(spec, problem_path, base, sources)
 
 
-def read_problem(path: str | os.PathLike[str]) -> ProblemSpec:
-    """Read the UTF-8 YAML file ``path`` and validate it, as :func:`parse_problem` does: no geometry
-    is read, so no Key4hep is needed, and a geometry destination that does not resolve is not
-    noticed. Raises :class:`ProblemConfigError` for an invalid document."""
+def read_problem(
+    path: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
+) -> ProblemSpec:
+    """Read the UTF-8 YAML file ``path`` and validate it, as :func:`parse_problem` does: no
+    geometry is read, so no Key4hep is needed, and a geometry destination that does not resolve
+    is not noticed. Composed in the workspace of ``root``, found from the file when not given.
+    Raises :class:`ProblemConfigError` for an invalid document."""
     problem_path = Path(path).expanduser()
-    if not problem_path.is_file():
-        raise ProblemConfigError(f"{problem_path}: problem file not found")
+    return _read(problem_path, find_root(problem_path) if root is None else Path(root))[0]
+
+
+def _read(path: Path, root: Path) -> tuple[ProblemSpec, tuple[Source, ...]]:
+    """The problem of the file ``path``, composed in the workspace of ``root``, and the files it
+    was composed of; an error names the file a value comes from."""
+    if not path.is_file():
+        raise ProblemConfigError(f"{path}: problem file not found")
     try:
-        text = problem_path.read_bytes().decode("utf-8")
-        data = yaml.load(text, Loader=UniqueKeyLoader)
-    except UnicodeDecodeError as exc:
-        raise ProblemConfigError(f"{problem_path}: not valid UTF-8: {exc}") from exc
-    except OSError as exc:
-        raise ProblemConfigError(f"{problem_path}: cannot read: {exc}") from exc
-    except yaml.YAMLError as exc:
-        raise ProblemConfigError(f"{problem_path}: invalid YAML: {exc}") from exc
+        composed = compose(path, root)
+    except ConfigError as exc:
+        raise ProblemConfigError(str(exc)) from None
+    return _parsed(composed, path), composed.sources
+
+
+def _parsed(composed: Composed, path: Path) -> ProblemSpec:
+    try:
+        return _parse(composed.data, path)
+    except ProblemConfigError as exc:
+        raise ProblemConfigError(f"{path}: {exc}{composed.located(exc.path)}") from exc
     except RecursionError as exc:
-        raise ProblemConfigError(f"{problem_path}: YAML is nested too deeply") from exc
-    return parse_problem(data, source=problem_path)
+        raise ProblemConfigError(f"{path}: document is nested too deeply") from exc
 
 
 def parse_problem(data: object, *, source: str | os.PathLike[str] | None = None) -> ProblemSpec:
@@ -133,7 +152,9 @@ def parse_problem(data: object, *, source: str | os.PathLike[str] | None = None)
         raise ProblemConfigError(f"{where}document is nested too deeply") from exc
 
 
-def _resolve_geometry(spec: ProblemSpec, problem_path: Path) -> ResolvedProblem:
+def _resolve_geometry(
+    spec: ProblemSpec, problem_path: Path, root: Path, sources: tuple[Source, ...]
+) -> ResolvedProblem:
     """``spec`` with its geometry discovered once and every geometry destination resolved, each
     to an attribute of its own."""
     source = GeometrySource(spec.geometry)
@@ -168,7 +189,9 @@ def _resolve_geometry(spec: ProblemSpec, problem_path: Path) -> ResolvedProblem:
             )
         first[attribute] = parameter.name
         targets.append(target)
-    return ResolvedProblem(spec, problem_path.absolute(), source, catalog, tuple(targets))
+    return ResolvedProblem(
+        spec, problem_path.absolute(), root, source, catalog, tuple(targets), sources
+    )
 
 
 # --- sections --------------------------------------------------------------------------
@@ -199,11 +222,7 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     parameters = _destinations(declared, samples, places, evaluators)
     _check_options(samples, places, parameters)
     _check_pipeline(samples, places, evaluators, parameters)
-    optimization = (
-        _optimization(top["optimization"], parameters, objectives, evaluators, samples)
-        if "optimization" in top
-        else None
-    )
+    _check_paths(samples)
     return ProblemSpec(
         name=name,
         geometry=geometry,
@@ -213,8 +232,36 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
         objectives=objectives,
         constraints=constraints,
         timeout=_seconds(top["timeout"], "timeout") if "timeout" in top else None,
-        optimization=optimization,
     )
+
+
+def _check_paths(samples: Mapping[str, Sample]) -> None:
+    """Each path of a stage that is read from the workspace when relative (a stage's ``file``, a
+    file a ddsim option names, a reconstruction's ``directory``, its ``options`` without one, its
+    ``data``) is a workspace reference: relative without ``..``, or absolute, ``~`` or
+    ``$VARIABLE`` for data elsewhere (:func:`k4opt.workspace.check_reference`)."""
+    for name, sample in samples.items():
+        for stage_name, stage in sample.stages.items():
+            path = f"samples.{name}.{stage_name}"
+            found: list[tuple[str, object]] = []
+            if stage.file is not None:
+                found.append(("file", stage.file))
+            options = stage.options
+            found += [(key, options[key]) for key in ddsim.FILE_OPTIONS if key in options]
+            if stage.executor == "k4run":
+                if k4run.DIRECTORY in options:
+                    found.append((k4run.DIRECTORY, options[k4run.DIRECTORY]))
+                else:
+                    files = k4run.options_files(options)
+                    found += [(f"{k4run.OPTIONS}[{i}]", item) for i, item in enumerate(files)]
+                data = k4run.data_arguments(options)
+                found += [(f"data.{key}", value) for key, value in data.items()]
+            for key, value in found:
+                if not isinstance(value, str):
+                    continue  # its own checks say what it must be
+                problem = check_reference(value, external=True)
+                if problem is not None:
+                    raise _fail(f"{path}.{key}", f"{value!r} {problem}")
 
 
 def _check_version(value: object) -> None:
@@ -334,118 +381,24 @@ def _objective(item: object, path: str, evaluators: tuple[EvaluatorSpec, ...]) -
     )
 
 
-def _optimization(
-    raw: object,
-    parameters: tuple[Parameter, ...],
-    objectives: tuple[Objective, ...],
-    evaluators: tuple[EvaluatorSpec, ...],
-    samples: Mapping[str, Sample],
-) -> Level | None:
-    """The levels of a nested optimization, the top one first; ``None`` for a block without
-    ``inner``, which is an ordinary optimization, as without the block. Every parameter is in
-    the ``parameters`` of exactly one level; the best trial of each inner study is evaluated
-    again on new events, so the samples must make theirs from seeds."""
-    top = _level(raw, "optimization", parameters, objectives, evaluators)
-    seen: dict[str, str] = {}
-    level: Level | None = top
-    path = "optimization"
-    while level is not None:
-        for name in level.parameters:
-            if name in seen:
-                raise _fail(
-                    f"{path}.parameters",
-                    f"{name!r} is in {seen[name]}.parameters too; each parameter is searched at "
-                    "one level",
-                )
-            seen[name] = path
-        level, path = level.inner, f"{path}.inner"
-    missing = [parameter.name for parameter in parameters if parameter.name not in seen]
-    if missing:
-        raise _fail(
-            "optimization",
-            f"the parameter(s) {', '.join(missing)} are in no level; list each parameter in the "
-            "parameters of the level that searches it",
-        )
-    if top.inner is None:
-        return None
-    reason = fixed_events(samples)
-    if reason is not None:
-        raise _fail(
-            "optimization.inner",
-            f"the best trial of each inner study is evaluated again on new events, but {reason}",
-        )
-    return top
-
-
-def _level(
-    raw: object,
-    path: str,
-    parameters: tuple[Parameter, ...],
-    objectives: tuple[Objective, ...],
-    evaluators: tuple[EvaluatorSpec, ...],
-) -> Level:
-    """One level of ``optimization`` at ``path``, and those below it."""
-    m = _mapping(raw, path, ("parameters", "trials", "objective", "inner"), ("parameters",))
-    top = path == "optimization"
-    if top and "trials" in m:
-        raise _fail(
-            f"{path}.trials",
-            "the top level's trials are how long a run goes on; give them on the command line "
-            "(k4opt optimize --trials N), where a resume can add more",
-        )
-    if top and "objective" in m:
-        raise _fail(
-            f"{path}.objective",
-            "the problem's objectives judge the top level; objective: says how an inner level "
-            "picks the best trial of each of its studies",
-        )
-    if not top and "trials" not in m:
-        raise _fail(
-            path,
-            "missing trials: how many trials each study of this level runs before its best is "
-            "chosen",
-        )
-    names = [parameter.name for parameter in parameters]
-    listed = _sequence(m["parameters"], f"{path}.parameters")
-    if not listed:
-        raise _fail(f"{path}.parameters", "must list at least one parameter")
-    for index, name in enumerate(listed):
-        where = f"{path}.parameters[{index}]"
-        if _text(name, where) not in names:
-            raise _fail(
-                where,
-                f"{name!r} is no parameter of the problem; its parameters are {', '.join(names)}",
-            )
-        if name in listed[:index]:
-            raise _fail(where, f"{name!r} is listed twice")
-    return Level(
-        tuple(listed),
-        None if top else _integer(m["trials"], f"{path}.trials", minimum=1),
-        None if top else _level_objective(m.get("objective"), path, objectives, evaluators),
-        _level(m["inner"], f"{path}.inner", parameters, objectives, evaluators)
-        if "inner" in m
-        else None,
-    )
-
-
-def _level_objective(
-    raw: object, path: str, objectives: tuple[Objective, ...], evaluators: tuple[EvaluatorSpec, ...]
-) -> Objective:
-    """What picks the best trial of each study of the level at ``path``: one of the problem's
-    objectives, by label or metric, or any metric of an evaluation, with its direction; the
-    problem's objective if it has one and none is named."""
+def objective_of(spec: ProblemSpec, raw: object, path: str) -> Objective:
+    """The objective ``raw`` names at ``path`` of a document about ``spec`` (a study's level):
+    one of the problem's objectives, by label or metric, or any metric of an evaluation of the
+    problem, with its direction; the problem's objective if it has one and ``raw`` is ``None``.
+    Raises :class:`ProblemConfigError`."""
+    objectives = spec.objectives
     labels = ", ".join(objective.label for objective in objectives)
     if raw is None:
         if len(objectives) == 1:
             return objectives[0]
         raise _fail(
             path,
-            f"the problem has the objectives {labels}; say which one picks the best trial of "
-            "each study of this level (objective: METRIC or LABEL), or give one of any metric "
-            "(objective: {evaluator, sample, stage, metric, direction})",
+            f"the problem has the objectives {labels}; say which one (objective: METRIC or "
+            "LABEL), or give one of any metric (objective: {evaluator, sample, stage, metric, "
+            "direction})",
         )
     if not isinstance(raw, str):
-        return _objective(raw, f"{path}.objective", evaluators)
+        return _objective(raw, f"{path}.objective", spec.evaluators)
     found = [o for o in objectives if o.label == raw] or [o for o in objectives if o.metric == raw]
     if len(found) == 1:
         return found[0]
@@ -460,6 +413,20 @@ def _level_objective(
         f"{raw!r} is no objective of the problem ({labels}); name one by its metric or label, or "
         "give one of any metric (objective: {evaluator, sample, stage, metric, direction})",
     )
+
+
+def criteria_of(spec: ProblemSpec, data: object, path: str = "criteria") -> Criteria:
+    """The criteria a record holds (:meth:`Criteria.to_dict`), each a metric of an evaluation of
+    ``spec``. Raises :class:`ProblemConfigError`."""
+    m = _mapping(data, path, ("objectives", "constraints"), ("objectives", "constraints"))
+    objectives = tuple(
+        _objective(item, f"{path}.objectives[{index}]", spec.evaluators)
+        for index, item in enumerate(_sequence(m["objectives"], f"{path}.objectives"))
+    )
+    if not objectives:
+        raise _fail(f"{path}.objectives", "must list at least one objective")
+    constraints = _constraints(m["constraints"], spec.evaluators) if m["constraints"] else ()
+    return Criteria(objectives, constraints)
 
 
 def _constraints(raw: object, evaluators: tuple[EvaluatorSpec, ...]) -> tuple[Constraint, ...]:

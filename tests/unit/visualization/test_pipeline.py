@@ -32,7 +32,7 @@ from k4opt.visualization import (
 )
 from k4opt.visualization.graph import _loop
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "problem"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 GRAPHVIZ = pytest.mark.skipif(shutil.which("dot") is None, reason="Graphviz is not installed")
 SAMPLES = ("gamma_50gev", "pi0_50gev")
 RESIDUAL = "calo.photon/simulation/ecal_barrel.angular_residual"

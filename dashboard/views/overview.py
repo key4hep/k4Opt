@@ -15,7 +15,6 @@ from k4opt.visualization import (
     GraphNode,
     TaskGraph,
     collapsed,
-    names,
     pipeline_figure,
     task_graph,
 )
@@ -258,7 +257,7 @@ def _problem(results: StudyResults) -> None:
     """The parameters, objectives and constraints in one card, a column each: an item a line, its
     name with what it is in badges, and under it what else the problem says of it."""
     spec = results.problem
-    called, shown = names(spec), tables.units(results)
+    called, shown = results.names, tables.units(results)
     with st.container(border=True):
         columns = st.columns(3 if spec.constraints else 2, gap="large")
         with columns[0]:

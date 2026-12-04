@@ -28,7 +28,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.problem import Names, Parameter, names
+from k4opt.problem import Names, Parameter
 from k4opt.visualization.errors import VisualizationError
 from k4opt.visualization.trials import (
     _COLORS,
@@ -55,7 +55,7 @@ def parallel_figure(
     have, and for values of one recorded in different units."""
     shade = _objective(results, objective)
     spec = results.problem
-    called = names(spec)
+    called = results.names
     drawn = [t for t in results.trials if t.outcome == "feasible"]
     left_out = Counter(t.outcome for t in results.trials if t.outcome != "feasible")
     dimensions: list[dict[str, Any]] = [_dimension(p, drawn, called) for p in searched(results)]
@@ -132,7 +132,7 @@ def slice_figure(
     drawn, left_out = _valid(results, axis)
     unit = _unit(axis, drawn)
     parameters = searched(results)
-    called = names(results.problem)
+    called = results.names
     columns, rows = _grid(len(parameters))
     figure = make_subplots(
         rows=rows, cols=columns, shared_yaxes=True, horizontal_spacing=0.03, vertical_spacing=0.18
@@ -210,7 +210,7 @@ def rank_figure(
     signed = {t.number: axis.signed(t) for t in feasible}
     others = max(len(feasible) - 1, 1)
     rank = {n: sum(v < s for s in signed.values()) / others for n, v in signed.items()}
-    called = names(results.problem)
+    called = results.names
     pairs = list(combinations(parameters, 2))
     columns, rows = _grid(len(pairs))
     figure = make_subplots(rows=rows, cols=columns, horizontal_spacing=0.08, vertical_spacing=0.18)

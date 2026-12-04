@@ -47,7 +47,7 @@ def test_load_resolves_a_constant(tmp_path: Path, problem_doc: dict[str, Any]) -
     assert target.line is not None
     assert problem.source == GeometrySource(MINI_COMPACT)
     assert problem.path == tmp_path / "problem.yaml"
-    assert problem.directory == tmp_path
+    assert problem.root == tmp_path  # no marker: the directory of the problem
 
 
 def test_load_resolves_a_structured_target(tmp_path: Path, problem_doc: dict[str, Any]) -> None:

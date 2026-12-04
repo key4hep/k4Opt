@@ -1,6 +1,6 @@
-"""Command-line interface of the problem component: ``k4opt evaluate``.
+"""Command-line interface of the execution component: ``k4opt evaluate``.
 
-    k4opt evaluate PROBLEM --evaluator FILE.py:Class [--evaluator ...] [--param NAME=VALUE ...]
+    k4opt evaluate PROBLEM [--evaluator FILE.py:Class ...] [--param NAME=VALUE ...]
         [--input SAMPLE/STAGE=FILE ...] [--replicate N] [--workers N|auto|inline]
         (--output DIR | --dry-run)
 
@@ -48,13 +48,14 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     evaluate.add_argument(
         "--evaluator",
         action="append",
-        required=True,
+        default=[],
         metavar="FILE.py:Class",
         help=(
-            "an evaluator to measure with, a file and class or package.module:Class; repeat it "
-            "for each evaluator the problem names, whose name and version it must have, once "
-            "however often the problem binds it. The file is executed, e.g. "
-            "examples/evaluators/calo_photon.py:CaloPhoton"
+            "the class of an evaluator whose entries in the problem name no implementation, a "
+            "file and class (relative to the current directory) or package.module:Class; once "
+            "for each such evaluator, whose name and version it must have, however often the "
+            "problem binds it. The file is executed. An evaluator whose entries name their "
+            "implementation is measured by that one alone"
         ),
     )
     evaluate.add_argument(

@@ -15,7 +15,7 @@ then is the strategy told (:func:`feedback`): a trial the ledger holds ended is 
 told twice, since a strategy is made anew whenever the study opens and told every proposal and
 ending the ledger holds, in the order they were written (:func:`replay`), and one the ledger does
 not hold ended is settled again by the next session, from its record. Each gives the trial as
-:func:`~k4opt.optimization.load_study` reads it back.
+:func:`~k4opt.optimization.load_results` reads it back.
 
 A strategy that keeps a state of its own (:mod:`._checkpoint`) commits it as it goes
 (:meth:`OpenStudy.decided`, :meth:`OpenStudy.commit`): with each decision, and once it took what
@@ -437,7 +437,7 @@ def close_interrupted(study: OpenStudy, number: int, output: Path) -> None:
 def check_trials(study: OpenStudy) -> list[TrialResult]:
     """Every trial of a study a session opens again, by number, as it reads back, before
     anything changes: refuse if a trial directory belongs to no trial, or if a trial does not
-    hold up as :func:`~k4opt.optimization.load_study` checks it (its record is gone or was
+    hold up as :func:`~k4opt.optimization.load_results` checks it (its record is gone or was
     changed, is not the one the ledger names, or is not made for it)."""
     entries = study.ledger.ledger.entries
     known = {trial_directory(entry.number) for entry in entries}

@@ -17,10 +17,11 @@ from typing import Any
 
 import pytest
 
-from k4opt.optimization import load_study, optimize
+from k4opt.optimization import load_results
 from k4opt.problem import load_problem
 from tests.support.evaluators import trade_off
 from tests.support.stack import alive, eventually
+from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import PROBE, evaluator_from
 
 optuna = pytest.importorskip("optuna")
@@ -62,7 +63,7 @@ def driven(problem: Path, output: Path, seed: int) -> dict[int, dict[str, Any]]:
     spec = load_problem(problem)
     space = search_space(spec)
     directions = [objective.direction for objective in spec.objectives]
-    trials = {trial.number: trial for trial in load_study(output).trials}
+    trials = {trial.number: trial for trial in load_results(output).trials}
 
     def outcome(number: int) -> tuple[list[float] | None, dict[str, float]]:
         trial = trials[number]
@@ -123,8 +124,8 @@ def test_tpe_proposes_as_its_ledger_drives_it_one_trial_after_another(
         constraints=[A_MAX],
     )
     output, seed = tmp_path / "s", 17
-    optimize(problem, [trade_off()], output, trials=12, seed=seed)
-    report = optimize(problem, [trade_off()], output, trials=4, resume=True)
+    optimize_problem(problem, [trade_off()], output, trials=12, seed=seed)
+    report = optimize_problem(problem, [trade_off()], output, more=4, resume=True)
     assert proposals(output) == driven(problem, output, seed)
     # every kind of outcome, so that the comparison means much
     assert {t.outcome for t in report.trials} == {"feasible", "infeasible", "invalid"}
@@ -174,7 +175,7 @@ def test_tpe_proposes_as_its_ledger_drives_it_with_trials_ending_out_of_order_an
     assert all(eventually(lambda pid=pid: not alive(pid)) for pid in workers)
     (output / ".lock").unlink()  # nothing works on the study any more
     monkeypatch.setenv("PYTEST_K4OPT_PROBE", json.dumps({"marks": str(marks)}))
-    report = optimize(problem, [probe], output, trials=4, resume=True, workers=2)
+    report = optimize_problem(problem, [probe], output, more=4, resume=True, workers=2)
     assert proposals(output) == driven(problem, output, seed)
     at = ended(output)
     assert at[1] < at[0]  # told in the order they ended, not by number

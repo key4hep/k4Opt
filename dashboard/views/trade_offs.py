@@ -11,7 +11,7 @@ import streamlit as st
 
 from k4opt.errors import K4OptError
 from k4opt.optimization import RULE_KINDS, Rule, StudyResults, TradeOffs, trade_offs
-from k4opt.visualization import names, trials_figure
+from k4opt.visualization import trials_figure
 
 import labels
 import tables
@@ -66,7 +66,7 @@ def _trade_offs(results: StudyResults) -> TradeOffs | None:
     if key not in state:
         state[key] = linked
     outcome = {t.number: t.outcome for t in results.trials}
-    called, shown = names(results.problem), tables.units(results)
+    called, shown = results.names, tables.units(results)
     with st.container(border=True):
         st.markdown("**Compare against a trial**")
         reference = st.selectbox(
@@ -168,7 +168,7 @@ def _matches(results: StudyResults, found: TradeOffs, *, noisy: bool) -> None:
     """How many trials meet the trade-off, and each with how it changed; why none, if none."""
     reference = found.reference.number
     if not found.matches:
-        called = names(results.problem)
+        called = results.names
         hardest = ", ".join(
             f"{labels.plain(called.objective(label))} excludes {count}"
             for label, count in sorted(found.excludes.items(), key=lambda item: -item[1])

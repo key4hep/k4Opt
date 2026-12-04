@@ -13,14 +13,16 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.optimization import EXHAUSTED, load_strategy, load_study, optimize
+from k4opt.optimization import EXHAUSTED, load_results, load_strategy
 from tests.support.evaluators import trade_off
-from tests.support.studies import mini_environment
+from tests.support.studies import budget, mini_environment, optimize_problem
 from tests.unit.examples.test_compass import context, drive, radii
 from tests.unit.optimization.conftest import problem_document
 from tests.unit.optimization.test_custom_strategy import strategy_file
 
-EVOLUTION = Path(__file__).resolve().parents[3] / "examples" / "strategies" / "evolution.py"
+EVOLUTION = (
+    Path(__file__).resolve().parents[3] / "examples" / "workspace" / "strategies" / "evolution.py"
+)
 SETTINGS = yaml.safe_load(EVOLUTION.with_suffix(".yaml").read_text())
 
 
@@ -88,11 +90,11 @@ def test_a_study_stopped_and_resumed_goes_on_as_if_never_stopped(
     problem.write_text(yaml.safe_dump(problem_document()), encoding="utf-8")
 
     def study(output: Path, trials: int, resume: bool = False) -> Any:
-        return optimize(
+        return optimize_problem(
             problem,
             [trade_off()],
             output,
-            trials=trials,
+            **budget(trials, resume),
             strategy=evolution,
             strategy_settings=SETTINGS,
             resume=resume,
@@ -101,8 +103,8 @@ def test_a_study_stopped_and_resumed_goes_on_as_if_never_stopped(
     study(tmp_path / "clean", 8)
     study(tmp_path / "s", 3)
     study(tmp_path / "s", 5, resume=True)
-    candidates = [t.candidate for t in load_study(tmp_path / "s").trials]
-    assert candidates == [t.candidate for t in load_study(tmp_path / "clean").trials]
+    candidates = [t.candidate for t in load_results(tmp_path / "s").trials]
+    assert candidates == [t.candidate for t in load_results(tmp_path / "clean").trials]
 
 
 @pytest.mark.parametrize(

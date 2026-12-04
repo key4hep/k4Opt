@@ -18,7 +18,7 @@ from k4opt.evaluation import (
 )
 from tests.support import simulation
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "evaluators"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "evaluators"
 
 
 def example(file: str, name: str) -> Any:

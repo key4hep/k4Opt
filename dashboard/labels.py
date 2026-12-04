@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from k4opt.optimization import StudyResults
-from k4opt.visualization import TRIAL, names
+from k4opt.visualization import TRIAL
 
 _MARKDOWN = re.compile(r"([\\`*_\[\]<>~$|])")  # what formats, links or embeds within a line
 
@@ -119,7 +119,7 @@ def axis(key: str, results: StudyResults) -> str:
     kind, _, name = key.partition(":")
     if not name:
         return key
-    called = names(results.problem)
+    called = results.names
     return f"{called.objective(name) if kind == 'objective' else called.parameter(name)} · {kind}"
 
 

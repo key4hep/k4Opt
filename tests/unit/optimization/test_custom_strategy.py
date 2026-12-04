@@ -22,15 +22,16 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.optimization import OptimizationError, load_strategy, load_study, optimize
+from k4opt.optimization import OptimizationError, load_results, load_strategy
 from k4opt.optimization._custom import Custom
 from tests.support.evaluators import TRADE_OFF, candidate_check, cell_count, trade_off
 from tests.support.stack import alive, eventually
+from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import GUN, PROBE, RADIUS, endings, evaluator_from
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-COMPASS = REPOSITORY / "examples" / "strategies" / "compass.py"
-SETTINGS = REPOSITORY / "examples" / "strategies" / "compass.yaml"
+COMPASS = REPOSITORY / "examples" / "workspace" / "strategies" / "compass.py"
+SETTINGS = REPOSITORY / "examples" / "workspace" / "strategies" / "compass.yaml"
 INVALID_BELOW = {"name": "test.trade_off", "version": "1", "settings": {"invalid_below": 250.0}}
 
 RECORDER = """
@@ -160,7 +161,7 @@ def test_the_compass_search_searches_by_what_it_measured_and_ends_by_itself(
     argv = ("--evaluator", TRADE_OFF, "--strategy", strategy, "--strategy-settings", str(SETTINGS))
     code, _, err = cli("optimize", str(problem), *argv, "--trials", "30", "--output", str(output))
     assert code == 0, err
-    study = load_study(output)
+    study = load_results(output)
     assert study.exhausted and len(study.trials) < 30  # it ended by itself
     radii = [t.candidate[RADIUS] for t in study.trials]
     assert len(set(radii)) == len(radii)  # never the same point twice
@@ -216,7 +217,7 @@ def test_it_is_told_what_was_measured_and_never_a_value_no_evaluation_produced(
     )
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
     radii = [150.0, 300.0, 350.0, 500.0, 700.0]  # invalid, rejected, feasible, not, malformed
-    optimize(
+    optimize_problem(
         problem,
         [trade_off(), candidate_check()],
         tmp_path / "s",
@@ -299,11 +300,11 @@ def test_a_reopened_strategy_is_told_every_call_again_in_order_after_the_study_w
         ("proposed", 3),
     ]
     monkeypatch.setenv("PYTEST_K4OPT_PROBE", json.dumps({"marks": str(marks)}))
-    report = optimize(
+    report = optimize_problem(
         problem,
         [probe],
         output,
-        trials=2,
+        more=2,
         resume=True,
         workers=2,
         strategy=load_strategy(f"{code}:Recorder"),
@@ -349,7 +350,7 @@ def test_a_file_a_setting_names_is_identified_by_its_content_and_watched(
     prompted = load_strategy(f"{code}:Prompted")
     problem, output = write_problem(), tmp_path / "s"
     settings = {"prompt": "prompts/agent.md", "scale": 10.0}  # relative to where it runs
-    report = optimize(
+    report = optimize_problem(
         problem, [trade_off()], output, trials=3, strategy=prompted, strategy_settings=settings
     )
     assert [t.candidate[RADIUS] for t in report.trials] == [240.0, 241.0, 242.0]
@@ -362,11 +363,11 @@ def test_a_file_a_setting_names_is_identified_by_its_content_and_watched(
     # another prompt is another study
     (tmp_path / "prompts" / "agent.md").write_text("propose boldly")
     with pytest.raises(OptimizationError, match="its strategy's prompt is not the file the study"):
-        optimize(
+        optimize_problem(
             problem,
             [trade_off()],
             output,
-            trials=1,
+            more=1,
             resume=True,
             strategy=prompted,
             strategy_settings=settings,
@@ -396,7 +397,7 @@ def test_a_strategy_whose_code_or_file_changes_during_a_session_is_asked_nothing
     prompted = load_strategy(f"{code}:Prompted")
     output = tmp_path / "s"
     with pytest.raises(OptimizationError, match=message):
-        optimize(
+        optimize_problem(
             write_problem(),
             [trade_off()],
             output,
@@ -472,7 +473,7 @@ def test_a_file_setting_must_be_given_for_the_study_to_identify_what_it_reads(
     problem, output = write_problem(), tmp_path / "s"
     message = r"give its file settings prompt in its settings: the file each names, or null"
     with pytest.raises(OptimizationError, match=message):
-        optimize(problem, [trade_off()], output, trials=1, strategy=strategy)
+        optimize_problem(problem, [trade_off()], output, trials=1, strategy=strategy)
     assert not output.exists()
     # given, it is identified; given as null, there is no file to identify
     assert Custom.of(strategy, {"prompt": None}).files == {}
@@ -489,7 +490,7 @@ def test_settings_that_look_like_a_credential_are_refused_before_anything_is_cre
     with pytest.raises(
         OptimizationError, match=r"its setting api_key looks like it holds a secret"
     ):
-        optimize(
+        optimize_problem(
             write_problem(),
             [trade_off()],
             tmp_path / "s",
@@ -506,15 +507,15 @@ def test_a_key_rotated_between_two_sessions_does_not_refuse_the_resume(
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
     problem, output, settings = write_problem(), tmp_path / "s", {"radii": [200.0, 300.0]}
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-first-key-0123456789")
-    optimize(
+    optimize_problem(
         problem, [trade_off()], output, trials=1, strategy=recorder, strategy_settings=settings
     )
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-second-key-9876543210")
-    report = optimize(
+    report = optimize_problem(
         problem,
         [trade_off()],
         output,
-        trials=1,
+        more=1,
         resume=True,
         strategy=recorder,
         strategy_settings=settings,
@@ -602,7 +603,7 @@ def test_what_cannot_run_a_strategy_of_ones_own_is_refused_before_anything_is_cr
     ]
     for kwargs, message in cases:
         with pytest.raises(OptimizationError, match=message):
-            optimize(problem, [trade_off()], output, trials=1, **kwargs)
+            optimize_problem(problem, [trade_off()], output, trials=1, **kwargs)
         assert not output.exists(), kwargs
 
 
@@ -640,7 +641,7 @@ def test_a_problem_with_inner_levels_is_refused_for_a_strategy_of_ones_own(
     path.write_text(yaml.safe_dump(document))
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
     with pytest.raises(OptimizationError, match="runs a problem without inner levels, for now"):
-        optimize(
+        optimize_problem(
             path,
             [cell_count(), trade_off()],
             tmp_path / "s",
@@ -660,12 +661,12 @@ def test_a_resume_is_given_the_same_strategy_and_settings_or_refused(
     changed = load_strategy(f"{other}:Recorder")
     renamed = strategy_file(tmp_path / "renamed", RECORDER.replace("class Recorder", "class Other"))
     problem, output, settings = write_problem(), tmp_path / "s", {"radii": [200.0, 300.0, 400.0]}
-    optimize(
+    optimize_problem(
         problem, [trade_off()], output, trials=1, strategy=recorder, strategy_settings=settings
     )
 
     def resume(**kwargs: Any) -> Any:
-        return optimize(problem, [trade_off()], output, trials=1, resume=True, **kwargs)
+        return optimize_problem(problem, [trade_off()], output, more=1, resume=True, **kwargs)
 
     cases: list[tuple[dict[str, Any], str]] = [
         ({}, "it was made with a strategy of its own, Recorder: give it again"),
@@ -705,16 +706,16 @@ def test_a_resume_with_settings_of_other_json_types_is_refused(
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
     problem, output = write_problem(), tmp_path / "s"
     settings = {"radii": [200.0, 300.0], "batch": 1}
-    optimize(
+    optimize_problem(
         problem, [trade_off()], output, trials=1, strategy=recorder, strategy_settings=settings
     )
     assert changed == settings  # equal to Python, other JSON: another strategy's settings
     with pytest.raises(OptimizationError, match="its strategy's settings are"):
-        optimize(
+        optimize_problem(
             problem,
             [trade_off()],
             output,
-            trials=1,
+            more=1,
             resume=True,
             strategy=recorder,
             strategy_settings=changed,
@@ -726,16 +727,16 @@ def test_a_study_of_the_grid_is_not_resumed_with_a_strategy_of_ones_own(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
-    optimize(
+    optimize_problem(
         problem, [trade_off()], output, trials=1, strategy="grid", grid={RADIUS: [300.0, 400.0]}
     )
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
     with pytest.raises(OptimizationError, match="made with the strategy grid, not one of its own"):
-        optimize(
+        optimize_problem(
             problem,
             [trade_off()],
             output,
-            trials=1,
+            more=1,
             resume=True,
             strategy=recorder,
             strategy_settings={"radii": [500.0]},
@@ -772,7 +773,7 @@ def test_a_strategy_that_cannot_say_whether_it_is_exhausted_stops_the_study(
     failing = load_strategy(f"{strategy_file(tmp_path / 'code', FAILING)}:Failing")
     message = rf"could not say whether it is exhausted: {error}: invalid optimizer state"
     with pytest.raises(OptimizationError, match=message):  # an error, not "nothing said"
-        optimize(
+        optimize_problem(
             write_problem(),
             [trade_off()],
             tmp_path / "s",
@@ -812,13 +813,15 @@ def test_a_search_that_ends_with_its_last_result_is_kept_exhausted(
     stopping = load_strategy(f"{strategy_file(tmp_path / 'code', STOPPING)}:Stopping")
     problem, output = write_problem(), tmp_path / "s"
     # its one trial is all the session asks for: it is never asked again, yet ended its search
-    report = optimize(problem, [trade_off()], output, trials=1, strategy=stopping)
-    assert report.exhausted and load_study(output).exhausted
+    report = optimize_problem(problem, [trade_off()], output, trials=1, strategy=stopping)
+    assert report.exhausted and load_results(output).exhausted
     events = [
         json.loads(line)["event"] for line in (output / "trials.jsonl").read_text().splitlines()
     ]
     assert events[-2:] == ["recorded", "exhausted"]
-    resumed = optimize(problem, [trade_off()], output, trials=1, resume=True, strategy=stopping)
+    resumed = optimize_problem(
+        problem, [trade_off()], output, more=1, resume=True, strategy=stopping
+    )
     assert resumed.exhausted and len(resumed.trials) == 1  # nothing more is proposed
 
 
@@ -879,20 +882,22 @@ def test_a_strategy_told_a_trial_after_its_prompt_changed_is_asked_nothing_more(
     problem, output = write_problem(), tmp_path / "s"
     settings = {"prompt": str(prompt)}
     with pytest.raises(OptimizationError, match=r"asked nothing more: its prompt .* changed since"):
-        optimize(problem, [editing], output, trials=1, strategy=reading, strategy_settings=settings)
+        optimize_problem(
+            problem, [editing], output, trials=1, strategy=reading, strategy_settings=settings
+        )
     # the trial is kept as it ended; that the search ended, decided from another prompt, is not
     assert endings(output) == ["recorded"]
     events = [
         json.loads(line)["event"] for line in (output / "trials.jsonl").read_text().splitlines()
     ]
-    assert "exhausted" not in events and not load_study(output).exhausted
+    assert "exhausted" not in events and not load_results(output).exhausted
     # with the prompt the study was made with, a resume goes on from the trial
     prompt.write_text("go on")
-    resumed = optimize(
+    resumed = optimize_problem(
         problem,
         [editing],
         output,
-        trials=0,
+        more=0,
         resume=True,
         strategy=reading,
         strategy_settings=settings,
@@ -909,7 +914,7 @@ def test_a_study_reads_back_without_its_strategy(
     code = strategy_file(tmp_path / "code", RECORDER, name="vanishing")
     recorder = load_strategy(f"{code}:Recorder")
     output = tmp_path / "s"
-    optimize(
+    optimize_problem(
         write_problem(),
         [trade_off()],
         output,
@@ -921,8 +926,8 @@ def test_a_study_reads_back_without_its_strategy(
     script = textwrap.dedent(
         f"""
         import json, sys
-        from k4opt.optimization import load_study
-        study = load_study({str(output)!r})
+        from k4opt.optimization import load_results
+        study = load_results({str(output)!r})
         print(json.dumps([len(study.trials), study.to_dict()["study"]["strategy"]["class"]]))
         assert not [name for name in sys.modules if name.startswith("k4opt_user_")]
         """

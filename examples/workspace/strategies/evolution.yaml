@@ -1,4 +1,4 @@
-# The settings of examples/strategies/evolution.py:OnePlusOne (--strategy-settings): recorded with
+# The settings of examples/workspace/strategies/evolution.py:OnePlusOne (--strategy-settings): recorded with
 # the study, and given again to resume it.
 seed: 7          # of the strategy's own random number generator
 sigma: 0.2       # the first step, a fraction of each parameter's range

@@ -11,7 +11,6 @@ from __future__ import annotations
 import streamlit as st
 
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.visualization import names
 
 import labels
 import tables
@@ -101,7 +100,7 @@ def _compare(results: StudyResults, number: int) -> None:
 
 
 def _sheet(results: StudyResults, trial: TrialResult) -> None:
-    called = names(results.problem)
+    called = results.names
     badges, action = st.columns([3, 2], vertical_alignment="center")
     with badges, st.container(horizontal=True, gap="small"):
         st.badge(trial.outcome, color=BADGES.get(trial.outcome, "red"))  # type: ignore[arg-type]
@@ -176,7 +175,7 @@ def _tuning(results: StudyResults, trial: TrialResult) -> None:
     on the study's events, the values it gives; and a way into that study."""
     inner = trial.inner
     assert inner is not None
-    called = names(results.problem)
+    called = results.names
     searched = ", ".join(called.parameter(name) for name in inner.scope.searched)
     st.markdown("**Tuned for this candidate**")
     found = tables.tuned(trial)

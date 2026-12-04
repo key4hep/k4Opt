@@ -26,10 +26,10 @@ from tests.support.geometry import CLD_COMPACT
 
 pytestmark = pytest.mark.integration
 
-EXAMPLE = EXAMPLES / "problem" / "cld-ecal-pi0-reco.yaml"
+EXAMPLE = EXAMPLES / "workspace" / "problems" / "cld-ecal-pi0-reco.yaml"
 EVALUATORS = (
-    f"{EXAMPLES / 'evaluators' / 'pfo_pi0.py'}:PfoPi0",
-    f"{EXAMPLES / 'evaluators' / 'ecal_channels.py'}:EcalChannels",
+    f"{EXAMPLES / 'workspace' / 'evaluators' / 'pfo_pi0.py'}:PfoPi0",
+    f"{EXAMPLES / 'workspace' / 'evaluators' / 'ecal_channels.py'}:EcalChannels",
 )
 EVENTS = 5
 

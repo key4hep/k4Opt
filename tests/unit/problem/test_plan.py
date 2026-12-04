@@ -4,14 +4,16 @@ whether the candidate's status depends on it (no Key4hep)."""
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
 from k4opt.evaluation import EvaluationContractError
+from k4opt.optimization import Level, StudySpec
+from k4opt.optimization._outline import level_costs
 from k4opt.problem import (
     EvaluatorSpec,
     GeometryDestination,
-    Level,
     MetricRef,
     Objective,
     Parameter,
@@ -29,7 +31,6 @@ from k4opt.problem.plan import (
     Task,
     TaskId,
     evaluator_task,
-    level_costs,
     plan_tasks,
     stage_task,
 )
@@ -281,8 +282,17 @@ def continuous(name: str, *targets: object) -> Parameter:
     return Parameter(name, "continuous", targets, bounds=(0.0, 1.0))  # type: ignore[arg-type]
 
 
-def costs_of(spec: ProblemSpec, trials: int, fixed: tuple[str, ...] = ()) -> dict[str, int]:
-    return {task.label: count for task, count in level_costs(spec, trials, fixed).items()}
+def costs_of(
+    spec: ProblemSpec | StudySpec, trials: int, fixed: tuple[str, ...] = ()
+) -> dict[str, int]:
+    """What a study of ``spec`` (a problem: its flat study) runs in ``trials`` trials, with the
+    parameters ``fixed`` held (at 0.5) and searched by no level."""
+    study = spec if isinstance(spec, StudySpec) else StudySpec.flat(spec)
+    held = dict.fromkeys(fixed, 0.5)
+    top = replace(study.optimization, parameters=study.parameters_of(0))
+    top = replace(top, parameters=tuple(n for n in top.parameters if n not in held))
+    study = replace(study, optimization=top, fixed=held)
+    return {task.label: count for task, count in level_costs(study, trials).items()}
 
 
 CELL = continuous("cell", GeometryDestination("cell"))
@@ -292,17 +302,18 @@ TUNED = Objective("tuned", "simulation", "m", "maximize", sample="gamma")
 COST = Objective("cost", "geometry", "c", "minimize")
 
 
-def problem(*parameters: Parameter, optimization: Level | None = None) -> ProblemSpec:
+def problem(*parameters: Parameter, optimization: Level | None = None) -> Any:
     """A simulation of ``gamma`` with an evaluator ``tuned`` of it, and ``cost`` of the candidate,
-    each the evaluation of an objective."""
-    return ProblemSpec(
+    each the evaluation of an objective; with ``optimization``, a study of it with those
+    levels."""
+    spec = ProblemSpec(
         geometry="detector.xml",
         parameters=parameters,
         evaluators=(ev("tuned", "simulation"), ev("cost")),
         objectives=(TUNED, COST),
         samples=GAMMA,
-        optimization=optimization,
     )
+    return spec if optimization is None else StudySpec(spec, optimization)
 
 
 def test_an_ordinary_study_makes_a_stage_for_what_reaches_it_and_evaluates_each_trial() -> None:

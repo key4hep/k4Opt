@@ -1,0 +1,43 @@
+# Which ECAL cell size resolves the two photons of a neutral pion best, and at what readout cost?
+# CLD's reconstruction was tuned for its 5.1 mm cells: Pandora ignores ECAL hits below a
+# threshold, in MIPs, and the best threshold depends on the cells. This problem says what is
+# measured; how it is searched is a study's (studies/cld-pi0-*.yaml): all at once, on a grid, by a
+# strategy of one's own, or nested, with the threshold tuned for each cell size.
+#
+# It is made of fragments of this workspace (paths relative to its root, the directory of
+# .k4opt-root): the parameters and the sample are shared definitions. See what k4opt reads with
+#
+#   k4opt problem resolve examples/workspace/problems/cld-pi0.yaml
+#
+# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
+schema_version: k4opt.problem/v1alpha1
+name: cld-pi0
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+parameters: !join
+  - !include parameters/cld/geometry.yaml
+  - !include parameters/cld/pandora.yaml
+samples: !include samples/pi0.yaml
+evaluators:
+  - name: pfo.pi0
+    version: "1"
+    implementation: evaluators/pfo_pi0.py:PfoPi0
+    stage: reconstruction
+    collections: {pfos: PandoraPFOs}
+    settings:
+      min_energy: {value: 1, unit: GeV}
+  - name: ecal.channels
+    as: readout
+    version: "1"
+    implementation: evaluators/ecal_channels.py:EcalChannels
+    settings: {layers: 40, radius: {value: 2150, unit: mm}, length: {value: 4420, unit: mm}}
+objectives:
+  - evaluator: pfo.pi0
+    stage: reconstruction
+    metric: pi0.resolved
+    title: π⁰ photons resolved
+    direction: maximize
+  - evaluator: readout
+    stage: geometry
+    metric: ecal_barrel.channels
+    title: Readout channels
+    direction: minimize

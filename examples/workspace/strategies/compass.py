@@ -25,10 +25,9 @@ It decides in ``propose`` and remembers in ``proposed`` and ``tell``, so that a 
 from its ledger (a resume) tells it everything it was told before, in the same order, and it goes
 on exactly where it was::
 
-    k4opt optimize examples/problem/cld-ecal-granularity.yaml \\
-      --evaluator examples/evaluators/calo_photon.py:CaloPhoton \\
-      --strategy examples/strategies/compass.py:CompassSearch \\
-      --strategy-settings examples/strategies/compass.yaml \\
+    k4opt optimize examples/workspace/problems/cld-ecal-granularity.yaml \\
+      --strategy examples/workspace/strategies/compass.py:CompassSearch \\
+      --strategy-settings examples/workspace/strategies/compass.yaml \\
       --trials 12 --workers 2 --output runs/cld-ecal-compass
 """
 

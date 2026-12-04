@@ -35,7 +35,13 @@ from tests.support.geometry import CLD_COMPACT
 
 pytestmark = pytest.mark.integration
 
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "problem" / "cld-ecal-granularity.yaml"
+EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "examples"
+    / "workspace"
+    / "problems"
+    / "cld-ecal-granularity.yaml"
+)
 CELL = "ecal_cell_size"
 COLLECTION = "ECalBarrelCollection"
 EVENTS = 4

@@ -24,7 +24,13 @@ from k4opt.problem import (
 from k4opt.problem.models import essential
 
 Write = Callable[..., Path]
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "problem" / "cld-ecal-granularity.yaml"
+EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "examples"
+    / "workspace"
+    / "problems"
+    / "cld-ecal-granularity.yaml"
+)
 
 
 @pytest.fixture

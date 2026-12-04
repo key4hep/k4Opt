@@ -29,7 +29,13 @@ from tests.support.geometry import CLD_COMPACT
 
 pytestmark = pytest.mark.integration
 
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "problem" / "cld-ecal-granularity.yaml"
+EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "examples"
+    / "workspace"
+    / "problems"
+    / "cld-ecal-granularity.yaml"
+)
 
 
 @pytest.fixture(scope="module")
@@ -57,7 +63,7 @@ def optimize(problem: Path, output: Path, *argv: str) -> str:
 def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
     problem: Path, tmp_path: Path
 ) -> None:
-    from k4opt.optimization import load_study
+    from k4opt.optimization import load_results
     from k4opt.optimization._ledger import read_ledger
     from k4opt.optimization._study import strategy_digest
 
@@ -70,7 +76,7 @@ def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(
 
     document = json.loads((output / "study.json").read_text())
     entries = read_ledger(output, document["id"], strategy_digest(document["strategy"])).entries
-    read = load_study(output)
+    read = load_results(output)
     spec = load_problem(problem)
     sizes = []
     for entry, trial in zip(entries, read.trials, strict=True):

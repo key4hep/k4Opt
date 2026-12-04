@@ -1,0 +1,24 @@
+# The cell sizes of problems/cld-pi0.yaml, each compared at its best Pandora threshold: with one
+# threshold for all, the comparison favors the cells it suits. So this study is nested: for each
+# cell size, the inner level tunes the threshold, and the cell sizes are compared each at its
+# best, measured again on events the tuning never saw (docs/optimization.md).
+#
+#   k4opt explain examples/workspace/studies/cld-pi0-nested.yaml
+#
+# says what that means, and at most what runs; then
+#
+#   k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml \
+#       --workers 16 --output runs/cld-pi0-nested
+#   k4opt study show runs/cld-pi0-nested
+#
+# The trials of each inner study share one simulation and differ only in their reconstruction.
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+optimization:
+  parameters: [ecal_cell_size]
+  strategy: {name: optuna, settings: {seed: 42}}
+  trials: 8
+  inner:
+    parameters: [ecal_mip_threshold]
+    trials: 12
+    objective: pi0.resolved

@@ -28,13 +28,16 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from k4opt.errors import ConfigError
 from k4opt.evaluation import (
     EvaluationContractError,
+    EvaluatorLoadError,
     EvaluatorProtocol,
     check_bound,
     check_settings,
     collection_names,
     declared_collections,
+    load_evaluator,
     with_defaults,
 )
 from k4opt.execution._conditions import StageContext
@@ -59,19 +62,60 @@ from k4opt.problem.models import (
     ProblemSpec,
     SettingDestination,
     StageDestination,
+    measured,
 )
 from k4opt.problem.plan import (
+    Judging,
     Kind,
     Plan,
     Task,
     TaskId,
     evaluations,
-    level_plan,
+    judged_plan,
+    own_judging,
     read_stages,
     rejecting,
     stage_task,
 )
-from k4opt.usercode import source_of
+from k4opt.usercode import class_name, source_of
+from k4opt.workspace import check_belongs
+
+
+def implementations_of(
+    spec: ProblemSpec, root: Path, given: Sequence[type[EvaluatorProtocol]] = ()
+) -> list[type[EvaluatorProtocol]]:
+    """The classes that implement the problem's evaluators: the one each evaluator's entries name
+    (``implementation:``), loaded by :func:`~k4opt.evaluation.load_evaluator` (a ``FILE.py`` of
+    the workspace of ``root``, which it must belong to, or an importable module), then those
+    ``given`` for the evaluators that name none. A class given for an evaluator that names its
+    own is refused: nothing is substituted for what the problem says measures it. Raises
+    :class:`EvaluationContractError`."""
+    named: dict[str, str] = {}
+    for entry in spec.evaluators:
+        if entry.implementation is not None:
+            named.setdefault(entry.name, entry.implementation)
+    for cls in given:
+        name = _declared(cls).declaration.name
+        if name in named:
+            raise EvaluationContractError(
+                f"evaluator {name!r}: the problem names its implementation, {named[name]}; "
+                "give a class only for an evaluator whose entries name none"
+            )
+    loaded: list[type[EvaluatorProtocol]] = []
+    for name, reference in named.items():
+        where, _, attribute = reference.rpartition(":")
+        if where.endswith(".py") or "/" in where:
+            path = root / where
+            try:
+                check_belongs(root, path, f"evaluator {name!r}: implementation {reference}")
+            except ConfigError as exc:
+                raise EvaluationContractError(str(exc)) from None
+            reference = f"{path}:{attribute}"
+        try:
+            loaded.append(load_evaluator(reference))
+        except EvaluatorLoadError as exc:
+            raise EvaluationContractError(f"evaluator {name!r}: {exc}") from None
+    return [*loaded, *given]
 
 
 def _bind(
@@ -257,32 +301,49 @@ def _unexpected_collections(
 @dataclass(frozen=True, slots=True)
 class _Binding:
     """What holds for every candidate: the implementations bound to the problem, the stages of
-    each sample they read and the tasks of a candidate: the same at every level of the
-    optimization (``plans``, by level), but for which of them are required, which the criteria
-    of the level decide (:meth:`~k4opt.problem.ProblemSpec.criteria`)."""
+    each sample they read and the tasks of a candidate, for each judging the session evaluates
+    for (``plans``: the problem's own first, :class:`~k4opt.problem.plan.Judging`): the same
+    tasks, but for which of them are required and whether diagnostics run."""
 
     contexts: Mapping[str, StageContext]  # by sample
     evaluators: tuple[_Bound, ...]  # problem order
     evaluations: tuple[tuple[TaskId, _Bound], ...]  # plan order
     targets: Mapping[str, tuple[str, ...]]  # the pipeline stages tasks read, by sample
-    plans: Mapping[int, Plan]  # the tasks of every candidate, by level; ``provided`` given
+    plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging; ``provided`` given
     # collections the simulation is not expected to write, what is measured or simulated twice
     warnings: tuple[str, ...] = ()
-    # the metrics the roles of combined evaluators read, by the evaluation that measures them
+    # the metrics a valid evaluation must carry, by the evaluation that measures them
     demands: Mapping[TaskId, tuple[MetricKey, ...]] = FrozenMap({})
     properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
     # seconds a stage that runs or an evaluation may take unless it sets its own: the problem's
     timeout: float | None = None
-    # by level, the tasks that may reject a candidate before anything of it is created
-    rejecting: Mapping[int, tuple[TaskId, ...]] = FrozenMap({})
+    # by judging, the tasks that may reject a candidate before anything of it is created
+    rejecting: Mapping[Judging, tuple[TaskId, ...]] = FrozenMap({})
     # each value in a file of a stage that runs that a parameter sets, where the session found it,
     # in problem order
     edits: tuple[Resolved, ...] = ()
 
     @property
     def plan(self) -> Plan:
-        """The plan of the top level: the tasks of every candidate, which every level has."""
-        return self.plans[0]
+        """The plan of the problem's own judging: every task a candidate may have."""
+        return next(iter(self.plans.values()))
+
+    def judged(self, judging: Judging | None) -> Judging:
+        """``judging`` (the problem's own if ``None``), one the session evaluates for. Raises
+        :class:`ValueError` for another."""
+        if judging is None:
+            return next(iter(self.plans))
+        if judging not in self.plans:
+            raise ValueError(
+                f"the session was opened to judge by {', '.join(_label(j) for j in self.plans)}, "
+                f"not by {_label(judging)}"
+            )
+        return judging
+
+
+def _label(judging: Judging) -> str:
+    labels = [o.label for o in judging.criteria.objectives]
+    return f"{', '.join(labels)}{'' if judging.diagnostics else ' (no diagnostics)'}"
 
 
 def _bind_problem(
@@ -290,13 +351,16 @@ def _bind_problem(
     implementations: Sequence[type[EvaluatorProtocol]],
     provided: Mapping[TaskId, Path] | None = None,
     *,
-    directory: Path | None = None,
+    root: Path | None = None,
     catalog: Catalog | None = None,
+    judgings: Sequence[Judging] = (),
 ) -> _Binding:
     """Check what does not depend on a candidate, before a file is created or a stage runs.
 
-    ``directory`` is the problem file's, against which a relative stage ``file`` is read;
-    ``catalog`` the problem's geometry, from which the collections ddsim writes are predicted.
+    ``root`` is the problem's workspace root, against which a relative stage ``file`` is read;
+    ``catalog`` the problem's geometry, from which the collections ddsim writes are predicted;
+    ``judgings`` what the session evaluates candidates for besides the problem's own criteria
+    (a study's levels below its top), whose metrics the implementations must measure too.
 
     Binds ``implementations`` to the problem by what each class declares, without creating any:
     checks the stages of each sample they read (those in ``provided``, the files the caller
@@ -309,7 +373,7 @@ def _bind_problem(
     Raises :class:`EvaluationContractError`. Collections the simulation is not expected to write,
     and what is measured or simulated twice, are only warnings."""
     provided = provided or {}
-    contexts = {name: StageContext.of(spec, name, directory) for name in spec.samples}
+    contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
     probed = _bind(spec, implementations)
     declarations = {found.declaration.name: found.declaration for _, found in probed}
@@ -354,15 +418,18 @@ def _bind_problem(
         except EvaluationContractError as exc:
             raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
         collection_names(evaluator, entry.collections)
-    demands = check_bindings(spec, declarations, EvaluationContractError)
+    judged = list(dict.fromkeys([own_judging(spec), *judgings]))
+    demands = check_bindings(
+        spec, declarations, EvaluationContractError, measured(j.criteria for j in judged)
+    )
     warnings = _unexpected_collections(spec, catalog, bound, provided) + _identical(spec, bound)
     evaluators = tuple(_Bound(entry, found) for entry, found in probed)
     of = {id(bound.entry): bound for bound in evaluators}
     planned = tuple(
         (task, of[id(entry)]) for task, entry in evaluations(spec.samples, spec.evaluators)
     )
-    plans = {level: level_plan(spec, level, provided) for level in range(spec.depth + 1)}
-    plan = plans[0]
+    plans = {judging: judged_plan(spec, judging, provided) for judging in judged}
+    plan = plans[judged[0]]
     runs = {task.id for task in plan.of(Kind.STAGE) if task.given is None}
     contexts = {
         sample: context.running(
@@ -391,7 +458,7 @@ def _bind_problem(
         FrozenMap({name: sample.properties for name, sample in spec.samples.items()}),
         None if spec.timeout is None else float(spec.timeout),
         FrozenMap(
-            {level: rejecting(each, spec.samples, spec.parameters) for level, each in plans.items()}
+            {key: rejecting(each, spec.samples, spec.parameters) for key, each in plans.items()}
         ),
         edits,
     )
@@ -471,7 +538,11 @@ def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
         declaration = bound.declared.declaration
         if declaration.name in taken:
             continue
-        data = {**declaration.to_dict(), "source": source_of(bound.implementation)}
+        data = {
+            **declaration.to_dict(),
+            "class": class_name(bound.implementation),
+            "source": source_of(bound.implementation),
+        }
         frozen = freeze(data, f"evaluator {declaration.name}", RunError)
         assert isinstance(frozen, Mapping)
         taken[declaration.name] = frozen

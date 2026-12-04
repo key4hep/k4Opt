@@ -2,14 +2,12 @@
 # better, but every photon fires more cells, and each cell is a readout channel. Both are
 # measured on simulated 10 GeV photons by the example evaluator calo.photon (docs/evaluators.md).
 #
-#   k4opt evaluate examples/problem/cld-ecal-granularity.yaml \
-#       --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
+#   k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \
 #       --param ecal_cell_size=10.0 --output runs/cld-ecal-10mm
 #
 # or let the optimizer search the cell size (docs/optimization.md):
 #
-#   k4opt optimize examples/problem/cld-ecal-granularity.yaml \
-#       --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
+#   k4opt optimize examples/workspace/problems/cld-ecal-granularity.yaml \
 #       --trials 30 --seed 42 --output runs/cld-ecal-study
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per candidate on one core.
@@ -55,6 +53,7 @@ samples:
 evaluators:
   - name: calo.photon
     version: "1"
+    implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     collections:
       hits: ECalBarrelCollection

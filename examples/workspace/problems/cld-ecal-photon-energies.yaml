@@ -3,8 +3,7 @@
 # each, and the number of cells the harder photons fire. Both samples share their stages and say
 # only what differs, the energy and the seed (docs/problem.md, "stages").
 #
-#   k4opt evaluate examples/problem/cld-ecal-photon-energies.yaml \
-#       --evaluator examples/evaluators/calo_photon.py:CaloPhoton \
+#   k4opt evaluate examples/workspace/problems/cld-ecal-photon-energies.yaml \
 #       --param ecal_cell_size=10.0 --output runs/cld-photons-10mm
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO); about 5 minutes per sample and candidate
@@ -57,6 +56,7 @@ samples:
 evaluators:
   - name: calo.photon
     version: "1"
+    implementation: evaluators/calo_photon.py:CaloPhoton
     stage: simulation
     samples: [gamma_10gev, gamma_50gev]
     collections:

@@ -1,12 +1,12 @@
 """Internal: what one study searches and how its trials are judged, its *scope*; nothing of Optuna.
 
 A study searches some of the problem's parameters (``searched``) and gives others one value for
-every trial (``fixed``): it searches all of them in an ordinary study, those of its level of a
-nested optimization otherwise, less any the caller fixed (``k4opt optimize --fix``); a study of a
-level below the top is started for a candidate of the levels above, whose values it fixes. Its
-trials are judged by the criteria of its ``level`` (:meth:`~k4opt.problem.ProblemSpec.criteria`)
-and evaluated as its ``replicate`` (:func:`~k4opt.problem.candidate.configure`), and a study
-started for a trial of another names it (``parent``). ``study.json`` records the scope under
+every trial (``fixed``): it searches those of its level of the study's optimization
+(:class:`~k4opt.optimization._spec.StudySpec`), and holds those the study fixes; a study of a
+level below the top is started for a candidate of the levels above, whose values it fixes too.
+Its trials are judged by the criteria of its ``level`` (:meth:`StudySpec.criteria`) and
+evaluated as its ``replicate`` (:func:`~k4opt.problem.candidate.configure`), and a study started
+for a trial of another names it (``parent``). ``study.json`` records the scope under
 ``scope``; the optimizer knows only the searched parameters, while every record holds the
 complete candidate (:meth:`StudyScope.candidate`).
 """
@@ -19,18 +19,20 @@ from typing import Any
 
 from k4opt.evaluation import Scalar
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
+from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import CandidateError, Criteria, ProblemSpec
 from k4opt.problem.candidate import check_fixed
+from k4opt.problem.plan import Judging
 
 
 @dataclass(frozen=True, slots=True)
 class StudyScope:
-    """One study of ``spec``: at ``level`` (0 for an ordinary study), its parameters but those
-    ``fixed`` searched, started for the trial ``parent`` (``{"study": id, "trial": n}``) of a
-    study of the level above, if any. Made by :meth:`of`, which checks it."""
+    """One study of the study definition ``study``: at ``level`` (0 for the top), its parameters
+    searched, those ``fixed`` held, started for the trial ``parent`` (``{"study": id, "trial":
+    n}``) of a study of the level above, if any. Made by :meth:`of`, which checks it."""
 
-    spec: ProblemSpec
+    study: StudySpec
     level: int = 0
     fixed: Mapping[str, Scalar] = field(default_factory=lambda: FrozenMap({}))
     parent: Mapping[str, Json] | None = None
@@ -38,45 +40,64 @@ class StudyScope:
     @classmethod
     def of(
         cls,
-        spec: ProblemSpec,
+        study: StudySpec,
         fixed: Mapping[str, Any] | None = None,
         *,
         level: int = 0,
         parent: Mapping[str, Any] | None = None,
     ) -> StudyScope:
-        """The scope of a study of ``spec`` at ``level`` that gives the parameters ``fixed`` their
-        value: every parameter of the levels above (the candidate of the level above it was
-        started for: inherited, so required), and any of its own level it is not to search
-        (``k4opt optimize --fix``). Raises :class:`OptimizationError` for a level the problem
-        lacks, a value of the levels above missing, a parameter of a level below or none of the
-        problem's, a value outside its domain, and when nothing is left to search."""
+        """The scope of a study of ``study`` at ``level`` that gives the parameters ``fixed``
+        their value: those the study fixes (with their values), and every parameter of the levels
+        above (the candidate of the level above it was started for: inherited, so required);
+        the study's fixed values when ``fixed`` is not given. Raises :class:`OptimizationError`
+        for a level the study lacks, a value of the levels above missing, a value the study
+        fixes otherwise or not at all, a parameter of this level or a level below, and a value
+        outside its domain."""
         try:
-            spec.check_level(level)
+            study.check_level(level)
         except ValueError as exc:
             raise OptimizationError(str(exc)) from None
-        given = dict(fixed or {})
-        above = [name for each in spec.levels[:level] for name in each.parameters]
+        given = dict(study.fixed if fixed is None else fixed)
+        above = [name for each in study.levels[:level] for name in each.parameters]
         missing = [name for name in above if name not in given]
         if missing:
             raise OptimizationError(
                 f"fixed: a study of level {level} is started for a candidate of the levels "
                 f"above, so it needs the value of {', '.join(missing)}"
             )
+        for name, value in study.fixed.items():
+            if name not in given or not same_json(given[name], value):
+                raise OptimizationError(
+                    f"fixed: the study holds {name} = {value!r}, not {given.get(name)!r}"
+                )
+        own = [name for each in study.levels[level:] for name in each.parameters]
+        searched = [name for name in given if name in own]
+        if searched:
+            raise OptimizationError(
+                f"fixed: {', '.join(searched)} are searched by this level or one below it, so "
+                "this study does not give them a value"
+            )
         try:
-            check_fixed(spec, given, level)
+            check_fixed(study.problem, given)
         except CandidateError as exc:
             raise OptimizationError(str(exc)) from None
+        spec = study.problem
         ordered = {p.name: given[p.name] for p in spec.parameters if p.name in given}
         plain = freeze(ordered, "fixed", OptimizationError)
         parent_json = None if parent is None else freeze(parent, "parent", OptimizationError)
         assert isinstance(plain, Mapping)
         assert parent_json is None or isinstance(parent_json, Mapping)
-        return cls(spec, level, plain, parent_json)  # type: ignore[arg-type]  # scalars, checked
+        return cls(study, level, plain, parent_json)  # type: ignore[arg-type]  # scalars, checked
+
+    @property
+    def spec(self) -> ProblemSpec:
+        """The problem the study optimizes."""
+        return self.study.problem
 
     @property
     def searched(self) -> tuple[str, ...]:
         """The parameters the optimizer proposes, in problem order."""
-        own = self.spec.parameters_of(self.level)
+        own = self.study.parameters_of(self.level)
         return tuple(
             p.name for p in self.spec.parameters if p.name in own and p.name not in self.fixed
         )
@@ -84,25 +105,30 @@ class StudyScope:
     @property
     def nested(self) -> bool:
         """Whether each trial of the study stands for a study of the level below."""
-        return self.level < self.spec.depth
+        return self.level < self.study.depth
 
     @property
     def child_trials(self) -> int:
         """How many trials each study of the level below runs (only of a :attr:`nested` scope)."""
-        trials = self.spec.levels[self.level + 1].trials
-        assert trials is not None  # parse_problem: every inner level has them
+        trials = self.study.levels[self.level + 1].trials
+        assert trials is not None  # parse_study: every level below the top has them
         return trials
 
     @property
     def criteria(self) -> Criteria:
         """What the study's trials are judged by and the optimizer is told."""
-        return self.spec.criteria(self.level)
+        return self.study.criteria(self.level)
+
+    @property
+    def judging(self) -> Judging:
+        """What the study's trials are evaluated for (:meth:`StudySpec.judging`)."""
+        return self.study.judging(self.level)
 
     @property
     def replicate(self) -> int:
         """The replicate of its trials' records: 0 for a study whose trials are evaluated as
         they are, the levels below for one whose trials stand for a study of the next level."""
-        return self.spec.depth - self.level
+        return self.study.depth - self.level
 
     @property
     def directions(self) -> list[str]:
@@ -134,8 +160,8 @@ class StudyScope:
         }
 
     @classmethod
-    def recorded(cls, spec: ProblemSpec, document: Mapping[str, Any]) -> StudyScope:
-        """The scope ``study.json`` (``document``) records for a study of ``spec``, checked: it
+    def recorded(cls, study: StudySpec, document: Mapping[str, Any]) -> StudyScope:
+        """The scope ``study.json`` (``document``) records for a study of ``study``, checked: it
         must be the one :meth:`of` makes of its ``level``, ``fixed`` and ``parent``."""
         recorded = document.get("scope")
         if not isinstance(recorded, Mapping):
@@ -143,7 +169,7 @@ class StudyScope:
         fixed, parent = recorded.get("fixed"), recorded.get("parent")
         if not isinstance(fixed, Mapping) or not (parent is None or isinstance(parent, Mapping)):
             raise OptimizationError(f"study.json records no scope k4opt reads: {recorded!r}")
-        scope = cls.of(spec, fixed, level=recorded.get("level"), parent=parent)  # type: ignore[arg-type]
+        scope = cls.of(study, fixed, level=recorded.get("level"), parent=parent)  # type: ignore[arg-type]
         if not same_json(recorded, scope.to_dict()):
             raise OptimizationError(
                 f"study.json records the scope {thaw(recorded)!r}, but its problem makes it "
@@ -152,12 +178,11 @@ class StudyScope:
         return scope
 
 
-def check_trials(trials: object, resume: bool = False) -> None:
-    """Raise :class:`OptimizationError` unless ``trials`` is a run's budget: at least one trial,
-    or none on a resume, which then goes on with the trials an interrupted session left."""
-    if isinstance(trials, bool) or not isinstance(trials, int) or trials < (0 if resume else 1):
-        kind = "a non-negative" if resume else "a positive"
-        raise OptimizationError(f"trials must be {kind} integer, got {trials!r}")
+def check_trials(trials: object) -> None:
+    """Raise :class:`OptimizationError` unless ``trials`` is a run's budget: the total of trials
+    it goes to, at least one."""
+    if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1:
+        raise OptimizationError(f"trials must be a positive integer, got {trials!r}")
 
 
 def limit_names(criteria: Criteria) -> list[str]:

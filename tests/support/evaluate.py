@@ -79,7 +79,7 @@ def evaluate_candidate(
                 f"{', '.join(STAGE_TYPES)}"
             )
         supplied[stage_task(stage, sample)] = Path(os.path.abspath(path))
-    binding = _bind_problem(spec, implementations, supplied, directory=directory)
+    binding = _bind_problem(spec, implementations, supplied, root=directory)
     planned = {task.id for task in binding.plan.of(Kind.STAGE)}
     for task in supplied:  # a file no task reads would be dropped without a word
         if task not in planned:

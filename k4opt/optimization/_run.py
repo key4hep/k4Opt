@@ -23,11 +23,12 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, Literal
 
+from k4opt.errors import ConfigError
 from k4opt.evaluation import EvaluatorProtocol
 from k4opt.execution import Activity, EvaluationSession
 from k4opt.frozen import same_json
 from k4opt.optimization._checkpoint import capable
-from k4opt.optimization._custom import Custom
+from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._identity import (
     differences,
@@ -43,13 +44,17 @@ from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization._read import results_of
 from k4opt.optimization._results import StudyResults, recorded_scope
 from k4opt.optimization._scope import StudyScope, check_trials
-from k4opt.optimization._strategy import STRATEGIES, new_strategy
+from k4opt.optimization._spec import StrategySpec, StudySpec, compared_levels
+from k4opt.optimization._strategy import STRATEGIES, new_strategy, requested
 from k4opt.optimization._strategy import differences as strategy_differences
 from k4opt.optimization._study import LOCK_NAME, new_document, read_study, write_study
 from k4opt.optimization._tree import Tree, open_ledger
 from k4opt.optimization._trials import OpenStudy, Progress, Warn
 from k4opt.optimization.errors import OptimizationError
+from k4opt.problem import ProblemSpec
+from k4opt.problem.models import essential
 from k4opt.program import Observation
+from k4opt.workspace import check_belongs
 
 type Watch = Callable[[Activity], None]
 
@@ -94,17 +99,25 @@ def check_resume(
     scope: StudyScope,
     warn: Warn,
     custom: Custom | None = None,
+    asked: StrategySpec | None = None,
 ) -> None:
-    """Refuse to resume a study with anything it compares otherwise than it was made with, and
-    one whose recorded strategy is not the one this k4opt would run it with, or for a strategy of
-    one's own, not ``custom``, the one the session is given."""
+    """Refuse to resume a study with anything it compares otherwise than it was made with: its
+    problem, files, code and stack (its identity), its optimization (the values it holds, its
+    levels, their budgets below the top and their objectives), its scope, and its strategy: one
+    this k4opt would not run it with, or for a strategy of one's own, not ``custom``, the one the
+    session is given; and the strategy ``asked`` for (:func:`~._strategy.requested`)."""
     found = differences(document, identity) + program_differences(document, identity)
-    if not same_json(document.get("scope"), scope.to_dict()):
+    if not same_json(compared_levels(document.get("optimization")), scope.study.compared()):
         found.append(
-            f"it searches with {document.get('scope')!r}, not {scope.to_dict()!r} (give the same "
-            "--fix as when it was made)"
+            f"it is optimized as {document.get('optimization')!r}, not as "
+            f"{scope.study.recorded()!r} (the values held, the parameters of each level, the "
+            "budgets and objectives below the top)"
         )
+    if not same_json(document.get("scope"), scope.to_dict()):
+        found.append(f"it searches with {document.get('scope')!r}, not {scope.to_dict()!r}")
     found += strategy_differences(document.get("strategy"), scope, custom)
+    if asked is not None:
+        found += requested(document.get("strategy"), asked, scope)
     if digest(document) != document.get("identity"):
         found.append("its study.json does not hold together (its identity digest differs)")
     if found:
@@ -120,116 +133,96 @@ def check_resume(
 
 
 def optimize(
-    problem: str | os.PathLike[str],
-    implementations: Sequence[type[EvaluatorProtocol]],
+    study: StudySpec,
     output: str | os.PathLike[str],
     *,
-    trials: int,
-    strategy: str | type | None,
-    grid: Mapping[str, Sequence[object]] | None,
-    seed: int | None,
+    trials: int | None,
     resume: bool,
     workers: int | Literal["auto", "inline"],
     warn: Warn,
     progress: Progress,
     activity: Watch | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
-    fixed: Mapping[str, Any] | None = None,
     observe: Observation = "files",
-    strategy_settings: Mapping[str, Any] | None = None,
+    implementations: Sequence[type[EvaluatorProtocol]] = (),
 ) -> StudyResults:
-    check_trials(trials, resume)
-    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
-        raise OptimizationError(f"seed must be an integer, got {seed!r}")
-    if seed is not None and not 0 <= seed < 2**32:
-        raise OptimizationError(f"seed must be in [0, 2**32), got {seed}")
-    if resume and (seed is not None or isinstance(strategy, str) or grid is not None):
+    if not study.runnable:
         raise OptimizationError(
-            "a resumed study keeps the strategy it was made with, its seed and its grid; leave "
-            "out --strategy, --grid and --seed (but give a strategy of its own again)"
+            "the study says neither where its problem is nor the roots of its workspaces: a study "
+            "read back from its record is inspected, not run; give its study file"
         )
-    custom = _custom(strategy, strategy_settings, grid, seed)
+    assert study.problem_path is not None
+    assert study.problem_root is not None
+    total = study.trials if trials is None else trials
+    if total is not None:
+        check_trials(total)
+    custom = _custom(study)
     directory = Path(os.path.abspath(Path(output).expanduser()))
 
     # its workers stop with the study however it ends
     with EvaluationSession.open(
-        problem, implementations, workers=workers, observe=observe
+        study.problem_path,
+        implementations,
+        root=study.problem_root,
+        judgings=study.judgings[1:],
+        workers=workers,
+        observe=observe,
     ) as session:
+        if essential(_plain(session.spec)) != essential(_plain(study.problem)):
+            raise OptimizationError(
+                f"{study.problem_path} changed while the study was read; run it again"
+            )
         session.reuse(reuse)
         return _run_study(
             session,
             directory,
-            trials=trials,
-            strategy=strategy if isinstance(strategy, str) else None,
+            study,
+            trials=total,
             custom=custom,
-            grid=grid,
-            seed=seed,
             resume=resume,
             warn=warn,
             progress=progress,
             activity=activity,
-            fixed=fixed,
         )
 
 
-def _custom(
-    strategy: object,
-    settings: Mapping[str, Any] | None,
-    grid: Mapping[str, Sequence[object]] | None,
-    seed: int | None,
-) -> Custom | None:
-    """The strategy of one's own a session runs, if ``strategy`` is one (a class
-    :func:`~k4opt.optimization.load_strategy` loaded), with ``settings``; refuse a name of no
-    strategy, and what is given for another kind of strategy than the one named."""
-    if strategy is not None and not isinstance(strategy, (str, type)):
-        raise OptimizationError(
-            f"strategy must be one of {', '.join(STRATEGIES)} or a class load_strategy loaded, "
-            f"not {strategy!r}"
-        )
-    if isinstance(strategy, str) and strategy not in STRATEGIES:
-        raise OptimizationError(
-            f"strategy {strategy!r} is none of {', '.join(STRATEGIES)}, nor FILE.py:Class"
-        )
-    if not isinstance(strategy, type):
-        if settings is not None:
-            raise OptimizationError(
-                "--strategy-settings gives the settings of a strategy of one's own "
-                "(--strategy FILE.py:Class)"
-            )
+def _plain(spec: ProblemSpec) -> dict[str, object]:
+    return spec.to_dict()
+
+
+def _custom(study: StudySpec) -> Custom | None:
+    """The strategy of one's own the study runs, if it states one, loaded and made with its
+    settings, a file setting relative to the root of the study's workspace."""
+    strategy = study.strategy
+    if strategy.implementation is None:
         return None
-    if seed is not None:
-        raise OptimizationError(
-            "--seed seeds Optuna's sampler; a strategy of one's own takes a seed in its settings"
-        )
-    if grid is not None:
-        raise OptimizationError("--grid gives the values of the grid strategy: add --strategy grid")
-    return Custom.of(strategy, settings)
+    assert study.root is not None
+    reference = strategy.implementation
+    where = reference.rpartition(":")[0]
+    if strategy.authored and (where.endswith(".py") or "/" in where):
+        try:
+            check_belongs(study.root, Path(where), f"strategy {reference}")
+        except ConfigError as exc:
+            raise OptimizationError(str(exc)) from None
+    cls = load_strategy(reference)
+    return Custom.of(cls, resolved(cls, strategy.settings, study.root))
 
 
 def _run_study(
     session: EvaluationSession,
     directory: Path,
+    study: StudySpec,
     *,
-    trials: int,
-    strategy: str | None,
+    trials: int | None,
     custom: Custom | None,
-    grid: Mapping[str, Sequence[object]] | None,
-    seed: int | None,
     resume: bool,
     warn: Warn,
     progress: Progress,
     activity: Watch | None,
-    fixed: Mapping[str, Any] | None = None,
 ) -> StudyResults:
     # everything that can be checked before a file is created
-    spec = session.spec
     session.check_limits()  # the problem's time limits can be kept where the trials run
-    scope = StudyScope.of(spec, fixed)
-    if custom is not None and scope.nested:
-        raise OptimizationError(
-            f"strategy {custom.name}: a strategy of one's own runs a problem without inner levels, "
-            "for now; a strategy per level is still to come (docs/optimization.md)"
-        )
+    scope = StudyScope.of(study)
     # the evaluators' settings were checked when the session opened
     identity: dict[str, Any] = session.identity()
     reasons = unhashed(identity)
@@ -239,6 +232,7 @@ def _run_study(
         warn(warning)
     if (notice := session.notice()) is not None:
         warn(notice)
+    asked = study.strategy
     made: Strategy | None = None
     if resume:
         document = read_study(directory)
@@ -251,7 +245,10 @@ def _run_study(
         for warning in dirty_checkouts(identity["implementations"]):
             warn(warning)
         if custom is None:
-            chosen = new_strategy(strategy or STRATEGIES[0], scope, seed=seed, grid=grid)
+            name = asked.name or STRATEGIES[0]
+            settings = asked.settings
+            seed, values = settings.get("seed"), settings.get("values")
+            chosen = new_strategy(name, scope, seed=seed, grid=values)  # type: ignore[arg-type]
         else:
             for warning in custom.dirty():
                 warn(warning)
@@ -264,13 +261,14 @@ def _run_study(
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise OptimizationError(f"cannot create {directory}: {exc}") from exc
+    total = _total(trials, document["strategy"])
 
     def check(document: Mapping[str, Any], identity: Mapping[str, Any], scope: StudyScope) -> None:
         check_resume(document, identity, scope, warn, custom)
 
     with _terminate_as_interrupt(), Lock(directory):
         if resume:
-            check_resume(document, identity, scope, warn, custom)
+            check_resume(document, identity, scope, warn, custom, asked)
             recorded_scope(document)  # it holds together, and names its study and strategy
         else:
             _refuse_used(directory, LOCK_NAME)  # again, now that no one else can start here
@@ -280,16 +278,22 @@ def _run_study(
         try:
             if cut:
                 warn(f"{ledger.path}: a line a killed process cut short was removed")
+            had = len(ledger.ledger.entries)
+            if resume and had >= total:
+                warn(
+                    f"the study has {had} trials, as many as the {total} asked for or more: only "
+                    "the trials an interrupted session left are finished"
+                )
             keeper = Keeper(directory, warn)
             # before any trial runs, or a resume recovers one
             keeper.open(identity, None if custom is None else custom.kept())
-            study = OpenStudy(
+            opened = OpenStudy(
                 directory, document, scope, ledger, warn, keeper=keeper, custom=custom
             )
             tree = Tree(
                 session,
-                study,
-                trials,
+                opened,
+                total,
                 identity,
                 check,
                 progress,
@@ -301,11 +305,22 @@ def _run_study(
             if resume:  # every record of every level held up: their stages serve, wherever
                 session.reuse([directory], resumed=True)
             _run_trials(tree, session, activity)
-            # read back as load_study reads it: with the problem study.json records, whose titles
-            # a resume with other titles leaves as they were
+            # read back as load_results reads it: with the problem study.json records, whose
+            # titles a resume with other titles leaves as they were
             return results_of(directory, document, recorded_scope(document), ledger.ledger)
         finally:
             ledger.close()
+
+
+def _total(trials: int | None, strategy: Mapping[str, Any]) -> int:
+    """The total of trials a run goes to: ``trials``, or for a grid without, its every point."""
+    if trials is not None:
+        return trials
+    if strategy.get("name") == "grid" and isinstance(strategy.get("points"), int):
+        return max(int(strategy["points"]), 1)
+    raise OptimizationError(
+        "say how many trials the study runs in all: trials: in its optimization, or --trials"
+    )
 
 
 def _refuse_used(directory: Path, *ours: str) -> None:
