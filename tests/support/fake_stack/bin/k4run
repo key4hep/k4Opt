@@ -19,9 +19,10 @@ is its exit status after the run; ``stderr`` a text it writes there; ``sleep`` h
 it sleeps first; ``no_output`` and ``no_dump`` leave the output or the dump out; ``geometry``
 and ``input`` replace what the dump says the job read; ``drop`` leaves that many events of a
 JSON input out of the output; ``write`` writes, in the working directory, the text of each file
-it maps, and ``read`` reads each file it lists there, printing it to the standard output; ``keep_maps`` ignores the keys of map properties k4opt's options file sets, as a job
-that sets its map again would, and ``keep_seed`` the seed it sets, as a job that seeds its random
-numbers itself would. The seed is dumped as Gaudi dumps it, ``UniqueIDGenSvc.Seed`` as unused.
+it maps, and ``read`` reads each file it lists there, printing it to the standard output;
+``keep_maps`` ignores the keys of map properties k4opt's options file sets, as a job that sets
+its map again would, and ``keep_seed`` the seed it sets, as a job that seeds its random numbers
+itself would. The seed is dumped as Gaudi dumps it, ``UniqueIDGenSvc.Seed`` as unused.
 """
 
 import ast
