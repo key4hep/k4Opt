@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.errors import K4OptError
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
@@ -219,12 +220,67 @@ def test_a_study_runs_the_problem_it_was_read_with_its_implementations_included(
 ) -> None:
     path = traded(tmp_path)
     study = load_study(path)
-    # another file of the same class: the same scientific problem, but other code to run
+    # another file of the same class: the same scientific problem, but other code to run, which
+    # must not even be imported
     space = path.parent
-    shutil.copy(space / "trade_off.py", space / "experimental.py")
+    sentinel = tmp_path / "imported"
+    code = (space / "trade_off.py").read_text()
+    (space / "experimental.py").write_text(f"open({str(sentinel)!r}, 'w').close()\n{code}")
     problem = space / "problem.yaml"
     problem.write_text(problem.read_text().replace("trade_off.py:", "experimental.py:"))
-    with pytest.raises(OptimizationError, match="changed since the study was read"):
+    with pytest.raises(K4OptError, match="changed since it was read"):
+        run(study, tmp_path / "s")
+    assert not sentinel.exists() and not (tmp_path / "s").exists()
+    run(load_study(path), tmp_path / "s")  # read again, it runs
+    assert sentinel.exists()
+
+
+def test_a_study_runs_its_problem_in_the_order_it_was_read(tmp_path: Path) -> None:
+    # the parameters reordered: the candidates of the study read before would not be the
+    # session's, and the first record would be refused only after it ran
+    path = traded(tmp_path)
+    study = load_study(path)
+    problem = path.parent / "problem.yaml"
+    document = yaml.safe_load(problem.read_text())
+    document["parameters"] = dict(reversed(document["parameters"].items()))
+    problem.write_text(yaml.safe_dump(document, sort_keys=False))
+    with pytest.raises(K4OptError, match="changed since it was read"):
         run(study, tmp_path / "s")
     assert not (tmp_path / "s").exists()
-    run(load_study(path), tmp_path / "s")  # read again, it runs
+
+
+@pytest.mark.parametrize(("then", "now"), [(0, 0.0), (0.0, 0)])
+def test_a_resume_with_a_setting_of_another_json_type_is_refused(
+    tmp_path: Path, then: object, now: object
+) -> None:
+    # 0 and 0.0 are one value to Python, two to JSON and to the study's identity: an evaluator
+    # may read them otherwise, so the study's trials would not be of one problem
+    path = traded(tmp_path)
+    problem = path.parent / "problem.yaml"
+    document = yaml.safe_load(problem.read_text())
+    document["evaluators"]["trade"]["settings"] = {"invalid_below": then}
+    problem.write_text(yaml.safe_dump(document, sort_keys=False))
+    run(path, tmp_path / "s", trials=1)
+    document["evaluators"]["trade"]["settings"] = {"invalid_below": now}
+    problem.write_text(yaml.safe_dump(document, sort_keys=False))
+    with pytest.raises(
+        OptimizationError, match=r"cannot resume .*the problem's evaluators changed"
+    ):
+        run(path, tmp_path / "s", trials=2, resume=True)
+
+
+def test_a_record_of_a_problem_with_a_value_of_another_json_type_is_not_the_study_s(
+    tmp_path: Path,
+) -> None:
+    path = traded(tmp_path)
+    problem = path.parent / "problem.yaml"
+    document = yaml.safe_load(problem.read_text())
+    document["evaluators"]["trade"]["settings"] = {"invalid_below": 0}
+    problem.write_text(yaml.safe_dump(document, sort_keys=False))
+    run(path, tmp_path / "s")
+    summary = tmp_path / "s" / "trial-000001" / SUMMARY_NAME
+    record = json.loads(summary.read_text())
+    record["problem"]["definition"]["evaluators"]["trade"]["settings"]["invalid_below"] = False
+    summary.write_text(json.dumps(record))
+    with pytest.raises(OptimizationError, match="made for another problem: its evaluators differ"):
+        load_results(tmp_path / "s")

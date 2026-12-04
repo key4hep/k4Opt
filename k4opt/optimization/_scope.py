@@ -22,7 +22,7 @@ from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import CandidateError, Criteria, Domain, ProblemSpec
-from k4opt.problem.candidate import check_fixed
+from k4opt.problem.candidate import check_fixed, in_domain
 from k4opt.problem.plan import Judging
 
 
@@ -51,8 +51,9 @@ class StudyScope:
         above (the candidate of the level above it was started for: inherited, so required);
         the study's fixed values when ``fixed`` is not given. Raises :class:`OptimizationError`
         for a level the study lacks, a value of the levels above missing, a value the study
-        fixes otherwise or not at all, a parameter of this level or a level below, and a value
-        outside its domain."""
+        fixes otherwise or not at all, a parameter of this level or a level below, a value its
+        parameter does not take, and a value inherited from a level above outside that level's
+        search domain."""
         try:
             study.check_level(level)
         except ValueError as exc:
@@ -77,11 +78,18 @@ class StudyScope:
                 f"fixed: {', '.join(searched)} are searched by this level or one below it, so "
                 "this study does not give them a value"
             )
+        spec = study.problem
+        parameters = {p.name: p for p in spec.parameters}
         try:
-            check_fixed(study.problem, given)
+            check_fixed(spec, given)  # its message names fixed
+            for each in study.levels[:level]:  # inherited: searched above, in that level's domain
+                for name, domain in each.parameters.items():
+                    try:
+                        in_domain(parameters[name], domain, given[name])
+                    except CandidateError as exc:
+                        raise CandidateError(f"fixed: {exc}, the domain of a level above") from None
         except CandidateError as exc:
             raise OptimizationError(str(exc)) from None
-        spec = study.problem
         ordered = {p.name: given[p.name] for p in spec.parameters if p.name in given}
         plain = freeze(ordered, "fixed", OptimizationError)
         parent_json = None if parent is None else freeze(parent, "parent", OptimizationError)

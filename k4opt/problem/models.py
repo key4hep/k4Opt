@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from k4opt.frozen import FrozenMap, Json, thaw
+from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
@@ -739,6 +739,14 @@ def ordered(definition: Mapping[str, object]) -> dict[str, object]:
         else value
         for key, value in definition.items()
     }
+
+
+def same_problem(one: ProblemSpec, other: ProblemSpec) -> bool:
+    """Whether ``one`` and ``other`` are one definition, to the letter: every part, names, titles
+    and the evaluators' implementations included, in the order the problem gives (its
+    parameters, samples and evaluators: :func:`ordered`), each value as JSON (``True``, ``1`` and
+    ``1.0`` are three values). What a problem read twice must be to be the one a caller read."""
+    return same_json(ordered(one.to_dict()), ordered(other.to_dict()))
 
 
 _TITLED = ("parameters", "samples", "objectives", "constraints")

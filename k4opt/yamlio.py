@@ -67,6 +67,9 @@ INCLUDE = "!include"
 JOIN = "!join"
 MAX_NODES = 1_000_000
 """How many values a composed document may hold, aliases expanded: a bound against alias bombs."""
+MAX_DEPTH = 32
+"""How deep includes may be nested: one file that includes one that includes ..., a bound well
+within what Python follows."""
 
 
 class CompositionError(ConfigError):
@@ -278,6 +281,10 @@ class _Composer:
         problem = check_reference(reference, external=False)
         if problem is not None:
             raise CompositionError(f"{at}: !include {reference}: {problem}")
+        if len(chain) > MAX_DEPTH:  # the entry is the first of the chain
+            raise CompositionError(
+                f"{at}: !include {reference}: includes are nested more than {MAX_DEPTH} deep"
+            )
         path = self.root / reference
         if not path.is_file():
             raise CompositionError(
@@ -369,6 +376,11 @@ def compose(entry: str | os.PathLike[str], root: str | os.PathLike[str]) -> Comp
     if not path.is_file():
         raise CompositionError(f"{path}: file not found")
     composer = _Composer(base)
-    data, loader = composer.load(path, name, ())
-    value = composer.walk(data, "", name, loader, (os.path.realpath(path),), frozenset())
+    try:
+        data, loader = composer.load(path, name, ())
+        value = composer.walk(data, "", name, loader, (os.path.realpath(path),), frozenset())
+    except RecursionError:  # includes, or values, nested deeper than Python follows
+        raise CompositionError(
+            f"{name}: nested too deeply (its includes, or the values they hold)"
+        ) from None
     return Composed(value, tuple(composer.sources.values()), dict(composer.origins))

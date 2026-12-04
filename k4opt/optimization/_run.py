@@ -178,18 +178,14 @@ def optimize(
         study.problem_path,
         implementations,
         root=study.problem_root,
+        # the problem the study was read with, or none: checked before its code is imported
+        expect=study.problem,
         judgings=study.judgings,
         domains=study.all_domains,
         fixed=study.fixed,
         workers=workers,
         observe=observe,
     ) as session:
-        # all of it, the evaluators' implementations included: the study runs the problem it was
-        # read with, not only one alike in what it means
-        if not same_json(session.spec.to_dict(), study.problem.to_dict()):
-            raise OptimizationError(
-                f"{study.problem_path} changed since the study was read; read the study again"
-            )
         study = study.settled(session.defaults, session.unsettled)  # the geometry's values
         session.reuse(reuse)
         return _run_study(

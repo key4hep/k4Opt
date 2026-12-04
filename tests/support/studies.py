@@ -434,15 +434,19 @@ def study_of(
 
 def recorded_parts(document: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     """The problem of the one-document study ``document`` and what ``study.json`` records of its
-    study (``optimization`` and ``scope``), for a :class:`~k4opt.optimization.StudyResults` a test
-    makes by hand."""
+    study (``optimization``, ``scope`` and its strategy, Optuna), for a
+    :class:`~k4opt.optimization.StudyResults` a test makes by hand."""
     from k4opt.optimization._scope import StudyScope
     from k4opt.problem import parse_problem
 
     problem, study = split(document)
     spec = parse_problem(problem)
     searched = study_of(spec, study["optimization"])
-    return spec, {"optimization": searched.recorded(), "scope": StudyScope.of(searched).to_dict()}
+    return spec, {
+        "optimization": searched.recorded(),
+        "scope": StudyScope.of(searched).to_dict(),
+        "strategy": {"name": "optuna"},
+    }
 
 
 def budget(trials: int, resume: bool) -> dict[str, int]:

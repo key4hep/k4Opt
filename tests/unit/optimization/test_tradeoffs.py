@@ -33,7 +33,11 @@ def study(
     )
     spec = parse_problem(problem)
     searched = study_of(spec, optimized["optimization"])
-    document = {"optimization": searched.recorded(), "scope": StudyScope.of(searched).to_dict()}
+    document = {
+        "optimization": searched.recorded(),
+        "scope": StudyScope.of(searched).to_dict(),
+        "strategy": {"name": "optuna"},  # as every study.json records one
+    }
     results = []
     for number, (outcome, a, b) in enumerate(trials):
         if outcome == "failed":

@@ -67,7 +67,7 @@ from k4opt.problem.candidate import (
 )
 from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem
+from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages
 from k4opt.program import OBSERVATIONS, Observation, unobservable
@@ -383,6 +383,7 @@ class EvaluationSession:
         implementations: Implementations = (),
         *,
         root: str | os.PathLike[str] | None = None,
+        expect: ProblemSpec | None = None,
         judgings: Sequence[Judging] = (),
         domains: Mapping[str, Domain] | None = None,
         fixed: Mapping[str, Scalar] | None = None,
@@ -399,6 +400,9 @@ class EvaluationSession:
         every evaluation of every candidate creates one new instance where it runs. ``judgings``
         are what the candidates are evaluated for (a study's levels: the first is the default of a
         request); without them each is a standalone evaluation, every evaluation required.
+        ``expect`` is the problem the caller read from the file before (a study's): the file must
+        still say it, to the letter (:func:`~k4opt.problem.models.same_problem`), which is checked
+        once it is read again, before any of its code is imported or anything runs.
         ``domains`` and ``fixed`` are the search domains and held values of a study, at whose
         edges the reconstructions are dry-run when the session opens (with the parameters'
         defaults for the rest); without ``domains``, the candidates are anyone's, and a
@@ -442,6 +446,11 @@ class EvaluationSession:
         observed, unobserved = _observation(observe)
         problem = resolve_problem(path, root)
         spec = problem.spec
+        if expect is not None and not same_problem(spec, expect):
+            raise RunError(
+                f"{problem.path} changed since it was read: it is not the problem read then; "
+                "read it again (the study that names it)"
+            )
         supplied = _supplied(spec, inputs or {})
         classes = implementations_of(spec, problem.root, implementations)
         binding = _bind_problem(

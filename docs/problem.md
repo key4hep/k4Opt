@@ -190,7 +190,7 @@ samples: !include samples/pi0.yaml
 ```
 
 Nothing is overridden or merged deeper, and nothing is executed: an included file is YAML data,
-validated with the rest once composed. Includes are followed to any depth but not in a cycle, a
+validated with the rest once composed. Includes are followed up to 32 deep but not in a cycle, a
 YAML alias may not refer to a value that holds it, a YAML merge key (`<<:`) is refused (it
 overrides keys silently, and PyYAML expands nested merges before anything can bound them: use
 `!join`), and a composed document holds at most a million values (aliases expanded). An error names the file and line a value was written in, and

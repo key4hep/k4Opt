@@ -334,7 +334,8 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
     document = FrozenMap(
         {
             **{key: freeze(value, key, ValueError) for key, value in parts.items()},
-            "strategy": FrozenMap({"name": f"optuna{esc}"}),
+            # a strategy is one k4opt runs, so its name holds none (study.json is refused)
+            "strategy": FrozenMap({"name": "optuna"}),
             "implementations": FrozenMap({evaluator: FrozenMap({"metrics": (metric,)})}),
         }
     )

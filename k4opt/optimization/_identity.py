@@ -27,6 +27,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from k4opt.frozen import same_json
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.models import essential
 from k4opt.software import Software, SoftwareError
@@ -112,6 +113,10 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
         raise OptimizationError(f"a study identity lacks {exc}") from None
 
 
+def _differ(then: object, now: object) -> bool:
+    return not same_json(then, now)
+
+
 def digest(identity: Mapping[str, Any]) -> str:
     """SHA-256 of the :func:`compared` parts of ``identity``: equal digests, one study."""
     text = json.dumps(compared(identity), sort_keys=True, separators=(",", ":"))
@@ -147,19 +152,22 @@ def unhashed(identity: Mapping[str, Any]) -> list[str]:
 
 
 def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[str]:
-    """What differs between the study's identity and the current one, each said for a person."""
+    """What differs between the study's identity and the current one, each said for a person;
+    none exactly when their :func:`digest` is the same. Every part is compared as JSON
+    (:func:`~k4opt.frozen.same_json`), as the digest sees it: ``True``, ``1`` and ``1.0`` are
+    three values (an evaluator may read a setting differently by its type)."""
     then, now_ = compared(study), compared(current)
     found = []
-    if then["problem"] != now_["problem"]:
+    if _differ(then["problem"], now_["problem"]):
         keys = dict.fromkeys([*then["problem"], *now_["problem"]])
-        changed = [k for k in keys if then["problem"].get(k) != now_["problem"].get(k)]
+        changed = [k for k in keys if _differ(then["problem"].get(k), now_["problem"].get(k))]
         found.append(f"the problem's {', '.join(changed)} changed")
     for label in dict.fromkeys([*then["inputs"], *now_["inputs"]]):
         if label not in now_["inputs"]:
             found.append(f"the problem no longer names {label}")
         elif label not in then["inputs"]:
             found.append(f"the problem names {label}, which the study did not read")
-        elif then["inputs"][label] != now_["inputs"][label]:
+        elif _differ(then["inputs"][label], now_["inputs"][label]):
             path = current["inputs"][label]["path"]
             found.append(f"{label}: {path} is not the file the study read (other bytes)")
     old_implementations, new_implementations = then["implementations"], now_["implementations"]
@@ -169,71 +177,73 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
     else:
         for name, old in old_implementations.items():
             new, entry = new_implementations[name], current["implementations"][name]
-            if (old["name"], old["version"]) != (new["name"], new["version"]):
+            if _differ([old["name"], old["version"]], [new["name"], new["version"]]):
                 found.append(
                     f"evaluator {name!r} is implemented by {new['name']} {new['version']}, not "
                     f"{old['name']} {old['version']}"
                 )
-            elif old["stage"] != new["stage"]:
+            elif _differ(old["stage"], new["stage"]):
                 found.append(
                     f"evaluator {name!r} declares the stage {new['stage']!r}, not {old['stage']!r}"
                 )
-            elif old["class"] != new["class"]:
+            elif _differ(old["class"], new["class"]):
                 found.append(
                     f"evaluator {name!r} is measured by the class {new['class']}, not "
                     f"{old['class']}"
                 )
-            elif old["sha256"] != new["sha256"]:
+            elif _differ(old["sha256"], new["sha256"]):
                 found.append(f"evaluator {name!r}: {entry['source'].get('path')} changed")
-            elif old["helpers"] != new["helpers"]:
+            elif _differ(old["helpers"], new["helpers"]):
                 then_, now_helpers = old["helpers"] or {}, new["helpers"] or {}
                 changed = [
                     module
                     for module in dict.fromkeys([*then_, *now_helpers])
-                    if then_.get(module) != now_helpers.get(module)
+                    if _differ(then_.get(module), now_helpers.get(module))
                 ]
                 found.append(
                     f"evaluator {name!r}: the modules {entry['source'].get('path')} imports "
                     f"changed: {', '.join(changed)}"
                 )
-            elif old["metrics"] != new["metrics"]:
+            elif _differ(old["metrics"], new["metrics"]):
                 found.append(
                     f"evaluator {name!r} declares other metrics or units: "
                     f"{new['metrics']}, not {old['metrics']}"
                 )
-            elif old["artifacts"] != new["artifacts"]:
+            elif _differ(old["artifacts"], new["artifacts"]):
                 found.append(
                     f"evaluator {name!r} declares other artifacts: "
                     f"{new['artifacts']}, not {old['artifacts']}"
                 )
-            elif old["roles"] != new["roles"]:
+            elif _differ(old["roles"], new["roles"]):
                 found.append(
                     f"evaluator {name!r} declares other roles: {new['roles']}, not {old['roles']}"
                 )
-    if then["geometry"]["fingerprint"] != now_["geometry"]["fingerprint"]:
+    if _differ(then["geometry"]["fingerprint"], now_["geometry"]["fingerprint"]):
         found.append("the geometry the candidates start from changed (another fingerprint)")
-    if then["geometry"]["targets"] != now_["geometry"]["targets"]:
+    if _differ(then["geometry"]["targets"], now_["geometry"]["targets"]):
         found.append("the parameters set other attributes of the geometry")
-    if then.get("edits") != now_.get("edits"):
+    if _differ(then.get("edits"), now_.get("edits")):
         found.append(
             "the parameters set other values in the files of the stages, or those values are "
             "elsewhere in them or hold other values now"
         )
     old, new = then["geometry"]["externals"], now_["geometry"]["externals"]
     for ref in dict.fromkeys([*old, *new]):
-        if old.get(ref) != new.get(ref):
+        if _differ(old.get(ref), new.get(ref)):
             path = (current["geometry"]["externals"].get(ref) or {}).get("path")
             found.append(
                 f"the geometry's reference {ref} does not read the files the study read (it "
                 f"reads {path or 'no file'} now)"
             )
-    if then["software"] != now_["software"]:
+    if _differ(then["software"], now_["software"]):
         found.append(_software_difference(study, current))
-    if then["k4opt"] != now_["k4opt"]:
+    if _differ(then["k4opt"], now_["k4opt"]):
         found.append(
             "k4opt's code changed; run the study from the code it was made with (a checkout of "
             "its own for a long campaign)"
         )
+    if not found and not same_json(then, now_):  # what the digest tells apart, said at least
+        found.append("the study's identity differs (its digest), in what no part above names")
     return found
 
 
@@ -257,7 +267,7 @@ def program_differences(study: Mapping[str, Any], current: Mapping[str, Any]) ->
     """How the programs of the stack the stages run (``programs``: by name, the executable with
     its size and SHA-256) differ between the study and ``current``, each said for a person."""
     then, now_ = study.get("programs"), current.get("programs")
-    if then == now_:
+    if same_json(then, now_):
         return []
     if not isinstance(then, Mapping) or not isinstance(now_, Mapping):
         return [
@@ -267,7 +277,7 @@ def program_differences(study: Mapping[str, Any], current: Mapping[str, Any]) ->
     return [
         f"{name} is {_program(now_.get(name))}, not {_program(then.get(name))} as the study ran"
         for name in dict.fromkeys([*then, *now_])
-        if then.get(name) != now_.get(name)
+        if _differ(then.get(name), now_.get(name))
     ]
 
 

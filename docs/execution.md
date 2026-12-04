@@ -322,10 +322,12 @@ for size in (5.0, 7.0, 10.0):
     print(size, outcome.candidate.status)
 ```
 
-`EvaluationSession.open(problem, implementations=(), *, root=None, judgings=(), domains=None,
-fixed=None, inputs=None, workers="inline", observe="files")`: `implementations` gives the class
-of each binding whose entry names none (`{binding: cls}`, or classes, each for the binding named
+`EvaluationSession.open(problem, implementations=(), *, root=None, expect=None, judgings=(),
+domains=None, fixed=None, inputs=None, workers="inline", observe="files")`: `implementations`
+gives the class of each binding whose entry names none (`{binding: cls}`, or classes, each for the binding named
 as the evaluator it declares); `root` the workspace root, found from the file without it;
+`expect` the problem the caller read from the file before (a study's), which the file must still
+say to the letter, in its order, checked before any of its code is imported;
 `judgings` what the candidates are evaluated for (`Judging(criteria, diagnostics)` of
 `k4opt.problem.plan`: a study's levels, the first the default of a request), and without them
 each candidate is a standalone evaluation, every evaluation required; `domains` and `fixed` a

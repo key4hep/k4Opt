@@ -17,6 +17,7 @@ import yaml
 
 from k4opt.optimization import (
     Level,
+    OptimizationError,
     StrategySpec,
     StudyConfigError,
     StudySpec,
@@ -24,6 +25,7 @@ from k4opt.optimization import (
     parse_study,
 )
 from k4opt.optimization._config import recorded_study
+from k4opt.optimization._scope import StudyScope
 from k4opt.problem import Criteria, Domain, Objective, read_problem
 from k4opt.problem.models import essential
 from tests.support.problems import document, optimization
@@ -553,3 +555,40 @@ def test_a_study_read_against_a_relative_root_does_not_follow_the_working_direct
     assert study.strategy.implementation == f"{space / 'strategies' / 'mine.py'}:Mine"
     for path in (study.root, study.problem_root, study.problem_path):
         assert path is not None and path.is_absolute() and path.exists()
+
+
+def test_an_inner_study_holds_what_it_inherits_in_the_domain_of_the_level_above(
+    parse: Any, nested: dict[str, Any]
+) -> None:
+    study = parse(nested)  # the cell size searched in [4, 8] above the threshold
+    parent = {"study": "top", "trial": 0}
+    assert StudyScope.of(study, {"ecal_cell_size": 5.0}, level=1, parent=parent).fixed == {
+        "ecal_cell_size": 5.0
+    }
+    # a value the parameter takes, but no candidate of the level above could have given it
+    with pytest.raises(
+        OptimizationError,
+        match=re.escape("fixed: ecal_cell_size: 100.0 is outside the bounds [4.0, 8.0]"),
+    ):
+        StudyScope.of(study, {"ecal_cell_size": 100.0}, level=1, parent=parent)
+
+
+def test_a_recorded_study_runs_a_strategy_of_a_kind_k4opt_has(
+    parse: Any, nested: dict[str, Any]
+) -> None:
+    study = parse(nested)
+    recorded = study.recorded()
+    # a strategy of one's own runs no study with levels, recorded or authored
+    with pytest.raises(StudyConfigError, match="a strategy of one's own runs a study without"):
+        recorded_study(study.problem, recorded, {"name": "custom", "class": "mine:Mine"})
+    flat_study = parse(flat())
+    assert recorded_study(flat_study.problem, flat_study.recorded(), {"name": "custom"})
+    for named in ({"name": "annealing"}, {}, None):
+        with pytest.raises(StudyConfigError, match="is no strategy k4opt runs"):
+            recorded_study(study.problem, recorded, named)
+
+
+@pytest.mark.parametrize("value", [False, 0, []])
+def test_fixed_values_are_a_mapping(parse: Any, value: object) -> None:
+    reject(parse, flat() | {"fixed": value}, "fixed: must be a mapping")
+    assert dict(parse(flat() | {"fixed": None}).fixed) == {}  # an empty fixed: holds nothing

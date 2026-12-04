@@ -355,3 +355,16 @@ def test_composition_executes_nothing(root: Path, tmp_path: Path) -> None:
     )
     assert "invalid YAML" in refused(entry, root)
     assert not sentinel.exists()
+
+
+def test_includes_nested_too_deep_are_refused(root: Path) -> None:
+    depth = yamlio.MAX_DEPTH
+    for level in range(depth):
+        write(root, f"f{level}.yaml", f"next: !include f{level + 1}.yaml\n")
+    write(root, f"f{depth}.yaml", "end: 1\n")
+    entry = write(root, "p.yaml", "start: !include f1.yaml\n")  # as deep as may be
+    assert compose(entry, root).data is not None
+    deeper = write(root, "q.yaml", "start: !include f0.yaml\n")
+    message = refused(deeper, root)
+    assert f"includes are nested more than {depth} deep" in message
+    assert message.startswith(f"f{depth - 1}.yaml, line 1: !include f{depth}.yaml")

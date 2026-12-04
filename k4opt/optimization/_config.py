@@ -38,6 +38,7 @@ from k4opt.errors import ConfigError
 from k4opt.evaluation import Scalar
 from k4opt.fields import Fields
 from k4opt.frozen import Json, freeze, same_json
+from k4opt.optimization._custom import NAME as CUSTOM
 from k4opt.optimization._spec import Level, StrategySpec, StudySpec
 from k4opt.optimization._strategy import STRATEGIES
 from k4opt.optimization.errors import StudyConfigError
@@ -122,6 +123,8 @@ def recorded_study(
     keys = ("fixed", "objectives", "constraints", "parameters", "inner")
     m = _FIELDS.mapping(recorded, "optimization", keys, keys[:4])
     named = strategy.get("name") if isinstance(strategy, Mapping) else None
+    if named not in (*STRATEGIES, CUSTOM):  # its kind, checked as an authored study's is
+        raise _fail("strategy", f"{named!r} is no strategy k4opt runs, nor one of one's own")
     level, objectives, constraints = _top(
         {k: v for k, v in m.items() if k != "fixed"}, problem, recorded=True
     )
@@ -142,7 +145,7 @@ def recorded_study(
         held,
         name,
     )
-    _check(study, "optimization.fixed")
+    _check(study, "optimization.fixed", custom=named == CUSTOM)
     if not same_json(study.recorded(), recorded):
         raise _fail("optimization", "it does not hold together as k4opt records a study")
     return study
@@ -160,7 +163,8 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     if name is None and source is not None:
         name = source.stem
     problem_path, problem_root, spec = _problem(top["problem"], root)
-    fixed = _fixed(spec, top.get("fixed") or {}, "fixed") if "fixed" in top else {}
+    # an empty fixed: is none; false, 0 or [] are no mapping, and refused as such
+    fixed = _fixed(spec, {} if top.get("fixed") is None else top["fixed"], "fixed")
     raw = _FIELDS.mapping(
         top["optimization"], "optimization", _TOP_LEVEL, ("parameters", "objectives")
     )
@@ -349,12 +353,21 @@ def _effective(
     return held, tuple(pending)
 
 
-def _check(study: StudySpec, where: str, only: Mapping[str, Scalar] | None = None) -> None:
+def _check(
+    study: StudySpec,
+    where: str,
+    only: Mapping[str, Scalar] | None = None,
+    *,
+    custom: bool | None = None,
+) -> None:
     """What holds of a study as a whole, from its definition alone (no geometry, no code): every
     search domain, and every value it holds (``only`` those, if given, at ``where``), can be
     written where its parameter sends it (:func:`k4opt.problem.domains.check_domains`,
     :func:`~k4opt.problem.domains.check_values`); a study with levels below its top makes its
-    events from seeds, and runs a strategy k4opt has; a grid searches finite domains."""
+    events from seeds, and runs a strategy k4opt has (``custom`` says whether it is one's own,
+    for a recorded study, whose strategy names no class to load); a grid searches finite
+    domains."""
+    custom = study.strategy.custom if custom is None else custom
     try:
         check_values(study.problem, study.fixed if only is None else only, where)
     except ProblemConfigError as exc:
@@ -382,7 +395,7 @@ def _check(study: StudySpec, where: str, only: Mapping[str, Scalar] | None = Non
                 f"the best trial of each inner study is evaluated again on new events, but "
                 f"{reason}",
             )
-        if study.strategy.custom:
+        if custom:
             raise _fail(
                 "optimization.strategy",
                 f"a strategy of one's own runs a study without inner levels, for now: {_PER_LEVEL}",

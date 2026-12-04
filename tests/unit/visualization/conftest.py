@@ -84,7 +84,8 @@ def results_of(study: StudySpec, trials: Sequence[TrialResult] = ()) -> StudyRes
             "name": name,
             "optimization": study.recorded(),
             "scope": scope.to_dict(),
-            "strategy": {"name": "grid"},
+            # Optuna searches any domain; a grid only finite ones, which these need not be
+            "strategy": {"name": "optuna"},
         }
         held = freeze(recorded, "study", ValueError)
         assert isinstance(held, Mapping)

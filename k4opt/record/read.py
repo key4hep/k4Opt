@@ -34,7 +34,7 @@ from k4opt.evaluation import (
     Scalar,
     Status,
 )
-from k4opt.frozen import thaw
+from k4opt.frozen import same_json, thaw
 from k4opt.geometry import parse_reference
 from k4opt.problem.candidate import Configuration, configure, validate_candidate
 from k4opt.problem.config import criteria_of
@@ -201,7 +201,8 @@ def _check_problem(spec: ProblemSpec, record: Mapping[str, object]) -> None:
     assert isinstance(plain, dict)
     expected, definition = essential(plain), essential(definition)  # in the problem's order
     keys = dict.fromkeys([*expected, *definition])
-    differ = [k for k in keys if definition.get(k) != expected.get(k)]
+    # as JSON, as a study's identity sees them: True, 1 and 1.0 are three values
+    differ = [k for k in keys if not same_json(definition.get(k), expected.get(k))]
     if differ:
         raise RecordError(f"it was made for another problem: its {', '.join(differ)} differ")
 
