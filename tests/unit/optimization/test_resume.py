@@ -749,7 +749,7 @@ def _edit_study(output: Path, change: Callable[[dict[str, Any]], None]) -> None:
         # a seed of its own, which the sampler would take: only the ledger tells
         (
             lambda d: d["strategy"]["sampler"].update(seed=7),
-            "records another strategy than the one the study was made with",
+            r"its sampler .* is not its level's",
         ),
     ],
 )

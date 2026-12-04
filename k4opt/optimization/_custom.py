@@ -265,7 +265,9 @@ def record_differences(
     none if it is the same."""
     found = []
     if recorded.get("class") != now.get("class"):
-        found.append(f"it was made with the strategy {recorded.get('class')}, not {now.get('class')}")
+        found.append(
+            f"it was made with the strategy {recorded.get('class')}, not {now.get('class')}"
+        )
         return found
     then_source = recorded.get("source")
     then_source = then_source if isinstance(then_source, Mapping) else {}

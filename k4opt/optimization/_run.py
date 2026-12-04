@@ -44,6 +44,7 @@ from k4opt.optimization._read import results_of
 from k4opt.optimization._results import StudyResults, recorded_scope
 from k4opt.optimization._scope import StudyScope, check_trials
 from k4opt.optimization._spec import StudySpec, compared_levels, recorded_strategies
+from k4opt.optimization._strategy import differences as strategy_differences
 from k4opt.optimization._strategy import (
     level_differences,
     node_differences,
@@ -51,7 +52,6 @@ from k4opt.optimization._strategy import (
     open_strategy,
     resolve,
 )
-from k4opt.optimization._strategy import differences as strategy_differences
 from k4opt.optimization._study import LOCK_NAME, new_document, read_study, write_study
 from k4opt.optimization._tree import Tree, open_ledger
 from k4opt.optimization._trials import OpenStudy, Progress, Warn
@@ -137,8 +137,7 @@ def check_resume(
             f"the study's {', '.join(changed) or 'optimization'} changed (it is optimized as "
             f"{document.get('optimization')!r}, not as {scope.study.recorded()!r})"
         )
-    else:
-        found += level_differences(document.get("optimization"), scope.study)
+    found += level_differences(document.get("optimization"), scope.study)
     if not same_json(document.get("scope"), scope.to_dict()):
         found.append(f"it searches with {document.get('scope')!r}, not {scope.to_dict()!r}")
     custom = customs.get(scope.level)

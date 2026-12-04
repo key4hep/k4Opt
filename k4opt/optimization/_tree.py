@@ -386,9 +386,7 @@ class Tree:
                 except OSError as exc:
                     raise OptimizationError(f"cannot create {directory}: {exc}") from exc
                 write_study(directory, document)
-            writer, cut = open_ledger(
-                directory, document, resume, validated.states is not None
-            )
+            writer, cut = open_ledger(directory, document, resume, validated.states is not None)
             self._writers.append(writer)
             if cut:
                 self._warn(f"{writer.path}: a line a killed process cut short was removed")

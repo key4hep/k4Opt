@@ -163,7 +163,7 @@ def test_a_published_grid_other_than_the_study_s_domains_make_is_refused(
     data = json.loads(load_results(tmp_path / "s").to_json())
     StudyResults.from_dict(copy.deepcopy(data))
     change(data["study"]["strategy"])
-    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+    with pytest.raises(OptimizationError, match="is not its level's"):
         StudyResults.from_dict(data)
 
 

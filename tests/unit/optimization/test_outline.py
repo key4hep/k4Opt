@@ -56,12 +56,11 @@ def example(tmp_path: Path) -> Callable[..., StudySpec]:
 def test_the_levels_read_as_loops_with_what_picks_and_what_judges(example: Any) -> None:
     lines, warnings = outline(example(), 8)
     assert lines == [
-        "For each ECAL cell size (8 trials):",
-        "  tune Pandora ECAL hit threshold: 12 trials maximizing π⁰ photons resolved",
+        "For each ECAL cell size (8 trials of optuna, seed 42):",
+        "  tune Pandora ECAL hit threshold: grid of 5 points maximizing π⁰ photons resolved",
         f"  evaluate the best again on new events (seed 42 → {replicate_seed(42, 1)})",
         "compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)",
-        "at most, if every stage succeeds: simulation 16 · reconstruction 104 · pi0 104 · "
-        "readout 8",
+        "at most, if every stage succeeds: simulation 16 · reconstruction 48 · pi0 48 · readout 8",
     ]
     assert warnings == []
 
@@ -99,18 +98,21 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
 
     def three_levels(document: dict[str, Any]) -> None:
         level = document["inner"]
-        level["trials"] = 2
-        level["inner"] = {
+        level["trials"] = 2  # a grid limited to its first points
+        level["inner"] = {  # a strategy of its own, not the grid above it
             "parameters": {"hcal_mip_threshold": {"range": [0.1, 1.0]}},
             "trials": 3,
             "objective": "pi0.resolved",
+            "strategy": {"name": "optuna"},
         }
 
     lines, _ = outline(example(change=hcal, levels=three_levels), 4)
     assert lines[:6] == [
-        "For each ECAL cell size (4 trials):",
-        "  for each Pandora ECAL hit threshold (2 trials maximizing π⁰ photons resolved):",
-        "    tune HCAL hit threshold: 3 trials maximizing π⁰ photons resolved",
+        "For each ECAL cell size (4 trials of optuna, seed 42):",
+        "  for each Pandora ECAL hit threshold (2 of a grid of 5 points maximizing π⁰ photons "
+        "resolved):",
+        "    tune HCAL hit threshold: 3 trials of optuna, seed drawn at start maximizing π⁰ "
+        "photons resolved",
         f"    evaluate the best again on new events (seed 42 → {replicate_seed(42, 1)})",
         f"  evaluate the best again on new events (seed 42 → {replicate_seed(42, 2)})",
         "compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)",
@@ -126,15 +128,15 @@ def test_an_inner_objective_is_called_by_its_own_title(example: Any) -> None:
         document["inner"]["objective"] = objective
 
     lines, _ = outline(example(levels=titled), 8)
-    assert lines[1].endswith("12 trials maximizing Tuned π⁰ photons")
+    assert lines[1].endswith("grid of 5 points maximizing Tuned π⁰ photons")
     assert lines[3].startswith("compare them by π⁰ photons resolved (maximize)")
 
 
 def test_an_ordinary_study_is_one_line_and_the_cost_of_its_trials() -> None:
     lines, _ = outline(load_study(ORDINARY), 1)
     assert lines == [
-        "Search ECAL cell size: 1 trial by π⁰ photons resolved (maximize) and Readout channels "
-        "(minimize)",
+        "Search ECAL cell size (1 trial of optuna, seed 42) by π⁰ photons resolved (maximize) and "
+        "Readout channels (minimize)",
         "at most, if every stage succeeds: simulation 1 · reconstruction 1 · pfo.pi0 1 · readout 1",
     ]
 
@@ -145,8 +147,8 @@ def test_a_fixed_parameter_is_said_and_not_counted(example: Any) -> None:
 
     lines, _ = outline(example(levels=tuned, fixed={"ecal_cell_size": 5.1}), 6)
     assert lines == [
-        "Search Pandora ECAL hit threshold, with ECAL cell size = 5.1: 6 trials by π⁰ photons "
-        "resolved (maximize) and Readout channels (minimize)",
+        "Search Pandora ECAL hit threshold, with ECAL cell size = 5.1 (6 trials of optuna, seed "
+        "42) by π⁰ photons resolved (maximize) and Readout channels (minimize)",
         "at most, if every stage succeeds: simulation 1 · reconstruction 6 · pi0 6 · readout 6",
     ]
 
@@ -173,6 +175,8 @@ def test_an_inner_level_that_reaches_the_simulation_is_warned_of(example: Any) -
     def swapped(document: dict[str, Any]) -> None:
         top, inner = document["parameters"], document["inner"]["parameters"]
         document["parameters"], document["inner"]["parameters"] = inner, top
+        document["inner"]["strategy"] = {"name": "optuna"}  # a range, which no grid searches
+        document["inner"]["trials"] = 4
 
     _, warnings = outline(example(levels=swapped), 2)
     assert warnings == [
@@ -242,10 +246,14 @@ def test_explain_needs_no_key4hep_and_reads_from_anywhere(
     monkeypatch.chdir(tmp_path)  # the study's paths are its workspace's, whatever the cwd
     code, out, err = command("explain", str(EXAMPLE))
     assert (code, err) == (0, "")
-    assert out.startswith("For each ECAL cell size (8 trials):")
+    # the grid of the level below, then the loops
+    assert out.splitlines()[:2] == [
+        "grid of level 1: 5 points: ecal_mip_threshold 0.1, 0.5, 1.0, 2.0, 4.0",
+        "For each ECAL cell size (8 trials of optuna, seed 42):",
+    ]
     code, again, err = command("explain", str(EXAMPLE), "--trials", "3")
     assert (code, err) == (0, "")
-    assert again.startswith("For each ECAL cell size (3 trials):")
+    assert again.splitlines()[1] == "For each ECAL cell size (3 trials of optuna, seed 42):"
 
 
 def test_explain_says_what_a_study_with_fixed_parameters_does(tmp_path: Path) -> None:
@@ -253,7 +261,7 @@ def test_explain_says_what_a_study_with_fixed_parameters_does(tmp_path: Path) ->
     study = held(tmp_path, {"ecal_cell_size": 5.1}, threshold)
     code, out, err = command("explain", study, "--trials", "6")
     assert (code, err) == (0, "")
-    assert "with ECAL cell size = 5.1: 6 trials" in out and "simulation 1 " in out
+    assert "with ECAL cell size = 5.1 (6 trials" in out and "simulation 1 " in out
 
 
 @pytest.mark.parametrize(

@@ -21,7 +21,6 @@ from typing import Any, NoReturn
 
 from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
-from k4opt.optimization import _grid
 from k4opt.optimization._config import recorded_study
 from k4opt.optimization._identity import digest
 from k4opt.optimization._scope import StudyScope

@@ -119,7 +119,7 @@ def test_a_grid_is_previewed_run_in_order_and_ends_when_exhausted(
     assert code == 1 and "it was made with the strategy grid, not optuna" in err
     continuous = write_study(problem, strategy="grid")
     code, out, err = optimize(continuous, "--trials", "1", "--output", str(tmp_path / "t"))
-    assert code == 1 and f"{RADIUS}: a grid takes each value of a finite domain" in err
+    assert code == 1 and f"{RADIUS}: this level is searched by a grid" in err
     assert not (tmp_path / "t").exists()
 
 

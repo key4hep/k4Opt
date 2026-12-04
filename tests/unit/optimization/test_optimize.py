@@ -466,15 +466,15 @@ def test_a_bug_of_k4opt_is_not_dressed_up_as_a_study_error(
     [
         ({"trials": 0}, "trials must be a positive integer"),
         ({"trials": True}, "trials must be a positive integer"),
-        ({"seed": -1}, r"strategy\.settings\.seed: must be >= 0, got -1"),
+        ({"seed": -1}, r"strategy\.seed: must be >= 0, got -1"),
         ({"seed": 2**32}, r"seed: must be in \[0, 2\*\*32\)"),
         ({"seed": "1"}, "seed: must be an integer"),
         ({"strategy": "annealing"}, r"strategy\.name: must be one of \['optuna', 'grid'\]"),
-        ({"strategy": "grid", "seed": 3}, r"unknown setting\(s\) \['seed'\] of the strategy grid"),
-        ({"strategy": "grid"}, "radius: a grid takes each value of a finite domain"),
+        ({"strategy": "grid", "seed": 3}, "a grid draws nothing at random: it takes no seed"),
+        ({"strategy": "grid"}, "radius: this level is searched by a grid"),
         ({"strategy": "grid", "grid": {"x": [1.0]}}, "'x' is no parameter of the problem"),
-        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "duplicate choice 200.0"),
-        ({"strategy": "grid", "grid": {RADIUS: []}}, "must list at least one choice"),
+        ({"strategy": "grid", "grid": {RADIUS: [200, 200.0]}}, "duplicate value 200.0"),
+        ({"strategy": "grid", "grid": {RADIUS: []}}, "must list at least one value"),
     ],
 )
 def test_unusable_arguments_are_refused_before_anything_is_created(

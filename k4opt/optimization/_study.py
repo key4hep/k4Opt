@@ -118,9 +118,18 @@ PORTABLE: Mapping[str, _Kept] = {
     # the build and the system, not the variables, whose names can be private: its id is enough
     "software": {"id": True, "build": True, "system": True},
     "k4opt": {"version": True, "sha256": True, "git": True},
-    # what the study searches and fixes, and the level and replicate of its trials
-    "scope": {"level": True, "searched": True, "fixed": True, "replicate": True, "parent": True},
-    # how it is optimized: the values held, each level's parameters, budget and objective
+    # what the study searches and fixes, the level and replicate of its trials, and the trials
+    # that lead to it from the top
+    "scope": {
+        "level": True,
+        "searched": True,
+        "fixed": True,
+        "replicate": True,
+        "parent": True,
+        "path": True,
+    },
+    # how it is optimized: the values held, each level's parameters, budget, objective and
+    # strategy (location-free: a strategy of one's own by its class and source's content)
     "optimization": True,
     # the files the study and its problem were composed of, by their names in their workspaces
     "sources": True,

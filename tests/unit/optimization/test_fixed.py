@@ -88,6 +88,7 @@ def test_a_study_with_the_geometry_fixed_searches_the_rest_and_simulates_once(
         "searched": ["x"],
         "fixed": {RADIUS: 300.0},
         "replicate": 0,
+        "path": [],
         "parent": None,
     }
     assert list(document["strategy"]["distributions"]) == ["x"]  # what the sampler searches

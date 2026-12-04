@@ -429,7 +429,11 @@ def _strategy(raw: object, root: Path, path: str) -> StrategySpec:
             raise _fail(
                 f"{path}.settings",
                 f"the strategy {name} takes no settings, got {sorted(settings)}"
-                + (" (its seed is the strategy's seed:, beside its name)" if "seed" in settings else ""),
+                + (
+                    " (its seed is the strategy's seed:, beside its name)"
+                    if "seed" in settings
+                    else ""
+                ),
             )
         if name == GRID and seed is not None:
             raise _fail(f"{path}.seed", "a grid draws nothing at random: it takes no seed")

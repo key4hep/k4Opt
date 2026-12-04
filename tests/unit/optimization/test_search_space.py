@@ -20,7 +20,7 @@ from optuna.distributions import (
 )
 
 from k4opt.optimization import OptimizationError, parse_study
-from k4opt.optimization._grid import grid_values
+from k4opt.optimization._grid import level_values
 from k4opt.optimization._optuna import search_space
 from k4opt.optimization._scope import StudyScope, limit_names
 from k4opt.optimization._trials import constraint_values, objective_values
@@ -33,6 +33,11 @@ from tests.unit.optimization.conftest import Log, problem_document, summary
 
 CHECK = [{"name": "test.candidate_check", "version": "1"}]
 SEEN = [("analysis", "seen", "minimize")]
+
+
+def grid_values(scope: StudyScope) -> dict[str, list[Any]]:
+    """The values the grid of the study of ``scope`` takes (its level's)."""
+    return level_values(scope.study, scope.level)
 
 
 def space(document: dict[str, Any], **domains: Any) -> Any:

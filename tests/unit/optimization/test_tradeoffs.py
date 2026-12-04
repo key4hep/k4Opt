@@ -7,11 +7,10 @@ import pytest
 
 from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import OptimizationError, Rule, StudyResults, TrialResult, trade_offs
+from k4opt.optimization._config import recorded_study
 from k4opt.optimization._results import pareto_front
-from k4opt.optimization._scope import StudyScope
-from k4opt.problem import parse_problem
 from k4opt.record import Assessment, ObjectiveValue
-from tests.support.studies import split, study_of
+from tests.support.studies import recorded_parts
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
 EVALUATOR = "test.trade_off"
@@ -26,18 +25,11 @@ def study(
 ) -> StudyResults:
     """A study of the objectives ``a`` (a resolution) and ``b`` (a cost), each trial
     ``(outcome, a, b)``, each value with ``uncertainty``."""
-    problem, optimized = split(
+    spec, document = recorded_parts(
         problem_document(
             objectives=[("analysis", "a", directions[0]), ("analysis", "b", directions[1])]
         )
     )
-    spec = parse_problem(problem)
-    searched = study_of(spec, optimized["optimization"])
-    document = {
-        "optimization": searched.recorded(),
-        "scope": StudyScope.of(searched).to_dict(),
-        "strategy": {"name": "optuna"},  # as every study.json records one
-    }
     results = []
     for number, (outcome, a, b) in enumerate(trials):
         if outcome == "failed":
@@ -55,7 +47,7 @@ def study(
         )
     frozen = freeze(document, "study.json", OptimizationError)
     assert isinstance(frozen, FrozenMap)
-    front = pareto_front(results, searched.criteria(0))
+    front = pareto_front(results, recorded_study(spec, document["optimization"]).criteria(0))
     return StudyResults("trade-0", "id", "now", spec, frozen, tuple(results), front)
 
 

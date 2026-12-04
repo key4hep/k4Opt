@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from k4opt.optimization import OptimizationError, StudyConfigError, load_results
-from k4opt.optimization._grid import LIMIT, Grid, grid_values
+from k4opt.optimization._grid import LIMIT, Grid, level_values
 from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from tests.support.evaluators import TRADE_OFF, trade_off
@@ -25,6 +25,11 @@ from tests.support.studies import optimize_problem, split, study_of, write_study
 from tests.unit.optimization.conftest import RADIUS, ledger, left_running, problem_document
 
 REPOSITORY = Path(__file__).resolve().parents[3]
+
+
+def grid_values(scope: StudyScope) -> dict[str, list[Any]]:
+    """The values the grid of the study of ``scope`` takes (its level's)."""
+    return level_values(scope.study, scope.level)
 
 
 def two_parameters(**world: Any) -> dict[str, Any]:
@@ -59,7 +64,7 @@ def test_the_grid_takes_each_value_of_the_finite_domains() -> None:
 def test_a_grid_of_a_continuous_interval_is_refused_when_the_study_is_read() -> None:
     problem, study = split(two_parameters())
     study["optimization"]["strategy"] = {"name": "grid"}
-    message = "a grid takes each value of a finite domain: give the continuous parameter values"
+    message = "this level is searched by a grid, which takes each value of a finite domain"
     with pytest.raises(StudyConfigError, match=message):
         study_of(parse_problem(problem), study["optimization"])
     # the grid itself refuses it too, should a scope of another strategy reach it
@@ -160,7 +165,7 @@ def test_a_grid_whose_record_was_changed_does_not_resume(
     document = json.loads(path.read_text())
     document["strategy"]["points"] = 7
     path.write_text(json.dumps(document))
-    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+    with pytest.raises(OptimizationError, match="is not (the one its level's search domains make|its level's)"):
         optimize_problem(problem, [trade_off()], output, more=1, resume=True)
 
 
@@ -268,9 +273,9 @@ def test_a_grid_changed_after_the_study_began_neither_reads_back_nor_resumes(
     path.write_text(json.dumps(document))
     before = tree_digest(output)
     # read back too: a grid is the one the study's domains make
-    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+    with pytest.raises(OptimizationError, match="is not (the one its level's search domains make|its level's)"):
         load_results(output)
-    with pytest.raises(OptimizationError, match="is not the one its values make for the study"):
+    with pytest.raises(OptimizationError, match="is not (the one its level's search domains make|its level's)"):
         optimize_problem(problem, [trade_off()], output, more=2, resume=True)
     assert tree_digest(output) == before
 

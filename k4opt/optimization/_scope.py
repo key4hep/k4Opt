@@ -64,16 +64,7 @@ class StudyScope:
             study.check_level(level)
         except ValueError as exc:
             raise OptimizationError(str(exc)) from None
-        if (
-            not isinstance(path, (tuple, list))
-            or len(path) != level
-            or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in path)
-            or (level > 0 and (parent is None or parent.get("trial") != path[-1]))
-        ):
-            raise OptimizationError(
-                f"path: a study of level {level} is reached by {level} trial numbers, the last "
-                f"its parent's trial, not {path!r}"
-            )
+
         given = dict(study.fixed if fixed is None else fixed)
         above = [name for each in study.levels[:level] for name in each.parameters]
         missing = [name for name in above if name not in given]
@@ -106,6 +97,16 @@ class StudyScope:
                         raise CandidateError(f"fixed: {exc}, the domain of a level above") from None
         except CandidateError as exc:
             raise OptimizationError(str(exc)) from None
+        if (
+            not isinstance(path, (tuple, list))
+            or len(path) != level
+            or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in path)
+            or (parent is not None and level > 0 and parent.get("trial") != path[-1])
+        ):
+            raise OptimizationError(
+                f"path: a study of level {level} is reached by {level} trial number(s), one of "
+                f"each level above, the last its parent's trial; not {path!r}"
+            )
         ordered = {p.name: given[p.name] for p in spec.parameters if p.name in given}
         plain = freeze(ordered, "fixed", OptimizationError)
         parent_json = None if parent is None else freeze(parent, "parent", OptimizationError)

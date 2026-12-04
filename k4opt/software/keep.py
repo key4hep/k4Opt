@@ -221,10 +221,10 @@ def take(
     (:meth:`k4opt.execution.EvaluationSession.identity`), needs beyond what is public: see the
     module; and of each strategy of one's own of ``strategies``, by level (``name``, ``source``
     and the ``files`` its settings name), its code and those files, under ``strategies`` by
-    level, each whole (the bytes two share are kept once, by their content). ``environment`` is where ``KEY4HEP_STACK`` is
-    read (``os.environ`` if ``None``). Never
-    raises for what cannot be read or kept: it is recorded in ``problems``. Raises
-    :class:`OSError` if ``directory`` cannot be written."""
+    level, each whole (the bytes two share are kept once, by their content). ``environment`` is
+    where ``KEY4HEP_STACK`` is read (``os.environ`` if ``None``). Never raises for what cannot be
+    read or kept: it is recorded in ``problems``. Raises :class:`OSError` if ``directory`` cannot
+    be written."""
     variables = os.environ if environment is None else environment
     private_directory(directory)
     private_directory(directory / "blobs")

@@ -26,7 +26,6 @@ optimization:
 
   strategy:
     name: optuna
-    settings:
-      seed: 42
+    seed: 42
 
   trials: 30

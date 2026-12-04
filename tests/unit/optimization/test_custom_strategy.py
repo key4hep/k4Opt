@@ -186,7 +186,7 @@ def test_the_compass_search_searches_by_what_it_measured_and_ends_by_itself(
     assert code == 0 and "CompassSearch, a strategy of its own (source" in shown
     # kept privately, for a rerun: its file
     (kept,) = (output / "software").glob("software-*.json")
-    files = json.loads(kept.read_text())["strategy"]["files"]
+    files = json.loads(kept.read_text())["strategies"]["0"]["files"]
     assert files["compass.py"]["kept"] == recorded["source"]["sha256"]
 
 
@@ -593,9 +593,12 @@ def test_what_cannot_run_a_strategy_of_ones_own_is_refused_before_anything_is_cr
         assert not output.exists(), kwargs
 
 
-def test_a_problem_with_inner_levels_is_refused_for_a_strategy_of_ones_own(
-    tmp_path: Path, write_problem: Callable[..., Path]
+def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.support import simulation
+
+    simulation.install(monkeypatch)
     cells = ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize")
     path = write_problem(
         evaluators=[
@@ -622,20 +625,29 @@ def test_a_problem_with_inner_levels_is_refused_for_a_strategy_of_ones_own(
     a = {"evaluator": "test.trade_off", "stage": "analysis", "metric": "a", "direction": "minimize"}
     document["optimization"] = {
         "parameters": [RADIUS],
-        "inner": {"parameters": ["x"], "trials": 2, "objective": a},
+        "inner": {"parameters": ["x"], "objective": a, "strategy": {"name": "grid"}},
     }
     path.write_text(yaml.safe_dump(document))
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
-    with pytest.raises(K4OptError, match="runs a study without inner levels, for now"):
-        optimize_problem(
-            path,
-            [cell_count(), trade_off()],
-            tmp_path / "s",
-            trials=1,
-            strategy=recorder,
-            strategy_settings={"radii": [300.0]},
-        )
-    assert not (tmp_path / "s").exists()
+    study = optimize_problem(
+        path,
+        [cell_count(), trade_off()],
+        tmp_path / "s",
+        trials=2,
+        strategy=recorder,
+        strategy_settings={"radii": [300.0, 400.0]},
+        grid={"x": [150.0, 250.0]},
+        seed=11,
+    )
+    assert [t.status for t in study.trials] == ["valid", "valid"]
+    top = json.loads((tmp_path / "s" / "study.json").read_text())
+    assert (top["strategy"]["name"], top["strategy"]["seed"]) == ("custom", 11)
+    levels = top["optimization"]
+    assert levels["strategy"]["class"] == "Recorder" and levels["inner"]["strategy"]["name"] == "grid"
+    for trial in study.trials:  # each inner study a grid of its own level, every point of it
+        inner = trial.inner
+        assert inner is not None and inner.document["strategy"]["name"] == "grid"
+        assert [t.candidate["x"] for t in inner.trials] == [150.0, 250.0]
 
 
 def test_a_resume_is_given_the_same_strategy_and_settings_or_refused(

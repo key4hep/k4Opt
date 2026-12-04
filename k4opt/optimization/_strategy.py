@@ -129,7 +129,9 @@ def check_level_record(raw: object) -> Mapping[str, Json]:
         raise ValueError(f"{kind!r} is no strategy k4opt runs, nor one of one's own")
     keys = _KEYS[str(kind)]
     if sorted(raw) != sorted(keys):
-        raise ValueError(f"the {kind} strategy of a level records {sorted(keys)}, not {sorted(raw)}")
+        raise ValueError(
+            f"the {kind} strategy of a level records {sorted(keys)}, not {sorted(raw)}"
+        )
     for flag in _PROVENANCE:
         if flag in raw and not isinstance(raw[flag], bool):
             raise ValueError(f"{flag} is {raw[flag]!r}, not true or false")
@@ -139,11 +141,11 @@ def check_level_record(raw: object) -> Mapping[str, Json]:
         isinstance(raw["version"], str) and isinstance(raw["sampler"], Mapping)
     ):
         raise ValueError(f"records no Optuna version and sampler: {raw!r}")
-    if kind == CUSTOM:
-        if not isinstance(raw["class"], str) or not all(
-            isinstance(raw[key], Mapping) for key in ("source", "settings", "files")
-        ):
-            raise ValueError(f"records no class with its source, settings and files: {raw!r}")
+    if kind == CUSTOM and (
+        not isinstance(raw["class"], str)
+        or not all(isinstance(raw[key], Mapping) for key in ("source", "settings", "files"))
+    ):
+        raise ValueError(f"records no class with its source, settings and files: {raw!r}")
     frozen = freeze(dict(raw), "strategy", ValueError)
     assert isinstance(frozen, Mapping)
     return frozen

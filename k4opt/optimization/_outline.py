@@ -2,14 +2,14 @@
 
 ``k4opt explain`` prints it, and ``k4opt optimize`` when a new study starts. It follows from the
 study alone (:class:`~k4opt.optimization._spec.StudySpec`): the levels as loops around one
-another, each with its budget and what picks its best trial, what judges the top level, and at
-most how many stages and evaluations run (:func:`level_costs`)::
+another, each with its strategy and budget and what picks its best trial, what judges the top
+level, and at most how many stages and evaluations run (:func:`level_costs`)::
 
-    For each ECAL cell size (8 trials):
-      tune Pandora ECAL hit threshold: 12 trials maximizing π⁰ photons resolved
+    For each ECAL cell size (8 trials of optuna, seed 42):
+      tune Pandora ECAL hit threshold: grid of 5 points maximizing π⁰ photons resolved
       evaluate the best again on new events (seed 42 → 506952155)
     compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)
-    at most, if every stage succeeds: simulation 16 · reconstruction 104 · pfo.pi0 104 · readout 8
+    at most, if every stage succeeds: simulation 16 · reconstruction 48 · pfo.pi0 48 · readout 8
 
 Everything is called as the problem titles it (:func:`~k4opt.problem.names`).
 """
@@ -21,7 +21,7 @@ from collections.abc import Iterable
 from math import prod
 from typing import TextIO
 
-from k4opt.optimization._spec import StudySpec
+from k4opt.optimization._spec import GRID, StrategySpec, StudySpec
 from k4opt.problem.candidate import replicate_seed
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.names import Names, names
@@ -61,7 +61,7 @@ def level_costs(study: StudySpec, trials: int) -> dict[TaskId, int]:
     do not share a stage, each evaluating on events of its own. A stage that fails is tried again
     by the next candidate that needs it, which this does not count."""
     searched = [set(study.parameters_of(level)) for level in range(study.depth + 1)]
-    budgets = [trials, *(level.trials or 0 for level in study.levels[1:])]
+    budgets = [trials, *(_runs(study, level) for level in range(1, study.depth + 1))]
     costs: Counter[TaskId] = Counter()
     for level in range(study.depth + 1):
         for task in judged_plan(study.problem, study.judging(level)).tasks:
@@ -73,17 +73,50 @@ def level_costs(study: StudySpec, trials: int) -> dict[TaskId, int]:
     return dict(costs)
 
 
+def _runs(study: StudySpec, level: int) -> int:
+    """How many trials each study of ``level``, below the top, runs at most: its budget, of a
+    grid no more than its points."""
+    budget = study.budget(level) or 0
+    points = study.points(level) if study.levels[level].strategy.kind == GRID else None
+    return budget if points is None else min(budget, points)
+
+
+def _strategy(strategy: StrategySpec) -> str:
+    """A strategy that draws random numbers, for a person: ``optuna, seed 42``, ``Mine, seed
+    drawn at start``."""
+    if strategy.implementation is not None:
+        named = strategy.implementation.rpartition(":")[2]
+    else:
+        named = strategy.kind
+    seed = "seed drawn at start" if strategy.seed is None else f"seed {strategy.seed}"
+    return f"{named}, {seed}"
+
+
+def _budget(study: StudySpec, level: int, trials: int | None = None) -> str:
+    """How the studies of ``level`` search, for a person: ``12 trials of optuna, seed 42``, a
+    grid's ``grid of 5 points``, ``3 of a grid of 5 points``; ``trials`` at the top (a run's
+    total), else the level's own budget."""
+    strategy = study.levels[level].strategy
+    budget = study.budget(level) if trials is None else trials
+    assert budget is not None  # parse_study: below the top, trials or a grid; at the top, given
+    if strategy.kind == GRID:
+        points = study.points(level)
+        assert points is not None  # parse_study: a grid searches finite domains
+        whole = f"grid of {points} point{'s' * (points != 1)}"
+        return whole if budget >= points else f"{budget} of a {whole}"
+    return f"{_trials(budget)} of {_strategy(strategy)}"
+
+
 def _inner(study: StudySpec, called: Names, level: int) -> list[str]:
     """The lines of the studies of ``level``, below the top, and of the levels below it."""
     indent = "  " * level
     searched = _listed(called.parameter(name) for name in study.levels[level].parameters)
-    trials = study.levels[level].trials
-    assert trials is not None  # parse_study: every level below the top has them
     objective = study.levels[level].objective
     assert objective is not None  # parse_study: every level below the top has one
     verb = "maximizing" if objective.direction == "maximize" else "minimizing"
     # its own title, which may differ from that of the problem's objective on the same metric
-    budget = f"{_trials(trials)} {verb} {objective.title or called.objective(objective.label)}"
+    title = objective.title or called.objective(objective.label)
+    budget = f"{_budget(study, level)} {verb} {title}"
     if level == study.depth:
         lines = [f"{indent}tune {searched}: {budget}"]
     else:
@@ -157,12 +190,14 @@ def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
     held = f", with {_listed(values)}" if values else ""
     if study.depth:
         lines = [
-            f"For each {searched} ({_trials(trials)}){held}:",
+            f"For each {searched} ({_budget(study, 0, trials)}){held}:",
             *_inner(study, called, 1),
             f"compare them by {_judged(study, called)}",
         ]
     else:
-        lines = [f"Search {searched}{held}: {_trials(trials)} by {_judged(study, called)}"]
+        lines = [
+            f"Search {searched}{held} ({_budget(study, 0, trials)}) by {_judged(study, called)}"
+        ]
     costs: Counter[str] = Counter()
     for task, count in level_costs(study, trials).items():
         costs[task.name] += count

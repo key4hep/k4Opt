@@ -48,7 +48,6 @@ from k4opt.problem.domains import check_values
 from k4opt.problem.plan import Judging
 from k4opt.yamlio import Source
 
-
 OPTUNA, GRID, CUSTOM = "optuna", "grid", "custom"
 SEEDED = (OPTUNA, CUSTOM)
 """The kinds of strategy that draw random numbers, and so take a seed."""
@@ -117,10 +116,9 @@ class Level:
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameters", FrozenMap(self.parameters))
 
-    def recorded(self, top: bool = True) -> dict[str, object]:
+    def recorded(self, top: bool = True, strategies: bool = True) -> dict[str, object]:
         """What ``study.json`` records of the level and those below: no budget at the top; the
-        resolved strategy of each (:attr:`StrategySpec.record`)."""
-        assert self.strategy.record is not None  # resolved before it is recorded
+        resolved strategy of each (:attr:`StrategySpec.record`), unless not ``strategies``."""
         data: dict[str, object] = {
             "parameters": {name: domain.to_dict() for name, domain in self.parameters.items()}
         }
@@ -128,9 +126,11 @@ class Level:
             data["trials"] = self.trials
         if self.objective is not None:
             data["objective"] = self.objective.to_dict()
-        data["strategy"] = thaw(self.strategy.record)
+        if strategies:
+            assert self.strategy.record is not None  # resolved before it is recorded
+            data["strategy"] = thaw(self.strategy.record)
         if self.inner is not None:
-            data["inner"] = self.inner.recorded(top=False)
+            data["inner"] = self.inner.recorded(top=False, strategies=strategies)
         return data
 
 
@@ -377,7 +377,7 @@ class StudySpec:
         """The objectives of every level, the top's first: what records and figures name."""
         return (*self.objectives, *self.inner_objectives)
 
-    def recorded(self) -> dict[str, object]:
+    def recorded(self, strategies: bool = True) -> dict[str, object]:
         """What ``study.json`` records of the optimization (``optimization``): the values it
         holds (``fixed``, defaults included), its objectives and constraints, each level's
         parameters with their search domains and the resolved strategy of each level
@@ -388,9 +388,11 @@ class StudySpec:
             "fixed": thaw(self.fixed),
             "objectives": [objective.to_dict() for objective in self.objectives],
             "constraints": [constraint.to_dict() for constraint in self.constraints],
-            **self.optimization.recorded(),
+            **self.optimization.recorded(strategies=strategies),
         }
 
     def compared(self) -> object:
-        """:meth:`recorded`, as two are compared (:func:`compared_levels`)."""
-        return compared_levels(self.recorded())
+        """:meth:`recorded`, as two are compared (:func:`compared_levels`): without the strategy
+        of each level, which is compared by its method, so that a study is compared before its
+        strategies are resolved too."""
+        return compared_levels(self.recorded(strategies=False))

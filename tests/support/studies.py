@@ -37,8 +37,8 @@ def split(
     as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
     writes them. ``strategy`` (a name or a reference), its ``settings`` and ``seed``, ``grid``
     values (finite domains of those parameters) and ``fixed`` values are the study's; without
-    levels, the study searches every parameter not fixed. Returns ``(problem, study)`` documents; the study's ``problem`` is left to the
-    caller."""
+    levels, the study searches every parameter not fixed. Returns ``(problem, study)``
+    documents; the study's ``problem`` is left to the caller."""
     problem = copy.deepcopy(dict(document))
     domains: dict[str, dict[str, Any]] = {}
     for name, parameter in problem.get("parameters", {}).items():
@@ -222,11 +222,7 @@ def optimize_problem(
     study_file = path.with_name(f"{path.stem}.study.yaml")
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     given = (
-        named is not None
-        or settings
-        or grid is not None
-        or fixed is not None
-        or seed is not None
+        named is not None or settings or grid is not None or fixed is not None or seed is not None
     )
     if rest.get("resume") and not given and study_file.is_file():
         # the study as the test writes it now, with the strategy it was made with, the values it
@@ -430,33 +426,33 @@ def study_of(
     whose ``optimization`` and ``fixed`` are as a study file writes them, checked as
     :func:`~k4opt.optimization.load_study` checks them; it names no file, so it is inspected, not
     run. A strategy file of one's own is read against ``root``."""
-    from k4opt.optimization import StrategySpec, StudySpec
-    from k4opt.optimization._config import _check, _effective, _fixed, _strategy, _top
+    from k4opt.optimization import StudySpec
+    from k4opt.optimization._config import _check, _effective, _fixed, _top
 
-    raw = dict(optimization)
-    stated = raw.pop("strategy", None)
-    strategy = StrategySpec("optuna") if stated is None else _strategy(stated, root or Path("/"))
-    level, objectives, constraints = _top(raw, problem)
+    level, objectives, constraints = _top(dict(optimization), problem, root=root or Path("/"))
     held, pending = _effective(problem, level, _fixed(problem, dict(fixed or {}), "fixed"))
-    study = StudySpec(problem, level, objectives, constraints, strategy, held, pending=pending)
+    study = StudySpec(problem, level, objectives, constraints, held, pending=pending)
     _check(study, "fixed")
     return study
 
 
 def recorded_parts(document: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     """The problem of the one-document study ``document`` and what ``study.json`` records of its
-    study (``optimization``, ``scope`` and its strategy, Optuna), for a
+    study (``optimization``, ``scope`` and its strategy, Optuna seeded with 1), for a
     :class:`~k4opt.optimization.StudyResults` a test makes by hand."""
     from k4opt.optimization._scope import StudyScope
+    from k4opt.optimization._strategy import node_record, resolve
     from k4opt.problem import parse_problem
 
-    problem, study = split(document)
+    problem, study = split(document, seed=1)
     spec = parse_problem(problem)
-    searched = study_of(spec, study["optimization"])
+    searched = resolve(study_of(spec, study["optimization"]))
+    scope = StudyScope.of(searched)
+    level = searched.strategies[0].record
     return spec, {
         "optimization": searched.recorded(),
-        "scope": StudyScope.of(searched).to_dict(),
-        "strategy": {"name": "optuna"},
+        "scope": scope.to_dict(),
+        "strategy": node_record(level, scope),
     }
 
 
