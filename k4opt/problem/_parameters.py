@@ -3,15 +3,19 @@
 The first phase reads each parameter on its own: its name, its domain (``type`` with
 ``bounds`` or ``choices``, ``unit``) and its ``targets``, a mapping from each kind of target to
 what the value goes to there: ``geometry`` to attributes of the geometry, a stage type
-(``simulation``) to options of that stage, ``evaluators`` to settings of evaluator bindings, each
-one target or a list of them. Each is read into one destination
+(``simulation``) to options of that stage or to values in its files (``{file, xpath}``: an XML file
+of the directory the stage runs a private copy of), ``evaluators`` to settings of evaluator
+bindings, each one target or a list of them. Each is read into one destination
 (:data:`~k4opt.problem.models.Destination`), whichever form the document writes it in. The second
 phase, once the samples and evaluators are known, resolves each destination against them (the
-samples a stage target leaves to the problem, the stage and evaluator binding each names),
+samples a stage target leaves to the problem, the stage and evaluator binding each names, an
+executor that lets a parameter set a value in its files),
 refuses a destination set twice or also written by the problem, and checks that the parameter's
 values can be written where it sends them. What the executors of the stages say of the values
 (a positive energy, a known option) is checked with the samples
-(:func:`k4opt.problem._samples._check_options`).
+(:func:`k4opt.problem._samples._check_options`). Where a value in a file is, whether the file
+exists and holds it once, needs the directory, which the session that runs the stage finds
+(:func:`k4opt.execution`): a problem is read without it.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+from k4opt.errors import XmlError
 from k4opt.geometry import InvalidTargetError, parse_reference
 from k4opt.problem._fields import (
     _choice,
@@ -41,6 +46,7 @@ from k4opt.problem.models import (
     STAGE_KEYS,
     Destination,
     EvaluatorSpec,
+    FileDestination,
     GeometryDestination,
     Number,
     Parameter,
@@ -51,6 +57,7 @@ from k4opt.problem.models import (
 )
 from k4opt.problem.stages import STAGE_TYPES, executors
 from k4opt.program import ProgramError, Settable
+from k4opt.xmlio import check_file, check_text, check_xpath
 
 _KINDS = ("continuous", "integer", "categorical")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -72,7 +79,18 @@ class _Stage:
     samples: tuple[str, ...] | None
 
 
-type _Draft = GeometryDestination | _Stage | SettingDestination
+@dataclass(frozen=True, slots=True)
+class _File:
+    """A value in a file of a stage as the document writes it: ``samples`` is ``None`` where it
+    leaves them to the problem."""
+
+    stage: str
+    file: str
+    xpath: str
+    samples: tuple[str, ...] | None
+
+
+type _Draft = GeometryDestination | _Stage | _File | SettingDestination
 """A destination as the first phase reads it."""
 
 
@@ -191,7 +209,7 @@ def _targets(raw: object, path: str) -> tuple[tuple[str, _Draft], ...]:
                 for at, setting in _each(settings, f"{where}.{binding}"):
                     drafts.append((at, SettingDestination(binding, _text(setting, at))))
         else:
-            drafts += [(at, _option(key, item, at)) for at, item in _each(value, where)]
+            drafts += [(at, _stage_target(key, item, at)) for at, item in _each(value, where)]
     return tuple(drafts)
 
 
@@ -204,12 +222,42 @@ def _each(value: object, path: str) -> list[tuple[str, object]]:
     return [(f"{path}[{index}]", item) for index, item in enumerate(value)]
 
 
-def _option(stage: str, raw: object, path: str) -> _Stage:
-    """A stage target: the option alone (``physics.rangecut``), of the problem's only sample, or
-    ``{option, samples}``."""
+def _stage_target(stage: str, raw: object, path: str) -> _Stage | _File:
+    """A stage target: an option alone (``physics.rangecut``), of the problem's only sample,
+    ``{option, samples}``, or a value in a file of the stage, ``{file, xpath, samples}``."""
     if not isinstance(raw, Mapping):
         return _Stage(stage, _text(raw, path), None)
-    m = _mapping(raw, path, ("option", "samples"), ("option",))
+    m = _mapping(raw, path, ("option", "file", "xpath", "samples"))
+    if ("option" in m) == ("file" in m or "xpath" in m):
+        raise _fail(
+            path,
+            "names an option of the stage ({option: NAME}) or a value in a file of it "
+            "({file: PATH, xpath: EXPRESSION}), exactly one of them",
+        )
+    samples = _listed_samples(m, path)
+    if "option" in m:
+        return _Stage(stage, _text(m["option"], f"{path}.option"), samples)
+    for key in ("file", "xpath"):
+        if key not in m:
+            raise _fail(
+                path, f"missing required key {key!r}: a value in a file needs file and xpath"
+            )
+    file, xpath = _text(m["file"], f"{path}.file"), _text(m["xpath"], f"{path}.xpath")
+    try:
+        check_file(file)
+    except XmlError as exc:
+        raise _fail(
+            f"{path}.file", f"{exc}; it is a file of the directory the stage runs a copy of"
+        ) from None
+    try:
+        check_xpath(xpath)
+    except XmlError as exc:
+        raise _fail(f"{path}.xpath", str(exc)) from None
+    return _File(stage, file, xpath, samples)
+
+
+def _listed_samples(m: Mapping[str, object], path: str) -> tuple[str, ...] | None:
+    """The ``samples`` of a stage target, each once; ``None`` if it lists none."""
     samples = None
     if "samples" in m:
         listed = _sequence(m["samples"], f"{path}.samples")
@@ -219,7 +267,7 @@ def _option(stage: str, raw: object, path: str) -> _Stage:
         for index, sample in enumerate(samples):
             if sample in samples[:index]:
                 raise _fail(f"{path}.samples[{index}]", f"{sample!r} is listed twice")
-    return _Stage(stage, _text(m["option"], f"{path}.option"), samples)
+    return samples
 
 
 # --- the second phase: destinations resolved against the samples and evaluators -------------
@@ -249,6 +297,12 @@ def _destinations(
                 destination = draft
                 keys = [("setting", draft.evaluator, draft.setting)]
                 _check_setting(item, draft, path, evaluators)
+            elif isinstance(draft, _File):
+                destination = _file(item, draft, path, samples)
+                keys = [
+                    ("file", sample, destination.stage, destination.file, destination.xpath)
+                    for sample in destination.samples
+                ]
             else:
                 destination = _stage(item, draft, path, samples, places)
                 keys = [
@@ -283,6 +337,8 @@ def _label(key: tuple[str, ...]) -> str:
         return f"the geometry's {key[1]}"
     if key[0] == "stage":
         return f"samples.{key[1]}.{key[2]}.{key[3]}"
+    if key[0] == "file":
+        return f"{key[4]} in {key[3]} of samples.{key[1]}.{key[2]}"
     return f"the setting {key[2]} of evaluator {key[1]!r}"
 
 
@@ -305,24 +361,7 @@ def _stage(
     """A stage destination with its samples: those it lists, or the problem's only one. Each
     must run the stage by an executor that lets a parameter set the option, and not set the
     option itself."""
-    if draft.samples is not None:
-        named = draft.samples
-        for index, sample in enumerate(named):
-            if sample not in samples:
-                known = f"its samples are {', '.join(samples)}" if samples else "it has none"
-                raise _fail(
-                    f"{path}.samples[{index}]", f"the problem has no sample {sample!r}; {known}"
-                )
-    elif len(samples) == 1:
-        named = tuple(samples)
-    elif not samples:
-        raise _fail(path, f"the problem has no samples whose {draft.stage} it could set")
-    else:
-        raise _fail(
-            path,
-            f"the problem has the samples {', '.join(samples)}; say which this parameter sets: "
-            f"{{option: {draft.option}, samples: [...]}}",
-        )
+    named = _samples_of(draft, path, samples, f"{{option: {draft.option}, samples: [...]}}")
     if draft.option in STAGE_KEYS:  # its definition would say one value, the stage use another
         raise _fail(
             path,
@@ -352,6 +391,86 @@ def _stage(
             )
         _check_form(item, settable, draft.option, path)
     return StageDestination(draft.stage, draft.option, named)
+
+
+def _samples_of(
+    draft: _Stage | _File, path: str, samples: Mapping[str, Sample], form: str
+) -> tuple[str, ...]:
+    """The samples a stage target sets: those it lists, each one of the problem's, or the
+    problem's only one; ``form`` shows how to list them."""
+    if draft.samples is not None:
+        for index, sample in enumerate(draft.samples):
+            if sample not in samples:
+                known = f"its samples are {', '.join(samples)}" if samples else "it has none"
+                raise _fail(
+                    f"{path}.samples[{index}]", f"the problem has no sample {sample!r}; {known}"
+                )
+        return draft.samples
+    if len(samples) == 1:
+        return tuple(samples)
+    if not samples:
+        raise _fail(path, f"the problem has no samples whose {draft.stage} it could set")
+    raise _fail(
+        path,
+        f"the problem has the samples {', '.join(samples)}; say which this parameter sets: {form}",
+    )
+
+
+def _file(
+    item: _Declared, draft: _File, path: str, samples: Mapping[str, Sample]
+) -> FileDestination:
+    """A value in a file of a stage, with its samples: those it lists, or the problem's only one.
+    Each must run the stage by an executor that lets a parameter set a value in its files
+    (:attr:`~k4opt.problem.stages.Executor.editable`), and the parameter's values must be
+    writable there as text (:func:`_check_text_value`). Whether the file holds the value is the
+    session's to find, which has the directory."""
+    form = f"{{file: {draft.file}, xpath: ..., samples: [...]}}"
+    named = _samples_of(draft, path, samples, form)
+    for sample in named:
+        stage = samples[sample].stages.get(draft.stage)
+        where = f"samples.{sample}.{draft.stage}"
+        if stage is None:
+            raise _fail(path, f"sample {sample} defines no {draft.stage} stage; add {where}")
+        if stage.executor is None:
+            raise _fail(
+                path,
+                f"{where} is given as a file, which is not run, so no parameter can set a value in "
+                "its files",
+            )
+        editable = executors(draft.stage)[stage.executor].editable
+        if editable is None:
+            raise _fail(
+                path,
+                f"{stage.executor} runs from no copy of a directory, so no parameter can set a "
+                "value in its files",
+            )
+        try:
+            editable(stage.options)
+        except ProgramError as exc:
+            reason = str(exc).partition(": ")[2] or str(exc)
+            raise _fail(path, f"{where}: {reason}") from None
+    _check_text_value(item, path)
+    return FileDestination(draft.stage, draft.file, draft.xpath, named)
+
+
+def _check_text_value(item: _Declared, path: str) -> None:
+    """The parameter's values can be written into a file as text (:func:`k4opt.xmlio.xml_text`):
+    without a unit, which the file decides and k4opt would not convert, each number of its domain
+    one a double holds exactly (what reads the file may read it as one), each string one an XML
+    document can hold."""
+    if item.unit is not None:
+        raise _fail(
+            path,
+            f"a value in a file is written as the number alone, in whatever unit the file reads "
+            f"it (k4opt converts no {item.unit!r} into it): the parameter must have no unit",
+        )
+    _check_exact(item, path)
+    for choice in item.choices or ():
+        if isinstance(choice, str):
+            try:
+                check_text(choice)
+            except XmlError as exc:
+                raise _fail(path, str(exc)) from None
 
 
 def _check_setting(

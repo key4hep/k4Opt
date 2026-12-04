@@ -6,7 +6,8 @@ problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the para
 :func:`parse_candidate` reads it from ``NAME=VALUE`` strings (``k4opt evaluate --param``)
 exactly. :func:`configure` writes each value wherever its parameter sends it, into a
 :class:`Configuration`: the geometry's attributes (as overrides, :func:`geometry_overrides`),
-the options of stages and the settings of evaluators.
+the options of stages, the values in their files (as the stages' ``edits``) and the settings of
+evaluators.
 
 A *replicate* of a candidate is the same candidate on other events: replicate ``r > 0`` gives
 each stage with a seed the seed :func:`replicate_seed` derives from it, and so new events where
@@ -31,6 +32,7 @@ from k4opt.geometry import Override
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import (
     EvaluatorSpec,
+    FileDestination,
     GeometryDestination,
     Parameter,
     ProblemSpec,
@@ -42,6 +44,7 @@ from k4opt.problem.models import (
 )
 from k4opt.problem.stages import executors
 from k4opt.program import Settable
+from k4opt.xmlio import Edit, xml_text
 
 
 def _is_number(value: object) -> bool:
@@ -357,6 +360,9 @@ def configure(spec: ProblemSpec, values: Mapping[str, Scalar], replicate: int = 
     and, for ``replicate`` above 0 (checked: :func:`check_replicate`), each stage's seed replaced
     by the one :func:`replicate_seed` derives from it.
 
+    A value in a file of a stage becomes one of its ``edits``: the text :func:`k4opt.xmlio.xml_text`
+    writes, which is the text the candidate's copy of the file then holds.
+
     Nothing of ``spec`` changes; the stages and entries the candidate completes are new.
     Raises :class:`CandidateError` for a number no double holds exactly where a destination
     reads it as text that is evaluated as a double (the geometry, a stage option), so that no
@@ -365,6 +371,7 @@ def configure(spec: ProblemSpec, values: Mapping[str, Scalar], replicate: int = 
     replicate = check_replicate(spec, replicate)
     geometry: list[str] = []
     options: dict[tuple[str, str], dict[str, Json]] = {}
+    edits: dict[tuple[str, str], list[Edit]] = {}
     settings: dict[str, dict[str, Json]] = {}
     for parameter, destination in spec.destinations:
         value = values[parameter.name]
@@ -380,6 +387,10 @@ def configure(spec: ProblemSpec, values: Mapping[str, Scalar], replicate: int = 
                     _exact(parameter, value, f"samples.{sample}.{destination.label}")
                 written = stage_value(settable, parameter, value)
                 options.setdefault((sample, destination.stage), {})[destination.option] = written
+        elif isinstance(destination, FileDestination):
+            for sample in destination.samples:  # its text is the value exactly
+                edit = Edit(destination.file, destination.xpath, xml_text(value))
+                edits.setdefault((sample, destination.stage), []).append(edit)
         else:
             written = setting_value(parameter, value)
             settings.setdefault(destination.evaluator, {})[destination.setting] = written
@@ -388,9 +399,7 @@ def configure(spec: ProblemSpec, values: Mapping[str, Scalar], replicate: int = 
             sample,
             stages={
                 stage_name: _replicated(
-                    replace(stage, options={**stage.options, **set_by})
-                    if (set_by := options.get((name, stage_name)))
-                    else stage,
+                    _set(stage, options.get((name, stage_name)), edits.get((name, stage_name))),
                     replicate,
                 )
                 for stage_name, stage in sample.stages.items()
@@ -405,6 +414,15 @@ def configure(spec: ProblemSpec, values: Mapping[str, Scalar], replicate: int = 
         for entry in spec.evaluators
     )
     return Configuration(tuple(geometry), samples, evaluators)
+
+
+def _set(stage: Stage, options: Mapping[str, Json] | None, edits: list[Edit] | None) -> Stage:
+    """``stage`` with the ``options`` and ``edits`` a candidate sets in it, if it sets any."""
+    if options:
+        stage = replace(stage, options={**stage.options, **options})
+    if edits:
+        stage = replace(stage, edits=tuple(edits))
+    return stage
 
 
 def _replicated(stage: Stage, replicate: int) -> Stage:

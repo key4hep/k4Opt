@@ -229,6 +229,12 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
                     place.key(key),
                     f"{executor} runs inside {inside}, which sets the {key}; set {instead} instead",
                 )
+    if "edits" in m:
+        raise _fail(
+            place.key("edits"),
+            "is what parameters write into the files of the stage, each candidate its own "
+            "(parameters.<name>.targets: {file, xpath}); a problem does not write it",
+        )
     timeout = _seconds(m["timeout"], place.key("timeout")) if "timeout" in m else None
     raw = {key: value for key, value in m.items() if key not in STAGE_KEYS}
     try:

@@ -45,6 +45,7 @@ from typing import Literal
 from k4opt.evaluation import EvaluationContractError
 from k4opt.problem.models import (
     EvaluatorSpec,
+    FileDestination,
     GeometryDestination,
     MetricRef,
     Parameter,
@@ -199,7 +200,8 @@ def varied(
     and ``parameters``, by task, each in problem order.
 
     The geometry is reached by the parameters that set an attribute of it; a stage of a sample
-    by those that set one of its options, those that reach the geometry if it reads it, and those
+    by those that set one of its options or a value in its files, those that reach the geometry
+    if it reads it, and those
     that reach the stages of the sample it reads; an evaluation by those that set one of its
     settings and those that reach the geometry and what it reads. A stage given as a file, by the
     problem or the caller, is reached as the stage it stands for would be: a parameter that
@@ -214,7 +216,7 @@ def varied(
         for destination in parameter.targets:
             if isinstance(destination, GeometryDestination):
                 geometry.add(parameter.name)
-            elif isinstance(destination, StageDestination):
+            elif isinstance(destination, (StageDestination, FileDestination)):
                 for sample in destination.samples:
                     options.setdefault((sample, destination.stage), set()).add(parameter.name)
             elif isinstance(destination, SettingDestination):
