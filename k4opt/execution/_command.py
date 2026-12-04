@@ -18,6 +18,7 @@ from k4opt.evaluation import EvaluatorProtocol, Scalar
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.execution._session import EvaluationSession
+from k4opt.execution._stages import Resolved
 from k4opt.execution.errors import RunError
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem.candidate import Configuration, parse_candidate, validate_candidate
@@ -44,12 +45,14 @@ class Preview:
     """A candidate checked as :func:`run_candidate` checks it, with nothing created or run: the
     problem (``spec``), the candidate's ``values``, what it configures (``configuration``) and the
     attribute each geometry destination sets, with its value now (``targets``, in the order of
-    :attr:`~k4opt.problem.ProblemSpec.geometry_destinations`)."""
+    :attr:`~k4opt.problem.ProblemSpec.geometry_destinations`), and each value in a file of a
+    stage that a parameter sets, with its value now (``edits``, in problem order)."""
 
     spec: ProblemSpec
     values: Mapping[str, Scalar]
     configuration: Configuration
     targets: tuple[GeometryParameter, ...]
+    edits: tuple[Resolved, ...] = ()
 
 
 def preview_candidate(
@@ -76,7 +79,7 @@ def preview_candidate(
             for warning in session.warnings:
                 warn(warning)
         configuration = session.check(checked, replicate)
-        return Preview(session.spec, checked, configuration, session.targets)
+        return Preview(session.spec, checked, configuration, session.targets, session.edits)
 
 
 def run_candidate(

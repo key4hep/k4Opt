@@ -48,7 +48,10 @@ class Executor:
     options, before anything runs (k4run's dry run): then a required stage whose option a
     parameter sets is asked for each candidate, and rejects one whose values it does not take.
     ``program`` names the executable of the stack it runs (``ddsim``), ``None`` for one that runs
-    none of its own."""
+    none of its own. ``editable`` checks, given the stage's options, that a parameter can set a
+    value in one of its files (raising a :class:`~k4opt.program.ProgramError` that says why not):
+    those of a directory it runs a private copy of (k4run's ``directory``); ``None`` for an
+    executor whose files a parameter never sets."""
 
     events: bool
     options: Callable[[Mapping[str, Json], Collection[str]], None]
@@ -57,6 +60,7 @@ class Executor:
     asks: bool = False
     program: str | None = None
     seed: bool = False
+    editable: Callable[[Mapping[str, Json]], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +116,7 @@ _STAGES: Mapping[str, StageType] = {
                 asks=True,
                 program="k4run",
                 seed=True,
+                editable=k4run.editable_files,
             )
         },
         geometry=True,

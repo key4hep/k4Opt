@@ -23,7 +23,7 @@ from k4opt.execution._command import Preview, preview_candidate, run_candidate
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.frozen import Json
-from k4opt.problem.models import GeometryDestination, StageDestination
+from k4opt.problem.models import FileDestination, GeometryDestination, StageDestination
 from k4opt.problem.plan import Kind
 from k4opt.program import OBSERVATIONS
 from k4opt.record.assess import Limit
@@ -181,8 +181,9 @@ def _candidate(values: Mapping[str, object], units: Mapping[str, object], out: T
 
 def _preview(preview: Preview, out: TextIO) -> None:
     """What each parameter of the candidate sets, below its value: each attribute of the geometry
-    from its value now to the candidate's, each stage option in each sample, each evaluator
-    setting in each entry of its binding (the samples the entry measures, or the candidate)."""
+    from its value now to the candidate's, each stage option in each sample, each value in a file
+    of a stage in each sample from its value now to the candidate's, each evaluator setting in
+    each entry of its binding (the samples the entry measures, or the candidate)."""
     spec, configuration = preview.spec, preview.configuration
     geometry = iter(zip(preview.targets, configuration.geometry, strict=True))
     lines = ["Candidate", ""]
@@ -198,6 +199,28 @@ def _preview(preview: Preview, out: TextIO) -> None:
                 for sample in destination.samples:
                     stage = configuration.samples[sample].stages[destination.stage]
                     lines.append(f"    {sample}: {_written(stage.options[destination.option])}")
+            elif isinstance(destination, FileDestination):
+                lines.append(f"  {destination.stage}: {destination.file}: {destination.xpath}")
+                for sample in destination.samples:
+                    stage = configuration.samples[sample].stages[destination.stage]
+                    text = next(
+                        edit.text
+                        for edit in stage.edits
+                        if (edit.file, edit.xpath) == (destination.file, destination.xpath)
+                    )
+                    now = next(
+                        (
+                            found.location.value
+                            for found in preview.edits
+                            if (found.parameter, found.sample, found.stage)
+                            == (parameter.name, sample, destination.stage)
+                            and found.location.xpath == destination.xpath
+                            and found.location.file == destination.file
+                        ),
+                        None,
+                    )
+                    old = "" if now is None else f"{_written(now)} -> "
+                    lines.append(f"    {sample}: {old}{_written(text)}")
             else:
                 lines.append(f"  evaluator {destination.evaluator}: {destination.setting}")
                 for entry in configuration.evaluators:

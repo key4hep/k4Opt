@@ -22,6 +22,7 @@ from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem.errors import ProblemConfigError
+from k4opt.xmlio import Edit
 
 SCHEMA_VERSION = "k4opt.problem/v1alpha1"
 
@@ -80,6 +81,29 @@ class StageDestination:
 
 
 @dataclass(frozen=True, slots=True)
+class FileDestination:
+    """A value in an XML file of the directory that the stage ``stage`` of each of ``samples``
+    runs a private copy of (a reconstruction's ``directory``): the text of the element, or the
+    attribute, that the XPath expression ``xpath`` selects in ``file``, relative to that
+    directory. Only the candidate's copy is changed, and only what exists
+    (:mod:`k4opt.xmlio`)."""
+
+    stage: str
+    file: str
+    xpath: str
+    samples: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "samples", tuple(self.samples))
+
+    @property
+    def label(self) -> str:
+        """``reconstruction PandoraSettingsCLD/PandoraSettingsDefault.xml:
+        /pandora/ShouldDisplayAlgorithmInfo of gamma``: the destination, for a person."""
+        return f"{self.stage} {self.file}: {self.xpath} of {', '.join(self.samples)}"
+
+
+@dataclass(frozen=True, slots=True)
 class SettingDestination:
     """The setting ``setting`` that a parameter sets in every entry of ``evaluators`` bound as
     ``evaluator`` (:attr:`EvaluatorSpec.binding`); the implementation must declare it."""
@@ -93,9 +117,9 @@ class SettingDestination:
         return f"evaluator {self.evaluator}: {self.setting}"
 
 
-type Destination = GeometryDestination | StageDestination | SettingDestination
+type Destination = GeometryDestination | StageDestination | FileDestination | SettingDestination
 """Where a parameter's value goes: an attribute of the geometry, an option of a stage of some
-samples or a setting of an evaluator binding."""
+samples, a value in a file of such a stage or a setting of an evaluator binding."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +130,10 @@ class Parameter:
     it. ``continuous`` and ``integer`` parameters have inclusive ``bounds``; ``categorical``
     ones have ``choices``. ``unit`` is the unit of the numbers in ``bounds``. ``targets`` holds
     every destination its value is written into, at least one, grouped by kind in the order the
-    problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage,
-    settings of evaluators (``{value, unit}`` with a unit). The domain says nothing about a
-    destination, and the destinations nothing about the domain. ``title`` is what a reader is
+    problem gives them: attributes of the geometry (``<value>*<unit>``), options of a stage and
+    values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of evaluators
+    (``{value, unit}`` with a unit). The domain says nothing about a destination, and the
+    destinations nothing about the domain. ``title`` is what a reader is
     shown instead of the name (``ECAL cell size``), if given; nothing else reads it.
     """
 
@@ -125,9 +150,9 @@ class Parameter:
 
     def to_dict(self) -> dict[str, object]:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in
-        one form of each target: a geometry reference, ``{option, samples}`` for a stage option
-        (its samples listed), the setting of an evaluator binding; a list where a kind has
-        several."""
+        one form of each target: a geometry reference, ``{option, samples}`` for a stage option and
+        ``{file, xpath, samples}`` for a value in a file of a stage (its samples listed), the
+        setting of an evaluator binding; a list where a kind has several."""
         data = _titled(self.title) | {"type": self.kind}
         if self.bounds is not None:
             data["bounds"] = list(self.bounds)
@@ -143,6 +168,13 @@ class Parameter:
             elif isinstance(destination, StageDestination):
                 option = {"option": destination.option, "samples": list(destination.samples)}
                 grouped.setdefault(destination.stage, []).append(option)
+            elif isinstance(destination, FileDestination):
+                value = {
+                    "file": destination.file,
+                    "xpath": destination.xpath,
+                    "samples": list(destination.samples),
+                }
+                grouped.setdefault(destination.stage, []).append(value)
             else:
                 grouped.setdefault("evaluators", [])
                 settings.setdefault(destination.evaluator, []).append(destination.setting)
@@ -259,7 +291,7 @@ class Reference:
         return {"sample": self.sample, "stage": self.stage}
 
 
-STAGE_KEYS = ("executor", "file", "events", "seed", "timeout")
+STAGE_KEYS = ("executor", "file", "events", "seed", "timeout", "edits")
 """The keys of a stage that are k4opt's own, not options of its executor: an option of that name
 would hide the stage's own value in its definition (:meth:`Stage.to_dict`), and so is no option."""
 
@@ -272,7 +304,10 @@ class Stage:
     it. A stage that runs has its executor's ``options``: the particle gun's keys for ``gun``,
     ddsim options for ``ddsim``, which also has ``events`` (how many to simulate) and ``seed``, the
     job's options and arguments for ``k4run``, which may have a ``seed`` of its random numbers.
-    A stage given as a ``file`` (a path; a relative one is read from the problem file's
+    ``edits`` are what one candidate writes into the files of the directory such a stage runs a
+    private copy of (:class:`~k4opt.xmlio.Edit`), in the order of the parameters' destinations:
+    only a candidate's stage has them (:func:`~k4opt.problem.candidate.configure`), never the
+    problem's. A stage given as a ``file`` (a path; a relative one is read from the problem file's
     directory) is not run: the file is its output. Which executors and options are valid is
     checked by :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that
     runs may take (``None``: the problem's ``timeout``, if any): one that takes longer is stopped,
@@ -286,8 +321,10 @@ class Stage:
     seed: int | None = None
     options: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     timeout: Number | None = None
+    edits: tuple[Edit, ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "edits", tuple(self.edits))
         if (self.executor is None) == (self.file is None):
             raise ProblemConfigError(f"{self.type}: needs exactly one of 'executor' and 'file'")
         # Direct construction gets the same defensive copy as parsing does.
@@ -311,6 +348,8 @@ class Stage:
             data["seed"] = self.seed
         if self.timeout is not None:
             data["timeout"] = self.timeout
+        if self.edits:
+            data["edits"] = [edit.to_dict() for edit in self.edits]
         options = thaw(self.options)
         assert isinstance(options, dict)
         return data | options
@@ -637,6 +676,16 @@ class ProblemSpec:
         """The options of each stage of ``sample`` that parameters set, by stage: the stage does
         not give them, and every candidate does."""
         return pending(self.parameters, sample)
+
+    def file_targets(self, sample: str) -> dict[str, tuple[tuple[Parameter, FileDestination], ...]]:
+        """The values in files of each stage of ``sample`` that parameters set, by stage, each with
+        its parameter, in problem order: the stage's files hold them, and every candidate sets
+        them."""
+        found: dict[str, list[tuple[Parameter, FileDestination]]] = {}
+        for parameter, destination in self.destinations:
+            if isinstance(destination, FileDestination) and sample in destination.samples:
+                found.setdefault(destination.stage, []).append((parameter, destination))
+        return {stage: tuple(items) for stage, items in found.items()}
 
     def time_limit(self, own: Number | None) -> float | None:
         """How many seconds a stage or an evaluation whose own ``timeout`` is ``own`` may take:

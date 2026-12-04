@@ -65,6 +65,25 @@ A `RecordedTask` is one task as the record holds it, checked:
 | `reused` | a stage whose output another stage with its signature made: it is `done`, ran nothing (time 0) and has no peak memory |
 | `measurements` | an evaluation's own `Measurement`s (`stage`, `metric`, `value`, `unit`, `uncertainty`), as it returned them, whatever its status |
 
+**Values set in files of a stage.** A stage whose candidate sets values in its files
+([problem](problem.md#values-in-files-of-a-stage)) holds them in its `definition` (`edits`: file,
+expression, text), and, once its job was prepared with all of them, says how in `edits` (each
+value's `location`, `attribute`, `line`, `old_value`, `new_value`) and `edited` (each file's
+`source` and `prepared` size and SHA-256, and whether its program `opened` it)
+([k4run](k4run.md#files-and-records)). What the record says of them is checked as far as the
+record alone can:
+
+| The stage | `edits` and `edited` |
+| --- | --- |
+| `done`, ran | both, one edit for each of the definition's, in its order, of its file and expression, to its text; no value set twice; each edited file's `source` the file the stage's `files` identifies, which `files` must hold (and the signature signs); `opened` `true`, or `null` where not known (`false` fails a stage) |
+| `failed` | none, if it failed before its job was prepared (the copy, or an edit, could not be made), or both, complete and as checked as a `done` stage's, if it failed after |
+| `blocked`, reused or given as a file | neither: it prepared nothing (a reused stage's record names the record that did) |
+
+Where each value lies in its file and what it held there need the file, which a record is read
+without: the session that made the record checked them against what it found when it opened, and
+a study checks every trial's against its identity (`edits`), so reading a record or a published
+study needs neither the job's directory nor its copy.
+
 **Measurements, objectives and constraints.** A measurement is anything an evaluation returned;
 an objective or a constraint is a measurement the problem names. `measurements` holds those of
 the `valid` evaluations alone, by `MetricRef` (`[sample/]evaluator/stage/metric`), objectives,

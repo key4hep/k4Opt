@@ -6,6 +6,11 @@ logs, ``k4run.json``, ``joboptions.txt`` and k4opt's own options file ``k4opt.op
 job's working directory ``job/``: a writable copy of the stage's ``directory`` (a reconstruction
 such as CLD's runs only from its own directory: its Pandora settings name files relative to it),
 or an empty directory, where whatever else the job writes (histograms, ``cdb.log``) stays.
+
+A run and the dry run that stands for it prepare the job alike (:func:`_prepare`): the copy, the
+stage's ``edits`` made in it (values of its XML files a parameter sets, :mod:`k4opt.xmlio`), and
+k4opt's options file. An edit that cannot be made fails the run before k4run starts; the original
+directory is never written.
 """
 
 from __future__ import annotations
@@ -15,14 +20,16 @@ import shutil
 import stat
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from k4opt import program
+from k4opt.errors import XmlError
 from k4opt.frozen import Json
 from k4opt.k4run.command import check_options, k4run_arguments, map_keys, wiring
 from k4opt.k4run.errors import K4runError
 from k4opt.k4run.joboptions import verify
+from k4opt.xmlio import Applied, Edit, apply_edits, identity
 
 OUTPUT = "events.edm4hep.root"
 """The file the job writes (``IOSvc.Output``), in the stage's directory."""
@@ -55,7 +62,10 @@ class ReconstructionRun:
     ran, or was killed because it ran out of time. ``files`` are those of :data:`LOG_FILES` that
     exist, by role, and ``edm4hep``, the output, if it exists. ``peak_memory_bytes`` is that of
     k4run (:attr:`k4opt.program.ProgramRun.peak_memory_bytes`), ``observed`` how it was observed
-    and ``trace`` where its raw traces are (:attr:`k4opt.program.ProgramRun.trace`).
+    and ``trace`` where its raw traces are (:attr:`k4opt.program.ProgramRun.trace`). ``edits``
+    are the stage's edits as they were made in the job's copy of its directory, and ``edited``
+    holds, by file (relative to it), its identity before (``source``) and as prepared
+    (``prepared``); both are empty unless the job was prepared with all of them.
     """
 
     argv: tuple[str, ...]
@@ -67,6 +77,8 @@ class ReconstructionRun:
     peak_memory_bytes: int | None = None
     observed: program.Observation = "none"
     trace: Path | None = None
+    edits: tuple[Applied, ...] = ()
+    edited: Mapping[str, Mapping[str, Json]] = field(default_factory=dict)
 
 
 def job_files(directory: Path) -> dict[str, Path]:
@@ -108,6 +120,45 @@ def _make_writable(root: Path) -> None:
     for path in [root, *root.rglob("*")]:
         if not path.is_symlink():
             path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
+def _prepare(
+    workdir: Path,
+    directory: Path | None,
+    options_text: str,
+    edits: Sequence[Edit],
+    sources: Mapping[str, Mapping[str, Json]] | None,
+) -> tuple[Path, tuple[Applied, ...], dict[str, dict[str, Json]]]:
+    """The job of a run or a dry run, prepared in the new directory ``workdir``: the job's
+    working directory (:func:`_stage`), ``edits`` made in it (its files, relative to
+    ``directory``, each with the identity ``sources`` gives it, if any:
+    :func:`k4opt.xmlio.apply_edits`) and k4opt's options file holding ``options_text``. Returns
+    the working directory, the edits as made and the identities of the edited files. Raises
+    :class:`K4runError` for an existing ``workdir`` or edits without a ``directory``,
+    :class:`~k4opt.errors.XmlError` for an edit that cannot be made, :class:`OSError` if a file
+    cannot be written."""
+    if edits and directory is None:
+        raise K4runError(
+            "a value in a file of the job is set in the copy of its directory: name it"
+        )
+    job = _stage(workdir, directory)
+    applied, edited = apply_edits(job, edits, sources) if edits else ((), {})
+    (Path(os.path.abspath(workdir)) / LOG_FILES["options"]).write_text(options_text)
+    return job, applied, {file: dict(found) for file, found in edited.items()}
+
+
+def _changed_edits(job: Path, edited: Mapping[str, Mapping[str, Json]]) -> list[str]:
+    """The files of ``edited`` that the job's working directory ``job`` no longer holds as they
+    were prepared."""
+    changed = []
+    for file, found in edited.items():
+        try:
+            now: object = identity((job / file).read_bytes())
+        except OSError:
+            now = None
+        if now != found["prepared"]:
+            changed.append(file)
+    return changed
 
 
 def _stage(workdir: Path, directory: Path | None) -> Path:
@@ -198,6 +249,22 @@ def _seed_options(seed: int | None) -> str:
     )
 
 
+def _k4opt_options(
+    options: Mapping[str, Json],
+    seed: int | None,
+    *,
+    dump: Path | None = None,
+    placeholder: Path | None = None,
+) -> str:
+    """k4opt's options file: of a run, which has Gaudi write the job's resolved options to
+    ``dump``, or of a dry run, which writes its input ``placeholder``; then the stage's seed and
+    the keys of map properties its ``options`` set, alike in both."""
+    head = _dump_options(dump) if dump is not None else ""
+    if placeholder is not None:
+        head = _placeholder_options(placeholder)
+    return head + _seed_options(seed) + _key_options(options)
+
+
 def _dump_options(dump: Path) -> str:
     """k4opt's options file: Gaudi writes the job's resolved options to ``dump``."""
     return (
@@ -234,6 +301,8 @@ def reconstruct(
     options: Mapping[str, Json],
     data: Mapping[str, str] | None = None,
     seed: int | None = None,
+    edits: Sequence[Edit] = (),
+    sources: Mapping[str, Mapping[str, Json]] | None = None,
     timeout: float | None = None,
     started: Callable[[int], None] | None = None,
     die_with_parent: bool = False,
@@ -249,7 +318,10 @@ def reconstruct(
     arguments, see :func:`~k4opt.k4run.command.k4run_arguments`); ``data`` the absolute path of
     each argument its ``data`` names, as written there if ``None``; ``seed`` the stage's, which the
     job's random numbers are drawn from (its own, if ``None``). The job runs in ``workdir/job``,
-    a writable copy of ``directory`` or an empty directory; ``workdir`` receives
+    a writable copy of ``directory`` or an empty directory, with ``edits`` made in it (each file
+    with the identity ``sources`` gives it; :func:`_prepare`): one that cannot be made fails the
+    run before k4run starts, and so does an edited file the job changed while it ran, since the
+    record could not say what the job read. ``workdir`` receives
     ``events.edm4hep.root`` and the files of :data:`LOG_FILES`. ``timeout`` limits the whole run,
     the copy of ``directory`` included: a ``k4run`` still running when it is over is killed with
     every process it started, and the run fails with its logs kept; ``started``,
@@ -268,6 +340,9 @@ def reconstruct(
     output = workdir / OUTPUT
     paths = {role: workdir / name for role, name in LOG_FILES.items()}
 
+    applied: tuple[Applied, ...] = ()
+    edited: dict[str, dict[str, Json]] = {}
+
     def made(
         argv: tuple[str, ...],
         returncode: int | None,
@@ -278,7 +353,16 @@ def reconstruct(
         if output.is_file():
             present["edm4hep"] = output
         if run is None:
-            return ReconstructionRun(argv, workdir / JOB, returncode, output, present, error)
+            return ReconstructionRun(
+                argv,
+                workdir / JOB,
+                returncode,
+                output,
+                present,
+                error,
+                edits=applied,
+                edited=edited,
+            )
         return ReconstructionRun(
             argv,
             workdir / JOB,
@@ -289,14 +373,16 @@ def reconstruct(
             run.peak_memory_bytes,
             run.observed,
             run.trace,
+            applied,
+            edited,
         )
 
     began = time.monotonic()
+    text = _k4opt_options(options, seed, dump=paths["joboptions"])
     try:
-        job = _stage(workdir, directory)
-        paths["options"].write_text(
-            _dump_options(paths["joboptions"]) + _seed_options(seed) + _key_options(options)
-        )
+        job, applied, edited = _prepare(workdir, directory, text, edits, sources)
+    except XmlError as exc:  # the copy stays, for a look at what could not be edited
+        return made((), None, f"cannot prepare the reconstruction in {workdir}: {exc}")
     except OSError as exc:
         return made((), None, f"cannot prepare the reconstruction in {workdir}: {exc}")
     remaining = None if timeout is None else timeout - (time.monotonic() - began)
@@ -350,6 +436,13 @@ def reconstruct(
             )
         if error is None and not output.is_file():
             error = f"k4run finished but wrote no {output.name} (logs in {workdir})"
+    changed = _changed_edits(job, edited)
+    if changed:
+        note = (
+            f"the job changed {', '.join(changed)}, which k4opt prepared for it in {job}: the "
+            "record cannot say which configuration it read"
+        )
+        error = note if error is None else f"{error}\n{note}"
     return made(run.argv, run.returncode, error, run)
 
 
@@ -362,6 +455,8 @@ def dry_run(
     options: Mapping[str, Json],
     data: Mapping[str, str] | None = None,
     seed: int | None = None,
+    edits: Sequence[Edit] = (),
+    sources: Mapping[str, Mapping[str, Json]] | None = None,
     placeholder: Path | None = None,
     timeout: float = DRY_RUN_TIMEOUT,
     executable: Path | None = None,
@@ -370,22 +465,21 @@ def dry_run(
     arguments :func:`reconstruct` would give it, from a copy of ``directory`` in the new
     directory ``workdir``, on the geometry ``compact`` and the input ``placeholder``
     (``workdir/placeholder.edm4hep.root`` if ``None``), an EDM4hep file of one empty event that
-    the job writes first unless it exists: dry runs that share one write it once. The job's
-    options files run, a key of a map the job does not set is refused, the job's random engine is
-    given ``seed``, and every argument is parsed, strictly; nothing is reconstructed. Raises
-    :class:`K4runError` as :func:`reconstruct` does."""
+    the job writes first unless it exists: dry runs that share one write it once. The job is
+    prepared as :func:`reconstruct` prepares it, ``edits`` made in its copy (:func:`_prepare`), so
+    its options files read what the run would. They run, a key of a map the job does not set is
+    refused, the job's random engine is given ``seed``, and every argument is parsed, strictly;
+    nothing is reconstructed. Raises :class:`K4runError` as :func:`reconstruct` does."""
     check_options(options)
     workdir = Path(os.path.abspath(workdir))
     if placeholder is None:
         placeholder = workdir / "placeholder.edm4hep.root"
     placeholder = Path(os.path.abspath(placeholder))
+    mine = workdir / LOG_FILES["options"]
+    text = _k4opt_options(options, seed, placeholder=placeholder)
     try:
-        job = _stage(workdir, directory)
-        mine = workdir / LOG_FILES["options"]
-        mine.write_text(
-            _placeholder_options(placeholder) + _seed_options(seed) + _key_options(options)
-        )
-    except OSError as exc:
+        job, _, _ = _prepare(workdir, directory, text, edits, sources)
+    except (OSError, XmlError) as exc:
         return f"cannot prepare the dry run in {workdir}: {exc}"
     arguments = k4run_arguments(
         files=_run_files(files, directory),

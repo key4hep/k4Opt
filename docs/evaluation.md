@@ -513,7 +513,7 @@ saying what the stage was made from and the SHA-256 of that document written as 
 | Key | What |
 | --- | --- |
 | `stage` | the stage type (`simulation`) |
-| `definition` | the stage as its candidate configures it: executor, `events`, `seed`, every option with the values parameters set, a path as the problem writes it, but a reconstruction's `directory` as `<its files>`: the job runs from a copy of it, which `files` signs; not its `timeout` |
+| `definition` | the stage as its candidate configures it: executor, `events`, `seed`, every option with the values parameters set, the values they set in its files (`edits`: file, expression and the text written), a path as the problem writes it, but a reconstruction's `directory` as `<its files>`: the job runs from a copy of it, which `files` signs; not its `timeout` |
 | `reads` | what it read, by name: `geometry` as its fingerprint and the content of what its external references read (no paths); a stage that ran as its signature's SHA-256; a stage given as a file as that file's size and SHA-256 |
 | `files` | each file the problem names for it (`physics.pdgfile`, a reconstruction's job and data files), by key, as its size and SHA-256 |
 | `program` | the executable it ran (`ddsim`, `k4run`): its size and SHA-256, not its path (the record's `environment.observed.programs` has that), and the `interpreter` its `#!` line names as `PATH` found it (path, size and SHA-256; `null` for a program that is no script); `null` for a stage that runs none |
@@ -521,7 +521,10 @@ saying what the stage was made from and the SHA-256 of that document written as 
 | `k4opt` | the SHA-256 of k4opt's code |
 
 What does not change what a stage makes is left out: the sample it belongs to, the candidate, its
-time limit, the workers, where its program is. A reconstruction's job runs from a copy in the
+time limit, the workers, where its program is. A copy of a file in which parameters set values is
+not signed itself: it is made from what is (the original's content, the edits and k4opt's code),
+and a stage is looked up by its signature before its job is prepared; its record says the copy's
+size and SHA-256. A reconstruction's job runs from a copy in the
 stage's own directory, so where its `directory` is never reaches it: the same files elsewhere
 (another checkout, a variable that points elsewhere) make the same signature. Any other path is
 given to the program as the problem writes it (relative to the problem file, or through a

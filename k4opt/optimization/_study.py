@@ -100,6 +100,8 @@ PORTABLE: Mapping[str, _Kept] = {
         "targets": True,
         "externals": {"*": {"sha256": True, "files": True, "unresolved": True}},
     },
+    # files relative to the directory a stage runs a copy of, XPath expressions: no locations
+    "edits": True,
     # by content: where a program and its interpreter are is a location, as any other
     "programs": {
         "*": {"bytes": True, "sha256": True, "interpreter": {"bytes": True, "sha256": True}}
@@ -236,6 +238,37 @@ def _recorded_input(summary: Mapping[str, Any], label: str) -> Mapping[str, Any]
 # what says which attribute of the geometry a change is of, and by which parameter
 _RESOLVED = ("parameter", "target", "file", "locator", "attribute")
 
+# what says where a value a stage set in one of its files is
+_PLACED = ("file", "xpath", "location", "attribute", "line")
+
+
+def _check_edits(study: Mapping[str, Any], summary: object, where: str) -> None:
+    """Each stage of the record that was prepared with values in its files set them where the
+    study found them, each from the value it found there (its ``edits``)."""
+    samples = _get(summary, "samples")
+    for sample, part in samples.items() if isinstance(samples, Mapping) else ():
+        stages = _get(part, "stages")
+        for name, stage in stages.items() if isinstance(stages, Mapping) else ():
+            edits = stage.get("edits") if isinstance(stage, Mapping) else None
+            if edits is None:  # not prepared: it failed before, or set no value in a file
+                continue
+            recorded = [
+                {key: edit.get(key) for key in (*_PLACED, "old_value")}
+                if isinstance(edit, Mapping)
+                else None
+                for edit in (edits if isinstance(edits, list) else [None])
+            ]
+            found = [
+                {**{key: entry[key] for key in _PLACED}, "old_value": entry["value"]}
+                for entry in study.get("edits") or ()
+                if (entry["sample"], entry["stage"]) == (sample, name)
+            ]
+            if recorded != found:
+                raise OptimizationError(
+                    f"{where} set other values in the files of {sample}/{name} than the study's "
+                    "parameters set, or found them elsewhere"
+                )
+
 
 def check_record(
     study: Mapping[str, Any],
@@ -335,6 +368,7 @@ def check_record(
                 f"{where} read other files through the geometry's external references than the "
                 "study"
             )
+    _check_edits(study, summary, where)
     for label, entry in study["inputs"].items():
         recorded = _recorded_input(summary, label)
         if recorded is not None and (recorded.get("bytes"), recorded.get("sha256")) != (

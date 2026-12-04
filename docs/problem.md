@@ -182,6 +182,7 @@ target, or a list of them when the parameter sets several of that kind:
 | --- | --- | --- |
 | `geometry` | a constant by its name (`ECal_cell_size`), or any other attribute by the canonical reference `k4opt geometry inspect` prints (`InnerTrackerBarrel.layer[id=1].rphi_layout.nphi`) | a DD4hep expression: `6.0*mm` with a `unit`, the bare number without, `true`/`false`, a string as it is |
 | a stage, `generation`, `simulation` or `reconstruction` | an option of that stage: the option alone (`physics.rangecut`) in a problem with one sample, otherwise `{option: physics.rangecut, samples: [gamma, pion]}` | as the stage's executor reads the option (below) |
+| a stage that runs from a copy of a directory (`reconstruction`) | a value in an XML file of that directory: `{file: PATH, xpath: EXPRESSION}`, with `samples` as for an option ([below](#values-in-files-of-a-stage)) | the value's text: the number, `true`/`false`, a string as it is |
 | `evaluators` | a mapping from an evaluator binding (its `as`, or its `name`) to the setting that receives the value, or to a list of them | `{value: v, unit: u}` with a `unit`, as a problem writes a quantity; the value alone without one |
 
 ```yaml
@@ -198,7 +199,7 @@ targets:
 ```
 
 A stage target names its samples wherever the problem has several: k4opt never guesses which
-one a parameter means. An evaluator binding is named whole (`calo.photon`), never split at a dot;
+one a parameter means. Options and values in files of one stage mix in one list. An evaluator binding is named whole (`calo.photon`), never split at a dot;
 where several entries share the binding on different samples, the setting is set in each.
 
 The options of a stage a parameter can set, and how each is written:
@@ -209,8 +210,9 @@ The options of a stage a parameter can set, and how each is written:
 | `ddsim` (`simulation`) | any option that takes one value, named as in `ddsim --help` (`physics.rangecut`, `part.minimalKineticEnergy`) | as ddsim's command line reads it: `0.5*mm` for a number with a unit (DD4hep evaluates it, so `--physics.rangecut=0.5*mm` means what it says), the number, a string or a boolean |
 | `k4run` (`reconstruction`) | any argument of the job (`cms`) or Gaudi property (`GeoSvc.OutputLevel`), named as in `k4run OPTIONS.py --help`, or a key of a map property (`MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]`, [k4run](k4run.md#the-job)) | the value itself (`--cms=240`), a number, a string or a boolean; the parameter has no `unit`, since the job decides the unit of what it reads and k4opt cannot convert into it |
 
-Not settable, each refused with its reason: `executor`, `file`, `events`, `seed` and `timeout`
-(k4opt's own keys of a stage), the gun's `direction` and `vertex`, the options k4opt sets or refuses, a ddsim
+Not settable, each refused with its reason: `executor`, `file`, `events`, `seed`, `timeout` and
+`edits` (k4opt's own keys of a stage; `edits` is what the parameters write into its files, which
+a problem does not write itself), the gun's `direction` and `vertex`, the options k4opt sets or refuses, a ddsim
 option that names a file (`physics.pdgfile`, identified once per session, not per candidate),
 `numberOfThreads` (how many processors the simulation keeps busy, not what is simulated), a
 flag (ddsim cannot switch one off) and an option that takes a list; for k4run, `options`,
@@ -264,6 +266,76 @@ receives a float, the exact value scaled and then rounded once (the record keeps
 written and as received); one that would be infinite, or zero or subnormal although it is not
 zero, is refused. A `float` or `int` setting receives the value unchanged.
 
+#### Values in files of a stage
+
+Some settings live in no option of a stage, but in a file its program reads: Pandora's in an
+XML file of CLD's reconstruction directory, `PandoraSettingsCLD/PandoraSettingsDefault.xml`. A
+target `{file, xpath}` sets such a value. `file` is the file's path relative to the stage's
+`directory` (a reconstruction must name one: k4opt copies it for each candidate and edits the
+copy alone); `xpath` is an XPath 1.0 expression that selects the element whose text is the value,
+or, ending in `/@name`, the attribute:
+
+```yaml
+parameters:
+  photon_cone_separation:
+    type: continuous
+    bounds: [50.0, 1000.0]
+    targets:
+      reconstruction:
+        file: PandoraSettingsCLD/PandoraSettingsDefault.xml
+        xpath: //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
+  clustering_distance:          # an attribute; in one of several samples, with an option too
+    type: continuous
+    bounds: [1.0, 10.0]
+    targets:
+      reconstruction:
+        - {file: Settings/Clustering.xml, xpath: /settings/Clustering/@distance, samples: [pion]}
+        - {option: SomeComponent.SomeProperty, samples: [pion]}
+```
+
+The expression need only be as long as it takes to tell the value apart: an element whose tag
+is unique in the file is `//ShouldDisplayAlgorithmInfo`. Start with the tag; if it is not unique,
+the session refuses it and lists an expression for each value it selects, to copy:
+
+```text
+PandoraSettingsCLD/PandoraSettingsDefault.xml: '//ConeApproachMaxSeparation' selects 2 values;
+it must select exactly one, so say which (or name each as a target of its own):
+  //algorithm[@description='MuonClusterFormation']/ConeApproachMaxSeparation
+  //algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation
+```
+
+An element or attribute in a namespace is named without a prefix, which the problem could not
+bind: `//*[local-name()='threshold' and namespace-uri()='urn:cfg']`; the locations k4opt records
+and the expressions it suggests are written so too, with the namespace, so that names alike in
+two namespaces stay apart. The file must be in UTF-8, UTF-16 or an encoding that writes ASCII as
+ASCII (Latin-1), and is written back in it, its declaration kept; one in another (UTF-32) is
+refused.
+
+A value is changed only where it exists: the expression must select exactly one element that
+holds text alone (no element, comment or entity in it), or one attribute the element has. One
+that selects nothing, several values, text nodes or a computed value is refused; k4opt creates no element and removes none. Two targets that select one
+value, however differently they spell it (`//Cut` and `/pandora/algorithm/Cut`), are refused, by
+one parameter or two. Where a value lies needs the file, which a problem is read without: the
+problem checks the path (relative, inside the directory, no `..`, `~` or `$`), that the
+expression compiles and that the stage's executor lets a parameter set values in its files; the
+session finds each value when it opens, in the files it identifies, and refuses one that is not
+where its target says before anything runs ([execution](execution.md#values-in-files-of-a-stage)).
+
+Values. A value is written as text: an integer as its digits, a float as the shortest text that
+reads back as the same double (`250.0`, `1e-05`), a boolean as `true` or `false` (for other
+spellings, use string choices: `choices: ["True", "False"]`), a string as it is, escaped by the
+XML library (`<` as `&lt;`). The parameter has no `unit`: what reads the file decides the unit
+of its number, and k4opt converts nothing; a string holds only characters XML can. Since the text
+is the value exactly, no precision is assumed of what reads it: an integer beyond 2⁵³ is its
+digits (unless the parameter also sets a destination that reads a double, below). What reads
+the file decides how it reads the text too (Pandora reads `float`s); the record says the text
+written.
+
+The file must be XML. Its own reader may be lenient where XML is not: every XML file of
+CLDConfig opens with a license comment holding `--`, which XML forbids. k4opt reads past that
+and only that; a file with another error (one of several top-level elements, as Pandora's
+likelihood data are) is refused.
+
 #### What a target changes
 
 Each kind of target changes something else about the experiment, and each is a legitimate thing
@@ -272,6 +344,8 @@ to optimize:
 - the **geometry** changes the detector itself (a cell size);
 - **generation** changes the events measured (a particle's energy);
 - **simulation** changes the conditions or the model of the simulation (a range cut);
+- **reconstruction** changes how the events are reconstructed (an argument of the job, or a value
+  of Pandora's settings), on the same simulation;
 - an **evaluator setting** changes how an observable is computed from the events (a threshold).
 
 The last is the easiest to misuse. An objective that the varied definition itself moves can be

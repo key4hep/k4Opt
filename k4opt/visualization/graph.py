@@ -38,6 +38,7 @@ from k4opt.frozen import Json
 from k4opt.optimization import StudyResults
 from k4opt.problem import (
     Constraint,
+    FileDestination,
     GeometryDestination,
     Names,
     Objective,
@@ -551,6 +552,13 @@ def _sets(plan: Plan, parameter: Parameter) -> list[tuple[TaskId, str]]:
         elif isinstance(destination, StageDestination):
             found += [
                 (TaskId(Kind.STAGE, destination.stage, sample), destination.option)
+                for sample in destination.samples
+                if TaskId(Kind.STAGE, destination.stage, sample) in planned
+            ]
+        elif isinstance(destination, FileDestination):  # the last step of its expression
+            name = destination.xpath.rstrip("/").rpartition("/")[2] or destination.xpath
+            found += [
+                (TaskId(Kind.STAGE, destination.stage, sample), name)
                 for sample in destination.samples
                 if TaskId(Kind.STAGE, destination.stage, sample) in planned
             ]

@@ -5,12 +5,13 @@ decided by one comparison (:func:`compared`) of what must be equal: the problem'
 not its name or titles), the content of every file it names, each evaluator implementation's
 name, version, source hash, declared metrics and declared artifacts, the unmodified geometry's
 fingerprint, the attribute each geometry destination of the parameters resolves to and the
-content of the files its external references read, the software it runs on (the build of the
-stack, the system and every variable not known to be irrelevant, by its id) and the hash of
-k4opt's code. Locations are recorded and never compared, so a study whose files moved resumes.
-:func:`digest` condenses the comparison, :func:`differences` says what differs, and the revision
-warnings say what a hash leaves out (an evaluator checkout with uncommitted changes, or at
-another commit).
+content of the files its external references read, where each value a parameter sets in a file
+of a stage lies (``edits``, present only where there are any), the software it runs on (the
+build of the stack, the system and every variable not known to be irrelevant, by its id) and the
+hash of k4opt's code. Locations are recorded and never compared, so a study whose files moved
+resumes. :func:`digest` condenses the comparison, :func:`differences` says what differs, and the
+revision warnings say what a hash leaves out (an evaluator checkout with uncommitted changes, or
+at another commit).
 
 The programs of the stack the stages run (ddsim, k4run) are compared apart
 (:func:`program_differences`), by where their executable is (a release of the stack is told
@@ -72,6 +73,8 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
             # by its id, and what a published study keeps of it: its build and system
             "software": {key: identity["software"][key] for key in ("id", "build", "system")},
             "k4opt": identity["k4opt"]["sha256"],
+            # files relative to the directory a stage runs a copy of: content, not where it is
+            **({"edits": identity["edits"]} if identity.get("edits") else {}),
         }
     except (KeyError, TypeError, AttributeError) as exc:
         raise OptimizationError(f"a study identity lacks {exc}") from None
@@ -165,6 +168,11 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
         found.append("the geometry the candidates start from changed (another fingerprint)")
     if then["geometry"]["targets"] != now_["geometry"]["targets"]:
         found.append("the parameters set other attributes of the geometry")
+    if then.get("edits") != now_.get("edits"):
+        found.append(
+            "the parameters set other values in the files of the stages, or those values are "
+            "elsewhere in them or hold other values now"
+        )
     old, new = then["geometry"]["externals"], now_["geometry"]["externals"]
     for ref in dict.fromkeys([*old, *new]):
         if old.get(ref) != new.get(ref):

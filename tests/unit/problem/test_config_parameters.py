@@ -192,7 +192,10 @@ def test_the_normalized_form_writes_one_form_of_each_target(doc: dict[str, Any])
         ({"analysis": "x"}, "unknown key(s) ['analysis']"),
         ({"geometry": []}, "parameters.x.targets.geometry: must name at least one target"),
         ({"geometry": {"constant": "X"}}, "parameters.x.targets.geometry: must be a non-empty"),
-        ({"simulation": {"samples": ["gamma"]}}, "targets.simulation: missing required key(s)"),
+        (
+            {"simulation": {"samples": ["gamma"]}},
+            "targets.simulation: names an option of the stage",
+        ),
         ({"simulation": {"option": "a", "sample": "g"}}, "unknown key(s) ['sample']"),
         ({"evaluators": {}}, "targets.evaluators: must name an evaluator binding and the setting"),
         ({"evaluators": "calo.photon.threshold"}, "targets.evaluators: must be a mapping"),

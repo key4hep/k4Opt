@@ -13,15 +13,16 @@ evaluator therefore never builds a command, starts a tool or handles that tool's
 * ``simulation``: ``ddsim`` on the prepared geometry. Its output, run or given, is checked to
   hold its events (the requested number, when it ran), so no evaluator has to.
 * ``reconstruction``: a Gaudi job (``k4run``) on the prepared geometry and every event of the
-  simulation, from a copy of the job's directory. Its resolved options are checked to show that
-  it read them, and its output, run or given, to hold every event it read.
+  simulation, from a copy of the job's directory (:mod:`k4opt.execution._reconstruction`, with
+  the job's dry runs).
 
 Each stage of a candidate is one task (:mod:`k4opt.problem.plan`), whose work
 :func:`make_stage` does in the task's own directory: a stage that fails blocks only the tasks
 that read it. Each stage has named outputs (``events``); ``request.inputs[stage]`` is the main
-one. The stages of a sample take their conditions from its :class:`StageContext`, never from the
-problem itself: the stages as one candidate configures them (an option a parameter sets is in
-them), or, before any candidate, as the problem writes them, with what parameters set pending.
+one. The stages of a sample take their conditions from its
+:class:`~k4opt.execution._conditions.StageContext`, never from the problem itself. A value a
+parameter sets in a file of a stage that runs from a copy of a directory is found when the
+session opens (:func:`resolve_edits`).
 
 A file the caller supplies as ``inputs[stage]`` (``k4opt evaluate --input``) is authoritative:
 that stage is not run, the stages that only it needs are not run either, and the file replaces
@@ -31,15 +32,11 @@ supplied stage that the parameters change was not made from the candidate.
 
 from __future__ import annotations
 
-import contextlib
-import json
-import os
-import re
-import shutil
-import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from pathlib import Path
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
+
+from lxml import etree
 
 from k4opt import k4run
 from k4opt.ddsim import (
@@ -50,218 +47,31 @@ from k4opt.ddsim import (
     simulate,
     threads,
 )
+from k4opt.errors import XmlError
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
-from k4opt.frozen import Json, thaw
+from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
+from k4opt.execution._reconstruction import (
+    _check_reconstruction,
+    _inspect_reconstruction,
+    _job,
+    _job_files,
+    _run_reconstruction,
+)
+from k4opt.frozen import Json
 from k4opt.geometry import Catalog
 from k4opt.hashing import file_identity, readable_identity
-from k4opt.problem.candidate import edges, stage_value
-from k4opt.problem.models import Parameter, ProblemSpec, Stage, StageDestination
+from k4opt.problem.models import FileDestination, Parameter, Stage
 from k4opt.problem.stages import (
     executors,
     graph,
     plan_stages,
     reads_geometry,
     stage_output,
-    stage_reads,
     stage_type,
     writes_files,
 )
-from k4opt.program import Observation, locate
-
-_VARIABLE = re.compile(
-    r"\$(?:\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<bare>[A-Za-z_][A-Za-z0-9_]*))"
-)
-
-
-def _variable_names(value: str) -> list[str]:
-    return [m["braced"] or m["bare"] for m in _VARIABLE.finditer(value)]
-
-
-def _path_texts(stage: Stage) -> list[str]:
-    """The paths ``stage`` names, as written: its ``file``, a file a ddsim option names
-    (``physics.pdgfile``), a reconstruction's ``directory``, ``options`` and ``data``."""
-    raw: list[object] = [stage.file]
-    if stage.executor == "ddsim":
-        raw += [stage.options.get(key) for key in FILE_OPTIONS]
-    elif stage.executor == "k4run":
-        data = stage.options.get(k4run.DATA)
-        raw += [
-            stage.options.get(k4run.DIRECTORY),
-            stage.options.get(k4run.OPTIONS),
-            *(data.values() if isinstance(data, Mapping) else ()),
-        ]
-    texts = [v for item in raw for v in (item if isinstance(item, (list, tuple)) else [item])]
-    return [text for text in texts if isinstance(text, str)]
-
-
-def _variables_named(stage: Stage) -> list[str]:
-    """The environment variables the paths of ``stage`` name: those of a reconstruction, the
-    only paths read with them (:meth:`StageContext.path`)."""
-    if stage.executor != "k4run":
-        return []
-    return [name for text in _path_texts(stage) for name in _variable_names(text)]
-
-
-@dataclass(frozen=True, slots=True)
-class StageContext:
-    """The conditions the pipeline stages of one sample run under: its ``stages``.
-
-    ``pending`` holds, by stage, the options that parameters set, which ``stages`` then lack:
-    those of a problem before any candidate. A candidate's context has its stages complete
-    (:func:`~k4opt.problem.candidate.configure`) and nothing pending; only such a context runs.
-
-    ``directory`` is where a relative stage ``file`` (or a file named in an option, such as
-    ``physics.pdgfile``) is read from: the directory of the problem file, the current one if it
-    is ``None``. ``timeout`` is how many seconds a stage that runs a program (ddsim) may take
-    before the program is killed and the stage fails; ``None`` for no limit. It is the stage
-    task's (:attr:`~k4opt.execution._tasks.TaskSpec.timeout`), never the problem's.
-    ``sample`` names the sample in messages and labels. ``variables`` holds the value of each
-    environment variable a path of a stage names (a reconstruction's ``$CLDCONFIG``), and the
-    home directory each ``~`` or ``~user`` a path starts with stands for (by that prefix), taken
-    when the context was made, the session's opening: every candidate reads the files the session
-    identified, wherever the variable or ``HOME`` points later. ``programs`` holds, by name, the
-    executable each program a stage of it that runs (``ddsim``, ``k4run``) was found at then
-    (:meth:`running`), where its links lead (:func:`k4opt.program.locate`), or ``None`` if none
-    was found: every candidate runs that one, whatever ``PATH`` finds later, and a stage whose
-    program was not found then fails (:meth:`unfound`), since its record could not say which
-    program ran. A context made without a session (no ``programs``) looks for a program on
-    ``PATH`` when it runs.
-
-    ``observe`` is how closely the programs of its stages are observed
-    (:data:`k4opt.program.Observation`), as the session found it can observe them.
-
-    ``started`` and ``die_with_parent`` say how the process that runs a stage watches the
-    program it starts (:func:`~k4opt.ddsim.simulate`): a worker process reports the program's
-    process group, and has it die with the worker. They belong to that process alone and are
-    never part of a description sent elsewhere.
-    """
-
-    stages: Mapping[str, Stage] = field(default_factory=dict)
-    pending: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    directory: Path | None = None
-    timeout: float | None = None
-    sample: str | None = None
-    variables: Mapping[str, str] = field(default_factory=dict)
-    programs: Mapping[str, str | None] = field(default_factory=dict)
-    observe: Observation = "none"
-    started: Callable[[int], None] | None = field(default=None, compare=False, repr=False)
-    die_with_parent: bool = field(default=False, compare=False, repr=False)
-
-    @classmethod
-    def of(cls, spec: ProblemSpec, sample: str, directory: Path | None = None) -> StageContext:
-        """The stages of the sample ``sample`` of ``spec``, as it writes them, whose file is in
-        ``directory``, with the environment variables their paths name as they are now."""
-        stages = spec.samples[sample].stages
-        named = {name for stage in stages.values() for name in _variables_named(stage)}
-        variables = {name: os.environ[name] for name in sorted(named) if name in os.environ}
-        for text in (text for stage in stages.values() for text in _path_texts(stage)):
-            prefix = text.split("/", 1)[0]
-            if prefix.startswith("~") and os.path.expanduser(prefix) != prefix:
-                variables[prefix] = os.path.expanduser(prefix)
-        return cls(stages, spec.pending(sample), directory, sample=sample, variables=variables)
-
-    def running(self, stages: Collection[str]) -> StageContext:
-        """The same conditions, with the programs the ``stages`` that run (of those it has) found
-        on ``PATH`` now (:attr:`programs`): only those, so that a program no stage runs plays no
-        part in what a session identifies."""
-        named = sorted(
-            {program for name in stages if (program := _program(self, name)) is not None}
-        )
-        programs = {name: None if (found := locate(name)) is None else str(found) for name in named}
-        return replace(self, programs=programs)
-
-    def executable(self, program: str) -> Path | None:
-        """The executable of ``program`` the session found (:attr:`programs`), ``None`` if it
-        found none."""
-        found = self.programs.get(program)
-        return None if found is None else Path(found)
-
-    def unfound(self, program: str | None) -> str | None:
-        """Why a stage that runs ``program`` cannot run: the session looked for it when it
-        opened and found none; ``None`` otherwise."""
-        if program is None or program not in self.programs or self.programs[program] is not None:
-            return None
-        return (
-            f"{program} was not found on PATH when the session opened (is the Key4hep "
-            "environment set up?); a session runs only the programs it found then"
-        )
-
-    def configured(self, stages: Mapping[str, Stage]) -> StageContext:
-        """The same conditions with the ``stages`` of one candidate, complete."""
-        return replace(self, stages=stages, pending={})
-
-    def where(self, stage: str) -> str:
-        """Where the problem defines ``stage``: ``samples.<sample>.<stage>``."""
-        return stage if self.sample is None else f"samples.{self.sample}.{stage}"
-
-    def path(self, value: str, variables: bool = False) -> Path:
-        """The absolute path ``value`` stands for, a relative one taken from ``directory``; with
-        ``variables``, ``$NAME`` and ``${NAME}`` stand for the environment variables of
-        :attr:`variables` (``$CLDCONFIG/share/CLDConfig``), one it does not hold left as written.
-        A leading ``~`` or ``~user`` is the home directory :attr:`variables` holds for it, taken
-        when the session opened, never the one ``HOME`` says now."""
-        if variables:
-            value = _VARIABLE.sub(
-                lambda m: self.variables.get(m["braced"] or m["bare"], m[0]), value
-            )
-        prefix, slash, rest = value.partition("/")
-        if prefix.startswith("~") and prefix in self.variables:
-            value = self.variables[prefix] + slash + rest
-        path = Path(value)
-        if path.is_absolute():
-            return path
-        return Path(os.path.abspath((self.directory or Path.cwd()) / path))
-
-    def files(self) -> dict[str, Path]:
-        """The absolute path of every stage the problem gives as a file, by stage."""
-        return {
-            name: self.path(stage.file)
-            for name, stage in self.stages.items()
-            if stage.file is not None
-        }
-
-    def conditions(self, name: str | None) -> tuple[int | None, int | None]:
-        """``(events, seed)`` of the stage ``name``, ``None`` where it has none: those of the
-        stage whose every event it processes, for an executor that takes none of its own (a
-        reconstruction, of the simulation)."""
-        stage = None if name is None else self.stages.get(name)
-        if stage is None or name is None:
-            return None, None
-        if stage.executor is not None:
-            executor = executors(name)[stage.executor]
-            if not executor.events and executor.inside is None:
-                return self.conditions(stage_reads(name)[0])
-        return stage.events, stage.seed
-
-
-@dataclass(frozen=True, slots=True)
-class StageOutcome:
-    """What a stage left behind: its named outputs, its files and how it ran.
-
-    ``outputs`` holds what later stages and evaluators read (``events``); ``artifacts`` the other
-    files (logs, the command), never an output. ``error`` is ``None`` only if the stage did what
-    it should; otherwise it says what failed. ``peak_memory_bytes`` is that of the program it ran
-    (:attr:`~k4opt.ddsim.SimulationRun.peak_memory_bytes`), ``None`` if it ran none or it is not
-    known. ``observed`` is how the program was observed and ``trace`` where its raw traces are,
-    for whoever runs the stage to read (:func:`k4opt.software.observe.observe`).
-    """
-
-    outputs: Mapping[str, Path] = field(default_factory=dict)
-    artifacts: Mapping[str, Path] = field(default_factory=dict)
-    provenance: Mapping[str, Json] = field(default_factory=dict)
-    error: str | None = None
-    peak_memory_bytes: int | None = None
-    observed: Observation = "none"
-    trace: Path | None = None
-
-
-def provided_provenance(path: Path) -> dict[str, Json]:
-    """What is recorded for an input the caller supplied instead of running its stage."""
-    provenance: dict[str, Json] = {"provided": str(path)}
-    # an unusable file is the evaluator's to report; the record still names it
-    with contextlib.suppress(OSError):
-        provenance |= file_identity(path)
-    return provenance
+from k4opt.xmlio import Location, identity, parse
+from k4opt.xmlio import locate as locate_value
 
 
 def _primaries(context: StageContext, given: Path | None) -> tuple[Json, Path | None]:
@@ -390,279 +200,6 @@ def _inspect_simulation(
     return observed, None
 
 
-def _variable_hint(context: StageContext, value: str) -> str:
-    """Why the path ``value`` may not exist: an environment variable in it that was not set when
-    the session opened."""
-    unset = [name for name in _variable_names(value) if name not in context.variables]
-    if not unset:
-        return ""
-    return f" (${', $'.join(unset)} not set: is the Key4hep environment set up?)"
-
-
-def _job(context: StageContext, stage: Stage) -> tuple[list[Path], Path | None]:
-    """``(files, directory)``: the absolute options files of the reconstruction ``stage`` and the
-    directory the job runs from a copy of, ``None`` if it has none."""
-    raw = stage.options.get(k4run.DIRECTORY)
-    directory = None if raw is None else context.path(str(raw), variables=True)
-    names = k4run.options_files(stage.options)
-    if directory is not None:
-        return [directory / name for name in names], directory
-    return [context.path(name, variables=True) for name in names], None
-
-
-def _data(context: StageContext, stage: Stage) -> dict[str, str]:
-    """The absolute path of each argument the ``data`` of the reconstruction ``stage`` names, by
-    argument, a trailing ``/`` kept: a job may append file names to it (ALLEGRO's
-    ``--dataFolder``)."""
-    return {
-        name: str(context.path(value, variables=True)) + ("/" if value.endswith("/") else "")
-        for name, value in k4run.data_arguments(stage.options).items()
-    }
-
-
-def _job_files(context: StageContext, stage: Stage) -> dict[str, Path]:
-    """The files the reconstruction ``stage`` runs and reads, by where it names them: each file of
-    its ``directory`` (``directory/PandoraSettingsCLD/PandoraSettingsDefault.xml``), which the job
-    runs a copy of, or its ``options`` files (``options``, ``options[1]``), and each file its
-    ``data`` names, read where it is: a file (``data.calibration``) or each file of a directory
-    (``data.dataFolder/capacitances_ecalBarrelFCCee_theta.root``)."""
-    files, directory = _job(context, stage)
-    found: dict[str, Path]
-    if directory is not None:
-        found = {f"directory/{name}": path for name, path in k4run.job_files(directory).items()}
-    elif len(files) == 1 and not isinstance(stage.options.get(k4run.OPTIONS), (list, tuple)):
-        found = {"options": files[0]}
-    else:
-        found = {f"options[{index}]": path for index, path in enumerate(files)}
-    for name, value in _data(context, stage).items():
-        path = Path(value)
-        if path.is_dir():
-            found |= {f"data.{name}/{inner}": file for inner, file in k4run.job_files(path).items()}
-        else:
-            found[f"data.{name}"] = path
-    return found
-
-
-def _check_reconstruction(context: StageContext, provided: Collection[str]) -> None:
-    stage = context.stages.get("reconstruction")
-    where = context.where("reconstruction")
-    if stage is None or stage.executor is None:
-        raise EvaluationContractError(f"{where}: the sample has no reconstruction to run")
-    k4run.check_options(stage.options, context.pending.get("reconstruction", ()))
-    files, directory = _job(context, stage)
-    if directory is not None and not directory.is_dir():
-        raw = str(stage.options[k4run.DIRECTORY])
-        raise EvaluationContractError(
-            f"{where}.directory: {directory} is not a directory{_variable_hint(context, raw)}"
-        )
-    for name, path in zip(k4run.options_files(stage.options), files, strict=True):
-        if not path.is_file():
-            within = f" in {directory}" if directory is not None else _variable_hint(context, name)
-            raise EvaluationContractError(f"{where}.options: {path} is not a file{within}")
-    written = k4run.data_arguments(stage.options)
-    for name, value in _data(context, stage).items():
-        if not Path(value).exists():
-            hint = _variable_hint(context, written[name])
-            raise EvaluationContractError(
-                f"{where}.data.{name}: {value.rstrip('/')} is no file or directory{hint}"
-            )
-    try:  # a link to a directory it lies in is refused here, before anything runs
-        _job_files(context, stage)
-    except k4run.K4runError as exc:
-        raise EvaluationContractError(f"{where}: {exc}") from exc
-
-
-def _run_reconstruction(
-    context: StageContext, inputs: Mapping[str, Path], workdir: Path | None
-) -> StageOutcome:
-    stage = context.stages["reconstruction"]
-    assert workdir is not None  # checked by check_run_inputs
-    files, directory = _job(context, stage)
-    read = {label: readable_identity(path) for label, path in _job_files(context, stage).items()}
-    run = k4run.reconstruct(
-        files=files,
-        directory=directory,
-        compact=inputs["geometry"],
-        input_file=inputs["simulation"],
-        workdir=workdir,
-        options=stage.options,
-        data=_data(context, stage),
-        seed=stage.seed,
-        timeout=context.timeout,
-        started=context.started,
-        die_with_parent=context.die_with_parent,
-        executable=context.executable("k4run"),
-        observe=context.observe,
-    )
-    # it ran in workdir/job, a copy of the directory; the record names workdir relative to the run
-    provenance: dict[str, Json] = {
-        "argv": run.argv,
-        "returncode": run.returncode,
-        "timeout": context.timeout,
-    }
-    error = run.error
-    recorded: dict[str, Json] = {}
-    changed = []
-    for label, path in _job_files(context, stage).items():
-        identity = read.get(label)
-        recorded[label] = {"path": str(path), **(identity or {})}
-        if identity is None:
-            changed.append(f"{label}: {path} cannot be read")
-        elif readable_identity(path) != identity:
-            changed.append(f"{label}: {path}")
-    changed.extend(f"{label}: gone" for label in sorted(read.keys() - recorded.keys()))
-    changed.extend(f"{label}: appeared" for label in sorted(recorded.keys() - read.keys()))
-    if changed:
-        note = (
-            "the job's files changed or could not be read while k4run ran, so the record cannot "
-            "say what it ran: " + ", ".join(changed)
-        )
-        error = note if error is None else f"{error}\n{note}"
-    provenance["files"] = recorded
-    logs = {role: path for role, path in run.files.items() if role != "edm4hep"}
-    outputs = {} if error is not None else {"events": run.output}
-    return StageOutcome(
-        outputs, logs, provenance, error, run.peak_memory_bytes, run.observed, run.trace
-    )
-
-
-def _inspect_reconstruction(
-    context: StageContext, path: Path, inputs: Mapping[str, Path]
-) -> tuple[dict[str, Json], str | None]:
-    """``(observations, error)`` for the EDM4hep file of the reconstruction stage: it holds every
-    event of the simulation it read, if it read one here (not given as a file)."""
-    try:
-        count = count_events(path)
-        read = None if "simulation" not in inputs else count_events(inputs["simulation"])
-    except EvaluationFailed as exc:
-        return {}, str(exc)
-    observed: dict[str, Json] = {"events_read": count}
-    if read is not None and count != read:
-        return observed, (
-            f"incomplete reconstruction: {count} of the {read} simulated events in {path.name}"
-        )
-    if count == 0:
-        return observed, f"{path.name} contains no events"
-    return observed, None
-
-
-def _variants(
-    context: StageContext, stage: Stage, parameters: Sequence[Parameter]
-) -> list[tuple[str, Mapping[str, Json]]]:
-    """The options of the reconstruction ``stage`` that a dry run tries, each with what it
-    writes in, for messages: with the options that parameters set at the first end of each
-    one's domain, then each other end of each, one at a time; as the problem writes them if no
-    parameter sets one."""
-    executor = executors("reconstruction")[stage.executor or "k4run"]
-    set_by = {
-        destination.option: parameter
-        for parameter in parameters
-        for destination in parameter.targets
-        if isinstance(destination, StageDestination)
-        and destination.stage == "reconstruction"
-        and context.sample in destination.samples
-    }
-    values = {
-        option: [stage_value(executor.settable(option), parameter, e) for e in edges(parameter)]
-        for option, parameter in set_by.items()
-    }
-    first = {option: ends[0] for option, ends in values.items()}
-    variants: list[tuple[str, Mapping[str, Json]]] = [("", {**stage.options, **first})]
-    variants.extend(
-        (
-            f"{option} = {value!r}, as parameters.{set_by[option].name} sets it",
-            {**stage.options, **first, option: value},
-        )
-        for option, ends in values.items()
-        for value in ends[1:]
-    )
-    if first:
-        shown = ", ".join(f"{option} = {value!r}" for option, value in first.items())
-        variants[0] = (f"{shown}, as the parameters set them", variants[0][1])
-    return variants
-
-
-class DryRuns:
-    """The dry runs of a session's reconstructions (:func:`k4opt.k4run.dry_run`) on the geometry
-    ``compact`` the problem starts from: what each distinct job said, so that none is asked
-    twice, and the scratch directory they run in, made when the first runs and holding the
-    placeholder input they share. :meth:`close` removes it; a later dry run makes a new one."""
-
-    def __init__(self, compact: Path) -> None:
-        self.compact = compact
-        self._said: dict[str, str | None] = {}
-        self._scratch: Path | None = None
-
-    def said(self, context: StageContext, options: Mapping[str, Json]) -> str | None:
-        """Why the job of the reconstruction of ``context``'s sample, with the stage's
-        ``options``, does not take its arguments; ``None`` if it does."""
-        stage = replace(context.stages["reconstruction"], options=options)
-        files, directory = _job(context, stage)
-        # any seed is taken alike: a replicate's derived one asks nothing new
-        seeded = stage.seed is not None
-        key = json.dumps(
-            [[str(file) for file in files], str(directory), thaw(options), seeded], sort_keys=True
-        )
-        if (unfound := context.unfound("k4run")) is not None:
-            return unfound
-        if key not in self._said:
-            if self._scratch is None:
-                self._scratch = Path(tempfile.mkdtemp(prefix="k4opt-dry-run-"))
-            workdir = self._scratch / f"dry-run-{len(self._said)}"
-            self._said[key] = k4run.dry_run(
-                files=files,
-                directory=directory,
-                compact=self.compact,
-                workdir=workdir,
-                options=options,
-                data=_data(context, stage),
-                seed=stage.seed,
-                placeholder=self._scratch / "placeholder.edm4hep.root",
-                executable=context.executable("k4run"),
-            )
-            shutil.rmtree(workdir, ignore_errors=True)  # a copy of the job: only its answer counts
-        return self._said[key]
-
-    def close(self) -> None:
-        if self._scratch is not None:
-            shutil.rmtree(self._scratch, ignore_errors=True)
-            self._scratch = None
-
-
-def try_reconstruction(
-    context: StageContext, parameters: Sequence[Parameter], runs: DryRuns
-) -> None:
-    """Raise :class:`EvaluationContractError` if the job of the reconstruction of ``context``'s
-    sample does not take its arguments: a dry run (:class:`DryRuns`) for each of its variants
-    (each end of the domain of a parameter that sets one of its options). The ends do not decide
-    every value between them (an argument of a few choices: CLD's ``cms``), so each candidate is
-    tried as well (:func:`try_candidate`)."""
-    stage = context.stages["reconstruction"]
-    for written, options in _variants(context, stage, parameters):
-        reason = runs.said(context, options)
-        if reason is not None:
-            raise EvaluationContractError(
-                f"{context.where('reconstruction')}: {reason}"
-                + (f" (with {written})" if written else "")
-            )
-
-
-def try_candidate(context: StageContext, pending: Collection[str], runs: DryRuns) -> str | None:
-    """Why the job of the reconstruction of ``context``'s sample, as one candidate configures
-    it, does not take its arguments, ``None`` if it does or if no parameter sets one of them
-    (``pending``, as the problem writes the stage): then the session tried it when it opened."""
-    if not pending:
-        return None
-    reason = runs.said(context, context.stages["reconstruction"].options)
-    if reason is None:
-        return None
-    shown = ", ".join(
-        f"{option} = {context.stages['reconstruction'].options[option]!r}"
-        for option in sorted(pending)
-    )
-    return f"{reason} (with {shown}, as the candidate sets them)"
-
-
 def _simulation_cpus(stage: Stage) -> int:
     return threads(stage.options) if stage.executor == "ddsim" else 1
 
@@ -678,8 +215,10 @@ class _Runner:
     directory), what checks its main output, whether it ran or was given (``inspect``, given the
     files the stage read, none if it was given), how many processors running a stage keeps busy
     (``cpus``), which collections it is expected to write for a geometry, if anything predicts
-    them (``collections``), and which files the problem names in a stage that runs, by where
-    (``files``: ``physics.pdgfile``, ``directory/...``)."""
+    them (``collections``), which files the problem names in a stage that runs, by where
+    (``files``: ``physics.pdgfile``, ``directory/...``), and the directory it runs a private copy
+    of, whose files a parameter may set values in (``root``: a reconstruction's ``directory``),
+    ``None`` if it runs none; the labels of ``files`` name those as ``directory/<file>``."""
 
     check: Callable[[StageContext, Collection[str]], None]
     run: Callable[[StageContext, Mapping[str, Path], Path | None], StageOutcome]
@@ -690,6 +229,7 @@ class _Runner:
     cpus: Callable[[Stage], int] = lambda stage: 1
     collections: Callable[[Stage, Catalog], list[str] | None] = lambda stage, catalog: None
     files: Callable[[StageContext, Stage], dict[str, Path]] = lambda context, stage: {}
+    root: Callable[[StageContext, Stage], Path | None] = lambda context, stage: None
 
 
 _RUNNERS: Mapping[str, _Runner] = {
@@ -707,8 +247,90 @@ _RUNNERS: Mapping[str, _Runner] = {
         _run_reconstruction,
         _inspect_reconstruction,
         files=_job_files,
+        root=lambda context, stage: _job(context, stage)[1],
     ),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class Resolved:
+    """A value in a file of a stage of a sample that a parameter sets, as the session found it
+    when it opened: the ``parameter``, the ``sample`` and ``stage``, where the value is and what
+    it holds there (``location``), and the size and SHA-256 of the file it read (``source``)."""
+
+    parameter: str
+    sample: str
+    stage: str
+    location: Location
+    source: Mapping[str, Json]
+
+    @property
+    def label(self) -> str:
+        """The label of the file among the files the session identified
+        (:func:`input_files`): ``samples.<sample>.<stage>.directory/<file>``."""
+        return f"samples.{self.sample}.{self.stage}.directory/{self.location.file}"
+
+    def to_dict(self) -> dict[str, Json]:
+        """``{parameter, sample, stage, file, xpath, location, attribute, line, value}``: what
+        the study identity says of it; the file's identity is among its inputs."""
+        return {
+            "parameter": self.parameter,
+            "sample": self.sample,
+            "stage": self.stage,
+            **self.location.to_dict(),
+        }
+
+
+def resolve_edits(
+    context: StageContext, name: str, targets: Sequence[tuple[Parameter, FileDestination]]
+) -> tuple[Resolved, ...]:
+    """Where each value of ``targets`` (each with its parameter) lies in the files of the stage
+    ``name`` of ``context``'s sample, in their order: each file one of the directory the stage
+    runs a private copy of, as the copy holds it (:func:`k4opt.k4run.job_files`), read once and
+    parsed from what was read, and each expression landing on one value of its own
+    (:func:`k4opt.xmlio.locate`). Raises :class:`EvaluationContractError`, naming the parameter,
+    the stage, the file and the expression, for anything else, and for two that land on one value.
+    ``context`` must have passed :func:`check_stages`."""
+    stage = context.stages[name]
+    where, sample = context.where(name), context.sample or ""
+    root = _RUNNERS[name].root(context, stage)
+    if root is None:  # parse_problem refuses it: an executor that copies no directory
+        raise EvaluationContractError(f"{where}: runs from no copy of a directory to edit")
+    listed = k4run.job_files(root)
+    read: dict[str, tuple[bytes, etree._ElementTree]] = {}
+    found: list[Resolved] = []
+    seen: dict[tuple[str, str, str | None], Resolved] = {}
+    for parameter, destination in targets:
+        at = f"parameters.{parameter.name}.targets.{name} ({where})"
+        file = destination.file
+        if file not in listed:
+            close = ", ".join(sorted(f for f in listed if f.endswith(PurePosixPath(file).name)))
+            hint = f"; files of that name: {close}" if close else ""
+            raise EvaluationContractError(f"{at}: {file} is no file of {root}{hint}")
+        if file not in read:
+            try:
+                data = listed[file].read_bytes()
+                read[file] = (data, parse(data, file))
+            except OSError as exc:
+                raise EvaluationContractError(f"{at}: {file} cannot be read: {exc}") from None
+            except XmlError as exc:
+                raise EvaluationContractError(f"{at}: {exc}") from None
+        data, tree = read[file]
+        try:
+            location = locate_value(tree, file, destination.xpath)
+        except XmlError as exc:
+            raise EvaluationContractError(f"{at}: {exc}") from None
+        resolved = Resolved(parameter.name, sample, name, location, identity(data))
+        if location.key in seen:
+            first = seen[location.key]
+            what = location.location + (f"/@{location.attribute}" if location.attribute else "")
+            raise EvaluationContractError(
+                f"{at}: {destination.xpath!r} selects {what} in {file}, which "
+                f"parameters.{first.parameter} sets already ({first.location.xpath!r})"
+            )
+        seen[location.key] = resolved
+        found.append(resolved)
+    return tuple(found)
 
 
 def stage_cpus(name: str, stage: Stage) -> int:
@@ -870,11 +492,3 @@ def make_stage(
     provenance = {**outcome.provenance, **observed}
     outcome = replace(outcome, provenance=provenance, error=error)
     return outcome, None if error is not None else main
-
-
-def _program(context: StageContext, stage: str) -> str | None:
-    """The program of the stack the stage ``stage`` of ``context`` runs (``ddsim``), if any."""
-    found = context.stages.get(stage)
-    if found is None or found.executor is None:
-        return None
-    return executors(stage)[found.executor].program

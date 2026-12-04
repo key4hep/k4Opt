@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -38,7 +39,7 @@ from k4opt.geometry import parse_reference
 from k4opt.problem.candidate import Configuration, configure, validate_candidate
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import Criteria, MetricRef, ProblemSpec, essential
+from k4opt.problem.models import Criteria, MetricRef, ProblemSpec, Stage, essential
 from k4opt.problem.plan import (
     GEOMETRY,
     Kind,
@@ -349,6 +350,100 @@ def _reused(
     return True
 
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _identity_of(value: object, where: str) -> dict[str, object]:
+    """``{bytes, sha256}`` of a file a record identifies."""
+    item = _mapping(value, where)
+    size, sha256 = item.get("bytes"), item.get("sha256")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise RecordError(f"{where}.bytes must be a size, got {size!r}")
+    if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
+        raise RecordError(f"{where}.sha256 must be 64 hexadecimal digits, got {sha256!r}")
+    return {"bytes": size, "sha256": sha256}
+
+
+def _check_edits(
+    part: Mapping[str, object], stage: Stage, status: str, prepared: bool, at: str
+) -> None:
+    """What a stage's record says of the values its candidate set in its files (``stage.edits``):
+    nothing unless it was prepared with all of them, which a stage that ran (``prepared``: neither
+    reused nor given) and is ``done`` was, and a ``failed`` one may have been (it failed after);
+    then ``edits``, one for each of the stage's, in its order, of its file and expression, to its
+    text, each of a value of its own, and ``edited``, the identity of each edited file before and
+    as prepared, its source the file the stage's ``files`` identify, and whether the program
+    opened it (``True``, ``False``, ``None``: not known). A ``done`` stage's program did not leave
+    one unopened, which fails it. Where each value is and what it held need the file, which a
+    record is read without: they are checked against the session that made it, and across the
+    records of a study."""
+    held = [key for key in ("edits", "edited") if key in part]
+    if not held:
+        if stage.edits and prepared and status == DONE:
+            raise RecordError(f"{at}: done, but it says nothing of the values set in its files")
+        return
+    if len(held) == 1:
+        raise RecordError(f"{at}: {held[0]} without {'edited' if held[0] == 'edits' else 'edits'}")
+    if not stage.edits or not prepared or status not in (DONE, Status.FAILED):
+        raise RecordError(
+            f"{at}: edits, but a stage that is {status}, reused, given or sets no value in its "
+            "files edits none"
+        )
+    edits = _list(part["edits"], f"{at}: edits")
+    if len(edits) != len(stage.edits):
+        raise RecordError(
+            f"{at}: {len(edits)} edits, but its candidate sets {len(stage.edits)} value(s) in its "
+            "files"
+        )
+    seen: dict[tuple[object, ...], int] = {}
+    for index, (entry, edit) in enumerate(zip(edits, stage.edits, strict=True)):
+        where = f"{at}: edits[{index}]"
+        item = _mapping(entry, where)
+        expected = {"file": edit.file, "xpath": edit.xpath, "new_value": edit.text}
+        found = {key: item.get(key) for key in expected}
+        if found != expected:
+            raise RecordError(f"{where} is {found!r}, but its candidate sets {expected!r}")
+        _text(item.get("location"), f"{where}.location")
+        attribute = item.get("attribute")
+        if attribute is not None:
+            _text(attribute, f"{where}.attribute")
+        line = item.get("line")
+        if line is not None and (isinstance(line, bool) or not isinstance(line, int)):
+            raise RecordError(f"{where}.line must be a line number, got {line!r}")
+        if not isinstance(item.get("old_value"), str):
+            raise RecordError(f"{where}.old_value must be a string, got {item.get('old_value')!r}")
+        key = (edit.file, item.get("location"), attribute)
+        if key in seen:
+            raise RecordError(f"{where} sets the value edits[{seen[key]}] sets")
+        seen[key] = index
+    edited = _mapping(part["edited"], f"{at}: edited")
+    files = list(dict.fromkeys(edit.file for edit in stage.edits))
+    if sorted(edited) != sorted(files):
+        raise RecordError(f"{at}: edited {sorted(edited)}, but it edits {sorted(files)}")
+    # a stage prepared with its edits identified its job's files: each source must be one of them
+    read = _mapping(part.get("files"), f"{at}: files")
+    for file in files:
+        where = f"{at}: edited.{file}"
+        item = _mapping(edited[file], where)
+        source = _identity_of(item.get("source"), f"{where}.source")
+        _identity_of(item.get("prepared"), f"{where}.prepared")
+        opened = item.get("opened")
+        if opened is not None and not isinstance(opened, bool):
+            raise RecordError(f"{where}.opened must be true, false or null, got {opened!r}")
+        if opened is False and status == DONE:
+            raise RecordError(f"{where}: its program never opened it, but the stage is done")
+        label = f"directory/{file}"
+        if label not in read:
+            raise RecordError(
+                f"{where}: the stage identifies no files.{label}, the file its copy was made of"
+            )
+        original = _identity_of(read[label], f"{at}: files.{label}")
+        if original != source:
+            raise RecordError(
+                f"{where}: its source is not the file the stage identifies as files.{label}"
+            )
+
+
 def _samples(spec: ProblemSpec, record: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
     """The part of the record of each sample, which must be the problem's, in its order."""
     samples = _mapping(record.get("samples"), "samples")
@@ -557,6 +652,10 @@ def _results(
                 )
             outputs = _files(part.get("outputs"), made_by, directory, f"{at}: outputs", hashed=True)
             reuses = _reused(part, made_by, fragment.status, plan[made_by].given, at)
+            prepared = not reuses and plan[made_by].given is None
+            _check_edits(
+                part, configuration.samples[sample].stages[name], fragment.status, prepared, at
+            )
             ran = fragment.status == DONE and directory and not reuses
             made = [stage_output(name)] if ran else []
             if list(outputs) != made:

@@ -336,6 +336,18 @@ def settable_option(key: str) -> Settable:
     return Settable("value")
 
 
+def editable_files(options: Mapping[str, Json]) -> None:
+    """Raise :class:`K4runError` unless a parameter can set a value in a file of the job: k4opt
+    edits only the private copy it makes of the job's ``directory`` for each candidate, so the job
+    must run from one."""
+    if DIRECTORY not in options:
+        raise _fail(
+            DIRECTORY,
+            "a parameter sets a value in a file of the job's directory, which k4opt copies for "
+            "each candidate and edits there: name that directory with directory:",
+        )
+
+
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
     """Raise :class:`K4runError` if ``options`` (the stage's, :data:`EXECUTOR_KEYS` and the job's
     arguments) cannot be passed to k4run faithfully, or set what k4opt manages; the options in

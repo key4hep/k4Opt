@@ -592,3 +592,42 @@ def test_the_state_a_strategy_keeps_is_never_published(tmp_path: Path) -> None:
     publish(results, tmp_path / "pub")
     published = files(tmp_path / "pub")
     assert published and not [name for name, data in published.items() if marker.encode() in data]
+
+
+def test_an_xpath_is_no_local_path_but_a_path_it_writes_as_a_string_is() -> None:
+    from k4opt.publication.exposure import _literals, _without_xpaths
+
+    xpath = "//calibration[@source='/home/me/private/calibration.xml']/Scale"
+    assert _literals(xpath) == ["/home/me/private/calibration.xml"]
+    definition = {
+        "parameters": {
+            "scale": {
+                "type": "continuous",
+                "targets": {
+                    "reconstruction": [{"file": "c.xml", "xpath": xpath}, "cms"],
+                    "geometry": "X",
+                },
+            }
+        }
+    }
+    scanned = _without_xpaths(definition)
+    assert scanned["parameters"]["scale"]["targets"]["reconstruction"] == [  # type: ignore[index]
+        {"file": "c.xml", "xpath": ["/home/me/private/calibration.xml"]},
+        "cms",
+    ]
+    assert "/pandora" not in str(
+        _without_xpaths(
+            {
+                "parameters": {
+                    "p": {
+                        "targets": {
+                            "reconstruction": {
+                                "file": "s.xml",
+                                "xpath": "/pandora/algorithm[@type='A']/Cut",
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )

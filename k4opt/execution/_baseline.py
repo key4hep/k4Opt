@@ -31,6 +31,7 @@ from pathlib import Path
 from k4opt import __version__
 from k4opt.errors import K4OptError
 from k4opt.execution._binding import _Binding, _implementations
+from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
 from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
@@ -70,6 +71,7 @@ class Baseline:
         "_read",
         "_variables",
         "classes",
+        "edits",
         "externals",
         "files",
         "problem",
@@ -86,8 +88,11 @@ class Baseline:
         process: Mapping[str, Json],
         classes: Mapping[str, type] | None = None,
         listed: Callable[[], Mapping[str, Path]] | None = None,
+        edits: tuple[Resolved, ...] = (),
     ) -> None:
         self.problem = problem
+        # each value in a file of a stage that a parameter sets, as the session found it
+        self.edits = edits
         # the files the stages read as the directories the problem names hold them now
         self._listed = listed
         self.files = FrozenMap(files)
@@ -168,7 +173,23 @@ class Baseline:
         check_code()
         assert isinstance(process, Mapping)
         classes = {b.declared.declaration.name: b.implementation for b in binding.evaluators}
-        return cls(problem, files, externals, _implementations(binding), process, classes, listed)
+        for found in binding.edits:  # the values were found in the files identified here
+            held = files.get(found.label, (None, None))[1]
+            if held is None or plain(held) != plain(found.source):
+                raise ProvenanceError(
+                    f"{found.label} changed while the session opened: it found "
+                    f"{found.location.xpath!r} in another file than it identified; open it again"
+                )
+        return cls(
+            problem,
+            files,
+            externals,
+            _implementations(binding),
+            process,
+            classes,
+            listed,
+            binding.edits,
+        )
 
     def identity(self) -> dict[str, object]:
         """What the session evaluates with, as plain JSON-compatible data
@@ -190,6 +211,8 @@ class Baseline:
                 "externals": thaw(self.externals),
                 "targets": self.targets(),
             },
+            # where the values parameters set in files of the stages are, if any
+            **({"edits": [found.to_dict() for found in self.edits]} if self.edits else {}),
             "environment": process["environment"],
             "programs": process["programs"],
             "software": process["software"],
@@ -227,6 +250,43 @@ class Baseline:
             raise ProvenanceError(
                 f"geometry: it changed {recorded!r}, but the session resolved the candidate's "
                 f"changes as {expected!r}"
+            )
+
+    def check_edits(self, stage: TaskResult, configuration: Configuration) -> None:
+        """Raise :class:`ProvenanceError` unless the values a stage that ran set in its files
+        (its ``edits``, if it was prepared with them) are those the session found, each in the
+        file it identified, from its value there to the text ``configuration`` gives it, in the
+        problem's order."""
+        recorded = stage.provenance.get("edits")
+        if recorded is None:  # not prepared: it failed before, and says why
+            return
+        sample, name = stage.id.sample, stage.id.name
+        assert sample is not None
+        found = [each for each in self.edits if (each.sample, each.stage) == (sample, name)]
+        texts = [edit.text for edit in configuration.samples[sample].stages[name].edits]
+        expected = [
+            {
+                **{k: v for k, v in each.location.to_dict().items() if k != "value"},
+                "old_value": each.location.value,
+                "new_value": text,
+            }
+            for each, text in zip(found, texts, strict=True)
+        ]
+        if plain(recorded) != expected:
+            raise ProvenanceError(
+                f"{stage.id.label}: it set {plain(recorded)!r} in its files, but the session "
+                f"found the candidate's values as {expected!r}"
+            )
+        edited = stage.provenance.get("edited")
+        sources = {each.location.file: plain(each.source) for each in found}
+        held = {
+            file: plain(entry.get("source")) if isinstance(entry, Mapping) else None
+            for file, entry in (edited.items() if isinstance(edited, Mapping) else ())
+        }
+        if held != sources:
+            raise ProvenanceError(
+                f"{stage.id.label}: it edited copies of {held!r}, but the session identified "
+                f"{sources!r}"
             )
 
     def verify_inputs(self) -> None:

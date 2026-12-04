@@ -36,7 +36,7 @@ from k4opt.evaluation import (
     EvaluationResult,
     RoleInput,
 )
-from k4opt.execution._stages import StageContext
+from k4opt.execution._conditions import StageContext
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Catalog, GeometrySource, Override
 from k4opt.hashing import Stat
