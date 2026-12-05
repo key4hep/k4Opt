@@ -158,11 +158,11 @@ def test_a_grid_scans_the_cell_size_in_order_without_optuna(
         "  parameters:\n    ecal_cell_size: {values: [5, 10]}\n  strategy: {name: grid}\n",
     )
     first = optimize(grid, output, "--trials", "1")
-    assert "grid: 2 points: ecal_cell_size 5.0, 10.0" in first and "trials:   1: 1 valid" in first
+    assert "grid: 2 points: ecal_cell_size 5, 10" in first and "trials:   1: 1 valid" in first
     resumed = optimize(grid, output, "--trials", "4", "--resume")  # one point is left
     assert resumed.startswith("trial 1:") and "trials:   2: 2 valid" in resumed
     assert "strategy: exhausted" in resumed
-    for number, size in ((0, 5.0), (1, 10.0)):
+    for number, size in ((0, 5), (1, 10)):  # as the values say them
         summary = json.loads((output / f"trial-{number:06d}" / "summary.json").read_text())
         assert summary["candidate"] == {"ecal_cell_size": size}
         assert summary["geometry"]["changes"][0]["new_value"] == f"{size!r}*mm"
