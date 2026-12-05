@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -552,3 +553,21 @@ def test_the_records_a_resume_keeps_are_checked_against_each_other_before_anythi
     assert [t.status for t in study.trials] == ["valid", "valid"]
     # both checked before the session began, in number order, against one map of what they read
     assert [number for number, _ in checked] == [0, 1] and len({at for _, at in checked}) == 1
+
+
+def test_inner_studies_that_propose_nothing_do_not_deepen_the_stack_trial_by_trial(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # each top trial's inner study ends at once: scheduling the next must not nest a call deeper
+    simulation.install(monkeypatch)
+    strategy = stepper(nested) | {"settings": {"xs": []}}
+    problem = levels(nested, inner=strategy)
+    radii = [200.0 + i for i in range(120)]
+    depth = len(traceback.extract_stack())
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(depth + 150)  # some 100 more than the 120 trials would have needed
+    try:
+        study = run(problem, tmp_path / "s", len(radii), strategy="grid", grid={RADIUS: radii})
+    finally:
+        sys.setrecursionlimit(limit)
+    assert [t.status for t in study.trials] == ["unscored"] * len(radii)

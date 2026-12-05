@@ -499,3 +499,16 @@ def test_a_dry_run_prepares_the_job_as_its_run_does(
         edits=[Edit(SETTINGS, "//Cut/@x", "1")],
     )
     assert said is not None and "cannot prepare the dry run" in said
+
+
+def test_an_empty_directory_a_copy_would_hold_and_no_file_identifies_is_refused(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "config"
+    (config / "output").mkdir(parents=True)
+    (config / "reco.py").write_text("# the job\n")
+    with pytest.raises(K4runError, match=r"output is an empty directory: a copy of .* holds it"):
+        job_files(config)
+    (config / "output" / ".keep").write_text("")
+    assert list(job_files(config)) == ["output/.keep", "reco.py"]
+    assert job_files(tmp_path / "config" / "output") == {".keep": config / "output" / ".keep"}

@@ -74,13 +74,15 @@ STRACE_OPTIONS = (
     "signal=none",
     "-e",
     "trace=open,openat,openat2,execve,execveat,connect,socket,"
-    "rename,renameat,renameat2,link,linkat,symlink,symlinkat,mkdir,mkdirat,sendto,sendmsg",
+    "rename,renameat,renameat2,link,linkat,symlink,symlinkat,mkdir,mkdirat,sendto,sendmsg,"
+    "stat,lstat,newfstatat,statx,access,faccessat,faccessat2",
 )
 """How ``strace`` observes a program at the ``files`` level: every process and thread it starts
 (``-f``), each into a file of its own (``-ff``), with the path of every descriptor (``-y``: a
 relative path is then known from the directory it was opened in), the opens, the programs
-started, the connections, the sockets made and the datagrams sent (which need no connection) and
-the calls that make a path (a file renamed into place) only, stopped in the kernel for nothing
+started, the connections, the sockets made and the datagrams sent (which need no connection),
+the calls that make a path (a file renamed into place) and those that look whether a path is
+there without opening it (``stat``, ``access``) only, stopped in the kernel for nothing
 else (``--seccomp-bpf``: a few percent of a short job), and the program killed if ``strace`` is
 (``--kill-on-exit``)."""
 

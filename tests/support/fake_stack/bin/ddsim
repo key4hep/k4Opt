@@ -10,8 +10,9 @@ What it does for a run and sample comes from the keys ``"*"``, ``"<sample>"`` an
 ``"<run>.<sample>"`` (the later ones win):
 ``await`` waits until that many simulations started, or until each file of a list exists (a path
 relative to ``dir``, or absolute); ``write`` then writes the text of each file it maps; ``read``
-reads each file of a list, if it is there; ``append`` opens each file of a list to append to it, if
-it may; ``connect`` tries to connect to that port of this host;
+reads each file of a list, if it is there; ``look`` looks whether each path of a list is there and
+may be read, without opening it (``stat``, ``access``); ``append`` opens each file of a list to
+append to it, if it may; ``connect`` tries to connect to that port of this host;
 ``kill`` sends SIGKILL to ``"self"`` or to its ``"parent"`` (the worker that started it);
 ``sleep`` sleeps that many seconds; ``burn`` keeps a processor busy that many seconds of its
 time; ``allocate`` holds that many MiB for a moment; ``hits``
@@ -42,7 +43,10 @@ if waited is not None:
     def arrived():
         if isinstance(waited, int):
             return len(list(marks.glob("*.started"))) >= waited
-        return all((marks / name).exists() for name in waited)
+        # by listing the directory, never looking for the mark itself: a stage that looked for a
+        # path a stage of another candidate then made would not be the candidate it was
+        paths = [marks / name for name in waited]
+        return all(path.parent.is_dir() and path.name in os.listdir(path.parent) for path in paths)
 
     deadline = time.monotonic() + 60
     while not arrived():
@@ -51,6 +55,9 @@ if waited is not None:
         time.sleep(0.01)
 for name, text in told.get("write", {}).items():
     Path(name).write_text(text)
+for name in told.get("look", ()):
+    if os.path.exists(name):
+        os.access(name, os.R_OK)
 for name in told.get("read", ()):
     with contextlib.suppress(OSError):
         Path(name).read_bytes()

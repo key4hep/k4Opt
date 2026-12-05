@@ -389,7 +389,10 @@ runs raises the `RunError` after its stages and evaluators ran, and its director
 files but no `summary.json`: the record could not say which files or code it was made with. A
 candidate whose values change a `ref` can name an external file the unmodified geometry does not
 (`${CAD}/other.stl`): its summary records what that file reads (`candidate_externals`), which
-must stay the same while the candidate runs and for every later candidate that names it.
+must stay the same while the candidate runs and for every later candidate that names it; so must a
+file below the geometry's root that only such a value reaches (`cad/other.stl`, recorded in
+`candidate_files`). A resumed study, at every level of a nested one, holds its new candidates to
+what its records read through both.
 `evaluate(candidate, output, statistics, run=...)` records `run`, any JSON-compatible mapping,
 as the summary's `run` (a study and trial, say; `null` for `k4opt evaluate`), and the
 `statistics` (refused, before anything is created, if they do not fit the problem: a sample
@@ -689,9 +692,9 @@ instead says why in its record (`not_reused`). The record of a stage reused from
 output per session; what the stack and the system's package manager hold is taken not to change while
 a session runs, as the build and the system are checked before each candidate. A path a recorded candidate's stage looked for in vain outside the stack and the software (a
 `~/.rootmap`, an optional override) that exists now, or that it was refused and now grants what the
-call asked (to read it, write it, both, or run it), stops the session as an undeclared input that changed does, whether the stage ran or its
+call asked (to read it, write it, both, or run it), stops the session as an undeclared input that changed does; so does a path a stage found without opening it (`stat`, `access`: a marker file) that is gone, or no longer grants what the call asked, whether the stage ran or its
 output was reused. A resume is refused if an undeclared input the study's trials read changed since,
-or a path one of them looked for in vain can be found now, naming it: one study holds the trials of one set of inputs, as of one software. What a
+or a path one of them looked for would be found otherwise now (there, gone or refused), naming it: one study holds the trials of one set of inputs, as of one software. What a
 stage of the study made itself (a cache) does not count, whatever it holds now: this lets caches
 through and is no guarantee that every trial read the same of them. A stage that reused another
 study's output is checked by that stage's footprint, so a study resumes while the outputs it reused

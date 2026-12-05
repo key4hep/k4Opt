@@ -141,7 +141,7 @@ optimize`; `observe=` in Python):
 
 | Level | How | Says | Another study may reuse its output |
 | --- | --- | --- | --- |
-| `files` (default) | `strace`, limited to opens, program starts, connections, sockets, datagrams sent and the calls that make a path | every file read, listed or looked for in vain, by the program and all it started | yes |
+| `files` (default) | `strace`, limited to opens, program starts, connections, sockets, datagrams sent, the calls that make a path and those that look at one (`stat`, `access`) | every file read, listed or looked for, by the program and all it started | yes |
 | `libraries` | the loader (`LD_DEBUG`) | the libraries loaded | no |
 | `none` | nothing | nothing | no |
 
@@ -189,18 +189,23 @@ under both names, so a link retargeted to another file is seen though the old fi
 link changed while the stage ran has no identity. It leaves out what the stage made, what it was
 given, what the problem names, what it wrote or made (a file opened write-only, emptied or made anew,
 a compiler's scratch file, a file renamed into place; a file opened read-write is read, and one the
-stage changed has no identity), Python's `__pycache__`, whose files Python checks against their source, and `/proc`, `/sys`,
+stage changed has no identity; a file a process read before that process emptied or made it anew was
+there before the stage, which changed it, so it is read and has no identity: appending to a file
+leaves what it held), Python's `__pycache__`, whose files Python checks against their source, and `/proc`, `/sys`,
 `/dev`, `/run` and the user database's caches. A path looked for in vain stays so though it exists
 when the stage ends, unless the stage made it: another process may have, while it ran. It *holds* while
-each file is the same, each directory holds the same names, no path looked for in vain exists and none refused grants what the call asked: a file refused for writing that can be read still holds. A program started through a link that changed while the stage ran has no identity. An
+each file is the same, each directory holds the same names, no path looked for in vain exists, each
+path found without being opened (`stat`, `access`: whether it is there) is still there and grants
+what the call asked (`access(path, R_OK)`: it can still be read), and none refused grants what the
+call asked: a file refused for writing that can be read still holds. A program started through a link that changed while the stage ran has no identity. An
 empty trace, a line that cannot be read, a file that could not be identified or that changed while
 the stage ran, a pipe or a socket read as a file (it gives what it is sent), a relative path opened
 from a directory the trace does not say, or a program started
 by a relative path never vouch for anything: what is not known is taken to differ.
 
-**What it cannot show.** A decision from a file's size or time, or from whether it exists, without
-opening it; an import that failed in Python, which answers from a listing it keeps; a file the stage
-both read and wrote, which counts as its own; whatever an evaluator reads, in k4opt's own process,
+**What it cannot show.** A decision from a file's size or time, without opening it (whether it
+exists is shown: the stage's `stat` and `access` calls are traced too); an import that failed in
+Python, which answers from a listing it keeps; whatever an evaluator reads, in k4opt's own process,
 beyond the files its `data` names (which the session identifies and watches as it does the stages'
 files).
 So a complete footprint is a complete list of what was opened, not proof of every dependency. This
@@ -294,10 +299,10 @@ record.
 | Where | What happens |
 | --- | --- |
 | A child process | Workers and the programs of the stack get exactly `os.environ`, never what a library set beneath Python: ROOT's interpreter sets `CLING_PREBUILT_MODULE_PATH` with C's `setenv` once it is used, and a child would otherwise inherit what no identity holds. |
-| A session | The software is taken when the session opens. Before each candidate, and before its record is written, any difference stops the session: every program inherits this process's variables. An evaluator that sets a variable while it runs inline does the same, unless the variable is on the list above. So does an undeclared input once a record names it, whether its stage ran or was reused: every candidate of a session reads it as it was, and two stages of one candidate that read it as different files refuse its record. What the stack and the system's package manager hold is not watched within a session; it is checked when an output is reused from an earlier one. So does a path a recorded candidate's stage looked for in vain (outside the stack and the software) once a stage would find it: missing then and there now, or refused then and now granted what the call asked (to read it, write it, both, or run it), unless a stage of the study made it (a cache). |
+| A session | The software is taken when the session opens. Before each candidate, and before its record is written, any difference stops the session: every program inherits this process's variables. An evaluator that sets a variable while it runs inline does the same, unless the variable is on the list above. So does an undeclared input once a record names it, whether its stage ran or was reused: every candidate of a session reads it as it was, and two stages of one candidate that read it as different files refuse its record. What the stack and the system's package manager hold is not watched within a session; it is checked when an output is reused from an earlier one. So does a path a recorded candidate's stage looked for in vain (outside the stack and the software) once a stage would find it: missing then and there now, or refused then and now granted what the call asked (to read it, write it, both, or run it), unless a stage of the study made it (a cache); and a path a stage found without opening it (`stat`, `access`) once it is gone or no longer grants what the call asked. |
 | A worker | It runs with the session's `sys.path`, compares the build, the system and each variable with the session's when it starts, and refuses by name; and compares the variables again after every task. A task that set a variable there (an evaluator writing `os.environ`) fails its candidate with a `ProvenanceError`, and the worker ends: the next task runs in a new one, started from the session's environment. |
 | A stage's signature | It holds the `id`: a stage of another build, of a rebuilt local library, or run with another variable, is not reused, whatever its path. A reconstruction's `directory` is signed by its files, not by its text: the job runs from a copy, so the same job elsewhere makes the same signature. Any other path (an options file run where it is, `data`, a file a ddsim option names) is given to the program as written, which may read it, so its text is signed too. |
-| A study | The `id`, the build and the system are part of its identity. A resume on other software is refused, naming what differs, and each trial's record must have run on the study's software. So is a resume after an undeclared input its trials read changed, or after a path one of them looked for in vain (outside the stack and the software) appeared or now grants what a refused call asked, unless a stage of the study made it. |
+| A study | The `id`, the build and the system are part of its identity. A resume on other software is refused, naming what differs, and each trial's record must have run on the study's software. So is a resume after an undeclared input its trials read changed, or after a path one of them looked for (outside the stack and the software) appeared or now grants what a refused call asked, unless a stage of the study made it, or after one found without being opened went or no longer grants what the call asked. |
 | A record | `environment.observed.software` holds all of it, the variables as one digest, since every record of a session holds the same: `study.json` keeps them by name, for a refused resume to name them. A record is refused if its `id` is not that of its parts. |
 | A snapshot | It holds the `id`, the build and the system, never the variables, whose names can be private, nor `KEY4HEP_STACK`, a location the build identifies, nor anything of a footprint. A catalog and the dashboard name the build that ran. |
 

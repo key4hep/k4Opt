@@ -84,9 +84,12 @@ class ReconstructionRun:
 def job_files(directory: Path) -> dict[str, Path]:
     """Every file below ``directory`` by its path relative to it (``PandoraSettingsCLD/...``),
     sorted, as the job's copy of it holds them: links followed, as copying does, so a link to a
-    directory elsewhere holds that directory's files. Raises :class:`K4runError` for a link to a
-    directory it lies in (``loop -> .``): its files would never end, nor would a copy of it; and
-    for a link that leads nowhere, which a copy cannot follow either."""
+    directory elsewhere holds that directory's files. These files are all a copy holds, so that
+    they identify it. Raises :class:`K4runError` for a link to a
+    directory it lies in (``loop -> .``): its files would never end, nor would a copy of it; for
+    a link that leads nowhere, which a copy cannot follow either; and for an empty directory,
+    which a copy holds but no file identifies: a job that looks whether it is there would run
+    otherwise than its files say."""
     found: dict[str, Path] = {}
 
     def walk(here: Path, relative: PurePosixPath, ancestors: frozenset[str]) -> None:
@@ -98,6 +101,11 @@ def job_files(directory: Path) -> dict[str, Path]:
             )
         with os.scandir(here) as entries:
             listed = sorted(entries, key=lambda entry: entry.name)
+        if not listed and relative.parts:
+            raise K4runError(
+                f"{here} is an empty directory: a copy of {directory} holds it, but no file "
+                "identifies it; put a file in it, or remove it"
+            )
         for entry in listed:
             path, inner = Path(entry.path), relative / entry.name
             if entry.is_dir(follow_symlinks=True):
