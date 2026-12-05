@@ -53,17 +53,18 @@ class RunOutcome:
     @property
     def events(self) -> dict[str, tuple[object, object]]:
         """``(found, requested)``: the events found in the simulation output of each sample whose
-        output was inspected, and those its simulation stage asks for (``None`` for none)."""
-        definition = self.summary["problem"]
-        assert isinstance(definition, Mapping)
-        samples = definition["definition"].get("samples", {})
+        output was inspected, and those the statistics it was evaluated with ask of it (``None``
+        for none: a simulation given as a file)."""
+        statistics = self.summary["statistics"]
+        assert isinstance(statistics, Mapping)
+        requested = statistics["events"]
+        assert isinstance(requested, Mapping)
         events: dict[str, tuple[object, object]] = {}
         for task in self.candidate.plan.of(Kind.STAGE):
             found = self.candidate.results[task.id].provenance.get("events_read")
             if task.id.name == "simulation" and found is not None:
                 assert task.id.sample is not None
-                requested = samples[task.id.sample]["simulation"].get("events")
-                events[task.id.sample] = (found, requested)
+                events[task.id.sample] = (found, requested.get(task.id.sample))
         return events
 
 
@@ -184,6 +185,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         baseline.process,
         run.prepared.configuration,
         execution,
+        run.statistics,
         run.replicate,
         run.judging,
     )

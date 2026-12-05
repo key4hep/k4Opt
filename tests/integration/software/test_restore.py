@@ -40,6 +40,7 @@ from k4opt.software.stack import Release
 from tests.support.evaluators import PFO_ENERGY
 from tests.support.geometry import CLD_COMPACT
 from tests.support.restore import restore
+from tests.support.studies import evaluation_study
 
 pytestmark = pytest.mark.integration
 
@@ -118,7 +119,7 @@ def problem(path: Path, job: Path) -> Path:
                         "unit": "deg",
                     },
                 },
-                "simulation": {"executor": "ddsim", "events": EVENTS, "seed": 42},
+                "simulation": {"executor": "ddsim"},
                 "reconstruction": {
                     "executor": "k4run",
                     "directory": str(job),
@@ -141,12 +142,14 @@ def study_file(problem_file: Path) -> Path:
     document = {
         "schema_version": "k4opt.study/v1alpha1",
         "problem": problem_file.name,
+        "seed": 42,
+        "events": {"pi0": EVENTS},
         "optimization": {
             "parameters": {"ecal_cell_size": {"range": [5.0, 5.1]}},
             "objectives": [
                 {"stage": "reconstruction", "metric": "pfo.energy", "direction": "minimize"}
             ],
-            "strategy": {"name": "optuna", "settings": {"seed": 1}},
+            "strategy": {"name": "optuna", "seed": 1},
             "trials": 1,
         },
     }
@@ -178,7 +181,9 @@ def rerun(
     environment: dict[str, str],
 ) -> dict[str, Any]:
     """``k4opt evaluate`` of ``candidate`` in a process of its own, in ``environment`` only."""
-    command = [sys.executable, "-m", "k4opt", "evaluate", str(restored_problem)]
+    # the study's events and seed, beside the restored problem: the record's own statistics
+    study = evaluation_study(restored_problem, EVENTS, 42)
+    command = [sys.executable, "-m", "k4opt", "evaluate", str(study)]
     command += ["--evaluator", f"pfo.energy={evaluator}:PfoEnergy", "--output", str(output)]
     command += [
         arg for name, value in candidate.items() for arg in ("--param", f"{name}={value!r}")

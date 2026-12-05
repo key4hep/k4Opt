@@ -220,3 +220,62 @@ def test_a_value_set_in_pandora_s_settings_reaches_pandora_from_the_job_s_copy(
         said[value] = (workdir / "k4run.stdout.log").read_text()
     assert (config / SETTINGS).read_bytes() == before
     assert len(said["true"]) > len(said["false"])  # each algorithm's information, displayed
+
+
+MINIMAL = """\
+# a job of no algorithm: it reads the events and writes them, and draws no random number
+from Configurables import EventDataSvc, GeoSvc
+from k4FWCore import ApplicationMgr, IOSvc
+
+IOSvc("IOSvc")
+ApplicationMgr(
+    TopAlg=[],
+    EvtSel="NONE",
+    EvtMax=-1,
+    ExtSvc=[EventDataSvc("EventDataSvc"), GeoSvc("GeoSvc")],
+    OutputLevel=3,
+)
+"""
+
+PINNED = """
+# the job's own seeds, which the stage's replace: k4opt's options file comes after this one
+from Configurables import RndmGenSvc, UniqueIDGenSvc
+from GaudiKernel.ConfigurableDb import getConfigurable
+
+getConfigurable(RndmGenSvc().getProp("Engine"))("RndmGenSvc.Engine").Seeds = [7]
+UniqueIDGenSvc().Seed = 7
+"""
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["no-random-numbers", "own-seeds"])
+def test_every_job_is_seeded_with_the_stage_s_seed_whatever_it_draws_or_pins(
+    cld: tuple[Path, Path], simulated: Path, tmp_path: Path, pinned: bool
+) -> None:
+    """k4opt seeds every reconstruction: a job that draws no random number takes the seed (it
+    reads ``// unused`` in the resolved options, which is fine), and one that pins seeds of its
+    own in its options files runs with the stage's, which the resolved options show."""
+    compact, _ = cld
+    options = tmp_path / "job" / "minimal.py"
+    options.parent.mkdir()
+    options.write_text(MINIMAL + (PINNED if pinned else ""))
+    setup = {
+        "files": [options],
+        "directory": None,
+        "options": {"options": str(options)},
+    }
+    said = dry_run(
+        compact=compact,
+        workdir=tmp_path / "dry",
+        placeholder=tmp_path / "placeholder.edm4hep.root",
+        seed=1234,
+        **setup,
+    )
+    assert said is None, said
+    run = reconstruct(
+        compact=compact, input_file=simulated, workdir=tmp_path / "run", seed=1234, **setup
+    )
+    assert run.error is None, run.error
+    resolved = properties(run.files["joboptions"].read_text())
+    assert resolved["RndmGenSvc.Engine.Seeds"] == [1234]
+    assert resolved["UniqueIDGenSvc.Seed"] == 1234
+    assert count_events(run.output) == EVENTS

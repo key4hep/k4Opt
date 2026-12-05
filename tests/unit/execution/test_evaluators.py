@@ -116,7 +116,7 @@ def problem(doc: dict[str, Any], *names: str, generation_file: str | None = None
             "gamma": {"generation": gun if generation_file is None else {"file": generation_file}}
         }
     if "simulation" in read:
-        doc["samples"]["gamma"]["simulation"] = {"executor": "ddsim", "events": 3, "seed": 1}
+        doc["samples"]["gamma"]["simulation"] = {"executor": "ddsim"}
     if "test.parameter_echo" in names:  # it echoes the value of the cell size
         cell = doc["parameters"]["ecal_cell_size"]
         add_targets(cell, evaluators={"test.parameter_echo": "x"})
@@ -1007,7 +1007,7 @@ def thresholds(doc: dict[str, Any], *settings: dict[str, Any], **extra: Any) -> 
     doc = copy.deepcopy(doc)
     doc["samples"]["gamma"] = {
         "generation": {"executor": "gun", **GUN},
-        "simulation": {"executor": "ddsim", "events": 3, "seed": 1},
+        "simulation": {"executor": "ddsim"},
     }
     bindings = ["test.threshold", *(f"t{i}" for i in range(1, len(settings)))]
     doc["evaluators"] = {
@@ -1168,7 +1168,7 @@ def combined_problem(doc: dict[str, Any], *entries: dict[str, Any]) -> ProblemSp
     doc["samples"] = {
         name: {
             "generation": {"executor": "gun", **GUN, "particle": particle},
-            "simulation": {"executor": "ddsim", "events": 3, "seed": 1},
+            "simulation": {"executor": "ddsim"},
         }
         for name, particle in (("gamma", "gamma"), ("pion", "pi-"))
     }

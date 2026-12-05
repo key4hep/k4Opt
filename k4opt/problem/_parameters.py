@@ -372,6 +372,12 @@ def _stage(
     must run the stage by an executor that lets a parameter set the option, and not set the
     option itself."""
     named = _samples_of(draft, path, samples, f"{{option: {draft.option}, samples: [...]}}")
+    if draft.option in ("events", "seed"):  # what a candidate is evaluated with, not what it is
+        raise _fail(
+            path,
+            f"{draft.option!r} is a study's ({draft.option}: in the study), how a candidate is "
+            "evaluated, not a property of the candidate: a parameter cannot set it",
+        )
     if draft.option in STAGE_KEYS:  # its definition would say one value, the stage use another
         raise _fail(
             path,

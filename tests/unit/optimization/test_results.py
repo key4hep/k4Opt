@@ -31,6 +31,7 @@ from k4opt.record import Assessment, CheckedRecord
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF, cell_count, hit_energy, trade_off
+from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION
 from tests.support.studies import budget, optimize_problem, split, study_of
 from tests.unit.optimization.conftest import (
@@ -243,7 +244,7 @@ def test_values_keep_their_units_and_uncertainties_and_trials_their_recorded_tim
             "direction": {"distribution": "uniform", "theta": [80, 100], "phi": [0, 360]}
             | {"unit": "deg"},
         },
-        "simulation": {"executor": "ddsim", "events": 2, "seed": 7},
+        "simulation": {"executor": "ddsim"},
     }
     problem.write_text(__import__("yaml").safe_dump(document))
     run(problem, tmp_path / "s", 2, seed=1, evaluators=[cell_count(), hit_energy()])
@@ -553,7 +554,11 @@ def test_a_replicate_of_the_trials_candidate_does_not_stand_in_for_its_record(
         study.problem_path, [cell_count()], judgings=study.judgings
     ) as session:
         outcome = session.evaluate(
-            params, replicated, run={"study": document["id"], "trial": 0}, replicate=1
+            params,
+            replicated,
+            statistics(session.spec),
+            run={"study": document["id"], "trial": 0},
+            replicate=1,
         )
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     shutil.rmtree(output / "trial-000000")

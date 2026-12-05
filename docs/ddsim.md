@@ -2,7 +2,8 @@
 
 `k4opt.ddsim` runs Key4hep's `ddsim` once on a prepared geometry with a particle gun or an input
 event file: it builds the command from the stages of a sample of the problem (the gun of its
-`generation`, or its `file`, and `events`, `seed` and the ddsim options of its `simulation`), runs
+`generation`, or its `file`, and the ddsim options of its `simulation`) and the events and the
+seed a study evaluates the candidate with ([statistics](optimization.md#statistics-events-and-seed)), runs
 the `ddsim` of the active Key4hep environment and keeps the command, exit code and logs. It does
 not read the output; an evaluator does (see [evaluators.md](evaluators.md)). `k4opt evaluate`
 runs it as the `simulation` [stage](evaluation.md#stages) of each sample once per candidate, so
@@ -62,8 +63,9 @@ If the process already ran, its actual exit code and existing output and logs re
 ## Particle gun (`generation`, `executor: gun`)
 
 The keys of a generation stage run by the `gun` describe the particle gun. Unknown keys are
-errors. The gun is fired inside `ddsim`, so it has no `events` or `seed` of its own: those of
-the sample's `simulation` apply.
+errors. The gun is fired inside `ddsim`, so it has no events or seed of its own: it makes as
+many events as the study asks of the sample, drawn from the simulation's random numbers, so the
+simulation's seed is the gun's too.
 
 | Key | Meaning |
 | --- | --- |
@@ -88,20 +90,20 @@ samples:
       file: events/zh.hepmc
     simulation:
       executor: ddsim
-      events: 500
-      seed: 1
 ```
 
 A relative path is read from the directory of the problem file. `ddsim` receives it as
 `--inputFiles`, chooses the reader from the file extension and validates the content, so k4opt
 accepts every format `ddsim` does. The file must exist before anything runs; its path, size and
 SHA-256 are recorded in the provenance, so a changed file is a different measurement.
-The sample's `simulation.events` is the number of events to simulate; a file with fewer events gives
-an incomplete simulation, which the simulation stage reports as `failed`.
+The study's `events` of the sample is the number of events to simulate, the first of the file; a
+file with fewer events gives an incomplete simulation, which the simulation stage reports as
+`failed`. ddsim's seed still seeds Geant4's random numbers, but the events are the file's: a
+sample of an event file has no [replicates](execution.md#k4opt-evaluate).
 
 ## Options (`simulation`)
 
-Every key of the simulation stage other than `executor`, `events` and `seed` is a ddsim option,
+Every key of the simulation stage other than `executor` and `timeout` is a ddsim option,
 named as `ddsim --help` names it without the leading `--`, and is passed on in the order of the
 problem. ddsim's command line reads options in four ways, and k4opt writes each value the way
 ddsim reads it:
@@ -126,8 +128,9 @@ managed by k4opt when they appear inside a metadata list.
 
 What an evaluation defines cannot be changed by an option: `compactFile`, `outputFile`,
 `outputConfig.forceLCIO` and `outputConfig.forceDD4HEP` (k4opt reads the output as EDM4hep),
-`numberOfEvents` (set `events`), `runType`, `inputFiles`, `macroFile`, `enableGun`,
-`enableG4GPS`, `enableG4Gun`, any `gun.*` and `random.*` (set `seed`), `vertexSigma`,
+`numberOfEvents` (the study's `events`), `runType`, `inputFiles`, `macroFile`, `enableGun`,
+`enableG4GPS`, `enableG4Gun`, any `gun.*` and `random.*` (the stage's seed, derived from the
+study's `seed`), `vertexSigma`,
 `vertexOffset` and `crossingAngleBoost` are rejected with a pointer to where they come from,
 also as unambiguous abbreviations (`ddsim` accepts them). These are refused too:
 `steeringFile` (ddsim executes it as Python, which can change anything k4opt sets),
@@ -141,8 +144,9 @@ and SHA-256.
 
 ## Command
 
-`--compactFile`, `--outputFile`, `--numberOfEvents`, the gun options or `--inputFiles` and (if
-given) `--random.seed` are written by k4opt, followed by the options. Every value is written as
+`--compactFile`, `--outputFile`, `--numberOfEvents`, the gun options or `--inputFiles` and
+`--random.seed` (in [1, 2³¹ − 1], within what ddsim draws itself without one) are written by
+k4opt, followed by the options. Every value is written as
 `--option=value`, so values may start with `-`. The argument list is run without a shell
 (`shell=False`), so `$VARS` are not expanded, from `workdir`.
 

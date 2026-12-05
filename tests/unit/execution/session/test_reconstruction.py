@@ -15,10 +15,11 @@ import yaml
 from k4opt.evaluation import EvaluationContractError, edm4hep
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError
 from k4opt.k4run import properties
-from k4opt.problem.candidate import replicate_seed
+from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from tests.support import simulation, stack
 from tests.support.evaluators import implementations, reco_cells
+from tests.support.problems import SEED, statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.stack import install_k4run
 from tests.unit.execution.session.conftest import RADIUS, run_candidate
@@ -110,18 +111,19 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
     )
 
 
-def test_a_seeded_reconstruction_draws_new_random_numbers_for_a_replicate(
+def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    doc = yaml.safe_load(reco_file.read_text())
-    doc["samples"]["gamma"]["reconstruction"]["seed"] = 7
-    reco_file.write_text(yaml.safe_dump(doc))
+    # every reconstruction is seeded, from the study's seed: the job's own random numbers too
     with EvaluationSession.open(reco_file, [reco_cells()]) as session:
         for name, replicate in (("a", 0), ("b", 1)):
-            outcome = session.evaluate({RADIUS: 450.0}, tmp_path / name, replicate=replicate)
+            outcome = session.evaluate(
+                {RADIUS: 450.0}, tmp_path / name, statistics(session.spec), replicate=replicate
+            )
             assert outcome.candidate.status == "valid"
             CheckedRecord.from_summary(session.spec, outcome.summary)  # its seed checked
-    for name, seed in (("a", 7), ("b", replicate_seed(7, 1))):
+    for name, replicate in (("a", 0), ("b", 1)):
+        seed = stage_seed(SEED, "gamma", "reconstruction", replicate)
         stage = tmp_path / name / "samples" / "gamma" / "reconstruction"
         assert f"UniqueIDGenSvc().Seed = {seed}" in (stage / "k4opt.opts.py").read_text()
         assert properties((stage / "joboptions.txt").read_text())["UniqueIDGenSvc.Seed"] == seed
@@ -214,6 +216,33 @@ def test_a_supplied_simulation_is_reconstructed_without_ddsim(
     assert list(record["environment"]["observed"]["programs"]) == ["k4run"]
 
 
+@pytest.mark.parametrize(("held", "valid"), [(3, True), (2, False)])
+def test_a_supplied_reconstruction_holds_the_events_the_study_asks_for(
+    tmp_path: Path,
+    reco_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    held: int,
+    valid: bool,
+) -> None:
+    # never sliced: a reconstruction of other events than the study's evaluates no candidate of
+    # it, and says what to give the study to evaluate the file
+    simulation.install(monkeypatch, simulation.events_with(*[[1]] * held))
+    given = tmp_path / "earlier.edm4hep.root"
+    given.write_text("earlier")
+    outcome = evaluate(reco_file, tmp_path / "run", inputs=[f"gamma/reconstruction={given}"])
+    record = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
+    stage = record["samples"]["gamma"]["stages"]["reconstruction"]
+    assert stage["events_read"] == held and "seed" not in stage["definition"]
+    if valid:
+        assert outcome.candidate.status == "valid"
+    else:
+        assert outcome.candidate.status == "failed"
+        assert stage["message"] == (
+            "earlier.edm4hep.root holds 2 events, but the study evaluates 3 of gamma; to evaluate "
+            "this file, give events: {gamma: 2} in the study"
+        )
+
+
 def test_a_reconstruction_runs_in_a_worker_and_loses_events_there_too(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path
 ) -> None:
@@ -244,12 +273,12 @@ def test_the_variable_that_names_a_job_s_directory_stops_a_session_when_it_chang
     doc["samples"]["gamma"]["reconstruction"]["directory"] = "$K4OPT_TEST_CONFIG/CLDConfig"
     reco_file.write_text(yaml.safe_dump(doc))
     with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
         assert outcome.candidate.status == "valid"
         # the variable points elsewhere now: no candidate runs in another environment
         monkeypatch.setenv("K4OPT_TEST_CONFIG", str(other.parent))
         with pytest.raises(RunError, match="differs in K4OPT_TEST_CONFIG"):
-            session.evaluate({RADIUS: 500.0}, tmp_path / "other")
+            session.evaluate({RADIUS: 500.0}, tmp_path / "other", statistics(session.spec))
     assert not (tmp_path / "other").exists()
     summary = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
     files = summary["samples"]["gamma"]["stages"]["reconstruction"]["files"]
@@ -271,14 +300,18 @@ def test_a_candidate_whose_value_the_job_does_not_take_is_rejected_before_anythi
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
     with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
-        rejected = session.evaluate({RADIUS: 450.0, "cms": 250}, tmp_path / "a")
+        rejected = session.evaluate(
+            {RADIUS: 450.0, "cms": 250}, tmp_path / "a", statistics(session.spec)
+        )
         assert rejected == Rejected(
             "gamma/reconstruction",
             "the job does not take its arguments: k4run: error: argument --cms: invalid choice: "
             "'250' (with cms = 250, as the candidate sets them)",
         )
         assert fake.calls == [] and not (tmp_path / "a").exists()
-        outcome = session.evaluate({RADIUS: 450.0, "cms": 240}, tmp_path / "b")
+        outcome = session.evaluate(
+            {RADIUS: 450.0, "cms": 240}, tmp_path / "b", statistics(session.spec)
+        )
     assert not isinstance(outcome, Rejected) and outcome.candidate.status == "valid"
     record = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())
     assert "--cms=240" in record["samples"]["gamma"]["stages"]["reconstruction"]["argv"]
@@ -300,9 +333,9 @@ def test_a_standalone_session_tries_the_job_with_each_candidate_s_values_not_the
     reco_file.write_text(yaml.safe_dump(doc))
     install_k4run(monkeypatch, refuse_args={"--cms=250": "argument --cms: invalid choice: '250'"})
     with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
-        outcome = session.evaluate({"cms": 240}, tmp_path / "a")
+        outcome = session.evaluate({"cms": 240}, tmp_path / "a", statistics(session.spec))
         assert not isinstance(outcome, Rejected) and outcome.candidate.status == "valid"
-        rejected = session.evaluate({}, tmp_path / "b")
+        rejected = session.evaluate({}, tmp_path / "b", statistics(session.spec))
     assert isinstance(rejected, Rejected) and "with cms = 250" in rejected.message
     assert not (tmp_path / "b").exists()
 
@@ -320,7 +353,9 @@ def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
     install_k4run(monkeypatch)
     with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
         for name, cut in (("a", 0.5), ("b", 2.0)):
-            outcome = session.evaluate({RADIUS: 450.0, "cut": cut}, tmp_path / name)
+            outcome = session.evaluate(
+                {RADIUS: 450.0, "cut": cut}, tmp_path / name, statistics(session.spec)
+            )
             assert not isinstance(outcome, Rejected) and outcome.candidate.status == "valid"
     assert len(fake.calls) == 1  # the threshold does not reach the simulation, which is reused
     for name, cut in (("a", 0.5), ("b", 2.0)):
@@ -349,7 +384,7 @@ def test_the_data_a_job_reads_is_passed_and_identified_and_a_change_is_caught(
     with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
         label = "samples.gamma.reconstruction.data.dataFolder/noise.root"
         assert session.identity()["inputs"][label]["bytes"] == len("noise")
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
         assert outcome.candidate.status == "valid"
         record = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
         stage = record["samples"]["gamma"]["stages"]["reconstruction"]
@@ -357,7 +392,7 @@ def test_the_data_a_job_reads_is_passed_and_identified_and_a_change_is_caught(
         assert stage["files"]["data.dataFolder/noise.root"]["bytes"] == len("noise")
         (calibration / "noise.root").write_text("other noise")
         with pytest.raises(ProvenanceError, match=r"noise\.root"):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "again")
+            session.evaluate({RADIUS: 450.0}, tmp_path / "again", statistics(session.spec))
 
 
 def test_missing_data_and_a_job_s_link_loop_are_refused_when_the_session_opens(
@@ -387,15 +422,25 @@ def test_a_file_added_to_a_directory_the_job_reads_stops_the_next_candidate(
     doc["samples"]["gamma"]["reconstruction"]["data"] = {"dataFolder": f"{calibration}/"}
     reco_file.write_text(yaml.safe_dump(doc))
     with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
-        assert session.evaluate({RADIUS: 450.0}, tmp_path / "run").candidate.status == "valid"
+        assert (
+            session.evaluate(
+                {RADIUS: 450.0}, tmp_path / "run", statistics(session.spec)
+            ).candidate.status
+            == "valid"
+        )
         added = (calibration if where == "data" else job) / "maps.root"
         added.write_text("map")
         label = "data.dataFolder" if where == "data" else "directory"
         with pytest.raises(ProvenanceError, match=rf"reconstruction\.{label}/maps\.root appeared"):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "again")
+            session.evaluate({RADIUS: 450.0}, tmp_path / "again", statistics(session.spec))
         assert not (tmp_path / "again").exists()
         added.unlink()  # as it was: the session goes on
-        assert session.evaluate({RADIUS: 450.0}, tmp_path / "third").candidate.status == "valid"
+        assert (
+            session.evaluate(
+                {RADIUS: 450.0}, tmp_path / "third", statistics(session.spec)
+            ).candidate.status
+            == "valid"
+        )
 
 
 def test_a_link_in_the_job_s_directory_that_leads_nowhere_is_refused_when_the_session_opens(
@@ -412,7 +457,7 @@ def test_the_same_job_in_another_directory_makes_the_same_reconstruction(
     # it runs from a copy: where its files were never reaches it, so it is signed by them
     def signature(output: Path) -> str:
         with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
-            outcome = session.evaluate({RADIUS: 450.0}, output)
+            outcome = session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
         assert outcome.candidate.status == "valid"
         reco = outcome.summary["samples"]["gamma"]["stages"]["reconstruction"]  # type: ignore[index]
         return str(reco["signature"]["sha256"])

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import copy
+import os
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
+import yaml
+
 from k4opt.execution._schedule import Scheduler
-from k4opt.problem import Criteria, ProblemSpec
-from k4opt.problem.config import constraints_of, objectives_of
+from k4opt.problem import Criteria, ProblemSpec, Statistics
+from k4opt.problem.config import constraints_of, objectives_of, parse_problem
 from k4opt.problem.plan import Judging, Plan, Task, TaskId
+from k4opt.problem.statistics import counted, seeded
 from k4opt.record.results import TaskResult
 
 _BASE: dict[str, object] = {
@@ -37,12 +42,7 @@ _BASE: dict[str, object] = {
                     "unit": "deg",
                 },
             },
-            "simulation": {
-                "executor": "ddsim",
-                "events": 1000,
-                "seed": 42,
-                "physics.list": "FTFP_BERT",
-            },
+            "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"},
         },
     },
     "evaluators": {
@@ -82,6 +82,52 @@ def judging(
     return Judging(Criteria(objectives_of(spec, objectives), listed), diagnostics)
 
 
+EVENTS = 3
+"""How many events of each sample the tests evaluate a candidate on, unless one says; read when a
+helper is called, so that the tests of a directory may give their own (a fixture patching it)."""
+
+SEED = 42
+"""The evaluation seed of the tests, unless one says."""
+
+
+def statistics(
+    problem: ProblemSpec | Mapping[str, Any] | os.PathLike[str],
+    events: int | Mapping[str, int] | None = None,
+    seed: int | None = SEED,
+) -> Statistics:
+    """Statistics that fit ``problem`` (a spec, a document it is parsed from, or a problem file
+    of one document): ``events`` of each sample that simulates them (one number for all, or by
+    sample; :data:`EVENTS` as it is when called without), and ``seed`` if a stage that runs
+    draws random numbers."""
+    events = EVENTS if events is None else events
+    if isinstance(problem, os.PathLike):
+        problem = yaml.safe_load(Path(problem).read_text(encoding="utf-8"))
+    spec = problem if isinstance(problem, ProblemSpec) else parse_problem(problem)
+    counts = {
+        name: events if isinstance(events, int) else events[name]
+        for name, sample in spec.samples.items()
+        if counted(sample) is not None
+    }
+    drawing = any(seeded(sample) for sample in spec.samples.values())
+    return Statistics(seed if drawing else None, counts)
+
+
+def study_statistics(
+    problem: ProblemSpec | Mapping[str, Any],
+    events: int | Mapping[str, int] | None = None,
+    seed: int | None = SEED,
+) -> dict[str, Any]:
+    """What a study file says of :func:`statistics`: its ``seed`` and ``events`` keys, those it
+    needs."""
+    found = statistics(problem, events, seed)
+    keys: dict[str, Any] = {}
+    if found.seed is not None:
+        keys["seed"] = found.seed
+    if found.events:
+        keys["events"] = dict(found.events)
+    return keys
+
+
 def document() -> dict[str, object]:
     """A fresh, valid problem document (plain dict) that a test may mutate."""
     return copy.deepcopy(_BASE)
@@ -108,7 +154,6 @@ def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
     """``doc`` with a second sample, ``pion``, which the evaluator measures too."""
     pion = copy.deepcopy(doc["samples"]["gamma"])
     pion["generation"]["particle"] = "pi-"
-    pion["simulation"]["seed"] = 43
     doc["samples"]["pion"] = pion
     for entry in doc["evaluators"].values():
         if entry.get("stage") is not None:
@@ -137,3 +182,9 @@ def add_targets(parameter: dict[str, Any], **kinds: Any) -> dict[str, Any]:
         else:
             targets[kind] = value
     return parameter
+
+
+def evaluated(session: Any, candidate: Mapping[str, Any], output: Any, **changes: Any) -> Any:
+    """``session.evaluate`` of ``candidate`` into ``output`` with :func:`statistics` of the
+    session's problem (``changes``: those of the evaluation)."""
+    return session.evaluate(candidate, output, statistics(session.spec), **changes)

@@ -55,7 +55,7 @@ def problem(tmp_path: Path, nested: bool = False) -> Path:
     doc["samples"] = {
         "gamma": {
             "generation": GUN | {"particle": "gamma"},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": 1},
+            "simulation": {"executor": "ddsim"},
             "reconstruction": {
                 "executor": "k4run",
                 "directory": str(job),

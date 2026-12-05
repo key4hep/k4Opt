@@ -564,7 +564,7 @@ def test_evaluators_that_read_the_simulation_share_one_ddsim_run_per_trial(
                 "unit": "deg",
             },
         },
-        "simulation": {"executor": "ddsim", "events": 2, "seed": 7},
+        "simulation": {"executor": "ddsim"},
     }
     problem.write_text(__import__("yaml").safe_dump(document))
     log = Log()
@@ -741,7 +741,7 @@ def test_a_candidate_a_reconstruction_does_not_take_is_rejected_and_read_back(
     document["samples"] = {
         "gamma": {
             "generation": GUN | {"particle": "gamma"},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": 1},
+            "simulation": {"executor": "ddsim"},
             "reconstruction": {
                 "executor": "k4run",
                 "directory": str(job),

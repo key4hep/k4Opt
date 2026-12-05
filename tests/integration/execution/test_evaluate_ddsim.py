@@ -32,7 +32,9 @@ from tests.support.common import scientific
 from tests.support.evaluators import CELL_COUNT
 from tests.support.geometry import CLD_COMPACT
 from tests.support.problems import judging
-from tests.support.workspaces import WORKSPACE, copy_workspace, edit
+from tests.support.problems import statistics as statistics_of
+from tests.support.studies import evaluation_study
+from tests.support.workspaces import copy_workspace
 
 pytestmark = pytest.mark.integration
 
@@ -70,12 +72,8 @@ def workspace(tmp_path_factory: pytest.TempPathFactory, stack: None) -> Path:
 
 @pytest.fixture(scope="module")
 def problem(workspace: Path) -> Path:
-    """The granularity example on a few photons."""
-
-    def few(problem: dict[str, Any]) -> None:
-        problem["samples"]["gamma_10gev"]["simulation"]["events"] = EVENTS
-
-    return edit(workspace / "problems" / "cld-ecal-granularity.yaml", few)
+    """The granularity example, evaluated on a few photons (each evaluation's study says so)."""
+    return workspace / "problems" / "cld-ecal-granularity.yaml"
 
 
 def evaluate(
@@ -85,12 +83,14 @@ def evaluate(
     evaluators: tuple[str, ...] = (),
     workers: int | str = "inline",
 ) -> dict[str, Any]:
-    """``k4opt evaluate`` of the cell size ``size``, with ``evaluators`` (``BINDING=FILE.py:Class``)
+    """``k4opt evaluate`` of the cell size ``size`` of ``problem``, by a study of :data:`EVENTS`
+    events of each sample (written beside it), with ``evaluators`` (``BINDING=FILE.py:Class``)
     for the bindings that name no implementation."""
     out, err = io.StringIO(), io.StringIO()
     flags = [arg for evaluator in evaluators for arg in ("--evaluator", evaluator)]
     flags += ["--param", f"{CELL}={size}", "--workers", str(workers), "--output", str(output)]
-    code = main(["evaluate", str(problem), *flags], stdout=out, stderr=err)
+    study = evaluation_study(problem, EVENTS)
+    code = main(["evaluate", str(study), *flags], stdout=out, stderr=err)
     assert code == 0, out.getvalue() + err.getvalue()
     assert "status:      valid" in out.getvalue()
     summary: dict[str, Any] = json.loads((output / "summary.json").read_text())
@@ -236,7 +236,9 @@ def judged(problem: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str,
     residual of docs/optimization.md."""
     criteria = judging(load_problem(problem), OBJECTIVES, [RESIDUAL_LIMIT])
     with EvaluationSession.open(problem, judgings=[criteria]) as session:
-        outcome = session.evaluate({CELL: 6.0}, tmp_path_factory.mktemp("judged") / "run")
+        outcome = session.evaluate(
+            {CELL: 6.0}, tmp_path_factory.mktemp("judged") / "run", statistics_of(problem, EVENTS)
+        )
     assert not isinstance(outcome, Rejected)
     summary: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     return summary
@@ -278,7 +280,6 @@ def two_samples(problem: Path, tmp_path_factory: pytest.TempPathFactory) -> dict
     doc = yaml.safe_load(problem.read_text())
     harder = copy.deepcopy(doc["samples"][SAMPLE])
     harder["generation"]["energy"]["value"] = 50
-    harder["simulation"]["seed"] = 43
     doc["samples"]["gamma_50gev"] = harder
     doc["evaluators"]["calo.photon"]["samples"] = [SAMPLE, "gamma_50gev"]
     path = problem.with_name("two-samples.yaml")
@@ -319,11 +320,7 @@ def pi0_runs(
     workspace: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> dict[int | str, dict[str, Any]]:
     """The pi0-rejection example at a few events, evaluated inline and with four workers."""
-
-    def few(problem: dict[str, Any]) -> None:
-        problem["stages"]["simulation"]["events"] = EVENTS  # shared by both samples
-
-    path = edit(workspace / "problems" / "cld-ecal-pi0-rejection.yaml", few)
+    path = workspace / "problems" / "cld-ecal-pi0-rejection.yaml"
     base = tmp_path_factory.mktemp("pi0")
     return {
         workers: evaluate(path, "8.0", base / f"workers{workers}", (), workers)
@@ -422,7 +419,8 @@ def test_a_worker_that_read_events_with_podio_runs_the_next_simulation(
     base = tmp_path_factory.mktemp("reused")
     with EvaluationSession.open(problem, workers=2) as session:
         # the worker of a simulation counts its events with podio, and runs the next one too
-        runs = [session.evaluate({CELL: size}, base / str(size)) for size in (6.0, 7.0)]
+        given = statistics_of(problem, EVENTS)
+        runs = [session.evaluate({CELL: size}, base / str(size), given) for size in (6.0, 7.0)]
     for run in runs:
         assert run.candidate.status == "valid", run.candidate.message
         assert run.events == {SAMPLE: (EVENTS, EVENTS)}
@@ -455,7 +453,7 @@ def test_parameters_set_a_ddsim_option_and_the_gun_energy_that_ddsim_accepts(
     path.write_text(yaml.safe_dump(doc, sort_keys=False))  # the parameters in this order
     candidate = {CELL: 6.0, "range_cut": 0.5, "photon_energy": 12.0}
     with EvaluationSession.open(path) as session:
-        outcome = session.evaluate(candidate, base / "run")
+        outcome = session.evaluate(candidate, base / "run", statistics_of(path, EVENTS))
         spec = session.spec
     assert outcome.candidate.status == "valid", outcome.candidate.message
     stages = outcome.summary["samples"][SAMPLE]["stages"]  # type: ignore[index]
@@ -472,10 +470,10 @@ def test_parameters_set_a_ddsim_option_and_the_gun_energy_that_ddsim_accepts(
 
 
 def test_the_example_of_every_destination_previews_on_the_installed_geometry(
-    stack: None,
+    workspace: Path,
 ) -> None:
     """``--dry-run`` on the real CLD geometry: what each parameter sets, and nothing simulated."""
-    example = WORKSPACE / "problems" / "cld-ecal-bindings.yaml"
+    example = evaluation_study(workspace / "problems" / "cld-ecal-bindings.yaml", EVENTS)
     out, err = io.StringIO(), io.StringIO()
     params = ["ecal_cell_size=8.0", "range_cut=0.5", "cell_threshold=70"]
     argv = ["evaluate", str(example), "--dry-run"]
@@ -514,7 +512,8 @@ def test_a_simulation_killed_at_its_time_limit_fails_its_sample_and_the_session_
     path.write_text(yaml.safe_dump(doc))
     base = tmp_path_factory.mktemp("limited")
     with EvaluationSession.open(path, workers=1) as session:
-        runs = [session.evaluate({CELL: size}, base / str(size)) for size in (6.0, 7.0)]
+        given = statistics_of(path, EVENTS)
+        runs = [session.evaluate({CELL: size}, base / str(size), given) for size in (6.0, 7.0)]
     for run in runs:
         assert not isinstance(run, Rejected)
         summary = json.loads(run.summary_path.read_text())

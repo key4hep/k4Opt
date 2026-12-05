@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.support import problems
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import add_targets
 from tests.support.software import VIEW
@@ -35,6 +36,12 @@ B = ("analysis", "b")
 def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
     monkeypatch.setenv("KEY4HEP_STACK", str(VIEW))
+
+
+@pytest.fixture(autouse=True)
+def two_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The studies of these tests evaluate every candidate on 2 events of each sample."""
+    monkeypatch.setattr(problems, "EVENTS", 2)
 
 
 def problem_document(
@@ -113,9 +120,9 @@ def sampled_problem(write_problem: Callable[..., Path]) -> Path:
     document["samples"] = {
         name: {
             "generation": GUN | {"particle": particle},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": seed},
+            "simulation": {"executor": "ddsim"},
         }
-        for name, particle, seed in (("gamma", "gamma", 1), ("pion", "pi-", 2))
+        for name, particle in (("gamma", "gamma"), ("pion", "pi-"))
     }
     objective = document["objectives"][0]
     document["objectives"] = [objective | {"sample": "gamma"}, objective | {"sample": "pion"}]
@@ -151,9 +158,9 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
         name: {
             "properties": {"cross_section": {"value": cross_section, "unit": "fb"}},
             "generation": GUN | {"particle": particle},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": seed},
+            "simulation": {"executor": "ddsim"},
         }
-        for name, particle, seed, cross_section in (("sig", "gamma", 1, 2), ("bkg", "pi-", 2, 30))
+        for name, particle, cross_section in (("sig", "gamma", 2), ("bkg", "pi-", 30))
     }
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return path

@@ -50,6 +50,7 @@ from k4opt.evaluation import load_evaluator  # noqa: E402
 from k4opt.execution import EvaluationSession, RunRequest  # noqa: E402
 from k4opt.record import peak_memory  # noqa: E402
 from tests.support.common import scientific  # noqa: E402
+from tests.support.problems import statistics  # noqa: E402
 
 EXAMPLES = REPOSITORY / "examples"
 CELL = "ecal_cell_size"
@@ -151,7 +152,10 @@ def run(
     values: list[float],
     directory: Path,
 ) -> dict[str, Any]:
-    requests = [RunRequest({parameter: value}, directory / f"c{value:g}") for value in values]
+    requests = [
+        RunRequest({parameter: value}, directory / f"c{value:g}", statistics(path))
+        for value in values
+    ]
     clear = Path("/proc/self/clear_refs")
     if clear.exists():
         clear.write_text("5")  # the session's own peak, from now

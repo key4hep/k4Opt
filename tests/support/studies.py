@@ -8,6 +8,7 @@ the environment :func:`mini_environment` sets.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -18,7 +19,9 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.problem import ProblemConfigError
 from tests.support.geometry import MINI_GEO
+from tests.support.problems import SEED, statistics, study_statistics
 from tests.support.software import VIEW
 
 
@@ -30,6 +33,8 @@ def split(
     grid: Mapping[str, Sequence[Any]] | None = None,
     fixed: Mapping[str, Any] | None = None,
     seed: int | None = None,
+    events: int | Mapping[str, int] | None = None,
+    evaluation_seed: int = SEED,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The problem and the study a test's one-document notation stands for: a problem document
     that also holds what a study says (each parameter's ``range``, the ``objectives`` and
@@ -37,8 +42,10 @@ def split(
     as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
     writes them. ``strategy`` (a name or a reference), its ``settings`` and ``seed``, ``grid``
     values (finite domains of those parameters) and ``fixed`` values are the study's; without
-    levels, the study searches every parameter not fixed. Returns ``(problem, study)``
-    documents; the study's ``problem`` is left to the caller."""
+    levels, the study searches every parameter not fixed. The study evaluates every candidate
+    on ``events`` of each sample that simulates them (one number for all, or by sample), from
+    ``evaluation_seed``. Returns ``(problem, study)`` documents; the study's ``problem`` is left
+    to the caller."""
     problem = copy.deepcopy(dict(document))
     domains: dict[str, dict[str, Any]] = {}
     for name, parameter in problem.get("parameters", {}).items():
@@ -107,8 +114,11 @@ def split(
     study: dict[str, Any] = {
         "schema_version": "k4opt.study/v1alpha1",
         "name": problem.get("name", "study"),
-        "optimization": top,
     }
+    # a problem a test means to be refused is refused for itself, when the study is read
+    with contextlib.suppress(ProblemConfigError):
+        study |= study_statistics(problem, events, evaluation_seed)
+    study["optimization"] = top
     if held:
         study["fixed"] = held
     return problem, study
@@ -122,6 +132,8 @@ def write_study(
     grid: Mapping[str, Sequence[Any]] | None = None,
     fixed: Mapping[str, Any] | None = None,
     seed: int | None = None,
+    events: int | Mapping[str, int] | None = None,
+    evaluation_seed: int = SEED,
 ) -> Path:
     """The study file of the one-document study in the file ``path`` (:func:`split`): the
     problem written beside it as ``<stem>.problem.yaml``, the study as ``<stem>.study.yaml``, in
@@ -130,7 +142,14 @@ def write_study(
     in it, and copied into it when it is not (a study's code is of its workspace)."""
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     problem, study = split(
-        document, strategy=strategy, settings=settings, grid=grid, fixed=fixed, seed=seed
+        document,
+        strategy=strategy,
+        settings=settings,
+        grid=grid,
+        fixed=fixed,
+        seed=seed,
+        events=events,
+        evaluation_seed=evaluation_seed,
     )
     problem_path = path.with_name(f"{path.stem}.problem.yaml")
     problem_path.write_text(yaml.safe_dump(problem, sort_keys=False), encoding="utf-8")
@@ -149,6 +168,31 @@ def write_study(
     study_path = path.with_name(f"{path.stem}.study.yaml")
     study_path.write_text(yaml.safe_dump(study, sort_keys=False), encoding="utf-8")
     return study_path
+
+
+def evaluation_study(
+    problem: str | os.PathLike[str],
+    events: int | Mapping[str, int] | None = None,
+    seed: int = SEED,
+    **keys: Any,
+) -> Path:
+    """A study that evaluates one candidate of the problem file ``problem``, written beside it as
+    ``<stem>.study.yaml`` (in the same workspace, naming the problem as it names it): ``events``
+    of each sample that simulates them, from ``seed``, with the other study ``keys`` (``fixed``) a
+    test gives. A problem a test means to be refused gets no statistics: it is refused for itself
+    when the study is read."""
+    from k4opt.workspace import find_root
+
+    path = Path(problem).expanduser()
+    # named as its workspace names it: relative to the root, which a marker may set above it
+    reference = path.resolve().relative_to(find_root(path)).as_posix()
+    document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": reference}
+    with contextlib.suppress(ProblemConfigError, OSError, yaml.YAMLError):
+        document |= study_statistics(yaml.safe_load(path.read_text(encoding="utf-8")), events, seed)
+    document |= keys
+    study = path.with_name(f"{path.stem}.study.yaml")
+    study.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    return study
 
 
 def proposed(output: str | os.PathLike[str]) -> int:
@@ -202,6 +246,8 @@ def optimize_problem(
     seed: int | None = None,
     fixed: Mapping[str, Any] | None = None,
     more: int | None = None,
+    events: int | Mapping[str, int] | None = None,
+    evaluation_seed: int = SEED,
     **rest: Any,
 ) -> Any:
     """A study of the one-document study in the file ``problem`` (:func:`write_study`), run
@@ -237,14 +283,27 @@ def optimize_problem(
                 if "values" in domain and "range" in declared:
                     grids[name] = domain["values"]
             level = level.get("inner")
-        write_study(path, grid=grids or None, fixed=made.get("fixed"))
+        write_study(
+            path,
+            grid=grids or None,
+            fixed=made.get("fixed"),
+            events=events,
+            evaluation_seed=evaluation_seed,
+        )
         now = yaml.safe_load(study_file.read_text(encoding="utf-8"))
         if "strategy" in kept:
             now["optimization"]["strategy"] = kept["strategy"]
         study_file.write_text(yaml.safe_dump(now, sort_keys=False), encoding="utf-8")
     else:
         study_file = write_study(
-            path, strategy=named, settings=settings, grid=grid, fixed=fixed, seed=seed
+            path,
+            strategy=named,
+            settings=settings,
+            grid=grid,
+            fixed=fixed,
+            seed=seed,
+            events=events,
+            evaluation_seed=evaluation_seed,
         )
     bound = bindings_of(document, implementations)
     return optimize(load_study(study_file), output, trials=trials, implementations=bound, **rest)
@@ -356,7 +415,7 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
     document["samples"] = {
         "gamma": {
             "generation": GUN | {"particle": "gamma"},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": 1},
+            "simulation": {"executor": "ddsim"},
         }
     }
     seen = {"evaluator": "test.candidate_check", "stage": "analysis", "metric": "seen"}
@@ -369,7 +428,9 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
     simulation.install(monkeypatch)
     grid = grid_of(document, trials) | {"x": [1.5, 1.0, 2.0]}
     implementations = [cell_count(), candidate_check()]
-    optimize_problem(problem, implementations, directory, trials=trials, strategy="grid", grid=grid)
+    optimize_problem(
+        problem, implementations, directory, trials=trials, strategy="grid", grid=grid, events=2
+    )
     return directory
 
 
@@ -380,13 +441,17 @@ def study_beside(
     **study: Any,
 ) -> Any:
     """The study file of the problem document ``problem`` with ``optimization`` (and the other
-    keys ``study`` gives), both written in ``directory`` (``problem.yaml``, ``study.yaml``),
-    loaded as :func:`k4opt.optimization.load_study` loads it."""
+    keys ``study`` gives; the statistics :func:`~tests.support.problems.study_statistics` gives
+    unless it gives ``seed`` or ``events``), both written in ``directory`` (``problem.yaml``,
+    ``study.yaml``), loaded as :func:`k4opt.optimization.load_study` loads it."""
     from k4opt.optimization import load_study
 
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "problem.yaml").write_text(yaml.safe_dump(dict(problem)), encoding="utf-8")
     document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": "problem.yaml"}
+    if "seed" not in study and "events" not in study:
+        with contextlib.suppress(ProblemConfigError):
+            document |= study_statistics(problem)
     if optimization is not None:
         document["optimization"] = dict(optimization)
     document |= study
@@ -413,7 +478,7 @@ def flat_study(
         for p in problem.parameters
         if p.name not in held
     }
-    return StudySpec(problem, Level(searched), fixed=held)
+    return StudySpec(problem, Level(searched), fixed=held, statistics=statistics(problem))
 
 
 def study_of(
@@ -431,7 +496,15 @@ def study_of(
 
     level, objectives, constraints = _top(dict(optimization), problem, root=root or Path("/"))
     held, pending = _effective(problem, level, _fixed(problem, dict(fixed or {}), "fixed"))
-    study = StudySpec(problem, level, objectives, constraints, held, pending=pending)
+    study = StudySpec(
+        problem,
+        level,
+        objectives,
+        constraints,
+        held,
+        statistics=statistics(problem),
+        pending=pending,
+    )
     _check(study, "fixed")
     return study
 
@@ -450,6 +523,7 @@ def recorded_parts(document: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     scope = StudyScope.of(searched)
     level = searched.strategies[0].record
     return spec, {
+        "statistics": statistics(spec).to_dict(),
         "optimization": searched.recorded(),
         "scope": scope.to_dict(),
         "strategy": node_record(level, scope),

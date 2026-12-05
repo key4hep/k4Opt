@@ -20,13 +20,21 @@ from k4opt.optimization import _tree as tree
 from k4opt.optimization._ledger import LEDGER_NAME
 from k4opt.optimization._show import render_results
 from k4opt.optimization._study import trial_directory
-from k4opt.problem.candidate import replicate_seed
+from k4opt.problem.statistics import stage_seed
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count, trade_off
+from tests.support.problems import SEED as STUDY_SEED
 from tests.support.studies import bindings_of, budget, optimize_problem, write_study
 from tests.unit.optimization.conftest import GUN, RADIUS, Told, ledger, summary
 
-SEED = 1  # the simulation's
+
+def seed_of(replicate: int) -> int:
+    """The seed of the simulation of ``gamma`` in ``replicate``, of the tests' study seed."""
+    return stage_seed(STUDY_SEED, "gamma", "simulation", replicate)
+
+
+SEED = seed_of(0)  # the simulation's, of the study's seed
+EVENTS = 2  # of gamma, which the tests' event lists hold
 CELLS = ("test.cell_count", "simulation", "ecal_barrel.mean_hit_cells", "minimize")
 SEEN = {
     "evaluator": "test.candidate_check",
@@ -68,7 +76,7 @@ def nested_problem(write_problem: Callable[..., Path]) -> Path:
     document["samples"] = {
         "gamma": {
             "generation": GUN | {"particle": "gamma"},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": SEED},
+            "simulation": {"executor": "ddsim"},
         }
     }
     document["optimization"] = {
@@ -95,7 +103,7 @@ def chosen(strategy: str, resume: bool = False) -> dict[str, Any]:
 
 def run(problem: Path, output: Path, trials: int, strategy: str = "optuna", **kwargs: Any) -> Any:
     document = yaml.safe_load(problem.read_text())
-    kwargs = chosen(strategy, kwargs.get("resume", False)) | kwargs
+    kwargs = chosen(strategy, kwargs.get("resume", False)) | {"events": EVENTS} | kwargs
     if "grid" in kwargs:  # the values of the parameters the problem has
         kwargs["grid"] = {k: v for k, v in kwargs["grid"].items() if k in document["parameters"]}
     return optimize_problem(
@@ -129,7 +137,7 @@ def test_each_top_trial_is_its_inner_studys_best_trial_on_new_events(
     study = run(nested, output, 2, strategy)
     assert [t.status for t in study.trials] == ["valid", "valid"]
     # the inner trials read no stage: only the records of the top trials simulate, on new events
-    assert seeds(fake) == [replicate_seed(SEED, 1)] * 2
+    assert seeds(fake) == [seed_of(1)] * 2
     for trial in study.trials:
         inner = trial.inner
         assert inner is not None and inner.scope.level == 1
@@ -373,7 +381,7 @@ def test_stages_are_shared_within_an_inner_study_and_across_a_resume(
     assert seeds(fake) == [SEED]
     study = run(nested, output, 0, resume=True)
     assert study.trials[0].status == "valid"
-    assert seeds(fake) == [SEED, replicate_seed(SEED, 1)]  # none of the tuning simulated again
+    assert seeds(fake) == [SEED, seed_of(1)]  # none of the tuning simulated again
 
 
 @pytest.mark.parametrize("observe", ["files", "libraries", "none", "unavailable"])
@@ -390,7 +398,7 @@ def test_a_nested_study_shares_as_much_however_its_stages_are_observed(
     level = "files" if observe == "unavailable" else observe
     study = run(nested, tmp_path / "s", 1, observe=level)
     assert study.trials[0].status == "valid"
-    assert seeds(fake) == [SEED, replicate_seed(SEED, 1)]  # one simulation, and the new events
+    assert seeds(fake) == [SEED, seed_of(1)]  # one simulation, and the new events
 
 
 def test_study_show_lists_the_inner_studies(
@@ -445,10 +453,10 @@ def stop_in(name: str) -> Callable[[pytest.MonkeyPatch], None]:
 def stop_before_the_new_events(monkeypatch: pytest.MonkeyPatch) -> None:
     made = tree.RunRequest
 
-    def stopping(candidate: Any, output: Any, run: Any, *args: Any) -> Any:
+    def stopping(candidate: Any, output: Any, statistics: Any, run: Any, *args: Any) -> Any:
         if "selected" in run:
             raise Stop
-        return made(candidate, output, run, *args)
+        return made(candidate, output, statistics, run, *args)
 
     monkeypatch.setattr(tree, "RunRequest", stopping)
 
@@ -670,13 +678,30 @@ def test_an_inner_study_runs_the_strategy_its_parent_derives_or_is_refused(
         load_results(finished)
 
 
+def test_an_inner_study_of_other_statistics_is_refused(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # each valid alone, of one problem and code: the inner study of a study of more events
+    # stands for no trial of this one
+    simulation.install(monkeypatch)
+    data = json.loads(run(nested, tmp_path / "a", 1).to_json())
+    theirs = json.loads(run(nested, tmp_path / "b", 1, events=3).to_json())["trials"][0]["inner"]
+    theirs["study"]["scope"]["parent"]["study"] = data["study"]["id"]
+    edited = copy.deepcopy(data)
+    edited["trials"][0]["inner"] = theirs
+    with pytest.raises(OptimizationError, match="its inner study evaluates its trials with the"):
+        StudyResults.from_dict(edited)
+    assert data["study"]["statistics"] == {"seed": STUDY_SEED, "events": {"gamma": EVENTS}}
+    assert theirs["study"]["statistics"]["events"] == {"gamma": 3}
+
+
 def test_an_inner_study_of_another_problem_or_other_programs_is_refused(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch)
     data = json.loads(run(nested, tmp_path / "a", 1).to_json())
     document = yaml.safe_load(nested.read_text())
-    document["samples"]["gamma"]["simulation"]["events"] = 3
+    document["samples"]["gamma"]["simulation"]["physics.list"] = "QGSP_BERT"
     other = tmp_path / "other.yaml"
     other.write_text(yaml.safe_dump(document))
     theirs = json.loads(run(other, tmp_path / "b", 1).to_json())["trials"][0]["inner"]
@@ -916,10 +941,10 @@ def test_a_resume_reuses_what_the_inner_studies_of_ended_top_trials_made(
     fake = simulation.install(monkeypatch)
     output = tmp_path / "s"
     optimize_repeated(repeated, output, 1)
-    assert seeds(fake) == [SEED, replicate_seed(SEED, 1)]  # tuning, then the new events
+    assert seeds(fake) == [SEED, seed_of(1)]  # tuning, then the new events
     study = optimize_repeated(repeated, output, 1, resume=True)  # a second top trial
     assert [t.status for t in study.trials] == ["valid", "valid"]
-    assert seeds(fake) == [SEED, replicate_seed(SEED, 1)]  # nothing simulated again
+    assert seeds(fake) == [SEED, seed_of(1)]  # nothing simulated again
     first = output / "inner" / trial_directory(0) / trial_directory(0)
     made = json.loads((first / "summary.json").read_text())["id"]
     second = output / "inner" / trial_directory(1)
@@ -939,7 +964,7 @@ def test_a_resume_of_three_levels_reuses_what_every_level_made(
     output = tmp_path / "s"
     optimize_repeated(repeated, output, 1)
     made = sorted(seeds(fake))
-    assert made == sorted([SEED, replicate_seed(SEED, 1), replicate_seed(SEED, 2)])
+    assert made == sorted([SEED, seed_of(1), seed_of(2)])
     study = optimize_repeated(repeated, output, 1, resume=True)
     assert [t.status for t in study.trials] == ["valid", "valid"]
     assert sorted(seeds(fake)) == made  # every level of the second top trial reused
@@ -961,7 +986,7 @@ def test_a_resume_simulates_again_what_an_inner_trial_made_that_changed_since(
         events.unlink()
     study = optimize_repeated(repeated, output, 1, resume=True)
     assert [t.status for t in study.trials] == ["valid", "valid"]
-    assert seeds(fake) == [SEED, replicate_seed(SEED, 1), SEED]  # the tuning's, once more
+    assert seeds(fake) == [SEED, seed_of(1), SEED]  # the tuning's, once more
     again = output / "inner" / trial_directory(1) / trial_directory(0)
     assert "reused" not in simulation_of(again)
     assert simulation_of(output / trial_directory(1))["reused"]["run_dir"] == str(
@@ -1001,7 +1026,6 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
     document = yaml.safe_load(nested.read_text())
     pion = copy.deepcopy(document["samples"]["gamma"])
     pion["generation"]["particle"] = "pi-"
-    pion["simulation"]["seed"] = SEED + 1
     document["samples"]["pion"] = pion
     del document["samples"]["gamma"]["generation"]["energy"]
     document["parameters"]["z"] = {

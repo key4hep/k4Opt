@@ -18,13 +18,21 @@ The physicist decides which parameters, ranges, objectives and constraints are
 scientifically meaningful; k4opt records them precisely and reproducibly.
 
 A **problem** says what can be evaluated and how it is measured: the parameters a candidate
-gives values to and what each sets, the events each candidate is measured on, and the
-evaluators that measure it. A **study** says what to optimize of it, and how: which parameters
-it searches in which domains, which it holds, by which objectives and constraints the candidates
+gives values to and what each sets, how the events of each sample are made, and the
+evaluators that measure it. A **study** says what is done with it: how many events of each
+sample every candidate is evaluated on and from which seed (its statistics), which parameters it
+searches in which domains, which it holds, by which objectives and constraints the candidates
 are judged, and the strategy and budget ([optimization](optimization.md#study-files)). Many
-studies can share one problem: changing a range or an objective changes no problem, and none of
-its measurements. A problem evaluated alone (`k4opt evaluate`) is judged by nothing but its
-workflow.
+studies can share one problem: changing a range, an objective, the number of events or the seed
+changes no problem. A study that searches nothing evaluates one candidate (`k4opt evaluate`),
+judged by nothing but its workflow.
+
+| Concept | What it is | Example |
+| --- | --- | --- |
+| Problem | the scientific workflow: geometry, parameters and what each sets, samples and how their events are made, evaluators | `problems/cld-pi0.yaml` |
+| Study | one investigation of a problem: the events of each sample and the seed every candidate is evaluated with, what is searched or fixed, the criteria, the strategy and budget | `studies/cld-pi0-explore.yaml` (200 events, a search), `studies/cld-pi0-check.yaml` (2000 events, one candidate) |
+| Candidate | one point of the parameter space: a value of each parameter | `ecal_cell_size = 8.0 mm`, the threshold at its default |
+| Replicate | the same candidate evaluated again with another random stream: every stage's seed another of its stream, on as many events | the best of an inner study, evaluated on new events |
 
 **How to read this page.** Everything you write in a problem is in `geometry`, `parameters`,
 `samples`, `stages` and `evaluators` ([Key reference](#key-reference)), in files of a
@@ -59,7 +67,7 @@ parameters:
       geometry: ECal_cell_size
 
 # the events each candidate is measured on: one sample of 10 GeV photons; the gun fires inside
-# ddsim, which simulates the photons
+# ddsim, which simulates the photons (how many of them, and from which seed, is a study's)
 samples:
   gamma_10gev:
     generation:  # the particle gun, a generation's default executor
@@ -74,8 +82,6 @@ samples:
         phi: [0, 360]
         unit: deg
     simulation:  # ddsim, a simulation's default executor
-      events: 1000
-      seed: 42
       physics.list: FTFP_BERT  # any ddsim option, named as in `ddsim --help`
 
 evaluators:
@@ -91,12 +97,14 @@ evaluators:
         unit: keV
 ```
 
-Its study searches the cell size between 2.5 and 20 mm, by the angular residual and the number
-of fired cells:
+Its study evaluates every candidate on 1000 photons, from the seed 42, and searches the cell
+size between 2.5 and 20 mm, by the angular residual and the number of fired cells:
 
 ```yaml
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-ecal-granularity.yaml
+seed: 42
+events: {gamma_10gev: 1000}
 optimization:
   parameters:
     ecal_cell_size: {range: [2.5, 20.0]}
@@ -108,28 +116,31 @@ optimization:
 
 ## What each part means
 
-Seven things are kept apart; mixing them is the main way two studies silently stop being
+Eight things are kept apart; mixing them is the main way two studies silently stop being
 comparable.
 
 | Concept | Where | Who decides | Example |
 | --- | --- | --- | --- |
 | Scientific choices | the problem's `parameters`; a study's search domains, `objectives` and `constraints` | the physicist | `ECal_cell_size` is a length in mm (CLD's 5.1 mm by default); a study varies it in 2.5-20 mm, minimizes the photon's angular residual and the number of fired cells (and, optionally, limits a metric) |
-| Samples | `samples`: each sample's stages, with their executors, `events`, `seed`, the gun or a `file`, written in the sample or completed from the shared `stages` | the physicist, checked by k4opt; shared by every evaluator that measures the sample | `gamma_10gev`: 1000 photons of 10 GeV, seed 42 |
+| Samples | `samples`: each sample's stages, with their executors, the gun or a `file`, written in the sample or completed from the shared `stages` | the physicist, checked by k4opt; shared by every evaluator that measures the sample | `gamma_10gev`: photons of 10 GeV into the barrel, simulated with FTFP_BERT |
+| Statistics | a study's `seed` and `events` ([optimization](optimization.md#statistics-events-and-seed)) | the physicist, for each study | 1000 events of `gamma_10gev`, seed 42 |
 | Evaluator inputs | `evaluators[*].collections`, `.settings` | each evaluator's contract, filled by the physicist | the hits in `ECalBarrelCollection`, a threshold of 70 keV |
 | Executor options | the other keys of a stage, such as `physics.list` | the physicist, validated by the tool | `physics.list: FTFP_BERT` |
 | Execution environment | `geometry`, the active shell | the physicist chooses, k4opt [identifies](software.md) | CLD_o2_v09 on the LCG nightly built Sat Nov 7 2026 |
 | Measured results | evaluation records | the evaluator | `angular_residual = 0.90 ± 0.03 mrad` |
 | Provenance | evaluation records | k4opt records | resolved versions, geometry fingerprint, argv |
 
-A problem file holds the first five but the search: what a candidate is and how it is
-measured; a study adds what to search and what is better. Internally they stay separate (see
+A problem file holds the first five but the search and the statistics: what a candidate is and
+how it is measured; a study adds on how many events and from which seed it is evaluated, what to
+search and what is better. Internally they stay separate (see
 [Identity](#identity-and-provenance)).
 
-**What the problem leaves out.** How a candidate is evaluated beyond its own workflow (an
-evaluation protocol: replicates, validation on other events, systematics) and software that
-depends on the candidate (a calibration made for each geometry) belong neither to the problem nor
-to a study's strategy: a protocol will be a part of its own, and the problem names only what each
-candidate runs.
+**What the problem leaves out.** How many events a candidate is evaluated on, and the seed of
+their random numbers, are a study's: the same problem is searched on few events and a candidate
+of it checked on many, without changing it. How a candidate is evaluated beyond its own workflow
+(validation on other events, systematics) and software that depends on the candidate (a
+calibration made for each geometry) belong neither to the problem nor to a study's strategy,
+and the problem names only what each candidate runs.
 
 ## Key reference
 
@@ -482,27 +493,28 @@ output exists; a relative path is read from the [workspace root](#workspaces-and
 and the path, size and SHA-256 of the file are recorded), not both. A stage that names neither is
 run by its stage type's default executor, the one in the table: `gun`, `ddsim`, `k4run`. Writing
 it out (`executor: ddsim`) gives the same stage, and the problem as k4opt records it always names
-it. A stage given as a file takes no other keys. An executor takes only its own keys:
+it. A stage given as a file takes no other keys. No stage of a problem has `events` or a `seed`:
+how many events a candidate is evaluated on, and the seed of their random numbers, are a
+study's ([optimization](optimization.md#statistics-events-and-seed)), and either written in a
+problem is refused with where to write it instead (`samples.gamma.simulation.events: how many
+events a candidate is evaluated on is a study's, not the problem's: write events: {gamma: N} in
+the study`). An executor takes only its own keys:
 
 - `gun`: the particle gun, `particle`, `energy`, `direction` and an optional `vertex`
-  ([ddsim](ddsim.md#particle-gun-generation-executor-gun)). It has no `events` or `seed`: the
-  gun is fired inside ddsim, makes as many events as the simulation asks for and draws from its
-  random numbers, so `events` or `seed` under the gun is an error that points to the sample's
-  `simulation`.
-- `ddsim`: `events`, the number of events to simulate (required), `seed`, the seed of its
-  random numbers (required: ddsim would draw one of its own, and the stage would make other
-  events each time it ran, which its record could not say), and any other key is a ddsim option named as `ddsim --help` names it,
-  such as `physics.list: FTFP_BERT` ([ddsim](ddsim.md#options-simulation)).
+  ([ddsim](ddsim.md#particle-gun-generation-executor-gun)). The gun is fired inside ddsim,
+  makes as many events as the simulation is asked for and draws from its random numbers.
+- `ddsim`: any key is a ddsim option named as `ddsim --help` names it, such as
+  `physics.list: FTFP_BERT` ([ddsim](ddsim.md#options-simulation)). It simulates as many events
+  as the study asks of the sample, from the seed k4opt derives for it from the study's.
 - `k4run`: the job's `options` files (required; one or a list), an optional `directory` the job
   runs from a copy of (the options files are then named relative to it), optional `geometry`
   and `input` naming the job's own arguments that take the compact file and the input files,
   optional `data` naming the job's arguments that name the data it reads (`{dataFolder:
   /scratch/calibration/}`, passed by k4opt and identified file by file), and any other key is an
   argument of the job, named as `k4run OPTIONS.py --help` names it, such
-  as `cms: 91` ([k4run](k4run.md)). It has no `events`: the job reconstructs every event of the
-  simulation, whose `events` and `seed` made them. An optional `seed` is that of the job's random
-  numbers (the smearing of hits, an overlay), which a replicate derives anew
-  ([k4run](k4run.md#random-numbers)).
+  as `cms: 91` ([k4run](k4run.md)). The job reconstructs every event of the simulation, and
+  draws its own random numbers (the smearing of hits, an overlay) from the seed k4opt derives
+  for it from the study's ([k4run](k4run.md#random-numbers)).
 
 Every stage that runs (not one given as a `file:`) may take a `timeout`: how many seconds it may
 take, the problem's `timeout` when not given ([Time limits](#time-limits)).
@@ -527,11 +539,11 @@ checks:
   an existing simulation, use `k4opt evaluate --input gamma/simulation=FILE`, which records
   whether the run represents the candidate ([evaluators](execution.md#k4opt-evaluate)).
 
-`events` and `seed` belong to a sample's stages, not to an evaluator, so all evaluators of a
-sample measure the same events. They are part of the evaluation context, since a different seed
-or event count is a different measurement. Each sample is simulated on its own, once per
-candidate, also when two samples are written alike; that is a warning, since it simulates the
-same conditions twice. A file that several samples read is hashed once and recorded for each.
+All evaluators of a sample measure the same events. Each sample is simulated on its own, once
+per candidate, from seeds of its own (k4opt derives each stage's from the study's seed, the
+sample's name and the stage), also when two samples are written alike: that is a warning, since
+they simulate the same conditions on other events. A file that several samples read is hashed
+once and recorded for each.
 
 The executor options are a pass-through, with three rules:
 
@@ -541,8 +553,8 @@ The executor options are a pass-through, with three rules:
    ([ddsim](ddsim.md#options-simulation)).
 2. *Tool-owned validation.* k4opt does not track every option of the installed `ddsim`;
    unknown or invalid names and values are rejected by the tool when it starts.
-3. *What an evaluation defines is protected.* The geometry, output, event count, seed and
-   primaries come from the problem; an option that would change one of them is an error rather
+3. *What an evaluation defines is protected.* The geometry, output and primaries come from the
+   problem, the event count and the seed from the study; an option that would change one of them is an error rather
    than silently winning or losing, and so is a steering file, which ddsim executes as Python
    and which could change anything. A file an option names (`physics.pdgfile`) is recorded with
    its hash, taken before ddsim starts; a file that changes while ddsim runs fails the
@@ -616,7 +628,7 @@ own or from `stages`.
 
 ### `stages`
 
-Samples often differ in one or two keys, a particle, an energy or a seed, and agree on the rest.
+Samples often differ in one or two keys, a particle or an energy, and agree on the rest.
 `stages` writes the rest once: it maps a stage to what that stage of every sample starts from.
 
 ```yaml
@@ -625,15 +637,13 @@ stages:
     executor: gun
     particle: gamma
     direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
-  simulation: {executor: ddsim, events: 1000, physics.list: FTFP_BERT}
+  simulation: {executor: ddsim, physics.list: FTFP_BERT}
 
 samples:
   gamma_10gev:
     generation: {energy: {value: 10, unit: GeV}}
-    simulation: {seed: 42}
   gamma_50gev:
     generation: {energy: {value: 50, unit: GeV}}
-    simulation: {seed: 43}
 ```
 
 Each sample takes the shared stages as follows:
@@ -660,16 +670,16 @@ With the shared stages above:
 samples:
   gamma_10gev:
     generation: {energy: {value: 10, unit: GeV}}
-    simulation: {seed: 42}                              # completes stages.simulation
-  gamma_quick:
+    simulation: {timeout: 7200}                         # completes stages.simulation
+  gamma_qgsp:
     generation: {energy: {value: 10, unit: GeV}}
-    simulation: {inherit: false, events: 100, seed: 7}  # ddsim with these keys alone
+    simulation: {inherit: false, physics.list: QGSP_BERT}  # ddsim with these keys alone
 ```
 
 A stage is checked once completed, as if it had been written out in the sample. An error names
-both places: `samples.gamma_10gev.simulation (completing stages.simulation): missing required key
-'events'`, and an invalid key is reported where it was written (`stages.simulation.events` or
-`samples.gamma_10gev.simulation.seed`).
+both places: `samples.gamma_10gev.generation (completing stages.generation): missing required
+key(s) ['energy']`, and an invalid key is reported where it was written
+(`stages.simulation.physics.list` or `samples.gamma_10gev.simulation.physics.list`).
 
 `stages` is only a way of writing samples. The normalized problem in records and studies holds
 each sample written out in full and no `stages`, so writing the samples out in full or sharing
@@ -746,11 +756,11 @@ samples:
   gamma_10gev:
     generation: {executor: gun, particle: gamma, energy: {value: 10, unit: GeV},
                  direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
-    simulation: {executor: ddsim, events: 1000, seed: 42, physics.list: FTFP_BERT}
+    simulation: {executor: ddsim, physics.list: FTFP_BERT}
   gamma_50gev:
     generation: {executor: gun, particle: gamma, energy: {value: 50, unit: GeV},
                  direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
-    simulation: {executor: ddsim, events: 500, seed: 43, physics.list: FTFP_BERT}
+    simulation: {executor: ddsim, physics.list: FTFP_BERT}
 
 evaluators:
   calo.photon:                      # one binding, measuring both samples
@@ -1010,7 +1020,7 @@ sample (or of the shared `stages`) or on an entry of `evaluators`, which wins:
 timeout: 1800                      # every stage and evaluation, unless it says otherwise
 samples:
   gamma_10gev:
-    simulation: {executor: ddsim, events: 1000, seed: 42, timeout: 7200}
+    simulation: {executor: ddsim, timeout: 7200}
 evaluators:
   calo.photon: {implementation: evaluators/calo_photon.py:CaloPhoton, stage: simulation, timeout: 600}
 ```

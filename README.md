@@ -97,7 +97,7 @@ parameters:
       geometry: ECal_cell_size
 ```
 
-say what each candidate is measured on, and who measures it:
+say how the events each candidate is measured on are made, and who measures it:
 
 ```yaml
 samples:
@@ -106,8 +106,6 @@ samples:
       particle: gamma        # 10 GeV photons into the barrel (see the example for the keys)
       # ...
     simulation:              # ddsim, a simulation's default executor
-      events: 1000
-      seed: 42
       physics.list: FTFP_BERT
 
 evaluators:
@@ -122,15 +120,25 @@ evaluators:
         unit: keV
 ```
 
-and evaluate one candidate (about 5 minutes on one core):
+How many events a candidate is evaluated on, and from which seed, is no part of the problem but
+of a *study* of it, so the same problem serves a quick search and a careful check. A study that
+searches nothing evaluates one candidate,
+[examples/workspace/studies/cld-pi0-check.yaml](examples/workspace/studies/cld-pi0-check.yaml):
 
-```bash
-k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \
-    --param ecal_cell_size=10.0 --output runs/cld-ecal-10mm
+```yaml
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+fixed: {ecal_cell_size: 8.0}   # the rest at the problem's defaults
+seed: 1001                     # every stage's seed derives from it
+events: {pi0_50gev: 2000}
 ```
 
-(`--dry-run` instead of `--output` shows what the candidate sets, and simulates nothing). The
-paths inside a problem are relative to its workspace root, the directory of
+```bash
+k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm
+```
+
+(`--dry-run` instead of `--output` shows what the candidate sets, with the events and the seed
+of each stage, and simulates nothing). The paths inside a problem are relative to its workspace root, the directory of
 [`examples/workspace/.k4opt-root`](examples/workspace/.k4opt-root), never to the current
 directory. A parameter can also target a stage option or an evaluator setting, or several of
 these: [cld-ecal-bindings.yaml](examples/workspace/problems/cld-ecal-bindings.yaml) varies the
@@ -142,6 +150,8 @@ What to optimize of a problem, and how, is a study's,
 ```yaml
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-ecal-granularity.yaml
+seed: 42                                   # the evaluation seed
+events: {gamma_10gev: 1000}                # every candidate on 1000 photons
 optimization:
   parameters:
     ecal_cell_size: {range: [2.5, 20.0]}   # the search domain

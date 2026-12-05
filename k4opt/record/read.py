@@ -6,8 +6,9 @@ problem and candidate, its implementations and roles, each task's part against t
 problem gives (what it reads, whether and by what it is blocked, the parameters that reach it,
 the files it made, named relative to the run directory in its own directory), what the
 candidate configures (each stage's definition, each evaluator's settings, the attributes of the
-geometry it changes, as :func:`~k4opt.problem.candidate.configure` makes them from the problem
-and the candidate), and the candidate's status, message, required tasks, diagnostics and metrics
+geometry it changes, as :func:`~k4opt.problem.candidate.configure` makes them from the problem,
+the candidate and the statistics it was evaluated with, each stage's events and seed included),
+and the candidate's status, message, required tasks, diagnostics and metrics
 recomputed from them. It returns each task as it is read back
 (:class:`~k4opt.record.RecordedTask`: how it ended, its time and memory, an evaluation's own
 measurements) and what the candidate's assessment is made from, which the caller judges as a
@@ -36,7 +37,13 @@ from k4opt.evaluation import (
 )
 from k4opt.frozen import same_json, thaw
 from k4opt.geometry import parse_reference
-from k4opt.problem.candidate import Configuration, configure, validate_candidate
+from k4opt.problem.candidate import (
+    Configuration,
+    check_replicate,
+    configure,
+    unseeded,
+    validate_candidate,
+)
 from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
@@ -52,7 +59,8 @@ from k4opt.problem.plan import (
     represents_candidate,
     stage_task,
 )
-from k4opt.problem.stages import STAGE_TYPES, executors, stage_output
+from k4opt.problem.stages import STAGE_TYPES, counts_events, executors, stage_output
+from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.record.errors import RecordError
 from k4opt.record.results import (
     DECLINED,
@@ -241,17 +249,44 @@ class _Evaluator:
     fragment: _Fragment  # its status, and the tasks it reads
 
 
-def _check_candidate(spec: ProblemSpec, record: Mapping[str, object]) -> Configuration:
+def statistics_of(record: Mapping[str, object]) -> Statistics:
+    """The statistics the record says its candidate was evaluated with (``statistics``), in the
+    form records hold them; whether they fit its problem is :func:`_check_candidate`'s."""
+    if "statistics" not in record:
+        raise RecordError("it records no statistics (the events and seed it was evaluated with)")
+    try:
+        return Statistics.of(record["statistics"])
+    except ProblemConfigError as exc:
+        raise RecordError(f"statistics: {exc}") from None
+
+
+def _check_candidate(
+    spec: ProblemSpec, record: Mapping[str, object], supplied: Collection[TaskId]
+) -> Configuration:
     """The record's candidate is one of the problem's, and its ``candidate_key`` is that
     candidate's, as a live evaluation validates and keys it; its configuration, as a live
-    evaluation makes it."""
+    evaluation makes it with the statistics and the replicate the record says (each stage's
+    events and seed derived from them, :func:`~k4opt.problem.statistics.stage_seed`), and no
+    seed in a stage the caller ``supplied``, which k4opt did not make."""
+    statistics = statistics_of(record)
+    try:
+        check_statistics(spec, statistics)
+    except ProblemConfigError as exc:
+        raise RecordError(f"its statistics do not fit its problem: {exc}") from None
     candidate = _mapping(record.get("candidate"), "candidate")
+    try:  # a replicate is no replicate of what a caller supplied: refused as a live session does
+        replicate = check_replicate(
+            spec, record.get("replicate"), [task.label for task in supplied]
+        )
+    except CandidateError as exc:
+        raise RecordError(str(exc)) from None
     try:  # the values are checked for their types and domains here
         values, key = validate_candidate(spec, cast(Mapping[str, Scalar], candidate))
-        # the seeds of its replicate: a stage's definition must then hold that seed
-        configuration = configure(spec, values, cast(int, record.get("replicate")))
+        # the events and seeds of its statistics and replicate: a stage's definition holds them
+        configuration = configure(spec, values, statistics, replicate)
     except CandidateError as exc:
         raise RecordError(f"its candidate is not one of the problem's: {exc}") from None
+    configuration = unseeded(configuration, {(task.sample or "", task.name) for task in supplied})
     expected = [list(part) for part in key]
     if record.get("candidate_key") != expected:
         raise RecordError(
@@ -615,6 +650,39 @@ def _supplied(spec: ProblemSpec, record: Mapping[str, object]) -> list[TaskId]:
 _STAGE_STATUSES = (DONE, Status.FAILED, Status.BLOCKED)
 
 
+def _check_counts(
+    sample: str,
+    stages: Mapping[str, object],
+    configuration: Configuration,
+    fragments: Mapping[TaskId, _Fragment],
+) -> None:
+    """Each stage of ``sample`` that is ``done`` and whose events are counted holds as many as it
+    should, as a live evaluation refuses one that does not: a simulation the events its study
+    asked for (``events`` of its definition, run, reused or supplied), at least one where none was
+    asked (a file's); a reconstruction every event of the simulation it read: those asked for, or
+    those its simulation's record counted. A stage that failed may hold any count, which says
+    why."""
+    asked = configuration.samples[sample].stages.get("simulation")
+    expected: int | None = None if asked is None else asked.events
+    for name, entry in stages.items():
+        assert isinstance(entry, Mapping)
+        if not counts_events(name) or fragments[stage_task(name, sample)].status != DONE:
+            continue
+        at = f"stage {sample}/{name!r}"
+        found = entry.get("events_read")
+        if isinstance(found, bool) or not isinstance(found, int) or found < 1:
+            raise RecordError(
+                f"{at}: events_read is {found!r}, but a stage that is done read events"
+            )
+        if expected is not None and found != expected:
+            raise RecordError(
+                f"{at}: events_read is {found}, but the stage is done and its study asked for "
+                f"{expected} events of {sample}"
+            )
+        if expected is None:  # a file's: what follows it reads every event of it
+            expected = found
+
+
 def _results(
     spec: ProblemSpec,
     configuration: Configuration,
@@ -671,6 +739,7 @@ def _results(
                 )
             for role, path in _mapping(part.get("logs"), f"{at}: logs").items():
                 _in_run(path, directory, f"{at}: logs.{role}")
+        _check_counts(sample, stages, configuration, fragments)
     geometry = _mapping(record.get("geometry"), "geometry")
     if geometry.get("varies") != list(plan[GEOMETRY].varies):
         raise RecordError(
@@ -916,13 +985,13 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
         raise RecordError(f"schema is {record.get('schema')!r}, not {SUMMARY_SCHEMA!r}")
     _check_problem(spec, record)
     criteria, diagnosed = _criteria(spec, record)
-    configuration = _check_candidate(spec, record)
+    supplied = _supplied(spec, record)
+    configuration = _check_candidate(spec, record, supplied)
     _text(record.get("run_dir"), "run_dir")  # where it was made: provenance only
     declared = _implementations(spec, record)
     judged = () if criteria is None else (criteria,)
     demands = check_bindings(spec, declared, RecordError, judged)
     samples = _samples(spec, record)
-    supplied = _supplied(spec, record)
     plan = judged_plan(spec, Judging(criteria, diagnosed), supplied)
     constraints = () if criteria is None else criteria.constraints
     evaluators = _evaluations(

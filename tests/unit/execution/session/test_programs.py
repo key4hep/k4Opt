@@ -16,6 +16,7 @@ from k4opt.execution import EvaluationSession, ProvenanceError
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.evaluators import cell_count
+from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import RADIUS
 
 
@@ -61,14 +62,14 @@ def test_a_session_runs_and_records_the_ddsim_it_found_when_it_opened(
         shebang = first.read_text().splitlines()[0].split()
         name = shebang[-1] if Path(shebang[0][2:]).name == "env" else shebang[0][2:]
         assert interpreter["path"] == (shutil.which(name) if "/" not in name else name)
-        session.evaluate({RADIUS: 450.0}, tmp_path / "run")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
         assert argv0(tmp_path / "run") == str(first)
         record = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
         assert record["environment"]["observed"]["programs"] == programs
         # another ddsim first on PATH later: no candidate runs in another environment
         monkeypatch.setenv("PATH", f"{second.parent}{os.pathsep}{os.environ['PATH']}")
         with pytest.raises(ProvenanceError, match="differs in PATH"):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "later")
+            session.evaluate({RADIUS: 460.0}, tmp_path / "later", statistics(session.spec))
     assert not (tmp_path / "later").exists()
 
 
@@ -77,10 +78,10 @@ def test_a_ddsim_that_changes_after_the_session_opened_stops_the_next_candidate(
 ) -> None:
     first, _ = builds
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "one")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "one", statistics(session.spec))
         first.write_text(first.read_text() + "# rebuilt\n")
         with pytest.raises(ProvenanceError, match=r"ddsim: .* changed after the session opened"):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "two")
+            session.evaluate({RADIUS: 460.0}, tmp_path / "two", statistics(session.spec))
     assert not (tmp_path / "two").exists()
 
 
@@ -94,11 +95,11 @@ def test_a_program_not_found_when_the_session_opened_is_not_looked_for_later(
     monkeypatch.setenv("PATH", os.pathsep.join(without))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.identity()["programs"] == {"ddsim": None}
-        session.evaluate({RADIUS: 450.0}, tmp_path / "run")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
         # a ddsim on PATH now: the session did not identify it, so no record could name it
         monkeypatch.setenv("PATH", os.pathsep.join([str(later.parent), *without]))
         with pytest.raises(ProvenanceError, match="differs in PATH"):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "later")
+            session.evaluate({RADIUS: 460.0}, tmp_path / "later", statistics(session.spec))
     record = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
     assert record["status"] == "failed"
     simulation = record["samples"]["gamma"]["stages"]["simulation"]

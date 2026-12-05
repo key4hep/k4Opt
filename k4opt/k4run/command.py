@@ -69,7 +69,8 @@ is an argument of the job."""
 
 _EVERY_EVENT = "k4opt reconstructs every event of the simulation it reads"
 _SEED = (
-    "it is the stage's seed: write seed: N, which k4opt gives the job and a replicate derives anew"
+    "k4opt gives the job the stage's seed, derived from the study's seed (seed: in the study), "
+    "and a replicate another"
 )
 _BATCH = "k4opt runs the job in batch, to its end"
 

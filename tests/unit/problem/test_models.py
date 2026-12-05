@@ -107,7 +107,7 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
             samples=measured,  # type: ignore[arg-type]
         )
     ]
-    stages = {"simulation": Stage("simulation", executor="ddsim", events=1, options=options)}
+    stages = {"simulation": Stage("simulation", executor="ddsim", options=options)}
     samples = {"gamma": Sample("gamma", stages)}
     problem = parse_problem(doc)
     spec = ProblemSpec(
@@ -126,9 +126,7 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
     assert data["evaluators"] == {
         "e": {"stage": "simulation", "samples": ["gamma"], "settings": {"a": {"b": [1, 2]}}}
     }
-    assert data["samples"] == {
-        "gamma": {"simulation": {"executor": "ddsim", "events": 1, "action.run": ["A"]}}
-    }
+    assert data["samples"] == {"gamma": {"simulation": {"executor": "ddsim", "action.run": ["A"]}}}
     assert isinstance(spec.evaluators, tuple)
 
 
@@ -265,7 +263,7 @@ def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) ->
 
 def test_different_specs_are_still_different(doc: dict[str, Any]) -> None:
     other = copy.deepcopy(doc)
-    other["samples"]["gamma"]["simulation"]["seed"] = 43
+    other["samples"]["gamma"]["simulation"]["physics.list"] = "QGSP_BERT"
     assert parse_problem(doc) != parse_problem(other)
     renamed = copy.deepcopy(doc)  # a name is a label, but studies and records refer to it
     renamed["samples"] = {"photon": renamed["samples"]["gamma"]}

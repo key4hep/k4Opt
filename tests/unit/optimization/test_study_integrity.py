@@ -27,6 +27,7 @@ from k4opt.record import SUMMARY_NAME
 from k4opt.workspace import ROOT_MARKER
 from tests.support import simulation
 from tests.support.geometry import MINI_COMPACT
+from tests.support.problems import study_statistics
 from tests.unit.optimization.conftest import GUN
 
 SUPPORT = Path(__file__).resolve().parents[2] / "support"
@@ -189,7 +190,7 @@ def test_a_nested_study_resumed_with_other_titles_reads_back(
         "samples": {
             "gamma": {
                 "generation": GUN | {"particle": "gamma"},
-                "simulation": {"executor": "ddsim", "events": 2, "seed": 1},
+                "simulation": {"executor": "ddsim"},
             }
         },
         "evaluators": {
@@ -206,6 +207,7 @@ def test_a_nested_study_resumed_with_other_titles_reads_back(
     study = {
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
+        **study_statistics(problem),
         "optimization": {
             "parameters": {"radius": {"values": [200.0, 300.0]}},
             "objectives": [cells | {"direction": "minimize", "title": "Hit cells"}],

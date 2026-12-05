@@ -36,7 +36,7 @@ EVENTS = 4
 
 @pytest.fixture(scope="module")
 def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A copy of the example workspace whose photon sample has a few events."""
+    """A copy of the example workspace whose granularity study evaluates a few photons."""
     k4geo = os.environ.get("K4GEO")
     if not k4geo or not (Path(k4geo) / CLD_COMPACT).is_file():
         pytest.skip("$K4GEO with the CLD geometry is required")
@@ -44,10 +44,10 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
         pytest.skip("ddsim and podio from the Key4hep stack are required")
     root = copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
 
-    def few(problem: dict[str, Any]) -> None:
-        problem["samples"]["gamma_10gev"]["simulation"]["events"] = EVENTS
+    def few(study: dict[str, Any]) -> None:
+        study["events"] = {"gamma_10gev": EVENTS}  # the study's: the problem holds none
 
-    edit(root / "problems" / "cld-ecal-granularity.yaml", few)
+    edit(root / "studies" / "cld-ecal-granularity.yaml", few)
     return root
 
 
@@ -69,6 +69,7 @@ def study_of(workspace: Path, name: str, text: str) -> Path:
     path.write_text(
         "schema_version: k4opt.study/v1alpha1\n"
         "problem: problems/cld-ecal-granularity.yaml\n"
+        f"seed: 42\nevents: {{gamma_10gev: {EVENTS}}}\n"
         "optimization:\n"
         f"{text}"
         "  objectives:\n"

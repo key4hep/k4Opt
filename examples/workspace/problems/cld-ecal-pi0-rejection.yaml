@@ -4,10 +4,8 @@
 # cell is a readout channel. The example evaluators measure both (docs/evaluators.md): the
 # rejection from simulated showers, without reconstruction, and an approximate channel count.
 #
-#   k4opt evaluate examples/workspace/problems/cld-ecal-pi0-rejection.yaml \
-#       --param ecal_cell_size=8.0 --output runs/cld-pi0-8mm
-#
-# or let the optimizer search the cell size, as studies/cld-ecal-pi0-rejection.yaml says:
+# The optimizer searches the cell size, as studies/cld-ecal-pi0-rejection.yaml says, on as many
+# events of each sample and from the seed that study gives:
 #
 #   k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 --output runs/cld-ecal-pi0-rejection
 #
@@ -31,7 +29,7 @@ parameters:
       evaluators:
         readout: cell_size
 
-# every sample starts from these stages and adds what differs: the particle and the seed
+# every sample starts from these stages and adds what differs: the particle
 stages:
   generation:
     energy:
@@ -44,7 +42,6 @@ stages:
       unit: deg
 
   simulation:
-    events: 500
     physics.list: FTFP_BERT
 
 samples:
@@ -52,15 +49,11 @@ samples:
     title: 50 GeV γ
     generation:
       particle: gamma
-    simulation:
-      seed: 1
 
   pi0_50gev:
     title: 50 GeV π⁰
     generation:
       particle: pi0
-    simulation:
-      seed: 2
 
 evaluators:
   calo.shower_shape:

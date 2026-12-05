@@ -5,6 +5,8 @@ A study file names its problem and says what to optimize of it, and how::
     schema_version: k4opt.study/v1alpha1
     problem: problems/cld-pi0.yaml        # relative to the workspace root, or absolute
     fixed: {physics_list: QGSP_BERT}      # optional; what no level searches takes its default
+    seed: 42                              # every stage's seed derives from it
+    events: {pi0_50gev: 200}              # of each sample that simulates its events
     optimization:
       parameters:                         # what the level searches, each in its domain
         ecal_cell_size: {range: [2.5, 10.0]}
@@ -19,6 +21,12 @@ A study file names its problem and says what to optimize of it, and how::
         objective: pi0.resolved           # an objective of the top level, or any metric
         strategy: {name: grid}            # optional: the level above's, whole
         # trials: each study of the level runs so many; a grid without them, every point
+
+``seed`` and ``events`` are what every candidate is evaluated with, the study's statistics
+(:class:`~k4opt.problem.Statistics`): a problem holds none, so that studies of one problem with
+other budgets or other events are studies of the same problem. A study without ``optimization``
+searches nothing: it evaluates one candidate, its ``fixed`` values and the problem's defaults
+(``k4opt evaluate``).
 
 The strategy of each level is a strategy k4opt has (``name: optuna|grid``) or a class of one's
 own (``implementation: FILE.py:Class``), with its ``settings`` (a class of one's own's keyword
@@ -60,7 +68,7 @@ from k4opt.problem import (
 from k4opt.problem.candidate import check_fixed
 from k4opt.problem.config import constraints_of, objective_of, objectives_of
 from k4opt.problem.domains import check_domains, check_values, domain_of
-from k4opt.problem.models import fixed_events
+from k4opt.problem.statistics import Statistics, check_statistics, fixed_events
 from k4opt.workspace import check_reference, find_root, same_root
 from k4opt.yamlio import compose
 
@@ -68,7 +76,7 @@ SCHEMA_VERSION = "k4opt.study/v1alpha1"
 _SCHEMA_FAMILY = "k4opt.study/"
 _FIELDS = Fields(StudyConfigError)
 _fail = _FIELDS.fail
-_TOP = ("schema_version", "name", "problem", "fixed", "optimization")
+_TOP = ("schema_version", "name", "problem", "fixed", "seed", "events", "optimization")
 _TOP_LEVEL = ("parameters", "objectives", "constraints", "strategy", "trials", "inner")
 _INNER = ("parameters", "objective", "trials", "inner", "strategy")
 _STRATEGY = ("name", "implementation", "seed", "settings")
@@ -115,7 +123,12 @@ def parse_study(data: object, *, root: str | os.PathLike[str]) -> StudySpec:
     return _parse(data, Path(os.path.abspath(Path(root).expanduser())), None)
 
 
-def recorded_study(problem: ProblemSpec, recorded: object, name: str | None = None) -> StudySpec:
+def recorded_study(
+    problem: ProblemSpec,
+    recorded: object,
+    name: str | None = None,
+    statistics: Statistics | None = None,
+) -> StudySpec:
     """The study ``study.json`` records of ``problem``: its ``optimization`` (:meth:`StudySpec.
     recorded`), with the resolved strategy of each level, checked to hold together without
     importing any strategy (:func:`~k4opt.optimization._strategy.check_level_record`). It says
@@ -134,7 +147,9 @@ def recorded_study(problem: ProblemSpec, recorded: object, name: str | None = No
             "optimization.fixed",
             f"{', '.join(unclaimed)} is neither searched by a level nor held by the study",
         )
-    study = StudySpec(problem, level, objectives, constraints, held, name)
+    study = StudySpec(
+        problem, level, objectives, constraints, held, name, statistics or Statistics()
+    )
     _check(study, "optimization.fixed")
     if not same_json(study.recorded(), recorded):
         raise _fail("optimization", "it does not hold together as k4opt records a study")
@@ -148,18 +163,23 @@ def _with(study: StudySpec, **changes: Any) -> StudySpec:
 def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
     if isinstance(data, Mapping) and "schema_version" in data:
         _check_version(data["schema_version"])
-    top = _FIELDS.mapping(data, "", _TOP, ("schema_version", "problem", "optimization"))
+    top = _FIELDS.mapping(data, "", _TOP, ("schema_version", "problem"))
     name = _FIELDS.optional_text(top, "name", "")
     if name is None and source is not None:
         name = source.stem
     problem_path, problem_root, spec = _problem(top["problem"], root)
     # an empty fixed: is none; false, 0 or [] are no mapping, and refused as such
     fixed = _fixed(spec, {} if top.get("fixed") is None else top["fixed"], "fixed")
-    raw = _FIELDS.mapping(
-        top["optimization"], "optimization", _TOP_LEVEL, ("parameters", "objectives")
-    )
-    level, objectives, constraints = _top(raw, spec, root=root)
-    held, pending = _effective(spec, level, fixed)
+    statistics = _statistics(spec, top)
+    if "optimization" in top:
+        raw = _FIELDS.mapping(
+            top["optimization"], "optimization", _TOP_LEVEL, ("parameters", "objectives")
+        )
+        level, objectives, constraints = _top(raw, spec, root=root)
+        held, pending = _effective(spec, level, fixed)
+    else:  # one candidate: what it fixes, the rest at the problem's defaults where it is evaluated
+        level, objectives, constraints = Level({}), (), ()
+        held, pending = dict(fixed), ()
     try:  # the problem's defaults the study holds, which only a study holds against its domains
         check_values(spec, {k: v for k, v in held.items() if k not in fixed}, "parameters")
     except ProblemConfigError as exc:
@@ -171,6 +191,7 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
         constraints,
         held,
         name,
+        statistics,
         problem_path=problem_path,
         problem_root=problem_root,
         root=root,
@@ -218,6 +239,26 @@ def _problem(raw: object, root: Path) -> tuple[Path, Path, ProblemSpec]:
     except ProblemConfigError as exc:
         raise _fail("problem", f"{reference}: {exc}") from None
     return Path(os.path.abspath(path)), problem_root, spec
+
+
+def _statistics(spec: ProblemSpec, top: Mapping[str, Any]) -> Statistics:
+    """What the study evaluates every candidate with: its ``seed`` and the ``events`` of each
+    sample, checked against the problem (:func:`~k4opt.problem.statistics.check_statistics`)."""
+    seed = top.get("seed")
+    if seed is not None:
+        seed = _FIELDS.integer(seed, "seed", minimum=0)
+    raw = top.get("events")
+    events: Mapping[str, Any] = {}
+    if raw is not None:  # an empty events: is none
+        events = _FIELDS.mapping(raw, "events", tuple(raw) if isinstance(raw, Mapping) else ())
+    statistics = Statistics(seed, events)
+    try:
+        check_statistics(spec, statistics)
+    except ProblemConfigError as exc:  # said at the key it names: events.gamma, seed
+        where, _, message = str(exc).partition(": ")
+        raise _fail(where, message) from None
+    order = list(spec.samples)  # in the problem's order, as records and reports follow it
+    return Statistics(seed, dict(sorted(events.items(), key=lambda item: order.index(item[0]))))
 
 
 def _fixed(spec: ProblemSpec, raw: object, where: str) -> dict[str, Scalar]:
@@ -394,7 +435,7 @@ def _check(
                         "grid, or search the level with another strategy",
                     )
     if study.depth:
-        reason = fixed_events(study.problem.samples)
+        reason = fixed_events(study.problem)
         if reason is not None:
             raise _fail(
                 "optimization.inner",

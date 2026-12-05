@@ -7,6 +7,12 @@
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-pi0.yaml
 
+# what every candidate is evaluated with: the evaluation seed, from which each stage's
+# derives, and how many events of each sample
+seed: 42
+events:
+  pi0_50gev: 200  # few, for the search; studies/cld-pi0-check.yaml checks a candidate on more
+
 optimization:
   parameters:
     ecal_cell_size:

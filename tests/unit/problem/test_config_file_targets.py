@@ -4,6 +4,7 @@ configured and planned (no Key4hep, no files: where a value lies is the session'
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from k4opt.problem.domains import check_domains
 from k4opt.problem.models import FileDestination, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.xmlio import Edit
-from tests.support.problems import two_samples
+from tests.support.problems import statistics, two_samples
 from tests.support.studies import study_beside
 
 CLD = {
@@ -69,7 +70,9 @@ def test_a_candidate_writes_its_values_as_edits_of_the_stage(reco: dict[str, Any
     ]
     problem = parse_problem(reco)
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": 250.0})
-    stage = configure(problem, values).samples["gamma"].stages["reconstruction"]
+    stage = (
+        configure(problem, values, statistics(problem)).samples["gamma"].stages["reconstruction"]
+    )
     assert stage.edits == (
         Edit(FILE, CONE, "250.0"),
         Edit(FILE, "/pandora/Clustering/@distance", "250.0"),
@@ -79,8 +82,13 @@ def test_a_candidate_writes_its_values_as_edits_of_the_stage(reco: dict[str, Any
         {"file": FILE, "xpath": CONE, "text": "250.0"},
         {"file": FILE, "xpath": "/pandora/Clustering/@distance", "text": "250.0"},
     ]
-    simulation = configure(problem, values).samples["gamma"].stages["simulation"]
-    assert simulation == problem.samples["gamma"].stages["simulation"]
+    # the simulation has its events and seed, and nothing else of the candidate
+    simulation = (
+        configure(problem, values, statistics(problem)).samples["gamma"].stages["simulation"]
+    )
+    assert (
+        replace(simulation, events=None, seed=None) == problem.samples["gamma"].stages["simulation"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -99,7 +107,12 @@ def test_each_kind_of_value_is_written_as_its_text(
     reco["parameters"]["cone"] = {**domain, "targets": reco["parameters"]["cone"]["targets"]}
     problem = parse_problem(reco)
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": value})
-    (edit,) = configure(problem, values).samples["gamma"].stages["reconstruction"].edits
+    (edit,) = (
+        configure(problem, values, statistics(problem))
+        .samples["gamma"]
+        .stages["reconstruction"]
+        .edits
+    )
     assert edit.text == (value if text is None else text)
 
 
@@ -126,7 +139,7 @@ def test_a_value_in_a_file_of_one_sample_reaches_that_sample_alone(reco: dict[st
     assert varies["gamma/reconstruction"] == ("ecal_cell_size",)
     assert varies["pion/reconstruction"] == ("ecal_cell_size", "cone")
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": 200.0})
-    samples = configure(problem, values).samples
+    samples = configure(problem, values, statistics(problem)).samples
     assert samples["gamma"].stages["reconstruction"].edits == ()
     assert samples["pion"].stages["reconstruction"].edits == (Edit(FILE, CONE, "200.0"),)
 
@@ -224,7 +237,12 @@ def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, 
     }
     problem = parse_problem(reco)
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cone": 2**60 - 1})
-    (edit,) = configure(problem, values).samples["gamma"].stages["reconstruction"].edits
+    (edit,) = (
+        configure(problem, values, statistics(problem))
+        .samples["gamma"]
+        .stages["reconstruction"]
+        .edits
+    )
     assert edit.text == str(2**60 - 1)
     # a destination that reads a double still refuses such a domain
     reco["parameters"]["cone"]["targets"]["reconstruction"] = [

@@ -29,7 +29,7 @@ from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._strategy import resolve
 from k4opt.problem import Criteria, Domain, Objective, read_problem
 from k4opt.problem.models import essential
-from tests.support.problems import document, optimization
+from tests.support.problems import EVENTS, SEED, document, optimization
 
 THRESHOLD = {
     "type": "continuous",
@@ -37,6 +37,8 @@ THRESHOLD = {
     "targets": {"evaluators": {"calo.single_particle_shower": "threshold"}},
 }
 SCHEMA = "k4opt.study/v1alpha1"
+EVALUATED = {"seed": SEED, "events": {"gamma": EVENTS}}
+"""What the studies of :func:`problem` evaluate every candidate with."""
 CELLS = {"range": [4.0, 8.0]}
 CUT = {"range": [0.1, 1.0]}
 
@@ -56,6 +58,7 @@ def nested() -> dict[str, Any]:
     return {
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
+        **EVALUATED,
         "optimization": optimization() | {"inner": {"parameters": {"threshold": CUT}, "trials": 5}},
     }
 
@@ -66,6 +69,7 @@ def flat(**optimized: Any) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA,
         "problem": "problem.yaml",
+        **EVALUATED,
         "optimization": optimization() | {"parameters": searched} | optimized,
     }
 
@@ -451,8 +455,8 @@ def test_a_metric_of_several_objectives_is_named_by_label(
     parse: Any, problem: dict[str, Any], nested: dict[str, Any]
 ) -> None:
     problem["samples"]["pion"] = copy.deepcopy(problem["samples"]["gamma"])
-    problem["samples"]["pion"]["simulation"]["seed"] = 43
     problem["evaluators"]["calo.single_particle_shower"]["samples"] = ["gamma", "pion"]
+    nested["events"] = {"gamma": EVENTS, "pion": EVENTS}
     nested["optimization"]["objectives"] = [
         {"sample": "gamma", "stage": "simulation", "metric": "a.rms", "direction": "minimize"},
         {"sample": "pion", "stage": "simulation", "metric": "a.rms", "direction": "minimize"},
@@ -489,7 +493,8 @@ def test_a_study_composed_of_files_says_where_a_wrong_value_is(
     optimized = yaml.safe_dump({"optimization": nested["optimization"]}, sort_keys=False)
     study_file = tmp_path / "tuned.yaml"
     study_file.write_text(
-        f"schema_version: {SCHEMA}\nproblem: problem.yaml\n{optimized}"
+        f"schema_version: {SCHEMA}\nproblem: problem.yaml\nseed: {SEED}\n"
+        f"events: {{gamma: {EVENTS}}}\n{optimized}"
         "  inner: !include levels/inner.yaml\n",
         encoding="utf-8",
     )

@@ -46,8 +46,6 @@ samples:
         phi: [0, 360]
         unit: deg
     simulation:
-      events: 100
-      seed: 42
       physics.list: FTFP_BERT
     reconstruction:
       # CLD's reconstruction runs only from (a copy of) its own directory, which holds the

@@ -51,8 +51,8 @@ _MANAGED_SHORT = "NOGIM"  # -N, -O, -G, -I and -M, the short spellings of the ab
 
 # where a managed option comes from instead, for the error message; the rest are primaries
 _MANAGED_BY = (
-    ("--numberOfEvents", "set events instead"),
-    ("--random.", "set seed instead"),
+    ("--numberOfEvents", "the events are the study's (events: in the study)"),
+    ("--random.", "k4opt gives ddsim the stage's seed, derived from the study's seed"),
     ("--compactFile", "the geometry comes from the problem"),
     ("--outputFile", "k4opt chooses the output file"),
     ("--outputConfig.force", "k4opt reads the output as EDM4hep"),

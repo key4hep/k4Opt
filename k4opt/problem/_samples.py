@@ -18,7 +18,6 @@ from k4opt.frozen import Json
 from k4opt.problem._fields import (
     _choice,
     _fail,
-    _integer,
     _mapping,
     _seconds,
     _show,
@@ -184,6 +183,19 @@ def _completed(
     return {**shared, **m}, _Place(sample, stage, shared=taken)
 
 
+def _study_owned(key: str, sample: str) -> str:
+    """Why a problem's stage does not take ``key`` (``events``, ``seed``) of ``sample``."""
+    if key == "events":
+        return (
+            "how many events a candidate is evaluated on is a study's, not the problem's: write "
+            f"events: {{{sample}: N}} in the study"
+        )
+    return (
+        "the seed of the random numbers is a study's, not the problem's: write seed: N in the "
+        "study, from which k4opt derives the seed of every stage that draws random numbers"
+    )
+
+
 def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
     """The stage at ``place`` of the sample at ``where`` (``samples.gamma``), from its keys
     ``m``: the sample's own, the shared ones, or both."""
@@ -205,43 +217,9 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
         if "executor" in m
         else default_executor(name)
     )
-    spec = allowed[executor]
-    events = seed = None
-    if spec.events:
-        if "events" not in m:
-            raise _fail(path, f"missing required key 'events': how many events {executor} runs")
-        events = _integer(m["events"], place.key("events"), minimum=1)
-        # without one, ddsim draws its own: the stage would not be defined by what the record
-        # holds, a rerun would make other events, and one reused for it would not be its own
-        if "seed" not in m:
-            raise _fail(
-                path,
-                f"missing required key 'seed': the seed of {executor}'s random numbers, which "
-                "with the rest of the stage decides its events",
-            )
-        seed = _integer(m["seed"], place.key("seed"))
-    elif spec.inside is None:  # it processes every event of the stage it reads
-        if "events" in m:
-            reads = " and ".join(f"{where}.{need}" for need in stage_reads(name))
-            raise _fail(
-                place.key("events"),
-                f"{executor} processes every event of {reads}; set the events there",
-            )
-        if "seed" in m:
-            if not spec.seed:
-                raise _fail(place.key("seed"), f"{executor} takes no seed")
-            # optional: without one, the job draws the random numbers it would draw anyway
-            seed = _integer(m["seed"], place.key("seed"), minimum=0)
-    else:
-        for key in ("events", "seed"):
-            if key in m:
-                inside, instead = f"{where}.{spec.inside}", f"{where}.{spec.inside}.{key}"
-                if key in place.shared:
-                    inside, instead = f"each sample's {spec.inside}", f"stages.{spec.inside}.{key}"
-                raise _fail(
-                    place.key(key),
-                    f"{executor} runs inside {inside}, which sets the {key}; set {instead} instead",
-                )
+    for key in ("events", "seed"):
+        if key in m:
+            raise _fail(place.key(key), _study_owned(key, place.sample))
     if "edits" in m:
         raise _fail(
             place.key("edits"),
@@ -255,9 +233,7 @@ def _stage(where: str, place: _Place, m: Mapping[str, Any]) -> Stage:
     except ProblemConfigError as exc:  # its message starts with the stage: samples.g.simulation...
         raise ProblemConfigError(_relocated(str(exc), place, raw)) from exc
     assert isinstance(options, Mapping)
-    return Stage(
-        name, executor=executor, events=events, seed=seed, options=options, timeout=timeout
-    )
+    return Stage(name, executor=executor, options=options, timeout=timeout)
 
 
 def _relocated(message: str, place: _Place, options: Mapping[str, object]) -> str:

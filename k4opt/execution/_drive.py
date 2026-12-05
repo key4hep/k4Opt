@@ -56,6 +56,7 @@ from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
 from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
+from k4opt.problem.statistics import Statistics
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.signature import SIGNATURE
 
@@ -92,7 +93,9 @@ class _Run:
     values: Mapping[str, Scalar] = field(default_factory=dict)
     reference: object = None
     signatures: dict[TaskId, Mapping[str, Json]] = field(default_factory=dict)
-    replicate: int = 0  # the request's: the seeds its stages were configured with
+    # the request's: the events and seeds its stages were configured with
+    statistics: Statistics = field(default_factory=Statistics)
+    replicate: int = 0  # the request's: the replicate of its seeds
     judging: Judging | None = None  # what it is evaluated for, as its preflight settled it
     relies: set[str] = field(default_factory=set)
 

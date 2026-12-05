@@ -103,11 +103,12 @@ channels the cells cost; [its study](../examples/workspace/studies/cld-ecal-pi0-
 weighs the rejection against the channels:
 
 ```bash
-k4opt evaluate examples/workspace/problems/cld-ecal-pi0-rejection.yaml \
-    --param ecal_cell_size=8.0 --output runs/cld-pi0-8mm
 k4opt optimize examples/workspace/studies/cld-ecal-pi0-rejection.yaml --workers 8 \
     --output runs/cld-pi0-rejection
 ```
+
+(the study evaluates each candidate on 500 events of each sample; a study that fixes the cell
+size and searches nothing evaluates that one candidate with `k4opt evaluate`).
 
 The pinned Key4hep stack is required; each sample takes about 11 minutes on one core.
 

@@ -24,16 +24,18 @@ from k4opt.cli import main
 from k4opt.k4run import properties
 from k4opt.optimization import _tree as tree
 from k4opt.optimization import load_results
-from k4opt.problem.candidate import replicate_seed
+from k4opt.problem.statistics import stage_seed
 from tests.support.geometry import CLD_COMPACT
-from tests.support.workspaces import copy_workspace, edit, replace
+from tests.support.workspaces import copy_workspace, edit
 
 pytestmark = pytest.mark.integration
 
 EVENTS = 6
 THRESHOLDS = [0.1, 0.5, 2.0]
 TUNING = len(THRESHOLDS)
-SEED = 42  # the simulation's, and the reconstruction's
+SEED = (
+    42  # the study's evaluation seed, from which the simulation's and the reconstruction's derive
+)
 PANDORA = "MyDDMarlinPandora_10ns.Parameters"
 THRESHOLD = f"{PANDORA}[ECalMipThreshold]"
 
@@ -49,9 +51,10 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
         pytest.skip("ddsim, k4run and podio from the Key4hep stack are required")
     pytest.importorskip("optuna")
     root = copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
-    replace(root / "samples" / "pi0.yaml", "events: 200", f"events: {EVENTS}")
 
     def tuning(study: dict[str, Any]) -> None:  # a smaller grid, every point of it
+        assert study["seed"] == SEED
+        study["events"] = {"pi0_50gev": EVENTS}  # the study's: the problem holds none
         study["optimization"]["inner"]["parameters"]["ecal_mip_threshold"] = {"values": THRESHOLDS}
         assert study["optimization"]["inner"]["strategy"] == {"name": "grid"}
         assert "trials" not in study["optimization"]["inner"]
@@ -123,8 +126,11 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
         # judged by the study's own objectives, on new events
         judged = [o["metric"] for o in summary["criteria"]["objectives"]]
         assert (judged, summary["replicate"]) == (["pi0.resolved", "ecal_barrel.channels"], 1)
-        assert simulated["definition"]["seed"] == replicate_seed(SEED, 1)
-        assert reconstructed["definition"]["seed"] == replicate_seed(SEED, 1)  # new random numbers
+        assert simulated["definition"]["seed"] == stage_seed(SEED, "pi0_50gev", "simulation", 1)
+        # new random numbers of the reconstruction too
+        assert reconstructed["definition"]["seed"] == stage_seed(
+            SEED, "pi0_50gev", "reconstruction", 1
+        )
         assert simulated["events_read"] == reconstructed["events_read"] == EVENTS
         assert reconstructed["definition"][THRESHOLD] == trial.candidate["ecal_mip_threshold"]
         run = output / f"trial-{trial.number:06d}"
@@ -137,8 +143,12 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
         for tuned in inner.trials:
             assert inner.directory is not None
             stages = record(inner.directory, tuned.number)["samples"]["pi0_50gev"]["stages"]
-            assert stages["simulation"]["definition"]["seed"] == SEED
-            assert stages["reconstruction"]["definition"]["seed"] == SEED
+            seeds = [
+                stages[stage]["definition"]["seed"] for stage in ("simulation", "reconstruction")
+            ]
+            assert seeds == [
+                stage_seed(SEED, "pi0_50gev", stage) for stage in ("simulation", "reconstruction")
+            ]
             made.append("reused" not in stages["simulation"])
             assert "reused" not in stages["reconstruction"]
         assert sum(made) == 1, made

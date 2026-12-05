@@ -1047,8 +1047,10 @@ def test_a_file_the_problem_names_that_changes_during_a_study_stops_it(
 
 
 SAMPLE_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
-    "seed": (lambda d: d["samples"]["pion"]["simulation"].update(seed=3), "samples changed"),
-    "events": (lambda d: d["samples"]["pion"]["simulation"].update(events=3), "samples changed"),
+    "option": (
+        lambda d: d["samples"]["pion"]["simulation"].update({"physics.list": "QGSP_BERT"}),
+        "samples changed",
+    ),
     "particle": (lambda d: d["samples"]["pion"]["generation"].update(particle="pi+"), "samples"),
     "measured": (lambda d: d["evaluators"][0].update(samples=["pion", "gamma"]), "evaluators"),
     "renamed": (

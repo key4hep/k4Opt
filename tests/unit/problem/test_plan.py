@@ -37,7 +37,7 @@ from k4opt.problem.plan import (
 )
 
 GUN = Stage("generation", executor="gun", options={"particle": "gamma"})
-DDSIM = Stage("simulation", executor="ddsim", events=3, seed=1)
+DDSIM = Stage("simulation", executor="ddsim")
 GENERATION, SIMULATION = stage_task("generation", "gamma"), stage_task("simulation", "gamma")
 GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 

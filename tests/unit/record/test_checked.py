@@ -19,6 +19,7 @@ from k4opt.problem import MetricRef
 from k4opt.problem.plan import Kind, evaluator_task, stage_task
 from k4opt.record import CheckedRecord, PeakMemory, RecordedTask, RecordError
 from k4opt.record.results import check_recorded
+from tests.support.problems import statistics
 from tests.unit.record.test_assessment import (
     COST,
     ECHO,
@@ -61,7 +62,7 @@ def diagnosed(tmp_path: Path, *extra: Any) -> EvaluationSession:
 
 
 def read(session: EvaluationSession, value: float, output: Path) -> CheckedRecord:
-    outcome = session.evaluate({RADIUS: value}, output)
+    outcome = session.evaluate({RADIUS: value}, output, statistics(session.spec))
     summary = json.loads(outcome.summary_path.read_text())
     checked = CheckedRecord.from_summary(session.spec, summary)
     assert checked.assessment == outcome.assessment
@@ -69,7 +70,7 @@ def read(session: EvaluationSession, value: float, output: Path) -> CheckedRecor
 
 
 def summary_of(session: EvaluationSession, value: float, output: Path) -> dict[str, Any]:
-    outcome = session.evaluate({RADIUS: value}, output)
+    outcome = session.evaluate({RADIUS: value}, output, statistics(session.spec))
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     return data
 

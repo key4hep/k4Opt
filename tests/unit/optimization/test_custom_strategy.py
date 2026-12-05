@@ -619,7 +619,7 @@ def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
         "range": [100.0, 600.0],
         "targets": {"evaluators": {"test.trade_off": "x"}},
     }
-    simulation = {"executor": "ddsim", "events": 2, "seed": 1}
+    simulation = {"executor": "ddsim"}
     gamma = {"generation": GUN | {"particle": "gamma"}, "simulation": simulation}
     document["samples"] = {"gamma": gamma}
     a = {"evaluator": "test.trade_off", "stage": "analysis", "metric": "a", "direction": "minimize"}

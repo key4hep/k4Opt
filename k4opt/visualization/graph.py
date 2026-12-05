@@ -53,6 +53,7 @@ from k4opt.problem import (
 )
 from k4opt.problem.plan import GEOMETRY, Kind, Plan, Task, TaskId, judged_plan, reference_task
 from k4opt.problem.stages import executors
+from k4opt.problem.statistics import Statistics, realize
 from k4opt.visualization.errors import VisualizationError
 
 type NodeKind = Literal["parameter", "geometry", "stage", "evaluator", "objective", "constraint"]
@@ -195,7 +196,16 @@ def task_graph(
             sets.setdefault(target, []).append((name, parameter.name))
             edges.append(GraphEdge(f"parameter:{parameter.name}", target.label, "sets", name))
     nodes += [
-        _task(spec, task, sets.get(task.id, []), called, times.get(task.id.label), failures)
+        _task(
+            spec,
+            task,
+            sets.get(task.id, []),
+            called,
+            times.get(task.id.label),
+            failures,
+            study.statistics,
+            0 if results is None else results.scope.replicate,
+        )
         for task in plan.tasks
     ]
     roles = _roles(spec)
@@ -420,9 +430,14 @@ def _task(
     called: Names,
     seconds: Mapping[tuple[int, ...], float] | None,
     failures: Mapping[str, list[int]],
+    statistics: Statistics,
+    replicate: int = 0,
 ) -> GraphNode:
     """One task: what it is, how it is made and what parameters set of it (``sets``: what, and
-    the name of the parameter that sets it)."""
+    the name of the parameter that sets it); a stage with the events and the seed the study's
+    ``statistics`` give it in the ``replicate`` its trials are evaluated as (that of the study's
+    level: a level above a nested one evaluates its trials on new events), none for a problem
+    shown alone."""
     task_id = task.id
     details: list[str] = []
     facts: list[tuple[str, str]] = [("task", task_id.label)]
@@ -435,11 +450,12 @@ def _task(
     elif task_id.kind is Kind.STAGE:
         assert task_id.sample is not None
         kind, title, group = "stage", task_id.name, f"stage:{task_id.name}"
-        stage = spec.samples[task_id.sample].stages[task_id.name]
+        written = spec.samples[task_id.sample].stages[task_id.name]
+        stage = realize(written, task_id.sample, statistics, replicate)
         details.append(_making(spec, task_id.sample, stage))
         if stage.executor is not None and executors(stage.type)[stage.executor].inside:
             seconds = None  # its work is that of the stage that runs it
-        details += [f"{key}: {_short(value)}" for key, value in _differing(spec, stage)]
+        details += [f"{key}: {_short(value)}" for key, value in _differing(spec, written)]
         facts += _stage_facts(stage)
     else:
         entry = next(e for e in spec.evaluators if e.binding == task_id.name)
@@ -734,12 +750,24 @@ def _signature(graph: TaskGraph, sample: str, nodes: Sequence[GraphNode]) -> obj
 def _merge(
     node: GraphNode, group: Sequence[GraphNode], key: str, members: Sequence[str]
 ) -> GraphNode:
-    """One node of a stack standing for ``group``, the node of each of its samples: the details
-    they share, each trial's mean time over the samples whose stage ran in it (another may have
-    reused an output) and every trial one of them did not succeed in."""
+    """One node of a stack standing for ``group``, the node of each of its samples (in the order
+    of ``members``): the details they share, each fact they share, and a fact that differs
+    between them (each sample's own seed, its number of events) with the value of each sample;
+    each trial's mean time over the samples whose stage ran in it (another may have reused an
+    output) and every trial one of them did not succeed in."""
     details = tuple(d for d in node.details if all(d in other.details for other in group))
-    kept = [(name, value) for name, value in node.facts if name not in ("task", "directory")]
-    facts = (("samples", ", ".join(members)), *kept)
+    facts: list[tuple[str, str]] = [("samples", ", ".join(members))]
+    for name, value in node.facts:
+        if name in ("task", "directory"):
+            continue
+        values = [dict(member.facts).get(name) for member in group]
+        if all(each == value for each in values):
+            facts.append((name, value))
+        else:
+            each = "; ".join(
+                f"{sample}: {v or '-'}" for sample, v in zip(members, values, strict=True)
+            )
+            facts.append((name, each))
     ran = [member.seconds for member in group if member.seconds]
     seconds = {
         trial: statistics.fmean(times[trial] for times in ran if trial in times)
@@ -753,7 +781,7 @@ def _merge(
         node,
         id=f"stack:{key}|{node.group}",
         details=details,
-        facts=facts,
+        facts=tuple(facts),
         sample=key,
         seconds=seconds or None,
         failed=failed,

@@ -21,6 +21,7 @@ from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, evaluations
+from k4opt.problem.statistics import Statistics
 from k4opt.record.assess import Assessment
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
 from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
@@ -131,6 +132,7 @@ def assemble(
     process: Mapping[str, Json],
     configuration: Configuration,
     execution: Mapping[str, Json],
+    statistics: Statistics,
     replicate: int = 0,
     judging: Judging | None = None,
 ) -> dict[str, object]:
@@ -145,10 +147,12 @@ def assemble(
     what it recorded of each implementation (``taken``: its version, stage, source and metrics)
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
     evaluator's settings as its parameters set them) and how it executed the tasks
-    (``execution``: provenance, which no identity or comparison of records reads), and the
-    ``replicate`` its seeds are of (:func:`k4opt.problem.configure`); what it is evaluated for
-    (``judging``, the problem's own by default) decides which metrics it names, as the
-    ``assessment`` and the plan were made for its criteria, and whether the problem's other
+    (``execution``: provenance, which no identity or comparison of records reads), the
+    ``statistics`` it was evaluated with (the events of each sample and the seed every stage's
+    derives from) and the ``replicate`` its seeds are of
+    (:func:`k4opt.problem.candidate.configure`); what it is evaluated for (``judging``, the
+    problem's own by default) decides which metrics it names, as the ``assessment`` and the plan
+    were made for its criteria, and whether the problem's other
     evaluations ran as diagnostics (:func:`~k4opt.problem.plan.judged_plan`). The record holds
     both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
     evaluated for.
@@ -179,6 +183,9 @@ def assemble(
         "problem": {"path": str(problem_path), "name": spec.name, "definition": spec.to_dict()},
         "candidate": dict(values),
         "candidate_key": [list(part) for part in candidate.candidate_key],
+        # the events of each sample and the seed it was asked to be evaluated with (a study's):
+        # each stage's definition holds what it ran with, derived from them
+        "statistics": statistics.to_dict(),
         # 0, or the replicate whose seeds its stages ran with: the same candidate on other events
         "replicate": replicate,
         # what it is judged by (none for a standalone evaluation: every evaluation required), and

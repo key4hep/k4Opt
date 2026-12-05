@@ -1,9 +1,11 @@
-# A problem, a study (study.yaml) and the evaluator they need (evaluator.py), side by side: the
-# simplest workspace, with no marker. Every path here is relative to this directory.
+# A problem, two studies of it and the evaluator they need (evaluator.py), side by side: the
+# simplest workspace, with no marker. Every path here is relative to this directory. The problem
+# says what is evaluated; how many events, from which seed, is each study's: study.yaml searches
+# the cell size on 100 events, check.yaml evaluates one cell size on 1000.
 #
-#   k4opt evaluate examples/standalone/problem.yaml --output runs/one   # at the default
-#   k4opt evaluate examples/standalone/problem.yaml --param ecal_cell_size=10 --output runs/two
 #   k4opt optimize examples/standalone/study.yaml --output runs/standalone
+#   k4opt evaluate examples/standalone/check.yaml --output runs/one   # CLD's cell size
+#   k4opt evaluate examples/standalone/check.yaml --param ecal_cell_size=10 --output runs/two
 #
 # Needs the Key4hep environment (ddsim, podio, $K4GEO).
 
@@ -33,9 +35,7 @@ samples:
         theta: [80, 100]
         phi: [0, 360]
         unit: deg
-    simulation:  # ddsim, the default of a simulation
-      events: 100
-      seed: 42
+    simulation: {}  # ddsim, the default of a simulation, with its default options
 
 evaluators:
   response:

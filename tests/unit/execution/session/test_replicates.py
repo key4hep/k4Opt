@@ -1,6 +1,7 @@
-"""A replicate of a candidate is the same candidate on other events: every seed derived from the
-problem's, recorded and checked when the record is read. A source of candidates may give ``WAIT``
-when it has none now: the session then waits for a candidate to end before it asks again."""
+"""A replicate of a candidate is the same candidate on other events: every stage's seed another of
+the stream the study's seed starts for it, recorded and checked when the record is read. A source
+of candidates may give ``WAIT`` when it has none now: the session then waits for a candidate to
+end before it asks again."""
 
 from __future__ import annotations
 
@@ -17,14 +18,20 @@ import yaml
 from k4opt.cli import main
 from k4opt.execution import WAIT, EvaluationSession, RunError, RunRequest, Wait
 from k4opt.problem import CandidateError, load_problem, parse_problem
-from k4opt.problem.candidate import REPLICATES, check_replicate, configure, replicate_seed
+from k4opt.problem.candidate import check_replicate, configure
+from k4opt.problem.statistics import REPLICATES, stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.evaluators import cell_count
+from tests.support.problems import SEED, statistics
+from tests.support.studies import evaluation_study
 from tests.unit.execution.session.conftest import RADIUS
 
-SEED = 5  # the problem file's simulation seed
+
+def seed_of(replicate: int) -> int:
+    """The seed of the simulation of ``gamma`` in ``replicate``, of the tests' study seed."""
+    return stage_seed(SEED, "gamma", "simulation", replicate)
 
 
 def summary(run: Path) -> dict[str, Any]:
@@ -50,40 +57,45 @@ def seeds(fake: simulation.FakeDdsim) -> list[int]:
 # --- the seeds of a replicate -------------------------------------------------------------------
 
 
-def test_no_two_replicates_of_a_seed_share_their_seed() -> None:
-    # once the same with a hash cut to 31 bits; the stride makes each replicate's seed its own
-    assert replicate_seed(SEED, 3367) != replicate_seed(SEED, 20785)
+def test_no_two_replicates_of_a_stage_share_their_seed() -> None:
+    # the stride has an inverse modulo the prime: each replicate's seed is its own
     many = range(200_000)
-    assert len({replicate_seed(SEED, replicate) for replicate in many}) == len(many)
+    assert len({seed_of(replicate) for replicate in many}) == len(many)
     last = REPLICATES - 1  # the seed of replicate 0 comes back only after every other one
-    assert replicate_seed(SEED, last) != SEED and 0 <= replicate_seed(SEED, last) < 2**31
+    assert seed_of(last) != seed_of(0) and 1 <= seed_of(last) < 2**31
 
 
-def test_replicate_0_keeps_the_seed_and_others_derive_one_alike_everywhere() -> None:
-    assert replicate_seed(SEED, 0) == SEED
-    derived = [replicate_seed(SEED, replicate) for replicate in (1, 2, 3)]
-    assert len(set(derived)) == 3 and SEED not in derived
-    assert all(0 <= seed < 2**31 for seed in derived)
-    assert derived == [replicate_seed(SEED, replicate) for replicate in (1, 2, 3)]
-    assert replicate_seed(SEED + 1, 1) != derived[0]  # another sample's seed, another series
+def test_each_replicate_derives_one_seed_alike_everywhere() -> None:
+    derived = [seed_of(replicate) for replicate in (0, 1, 2, 3)]
+    assert len(set(derived)) == 4
+    assert all(1 <= seed < 2**31 for seed in derived)  # what ddsim and Gaudi take, never 0
+    assert derived == [seed_of(replicate) for replicate in (0, 1, 2, 3)]
+    # another study seed, sample or stage: another stream
+    assert stage_seed(SEED + 1, "gamma", "simulation") != derived[0]
+    assert stage_seed(SEED, "pion", "simulation") != derived[0]
+    assert stage_seed(SEED, "gamma", "reconstruction") != derived[0]
 
 
 def test_a_replicate_changes_the_seeds_and_nothing_else(problem_file: Path) -> None:
     spec = load_problem(problem_file)
     values = {RADIUS: 450.0}
-    problem, other = configure(spec, values), configure(spec, values, replicate=2)
+    problem, other = (
+        configure(spec, values, statistics(spec)),
+        configure(spec, values, statistics(spec), replicate=2),
+    )
     stages, again = problem.samples["gamma"].stages, other.samples["gamma"].stages
-    assert stages["simulation"].seed == SEED
-    assert again["simulation"].seed == replicate_seed(SEED, 2)
+    assert stages["simulation"].seed == seed_of(0)
+    assert again["simulation"].seed == seed_of(2)
+    assert stages["simulation"].events == again["simulation"].events  # the events: as many
     assert {name: s.to_dict() for name, s in stages.items() if name != "simulation"} == {
         name: s.to_dict() for name, s in again.items() if name != "simulation"
     }
     assert (other.geometry, other.evaluators) == (problem.geometry, problem.evaluators)
 
 
-@pytest.mark.parametrize("replicate", [-1, True, 1.0, "1", 2**31])
-def test_a_replicate_is_an_integer_of_31_bits(problem_file: Path, replicate: object) -> None:
-    with pytest.raises(CandidateError, match=r"replicate must be an integer from 0 to 2147483647"):
+@pytest.mark.parametrize("replicate", [-1, True, 1.0, "1", 2**31 - 1])
+def test_a_replicate_is_an_integer_below_the_prime(problem_file: Path, replicate: object) -> None:
+    with pytest.raises(CandidateError, match=r"replicate must be an integer from 0 to 2147483646"):
         check_replicate(load_problem(problem_file), replicate)
 
 
@@ -104,7 +116,7 @@ def test_a_problem_that_makes_no_events_from_a_seed_has_no_replicate() -> None:
         }
     )
     assert check_replicate(spec, 0) == 0
-    with pytest.raises(CandidateError, match="the problem makes no events from a seed"):
+    with pytest.raises(CandidateError, match="the problem makes no events"):
         check_replicate(spec, 1)
 
 
@@ -130,15 +142,19 @@ def test_a_replicate_runs_records_and_reads_back_with_its_own_seeds(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        first = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        other = session.evaluate({RADIUS: 450.0}, tmp_path / "b", replicate=1)
-        again = session.evaluate({RADIUS: 450.0}, tmp_path / "c", replicate=1)
+        first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        other = session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec), replicate=1
+        )
+        again = session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "c", statistics(session.spec), replicate=1
+        )
         for outcome in (first, other, again):
             CheckedRecord.from_summary(session.spec, summary(outcome.run_dir))  # each holds up
-    assert seeds(fake) == [SEED, replicate_seed(SEED, 1)]  # c reused b's events, not a's
+    assert seeds(fake) == [seed_of(0), seed_of(1)]  # c reused b's events, not a's
     assert [summary(tmp_path / name)["replicate"] for name in "abc"] == [0, 1, 1]
     made, replicated = simulated(summary(tmp_path / "a")), simulated(summary(tmp_path / "b"))
-    assert replicated["definition"]["seed"] == replicate_seed(SEED, 1)
+    assert replicated["definition"]["seed"] == seed_of(1)
     assert replicated["signature"]["sha256"] != made["signature"]["sha256"]
     assert simulated(summary(tmp_path / "c"))["reused"]["record"] == other.summary["id"]
 
@@ -148,7 +164,9 @@ def test_a_record_whose_replicate_is_not_its_seeds_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, replicate: object
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", replicate=1)
+        outcome = session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), replicate=1
+        )
         data = summary(outcome.run_dir)
         data["replicate"] = replicate
         with pytest.raises(RecordError, match=r"definition|replicate must be an integer"):
@@ -159,11 +177,13 @@ def test_a_record_whose_seed_is_resigned_to_another_replicate_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", replicate=1)
+        outcome = session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), replicate=1
+        )
         data = summary(outcome.run_dir)
         stage = simulated(data)
-        stage["definition"]["seed"] = replicate_seed(SEED, 2)  # the stage and its signature agree
-        stage["signature"]["document"]["definition"]["seed"] = replicate_seed(SEED, 2)
+        stage["definition"]["seed"] = seed_of(2)  # the stage and its signature agree
+        stage["signature"]["document"]["definition"]["seed"] = seed_of(2)
         stage["signature"]["sha256"] = digest(stage["signature"]["document"])
         with pytest.raises(RecordError, match="definition"):  # but not with the record's replicate
             CheckedRecord.from_summary(session.spec, data)
@@ -179,8 +199,26 @@ def test_a_replicate_with_a_supplied_stage_is_refused_before_anything_is_created
         EvaluationSession.open(problem_file, [cell_count()], inputs=inputs) as session,
         pytest.raises(CandidateError, match="gamma/simulation are supplied"),
     ):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", replicate=1)
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), replicate=1)
     assert not (tmp_path / "a").exists() and fake.calls == []
+
+
+def test_a_record_of_a_supplied_stage_that_claims_a_replicate_is_refused(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # a record of what a session refuses to make: another seed would not make the supplied
+    # events anew, so a reader refuses it by the same rule, though every stage still agrees
+    events = tmp_path / "earlier.edm4hep.root"
+    events.write_bytes(b"fake")
+    inputs = {"gamma/simulation": events}
+    with EvaluationSession.open(problem_file, [cell_count()], inputs=inputs) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        data = summary(outcome.run_dir)
+        CheckedRecord.from_summary(session.spec, data)  # as made, it holds up
+        assert "seed" not in simulated(data)["definition"]  # no seed k4opt made it with
+        data["replicate"] = 1
+        with pytest.raises(RecordError, match=r"replicate 1: the stages gamma/simulation are"):
+            CheckedRecord.from_summary(session.spec, data)
 
 
 def test_k4opt_evaluate_replicate(
@@ -192,7 +230,7 @@ def test_k4opt_evaluate_replicate(
     code = main(
         [
             "evaluate",
-            str(problem_file),
+            str(evaluation_study(problem_file)),
             "--evaluator",
             f"test.cell_count={CELL_COUNT}",
             "--param",
@@ -207,7 +245,7 @@ def test_k4opt_evaluate_replicate(
     )
     assert code == 0, err.getvalue()
     assert summary(tmp_path / "run")["replicate"] == 3
-    assert seeds(fake) == [replicate_seed(SEED, 3)]
+    assert seeds(fake) == [seed_of(3)]
 
 
 # --- a source of candidates that waits (with workers: tests/unit/execution/test_parallel.py) -----

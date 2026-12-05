@@ -108,6 +108,8 @@ def compared(identity: Mapping[str, Any]) -> dict[str, Any]:
             "k4opt": identity["k4opt"]["sha256"],
             # files relative to the directory a stage runs a copy of: content, not where it is
             **({"edits": identity["edits"]} if identity.get("edits") else {}),
+            # what every candidate is evaluated with, a study's: its events and seed
+            "statistics": identity.get("statistics"),
         }
     except (KeyError, TypeError, AttributeError) as exc:
         raise OptimizationError(f"a study identity lacks {exc}") from None
@@ -158,6 +160,11 @@ def differences(study: Mapping[str, Any], current: Mapping[str, Any]) -> list[st
     three values (an evaluator may read a setting differently by its type)."""
     then, now_ = compared(study), compared(current)
     found = []
+    if _differ(then["statistics"], now_["statistics"]):
+        found.append(
+            f"the study's events or seed changed (it evaluates its candidates with "
+            f"{then['statistics']!r}, not {now_['statistics']!r})"
+        )
     if _differ(then["problem"], now_["problem"]):
         keys = dict.fromkeys([*then["problem"], *now_["problem"]])
         changed = [k for k in keys if _differ(then["problem"].get(k), now_["problem"].get(k))]

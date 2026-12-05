@@ -34,6 +34,7 @@ from tests.support.evaluators import (
     cell_count,
     parameter_echo,
 )
+from tests.support.problems import statistics
 from tests.support.simulation import events_with
 from tests.unit.execution.session.conftest import (
     BY_CELLS,
@@ -95,12 +96,12 @@ def test_the_record_does_not_depend_on_the_order_the_tasks_ran_in(
             return super().evaluate(request)
 
     session = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
-    first = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     order: list[str] = []
     latest_ready(monkeypatch, order)
     # a session of its own: in the same one, the second would reuse the first one's simulation
     opened = EvaluationSession.open(problem_file, [cell_count(), Echo], judgings=[judging])
-    second = opened.evaluate({RADIUS: 450.0}, tmp_path / "b")
+    second = opened.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(opened.spec))
     planned = [task.id.label for task in second.candidate.plan.tasks]
     assert order != planned and sorted(order) == sorted(planned)
     assert order[:2] == ["gamma/generation", "geometry"]  # the gun first: it reads no geometry
@@ -113,7 +114,9 @@ def test_the_record_is_assembled_from_the_task_results_alone(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     session = EvaluationSession.open(problem_file, [cell_count()])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", run={"label": "golden"})
+    outcome = session.evaluate(
+        {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), run={"label": "golden"}
+    )
     written = json.loads(outcome.summary_path.read_text())
     shutil.rmtree(tmp_path / "a")  # nothing it makes the record from is read from disk
     again = assemble(
@@ -127,8 +130,9 @@ def test_the_record_is_assembled_from_the_task_results_alone(
         session._baseline.taken,
         {"label": "golden"},
         session._baseline.process,
-        configure(session.spec, {RADIUS: 450.0}),
+        configure(session.spec, {RADIUS: 450.0}, statistics(session.spec)),
         session._execution,
+        statistics(session.spec),
     )
     assert json.loads(json.dumps(again)) == written
     tasks = [
@@ -254,7 +258,7 @@ def test_a_record_whose_tasks_disagree_with_its_plan_is_refused(
     session = EvaluationSession.open(
         problem_file, [cell_count(), parameter_echo()], judgings=[judging]
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     data = json.loads(outcome.summary_path.read_text())
     CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
     # the sample's evaluation, blocked by its simulation, then the candidate's
@@ -270,7 +274,11 @@ def test_a_blocked_evaluator_that_measured_is_refused(
 ) -> None:
     simulation.install(monkeypatch, returncode=2)
     session = EvaluationSession.open(problem_file, [cell_count()])
-    data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
+    data = json.loads(
+        session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
+        ).summary_path.read_text()
+    )
     data["samples"]["gamma"]["evaluations"]["test.cell_count"]["measurements"] = [
         {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells", "value": 3.0}
         | {"unit": "1", "uncertainty": None}
@@ -316,7 +324,7 @@ def test_a_record_stays_true_wherever_its_run_directory_is_moved(
 ) -> None:
     session = EvaluationSession.open(problem_file, [plotting()])
     made = tmp_path / "a"
-    session.evaluate({RADIUS: 450.0}, made)
+    session.evaluate({RADIUS: 450.0}, made, statistics(session.spec))
     summary = json.loads((made / SUMMARY_NAME).read_text())
     # the run directory once, where it was made; the exact ddsim command as it ran
     named = {at for at, text in paths_in(summary) if str(made) in text}
@@ -419,7 +427,7 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
 
     session = EvaluationSession.open(problem_file, [plotting(), Meddling])
     with pytest.raises(RunError, match=re.escape(message)):
-        session.evaluate({RADIUS: 450.0}, run_dir)
+        session.evaluate({RADIUS: 450.0}, run_dir, statistics(session.spec))
     assert not (run_dir / SUMMARY_NAME).exists()
 
 
@@ -436,7 +444,7 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
             return super().evaluate(request)
 
     outcome = EvaluationSession.open(problem_file, [plotting(), Touching]).evaluate(
-        {RADIUS: 450.0}, run_dir
+        {RADIUS: 450.0}, run_dir, statistics(problem_file)
     )
     assert outcome.candidate.status == "valid" and outcome.summary_path.is_file()
 
@@ -489,7 +497,11 @@ def test_a_record_whose_files_are_not_as_made_is_refused(
     message: str,
 ) -> None:
     session = EvaluationSession.open(problem_file, [plotting()])
-    data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
+    data = json.loads(
+        session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
+        ).summary_path.read_text()
+    )
     CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
     change(data, path, value)
     with pytest.raises(RecordError, match=re.escape(message)):
@@ -501,7 +513,11 @@ def test_a_record_with_an_artifact_name_its_reference_would_split_is_refused(
 ) -> None:
     # declaring none, the evaluator's names are checked by the record alone
     session = EvaluationSession.open(problem_file, [cell_count()])
-    data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
+    data = json.loads(
+        session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
+        ).summary_path.read_text()
+    )
     CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
     plot = {
         "ref": "gamma/test.cell_count#plot#other",
@@ -519,7 +535,11 @@ def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
 ) -> None:
     simulation.install(monkeypatch, returncode=2)
     session = EvaluationSession.open(problem_file, [plotting()])
-    data = json.loads(session.evaluate({RADIUS: 450.0}, tmp_path / "a").summary_path.read_text())
+    data = json.loads(
+        session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
+        ).summary_path.read_text()
+    )
     CheckedRecord.from_summary(session.spec, data)  # blocked: valid without its artifact is fine
     change(data, f"{VALID}/workdir", "samples/gamma/evaluators/test.cell_count")
     with pytest.raises(RecordError, match="it is blocked, so it was never called, yet has a work"):
@@ -544,7 +564,7 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
     session = EvaluationSession.open(problem_file, [Editing])
     message = "geometry/compact/det_v1/tracker.xml changed after it was made"
     with pytest.raises(RunError, match=re.escape(message)):
-        session.evaluate({RADIUS: 450.0}, run_dir)
+        session.evaluate({RADIUS: 450.0}, run_dir, statistics(session.spec))
     # pion was not simulated with the edited geometry, and no record says one geometry was
     assert [particle(argv) for argv, _ in fake.calls] == ["gamma"]
     assert not (run_dir / SUMMARY_NAME).exists()
@@ -584,7 +604,7 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
         "diagnostics (recorded, do not affect the result): pion/test.cell_count; mark an "
         "evaluator required: true if its result must count"
     )
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert (record.status, record.message) == ("valid", None)
     assert record.record("pion/test.cell_count").result.status == "blocked"
@@ -630,7 +650,7 @@ def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_meas
     diagnosed(problem_file, required=True)
     session = EvaluationSession.open(problem_file, [cell_count()], judgings=[BY_CELLS])
     assert (session.diagnostics(), session.notice()) == ((), None)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert record.status == "failed" and record.diagnostics == ()
     assert (record.message or "").endswith("; blocked: pion/test.cell_count")
@@ -656,7 +676,7 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
         with EvaluationSession.open(
             problem_file, [cell_count()], judgings=[BY_CELLS], inputs=supplied
         ) as session:
-            return session.evaluate({RADIUS: 450.0}, output)
+            return session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
 
     outcome = evaluated(tmp_path / "a")
     summary = outcome.summary
@@ -669,3 +689,34 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     outcome = evaluated(tmp_path / "b")
     assert outcome.summary["represents_candidate"] is False
     assert outcome.assessment.feasible is None
+
+
+@pytest.mark.parametrize(
+    ("read", "says"),
+    [(2, "its study asked for 3 events of gamma"), (0, "a stage that is done read events")],
+)
+def test_a_done_stage_that_read_other_events_than_its_study_asked_for_is_refused(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, read: int, says: str
+) -> None:
+    # a live session fails a simulation of fewer events: its record may not say it was done
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        data = json.loads(outcome.summary_path.read_text())
+        CheckedRecord.from_summary(session.spec, data)
+        stage = data["samples"]["gamma"]["stages"]["simulation"]
+        assert (stage["status"], stage["events_read"]) == ("done", 3)
+        stage["events_read"] = read
+        with pytest.raises(RecordError, match=says):
+            CheckedRecord.from_summary(session.spec, data)
+
+
+def test_a_failed_stage_records_the_events_it_found(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation.install(monkeypatch, events_with([1], [2]))  # 2 of the 3 asked for
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        data = json.loads(outcome.summary_path.read_text())
+        stage = data["samples"]["gamma"]["stages"]["simulation"]
+        assert (stage["status"], stage["events_read"]) == ("failed", 2)
+        CheckedRecord.from_summary(session.spec, data)  # what it found says why it failed

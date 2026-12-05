@@ -21,6 +21,7 @@ from k4opt.software import Software
 from k4opt.software.observe import FOOTPRINT, load
 from tests.support import stack
 from tests.support.evaluators import cell_count
+from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import RADIUS
 
 pytestmark = pytest.mark.skipif(unobservable("files") is not None, reason="strace cannot trace")
@@ -45,7 +46,7 @@ def evaluated(
     """The simulation's part of the record of one candidate, of a session of its own."""
     with EvaluationSession.open(problem, [cell_count()], observe=observe) as session:
         session.reuse(reuse, resumed=resumed)
-        outcome = session.evaluate({RADIUS: radius}, run)
+        outcome = session.evaluate({RADIUS: radius}, run, statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     return simulated(run)
 
@@ -81,7 +82,7 @@ def test_a_stage_in_a_worker_is_observed_the_same(
     tmp_path: Path, problem_file: Path, calibration: Path
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()], workers=1) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     assert str(calibration) in simulated(tmp_path / "a")["observed"]["undeclared"]
 
@@ -110,10 +111,10 @@ def test_an_undeclared_input_that_changes_stops_the_session(
     tmp_path: Path, problem_file: Path, calibration: Path
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         calibration.write_text('{"scale": 1.10}\n')
         with pytest.raises(ProvenanceError, match=str(calibration)):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "b")
+            session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
 
 
 def test_an_input_of_a_reused_output_is_watched_as_one_of_a_stage_that_ran(
@@ -122,12 +123,12 @@ def test_an_input_of_a_reused_output_is_watched_as_one_of_a_stage_that_ran(
     evaluated(problem_file, tmp_path / "a")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path / "a"])
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
         reused = simulated(tmp_path / "b")["reused"]
         assert str(calibration) in reused["undeclared"]
         calibration.write_text('{"scale": 1.10}\n')
         with pytest.raises(ProvenanceError, match=str(calibration)):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "c")
+            session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
 
 
 def test_an_input_that_changes_while_a_reusing_candidate_runs_leaves_it_unrecorded(
@@ -142,7 +143,7 @@ def test_an_input_that_changes_while_a_reusing_candidate_runs_leaves_it_unrecord
     with EvaluationSession.open(problem_file, [Changing]) as session:
         session.reuse([tmp_path / "a"])
         with pytest.raises(ProvenanceError, match=str(calibration)):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+            session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert not (tmp_path / "b" / SUMMARY_NAME).exists()
 
 
@@ -153,10 +154,10 @@ def test_a_file_a_recorded_stage_looked_for_that_appears_stops_the_session(
     override = tmp_path / "override.json"
     stack.install(monkeypatch, **{"*": {"read": [str(override)]}})
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         override.write_text("{}")
         with pytest.raises(ProvenanceError, match=f"{override}, which a stage of this session"):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "b")
+            session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     assert not (tmp_path / "b" / SUMMARY_NAME).exists()
 
 
@@ -169,11 +170,11 @@ def test_a_file_a_reused_stage_looked_for_that_appears_stops_the_session(
     evaluated(problem_file, tmp_path / "A" / "t0")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path / "A"])
-        session.evaluate({RADIUS: 450.0}, tmp_path / "B" / "t0")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "B" / "t0", statistics(session.spec))
         assert "reused" in simulated(tmp_path / "B" / "t0")
         override.write_text("{}")
         with pytest.raises(ProvenanceError, match=str(override)):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "B" / "t1")
+            session.evaluate({RADIUS: 450.0}, tmp_path / "B" / "t1", statistics(session.spec))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root may write any file")
@@ -186,8 +187,8 @@ def test_a_file_a_stage_may_read_but_was_refused_writing_stops_nothing(
     cache.chmod(0o444)
     stack.install(monkeypatch, **{"*": {"append": [str(cache)]}})
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        session.evaluate({RADIUS: 460.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     assert load(tmp_path / "b" / simulated(tmp_path / "b")["logs"]["footprint"]).denied == {
         str(cache): ("write",)
     }
@@ -214,7 +215,7 @@ def test_a_file_that_appears_while_its_candidate_runs_leaves_it_unrecorded(
         EvaluationSession.open(problem_file, [Appearing]) as session,
         pytest.raises(ProvenanceError, match=str(override)),
     ):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
@@ -233,7 +234,7 @@ def test_a_stage_whose_input_changed_while_it_ran_fails(
     changing = threading.Thread(target=another_process_changes_it)
     changing.start()
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     changing.join()
     # what it read is not known: no record says it read anything, nor is it reused
     assert outcome.candidate.status == "failed"
@@ -255,7 +256,7 @@ def test_where_strace_cannot_run_the_session_says_so_and_observes_what_it_can(
     )
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         (warning,) = [text for text in session.warnings if "observed" in text]
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert "the libraries level, not files: no ptrace here" in warning
     assert simulated(tmp_path / "a")["observed"]["level"] == "libraries"
 
@@ -268,8 +269,8 @@ def test_a_session_shares_its_stages_however_they_are_observed(
     marks.mkdir()
     stack.install(monkeypatch, marks)
     with EvaluationSession.open(problem_file, [cell_count()], observe=observe) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert [path.name for path in marks.glob("*.started")] == ["a.gamma.started"]
     assert simulated(tmp_path / "b")["reused"]["by_footprint"] is False
 
@@ -368,7 +369,7 @@ def test_a_resumed_study_watches_what_its_trials_read(
         session.reuse([tmp_path / "a"], resumed=True)
         calibration.write_text('{"scale": 1.10}\n')  # before any trial of this session
         with pytest.raises(ProvenanceError, match=str(calibration)):
-            session.evaluate({RADIUS: 470.0}, tmp_path / "b")
+            session.evaluate({RADIUS: 470.0}, tmp_path / "b", statistics(session.spec))
 
 
 def test_two_trials_that_read_an_input_as_two_files_cannot_be_resumed(
@@ -453,7 +454,7 @@ def test_a_resumed_study_watches_what_its_trials_looked_for(
         session.reuse([tmp_path], resumed=True)
         override.write_text("{}")
         with pytest.raises(ProvenanceError, match=str(override)):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "b")
+            session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
 
 
 def test_what_a_stage_of_the_study_made_keeps_its_resume(
@@ -464,8 +465,8 @@ def test_what_a_stage_of_the_study_made_keeps_its_resume(
     told = {"a.gamma": {"read": [str(cache)]}, "b.gamma": {"write": {str(cache): "made"}}}
     stack.install(monkeypatch, **told)
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        session.evaluate({RADIUS: 460.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path], resumed=True)  # not refused
 

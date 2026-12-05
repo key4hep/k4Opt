@@ -71,8 +71,6 @@ def test_stages_are_kept_in_pipeline_order_and_round_trip(doc: dict[str, Any]) -
     assert (generation.events, generation.seed, generation.file) == (None, None, None)
     assert problem.to_dict()["samples"]["gamma"]["simulation"] == {  # type: ignore[index]
         "executor": "ddsim",
-        "events": 1000,
-        "seed": 42,
         "physics.list": "FTFP_BERT",
     }
     assert parse_problem(problem.to_dict()) == problem
@@ -175,36 +173,25 @@ def test_parsing_never_runs_a_subprocess(
             lambda s: s["generation"].update(executor="ddsim"),
             "samples.gamma.generation.executor: must be one of ['gun'], got 'ddsim'",
         ),
+        # what a candidate is evaluated with is a study's: no stage of a problem says it
         (
-            lambda s: s["simulation"].pop("events"),
-            "samples.gamma.simulation: missing required key 'events': how many events ddsim runs",
+            lambda s: s["simulation"].update(events=1000),
+            "samples.gamma.simulation.events: how many events a candidate is evaluated on is a "
+            "study's, not the problem's: write events: {gamma: N} in the study",
         ),
         (
-            lambda s: s["simulation"].pop("seed"),
-            "samples.gamma.simulation: missing required key 'seed': the seed of ddsim's random "
-            "numbers, which with the rest of the stage decides its events",
+            lambda s: s["simulation"].update(seed=42),
+            "samples.gamma.simulation.seed: the seed of the random numbers is a study's, not the "
+            "problem's: write seed: N in the study",
         ),
-        (
-            lambda s: s["simulation"].update(events=0),
-            "samples.gamma.simulation.events: must be >= 1",
-        ),
-        (lambda s: s["simulation"].update(events=True), "events: must be an integer, got bool"),
-        (lambda s: s["simulation"].update(events=1.5), "events: must be an integer, got float"),
-        (
-            lambda s: s["simulation"].update(seed=True),
-            "simulation.seed: must be an integer, got bool",
-        ),
-        (lambda s: s["simulation"].update(seed="42"), "seed: must be an integer, got str"),
         (
             lambda s: s["generation"].update(events=10),
-            "samples.gamma.generation.events: gun runs inside samples.gamma.simulation, which sets "
-            "the events; "
-            "set samples.gamma.simulation.events instead",
+            "samples.gamma.generation.events: how many events a candidate is evaluated on is a "
+            "study's",
         ),
         (
             lambda s: s["generation"].update(seed=1),
-            "samples.gamma.generation.seed: gun runs inside samples.gamma.simulation, which sets "
-            "the seed",
+            "samples.gamma.generation.seed: the seed of the random numbers is a study's",
         ),
         (
             lambda s: s["generation"].update(charge=-1),
@@ -220,8 +207,8 @@ def test_parsing_never_runs_a_subprocess(
         ),
         (
             lambda s: s["simulation"].update({"random.seed": 1}),
-            "samples.gamma.simulation.random.seed: is an option that k4opt sets itself: set seed "
-            "instead",
+            "samples.gamma.simulation.random.seed: is an option that k4opt sets itself: k4opt "
+            "gives ddsim the stage's seed, derived from the study's seed",
         ),
         (
             lambda s: s["simulation"].update(steeringFile="steer.py"),
@@ -409,7 +396,7 @@ def test_the_stages_of_each_sample_are_checked_on_their_own(doc: dict[str, Any])
     reject(doc, "samples.pion.simulation: simulation reads generation: add samples.pion.generation")
     doc = two_samples(doc)
     doc["samples"]["pion"]["generation"] = {"executor": "gun", "particle": "pi-", "seed": 1}
-    reject(doc, "samples.pion.generation.seed: gun runs inside samples.pion.simulation")
+    reject(doc, "samples.pion.generation.seed: the seed of the random numbers is a study's")
 
 
 def test_one_binding_may_measure_samples_with_settings_of_their_own(doc: dict[str, Any]) -> None:
@@ -577,16 +564,16 @@ def test_an_ambiguous_objective_is_refused_with_the_choices(
 
 def shared(doc: dict[str, Any]) -> dict[str, Any]:
     """The two samples of :func:`two_samples`, written as shared ``stages`` that each sample
-    completes with what differs: the particle and the seed."""
+    completes with what differs: the particle; the simulation each takes as it is."""
     doc = two_samples(doc)
     gamma = doc["samples"]["gamma"]
     doc["stages"] = {
         "generation": {k: v for k, v in gamma["generation"].items() if k != "particle"},
-        "simulation": {k: v for k, v in gamma["simulation"].items() if k != "seed"},
+        "simulation": dict(gamma["simulation"]),
     }
     doc["samples"] = {
-        "gamma": {"generation": {"particle": "gamma"}, "simulation": {"seed": 42}},
-        "pion": {"generation": {"particle": "pi-"}, "simulation": {"seed": 43}},
+        "gamma": {"generation": {"particle": "gamma"}},
+        "pion": {"generation": {"particle": "pi-"}},
     }
     return doc
 
@@ -602,18 +589,19 @@ def test_samples_complete_the_shared_stages(doc: dict[str, Any]) -> None:
     pion = problem.samples["pion"].stages
     assert pion["generation"].options["particle"] == "pi-"
     assert pion["generation"].options["energy"] == {"value": 10, "unit": "GeV"}
-    assert (pion["simulation"].events, pion["simulation"].seed) == (1000, 43)
+    # the events and the seed are a study's: no stage of a problem holds them
+    assert (pion["simulation"].events, pion["simulation"].seed) == (None, None)
     assert pion["simulation"].options == {"physics.list": "FTFP_BERT"}
 
 
 def test_a_sample_takes_a_shared_stage_it_does_not_define(doc: dict[str, Any]) -> None:
     doc = shared(doc)
-    doc["stages"]["simulation"]["seed"] = 7
-    for sample in doc["samples"].values():
-        del sample["simulation"]
+    doc["stages"]["simulation"]["timeout"] = 60
     problem = parse_problem(doc)
     for sample in problem.samples.values():
-        assert (sample.stages["simulation"].events, sample.stages["simulation"].seed) == (1000, 7)
+        simulation = sample.stages["simulation"]
+        assert (simulation.executor, simulation.timeout) == ("ddsim", 60)
+        assert simulation.options == {"physics.list": "FTFP_BERT"}
     doc["samples"]["pion"] = {"properties": {"process": "pi-"}, **doc["samples"]["pion"]}
     assert parse_problem(doc).samples["pion"].properties == {"process": "pi-"}
 
@@ -628,20 +616,20 @@ def test_a_stage_naming_the_shared_executor_completes_the_shared_one(doc: dict[s
     assert parse_problem(doc) == implicit
     del doc["stages"]["simulation"]["executor"]  # written in the samples alone
     assert parse_problem(doc) == implicit
-    doc["samples"]["pion"]["simulation"] = {"executor": "ddsim", "events": 10, "seed": 3}
+    doc["samples"]["pion"]["simulation"] = {"executor": "ddsim", "timeout": 10}
     pion = parse_problem(doc).samples["pion"].stages["simulation"]
     assert pion.options == {"physics.list": "FTFP_BERT"}  # taken from stages.simulation
-    assert (pion.events, pion.seed) == (10, 3)
+    assert pion.timeout == 10
 
 
 def test_inherit_false_or_a_file_replaces_the_shared_stage(doc: dict[str, Any]) -> None:
     doc = shared(doc)
-    doc["samples"]["pion"]["simulation"] = {"inherit": False, "events": 10, "seed": 3}
+    doc["samples"]["pion"]["simulation"] = {"inherit": False, "timeout": 10}
     doc["samples"]["pion"]["generation"] = {"file": "events/pion.hepmc"}
     problem = parse_problem(doc)
     pion = problem.samples["pion"].stages
     assert pion["simulation"].options == {}  # physics.list is not taken from stages.simulation
-    assert (pion["simulation"].executor, pion["simulation"].events) == ("ddsim", 10)
+    assert (pion["simulation"].executor, pion["simulation"].timeout) == ("ddsim", 10)
     assert pion["generation"].file == "events/pion.hepmc"
     assert problem.samples["gamma"].stages["simulation"].options == {"physics.list": "FTFP_BERT"}
     # parse-time only: what a sample's stage is, not how it was written
@@ -658,7 +646,7 @@ def test_inherit_false_or_a_file_replaces_the_shared_stage(doc: dict[str, Any]) 
 )
 def test_inherit_takes_false_alone(doc: dict[str, Any], value: object, message: str) -> None:
     doc = shared(doc)
-    doc["samples"]["pion"]["simulation"]["inherit"] = value
+    doc["samples"]["pion"]["simulation"] = {"inherit": value}
     reject(doc, f"samples.pion.simulation.{message}")
 
 
@@ -689,13 +677,13 @@ def test_a_nested_value_replaces_the_shared_one_whole(doc: dict[str, Any]) -> No
 def takes_shared_simulation(doc: dict[str, Any]) -> None:
     """Every sample of ``doc`` takes ``stages.simulation`` as it is."""
     for sample in doc["samples"].values():
-        del sample["simulation"]
+        sample.pop("simulation", None)
 
 
 def replaces_simulation(doc: dict[str, Any]) -> None:
     """Every sample of ``doc`` defines a simulation of its own."""
     for sample in doc["samples"].values():
-        sample["simulation"] = {"inherit": False, "events": 5, "seed": 5}
+        sample["simulation"] = {"inherit": False, "timeout": 5}
 
 
 def has_no_generation(doc: dict[str, Any]) -> None:
@@ -705,25 +693,20 @@ def has_no_generation(doc: dict[str, Any]) -> None:
         del sample["generation"]
 
 
-def takes_shared_simulation_without_events(doc: dict[str, Any]) -> None:
-    takes_shared_simulation(doc)
-    del doc["stages"]["simulation"]["events"]
-
-
 def takes_shared_simulation_file(doc: dict[str, Any]) -> None:
     takes_shared_simulation(doc)
     doc["stages"]["simulation"] = {"file": "events.edm4hep.root"}
 
 
 @pytest.mark.parametrize(
-    ("file", "particles", "energies", "seeds", "events"),
+    ("file", "particles", "energies"),
     [
-        ("cld-ecal-photon-energies.yaml", ["gamma", "gamma"], [10, 50], [42, 43], 1000),
-        ("cld-ecal-pi0-rejection.yaml", ["gamma", "pi0"], [50, 50], [1, 2], 500),
+        ("cld-ecal-photon-energies.yaml", ["gamma", "gamma"], [10, 50]),
+        ("cld-ecal-pi0-rejection.yaml", ["gamma", "pi0"], [50, 50]),
     ],
 )
 def test_the_checked_in_examples_share_their_stages(
-    file: str, particles: list[str], energies: list[int], seeds: list[int], events: int
+    file: str, particles: list[str], energies: list[int]
 ) -> None:
     example = EXAMPLE.with_name(file)
     assert "stages" in yaml.safe_load(example.read_text())
@@ -732,8 +715,10 @@ def test_the_checked_in_examples_share_their_stages(
     simulation = [s.stages["simulation"] for s in problem.samples.values()]
     assert [g.options["particle"] for g in generation] == particles
     assert [g.options["energy"]["value"] for g in generation] == energies  # type: ignore[index]
-    assert [s.seed for s in simulation] == seeds
-    assert {(s.events, s.options["physics.list"]) for s in simulation} == {(events, "FTFP_BERT")}
+    # how many events, from which seed, is a study's
+    assert {(s.events, s.seed, s.options["physics.list"]) for s in simulation} == {
+        (None, None, "FTFP_BERT")
+    }
 
 
 @pytest.mark.parametrize(
@@ -766,40 +751,25 @@ def test_the_checked_in_examples_share_their_stages(
             "stages.simulation: is not used: every sample replaces it",
         ),
         (
-            # a partial stage with nothing to complete: what it lacks of its default executor
-            lambda d: d["stages"].pop("simulation"),
-            "samples.gamma.simulation: missing required key 'events': how many events ddsim runs",
-        ),
-        (
             lambda d: d["stages"].update(generation={"file": "a.hepmc"}),
             "samples.gamma.generation: stages.generation gives a file, which takes no other keys; "
             "define the whole stage here, with inherit: false",
         ),
-        # a key still missing after completion names both places
+        # a key the problem may not write is found where it was written
         (
-            lambda d: d["stages"]["simulation"].pop("events"),
-            "samples.gamma.simulation (completing stages.simulation): missing required key "
-            "'events'",
+            lambda d: d["stages"]["simulation"].update(events=1000),
+            "stages.simulation.events: how many events a candidate is evaluated on is a study's",
         ),
         (
-            takes_shared_simulation_without_events,
-            "samples.gamma.simulation (from stages.simulation): missing required key 'events'",
-        ),
-        # an invalid key is found where it was written
-        (
-            lambda d: d["stages"]["simulation"].update(events=0),
-            "stages.simulation.events: must be >= 1, got 0",
-        ),
-        (
-            lambda d: d["samples"]["pion"]["simulation"].update(seed="x"),
-            "samples.pion.simulation.seed: must be an integer",
+            lambda d: d["samples"]["pion"].update(simulation={"seed": 3}),
+            "samples.pion.simulation.seed: the seed of the random numbers is a study's",
         ),
         (
             lambda d: d["stages"]["simulation"].update({"physics.list": ["a", "b"]}),
             "stages.simulation.physics.list: ddsim reads a single value for this option",
         ),
         (
-            lambda d: d["samples"]["pion"]["simulation"].update({"physics.list": ["a", "b"]}),
+            lambda d: d["samples"]["pion"].update(simulation={"physics.list": ["a", "b"]}),
             "samples.pion.simulation.physics.list: ddsim reads a single value for this option",
         ),
         (
@@ -811,7 +781,7 @@ def test_the_checked_in_examples_share_their_stages(
             "stages.generation.energy.value: non-finite number inf is not allowed",
         ),
         (
-            lambda d: d["samples"]["pion"]["simulation"].update({"physics.list": float("nan")}),
+            lambda d: d["samples"]["pion"].update(simulation={"physics.list": float("nan")}),
             "samples.pion.simulation.physics.list: non-finite number nan is not allowed",
         ),
         (
@@ -825,12 +795,11 @@ def test_the_checked_in_examples_share_their_stages(
         ),
         (
             lambda d: d["stages"]["generation"].update(seed=1),
-            "stages.generation.seed: gun runs inside each sample's simulation, which sets the "
-            "seed; set stages.simulation.seed instead",
+            "stages.generation.seed: the seed of the random numbers is a study's",
         ),
         (
             has_no_generation,
-            "samples.gamma.simulation (completing stages.simulation): simulation reads generation: "
+            "samples.gamma.simulation (from stages.simulation): simulation reads generation: "
             "add samples.gamma.generation",
         ),
         (
@@ -865,7 +834,6 @@ def test_a_shared_stage_a_sample_does_not_use_says_where_it_comes_from(
 ) -> None:
     doc = shared(doc)
     # zh reads an event file; nothing simulates it, yet it takes stages.simulation
-    doc["stages"]["simulation"]["seed"] = 1
     doc["samples"]["zh"] = {"generation": {"file": "events/zh.hepmc"}}
     doc["evaluators"]["test.file_size"] = {"stage": "generation", "samples": ["zh"]}
     reject(

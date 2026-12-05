@@ -6,6 +6,12 @@
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-ecal-granularity.yaml
 
+# what every candidate is evaluated with: the evaluation seed, from which each stage's
+# derives, and how many events of each sample
+seed: 42
+events:
+  gamma_10gev: 1000
+
 optimization:
   parameters:
     ecal_cell_size:

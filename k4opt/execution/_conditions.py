@@ -113,6 +113,8 @@ class StageContext:
     programs: Mapping[str, str | None] = field(default_factory=dict)
     observe: Observation = "none"
     sources: Mapping[str, Mapping[str, Mapping[str, Json]]] = field(default_factory=dict)
+    # the stages the caller supplies a file for (k4opt evaluate --input), which k4opt did not make
+    supplied: frozenset[str] = frozenset()
     started: Callable[[int], None] | None = field(default=None, compare=False, repr=False)
     die_with_parent: bool = field(default=False, compare=False, repr=False)
 
@@ -191,17 +193,21 @@ class StageContext:
         }
 
     def conditions(self, name: str | None) -> tuple[int | None, int | None]:
-        """``(events, seed)`` of the stage ``name``, ``None`` where it has none: those of the
-        stage whose every event it processes, for an executor that takes none of its own (a
-        reconstruction, of the simulation)."""
+        """``(events, seed)`` of the events of the stage ``name``, ``None`` where it has none:
+        those of the stage whose every event it processes, for an executor that takes none of
+        its own (a reconstruction, of the simulation). The seed is that of the random numbers
+        the events were made from, ``None`` where no seed is known to have made them: a stage
+        given as a file, one the caller supplies (:attr:`supplied`) and what processes either.
+        The events of a supplied stage are those asked of it, which its file must hold."""
         stage = None if name is None else self.stages.get(name)
         if stage is None or name is None:
             return None, None
         if stage.executor is not None:
             executor = executors(name)[stage.executor]
             if not executor.events and executor.inside is None:
-                return self.conditions(stage_reads(name)[0])
-        return stage.events, stage.seed
+                events, seed = self.conditions(stage_reads(name)[0])
+                return events, None if name in self.supplied else seed
+        return stage.events, None if name in self.supplied else stage.seed
 
 
 @dataclass(frozen=True, slots=True)

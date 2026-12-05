@@ -17,7 +17,7 @@ from k4opt.execution import EvaluationSession, RunOutcome, RunRequest
 from tests.support import stack
 from tests.support.evaluators import cell_count, lifecycle
 from tests.support.geometry import MINI_COMPACT
-from tests.support.problems import add_targets
+from tests.support.problems import add_targets, statistics
 from tests.unit.execution.test_parallel import mini_k4geo  # noqa: F401 - a fixture
 
 RADIUS = "radius"
@@ -54,8 +54,10 @@ def test_each_evaluation_checks_its_request_and_creates_one_instance_where_it_ru
     monkeypatch.setenv("LIFECYCLE_LOG", str(log))
     stack.install(monkeypatch)
     values = [150.0, 300.0, 450.0]
-    requests = [RunRequest({RADIUS: x}, tmp_path / f"c{i}") for i, x in enumerate(values)]
     path = problem(tmp_path / "p.yaml", doc)
+    requests = [
+        RunRequest({RADIUS: x}, tmp_path / f"c{i}", statistics(path)) for i, x in enumerate(values)
+    ]
     evaluators = [lifecycle(), cell_count()]
     with EvaluationSession.open(path, evaluators, workers=workers) as session:  # type: ignore[arg-type]
         assert not log.exists()  # binding the class created nothing and ran none of its code

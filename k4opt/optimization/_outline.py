@@ -7,9 +7,14 @@ level, and at most how many stages and evaluations run (:func:`level_costs`)::
 
     For each ECAL cell size (8 trials of optuna, seed 42):
       tune Pandora ECAL hit threshold: grid of 5 points maximizing π⁰ photons resolved
-      evaluate the best again on new events (seed 42 → 506952155)
+      evaluate the best again on new events (replicate 1)
     compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)
+    each candidate evaluated on 200 events of 50 GeV π⁰, evaluation seed 42
     at most, if every stage succeeds: simulation 16 · reconstruction 48 · pfo.pi0 48 · readout 8
+      (3200 events simulated)
+
+The evaluation seed (the study's ``seed``, from which every stage's derives) and a strategy's seed
+are two: one says which events, the other which candidates are proposed.
 
 Everything is called as the problem titles it (:func:`~k4opt.problem.names`).
 """
@@ -22,11 +27,10 @@ from math import prod
 from typing import TextIO
 
 from k4opt.optimization._spec import GRID, StrategySpec, StudySpec
-from k4opt.problem.candidate import replicate_seed
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.names import Names, names
 from k4opt.problem.plan import Kind, TaskId, judged_plan
-from k4opt.problem.stages import executors
+from k4opt.problem.statistics import Statistics, counted, described_events
 from k4opt.terminal import Style, printable
 
 
@@ -38,14 +42,6 @@ def _listed(items: Iterable[str]) -> str:
 
 def _trials(count: int) -> str:
     return f"{count} trial" if count == 1 else f"{count} trials"
-
-
-def _seeds(spec: ProblemSpec, replicate: int) -> str:
-    """Each seed of the problem's samples and what it becomes for ``replicate``, each once."""
-    seeds = [s.seed for sample in spec.samples.values() for s in sample.stages.values()]
-    found = dict.fromkeys(seed for seed in seeds if seed is not None)
-    pairs = [f"{seed} → {replicate_seed(seed, replicate)}" for seed in found]
-    return f"seed {', '.join(pairs)}" if len(pairs) == 1 else f"seeds {', '.join(pairs)}"
 
 
 def level_costs(study: StudySpec, trials: int) -> dict[TaskId, int]:
@@ -122,8 +118,8 @@ def _inner(study: StudySpec, called: Names, level: int) -> list[str]:
     else:
         lines = [f"{indent}for each {searched} ({budget}):", *_inner(study, called, level + 1)]
     # the replicate of the level above, whose trial the best stands for
-    seeds = _seeds(study.problem, study.depth - level + 1)
-    return [*lines, f"{indent}evaluate the best again on new events ({seeds})"]
+    replicate = study.depth - level + 1
+    return [*lines, f"{indent}evaluate the best again on new events (replicate {replicate})"]
 
 
 def _judged(study: StudySpec, called: Names) -> str:
@@ -157,25 +153,17 @@ def _resimulated(study: StudySpec, called: Names) -> list[str]:
     return warnings
 
 
-def _unseeded(study: StudySpec, called: Names) -> list[str]:
-    """A warning for each stage of a nested study's problem that could take a seed and has none
-    (a reconstruction): the best of an inner study is evaluated again on new events, on which it
-    draws, event by event, the random numbers it drew before."""
-    if not study.depth:
-        return []
-    spec = study.problem
-    warnings = []
-    for name, sample in spec.samples.items():
-        for stage_name, stage in sample.stages.items():
-            if stage.executor is None or stage.seed is not None:
-                continue
-            if executors(stage_name)[stage.executor].seed:
-                warnings.append(
-                    f"the {stage_name} of {called.sample(name)} has no seed: on the new events "
-                    "it draws the random numbers of the old, event by event (smearing, overlay); "
-                    f"give it one (samples.{name}.{stage_name}.seed)"
-                )
-    return warnings
+def statistics_line(spec: ProblemSpec, statistics: Statistics, called: Names) -> str | None:
+    """What every candidate is evaluated with, for a person: each sample, in problem order, by
+    the events the study asks of it or, for one whose events are a file's, by that (``each
+    candidate evaluated on 1000 events of 10 GeV γ and the events of the file of Z → bb,
+    evaluation seed 42``); ``None`` for a problem of no samples, whose candidates are evaluated on
+    no events."""
+    if not spec.samples:
+        return None
+    events = _listed(described_events(spec, statistics, called))
+    seed = "" if statistics.seed is None else f", evaluation seed {statistics.seed}"
+    return f"each candidate evaluated on {events}{seed}"
 
 
 def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
@@ -198,12 +186,19 @@ def outline(study: StudySpec, trials: int) -> tuple[list[str], list[str]]:
         lines = [
             f"Search {searched}{held} ({_budget(study, 0, trials)}) by {_judged(study, called)}"
         ]
+    if (evaluated := statistics_line(spec, study.statistics, called)) is not None:
+        lines.append(evaluated)
     costs: Counter[str] = Counter()
+    simulated = 0
     for task, count in level_costs(study, trials).items():
         costs[task.name] += count
-    counted = " · ".join(f"{name} {count}" for name, count in costs.items())
-    lines.append(f"at most, if every stage succeeds: {counted}")
-    return lines, [*_resimulated(study, called), *_unseeded(study, called)]
+        if task.sample is not None and task.name == counted(spec.samples[task.sample]):
+            simulated += count * study.statistics.events.get(task.sample, 0)
+    listed = " · ".join(f"{name} {count}" for name, count in costs.items())
+    lines.append(f"at most, if every stage succeeds: {listed}")
+    if simulated:
+        lines.append(f"  ({simulated} events simulated)")
+    return lines, _resimulated(study, called)
 
 
 def render_outline(study: StudySpec, trials: int, out: TextIO, *, color: bool = False) -> None:
@@ -214,6 +209,42 @@ def render_outline(study: StudySpec, trials: int, out: TextIO, *, color: bool = 
         print(printable(line), file=out)
     for warning in warnings:
         print(style.yellow(f"warning: {printable(warning)}"), file=out)
+
+
+def evaluation_outline(study: StudySpec) -> list[str]:
+    """What evaluating the one candidate of a study that searches nothing does, line by line:
+    each parameter with its value (the study's, the problem's default, or one to be given), the
+    statistics, then each task that does work."""
+    spec = study.problem
+    called = names(spec)
+    lines = [f"Evaluate one candidate of {spec.name or 'the problem'}:"]
+    for parameter in spec.parameters:
+        unit = f" {parameter.unit}" if parameter.unit else ""
+        if parameter.name in study.fixed:
+            value = f"{study.fixed[parameter.name]!r}{unit} (fixed)"
+        elif parameter.geometry_default:
+            value = "the geometry's value (default)"
+        elif parameter.default is not None:
+            value = f"{parameter.default!r}{unit} (default)"
+        else:
+            value = "no value: give it with --param"
+        lines.append(f"  {called.parameter(parameter.name)} = {value}")
+    if (evaluated := statistics_line(spec, study.statistics, called)) is not None:
+        lines.append("  " + evaluated.replace("each candidate ", ""))
+    lines += _task_lines(spec, called)
+    return lines
+
+
+def _task_lines(spec: ProblemSpec, called: Names) -> list[str]:
+    """Each task of a standalone evaluation that does work, with the parameters that reach it."""
+    lines = []
+    for task in judged_plan(spec).tasks:
+        if task.id.kind is Kind.GEOMETRY or task.directory is None:
+            continue
+        varies = [called.parameter(name) for name in task.varies]
+        reached = f" (varies with {_listed(varies)})" if varies else ""
+        lines.append(f"  runs {task.id.label}{reached}")
+    return lines
 
 
 def problem_outline(spec: ProblemSpec) -> list[str]:
@@ -228,13 +259,8 @@ def problem_outline(spec: ProblemSpec) -> list[str]:
             value = "default: the geometry's value"
         unit = f" {parameter.unit}" if parameter.unit else ""
         lines.append(f"  {called.parameter(parameter.name)}: {parameter.kind}{unit}, {value}")
-    for task in judged_plan(spec).tasks:
-        if task.id.kind is Kind.GEOMETRY or task.directory is None:
-            continue
-        varies = [called.parameter(name) for name in task.varies]
-        reached = f" (varies with {_listed(varies)})" if varies else ""
-        lines.append(f"  runs {task.id.label}{reached}")
-    return lines
+    lines.append("  (how many events, from which seed: a study's)")
+    return lines + _task_lines(spec, called)
 
 
 def render_problem(spec: ProblemSpec, out: TextIO) -> None:

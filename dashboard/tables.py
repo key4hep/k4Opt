@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from k4opt.optimization import StudyResults, TradeOffs, TrialResult
 from k4opt.problem import Domain, Parameter
+from k4opt.problem.statistics import described_events
 from k4opt.publication import PublishedArtifact, PublishedRequirement, SoftwareSheet
 from k4opt.record import Limit, ObjectiveValue
 from k4opt.visualization import GraphNode
@@ -300,7 +301,8 @@ def bests(results: StudyResults) -> list[Best]:
 
 def provenance(results: StudyResults) -> list[Row]:
     """What the study was made with, as its ``study.json`` records it: k4opt, the Key4hep stack,
-    the geometry and the strategy that proposed its candidates."""
+    the geometry, the events and the evaluation seed every candidate was evaluated with, and the
+    strategy that proposed its candidates (whose seed is another)."""
     document = results.document
     k4opt = _get(document, "k4opt")
     geometry, strategy = _get(document, "geometry"), _get(document, "strategy")
@@ -313,11 +315,22 @@ def provenance(results: StudyResults) -> list[Row]:
         ("Software id", _get(_get(document, "software"), "id")),
         ("Geometry", _get(geometry, "compact")),
         ("Geometry fingerprint", _get(geometry, "fingerprint")),
+        ("Events", _events(results)),
+        ("Evaluation seed", _get(_get(document, "statistics"), "seed")),
         ("Strategy", _strategy(strategy)),
         *_levels(document),
         ("Identity digest", _get(document, "identity")),
     ]
     return [{"": key, "Value": value} for key, value in rows]
+
+
+def _events(results: StudyResults) -> str | None:
+    """The events of each sample every candidate was evaluated on, each sample as the problem
+    titles it, as ``k4opt explain`` says them: ``200 events of 50 GeV π⁰``, ``the events of the
+    file of Z → bb``; ``None`` for a problem of no samples."""
+    if not results.problem.samples:
+        return None
+    return ", ".join(described_events(results.problem, results.statistics, results.names))
 
 
 def _levels(document: object) -> list[tuple[str, object]]:

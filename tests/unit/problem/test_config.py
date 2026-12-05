@@ -102,7 +102,8 @@ def test_loads_the_checked_in_example() -> None:
     generator: Any = generation.options
     assert generator["particle"] == "gamma"
     assert generator["direction"]["theta"] == (80, 100)
-    assert (simulation.executor, simulation.events, simulation.seed) == ("ddsim", 1000, 42)
+    # how many events, from which seed: its studies'
+    assert (simulation.executor, simulation.events, simulation.seed) == ("ddsim", None, None)
     assert simulation.options == {"physics.list": "FTFP_BERT"}
     assert parse_problem(problem.to_dict()) == problem
     # what to optimize of it is its study's: the problem holds no domains and no criteria
@@ -965,8 +966,11 @@ def test_duplicate_key_message_has_the_line(write: Write) -> None:
 
 
 def test_nested_duplicate_keys(write: Write) -> None:
-    text = good_yaml().replace("      seed: 42\n", "      seed: 42\n      seed: 43\n")
-    with pytest.raises(ProblemConfigError, match="duplicate key 'seed'"):
+    text = good_yaml().replace(
+        "      physics.list: FTFP_BERT",
+        "      physics.list: FTFP_BERT\n      physics.list: QGSP_BERT",
+    )
+    with pytest.raises(ProblemConfigError, match=r"duplicate key 'physics\.list'"):
         load_problem(write(text))
 
 
@@ -1052,7 +1056,6 @@ SETTING = {"evaluators": {"calo.single_particle_shower": "size"}}
 def test_huge_integers_are_ordinary_numbers(doc: dict[str, Any], huge: int) -> None:
     doc["parameters"]["ecal_cell_size"]["targets"] = SETTING
     doc["parameters"]["ecal_cell_size"]["default"] = huge
-    doc["samples"]["gamma"]["simulation"]["seed"] = huge
     problem = parse_problem(doc)
     assert problem.parameters[0].default == huge
     assert parse_problem(problem.to_dict()) == problem

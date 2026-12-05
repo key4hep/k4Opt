@@ -40,11 +40,12 @@ Typical use::
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 
-from k4opt.execution import Activity, Implementations
-from k4opt.optimization import _run
+from k4opt.evaluation import Scalar
+from k4opt.execution import Activity, Implementations, Rejected, RunOutcome
+from k4opt.optimization import _evaluate, _run
 from k4opt.optimization._config import SCHEMA_VERSION, load_study, parse_study
 from k4opt.optimization._custom import load_strategy
 from k4opt.optimization._proposal import (
@@ -89,6 +90,7 @@ __all__ = [
     "StudySpec",
     "TradeOffs",
     "TrialResult",
+    "evaluate",
     "load_results",
     "load_strategy",
     "load_study",
@@ -169,6 +171,53 @@ def optimize(
         warn=warn or (lambda message: None),
         progress=progress or (lambda trial: None),
         activity=activity,
+    )
+
+
+def evaluate(
+    study: StudySpec | str | os.PathLike[str],
+    output: str | os.PathLike[str],
+    *,
+    values: Mapping[str, Scalar] | None = None,
+    replicate: int = 0,
+    implementations: Implementations = (),
+    inputs: Mapping[str, str | os.PathLike[str]] | None = None,
+    workers: int | Literal["auto", "inline"] = "inline",
+    reuse: Sequence[str | os.PathLike[str]] = (),
+    observe: Observation = "files",
+    warn: Callable[[str], None] | None = None,
+) -> RunOutcome | Rejected:
+    """Evaluate the one candidate of ``study``, a study that searches nothing (no
+    ``optimization``), into ``output``, which must not exist: ``k4opt evaluate``.
+
+    ``study`` is a :class:`StudySpec` or the path of a study file (:func:`load_study`). The
+    candidate is the values the study fixes, ``values`` for parameters it does not fix (one it
+    fixes is refused: a study's value is never overridden), and the problem's defaults for the
+    rest; it is evaluated with the study's statistics (the events of each sample and the seed
+    every stage's derives from), or with the seeds of ``replicate``: the same candidate on other
+    events. No criteria judge it: every evaluation is required, and none is assessed.
+    ``implementations``, ``inputs`` (``{"SAMPLE/STAGE": file}``, a file that stands in for a
+    stage: it must hold as many events as the study evaluates of the sample, and no seed is
+    claimed for it), ``workers`` and ``observe`` are those of
+    :meth:`~k4opt.execution.EvaluationSession.open`, ``reuse`` the runs and studies whose stages a
+    stage with the same signature reuses. ``warn`` is called with each warning. An evaluator's
+    ``check`` may reject the candidate (:class:`~k4opt.execution.Rejected`, nothing created).
+    Raises :class:`OptimizationError` for a study that searches something, and a
+    :class:`~k4opt.errors.K4OptError` for an invalid study, problem, candidate or evaluator,
+    before anything is created."""
+    if not isinstance(study, StudySpec):
+        study = load_study(study)
+    return _evaluate.evaluate(
+        study,
+        output,
+        values=values,
+        replicate=replicate,
+        implementations=implementations,
+        inputs=inputs,
+        workers=workers,
+        reuse=reuse,
+        observe=observe,
+        warn=warn,
     )
 
 

@@ -1,0 +1,183 @@
+"""What a candidate is evaluated with, a study's statistics: checked against a problem, made into
+each stage's events and seed, and the seeds derived the same everywhere."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.problem import ProblemConfigError, Statistics, parse_problem
+from k4opt.problem.candidate import configure, unseeded, validate_candidate
+from k4opt.problem.statistics import (
+    REPLICATES,
+    check_statistics,
+    fixed_events,
+    probing,
+    stage_seed,
+)
+from tests.support.problems import document, two_samples
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+
+
+SETTING = {"evaluators": {"calo.single_particle_shower": "size"}}
+
+
+def spec(doc: dict[str, Any] | None = None) -> Any:
+    return parse_problem(document() if doc is None else doc)
+
+
+def measured(doc: dict[str, Any]) -> dict[str, Any]:
+    """``doc`` whose parameter sets a setting of its evaluator alone: a stage may be a file."""
+    doc["parameters"]["ecal_cell_size"]["targets"] = SETTING
+    return doc
+
+
+@pytest.mark.parametrize(
+    ("statistics", "message"),
+    [
+        (Statistics(42, {}), "events: how many events of gamma each candidate is evaluated on"),
+        (Statistics(42, {"gamma": 0}), "events.gamma: must be a positive integer, got 0"),
+        (Statistics(42, {"gamma": -5}), "events.gamma: must be a positive integer, got -5"),
+        (Statistics(42, {"gamma": True}), "events.gamma: must be a positive integer, got True"),
+        (Statistics(42, {"gamma": 2.0}), "events.gamma: must be a positive integer, got 2.0"),
+        (Statistics(42, {"gamma": "3"}), "events.gamma: must be a positive integer, got '3'"),
+        (
+            Statistics(42, {"gamma": 3, "pion": 3}),
+            "events.pion: the problem has no sample 'pion'; its samples are gamma",
+        ),
+        (Statistics(None, {"gamma": 3}), "seed: required, since gamma/simulation draw random"),
+        (Statistics(-1, {"gamma": 3}), "seed: must be a non-negative integer, got -1"),
+        (Statistics(True, {"gamma": 3}), "seed: must be a non-negative integer, got True"),
+    ],
+)
+def test_statistics_that_do_not_fit_the_problem_are_refused_where_a_study_writes_them(
+    statistics: Statistics, message: str
+) -> None:
+    with pytest.raises(ProblemConfigError, match=re.escape(message)):
+        check_statistics(spec(), statistics)
+
+
+def test_a_file_s_sample_takes_no_events_and_a_problem_that_draws_nothing_no_seed() -> None:
+    doc = measured(document())
+    doc["samples"]["gamma"] = {"simulation": {"file": "events.edm4hep.root"}}
+    given = spec(doc)
+    check_statistics(given, Statistics())  # nothing runs that draws or counts
+    with pytest.raises(ProblemConfigError, match=r"events\.gamma: the sample simulates no events"):
+        check_statistics(given, Statistics(None, {"gamma": 3}))
+    with pytest.raises(ProblemConfigError, match="seed: no stage of the problem that runs draws"):
+        check_statistics(given, Statistics(42, {}))
+
+
+@pytest.mark.parametrize("data", [None, {}, {"seed": 1}, {"seed": 1, "events": []}, [1, 2]])
+def test_statistics_a_record_holds_have_their_form(data: object) -> None:
+    with pytest.raises(ProblemConfigError):
+        Statistics.of(data)
+    assert Statistics.of({"seed": 1, "events": {"gamma": 2}}) == Statistics(1, {"gamma": 2})
+
+
+def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> None:
+    doc = two_samples(document())
+    doc["samples"]["gamma"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
+    doc["samples"]["pion"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
+    doc["evaluators"]["calo.single_particle_shower"]["stage"] = "reconstruction"
+    given = spec(doc)
+    values, _ = validate_candidate(given, {"ecal_cell_size": 6.0})
+    statistics = Statistics(42, {"gamma": 10, "pion": 20})
+    samples = configure(given, values, statistics).samples
+    gamma, pion = samples["gamma"].stages, samples["pion"].stages
+    assert (gamma["simulation"].events, pion["simulation"].events) == (10, 20)
+    assert gamma["simulation"].seed == stage_seed(42, "gamma", "simulation")
+    assert gamma["reconstruction"].seed == stage_seed(42, "gamma", "reconstruction")
+    assert gamma["reconstruction"].events is None  # every event of the simulation it reads
+    assert (gamma["generation"].events, gamma["generation"].seed) == (None, None)  # ddsim's
+    seeds = {gamma["simulation"].seed, pion["simulation"].seed, gamma["reconstruction"].seed}
+    assert len(seeds) == 3
+    # nothing of the problem changes: its stages hold no statistics
+    assert given.samples["gamma"].stages["simulation"].seed is None
+    # a stage a caller supplies has no seed k4opt made it with
+    configuration = configure(given, values, statistics)
+    supplied = unseeded(configuration, {("gamma", "simulation")})
+    assert supplied.samples["gamma"].stages["simulation"].seed is None
+    assert supplied.samples["gamma"].stages["simulation"].events == 10
+    assert supplied.samples["pion"] == configuration.samples["pion"]
+
+
+def test_statistics_that_do_not_fit_are_refused_by_every_configuration() -> None:
+    given = spec()
+    values, _ = validate_candidate(given, {"ecal_cell_size": 6.0})
+    from k4opt.problem import CandidateError
+
+    with pytest.raises(CandidateError, match="seed: required"):
+        configure(given, values, Statistics(None, {"gamma": 3}))
+
+
+def test_a_seed_is_the_same_in_every_process_and_lies_where_every_program_takes_it() -> None:
+    here = [
+        stage_seed(seed, sample, "simulation", r)
+        for seed in (0, 42)
+        for sample in ("a", "b")
+        for r in (0, 1, 2)
+    ]
+    code = (
+        "from k4opt.problem.statistics import stage_seed; "
+        "print([stage_seed(s, n, 'simulation', r) for s in (0, 42) for n in ('a', 'b') "
+        "for r in (0, 1, 2)])"
+    )
+    for hashing in ("0", "12345"):  # Python's own hashing plays no part
+        path = os.pathsep.join([str(REPOSITORY), os.environ.get("PYTHONPATH", "")])
+        environment = os.environ | {"PYTHONHASHSEED": hashing, "PYTHONPATH": path}
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.strip() == str(here)
+    assert all(1 <= seed <= REPLICATES for seed in here)  # never 0, within 31 bits
+    # pinned: a record made today reads back with the seeds it holds
+    assert stage_seed(42, "gamma", "simulation") == 198592143
+
+
+def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None:
+    assert fixed_events(spec()) is None  # the gun inside ddsim: new events from every seed
+    hepmc = measured(document())
+    hepmc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
+    assert "reads its generation from a file" in str(fixed_events(spec(hepmc)))
+    simulated = measured(document())
+    simulated["samples"]["gamma"] = {"simulation": {"file": "s.root"}}
+    assert "reads its simulation from a file" in str(fixed_events(spec(simulated)))
+    alone = document()
+    del alone["samples"]
+    alone["evaluators"] = {"geometry.cells": {}}
+    assert "makes no events" in str(fixed_events(spec(alone)))
+
+
+def test_a_dry_run_is_given_statistics_that_seed_every_stage_that_draws() -> None:
+    given = spec()
+    assert probing(given) == Statistics(0, {"gamma": 1})
+    check_statistics(given, probing(given))
+
+
+def test_a_sample_whose_events_are_a_file_s_is_said_beside_those_a_study_counts() -> None:
+    # simulated photons and a realistic sample generated elsewhere: each said, in problem order
+    from k4opt.problem import names
+    from k4opt.problem.statistics import described_events
+
+    doc = measured(document())
+    doc["samples"]["zh"] = {"simulation": {"file": "zh.edm4hep.root"}}  # type: ignore[index]
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["gamma", "zh"]  # type: ignore[index]
+    given = spec(doc)
+    statistics = Statistics(42, {"gamma": 1000})
+    check_statistics(given, statistics)
+    assert described_events(given, statistics, names(given)) == [
+        "1000 events of gamma",
+        "the events of the file of zh",
+    ]
