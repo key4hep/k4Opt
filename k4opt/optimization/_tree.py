@@ -47,8 +47,9 @@ alone.
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -106,7 +107,7 @@ from k4opt.optimization._trials import (
 )
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.plan import Kind, judged_plan
-from k4opt.record import SUMMARY_NAME
+from k4opt.record import SUMMARY_NAME, unverified_edits
 
 type Check = Callable[[Mapping[str, Any], Mapping[str, Any], StudyScope], None]
 """What refuses to resume a study with what this session runs: ``study.json``, the session's
@@ -214,6 +215,32 @@ def read_study_ledger(directory: Path, document: Mapping[str, Any]) -> Ledger | 
         return None
 
 
+def _refuse_unverified(directory: Path, runs: Iterable[Path]) -> None:
+    """Raise :class:`OptimizationError` if a trial of ``runs`` (the run directories of the
+    trials of the study in ``directory``, of every level, each checked) was made with values its
+    parameters set in files that a program may not have read
+    (:func:`~k4opt.record.unverified_edits`): a session observing files cannot hold those
+    trials to what it shows of new ones, yet they would stay members of the study, told to its
+    strategies and on its front, as though it did."""
+    found = []
+    for run in runs:
+        try:  # read and checked as the tree opened
+            summary = json.loads((run / SUMMARY_NAME).read_bytes())
+        except (OSError, ValueError) as exc:
+            raise OptimizationError(f"{run / SUMMARY_NAME} cannot be read: {exc}") from None
+        held = unverified_edits(summary)
+        if held:
+            files = ", ".join(f"{label}: {file}" for label, file in held)
+            found.append(f"{run.relative_to(directory).as_posix()} ({files})")
+    if found:
+        raise OptimizationError(
+            f"the trials {'; '.join(found)} were made without observing whether their programs "
+            "read the files in which the parameters set values, so a session observing files "
+            "cannot hold them to it; resume with the observation the study was made with "
+            "(--observe libraries or --observe none), or start a new study"
+        )
+
+
 class Tree:
     """The studies of a run under the study ``document`` describes in ``directory`` (of
     ``scope``; its ``study.json`` written, and its lock held, by the caller), evaluated in
@@ -259,9 +286,12 @@ class Tree:
         self._customs = dict(customs or {})
         self._nodes: dict[str, _Node] = {}
         self._opened: list[LedgerWriter] | None = None  # while studies open: their ledgers
+        self._runs: dict[Path, None] = {}  # the run directories of the trials checked, in order
         with self._opening():
             ledger = read_study_ledger(directory, document) if resume else None
             validated = self._validate(directory, document, scope, ledger, resume, made=strategy)
+            if session.observe == "files":  # before anything is written
+                _refuse_unverified(directory, self.runs)
             kept = {level: custom.kept() for level, custom in self._customs.items()}
             self._root = self._commit(validated, trials, progress, keeper=keeper, keeps=kept)
 
@@ -269,6 +299,14 @@ class Tree:
     def ledger(self) -> LedgerWriter:
         """The ledger of the top study, which the caller closes once the run ended."""
         return self._root.study.ledger
+
+    @property
+    def runs(self) -> list[Path]:
+        """The run directories of the trials of every study of the tree that kept a record when
+        it opened, each checked to it as its ledger names it (those an earlier session left
+        running with a record too): the study's own records, which a resume reuses the stages of,
+        and nothing else that lies in its directory."""
+        return list(self._runs)
 
     @contextlib.contextmanager
     def _opening(self) -> Iterator[None]:
@@ -306,9 +344,10 @@ class Tree:
         results: list[TrialResult] = []
         read: dict[str, tuple[int, object]] = {}
         if ledger is not None:
-            if scope.nested:
-                results_of(directory, document, scope, ledger)
+            if scope.nested:  # with the study of the level below each trial stands for
+                self._keep_runs(directory, results_of(directory, document, scope, ledger).trials)
             results = check_trials(directory, document, scope, ledger, read)
+            self._keep_runs(directory, results)
         try:
             if made is None:
                 made = open_strategy(
@@ -335,11 +374,22 @@ class Tree:
                 # kept with its record once the session began (recover): checked as it will be,
                 # in number order, each against the others too
                 checked_record(directory, document, scope, entry, recovered)
+                self._runs[directory / trial_directory(entry.number)] = None
             elif scope.nested:  # it stands for a study of the level below, which goes on
                 validated.children[entry.number] = self._child(
                     directory, document, scope, entry.number, entry.values
                 )
         return validated
+
+    def _keep_runs(self, directory: Path, results: Iterable[TrialResult]) -> None:
+        """Keep the run directory of each trial of ``results`` (of the study in ``directory``)
+        that has a record, and of those of each study of the level below it holds."""
+        for result in results:
+            if result.record is not None:
+                self._runs[directory / trial_directory(result.number)] = None
+            inner = result.inner
+            if inner is not None and inner.directory is not None:
+                self._keep_runs(inner.directory, inner.trials)
 
     def _child(
         self,

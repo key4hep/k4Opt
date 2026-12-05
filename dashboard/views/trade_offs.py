@@ -126,11 +126,15 @@ def _trade_offs(results: StudyResults) -> TradeOffs | None:
                 )
                 encoded.append(f"{index}:{kind}:{amount:g}:{'%' if relative else 'u'}")
         noise = st.toggle(
-            "Differences within the uncertainties count as none",
+            "Differences within the uncertainties (taken as independent) count as none",
             value=st.query_params.get(NOISE) != "0",
             key=f"trade-noise-{results.id}",
             help="A trial improves only beyond the uncertainty of its value and of the "
-            "reference's (added in quadrature), and worsening within it is no worsening.",
+            "reference's (added in quadrature), and worsening within it is no worsening. The "
+            "quadrature treats the two as independent; trials that share simulated events or a "
+            "seed can be correlated, so the uncertainty of their difference may be smaller or "
+            "larger. k4opt does not estimate the correlation: an approximation, not a "
+            "significance test.",
         )
     widgets.keep_in_url(REFERENCE, None if reference is None else str(reference))
     widgets.keep_in_url(RULES, ",".join(encoded) or None)
@@ -173,7 +177,11 @@ def _matches(results: StudyResults, found: TradeOffs, *, noisy: bool) -> None:
             f"{labels.plain(called.objective(label))} excludes {count}"
             for label, count in sorted(found.excludes.items(), key=lambda item: -item[1])
         )
-        noise = " Differences within the uncertainties count as none." if noisy else ""
+        noise = (
+            " Differences within the uncertainties (taken as independent) count as none."
+            if noisy
+            else ""
+        )
         st.warning(
             f"No feasible trial meets this against trial {reference}, of {found.compared}: "
             f"{hardest}.{noise}"

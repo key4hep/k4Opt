@@ -280,11 +280,13 @@ def _changed_before(refs: Sequence[str]) -> str:
     return f"not run: {', '.join(refs)} changed after it was made"
 
 
-def _opened(outcome: StageOutcome, opened: frozenset[str] | None) -> StageOutcome:
+def _opened(outcome: StageOutcome, opened: frozenset[str] | None, required: bool) -> StageOutcome:
     """``outcome`` with whether its program opened each file k4opt prepared for it (``opened``:
     the paths it opened, ``None`` if that is not known): ``edited.<file>.opened``, ``True``,
     ``False`` or ``None``. A file it never opened fails the stage: the values set in it reached
-    nothing, so every candidate that differs only in them would measure the same."""
+    nothing, so every candidate that differs only in them would measure the same. So does one of
+    which that is not known, if it is ``required`` (the session observes files, but this trace
+    could not say): only a session told to observe less leaves it unknown, and says so."""
     edited = outcome.provenance.get("edited")
     assert isinstance(edited, Mapping)
     said = {
@@ -300,6 +302,7 @@ def _opened(outcome: StageOutcome, opened: frozenset[str] | None) -> StageOutcom
         },
     }
     unopened = [file for file, was in said.items() if was is False]
+    unknown = [file for file, was in said.items() if was is None] if required else []
     error = outcome.error
     if unopened and error is None:
         paths = ", ".join(str(outcome.prepared[file]) for file in unopened)
@@ -307,6 +310,15 @@ def _opened(outcome: StageOutcome, opened: frozenset[str] | None) -> StageOutcom
             f"the program never opened {paths}, in which k4opt set the values the parameters give "
             "it: they had no effect. Does the job read its settings from the directory it runs "
             "in, or from where they were copied?"
+        )
+    elif unknown and error is None:
+        paths = ", ".join(str(outcome.prepared[file]) for file in unknown)
+        observed = outcome.provenance.get("observed")
+        why = observed.get("problem") if isinstance(observed, Mapping) else None
+        error = (
+            f"whether the program opened {paths}, in which k4opt set the values the parameters "
+            f"give it, is not known: its trace is incomplete ({why or 'no footprint'}), so the "
+            "values may have had no effect"
         )
     return replace(outcome, provenance=provenance, error=error)
 
@@ -358,7 +370,7 @@ def _stage(
             provenance={**outcome.provenance, "observed": summary},
         )
         if outcome.prepared:
-            outcome = _opened(outcome, opened)
+            outcome = _opened(outcome, opened, required=context.observe == "files")
         unknown = _unknown_inputs(summary)
         if unknown and outcome.error is None:  # as for a file of the problem that changed
             outcome = replace(outcome, error=_changed_during(unknown))

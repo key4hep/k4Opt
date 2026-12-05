@@ -7,8 +7,11 @@ An amount is a share of the reference's value (``relative``: 0.05 is 5 %) or in 
 unit. Better and worse follow each objective's direction. With ``within_uncertainty``, a
 difference within the uncertainty of the two values (each trial's, added in quadrature; none
 counts as zero) counts as no difference: a trial must improve beyond its uncertainty to improve
-at all, and worsening within it is no worsening. Nothing here is a judgment of the study: it is
-a question asked of its results.
+at all, and worsening within it is no worsening. The quadrature takes the two values to be
+independent; trials that share simulated events or a seed can be correlated, either way, so the
+uncertainty of their difference may be smaller or larger than that. k4opt does not estimate the
+correlation: it is an approximation, not a significance test.
+Nothing here is a judgment of the study: it is a question asked of its results.
 """
 
 from __future__ import annotations

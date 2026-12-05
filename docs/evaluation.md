@@ -267,6 +267,7 @@ model; the toy is a data-flow test.
 | `workdir` | where the evaluator may write, and where its artifacts must be. `k4opt evaluate` gives each evaluation its own, `<output>/samples/<sample>/evaluators/<binding>` (`<output>/evaluators/<binding>` for one of the candidate), created for the call; the request never creates or checks it |
 | `properties` | immutable JSON mapping from the measured sample, or empty for a candidate-level evaluator; k4opt records it without interpreting it |
 | `roles` | immutable mapping of role name to tuples of `RoleInput`; empty during `check()` and for evaluators without roles |
+| `data` | immutable mapping of name to absolute `Path`: the files the problem names for the binding to read beyond the stages (its `data`), identified when the session opened and watched since; read a calibration or a model from here, never from a path of the evaluator's own |
 | `events`, `seed` | those of the stage the evaluator reads, where that stage has them (a ddsim simulation), or of the simulation a reconstruction reconstructs every event of; `None` otherwise. `events` is positive |
 
 The request holds no `ProblemSpec`, geometry or stage object; the framework builds it from
@@ -530,10 +531,14 @@ stage's own directory, so where its `directory` is never reaches it: the same fi
 (another checkout, a variable that points elsewhere) make the same signature. Any other path is
 given to the program as the problem writes it (relative to the problem file, or through a
 variable), so a problem moved with its files keeps its signatures, and the same file named
-otherwise makes another one. Two stages with equal signatures were made from the
-same things, so they made the same events: ddsim makes the same events from the same seed
-(on one thread in the same order, on several in any order; an integration test checks it on
-CLD). A record is read back only if each stage's signature is what the record itself says the stage was
+otherwise makes another one. Two stages with equal signatures were made from the same things,
+which for a deterministic program means the same events: ddsim makes the same events from the
+same seed (on one thread in the same order, on several in any order; an integration test checks
+it on CLD). That is not taken on trust where it matters: a stage names each stage it reads by
+that stage's signature *and* the size and SHA-256 of the very file it read, so an output made
+again otherwise (a program that is not deterministic, a file removed and made anew) gives what
+reads it another signature, and it runs again rather than reuse what was made from the first
+file. A stage that makes no file (a particle gun) is named by its signature alone. A record is read back only if each stage's signature is what the record itself says the stage was
 made from, and its SHA-256 that of its document. A stage given as a file, and one that never ran
 (`blocked`), has no signature.
 

@@ -47,7 +47,15 @@ from k4opt.problem.candidate import (
 from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
-from k4opt.problem.models import Constraint, Criteria, MetricRef, ProblemSpec, Stage, essential
+from k4opt.problem.models import (
+    Constraint,
+    Criteria,
+    EvaluatorSpec,
+    MetricRef,
+    ProblemSpec,
+    Stage,
+    essential,
+)
 from k4opt.problem.plan import (
     GEOMETRY,
     Judging,
@@ -80,6 +88,7 @@ from k4opt.record.signature import (
     digest,
     geometry_identity,
     given_identity,
+    made_identity,
     stage_document,
 )
 from k4opt.software import Software, SoftwareError
@@ -366,7 +375,8 @@ def _reused(
     """Whether the stage ``task`` of a record reused the output of a stage with its signature:
     then it is ``done``, ran nothing (it was not given as a file), made nothing in its directory
     and kept no logs, and ``reused`` says where the output comes from (the record, the stage of
-    the same type, its path in that run, its size and SHA-256)."""
+    the same type, its path in that run, its size and SHA-256), and the files of that stage's
+    edits its program was not shown to read (``unverified``, if any)."""
     entry = part.get("reused")
     if entry is None:
         return False
@@ -380,6 +390,9 @@ def _reused(
         _text(item.get(key), f"{at}: reused.{key}")
     if not isinstance(item.get("sha256"), str):
         raise RecordError(f"{at}: reused an output without its SHA-256")
+    held = item.get("unverified", [])
+    if not isinstance(held, (list, tuple)) or not all(isinstance(file, str) for file in held):
+        raise RecordError(f"{at}: reused.unverified must be a list of files, got {held!r}")
     try:
         Artifact(
             f"{source}#{stage_output(task.name)}",
@@ -408,6 +421,43 @@ def _identity_of(value: object, where: str) -> dict[str, object]:
     return {"bytes": size, "sha256": sha256}
 
 
+def _data_identity(value: object, where: str) -> dict[str, object]:
+    """``{bytes, sha256}`` of a file an evaluator read beyond the stages; both ``null`` for one the
+    session could not read (the evaluator reports that)."""
+    item = _mapping(value, where)
+    for key in ("bytes", "sha256"):
+        if key not in item:
+            raise RecordError(f"{where} names no {key}")
+    if item["bytes"] is None and item["sha256"] is None:
+        return {"bytes": None, "sha256": None}
+    return _identity_of(item, where)
+
+
+def _check_data(value: object, entry: EvaluatorSpec, called: bool, where: str) -> None:
+    """What an evaluation's record says it read beyond the stages (``data``): nothing unless it
+    was called; if it was, each file or directory its binding names (``entry.data``) by its name
+    and path, a file with its size and SHA-256, a directory with those of each file in it, by a
+    plain path relative to it."""
+    at = f"{where}: data"
+    data = _mapping(value, at)
+    expected = sorted(entry.data) if called else []
+    if sorted(data) != expected:
+        raise RecordError(f"{at} names {sorted(data)}, but the evaluation read {expected}")
+    for name, item in data.items():
+        part = _mapping(item, f"{at}.{name}")
+        path = _text(part.get("path"), f"{at}.{name}.path")
+        if not path.startswith("/"):
+            raise RecordError(f"{at}.{name}.path: {path!r} is not absolute")
+        if "files" not in part:
+            _data_identity(part, f"{at}.{name}")
+            continue
+        for inner, identity in _mapping(part.get("files"), f"{at}.{name}.files").items():
+            relative = PurePosixPath(inner)
+            if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != inner:
+                raise RecordError(f"{at}.{name}.files: {inner!r} is no path in the directory")
+            _data_identity(identity, f"{at}.{name}.files.{inner}")
+
+
 def _check_edits(
     part: Mapping[str, object], stage: Stage, status: str, prepared: bool, at: str
 ) -> None:
@@ -418,7 +468,8 @@ def _check_edits(
     text, each of a value of its own, and ``edited``, the identity of each edited file before and
     as prepared, its source the file the stage's ``files`` identify, and whether the program
     opened it (``True``, ``False``, ``None``: not known). A ``done`` stage's program did not leave
-    one unopened, which fails it. Where each value is and what it held need the file, which a
+    one unopened, which fails it, nor, observed at the ``files`` level, one of which that is not
+    known. Where each value is and what it held need the file, which a
     record is read without: they are checked against the session that made it, and across the
     records of a study."""
     held = [key for key in ("edits", "edited") if key in part]
@@ -476,6 +527,11 @@ def _check_edits(
             raise RecordError(f"{where}.opened must be true, false or null, got {opened!r}")
         if opened is False and status == DONE:
             raise RecordError(f"{where}: its program never opened it, but the stage is done")
+        if opened is None and status == DONE and _within(part, "observed").get("level") == "files":
+            raise RecordError(
+                f"{where}: whether its program opened it is not known, but the stage observed at "
+                "the files level is done"
+            )
         label = f"directory/{file}"
         if label not in read:
             raise RecordError(
@@ -577,6 +633,7 @@ def _evaluations(
         files = _files(entry.get("artifacts"), task, workdir, f"{where}: artifacts", hashed=True)
         if fragment.status == Status.BLOCKED and workdir is not None:
             raise RecordError(f"{where}: it is blocked, so it was never called, yet has a workdir")
+        _check_data(entry.get("data"), spec_entry, workdir is not None, where)
         own: dict[MetricKey, Measurement] = {}
         for index, item in enumerate(_list(entry.get("measurements"), f"{where}: measurements")):
             at = f"{where}: measurements[{index}]"
@@ -617,7 +674,7 @@ def _check_declined(entry: Mapping[str, object], fragment: _Fragment, where: str
             f"{where}: it is invalid without a workdir, which only a diagnostic whose check() "
             f"rejected the candidate is, but its message is {message!r}"
         )
-    ran = [key for key in ("measurements", "artifacts", "provenance") if entry.get(key)]
+    ran = [key for key in ("measurements", "artifacts", "provenance", "data") if entry.get(key)]
     ran += [
         key for key in ("log", "elapsed_seconds", "peak_memory_bytes") if entry.get(key) is not None
     ]
@@ -919,7 +976,8 @@ def _check_signatures(
 ) -> None:
     """Each stage that ran holds its signature (:mod:`k4opt.record.signature`), and that
     signature is what the record says the stage was made from: its definition, the geometry and
-    the stages it read, the files the problem names for it, the program it ran, the software
+    the stages it read (each by its signature and the output it read), the files the problem
+    names for it, the program it ran, the software
     and k4opt's code; its SHA-256 is that of its document. A blocked stage, and one given as a
     file, has none."""
     samples = cast(Mapping[str, Mapping[str, Any]], record["samples"])  # checked by _samples
@@ -952,8 +1010,11 @@ def _check_signatures(
             upstream = samples[need.sample]["stages"][need.name]
             if plan[need].given is not None:
                 reads[need.name] = given_identity(upstream)
-            else:
-                reads[need.name] = (upstream.get(SIGNATURE) or {}).get("sha256")
+            else:  # the file it read: the output its upstream made, or the one it reused
+                output = upstream.get("reused") or _within(upstream, "outputs").get(
+                    stage_output(need.name)
+                )
+                reads[need.name] = made_identity(upstream.get(SIGNATURE), output)
         files = part.get("files")
         if not isinstance(files, Mapping):  # it ended before it read them: its document says
             files = _within(document, "files")

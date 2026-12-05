@@ -146,7 +146,18 @@ optimize`; `observe=` in Python):
 | `none` | nothing | nothing | no |
 
 A session tries `strace` on `true` when it opens. Where it is missing or may not trace (some
-containers and batch nodes), the session takes the next level that works and warns once. The level
+containers and batch nodes), the session takes the next level that works and warns once, with one
+exception: where parameters set values in a stage's files, only the `files` level shows that the
+program opened them, so such a session is refused rather than fall back, unless a lower level is
+asked for (`--observe libraries`); it then warns that the edits are not verified, their records say
+`opened: null`, and `k4opt study show` names them for every trial that depends on them, a reused
+stage too. At the `files` level, a trace that cannot say whether such a file was opened fails its
+stage, and a session observing files reuses no output whose edits were not verified: it makes it
+again. Its own trials are not verified after the fact: a study whose trials (of any level) hold
+edits that were not verified does not resume at the `files` level, before anything runs or is
+written, since those trials would stay members of the study, told to its strategy and on its
+front, unlike the new ones; resume it with the level it was made with (`--observe libraries` or
+`none`), or start a new study. A resume at a lower level than the study's is allowed. The level
 is no part of any identity and changes no output: a program's exit status, signals and peak memory
 are its own. On a CLD job `strace` costs 3 to 4% of the wall time, mostly at start-up, and reading
 the traces about 0.2 s for a reconstruction and 0.4 s for a simulation. One real cost: under
@@ -189,7 +200,9 @@ by a relative path never vouch for anything: what is not known is taken to diffe
 
 **What it cannot show.** A decision from a file's size or time, or from whether it exists, without
 opening it; an import that failed in Python, which answers from a listing it keeps; a file the stage
-both read and wrote, which counts as its own; whatever an evaluator reads, in k4opt's own process.
+both read and wrote, which counts as its own; whatever an evaluator reads, in k4opt's own process,
+beyond the files its `data` names (which the session identifies and watches as it does the stages'
+files).
 So a complete footprint is a complete list of what was opened, not proof of every dependency. This
 is why [another study](execution.md#stages-made-once-reuse) reuses an output only on identical
 software: the footprint then guards what lies outside the identity, and is never the proof that a

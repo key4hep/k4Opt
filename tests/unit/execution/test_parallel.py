@@ -30,7 +30,6 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt import program
 from k4opt.cli import main
 from k4opt.evaluation import EvaluationContractError, load_evaluator
 from k4opt.execution import (
@@ -64,6 +63,7 @@ from tests.support.imports import FromFile
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
 from tests.support.stack import alive, eventually
 from tests.support.studies import evaluation_study
+from tests.support.tracing import needs_tracing
 
 RADIUS = "radius"
 SUPPORT = "InnerTrackerSupportCAD.shape.ref"  # cad/support.stl in the mini geometry
@@ -647,7 +647,7 @@ def test_an_exception_in_a_worker_stops_its_candidate_with_its_traceback(
     )
 
 
-@pytest.mark.skipif(program.unobservable("files") is not None, reason="strace cannot trace")
+@needs_tracing
 def test_two_stages_of_a_candidate_that_read_an_input_as_two_files_refuse_its_record(
     tmp_path: Path, marks: Path, session_of: Opener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -890,7 +890,9 @@ def test_interrupting_the_command_leaves_no_worker_nor_simulation(
     signum: signal.Signals,
 ) -> None:
     stack.install(monkeypatch, marks, **{"*": {"sleep": 600}})
-    path = os.pathsep.join([str(stack.FAKE_STACK / "python"), str(REPO), os.environ["PYTHONPATH"]])
+    path = os.pathsep.join(
+        [str(stack.FAKE_STACK / "python"), str(REPO), os.environ.get("PYTHONPATH", "")]
+    )
     command = [sys.executable, "-m", "k4opt", "evaluate", str(evaluation_study(problem))]
     command += [
         "--evaluator",

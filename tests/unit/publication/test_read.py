@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,13 @@ from k4opt.publication import (
     open_publication,
 )
 from k4opt.publication import read as read_module
-from tests.support.serve import Server, served
+from tests.support.serve import (
+    Server,
+    certificate,
+    served,
+    trickling_handshake,
+    trickling_proxy,
+)
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -115,6 +122,105 @@ def test_a_server_that_does_not_answer_is_told_apart(
     server.faults.clear()
     with pytest.raises(PublicationUnavailableError, match="just now"):
         open_publication(closed_port()).catalog()
+
+
+@pytest.mark.parametrize("fault", ["trickle", "headers"])
+def test_an_answer_that_trickles_in_ends_at_its_deadline_not_a_wait_later(
+    published: Path, server: Server, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.setattr(read_module, "DEADLINE", 0.3)
+    monkeypatch.setattr(read_module, "TIMEOUT", 0.2)  # each byte comes in time
+    server.faults[CATALOG_NAME] = fault  # 3 s in all
+    started = time.monotonic()
+    with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
+        open_publication(server.url).catalog()
+    assert time.monotonic() - started < 1.5  # its deadline, however steadily the bytes came
+
+
+def test_a_proxy_that_trickles_its_tunnel_in_ends_at_the_deadline_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(read_module, "DEADLINE", 0.3)
+    monkeypatch.setattr(read_module, "TIMEOUT", 0.2)
+    for name in ("no_proxy", "NO_PROXY", "HTTPS_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    with trickling_proxy() as proxy:
+        monkeypatch.setenv("https_proxy", proxy)
+        started = time.monotonic()
+        with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
+            open_publication("https://publication.invalid").catalog()
+    assert time.monotonic() - started < 1.5  # 3 s of tunnel, cut off at the deadline
+
+
+@pytest.fixture
+def https(published: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
+    """The publication served over HTTPS, with a certificate the reader is made to trust."""
+    import ssl
+
+    tls = certificate(tmp_path)
+    if tls is None:
+        pytest.skip("neither cryptography nor openssl can make a certificate")
+    default = ssl.create_default_context
+    monkeypatch.setattr(ssl, "create_default_context", lambda: default(cafile=str(tls[0])))
+    for name in ("https_proxy", "HTTPS_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("no_proxy", "*")
+    with served(published / "pub", tls) as running:
+        yield running
+
+
+def open_fds() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.parametrize("fault", ["trickle", "headers"])
+def test_an_answer_over_https_that_trickles_in_ends_at_its_deadline(
+    published: Path, https: Server, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    expected = (published / "s.json").read_text()
+    (entry,) = open_publication(https.url).catalog().studies  # read over TLS, and trusted
+    assert open_publication(https.url).study(entry).to_json() == expected
+    monkeypatch.setattr(read_module, "DEADLINE", 0.3)
+    monkeypatch.setattr(read_module, "TIMEOUT", 0.2)  # each byte comes in time
+    https.faults[CATALOG_NAME] = fault  # 3 s in all
+    started = time.monotonic()
+    with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
+        open_publication(https.url).catalog()
+    assert time.monotonic() - started < 1.5  # its deadline, though TLS took the connection
+
+
+def test_a_tls_handshake_that_trickles_in_ends_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(read_module, "DEADLINE", 0.3)
+    monkeypatch.setattr(read_module, "TIMEOUT", 5.0)  # which bounds a whole handshake, too
+    monkeypatch.setenv("no_proxy", "*")
+    with trickling_handshake() as url:
+        started = time.monotonic()
+        with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
+            open_publication(url).catalog()
+    assert time.monotonic() - started < 1.5
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="no /proc/self/fd to count")
+def test_reads_over_https_leave_no_descriptor_open(
+    https: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publication = open_publication(https.url)
+    publication.catalog()  # whatever is made once, made
+    before = open_fds()
+    for _ in range(10):
+        publication.catalog()
+    monkeypatch.setattr(read_module, "DEADLINE", 0.1)
+    https.faults[CATALOG_NAME] = "trickle"
+    for _ in range(5):
+        with pytest.raises(PublicationUnavailableError, match="did not arrive within"):
+            publication.catalog()
+    https.faults.clear()
+    give_up = time.monotonic() + 3  # the server's side of each connection closes in its time
+    while open_fds() > before + 2 and time.monotonic() < give_up:
+        time.sleep(0.05)
+    assert open_fds() <= before + 2  # not one more for each of the 15 reads
 
 
 def closed_port() -> str:

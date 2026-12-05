@@ -234,8 +234,12 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
        unit), the collection of each role, the tasks it `reads` (`geometry` and the sample's
        stages) and those it was `blocked_by`, its measurements with uncertainty, the artifacts it
        returned (each with its reference `gamma_10gev/calo.photon#histogram`, path, size and
-       SHA-256, taken when it returned) and its provenance, its directory (`workdir`, `null` if it
-       was not called) and the time of its `evaluate()` call (`null` if it was not called);
+       SHA-256, taken when it returned) and its provenance, the files it read beyond the stages
+       (`data`, by the name the problem gives each: a file with its `path`, size and SHA-256, a
+       directory with its `path` and the size and SHA-256 of each file in it, by its path there
+       (`files`); as the session identified them, so a study checks each trial against its own;
+       empty if it was not called), its directory (`workdir`, `null` if it was not called) and
+       the time of its `evaluate()` call (`null` if it was not called);
    - `evaluations`: those of the bindings that measure the candidate, with `roles` mapping each
      input role to its ordered producer labels (empty for cost models), otherwise recorded
      the same way;
@@ -358,7 +362,8 @@ session opens; without `domains` the candidates may take any value, so a reconst
 parameter reaches is dry-run with each candidate's own values instead. `session.defaults` holds
 the reference value of each parameter that has one (`default: geometry` read from the geometry),
 `session.unsettled` why the geometry gives none to a parameter whose default is the geometry's,
-and `session.root` the workspace root.
+`session.root` the workspace root, and `session.observe` the level its stages are observed at
+(the one asked for, or the one it fell back to).
 
 | Once, when the session opens | For every candidate, in `check()` and `evaluate()` |
 | --- | --- |
@@ -641,7 +646,9 @@ What a session reuses:
   directory, or a directory with runs at any depth: a study, and every level of a nested one,
   symlinks followed, each directory once; a `summary.json` of another program hides nothing),
   `k4opt evaluate --reuse DIR` and `k4opt optimize --reuse DIR`; a resumed study reuses the
-  stages of its own trials, at every level. Each record is read once per session, and
+  stages of its own trials, at every level: those its ledgers name, each checked to its record
+  (`session.reuse(runs, resumed=True)` takes these run directories as they are, never searched),
+  so that a link or a stray run in the study's directory is no trial of it. Each record is read once per session, and
   `reuse()` returns how many outputs it registered: none of them is hashed yet.
 
 An output is reused only if its record holds its signature, whose SHA-256 is that of its
@@ -651,7 +658,16 @@ its signature is tried, and without one the stage runs. A record is written only
 candidate ended, so nothing half written is ever reused. The reusing stage's record says
 `reused`: the record and stage that made the output, its run directory, its path there, its size
 and SHA-256, and has the same `signature`, but no `outputs` or `logs` of its own (the record that
-made it has them). Nothing is copied: the output stays in the run that made it, and the tasks
+made it has them). The run directory, and the footprint of the stage that made the output, are
+named relative to the reusing run when they are of the same study (`../trial-000003`), so a study
+moved as a whole (to EOS, another disk) still resumes; those of another study keep their absolute
+path, which marks them as not the study's own. A stage that reads another is signed by that
+stage's signature and the size and SHA-256 of the output it read
+([signatures](evaluation.md)), so what is reused was made from the very file the candidate's
+upstream stage holds. The files of a reused stage's edits whose reading was not verified are named
+too (`unverified`); a session that observes files reuses no such output, of its own candidates
+or of another study's. A study whose own trials hold such edits does not resume at the `files`
+level at all ([software](software.md#what-each-stage-used)). Nothing is copied: the output stays in the run that made it, and the tasks
 that read it read it there, watched like a file of the candidate until it ends. A reused output
 that is later deleted leaves the records that reused it as they are: they still say, by
 signature and SHA-256, what they read.

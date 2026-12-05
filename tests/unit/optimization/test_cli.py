@@ -17,6 +17,7 @@ from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF
 from tests.support.studies import optimize_problem, write_study
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import RADIUS, evaluator_from, left_running
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -38,6 +39,7 @@ def seeded(problem: Path) -> Path:
     return write_study(problem, strategy="optuna", seed=1)
 
 
+@needs_tracing
 def test_the_command_prints_each_trial_and_the_study(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
@@ -123,6 +125,7 @@ def test_a_grid_is_previewed_run_in_order_and_ends_when_exhausted(
     assert not (tmp_path / "t").exists()
 
 
+@needs_tracing
 def test_a_study_that_cannot_start_or_go_on_exits_1(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from k4opt.evaluation import (
     CandidateRejected,
@@ -134,7 +135,13 @@ def _preflight(
     for task, bound in planned:
         context = None if task.sample is None else contexts[task.sample]
         properties = {} if task.sample is None else binding.properties[task.sample]
-        requests[task] = _request(context, entries[task], bound.implementation, properties)
+        requests[task] = _request(
+            context,
+            entries[task],
+            bound.implementation,
+            properties,
+            binding.data.get(task.name, FrozenMap({})),
+        )
     declined: dict[TaskId, str] = {}
     for task, bound in planned:
         check = getattr(bound.implementation, "check", None)
@@ -198,6 +205,7 @@ def _request(
     entry: EvaluatorSpec,
     evaluator: object = None,
     properties: Mapping[str, Json] | None = None,
+    data: Mapping[str, Path] | None = None,
 ) -> EvaluationRequest:
     """The request an evaluator receives, for ``check`` and ``evaluate`` alike.
 
@@ -205,7 +213,8 @@ def _request(
     declares, each quantity in its declared unit; ``collections`` the collection of each role it
     declares; ``events`` and ``seed`` are those of the stage it reads in the sample of
     ``context``, ``None`` for an evaluation of the candidate (``context`` is ``None``), and
-    ``properties`` those of that sample.
+    ``properties`` those of that sample; ``data`` the files its entry names for it to read,
+    resolved and identified when the session opened.
     """
     events, seed = (None, None) if context is None else context.conditions(entry.stage)
     return EvaluationRequest(
@@ -214,4 +223,5 @@ def _request(
         events=events,
         seed=seed,
         properties=properties or {},
+        data=data or {},
     )

@@ -1728,6 +1728,42 @@ def test_an_input_in_a_checkout_is_published_only_as_an_input(
     assert access_in(entry, tmp_path / "pub")[patch.unit] == "on request"
 
 
+def test_evaluator_data_is_an_input_whatever_it_is_called_and_a_job_directory_is_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import os
+
+    from k4opt.software import Software
+    from k4opt.software.keep import DIRECTORY, USED, take
+
+    study = fresh(tmp_path, monkeypatch)
+    calibration = tmp_path / "calibration" / "calibration.txt"
+    job = tmp_path / "job" / "steer.py"
+    for path, text in ((calibration, "scale = 2.0\n"), (job, "x = 1\n")):
+        path.parent.mkdir()
+        path.write_text(text)
+    labels = {  # an evaluator's data called "directory", and a reconstruction's job directory
+        "evaluators.test.calibrated.data.directory/calibration.txt": calibration,
+        "samples.pi0.reconstruction.directory/steer.py": job,
+    }
+    inputs = {
+        label: {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        for label, path in labels.items()
+    }
+    taken = take(study / DIRECTORY, Software.now(dict(os.environ)), {"inputs": inputs})
+    used = json.loads((study / DIRECTORY / USED).read_text())
+    used["trials"] = dict.fromkeys(used["trials"], taken.path.name)  # they ran on it
+    (study / DIRECTORY / USED).write_text(json.dumps(used))
+    found = offer(load_results(study))
+    assert "calibration.txt" in [p.name for p in found.inputs]
+    code = found.release(code=True).pieces
+    assert "steer.py" in [p.name for p in code]
+    assert not any(b"scale = 2.0" in p.data for p in code)  # approving code releases no data
+    (data,) = found.release(inputs=["calibration.txt"]).pieces
+    assert (data.group, data.data) == ("inputs", b"scale = 2.0\n")
+
+
 def test_leaving_out_a_file_leaves_out_every_unit_that_holds_it() -> None:
     from k4opt.publication.artifacts import _left_out
 

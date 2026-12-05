@@ -12,15 +12,19 @@ snapshot must be exactly the bytes its entry names, so a partial copy is never r
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client
 import os
-import time
+import socket
+import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from k4opt import __version__
 from k4opt.optimization import OptimizationError, StudyResults
@@ -42,8 +46,10 @@ from k4opt.publication.sheet import PublishedArtifact, SoftwareSheet
 TIMEOUT = 30.0
 """Seconds a server may take to connect, and between two parts of an answer."""
 DEADLINE = 120.0
-"""Seconds a whole answer may take to arrive, however steadily it trickles in (at most one
-:data:`TIMEOUT` more, while the last part is awaited)."""
+"""Seconds a whole answer may take to arrive, however steadily it trickles in: once they are up,
+its TCP connection is shut down, whatever waits on it (a proxy's tunnel, TLS, the headers, the
+body). One that is still being made, at most :data:`TIMEOUT`, is shut down as soon as it is made;
+looking the host's name up is the system resolver's, which no deadline here bounds."""
 _CHUNK = 2**16
 
 
@@ -177,7 +183,96 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx answer is raised as it is
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+class _Deadline:
+    """The time one answer may take as a whole (:data:`DEADLINE`): once it is up, the connection
+    that brings it is shut down, which ends any read that waits on it, however little at a time a
+    server sends (a socket's timeout bounds only each wait). Each connection is watched by a
+    descriptor of its own, made with it: TLS takes the descriptor it was made with, not the
+    connection, and shutting either down shuts the connection down. Started and stopped as a
+    context, which closes those descriptors."""
+
+    def __init__(self, seconds: float) -> None:
+        self.expired = False
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._timer = threading.Timer(seconds, self._expire)
+        self._timer.daemon = True
+
+    def __enter__(self) -> _Deadline:
+        self._timer.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._timer.cancel()
+        with self._lock:
+            for each in self._sockets:
+                each.close()
+            self._sockets.clear()
+
+    def watch(self, made: socket.socket) -> None:
+        """Shut ``made``, a connection just made, down when the time is up: at once if it is.
+        Raises :class:`OSError` if it cannot be watched."""
+        held = made.dup()  # the connection, whatever takes ``made``'s own descriptor
+        with self._lock:
+            self._sockets.append(held)
+            if self.expired:
+                _shut(held)
+
+    def _expire(self) -> None:
+        with self._lock:
+            self.expired = True
+            for each in self._sockets:
+                _shut(each)
+
+    def opener(self) -> urllib.request.OpenerDirector:
+        """An opener whose connections are watched, which follows no redirect."""
+        watch = self.watch
+
+        def watched(connection: http.client.HTTPConnection) -> None:
+            # the TCP connection, watched as soon as it is made: before a proxy's tunnel is
+            # negotiated over it and TLS is, each of which a server could make last
+            # http.client makes it with the instance's own ``_create_connection``
+            made: Callable[..., socket.socket] = vars(connection)["_create_connection"]
+
+            def create(*args: Any, **kwargs: Any) -> socket.socket:
+                sock = made(*args, **kwargs)
+                try:
+                    watch(sock)
+                except OSError:
+                    sock.close()
+                    raise
+                return sock
+
+            vars(connection)["_create_connection"] = create
+
+        class Http(http.client.HTTPConnection):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                watched(self)
+
+        class Https(http.client.HTTPSConnection):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                watched(self)
+
+        class HttpHandler(urllib.request.HTTPHandler):
+            def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+                return self.do_open(Http, req)
+
+        class HttpsHandler(urllib.request.HTTPSHandler):
+            def __init__(self) -> None:
+                self.tls = ssl.create_default_context()  # certificates and host name verified
+                super().__init__(context=self.tls)
+
+            def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+                return self.do_open(Https, req, context=self.tls)
+
+        return urllib.request.build_opener(_NoRedirect, HttpHandler, HttpsHandler)
+
+
+def _shut(made: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        made.shutdown(socket.SHUT_RDWR)
 
 
 class _Http:
@@ -199,21 +294,20 @@ class _Http:
                 "User-Agent": f"k4opt/{__version__}",
             },
         )
+        late = f"{url} did not arrive within {DEADLINE:g} s"
+        parts: list[bytes] = []
+        size = 0
+        deadline = _Deadline(DEADLINE)
         try:
-            deadline = time.monotonic() + DEADLINE
-            with _OPENER.open(request, timeout=TIMEOUT) as response:
-                parts: list[bytes] = []
-                size = 0
-                while size <= limit:
-                    if time.monotonic() > deadline:
-                        raise PublicationUnavailableError(
-                            f"{url} did not arrive within {DEADLINE:g} s ({size} bytes so far)"
-                        )
+            with deadline, deadline.opener().open(request, timeout=TIMEOUT) as response:
+                while size <= limit and not deadline.expired:
                     part: bytes = response.read(min(_CHUNK, limit + 1 - size))
                     if not part:
                         break
                     parts.append(part)
                     size += len(part)
+                if deadline.expired:  # cut short by it: what came is not the whole
+                    raise PublicationUnavailableError(f"{late} ({size} bytes so far)")
                 data = b"".join(parts)
         except urllib.error.HTTPError as exc:
             exc.close()  # an error answer holds its connection too
@@ -228,6 +322,8 @@ class _Http:
                 raise PublicationUnavailableError(f"{url}: the server answers {exc.code}") from None
             raise PublicationError(f"{url}: the server answers {exc.code} {exc.reason}") from None
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            if deadline.expired:  # the connection it shut down
+                raise PublicationUnavailableError(f"{late} ({size} bytes so far)") from None
             reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
             raise PublicationUnavailableError(f"{url} cannot be read just now: {reason}") from None
         if len(data) > limit:

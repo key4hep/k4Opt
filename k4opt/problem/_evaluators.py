@@ -39,6 +39,7 @@ _KEYS = (
     "roles",
     "required",
     "timeout",
+    "data",
 )
 _OWN = ("settings", "collections")  # what a sample of a binding may give of its own
 
@@ -106,6 +107,7 @@ def _binding(binding: str, raw: object, path: str, samples: list[str]) -> list[E
     roles = _roles(m["roles"], f"{path}.roles") if "roles" in m else {}
     required = _required(m["required"], f"{path}.required") if "required" in m else False
     timeout = _seconds(m["timeout"], f"{path}.timeout") if "timeout" in m else None
+    data = _data(m["data"], f"{path}.data") if "data" in m else {}
     implementation = (
         _implementation(m["implementation"], f"{path}.implementation")
         if "implementation" in m
@@ -126,6 +128,7 @@ def _binding(binding: str, raw: object, path: str, samples: list[str]) -> list[E
             timeout=timeout,
             implementation=implementation,
             version=version,
+            data=data,
         )
 
     if not isinstance(m.get("samples"), Mapping):
@@ -166,6 +169,26 @@ def _settings(raw: object, path: str) -> dict[str, Json]:
 def _collections(raw: object, path: str) -> dict[str, str]:
     roles = _mapping(raw, path, tuple(raw) if isinstance(raw, Mapping) else ())
     return {role: _text(name, f"{path}.{role}") for role, name in roles.items()}
+
+
+_DATA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _data(raw: object, path: str) -> dict[str, str]:
+    """The files an evaluator reads beyond the stages it is given, by the name it reads each under
+    (``request.data[name]``): a file or a directory, written as a reconstruction's ``data`` is
+    (relative to the workspace root, absolute, ``~`` or ``$VARIABLE``)."""
+    named = _mapping(raw, path, tuple(raw) if isinstance(raw, Mapping) else ())
+    found = {}
+    for name, value in named.items():
+        if not isinstance(name, str) or not _DATA_NAME.fullmatch(name):
+            raise _fail(path, f"{_show(name)} must be a name: letters, digits and '_'")
+        text = _text(value, f"{path}.{name}")
+        why = check_reference(text, external=True)
+        if why is not None:
+            raise _fail(f"{path}.{name}", why)
+        found[name] = text
+    return found
 
 
 _MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")

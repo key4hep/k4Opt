@@ -64,7 +64,7 @@ color off.
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no `implementation`, as for `k4opt evaluate` (repeatable) |
 | `--resume` | continue the study in `DIR` (see [Resuming](#resuming-a-study)) with the same study: its problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
 | `--workers N\|auto\|inline` | run the tasks in N worker processes, up to N at once, of one trial and of several; a simulation on several threads holds as many; `auto`: as many as the processors this process may use ([Trials at once](#trials-at-once---workers)). Default 1: one trial after another, each task in turn in one worker, so that an evaluator that crashes or is killed for its memory fails only its trial; if it does so twice in a row (N + 1 worker deaths), the study stops ([execution](execution.md#execution-inline-or-in-worker-processes)), as it would for any task that cannot run. `inline`: in this process, to debug, where such a crash ends the study (`--resume` continues it). Not part of the study: a resume may give another one |
-| `--observe files\|libraries\|none` | how closely each stage's program is watched ([software](software.md#what-each-stage-used)). Default `files`: under `strace`, which another study needs to reuse an output. Not part of the study |
+| `--observe files\|libraries\|none` | how closely each stage's program is watched ([software](software.md#what-each-stage-used)). Default `files`: under `strace`, which another study needs to reuse an output. Not part of the study, but a study whose trials hold values set in files that were not shown to be read does not resume at `files` ([software](software.md#what-each-stage-used)) |
 
 The exit status is 0 once every trial asked for has ended, even if candidates were `invalid` or
 `failed`. It is 1 if the study cannot start or resume, a trial stops it, or it is interrupted,
@@ -1612,8 +1612,17 @@ Better and worse follow each objective's direction. An amount is a share of the 
 value (`0.05`: 5 %), or with `relative=False` in the objective's unit, which a reference value
 of zero needs. By default a difference within the uncertainty of the two values (each trial's,
 added in quadrature) counts as none: a trial must improve beyond its uncertainty to improve at
-all, and worsening within it is no worsening, so that a trade-off is never decided by noise;
-`within_uncertainty=False` compares the values as they are. It refuses (`OptimizationError`) a
+all, and worsening within it is no worsening, so that a trade-off is not decided by noise;
+`within_uncertainty=False` compares the values as they are.
+
+Adding the uncertainties in quadrature takes the two values to be independent. Trials may share
+simulated events (those that vary only the reconstruction read the same file) or a random seed
+(the study's), so their measurements can be correlated, and the uncertainty of their difference
+(σ² = σ²<sub>A</sub> + σ²<sub>B</sub> − 2ρσ<sub>A</sub>σ<sub>B</sub>) can then be smaller
+(ρ > 0) or larger (ρ < 0) than the sum says. The same seed need not give the same events either,
+once a geometry changes how the simulation draws its random numbers. k4opt does not estimate the
+correlation: the comparison is an approximation for looking through results, not a significance
+test. It refuses (`OptimizationError`) a
 reference without objective values, an objective the study does not have, two rules on one, and
 a negative amount. It decides nothing of the study: it is a question asked of its results, which
 the [dashboard](dashboard.md) asks in its Trade-offs tab.

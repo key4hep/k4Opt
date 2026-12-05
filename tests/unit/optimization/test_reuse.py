@@ -18,6 +18,7 @@ from k4opt.optimization._show import render_trial
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count
 from tests.support.studies import budget, optimize_problem
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import GUN, summary
 
 
@@ -87,6 +88,35 @@ def test_the_trials_of_a_study_reuse_its_one_simulation_also_after_a_resume(
     assert [t.status for t in load_results(output).trials] == ["valid"] * 5
 
 
+def test_a_resume_reuses_its_own_trials_not_a_study_linked_into_its_directory(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    _optimize(analysis_problem, tmp_path / "a", 1, seed=1)
+    _optimize(analysis_problem, tmp_path / "b", 1, seed=1)
+    assert len(fake.calls) == 2  # another study: nothing of a was given to b
+    made = summary(tmp_path / "b", 0)["samples"]["gamma"]["stages"]["simulation"]
+    (tmp_path / "b" / "trial-000000" / made["outputs"]["events"]["path"]).unlink()
+    (tmp_path / "b" / "elsewhere").symlink_to(tmp_path / "a")  # a's trials, in b's directory
+    _optimize(analysis_problem, tmp_path / "b", 1, resume=True)
+    assert len(fake.calls) == 3  # simulated again: a's simulation is no trial of b
+    assert _reused(tmp_path / "b", 1) is None
+
+
+def test_a_study_moved_after_a_resume_resumes_again(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    _optimize(analysis_problem, tmp_path / "s", 1, seed=1)
+    _optimize(analysis_problem, tmp_path / "s", 1, resume=True)  # trial 1 reuses trial 0's
+    (tmp_path / "s").rename(tmp_path / "moved")
+    moved = _optimize(analysis_problem, tmp_path / "moved", 1, resume=True)
+    assert [t.status for t in moved.trials] == ["valid"] * 3
+    assert len(fake.calls) == 1  # what the study made still serves where it is now
+    assert _reused(tmp_path / "moved", 1)["run_dir"] == "../trial-000000"  # type: ignore[index]
+    assert _reused(tmp_path / "moved", 2)["run_dir"] == "../trial-000000"  # type: ignore[index]
+
+
 def test_a_stage_that_reused_an_output_ran_nothing_and_has_no_time(
     tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -98,6 +128,7 @@ def test_a_stage_that_reused_an_output_ran_nothing_and_has_no_time(
     assert ["gamma/simulation" in t.stage_seconds for t in results.trials] == [True, False, False]
 
 
+@needs_tracing
 def test_a_study_reuses_what_another_one_it_is_given_made(
     tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -119,6 +150,7 @@ def private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+@needs_tracing
 def test_a_trial_says_what_its_stages_used_and_a_published_study_does_not(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -133,6 +165,7 @@ def test_a_trial_says_what_its_stages_used_and_a_published_study_does_not(
     assert str(private) not in public and "undeclared" not in public
 
 
+@needs_tracing
 def test_a_study_refuses_an_output_of_another_whose_input_changed(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -144,6 +177,7 @@ def test_a_study_refuses_an_output_of_another_whose_input_changed(
     assert f"{private} changed" in stage["not_reused"]
 
 
+@needs_tracing
 def test_a_study_watches_what_its_stages_read_while_it_runs(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -155,6 +189,7 @@ def test_a_study_watches_what_its_stages_read_while_it_runs(
         _optimize(analysis_problem, tmp_path / "s", 3, seed=1, progress=changed)
 
 
+@needs_tracing
 def test_a_study_whose_input_changed_is_not_resumed(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -168,6 +203,7 @@ def test_a_study_whose_input_changed_is_not_resumed(
     assert len(load_results(output).trials) == 2  # nothing added
 
 
+@needs_tracing
 @pytest.mark.parametrize(
     ("statistics", "reused"),
     [

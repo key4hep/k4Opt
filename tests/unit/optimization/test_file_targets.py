@@ -12,14 +12,17 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.execution import _session
 from k4opt.frozen import thaw
 from k4opt.optimization import OptimizationError, load_results
 from k4opt.optimization._identity import compared, differences
 from k4opt.publication import local_paths, publish
 from tests.support import simulation
+from tests.support.common import tree_digest
 from tests.support.evaluators import reco_cells
 from tests.support.stack import install_k4run
 from tests.support.studies import optimize_problem
+from tests.support.tracing import OBSERVE, needs_tracing
 from tests.unit.optimization.conftest import GUN, RADIUS, document, problem_document, summary
 
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
@@ -88,11 +91,13 @@ def run(problem: Path, output: Path, grid: dict[str, list[Any]], **more: Any) ->
     trials = 1
     for values in grid.values():
         trials *= len(values)
+    more.setdefault("observe", OBSERVE)
     return optimize_problem(
         problem, [reco_cells()], output, trials=trials, strategy="grid", grid=grid, **more
     )
 
 
+@needs_tracing
 def test_a_study_of_values_in_files_simulates_once_and_identifies_them(
     tmp_path: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -133,7 +138,7 @@ def test_a_resume_is_refused_after_the_job_s_settings_changed(
     settings = tmp_path / "CLDConfig" / SETTINGS
     settings.write_text(XML.replace("1.5", "1.7"))
     with pytest.raises(OptimizationError, match=f"directory/{SETTINGS}"):
-        optimize_problem(path, [reco_cells()], output, more=3, resume=True)
+        optimize_problem(path, [reco_cells()], output, more=3, resume=True, observe=OBSERVE)
 
 
 def test_the_identity_holds_where_each_value_is_and_tells_another_apart() -> None:
@@ -168,6 +173,7 @@ def test_an_inner_level_that_tunes_values_in_files_shares_each_simulation(
         trials=2,
         strategy="grid",
         grid={RADIUS: [300.0, 450.0], "cut": [1.0, 2.0]},
+        observe=OBSERVE,
     )
     assert [trial.status for trial in results.trials] == ["valid", "valid"]
     # for each radius one simulation its two inner trials share, and one of the top level, on
@@ -181,3 +187,29 @@ def test_an_inner_level_that_tunes_values_in_files_shares_each_simulation(
         for each in inner
     }
     assert cuts >= {"1.0", "2.0"}
+
+
+def test_a_resume_observing_files_is_refused_where_earlier_trials_were_not(
+    tmp_path: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = problem(tmp_path)
+    output = tmp_path / "study"
+    grid = {RADIUS: [450.0], "cut": [1.0, 2.0, 3.0]}
+    optimize_problem(
+        path, [reco_cells()], output, trials=2, strategy="grid", grid=grid, observe="none"
+    )
+    edited = summary(output, 0)["samples"]["gamma"]["stages"]["reconstruction"]["edited"]
+    assert edited[SETTINGS]["opened"] is None  # whether k4run read it is not known
+    before = tree_digest(output)
+    with monkeypatch.context() as patched:
+        patched.setattr(_session, "unobservable", lambda level: None)  # strace can trace
+        with pytest.raises(
+            OptimizationError,
+            match=r"trials trial-000000 \(gamma/reconstruction: .*Settings\.xml\); trial-000001 "
+            r".*--observe libraries or --observe none\), or start a new study",
+        ):
+            optimize_problem(path, [reco_cells()], output, more=1, resume=True, observe="files")
+    assert tree_digest(output) == before  # nothing written, nothing run
+    # as the study was made: its trials are held to what it observed of them
+    results = optimize_problem(path, [reco_cells()], output, more=1, resume=True, observe="none")
+    assert len(results.trials) == 3

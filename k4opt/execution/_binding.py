@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -337,6 +338,9 @@ class _Binding:
     edits: tuple[Resolved, ...] = ()
     # the constraints of every judging, whose metrics' units a valid result must have
     constraints: tuple[Constraint, ...] = ()
+    # the files each binding's evaluator reads beyond the stages (its data), by name, resolved
+    # once, when the session opened: those it identified
+    data: Mapping[str, Mapping[str, Path]] = FrozenMap({})
 
     @property
     def plan(self) -> Plan:
@@ -482,7 +486,26 @@ def _bind_problem(
         ),
         edits,
         tuple(dict.fromkeys(c for each in criteria for c in each.constraints)),
+        FrozenMap({entry.binding: _evaluator_data(entry, root) for entry in spec.evaluators}),
     )
+
+
+def _evaluator_data(entry: EvaluatorSpec, root: Path | None) -> FrozenMap[str, Path]:
+    """The absolute path of each file or directory the ``data`` of ``entry`` names, by name: a
+    relative one from the workspace ``root``, ``~`` and ``$VARIABLE`` expanded as they are now.
+    Raises :class:`EvaluationContractError` for one that is not there."""
+    found = {}
+    for name, value in entry.data.items():
+        path = Path(os.path.expandvars(os.path.expanduser(value)))
+        if not path.is_absolute():
+            path = (root or Path.cwd()) / path
+        path = Path(os.path.abspath(path))
+        if not path.exists():
+            raise EvaluationContractError(
+                f"evaluators.{entry.binding}.data.{name}: {path} is no file or directory"
+            )
+        found[name] = path
+    return FrozenMap(found)
 
 
 def _edits(

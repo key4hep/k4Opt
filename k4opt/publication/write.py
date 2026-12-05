@@ -6,8 +6,10 @@ read and checked into a publication directory: the snapshot
 written whole and never over another file, the files its author approved
 (:class:`~k4opt.publication.Release`), its software sheet, then the study's entry in
 ``catalog.json``, replaced whole under ``.catalog.lock``. A reader of the directory sees the catalog
-before or after, and every file a catalog names is complete before it is named. The study directory
-is only read.
+before or after, and every file a catalog names is complete before it is named. The new catalog is
+made and checked as a reader reads it (its size too) before anything is written, and its
+replacement is the commit: a publication that fails before it leaves no file of its own, and none
+that a catalog names is ever removed. The study directory is only read.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
 from k4opt.publication.catalog import (
     CATALOG_NAME,
+    MAX_CATALOG_BYTES,
     MAX_SHEET_BYTES,
     MAX_SNAPSHOT_BYTES,
     Catalog,
@@ -143,6 +146,10 @@ def publish(
             software: Snapshot | None = sheet[0]
         else:  # its JSON form says nothing of its software: what was published of it stays
             software = current.software if same and current is not None else None
+        entry = replace(current if same and current is not None else entry, software=software)
+        # made and checked as a reader reads it before any file is written: a catalog no reader
+        # would read is never written, nor anything it would have named
+        text = None if entry == current else _checked_catalog(catalog.with_entry(entry), results)
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
             _write_once(directory / snapshot.path, data, written)
@@ -150,23 +157,54 @@ def publish(
                 _write_once(directory / artifact.path, content, written)
             if sheet is not None:
                 _write_once(directory / sheet[0].path, sheet[1], written)
-            if same and current is not None:
-                if current.software == software:
-                    return current
-                entry = replace(current, software=software)
-            else:
-                entry = replace(entry, software=software)
-            _replace_catalog(directory, catalog.with_entry(entry))
+            if text is None:  # the state and software it holds already
+                return entry
+            _replace_catalog(directory, text)
         except BaseException:
-            for made_now in written:
-                made_now.unlink(missing_ok=True)
+            # the catalog is the commit: once it names the files, they stay, whatever comes after
+            # (an interruption as the call returns); only those of a catalog not written go
+            if text is None or not _committed(directory, text):
+                for made_now in written:
+                    made_now.unlink(missing_ok=True)
             raise
     return entry
 
 
-def _replace_catalog(directory: Path, catalog: Catalog) -> None:
+def _checked_catalog(catalog: Catalog, results: StudyResults) -> bytes:
+    """The bytes of ``catalog``, the publication's with the entry of ``results``, checked as a
+    reader checks a catalog (:meth:`Catalog.from_json`, its size included). Raises
+    :class:`PublicationError` for one a reader would refuse."""
+    data = catalog.to_json().encode()
+    if len(data) > MAX_CATALOG_BYTES:
+        raise PublicationError(
+            f"with study {results.name}, the catalog would be {len(data)} bytes, more than the "
+            f"{MAX_CATALOG_BYTES} a reader reads, so no study of the publication could be read "
+            "any more; nothing was published: publish it in another publication"
+        )
     try:
-        jsonio.replace(directory / CATALOG_NAME, catalog.to_json())
+        Catalog.from_json(data)
+    except PublicationError as exc:
+        raise PublicationError(
+            f"with study {results.name}, a reader would refuse the catalog ({exc}); nothing was "
+            "published"
+        ) from None
+    return data
+
+
+def _committed(directory: Path, text: bytes) -> bool:
+    """Whether the catalog of the publication in ``directory`` is ``text``, or may be: one that
+    cannot be read now is taken to be, so that no file it may name is removed."""
+    try:
+        return (directory / CATALOG_NAME).read_bytes() == text
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _replace_catalog(directory: Path, text: bytes) -> None:
+    try:
+        jsonio.replace(directory / CATALOG_NAME, text)
     except OSError as exc:
         raise PublicationError(f"cannot write {directory / CATALOG_NAME}: {exc}") from exc
 

@@ -115,7 +115,10 @@ class EvaluationRequest:
     ``properties`` are those the problem gives the sample it measures (a cross section, say): facts
     k4opt records but never reads. ``roles`` holds what each role of a combined evaluator reads, a
     tuple of :class:`RoleInput` by role, and nothing for ``check()``, which runs before anything
-    exists to read.
+    exists to read. ``data`` holds the files the problem names for the evaluator to read beyond the
+    stages (its entry's ``data``: a calibration, a reference, a model), by name, as absolute paths:
+    the session identified each by content when it opened and stops if one changes, so an
+    evaluator reads such a file here, never at a path of its own.
 
     Every field is optional so that a toy evaluator needs little setup.
     """
@@ -128,6 +131,7 @@ class EvaluationRequest:
     seed: int | None = None
     properties: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     roles: Mapping[str, tuple[RoleInput, ...]] = field(default_factory=lambda: FrozenMap({}))
+    data: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}))
 
     def read(self, stage: str, collection: str, value_type: str) -> Iterator[Any]:
         """The collection ``collection`` of each event of the file that ``stage`` produced.
@@ -160,6 +164,7 @@ class EvaluationRequest:
                 raise EvaluationContractError(f"roles[{role!r}] must be a tuple of RoleInput")
             roles[role] = items
         object.__setattr__(self, "roles", FrozenMap(roles))
+        object.__setattr__(self, "data", _paths(self.data, "data"))
 
 
 def _conditions(events: object, seed: object) -> None:

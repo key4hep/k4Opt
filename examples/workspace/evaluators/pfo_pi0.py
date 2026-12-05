@@ -27,22 +27,38 @@ def key(particle):
 
 
 def calorimeter_share(weight):
-    """The fraction of a reconstructed particle's calorimeter energy that a generated particle
-    deposited, as CLD's RecoMCTruthLinker encodes it in the link's weight:
-    10000 * int(1000 * calorimeter share) + int(1000 * track share)."""
-    return (int(weight) // 10000) / 1000
+    """The share of a reconstructed particle's calorimeter energy that a generated particle
+    deposited, in thousandths, as CLD's RecoMCTruthLinker encodes it in the link's weight:
+    10000 * int(1000 * calorimeter share) + int(1000 * track share). Whole numbers, so that
+    shares added up compare exactly: two photons that gave as much are a tie."""
+    return int(weight) // 10000
 
 
-def origin(particle, photons):
-    """The photon of ``photons`` (by key) that ``particle`` descends from, ``None`` if none: the
-    showers' electrons that the simulation kept descend from their photon."""
-    seen = set()
-    while key(particle) not in photons:
-        if key(particle) in seen or not len(particle.getParents()):
-            return None
-        seen.add(key(particle))
-        particle = particle.getParents()[0]
-    return key(particle)
+def origins(particle, photons):
+    """The photons of ``photons`` (by key) that ``particle`` descends from, through any of its
+    parents: the showers' electrons that the simulation kept descend from their photon. One that
+    descends from both photons of a pion is of neither alone."""
+    found, seen, todo = set(), set(), [particle]
+    while todo:
+        each = todo.pop()
+        if key(each) in seen:
+            continue
+        seen.add(key(each))
+        if key(each) in photons:
+            found.add(key(each))
+        else:
+            todo.extend(each.getParents())
+    return found
+
+
+def main_origin(shares):
+    """The generated photon that gave a reconstructed photon most of its calorimeter energy, from
+    the ``shares`` of each; ``None`` if none gave it any, or two gave it as much."""
+    most = max(shares.values(), default=0)
+    if most <= 0:
+        return None
+    first = [source for source, share in shares.items() if share == most]
+    return first[0] if len(first) == 1 else None
 
 
 class PfoPi0(Evaluator):
@@ -79,18 +95,18 @@ class PfoPi0(Evaluator):
                 continue
             wanted = {key(p) for p in photons}
             found = [p for p in event.pfos if p.getPDG() == PHOTON and p.getEnergy() >= threshold]
-            # the generated photon that gave each reconstructed photon most of its energy
+            # the generated photon that gave each reconstructed photon most of its calorimeter
+            # energy: a link of a track's energy alone gives it none, and a particle of both
+            # photons' showers is of neither
             shares = {}
             for link in event.links:
-                source = origin(link.getTo(), wanted)
-                if source is not None:
+                share = calorimeter_share(link.getWeight())
+                sources = origins(link.getTo(), wanted)
+                if share > 0 and len(sources) == 1:
                     by = shares.setdefault(key(link.getFrom()), {})
-                    by[source] = by.get(source, 0.0) + calorimeter_share(link.getWeight())
-            main = {
-                max(shares[key(p)].items(), key=lambda item: item[1])[0]
-                for p in found
-                if shares.get(key(p))
-            }
+                    (source,) = sources
+                    by[source] = by.get(source, 0) + share
+            main = {main_origin(shares.get(key(p), {})) for p in found} - {None}
             # resolved: each generated photon is the main origin of a reconstructed photon of its
             # own; two fragments of one photon do not count, however many there are
             resolved.append(1.0 if main == wanted else 0.0)

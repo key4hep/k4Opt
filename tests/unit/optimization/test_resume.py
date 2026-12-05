@@ -26,6 +26,7 @@ import optuna
 from k4opt.evaluation import load_evaluator
 from k4opt.optimization import OptimizationError, _trials, load_results
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter
+from k4opt.optimization._study import check_record
 from k4opt.usercode import source_of
 from tests.support import simulation
 from tests.support.common import git, git_checkout, requires_git, tree_digest
@@ -35,6 +36,7 @@ from tests.support.imports import FromFile
 from tests.support.problems import add_targets
 from tests.support.software import VIEW, lcg_view, republish
 from tests.support.studies import budget, optimize_problem
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import (
     RADIUS,
     TRADE,
@@ -566,6 +568,7 @@ def test_a_study_does_not_resume_with_other_artifacts_declared(
         run(problem, output, 1, resume=True, evaluators=[other])
 
 
+@needs_tracing
 def test_location_is_not_identity(
     tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1044,6 +1047,47 @@ def test_a_file_the_problem_names_that_changes_during_a_study_stops_it(
         run(file_problem, tmp_path / "s", 3, seed=1, evaluators=[sizes], progress=change)
     assert endings(tmp_path / "s") == ["recorded", "error"]
     assert not (tmp_path / "s" / "trial-000001").exists()
+
+
+OTHER_DATA = r"'test\.trade_off' read other data .*: calibration"
+
+
+def test_a_trial_record_of_other_evaluator_data_than_the_study_is_refused(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    calibration = tmp_path / "calibration.txt"
+    calibration.write_text("2.0")
+    data = {"calibration": str(calibration)}
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "version": "1", "data": data}])
+    output = tmp_path / "s"
+    run(problem, output, 1, seed=1)
+    study, record = json.loads((output / "study.json").read_text()), summary(output, 0)
+    held = record["evaluations"]["test.trade_off"]["data"]["calibration"]
+    assert (held["path"], held["bytes"]) == (str(calibration), 3)
+    check_record(study, record, 0, record["candidate"])  # the study's own
+    held["sha256"] = hashlib.sha256(b"7.0").hexdigest()  # evaluated with another calibration
+    with pytest.raises(OptimizationError, match=OTHER_DATA):
+        check_record(study, record, 0, record["candidate"])
+    del record["evaluations"]["test.trade_off"]["data"]["calibration"]
+    with pytest.raises(OptimizationError, match=OTHER_DATA):
+        check_record(study, record, 0, record["candidate"])
+
+
+def test_the_data_of_a_binding_named_like_the_data_of_another_is_its_own(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    # `test.trade_off.data.other` is a binding of its own, not data `other` of `test.trade_off`
+    calibration = tmp_path / "calibration.txt"
+    calibration.write_text("2.0")
+    data = {"calibration": str(calibration)}
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "version": "1", "data": data}])
+    output = tmp_path / "s"
+    run(problem, output, 1, seed=1)
+    study, record = json.loads((output / "study.json").read_text()), summary(output, 0)
+    identity = study["inputs"]["evaluators.test.trade_off.data.calibration"]
+    for label in ("data.x", "data.x/a.txt", "data.calibration/a.data.b"):
+        study["inputs"][f"evaluators.test.trade_off.data.other.{label}"] = identity
+    check_record(study, record, 0, record["candidate"])
 
 
 SAMPLE_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {

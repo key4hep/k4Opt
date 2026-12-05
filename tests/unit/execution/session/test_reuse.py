@@ -21,6 +21,7 @@ from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
 from tests.support.software import lcg_view, republish
 from tests.support.stack import alive, eventually
+from tests.support.tracing import needs_tracing
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
 
 SIMULATION = "samples/gamma/stages/simulation"
@@ -50,7 +51,7 @@ def test_a_candidate_whose_simulation_was_made_already_reuses_it(
     assert reused["reused"] == {
         "record": first.summary["id"],
         "task": "gamma/simulation",
-        "run_dir": str(tmp_path / "a"),
+        "run_dir": "../a",  # of the same session: where it is from b's run directory
         "path": events["path"],
         "bytes": events["bytes"],
         "sha256": events["sha256"],
@@ -92,6 +93,7 @@ def test_a_source_that_changed_or_went_is_simulated_again(
     assert "reused" not in simulated(summary(tmp_path / "b"))
 
 
+@needs_tracing
 def test_a_session_reuses_what_the_records_it_is_given_made(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -239,6 +241,7 @@ def test_a_candidate_that_reused_what_one_not_published_made_is_not_published(
     assert not (tmp_path / "b" / SUMMARY_NAME).exists()  # it would name a record that is not
 
 
+@needs_tracing
 def test_a_stage_of_the_same_path_with_another_build_is_not_reused(
     tmp_path: Path,
     problem_file: Path,
@@ -321,6 +324,7 @@ def test_a_record_that_claims_a_reuse_it_could_not_have_made_is_refused(
             CheckedRecord.from_summary(session.spec, data)
 
 
+@needs_tracing
 def test_k4opt_evaluate_reuses_the_runs_it_is_given(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -537,6 +541,7 @@ def test_a_failure_while_waiting_stages_are_settled_stops_only_its_own_candidate
 # --- recorded outputs: found at any depth, read once, hashed when reused --------------------------
 
 
+@needs_tracing
 def test_a_directory_is_searched_for_runs_at_any_depth(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -553,6 +558,7 @@ def test_a_directory_is_searched_for_runs_at_any_depth(
     assert simulated(summary(tmp_path / "c"))["reused"]["record"] == first.summary["id"]
 
 
+@needs_tracing
 def test_a_directory_searched_before_a_run_in_it_ended_is_searched_again(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -568,6 +574,7 @@ def test_a_directory_searched_before_a_run_in_it_ended_is_searched_again(
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
 
+@needs_tracing
 @pytest.mark.parametrize("change", ["rewritten", "removed"])
 def test_a_recorded_output_that_changed_gives_way_to_another_of_its_signature(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, change: str
@@ -615,6 +622,7 @@ def test_a_recorded_output_that_changed_is_never_reused(
     assert "reused" not in simulated(summary(tmp_path / "b"))
 
 
+@needs_tracing
 def test_a_summary_of_another_program_hides_no_run_below_it(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -629,6 +637,7 @@ def test_a_summary_of_another_program_hides_no_run_below_it(
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
 
+@needs_tracing
 def test_a_run_reached_through_symlinks_is_found_once_and_a_loop_ends(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -648,6 +657,7 @@ def test_a_run_reached_through_symlinks_is_found_once_and_a_loop_ends(
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
 
+@needs_tracing
 def test_a_recorded_output_out_of_reach_for_a_while_serves_again_once_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
@@ -667,6 +677,7 @@ def test_a_recorded_output_out_of_reach_for_a_while_serves_again_once_back(
     assert simulated(summary(tmp_path / "c"))["reused"]["run_dir"] == str(tmp_path / "a")
 
 
+@needs_tracing
 def test_a_run_read_through_a_symlink_is_not_read_again_where_it_leads(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:

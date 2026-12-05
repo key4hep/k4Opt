@@ -85,12 +85,49 @@ def _stage(task: Task, result: TaskResult, stage: Stage, run_dir: Path) -> dict[
     )
 
 
+def _identity(identity: Mapping[str, Json] | None) -> dict[str, object]:
+    """``{bytes, sha256}`` of a file the session identified; both ``null`` for one it could not
+    read."""
+    return {key: None if identity is None else identity.get(key) for key in ("bytes", "sha256")}
+
+
+def _data(
+    binding: str, data: Mapping[str, Path], identified: Mapping[str, Mapping[str, Json] | None]
+) -> dict[str, object]:
+    """What the evaluator of ``binding`` read beyond the stages (``data``, its request's), by
+    name, as the session identified it when it opened (``identified``, by where each file is
+    named: ``evaluators.<binding>.data.<name>``, each file of a directory as ``.../<name>/<file>``)
+    and found it unchanged when the candidate was recorded: a file by its path, size and SHA-256;
+    a directory by its path and the size and SHA-256 of each file in it, by its path in it."""
+    found: dict[str, object] = {}
+    for name, path in data.items():
+        label = f"evaluators.{binding}.data.{name}"
+        if label in identified:
+            found[name] = {"path": str(path)} | _identity(identified[label])
+            continue
+        prefix = f"{label}/"
+        found[name] = {
+            "path": str(path),
+            "files": {
+                inner.removeprefix(prefix): _identity(identity)
+                for inner, identity in identified.items()
+                if inner.startswith(prefix)
+            },
+        }
+    return found
+
+
 def _evaluation(
-    task: Task, result: TaskResult, entry: EvaluatorSpec, run_dir: Path
+    task: Task,
+    result: TaskResult,
+    entry: EvaluatorSpec,
+    run_dir: Path,
+    identified: Mapping[str, Mapping[str, Json] | None],
 ) -> dict[str, object]:
     """One evaluation's own part of the summary: nothing of the stages it shares, nor of its
     implementation, which ``implementations`` records by binding, nor of what its roles read,
-    which is recorded by the tasks that made it."""
+    which is recorded by the tasks that made it; what it read beyond them (its ``data``,
+    identified as :func:`_data` says) if it was called, nothing if it was not."""
     record = result.record
     assert record is not None  # every binding has one, a blocked one too
     outcome, request = record.result, record.request
@@ -109,6 +146,8 @@ def _evaluation(
         ],
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
         "provenance": thaw(outcome.provenance),
+        # the files it read beyond the stages, as the session identified them; none unless called
+        "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
         # its own directory, made just before it was called; none if it was not
         "workdir": None if request.workdir is None else task.directory,
         # what it printed while it was called in a worker process; none in the caller's process
@@ -135,6 +174,8 @@ def assemble(
     statistics: Statistics,
     replicate: int = 0,
     judging: Judging | None = None,
+    *,
+    identified: Mapping[str, Mapping[str, Json] | None],
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
@@ -155,7 +196,10 @@ def assemble(
     were made for its criteria, and whether the problem's other
     evaluations ran as diagnostics (:func:`~k4opt.problem.plan.judged_plan`). The record holds
     both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
-    evaluated for.
+    evaluated for. ``identified`` holds the identity of each file the evaluators read beyond the
+    stages, by where it is named (``evaluators.<binding>.data.<name>``), as the session
+    identified it; each evaluation that was called records those of its binding. It is required:
+    a record without them, of a binding with data, does not hold up.
     """
     judged, diagnosed = judging or Judging()
     plan, results = candidate.plan, candidate.results
@@ -167,7 +211,7 @@ def assemble(
     def measured(sample: str | None) -> dict[str, object]:
         """The evaluations of ``sample``, or of the candidate, by binding."""
         return {
-            task.id.name: _evaluation(task, results[task.id], entries[task.id], run_dir)
+            task.id.name: _evaluation(task, results[task.id], entries[task.id], run_dir, identified)
             for task in plan.of(Kind.EVALUATOR)
             if task.id.sample == sample
         }
@@ -319,7 +363,9 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
     """The footprint each stage of a ``summary.json`` depends on, by the stage's label: its file
     and the SHA-256 the record holds of it. A stage that ran its program and kept one names it
     relative to the run directory; one that reused an output names the footprint of the stage
-    that made it, by its absolute path. A stage that was not observed has none. A file the record
+    that made it: relative to the run directory too, if that stage is of the same study (``..``
+    then leads out of it), by its absolute path if it is of another. A stage that was not
+    observed has none. A file the record
     names that is not where it may be (``..``) is ``None``, which no footprint matches."""
     found: dict[str, tuple[str, object]] = {}
     for sample in _within(summary, "samples"):
@@ -333,6 +379,25 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
                 found[f"{sample}/{name}"] = (str(file) if inside else "", sha256)
             elif reused := _within(stage, "reused", "footprint"):
                 found[f"{sample}/{name}"] = (str(reused.get("path") or ""), reused.get("sha256"))
+    return found
+
+
+def unverified_edits(summary: Mapping[str, object]) -> list[tuple[str, str]]:
+    """The files in which a ``summary.json``'s parameters set values that the program of a stage
+    may not have read (``edited.<file>.opened`` ``None``: it was not observed at the ``files``
+    level), each with the stage's label: their values may have had no effect. A stage that
+    reused another's output names those of the stage that made it (``reused.unverified``)."""
+    found = []
+    for sample in _within(summary, "samples"):
+        for name in _within(summary, "samples", sample, "stages"):
+            stage = _within(summary, "samples", sample, "stages", name)
+            edited = _within(stage, "edited")
+            files = [
+                f for f, e in edited.items() if isinstance(e, Mapping) and e.get("opened") is None
+            ]
+            held = _within(stage, "reused").get("unverified")
+            files += [str(f) for f in held] if isinstance(held, (list, tuple)) else []
+            found += [(f"{sample}/{name}", str(file)) for file in files]
     return found
 
 

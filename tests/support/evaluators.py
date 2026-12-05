@@ -23,6 +23,7 @@ TOY_SIGNIFICANCE = f"{Path(__file__).with_name('toy_significance.py')}:ToySignif
 WORKER_PROBE = f"{Path(__file__).with_name('worker_probe.py')}:WorkerProbe"
 LIFECYCLE = f"{Path(__file__).with_name('lifecycle.py')}:Lifecycle"
 PFO_ENERGY = f"{Path(__file__).with_name('pfo_energy.py')}:PfoEnergy"
+CALIBRATED = f"{Path(__file__).with_name('calibrated.py')}:Calibrated"
 
 
 def calo_photon() -> type[Evaluator]:
@@ -33,6 +34,11 @@ def calo_photon() -> type[Evaluator]:
 def cell_count() -> type[Evaluator]:
     """The class of the test evaluator ``test.cell_count``."""
     return load_evaluator(CELL_COUNT)
+
+
+def calibrated() -> type[Evaluator]:
+    """The class of ``test.calibrated``, which reads a file the problem names as its data."""
+    return load_evaluator(CALIBRATED)
 
 
 def reco_cells() -> type[Evaluator]:
