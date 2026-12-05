@@ -15,9 +15,11 @@ import pytest
 from k4opt import program
 from k4opt.software import Footprint, Local, SoftwareError
 from k4opt.software.observe import (
+    ABSENT,
     EXECUTE,
     FOOTPRINT,
     MISSING,
+    NAMED,
     READ,
     READ_WRITE,
     THERE,
@@ -841,8 +843,9 @@ def test_what_a_run_looked_for_in_vain_is_found_as_it_failed(tmp_path: Path) -> 
     looked = found.looked([])
     assert looked == {(str(absent), MISSING), (str(refused), READ)}
     refused.chmod(0)
-    absent.symlink_to(tmp_path / "nowhere")  # it exists, though nothing can be read through it
-    assert differing(looked) == [str(absent)] + ([str(refused)] if os.geteuid() == 0 else [])
+    absent.symlink_to(tmp_path / "nowhere")  # a link that leads nowhere: an open still fails
+    assert differing(looked) == ([str(refused)] if os.geteuid() == 0 else [])
+    (tmp_path / "nowhere").touch()  # it leads somewhere now
     refused.chmod(0o644)
     assert differing(looked) == [str(absent), str(refused)]
 
@@ -1163,3 +1166,36 @@ def test_what_an_access_call_was_granted_holds_apart_from_reading_the_file(tmp_p
     assert str(settings) in found.read and found.found == {str(settings): (WRITE,)}
     settings.chmod(0o444)
     assert found.changes() == [f"{settings} can no longer be written"]
+
+
+def test_a_link_that_leads_nowhere_holds_as_each_call_looked_at_it(tmp_path: Path) -> None:
+    # lstat finds the link; stat, and an open, find nothing: nothing changed, so it holds
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "nowhere")
+    lines = (
+        STARTED,
+        looked(link, call="lstat").replace("AT_FDCWD</work>, ", ""),
+        looked(link, "-1 ENOENT (No such file or directory)"),
+        failed(link),
+    )
+    found = footprint(traces(tmp_path / "raw", *lines), "files", [])
+    assert found.found == {str(link): (NAMED,)} and found.missing == (str(link),)
+    assert found.changes() == [] and differing(found.looked([])) == []
+    (tmp_path / "nowhere").touch()  # it leads somewhere now: stat and the open would find it
+    assert found.changes() == [f"{link} appeared"]
+    link.unlink()
+    (tmp_path / "nowhere").unlink()
+    assert found.changes() == [f"{link} went"]
+
+
+def test_a_name_looked_at_without_following_links_differs_once_a_link_is_there(
+    tmp_path: Path,
+) -> None:
+    link = tmp_path / "link"
+    flags = "0x7ffc, AT_SYMLINK_NOFOLLOW"
+    line = f'newfstatat(AT_FDCWD</work>, "{link}", {flags}) = -1 ENOENT (No such file or directory)'
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [])
+    assert found.found == {str(link): (ABSENT,)} and found.changes() == []
+    link.symlink_to(tmp_path / "nowhere")  # nothing to follow, but lstat would find it
+    assert found.changes() == [f"{link} appeared"]
+    assert differing(found.looked([])) == [str(link)]

@@ -20,9 +20,11 @@ changed while the stage ran, never holds: what is not known is taken to differ.
 
 A footprint is *complete* when its traces could be read to the end: every file the run opened or
 looked for is in it. Whether a path is there, looked at without opening it (``stat``,
-``access``), is: one found must still be there, one not found must still not be. A file a process
-read before it wrote it was there before the run, which changed it: it never holds. That is not
-every dependency of the run: what was decided from a file's size or time, and an import that
+``access``), is: one found must still be there, one not found must still not be, each as the call
+looked (a link followed, or the link itself: one that leads nowhere is not there, but is there as
+named), and what an ``access`` was granted or refused must still be. A file a process read before
+it emptied it or made it anew was there before the run, which changed it: it never holds. That is
+not every dependency of the run: what was decided from a file's size or time, and an import that
 failed in Python, which answers from a listing it keeps, are not in it. With the same software,
 both can only concern files outside the stack and the local builds.
 
@@ -147,11 +149,17 @@ _UNIX = re.compile(
 _SOCKET = re.compile(rb"^(?P<family>AF_INET6?)\b")
 _LOADED = re.compile(rb"^\s*\d+:\s+calling init: (?P<path>.+?)\s*$")
 MISSING = "missing"
-"""How a stage failed to open a path that was not there."""
+"""How a stage failed to open a path that was not there, links followed: one that leads nowhere is
+not there either."""
 READ, WRITE, READ_WRITE, EXECUTE = "read", "write", "read-write", "execute"
 """How a stage was refused a path, or granted one it looked at: what the call asked of it."""
 THERE = "there"
-"""How a stage found a path it looked at without opening it, asking nothing more of it."""
+"""How a stage found a path it looked at without opening it, asking nothing more of it, links
+followed (``stat``)."""
+NAMED, ABSENT = "there as named", "absent as named"
+"""How a stage found a path it looked at without following a link it is (``lstat``), or found
+nothing by that name: a link that leads nowhere is there as named."""
+_FOUND = (THERE, NAMED)
 _GRANTED = "granted "
 """What the way a path was found starts with when the call asked more than that it is there:
 ``granted read``, as :meth:`Footprint.looked` says it."""
@@ -248,8 +256,10 @@ class Footprint:
     one at another level than ``files``. ``made`` holds the paths it wrote or made outside what
     the stage was given or made in its own directory: what a path another stage looked for in
     vain may have become since (a cache), by the study's own doing. ``found`` holds each path it
-    looked at without opening it (``stat``, ``access``) and found there, with what each call asked
-    and was granted (:data:`THERE`, or what an ``access`` asked: :data:`READ`, ...): what it found
+    looked at without opening it (``stat``, ``access``), with what each call found: there
+    (:data:`THERE`; :data:`NAMED` for one that did not follow a link, ``lstat``), granted what an
+    ``access`` asked (:data:`READ`, ...), or, not following a link, nothing by that name
+    (:data:`ABSENT`; one that followed links and found nothing is :attr:`missing`): what it found
     may have decided what the run did."""
 
     level: Observation
@@ -305,7 +315,9 @@ class Footprint:
         ):
             raise SoftwareError("a footprint's refused paths are not what each call asked")
         if not isinstance(there, Mapping) or not all(
-            isinstance(asked, list) and asked and all(how in (*_ACCESS, THERE) for how in asked)
+            isinstance(asked, list)
+            and asked
+            and all(how in (*_ACCESS, *_FOUND, ABSENT) for how in asked)
             for asked in there.values()
         ):
             raise SoftwareError("a footprint's paths found are not what each call asked")
@@ -344,18 +356,21 @@ class Footprint:
             if len(found) >= at_most:
                 return found
         for path in self.missing:
-            if os.path.lexists(path):
+            if _differs(path, MISSING):
                 found.append(f"{path} appeared")
                 if len(found) >= at_most:
                     return found
         for path, asked in self.found.items():
-            if not os.path.exists(path):
+            gone = not os.path.exists(path) and any(how in _ACCESS for how in asked)
+            if gone or any(_differs(path, how) for how in asked if how in _FOUND):
                 found.append(f"{path} went")
+            elif ABSENT in asked and _differs(path, ABSENT):
+                found.append(f"{path} appeared")
             else:
                 refused = [
                     _ACCESS[how][1]
                     for how in asked
-                    if how != THERE and _differs(path, _GRANTED + how)
+                    if how in _ACCESS and _differs(path, _GRANTED + how)
                 ]
                 if not refused:
                     continue
@@ -374,13 +389,13 @@ class Footprint:
         """The paths it looked for, of those outside the stack, the system and what the software
         identifies (:func:`covered`), each with how, once for each answer it had: in vain, as
         :data:`MISSING` or what a call it was refused asked (:attr:`denied`); or found without
-        being opened (:attr:`found`), as :data:`THERE` or ``granted`` and what a call asked
-        (``granted read``). What a session and a resume watch, as inputs (:func:`differing`);
-        those of many footprints are their union."""
+        being opened (:attr:`found`), as :data:`THERE`, :data:`NAMED`, :data:`ABSENT` or
+        ``granted`` and what a call asked (``granted read``). What a session and a resume watch,
+        as inputs (:func:`differing`); those of many footprints are their union."""
         answered = {(path, MISSING) for path in self.missing}
         answered |= {(path, how) for path, asked in self.denied.items() for how in asked}
         answered |= {
-            (path, how if how == THERE else _GRANTED + how)
+            (path, how if how in (*_FOUND, ABSENT) else _GRANTED + how)
             for path, asked in self.found.items()
             for how in asked
         }
@@ -634,8 +649,12 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
         seen.unread += 1
         return
     rest = args[found.end() :]
+    # the link a path is, itself, or where it leads: what decides whether it is there
+    named = call == b"lstat" or b"AT_SYMLINK_NOFOLLOW" in rest
     if match["ret"] == b"0":  # what it was granted, which may not be so later: kept as asked
-        seen.looked.setdefault(path, {})[_access_asked(rest) or THERE] = None
+        seen.looked.setdefault(path, {})[_access_asked(rest) or (NAMED if named else THERE)] = None
+    elif match["errno"] in _MISSING and named:
+        seen.looked.setdefault(path, {})[ABSENT] = None
     elif match["errno"] in _MISSING:
         seen.missing[path] = None
     elif match["errno"] in _DENIED:  # what the call asked decides what would let it through
@@ -781,7 +800,7 @@ def _footprint(
     # what a call was granted holds apart from what the file read holds: reading it says it is
     # there, not that it may be written or run
     there = {
-        path: tuple(how for how in seen.looked[path] if how != THERE or path not in read)
+        path: tuple(how for how in seen.looked[path] if how not in _FOUND or path not in read)
         for path in sorted(kept(seen.looked))
         if "__pycache__" not in path.split("/")
     }
@@ -892,7 +911,7 @@ def differing(looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> 
         {
             path
             for path, how in looked
-            if _differs(path, how) and (path not in made or how == THERE or _granted(how))
+            if _differs(path, how) and (path not in made or how in _FOUND or _granted(how))
         }
     )
 
@@ -905,10 +924,14 @@ def _granted(how: str) -> bool:
 def _differs(path: str, how: str) -> bool:
     """Whether a call that looked for ``path`` as ``how`` says (:meth:`Footprint.looked`) would
     have another answer now."""
-    if how == MISSING:
-        return os.path.lexists(path)
+    if how == MISSING:  # an open, or a stat, follows a link: one that leads nowhere is not there
+        return os.path.exists(path)
     if how == THERE:
         return not os.path.exists(path)
+    if how == NAMED:
+        return not os.path.lexists(path)
+    if how == ABSENT:
+        return os.path.lexists(path)
     if how.startswith(_GRANTED):
         return not os.access(path, _ACCESS[how.removeprefix(_GRANTED)][0])
     return os.access(path, _ACCESS[how][0])
@@ -921,10 +944,12 @@ def changed_inputs(undeclared: Mapping[str, Json]) -> list[str]:
 
 
 __all__ = [
+    "ABSENT",
     "EXECUTE",
     "FOOTPRINT",
     "IGNORED",
     "MISSING",
+    "NAMED",
     "READ",
     "READ_WRITE",
     "SCHEMA",
