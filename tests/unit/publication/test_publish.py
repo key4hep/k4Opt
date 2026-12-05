@@ -725,3 +725,40 @@ def test_an_earlier_state_of_a_nested_study_is_refused_though_its_top_level_is_a
     with pytest.raises(PublicationError, match=r"holds a later state .*4 trials, 3 ended"):
         publish(earlier, tmp_path / "pub")
     assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()).studies == (first,)
+
+
+def test_an_earlier_state_of_a_nested_study_that_had_selected_nothing_yet_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as many trials ended in both; only the later one selected the inner study's best trial
+    from tests.support import simulation
+    from tests.unit.optimization.conftest import problem_document
+    from tests.unit.optimization.test_nested import (
+        Stop,
+        nested_problem,
+        run,
+        stop_before_the_new_events,
+        stop_in,
+    )
+
+    def write_problem(**changes: Any) -> Path:
+        path = tmp_path / "problem.yaml"
+        path.write_text(json.dumps(problem_document(**changes)), encoding="utf-8")
+        return path
+
+    simulation.install(monkeypatch)
+    problem, output = nested_problem(write_problem), tmp_path / "s"
+    states = []
+    for stop, resume in ((stop_in("_score"), False), (stop_before_the_new_events, True)):
+        with monkeypatch.context() as patched:
+            stop(patched)
+            with pytest.raises(Stop):
+                run(problem, output, 0 if resume else 1, "grid", resume=resume)
+        (output / ".lock").unlink(missing_ok=True)  # a kill leaves it
+        states.append(load_results(output))
+    earlier, later = states
+    assert earlier.trials[0].selected is None and later.trials[0].selected is not None
+    first = publish(later, tmp_path / "pub")
+    with pytest.raises(PublicationError, match=r"holds a later state .* 1 selected"):
+        publish(earlier, tmp_path / "pub")
+    assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()).studies == (first,)

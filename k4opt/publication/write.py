@@ -67,9 +67,9 @@ def publish(
     software sheet included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
     values a reader takes), the catalog is malformed, another publication holds its lock, or
-    the catalog's entry of this study is further along (more trials, or more of them ended, at
-    any level: an inner study's count too): a publisher that read the study earlier never takes
-    it back to that state.
+    the catalog's entry of this study is further along (more trials, more of them ended, or more
+    of them selected the best trial of their inner study, at any level: an inner study's count
+    too): a publisher that read the study earlier never takes it back to that state.
     """
     directory = Path(os.path.abspath(Path(root).expanduser()))
     study = results.directory
@@ -123,12 +123,12 @@ def publish(
         if current is not None and current.snapshot != snapshot:
             # before anything is written: a refused publication leaves nothing to read
             then, now = _published_progress(directory, current), _progress(results)
-            if now[0] < then[0] or now[1] < then[1]:
+            if any(n < t for n, t in zip(now, then, strict=True)):
                 raise PublicationError(
                     f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
-                    f"{then[0]} trials, {then[1]} ended, at every level (published "
-                    f"{current.published}), not {now[0]} and {now[1]}; read the study again and "
-                    "publish what it holds now"
+                    f"{then[0]} trials, {then[1]} ended, {then[2]} selected, at every level "
+                    f"(published {current.published}), not {now[0]}, {now[1]} and {now[2]}; read "
+                    "the study again and publish what it holds now"
                 )
         artifacts = bundled(results.id, approved.pieces)
         sheet = _sheet(  # made and checked before any file is written
@@ -208,19 +208,22 @@ def _replace_catalog(directory: Path, text: bytes) -> None:
         raise PublicationError(f"cannot write {directory / CATALOG_NAME}: {exc}") from exc
 
 
-def _progress(results: StudyResults) -> tuple[int, int]:
-    """How many trials the study of ``results`` had, and how many of them had ended, at every
-    level: those of the studies its trials stand for counted too. Neither ever goes down as a
-    study goes on, so a state of it with fewer of either is an earlier one."""
-    trials, ended = len(results.trials), sum(t.status != "running" for t in results.trials)
+def _progress(results: StudyResults) -> tuple[int, int, int]:
+    """How many trials the study of ``results`` had, how many of them had ended and how many had
+    selected the best trial of the study they stand for, at every level: those of the studies its
+    trials stand for counted too. None ever goes down as a study goes on, so a state of it with
+    fewer of any is an earlier one."""
+    trials = len(results.trials)
+    ended = sum(t.status != "running" for t in results.trials)
+    selected = sum(t.selected is not None for t in results.trials)
     for trial in results.trials:
         if trial.inner is not None:
             below = _progress(trial.inner)
-            trials, ended = trials + below[0], ended + below[1]
-    return trials, ended
+            trials, ended, selected = trials + below[0], ended + below[1], selected + below[2]
+    return trials, ended, selected
 
 
-def _published_progress(directory: Path, current: CatalogEntry) -> tuple[int, int]:
+def _published_progress(directory: Path, current: CatalogEntry) -> tuple[int, int, int]:
     """:func:`_progress` of the state of a study the catalog of ``directory`` holds
     (``current``), read from its snapshot; of its top level alone, as its entry says, if that
     snapshot is not intact."""
@@ -230,7 +233,7 @@ def _published_progress(directory: Path, current: CatalogEntry) -> tuple[int, in
             return _progress(StudyResults.from_dict(json.loads(data)))
         except (OptimizationError, ValueError):
             pass
-    return current.trials, current.finished
+    return current.trials, current.finished, 0
 
 
 def _verified(path: Path, held: Snapshot | PublishedArtifact) -> bytes | None:
