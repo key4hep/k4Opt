@@ -29,6 +29,7 @@ from k4opt.problem.plan import Judging, Kind, stage_task
 from k4opt.record.results import CandidateRecord
 from tests.support import evaluate as bridge
 from tests.support import simulation
+from tests.support.common import accepted
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import (
     cell_count,
@@ -240,7 +241,7 @@ def test_two_simulation_readers_share_one_ddsim_run(
         "evaluate test.cell_count",
         "evaluate test.hit_energy",
     ]
-    events_file = tmp_path / "run" / "samples" / "gamma" / "simulation" / "events.edm4hep.root"
+    events_file = accepted(tmp_path / "run", "samples/gamma/simulation") / "events.edm4hep.root"
     assert cells.evaluated[0].inputs["simulation"] == events_file
     assert energy.evaluated[0].inputs["simulation"] == events_file
     assert candidate.status is Status.VALID
@@ -255,7 +256,9 @@ def test_two_simulation_readers_share_one_ddsim_run(
         "gamma/test.hit_energy/simulation/ecal_barrel.mean_hit_energy",
     ]
     assert stages(candidate) == ["generation", "simulation"]
-    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == ["samples"]
+    # the geometry given, its task made none, but left what its attempt ended with
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == ["geometry", "samples"]
+    assert not any(p.is_dir() for p in (tmp_path / "run" / "geometry" / "attempts").iterdir())
     assert sorted(p.name for p in (tmp_path / "run" / "samples" / "gamma").iterdir()) == [
         "evaluators",
         "simulation",
@@ -736,8 +739,8 @@ def test_each_evaluator_writes_and_names_its_files_on_its_own(
         workdir=tmp_path,
     )
     plots = {r.evaluator_name: r.result.artifacts.get("plot") for r in candidate.records}
-    assert plots["a"] == tmp_path / "evaluators" / "a" / "plot.txt"
-    assert plots["b"] == tmp_path / "evaluators" / "b" / "plot.txt"
+    assert plots["a"] == accepted(tmp_path, "evaluators/a") / "plot.txt"
+    assert plots["b"] == accepted(tmp_path, "evaluators/b") / "plot.txt"
     assert plots["a"].read_text() == "a" and plots["b"].read_text() == "b"  # type: ignore[union-attr]
 
 
@@ -872,7 +875,8 @@ def test_the_collections_of_a_file_are_listed_once_for_all_its_readers(
     spec = problem(doc, "test.cell_count", "test.hit_energy")
     candidate = evaluate(spec, [cell_count(), hit_energy()], tmp_path, geometry)
     assert candidate.status is Status.VALID
-    assert listed == [tmp_path / "run" / "samples" / "gamma" / "simulation" / "events.edm4hep.root"]
+    simulated = accepted(tmp_path / "run", "samples/gamma/simulation")
+    assert listed == [simulated / "events.edm4hep.root"]
 
 
 class Truth(Evaluator):

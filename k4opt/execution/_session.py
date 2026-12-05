@@ -66,6 +66,7 @@ from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.geometry.materialize import check_output_location
 from k4opt.hashing import readable_identity
 from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
@@ -180,7 +181,9 @@ class RunRequest:
     """A candidate to evaluate into the new directory ``output`` with ``statistics`` (how many
     events of each sample, from which seed: a study's), as :meth:`EvaluationSession.evaluate`
     takes it; ``run`` is recorded as the summary's ``run``. Each request says its own
-    statistics: the session holds none."""
+    statistics: the session holds none. With ``again``, ``output`` may be one an interrupted
+    evaluation of the candidate left without a record: what it left stays, and no task reads it,
+    since each runs in a new attempt."""
 
     candidate: Mapping[str, Scalar]
     output: str | os.PathLike[str]
@@ -192,6 +195,9 @@ class RunRequest:
     # what it is evaluated for: the criteria that judge it, and whether diagnostics run (the
     # problem's own, with diagnostics, if None); one the session was opened for
     judging: Judging | None = None
+    # ``output`` may hold what an interrupted evaluation of the candidate left, without a record:
+    # it is evaluated there again, each task in a new attempt beside the attempts left there
+    again: bool = False
 
 
 class Evaluations:
@@ -995,7 +1001,11 @@ class EvaluationSession:
             p.name for p, _ in spec.geometry_destinations
         )
         run_dir = Path(os.path.abspath(request.output))
-        _check_output(run_dir, [root for root in under_way if root is not None])
+        _check_output(run_dir, [root for root in under_way if root is not None], request.again)
+        if (
+            not request.again
+        ):  # never inside the geometry it copies: refused before anything is made
+            check_output_location(self._baseline.problem.source.root, run_dir / GEOMETRY.name)
         return _Run(
             Workspace(str(uuid.uuid4()), run_dir),
             prepared,
@@ -1177,13 +1187,17 @@ def _memory_warning(binding: _Binding, workers: int | None) -> list[str]:
     ]
 
 
-def _check_output(run_dir: Path, under_way: Iterable[Path]) -> None:
+def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False) -> None:
     """Raise :class:`RunError` unless ``run_dir`` can be a candidate's own new run directory: it
-    does not exist (nor is it a symlink, a dangling one included), it is neither the directory of
+    does not exist (nor is it a symlink, a dangling one included), or, evaluated ``again``, it is
+    a directory an interrupted evaluation left without a record; it is neither the directory of
     a candidate ``under_way`` (which its geometry may not have made yet), nor inside or around
     one, and it is not inside the run directory of a recorded candidate. Each is compared where
     its symlinks lead (:func:`os.path.realpath`); ``run_dir`` itself is created as given."""
-    if run_dir.exists() or run_dir.is_symlink():
+    left = again and not run_dir.is_symlink() and run_dir.is_dir()
+    if left and (run_dir / SUMMARY_NAME).exists():
+        raise RunError(f"output {run_dir} holds a record already; choose a new directory")
+    if (run_dir.exists() or run_dir.is_symlink()) and not left:
         raise RunError(f"output {run_dir} already exists; choose a new directory")
     real = Path(os.path.realpath(run_dir))
     for root in under_way:

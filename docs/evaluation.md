@@ -288,7 +288,7 @@ model; the toy is a data-flow test.
 | `settings` | the evaluator-defined `settings` of its entry in `evaluators`, with what the candidate's parameters set in them (a parameter sets only a setting the evaluator declares, [problem](problem.md#parameters)), the declared defaults and each quantity as a float in its declared unit; nested data, copied and read-only |
 | `collections` | role to the name of the collection it reads: the one the problem's entry names, or the declared default |
 | `inputs` | role name to local `Path` of an already prepared artifact: the main output of each stage it reads, by stage (`inputs["simulation"]`, an EDM4hep file), and the compact XML snapshot as `inputs["geometry"]`. The evaluator documents the roles it accepts |
-| `workdir` | where the evaluator may write, and where its artifacts must be. `k4opt evaluate` gives each evaluation its own, `<output>/samples/<sample>/evaluators/<binding>` (`<output>/evaluators/<binding>` for one of the candidate), created for the call; the request never creates or checks it |
+| `workdir` | where the evaluator may write, and where its artifacts must be. `k4opt evaluate` gives each evaluation its own, the directory of the [attempt](execution.md#attempts) it runs as below `<output>/samples/<sample>/evaluators/<binding>` (`<output>/evaluators/<binding>` for one of the candidate), created for the call; the request never creates or checks it |
 | `properties` | immutable JSON mapping from the measured sample, or empty for a candidate-level evaluator; k4opt records it without interpreting it |
 | `roles` | immutable mapping of role name to tuples of `RoleInput`; empty during `check()` and for evaluators without roles |
 | `data` | immutable mapping of name to absolute `Path`: the files the problem names for the binding to read beyond the stages (its `data`), identified when the session opened and watched since; read a calibration or a model from here, never from a path of the evaluator's own |
@@ -396,7 +396,7 @@ other bytes count as a change. A file rewritten with the same size within one ti
 clock (milliseconds) keeps its stat, so it is not told apart.
 
 Every path a record holds of a file in its run directory is relative to that directory
-(`samples/gamma_10gev/simulation/events.edm4hep.root`); the directory is recorded once, as
+(`samples/gamma_10gev/simulation/attempts/<attempt>/events.edm4hep.root`); the directory is recorded once, as
 `run_dir`, where it was made. A record, or a study of them, therefore stays true when it is moved
 or archived: its files are found relative to the `summary.json` that names them. Files outside
 the run directory (a generation file of the problem, a supplied one, the geometry's source) keep
@@ -491,7 +491,8 @@ geometry, if it is made from it). Every evaluation reads the geometry. A per-sam
 also reads its stage and that stage's inputs; a combined evaluation reads the producers named
 by its roles.
 Each writes in a directory of its own (`samples/<sample>/simulation/`,
-`samples/<sample>/evaluators/<binding>/`, `evaluators/<binding>/` for one of the candidate). A
+`samples/<sample>/evaluators/<binding>/`, `evaluators/<binding>/` for one of the candidate), in
+the [attempt](execution.md#attempts) it runs as. A
 task runs only when every task it reads succeeded (a stage is `done`, an evaluation `valid`);
 otherwise it is **`blocked`** and not run, so the order in which the tasks run never changes a
 result. A stage that fails (a file it cannot read, the tool missing, a nonzero exit, no output,

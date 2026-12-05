@@ -20,6 +20,7 @@ from k4opt.execution._tasks import TaskSpec
 from k4opt.execution._work import asked
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
+from tests.support.common import accepted
 from tests.support.evaluators import (
     cell_count,
 )
@@ -111,7 +112,7 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
     # the stats are those of this filesystem's copies, taken anew: never compared across copies
     seen = Observations(
         {a.ref: stat_of(copy_dir / a.path) for a in spec.watched},
-        Tree.of(copy_dir / "geometry").stats,
+        Tree.of(accepted(copy_dir, "geometry")).stats,
     )
     bound = dict(session._binding.evaluations)[spec.task.id]
     again, observed_again = execute_task(session._context, spec, copy_dir, seen, bound)
@@ -273,7 +274,5 @@ def test_the_collections_of_earlier_candidates_files_are_not_kept_for_ever(
             ).candidate.status
             == "valid"
         )
-    assert [path.parent.parent.parent.parent.name for path, _ in session._context.listed] == [
-        "c",
-        "d",
-    ]
+    # <run>/samples/gamma/simulation/attempts/<attempt>/events.edm4hep.root
+    assert [path.parents[5].name for path, _ in session._context.listed] == ["c", "d"]

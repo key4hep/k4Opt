@@ -109,7 +109,9 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
     assert dict(request.settings) == dict(spec.evaluators[0].settings) | {"value": 0.0}
     assert request.inputs["geometry"] == geometry
     # each evaluator writes in a directory of its own, created for the call
-    assert request.workdir == tmp_path / "evaluators" / Toy.name and request.workdir.is_dir()
+    # its own directory: that of the attempt it ran as, in its binding's
+    assert request.workdir.parent == tmp_path / "evaluators" / Toy.name / "attempts"
+    assert request.workdir.is_dir()
     assert record.result == toy.result
     assert (record.evaluator_name, record.evaluator_version) == (Toy.name, Toy.version)
     assert record.elapsed_seconds is not None and record.elapsed_seconds >= 0

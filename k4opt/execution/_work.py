@@ -171,7 +171,9 @@ def _since(started: float) -> float:
 
 
 def _own(spec: TaskSpec, root: Path | None) -> Path | None:
-    return None if root is None or spec.task.directory is None else root / spec.task.directory
+    """Where the task writes here: its attempt's own directory in the workspace ``root``."""
+    own = spec.own
+    return None if root is None or own is None else root / own
 
 
 def _unknown_inputs(summary: Mapping[str, Json]) -> list[str]:

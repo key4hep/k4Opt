@@ -143,8 +143,9 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     record = _finish_plan(run)
     assert run.prepared is not None
     for task in record.plan.of(Kind.STAGE):  # what a worker that died left of its traces
-        if task.directory is not None:
-            shutil.rmtree(run_dir / task.directory / TRACE, ignore_errors=True)
+        ran = run.specs.get(task.id)
+        if ran is not None and ran.own is not None:
+            shutil.rmtree(run_dir / ran.own / TRACE, ignore_errors=True)
     geometry = record.results[GEOMETRY]
     externals, added = candidate_reads(geometry), candidate_added(geometry)
     try:
@@ -158,9 +159,9 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
                 f"{', '.join(changed)} changed after it was made, so the record could not "
                 "say what it holds"
             )
-        now = candidate_externals(
-            source.compact, run_dir / GEOMETRY.name, run.own_refs, baseline.externals
-        )
+        built = run.specs.get(GEOMETRY)  # the geometry's attempt's own directory
+        own = GEOMETRY.name if built is None or built.own is None else built.own
+        now = candidate_externals(source.compact, run_dir / own, run.own_refs, baseline.externals)
         if plain(now) != plain(externals):
             refs = dict.fromkeys([*externals, *now])
             changed = [ref for ref in refs if now.get(ref) != externals.get(ref)]

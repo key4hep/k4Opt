@@ -63,6 +63,7 @@ from k4opt.problem.plan import (
     Kind,
     Plan,
     TaskId,
+    attempt_directory,
     evaluations,
     judged_plan,
     represents_candidate,
@@ -339,6 +340,21 @@ def _in_run(value: object, directory: str | None, where: str) -> str:
     if directory is None or path == PurePosixPath(directory) or not path.is_relative_to(directory):
         raise RecordError(f"{where}: {text!r} is not in the task's own directory {directory!r}")
     return text
+
+
+def _own(directory: str | None, attempt: object, where: str) -> str | None:
+    """The own directory of a task of a record whose directory is ``directory``, from the
+    ``attempt`` it ran as (:func:`~k4opt.problem.plan.attempt_directory`), where its files must
+    be; a record made before tasks ran in attempts names none, and the task's directory is its
+    own."""
+    if attempt is None or directory is None:
+        return directory
+    if not isinstance(attempt, str):
+        raise RecordError(f"{where}: attempt {attempt!r} is no attempt id")
+    try:
+        return attempt_directory(directory, attempt)
+    except ValueError as exc:
+        raise RecordError(f"{where}: {exc}") from None
 
 
 def _files(
@@ -618,8 +634,9 @@ def _evaluations(
         fragment = _fragment(entry, where, set(Status))
         directory = plan[task].directory
         workdir = entry.get("workdir")
-        if workdir not in (None, directory):
-            raise RecordError(f"{where}: workdir {workdir!r}, but its directory is {directory!r}")
+        ran_in = _own(directory, entry.get("attempt"), where)
+        if workdir not in (None, ran_in):
+            raise RecordError(f"{where}: workdir {workdir!r}, but its directory is {ran_in!r}")
         # a valid or invalid evaluation was called, in its directory, but for a diagnostic whose
         # check() rejected the candidate: invalid, and not run (a required one rejects it)
         called = fragment.status == Status.VALID or (
@@ -782,8 +799,9 @@ def _results(
                 raise RecordError(
                     f"{at}: directory {part.get('directory')!r}, but its directory is {directory!r}"
                 )
-            outputs = _files(part.get("outputs"), made_by, directory, f"{at}: outputs", hashed=True)
             reuses = _reused(part, made_by, fragment.status, plan[made_by].given, at)
+            own = _own(directory, part.get("attempt"), at)
+            outputs = _files(part.get("outputs"), made_by, own, f"{at}: outputs", hashed=True)
             prepared = not reuses and plan[made_by].given is None
             _check_edits(
                 part, configuration.samples[sample].stages[name], fragment.status, prepared, at
@@ -796,7 +814,7 @@ def _results(
                     f"{'makes ' + ', '.join(made) if made else 'makes none'} in its directory"
                 )
             for role, path in _mapping(part.get("logs"), f"{at}: logs").items():
-                _in_run(path, directory, f"{at}: logs.{role}")
+                _in_run(path, own, f"{at}: logs.{role}")
         _check_counts(sample, stages, configuration, fragments)
     geometry = _mapping(record.get("geometry"), "geometry")
     if geometry.get("varies") != list(plan[GEOMETRY].varies):
@@ -806,8 +824,9 @@ def _results(
         )
     status = geometry.get("status")
     if status == DONE:
+        own = _own(GEOMETRY.name, geometry.get("attempt"), "geometry")
         for key in ("compact", "manifest"):
-            _in_run(geometry.get(key), GEOMETRY.name, f"geometry: {key}")
+            _in_run(geometry.get(key), own, f"geometry: {key}")
         _check_changes(spec, configuration, geometry.get("changes"))
         _check_set(spec, geometry)
         geometry_result = TaskResult(GEOMETRY, DONE)

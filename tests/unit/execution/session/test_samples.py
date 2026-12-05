@@ -33,7 +33,7 @@ from k4opt.problem.plan import Judging, Kind, TaskId
 from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
-from tests.support.common import counted_hashes, scientific
+from tests.support.common import accepted, counted_hashes, scientific
 from tests.support.evaluators import (
     CELL_COUNT,
     HIT_ENERGY,
@@ -317,7 +317,7 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert guard == ["discover", "materialize"]  # one geometry for both
     assert [particle(argv) for argv, _ in fake.calls] == ["gamma", "pi-"]
-    compact = str(tmp_path / "a" / "geometry" / MINI_COMPACT)
+    compact = str(accepted(tmp_path / "a", "geometry") / MINI_COMPACT)
     assert all(f"--compactFile={compact}" in argv for argv, _ in fake.calls)
     # each sample's stages and evaluations in a directory of its own
     for sample in ("gamma", "pion"):
@@ -361,7 +361,7 @@ def test_the_command_reports_each_evaluation_with_its_sample(
         "evaluator:   test.cell_count 1 on pion: valid"
     )
     assert "events:      gamma: 3 of 3" in out and "events:      pion: 3 of 3" in out
-    stdout = tmp_path / "a" / "samples" / "pion" / "simulation" / "ddsim.stdout.log"
+    stdout = accepted(tmp_path / "a", "samples/pion/simulation") / "ddsim.stdout.log"
     assert f"stdout:      pion/simulation: {stdout}" in out
 
 
@@ -620,7 +620,7 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     assert seen["check"].roles == {}  # nothing exists to read before the candidate runs
     request = seen["evaluate"]
     run_dir = tmp_path / "a"
-    assert dict(request.inputs) == {"geometry": run_dir / "geometry" / MINI_COMPACT}
+    assert dict(request.inputs) == {"geometry": accepted(run_dir, "geometry") / MINI_COMPACT}
     assert request.properties == {}  # it measures no sample of its own
     (signal,) = request.roles["signal"]
     zz, ww = request.roles["backgrounds"]
@@ -635,7 +635,7 @@ def test_each_item_of_a_role_holds_what_its_task_made_and_the_sample_it_is_of(
     assert zz.properties == {"cross_section": {"value": 1360, "unit": "fb"}}
     assert zz.settings == {"min_energy": 0.0}  # as it received them
     histogram = zz.artifacts["histogram"]
-    written = run_dir / "samples" / "zz" / "evaluators" / "test.yields" / "histogram.json"
+    written = accepted(run_dir, "samples/zz/evaluators/test.yields") / "histogram.json"
     assert (histogram.ref, histogram.path) == ("zz/test.yields#histogram", written)
     summary = json.loads(outcome.summary_path.read_text())
     recorded = summary["samples"]["zz"]["evaluations"]["test.yields"]["artifacts"]["histogram"]
@@ -829,7 +829,8 @@ def test_a_role_that_reads_a_stage_gets_its_file_hashed_once(
     )
     events = zz.artifacts["simulation"]
     assert events.ref == "zz/simulation#events"
-    assert events.path == tmp_path / "a" / "samples" / "zz" / "simulation" / "events.edm4hep.root"
+    simulated = accepted(tmp_path / "a", "samples/zz/simulation")
+    assert events.path == simulated / "events.edm4hep.root"
     # hashed once, when the simulation ended, not again for the role that reads it
     assert events.sha256 == hashlib.sha256(events.path.read_bytes()).hexdigest()
     assert hashed.count(str(events.path)) == 1

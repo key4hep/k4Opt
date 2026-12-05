@@ -117,12 +117,14 @@ def describe(
     *,
     supplied: Path | None = None,
     geometry: GeometryWork | None = None,
+    attempt: str | None = None,
 ) -> TaskSpec:
     """The description of ``task`` of a candidate ``prepared`` to run in ``workspace``, from the
     ``results`` of the tasks it reads and what is ``observed`` of the files they made; a stage
     the caller ``supplied`` a file for, and how the ``geometry`` is made. It may run as long as
     the problem says: the ``timeout`` of its stage or evaluator, or the problem's
-    (:data:`~k4opt.execution._tasks.GEOMETRY_TIMEOUT` for the geometry)."""
+    (:data:`~k4opt.execution._tasks.GEOMETRY_TIMEOUT` for the geometry). A task that writes
+    files runs as ``attempt`` (:mod:`k4opt.execution._attempts`)."""
     root = workspace.root
     reads = {need: results[need] for need in task.needs}
     watching = _watching(task, observed)
@@ -140,6 +142,7 @@ def describe(
             tree=tree,
             geometry=geometry,
             timeout=GEOMETRY_TIMEOUT,
+            attempt=attempt,
         )
     if task.id.kind is Kind.STAGE:
         assert task.id.sample is not None
@@ -156,6 +159,7 @@ def describe(
             cpus=task_cpus(prepared.contexts, task),
             # a given file runs nothing
             timeout=None if task.given is not None else _limit(stage.timeout, default),
+            attempt=attempt,
         )
     entry = prepared.entries[task.id]
     if task.id.sample is None:  # the geometry, and what its roles read: no stage of its own
@@ -175,6 +179,7 @@ def describe(
         roles=roles,
         timeout=timeout,
         declined=prepared.declined.get(task.id),
+        attempt=attempt,
     )
 
 

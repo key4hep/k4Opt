@@ -18,6 +18,7 @@ from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunErr
 from k4opt.problem import Domain
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError, unverified_edits
 from tests.support import simulation
+from tests.support.common import accepted
 from tests.support.evaluators import implementations, reco_cells
 from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION, events_with
@@ -118,9 +119,9 @@ def test_the_job_runs_with_the_candidate_s_values_in_its_copy_and_the_record_say
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))
         identity = session.identity()
     assert (job / SETTINGS).read_text() == XML  # the original is never written
-    copy = tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "job" / SETTINGS
+    copy = accepted(tmp_path / "run", "samples/gamma/reconstruction") / "job" / SETTINGS
     assert "<Cut>2.25</Cut>" in copy.read_text()
-    log = tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "k4run.stdout.log"
+    log = accepted(tmp_path / "run", "samples/gamma/reconstruction") / "k4run.stdout.log"
     assert "<Cut>2.25</Cut>" in log.read_text()  # what the job read
     record = stage(tmp_path / "run")
     assert record["definition"]["edits"] == [{"file": SETTINGS, "xpath": CUT, "text": "2.25"}]
@@ -464,7 +465,7 @@ def test_a_record_is_read_back_without_the_job_s_directory(
         )
         spec = session.spec
     shutil.rmtree(job)
-    shutil.rmtree(tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "job")
+    shutil.rmtree(accepted(tmp_path / "run", "samples/gamma/reconstruction") / "job")
     summary = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
     assert CheckedRecord.from_summary(spec, summary).status == outcome.candidate.status
 

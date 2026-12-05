@@ -21,6 +21,7 @@ from k4opt.record import SUMMARY_NAME, CheckedRecord, unused_local
 from k4opt.software import Software
 from k4opt.software.observe import FOOTPRINT, READ, THERE, load
 from tests.support import stack
+from tests.support.common import accepted
 from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
 from tests.support.tracing import needs_tracing
@@ -454,7 +455,7 @@ def test_a_resumed_study_one_of_whose_trials_found_a_file_that_is_gone_now_is_re
     marker.touch()
     stack.install(monkeypatch, **{"*": {"look": [str(marker)]}})
     evaluated(problem_file, tmp_path / "a")
-    looked = load(tmp_path / "a" / "samples" / "gamma" / "simulation" / FOOTPRINT)
+    looked = load(accepted(tmp_path / "a", "samples/gamma/simulation") / FOOTPRINT)
     assert looked.found[str(marker)] == (THERE, READ)
     marker.unlink()
     message = f"{marker}, which a/gamma/simulation looked for, would be found otherwise now"

@@ -18,7 +18,7 @@ from k4opt.optimization import OptimizationError, load_results
 from k4opt.optimization._identity import compared, differences
 from k4opt.publication import local_paths, publish
 from tests.support import simulation
-from tests.support.common import tree_digest
+from tests.support.common import accepted, tree_digest
 from tests.support.evaluators import reco_cells
 from tests.support.stack import install_k4run
 from tests.support.studies import optimize_problem
@@ -120,9 +120,8 @@ def test_a_study_of_values_in_files_simulates_once_and_identifies_them(
     # its snapshot is read and published without the job's directory
     shutil.rmtree(tmp_path / "CLDConfig")
     for number in range(3):
-        shutil.rmtree(
-            output / f"trial-{number:06d}" / "samples" / "gamma" / "reconstruction" / "job"
-        )
+        trial = output / f"trial-{number:06d}"
+        shutil.rmtree(accepted(trial, "samples/gamma/reconstruction") / "job")
     loaded = load_results(output)
     assert thaw(loaded.document["edits"]) == document(output)["edits"]
     assert not [path for _, path in local_paths(loaded) if path.startswith("/pandora")]

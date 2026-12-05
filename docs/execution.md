@@ -41,7 +41,8 @@ null`, with every measurement of every evaluation, and the `statistics` it was e
 
 `--input SAMPLE/STAGE=FILE` (repeatable) uses an existing file as the output of a stage of a
 sample instead of running it, to try an evaluator on a simulation made earlier, say:
-`--input pi0_50gev/simulation=runs/cld-pi0-8mm/samples/pi0_50gev/simulation/events.edm4hep.root`.
+`--input pi0_50gev/simulation=runs/cld-pi0-8mm/samples/pi0_50gev/simulation/attempts/<attempt>/events.edm4hep.root`
+(the earlier run's `summary.json` names the file: `samples.pi0_50gev.stages.simulation.outputs.events.path`).
 The sample is always named, also in a problem with one. The stages of the sample only it would
 need do not run either; the other samples run as the problem says. Its path, size and SHA-256
 are recorded. A supplied simulation or reconstruction is never sliced: it must hold exactly as
@@ -162,7 +163,9 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
 1. the candidate becomes `Override`s (`6.0` with unit `mm` is written `6.0*mm`; units are limited
    to `um mm cm m mrad rad deg MeV GeV TeV`, expressions are not interpreted), and the geometry
    task materializes the geometry into `<output>/geometry` from the catalog that
-   `load_problem()` discovered;
+   `load_problem()` discovered. Every task that writes files writes them in an
+   [attempt](#attempts) of its own below its directory, `<output>/geometry/attempts/<attempt>`
+   here, and so in the directories named below;
 2. for each sample, in the order of the problem, the stages its evaluators or roles read are made
    available once each: a generation `file` is checked and hashed, and the `simulation` stage
    runs `ddsim` on that snapshot in `<output>/samples/<sample>/simulation`, and a
@@ -220,7 +223,8 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
      - `stages`, each once and in pipeline order: its `status` (`done`, `failed` or `blocked`)
        and `message`; the particle gun, or the size and SHA-256 of a given or supplied file; the
        exact `ddsim` command and exit code, the files its options name, with their hashes; the
-       events found (`events_read`), its `directory`, its `outputs` (the EDM4hep file of a
+       events found (`events_read`), its `directory` and the `attempt` it ran as (its files are
+       in `<directory>/attempts/<attempt>`), its `outputs` (the EDM4hep file of a
        simulation that is `done`: its reference `gamma_10gev/simulation#events`, path, size and
        SHA-256, hashed when the stage ended), its `signature` (what it was made from,
        [docs/evaluation.md](evaluation.md#stage-signatures)), `logs` (`stdout`, `stderr`,
@@ -238,7 +242,8 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
        (`data`, by the name the problem gives each: a file with its `path`, size and SHA-256, a
        directory with its `path` and the size and SHA-256 of each file in it, by its path there
        (`files`); as the session identified them, so a study checks each trial against its own;
-       empty if it was not called), its directory (`workdir`, `null` if it was not called) and
+       empty if it was not called), the `attempt` it ran as and its directory there (`workdir`,
+       `null` if it was not called) and
        the time of its `evaluate()` call (`null` if it was not called);
    - `evaluations`: those of the bindings that measure the candidate, with `roles` mapping each
      input role to its ordered producer labels (empty for cost models), otherwise recorded
@@ -573,6 +578,30 @@ whole candidates (each a session with its own workers on one batch node), withou
 problem, the evaluators or the records. Nothing of that exists yet. It would still need the
 files moved to where the tasks run and back, the stack and the evaluators' code provided there
 and checked, credentials on the batch nodes, and its own memory and processor requests.
+
+### Attempts
+
+Each time a task that writes files runs, it runs as an *attempt*, named by a random id, in a
+directory of its own below the task's: the events of a simulation are in
+`samples/gamma_10gev/simulation/attempts/<attempt>/events.edm4hep.root`. Beside that directory,
+in `attempts/`, the attempt leaves:
+
+- `<attempt>.claim`, made before anything of it runs: a second execution of the same attempt (a
+  batch system that starts a job again) finds it and writes nothing;
+- `<attempt>.outcome.json`, what the task ended with, as plain JSON: its status and message, the
+  files it made with their sizes and SHA-256, an evaluation's measurements; written last, and
+  never over another.
+
+The session alone decides which attempt is the task's: it writes `accepted.json` in the task's
+directory, naming the attempt and the SHA-256 of its outcome, and the record names the same
+attempt (`attempt`) and only files inside it. The tasks that read a task's files, the stages
+that reuse its output and every reader of the record know of the accepted attempt alone. Nothing
+is moved, renamed or deleted: an attempt that was not accepted (that of a candidate an
+interruption stopped) stays where it is, and nothing reads it.
+
+An outcome holds all the session takes of its task, so an attempt can run wherever the run
+directory is, in another process or on another machine, from the task's description alone, and
+leave the outcome a worker of the session would have left.
 
 ### Values in files of a stage
 

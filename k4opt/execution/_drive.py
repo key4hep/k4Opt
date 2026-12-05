@@ -37,6 +37,14 @@ from k4opt.evaluation import (
     Scalar,
     Status,
 )
+from k4opt.execution._attempts import (
+    accept,
+    decode,
+    encode,
+    new_attempt,
+    publish_outcome,
+    read_outcome,
+)
 from k4opt.execution._backends import Backend, Handle
 from k4opt.execution._binding import task_cpus
 from k4opt.execution._describe import describe, seen
@@ -53,7 +61,7 @@ from k4opt.execution._tasks import (
 )
 from k4opt.execution._work import asked
 from k4opt.execution.errors import RunError
-from k4opt.frozen import FrozenMap, Json
+from k4opt.frozen import FrozenMap, Json, same_json
 from k4opt.hashing import Stat
 from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
 from k4opt.problem.statistics import Statistics
@@ -75,7 +83,9 @@ class _Run:
     ``reference`` (what its record says it was made for) are the caller's. ``signatures`` holds
     the signature of each stage handed out (:mod:`k4opt.record.signature`), which its result
     carries. ``relies`` holds the records of the other candidates of the session whose outputs
-    it reused before they were published: it is published only if they were."""
+    it reused before they were published: it is published only if they were. ``outcomes`` holds
+    the SHA-256 of the outcome file of each attempt that ended (:mod:`k4opt.execution._attempts`),
+    until the coordinator accepts it."""
 
     workspace: Workspace
     prepared: _Prepared | None
@@ -98,6 +108,12 @@ class _Run:
     replicate: int = 0  # the request's: the replicate of its seeds
     judging: Judging | None = None  # what it is evaluated for, as its preflight settled it
     relies: set[str] = field(default_factory=set)
+    # the SHA-256 of the outcome of the attempt of each task that ended, until it is accepted
+    outcomes: dict[TaskId, str] = field(default_factory=dict)
+
+
+ATTEMPT = "attempt"
+"""The key of a task's provenance that names the attempt it ran as."""
 
 
 def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations) -> TaskResult:
@@ -106,7 +122,10 @@ def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations)
     request it was asked, its files where the workspace is here."""
     assert run.prepared is not None
     root = run.workspace.root
-    result, run.observed[task.id] = to_result(task, outcome, observed, root)
+    spec = run.specs[task.id]
+    result, run.observed[task.id] = to_result(task, outcome, observed, root, spec.own)
+    if spec.attempt is not None:  # which attempt the record names, of the task's directory
+        result = replace(result, provenance=FrozenMap({**result.provenance, ATTEMPT: spec.attempt}))
     if task.id.kind is not Kind.EVALUATOR:
         return result
     declaration = _declaration(run.prepared, task.id)
@@ -245,6 +264,9 @@ def _drive(
         """Describe ``task`` of ``run`` and hand it to the backend."""
         try:
             assert run.prepared is not None
+            # a task that writes runs as a new attempt, which whatever runs it claims
+            writes = task.directory is not None and run.workspace.root is not None
+            attempt = new_attempt() if writes else None
             spec = describe(
                 task,
                 run.prepared,
@@ -253,6 +275,7 @@ def _drive(
                 run.observed,
                 supplied=run.supplied.get(task.id),
                 geometry=run.geometry,
+                attempt=attempt,
             )
             run.specs[task.id] = spec
             backend.submit(spec, seen(task, run.observed))
@@ -345,6 +368,12 @@ def _drive(
             if check is not None:
                 check(run, outcome, result)
             scheduler.finished(key, result)
+            spec = run.specs.get(task.id)
+            if outcome is not None and spec is not None and spec.attempt is not None:
+                root, directory = run.workspace.root, task.directory
+                assert root is not None
+                assert directory is not None
+                accept(root, directory, task.id, spec.attempt, run.outcomes.pop(task.id))
         except Exception as exc:
             stop(run, exc)  # which ends the stages it ran for others
             return
@@ -372,6 +401,7 @@ def _drive(
                 assert run.prepared is not None
                 task = run.prepared.plan[handle.task]
                 try:
+                    outcome, observed = _left(run, task, outcome, observed)
                     if isinstance(outcome, Exception):  # raised where the task ran
                         raise outcome
                     result = _result(run, task, outcome, observed)
@@ -431,6 +461,36 @@ def _drive(
         runs.clear()
 
 
+def _left(
+    run: _Run, task: Task, ended: TaskOutcome | Exception, observed: Observations
+) -> tuple[TaskOutcome | Exception, Observations]:
+    """What the attempt of ``task`` of ``run`` left, as the coordinator takes it: its outcome is
+    written beside the attempt's directory (:func:`~k4opt.execution._attempts.publish_outcome`),
+    unless what ran it wrote it there (a job), and read back, so that every task's outcome is one
+    any coordinator could take from the file alone. Raises :class:`~k4opt.execution.RunError` if
+    the file does not say what the task returned. A task that writes nothing (no attempt) is
+    taken as it ended; an exception is raised as itself, with the traceback it has here."""
+    spec = run.specs[task.id]
+    root, directory = run.workspace.root, task.directory
+    if spec.attempt is None or root is None or directory is None:
+        return ended, observed
+    encoded = encode(task.id, ended, observed)
+    try:
+        run.outcomes[task.id] = publish_outcome(root, directory, spec.attempt, encoded)
+    except FileExistsError:  # written where it ran: it must say what came back
+        held, run.outcomes[task.id] = read_outcome(root, directory, spec.attempt)
+        if not same_json(held, encoded):
+            raise RunError(
+                f"{task.id.label}: the outcome its attempt wrote is not what came back"
+            ) from None
+    if isinstance(ended, Exception):
+        return ended, observed
+    taken, seen = decode(encoded)
+    if isinstance(taken, Exception) or not same_json(encode(task.id, taken, seen), encoded):
+        raise RunError(f"{task.id.label}: its outcome does not hold what the task returned")
+    return taken, seen
+
+
 def _finish_plan(run: _Run) -> CandidateRecord:
     """The record of a candidate whose tasks all ended. A blocked evaluator's record holds what it
     would have been asked."""
@@ -463,18 +523,24 @@ def _since(started: float) -> float:
 
 
 def to_result(
-    task: Task, outcome: TaskOutcome, observed: Observations, root: Path | None
+    task: Task,
+    outcome: TaskOutcome,
+    observed: Observations,
+    root: Path | None,
+    own: str | None = None,
 ) -> tuple[TaskResult, Observed]:
     """The coordinator's :class:`~k4opt.record.TaskResult` of ``outcome``, its files
     where the workspace ``root`` is here, and what it watches of the files the task made: each
-    with the stat ``observed`` where it was made, and the geometry it made. An evaluation's
-    record is the coordinator's to add: it made the request."""
+    with the stat ``observed`` where it was made, and the geometry it made in its own directory
+    ``own`` (its attempt's, relative to ``root``; the task's directory without one). An
+    evaluation's record is the coordinator's to add: it made the request."""
     made = {name: local_artifact(artifact, root) for name, artifact in outcome.made.items()}
     tree = None
     if observed.tree is not None:
         assert root is not None
-        assert task.directory is not None
-        tree = Tree(root / task.directory, FrozenMap(dict(observed.tree)))
+        own = own or task.directory
+        assert own is not None
+        tree = Tree(root / own, FrozenMap(dict(observed.tree)))
     watched = Observed(
         FrozenMap({name: Made(made[name], observed.made[made[name].ref]) for name in made}), tree
     )

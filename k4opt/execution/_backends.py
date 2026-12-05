@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from k4opt.execution._attempts import claim
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._work import execute_task
@@ -68,6 +69,16 @@ class Backend(Protocol):
     def close(self) -> None: ...
 
 
+def claimed(spec: TaskSpec, root: Path | None) -> None:
+    """Claim the attempt ``spec`` runs as, in the workspace ``root`` here, before anything of it
+    runs (:func:`~k4opt.execution._attempts.claim`): whatever executes a task claims it, so that
+    a second execution of the same attempt writes nothing. Raises
+    :class:`~k4opt.execution._attempts.ClaimedError`. A task that writes nothing has no attempt."""
+    directory = spec.task.directory
+    if spec.attempt is not None and root is not None and directory is not None:
+        claim(root, directory, spec.attempt)
+
+
 class InlineBackend:
     """Runs each task as it is submitted, in the caller's thread, one at a time, as k4opt has
     always evaluated a candidate: an evaluation creates its instance of the implementation
@@ -91,9 +102,9 @@ class InlineBackend:
     def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
         task = spec.task.id
         bound = self._bound[task] if task.kind is Kind.EVALUATOR else None
-        outcome, observed = execute_task(
-            self._context, spec, self._roots[spec.workspace], seen, bound
-        )
+        root = self._roots[spec.workspace]
+        claimed(spec, root)
+        outcome, observed = execute_task(self._context, spec, root, seen, bound)
         handle = Handle(spec.workspace, task)
         self._ended.append((handle, outcome, observed))
         return handle

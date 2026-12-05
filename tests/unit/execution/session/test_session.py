@@ -41,7 +41,7 @@ from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.revision import code_fingerprint, code_identity
 from k4opt.software import Software
 from tests.support import simulation
-from tests.support.common import tree_digest
+from tests.support.common import accepted, tree_digest
 from tests.support.evaluators import (
     CELL_COUNT,
     calo_photon,
@@ -99,7 +99,7 @@ def test_candidate_is_materialized_with_the_cached_catalog_and_simulated(
     ]
     assert catalog is not None  # the one discovered by load_problem, not rediscovered
     assert tree_digest(MINI_GEO) == source_before
-    snapshot = output / "geometry"
+    snapshot = accepted(output, "geometry")
     assert 'value="450.0*mm"' in (snapshot / "compact/det_v1/tracker.xml").read_text()
     ((argv, _),) = fake.calls
     assert f"--compactFile={snapshot / MINI_COMPACT}" in argv
@@ -163,9 +163,12 @@ def test_summary_is_written_and_truthful(
     assert outcome.events == {"gamma": (3, 3)}
     assert on_disk["geometry"]["fingerprint"] == outcome.geometry_fingerprint
     assert on_disk["geometry"]["status"] == "done"
-    # each file in the run directory by its path relative to it, which it was made in
+    # each file in the run directory by its path relative to it, which it was made in: in the
+    # own directory of the attempt each task ran as, the one accepted.json names
     assert on_disk["run_dir"] == str(tmp_path / "a")
-    assert on_disk["geometry"]["manifest"] == "geometry/k4opt-manifest.json"
+    made = on_disk["geometry"]["attempt"]
+    assert accepted(tmp_path / "a", "geometry") == tmp_path / "a" / "geometry" / "attempts" / made
+    assert on_disk["geometry"]["manifest"] == f"geometry/attempts/{made}/k4opt-manifest.json"
     assert (tmp_path / "a" / on_disk["geometry"]["compact"]).is_file()
     resolved = {
         "parameter": RADIUS,
@@ -199,8 +202,21 @@ def test_summary_is_written_and_truthful(
     assert evaluator["provenance"] == {} and evaluator["artifacts"] == {}  # none of its own
     assert evaluator["reads"] == ["geometry", "gamma/generation", "gamma/simulation"]
     assert evaluator["blocked_by"] == []
-    assert evaluator["workdir"] == "samples/gamma/evaluators/test.cell_count"
-    assert (tmp_path / "a" / evaluator["workdir"]).is_dir()
+    measured = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
+    assert (
+        evaluator["workdir"] == f"samples/gamma/evaluators/test.cell_count/attempts/{measured.name}"
+    )
+    assert evaluator["attempt"] == measured.name and measured.is_dir()
+    # each attempt claimed before it ran, and its outcome beside it, the one accepted
+    for directory in (
+        "geometry",
+        "samples/gamma/simulation",
+        evaluator["workdir"].rsplit("/", 2)[0],
+    ):
+        named = json.loads((tmp_path / "a" / directory / "accepted.json").read_text())
+        left = tmp_path / "a" / directory / "attempts" / f"{named['attempt']}.outcome.json"
+        assert hashlib.sha256(left.read_bytes()).hexdigest() == named["outcome"]
+        assert (left.parent / f"{named['attempt']}.claim").is_file()
     # every second once: the geometry, each stage, the evaluator's own call, and the candidate
     # around them
     seconds = [stage["elapsed_seconds"] for stage in on_disk["samples"]["gamma"]["stages"].values()]
@@ -209,11 +225,13 @@ def test_summary_is_written_and_truthful(
     # what the simulation made in its directory: its output, by reference, hashed when the stage
     # ended, and its logs
     assert simulated["directory"] == "samples/gamma/simulation"
-    events = tmp_path / "a" / "samples" / "gamma" / "simulation" / "events.edm4hep.root"
+    own = accepted(tmp_path / "a", "samples/gamma/simulation")
+    assert simulated["attempt"] == own.name
+    events = own / "events.edm4hep.root"
     assert simulated["outputs"] == {
         "events": {
             "ref": "gamma/simulation#events",
-            "path": "samples/gamma/simulation/events.edm4hep.root",
+            "path": f"samples/gamma/simulation/attempts/{own.name}/events.edm4hep.root",
             "bytes": events.stat().st_size,
             "sha256": hashlib.sha256(events.read_bytes()).hexdigest(),
         }
@@ -222,7 +240,7 @@ def test_summary_is_written_and_truthful(
     assert list(simulated["logs"]) == ["stdout", "stderr", "command", "footprint"]
     for path in simulated["logs"].values():
         assert (tmp_path / "a" / path).is_file()
-        assert path.startswith("samples/gamma/simulation/")
+        assert path.startswith(f"samples/gamma/simulation/attempts/{own.name}/")
     assert "paths" not in on_disk and "cwd" not in simulated
     assert (
         on_disk["samples"]["gamma"]["stages"]["generation"]["particle_gun"]["particle"] == "gamma"
@@ -291,8 +309,8 @@ def test_two_candidates_give_distinct_geometries(
     first = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     second = run_candidate(problem_file, [f"{RADIUS}=500"], tmp_path / "b")
     assert first.geometry_fingerprint != second.geometry_fingerprint
-    tracker = "geometry/compact/det_v1/tracker.xml"
-    assert (tmp_path / "a" / tracker).read_text() != (tmp_path / "b" / tracker).read_text()
+    tracker = [accepted(tmp_path / run, "geometry") / "compact/det_v1/tracker.xml" for run in "ab"]
+    assert tracker[0].read_text() != tracker[1].read_text()
 
 
 @pytest.mark.parametrize(
@@ -401,7 +419,7 @@ def test_an_unusable_output_location_is_a_clean_error(
     )
     assert (code, out) == (1, "")
     assert errors(err).startswith("k4opt: error: ")
-    assert "materialization failed" in err
+    assert "Not a directory" in err
     assert blocker.read_text() == "data"
     assert fake.calls == []
 
@@ -1303,7 +1321,7 @@ def test_a_simulation_that_runs_out_of_time_fails_its_candidate(
     assert (simulated["timeout"], simulated["returncode"]) == (90.0, None)
     assert simulated["definition"]["timeout"] == 90  # what the problem says, recorded with it
     assert "ran longer than 90 s" in simulated["message"]
-    assert (tmp_path / "a" / "samples" / "gamma" / "simulation" / "ddsim.stderr.log").is_file()
+    assert (accepted(tmp_path / "a", "samples/gamma/simulation") / "ddsim.stderr.log").is_file()
 
 
 def test_a_problem_without_a_timeout_lets_ddsim_run(

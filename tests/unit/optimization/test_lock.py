@@ -208,10 +208,11 @@ def test_an_interruption_while_the_strategy_is_told_keeps_the_record(
     ]
 
 
-def _wait_for(path: Path, timeout: float = 60) -> None:
+def _wait_for(directory: Path, pattern: str, timeout: float = 60) -> None:
+    """Wait until a file matching ``pattern`` appears below ``directory``."""
     deadline = time.monotonic() + timeout
-    while not path.exists():
-        assert time.monotonic() < deadline, f"{path} did not appear"
+    while not any(directory.glob(pattern)):
+        assert time.monotonic() < deadline, f"{directory}/{pattern} did not appear"
         time.sleep(0.05)
 
 
@@ -239,7 +240,8 @@ def blocked(tmp_path: Path, write_problem: Callable[..., Path]) -> Callable[[], 
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        _wait_for(output / "trial-000000" / "evaluators" / "test.trade_off" / "started")
+        # in the own directory of the attempt the evaluation runs as
+        _wait_for(output / "trial-000000" / "evaluators" / "test.trade_off", "attempts/*/started")
         return Blocked(process, evaluator)
 
     return start

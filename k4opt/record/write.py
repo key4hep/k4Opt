@@ -20,7 +20,7 @@ from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, evaluations
+from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.problem.statistics import Statistics
 from k4opt.record.assess import Assessment
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
@@ -131,6 +131,9 @@ def _evaluation(
     record = result.record
     assert record is not None  # every binding has one, a blocked one too
     outcome, request = record.result, record.request
+    attempt = result.provenance.get("attempt")
+    assert attempt is None or isinstance(attempt, str)
+    own = None if task.directory is None else attempt_directory(task.directory, attempt)
     # what each role of an evaluation of the candidate reads, by the task that made it
     roles = {role: [item.label for item in items] for role, items in entry.roles.items()}
     return {
@@ -148,8 +151,10 @@ def _evaluation(
         "provenance": thaw(outcome.provenance),
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
-        # its own directory, made just before it was called; none if it was not
-        "workdir": None if request.workdir is None else task.directory,
+        # the attempt it ran as, and its own directory there, made just before it was called;
+        # none if it was not
+        "attempt": attempt,
+        "workdir": None if request.workdir is None else own,
         # what it printed while it was called in a worker process; none in the caller's process
         "log": _relative(log, run_dir) if (log := result.artifacts.get("log")) else None,
         "elapsed_seconds": record.elapsed_seconds,

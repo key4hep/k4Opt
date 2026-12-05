@@ -29,7 +29,7 @@ from k4opt.record.results import TaskResult
 from k4opt.record.write import assemble
 from k4opt.software.observe import FOOTPRINT
 from tests.support import simulation
-from tests.support.common import counted_hashes, scientific
+from tests.support.common import accepted, counted_hashes, scientific
 from tests.support.evaluators import (
     cell_count,
     parameter_echo,
@@ -358,13 +358,12 @@ def test_an_artifact_is_recorded_by_reference_path_size_and_hash(
     )
     summary = json.loads(outcome.summary_path.read_text())
     (evaluation,) = summary["samples"]["gamma"]["evaluations"].values()
-    path = (
-        tmp_path / "a" / "samples" / "gamma" / "evaluators" / "test.cell_count" / "histogram.json"
-    )
+    own = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
+    path = own / "histogram.json"
     assert evaluation["artifacts"] == {
         "histogram": {
             "ref": "gamma/test.cell_count#histogram",
-            "path": "samples/gamma/evaluators/test.cell_count/histogram.json",
+            "path": f"samples/gamma/evaluators/test.cell_count/attempts/{own.name}/histogram.json",
             "bytes": path.stat().st_size,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
@@ -389,8 +388,8 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
 ) -> None:
     hashed = counted_hashes(monkeypatch, tmp_path)  # uncached: every hash is counted
     run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators=[plotting()])
-    artifact = tmp_path / "a" / "samples" / "gamma" / "evaluators" / "test.cell_count"
-    events = tmp_path / "a" / "samples" / "gamma" / "simulation" / "events.edm4hep.root"
+    artifact = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
+    events = accepted(tmp_path / "a", "samples/gamma/simulation") / "events.edm4hep.root"
     # a gun reads no file; the simulation's output is hashed when it ends, the artifact when the
     # evaluation returns, and the simulation's footprint when the record is written, which says
     # what the stage looked for in vain (if strace could observe it)
@@ -417,10 +416,11 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
         """Measures the candidate after the sample was measured, and changes one of its files."""
 
         def evaluate(self, request: EvaluationRequest) -> Any:
-            sample = run_dir / "samples" / "gamma"
+            sample = "samples/gamma"
             files = {
-                "histogram": sample / "evaluators" / "test.cell_count" / "histogram.json",
-                "events": sample / "simulation" / "events.edm4hep.root",
+                "histogram": accepted(run_dir, f"{sample}/evaluators/test.cell_count")
+                / "histogram.json",
+                "events": accepted(run_dir, f"{sample}/simulation") / "events.edm4hep.root",
             }
             with files[changed].open("ab") as handle:
                 handle.write(b"more")
@@ -440,7 +440,8 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
 
     class Touching(parameter_echo()):  # type: ignore[misc]
         def evaluate(self, request: EvaluationRequest) -> Any:
-            histogram = run_dir / "samples/gamma/evaluators/test.cell_count/histogram.json"
+            own = accepted(run_dir, "samples/gamma/evaluators/test.cell_count")
+            histogram = own / "histogram.json"
             histogram.write_bytes(histogram.read_bytes())  # rewritten as it was: hashed again
             return super().evaluate(request)
 
@@ -552,13 +553,13 @@ def test_a_geometry_changed_between_two_samples_simulates_no_further_and_leaves_
 ) -> None:
     two_samples(problem_file)
     run_dir = tmp_path / "a"
-    copied = run_dir / "geometry" / "compact" / "det_v1" / "tracker.xml"
 
     class Editing(cell_count()):  # type: ignore[misc]
         """Edits the candidate's geometry while it measures the first sample."""
 
         def evaluate(self, request: EvaluationRequest) -> Any:
             if not fake.calls[1:]:  # only gamma is simulated yet
+                copied = accepted(run_dir, "geometry") / "compact" / "det_v1" / "tracker.xml"
                 copied.write_text(copied.read_text().replace("450.0*mm", "500.0*mm"))
             return super().evaluate(request)
 

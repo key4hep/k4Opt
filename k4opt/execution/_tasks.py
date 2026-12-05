@@ -42,7 +42,7 @@ from k4opt.geometry import Catalog, GeometrySource, Override
 from k4opt.hashing import Stat
 from k4opt.problem.contract import MetricKey
 from k4opt.problem.models import Constraint, EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import Task, TaskId
+from k4opt.problem.plan import Task, TaskId, attempt_directory
 from k4opt.program import Observation
 from k4opt.record.results import PeakMemory
 from k4opt.software import Local
@@ -143,6 +143,9 @@ class TaskSpec:
     and ``timeout`` how many seconds it may run, ``None`` for no limit (the problem's
     ``timeout`` of a stage or an evaluation, :data:`GEOMETRY_TIMEOUT` for the geometry):
     whatever runs the task stops it then, and a stage passes it on to the program it runs.
+    ``attempt`` names the attempt this description runs as (:mod:`k4opt.execution._attempts`),
+    for a task that writes files: they go into the attempt's own directory, never the task's
+    directory itself (:attr:`own`). ``None`` for a task that writes nothing.
     """
 
     workspace: str
@@ -158,6 +161,14 @@ class TaskSpec:
     cpus: int = 1
     timeout: float | None = None
     declined: str | None = None
+    attempt: str | None = None
+
+    @property
+    def own(self) -> str | None:
+        """Where the task writes, relative to its candidate's workspace: its attempt's own
+        directory, ``None`` for a task that writes nothing."""
+        directory = self.task.directory
+        return None if directory is None else attempt_directory(directory, self.attempt)
 
 
 @dataclass(frozen=True, slots=True)

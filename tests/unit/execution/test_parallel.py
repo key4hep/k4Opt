@@ -56,7 +56,7 @@ from k4opt.record import SUMMARY_NAME, CheckedRecord
 from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
 from tests.support import stack
-from tests.support.common import scientific
+from tests.support.common import accepted, scientific
 from tests.support.evaluators import CELL_COUNT, cell_count, implementations, worker_probe
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
@@ -284,11 +284,15 @@ def test_what_an_evaluator_prints_in_a_worker_goes_to_its_log(
     probe(monkeypatch, p={"print": "measured in a worker"})
     outcome = evaluated(session_of(2, problem), {RADIUS: 450.0}, tmp_path / "a")
     evaluation = verified(outcome)["samples"]["gamma"]["evaluations"]["p"]
-    assert evaluation["log"] == "samples/gamma/evaluators/p/evaluator.log"
+    own = accepted(tmp_path / "a", "samples/gamma/evaluators/p")
+    assert evaluation["log"] == f"samples/gamma/evaluators/p/attempts/{own.name}/evaluator.log"
     log = (tmp_path / "a" / evaluation["log"]).read_text()
     assert log == "measured in a worker\n" * 2
     cells = verified(outcome)["samples"]["gamma"]["evaluations"]["test.cell_count"]
-    assert cells["log"] == "samples/gamma/evaluators/test.cell_count/evaluator.log"
+    own = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
+    assert cells["log"] == (
+        f"samples/gamma/evaluators/test.cell_count/attempts/{own.name}/evaluator.log"
+    )
 
 
 def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
@@ -477,7 +481,7 @@ def test_a_file_changed_after_the_last_task_keeps_the_record_from_being_written(
 
     def publishing(run: Any, *rest: Any) -> Any:
         if named == "geometry/added.xml":  # a file added to the geometry changes it too
-            changed = run.workspace.root / "geometry" / "added.xml"
+            changed = run.workspace.root / run.specs[GEOMETRY].own / "added.xml"
         else:
             changed = run.results[stage_task("simulation", "gamma")].output
         with changed.open("ab") as handle:
@@ -660,8 +664,8 @@ def test_two_stages_of_a_candidate_that_read_an_input_as_two_files_refuse_its_re
     )
 
     def change_between_them() -> None:  # once gamma's footprint says what it read
-        made = tmp_path / "a" / "samples" / "gamma" / "simulation" / FOOTPRINT
-        assert stack.eventually(made.exists)
+        attempts = tmp_path / "a" / "samples" / "gamma" / "simulation" / "attempts"
+        assert stack.eventually(lambda: any(attempts.glob(f"*/{FOOTPRINT}")))
         calibration.write_text("Y")
         (marks / "changed").touch()
 
