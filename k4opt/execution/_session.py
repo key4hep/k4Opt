@@ -34,7 +34,12 @@ from k4opt.evaluation import (
     Scalar,
 )
 from k4opt.execution._backends import Backend, InlineBackend
-from k4opt.execution._baseline import Baseline, candidate_reads, recorded_footprint
+from k4opt.execution._baseline import (
+    Baseline,
+    candidate_added,
+    candidate_reads,
+    recorded_footprint,
+)
 from k4opt.execution._binding import (
     Implementations,
     _bind_problem,
@@ -53,11 +58,13 @@ from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_director
 from k4opt.execution._schedule import Scheduler
 from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
+from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
 from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.hashing import readable_identity
 from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
     Configuration,
@@ -290,6 +297,53 @@ def _study_inputs(
                 "a new study"
             )
     return {path: then for path, (then, _) in held.items()}, unfound, made
+
+
+def _study_geometry(
+    runs: Iterable[Path], root: Path
+) -> tuple[dict[str, Mapping[str, Json]], dict[str, str]]:
+    """What the references only candidates name read for the records in ``runs`` (by reference,
+    without the path), and each file below the geometry's ``root`` that only candidates reached
+    (its SHA-256, by root-relative path): what every candidate of the study it resumes reads,
+    at any level of it. Raises :class:`ProvenanceError` if two records read one of them as other
+    files, or a file of the second kind is not what they read: a resume must not add trials made
+    from another geometry."""
+    externals: dict[str, tuple[Mapping[str, Json], str]] = {}
+    added: dict[str, tuple[str, str]] = {}
+    for run in runs:
+        try:  # read and checked as the study opened
+            summary = json.loads((run / SUMMARY_NAME).read_bytes())
+        except (OSError, ValueError):
+            continue
+        geometry = summary.get("geometry") if isinstance(summary, Mapping) else None
+        if not isinstance(geometry, Mapping) or geometry.get("status") != DONE:
+            continue  # a geometry that was not made read nothing
+        reads, files = geometry.get("candidate_externals"), geometry.get("candidate_files")
+        for ref, entry in reads.items() if isinstance(reads, Mapping) else ():
+            first = externals.setdefault(ref, (entry, run.name))
+            if content(first[0]) != content(entry):
+                raise ProvenanceError(
+                    f"geometry: {ref} did not read the same files for {first[1]} and {run.name}; "
+                    "a study holds the trials of one geometry: start a new study"
+                )
+        for path, sha256 in files.items() if isinstance(files, Mapping) else ():
+            first_ = added.setdefault(path, (str(sha256), run.name))
+            if first_[0] != sha256:
+                raise ProvenanceError(
+                    f"geometry: {path} was not the same file for {first_[1]} and {run.name}; a "
+                    "study holds the trials of one geometry: start a new study"
+                )
+    for path, (sha256, run_name) in added.items():
+        now = readable_identity(root / path)
+        if now is None or now["sha256"] != sha256:
+            raise ProvenanceError(
+                f"geometry: {root / path}, which the candidate of {run_name} read, changed since: "
+                "a resume would add trials made from another geometry; restore it as it was, or "
+                "start a new study"
+            )
+    return {ref: entry for ref, (entry, _) in externals.items()}, {
+        path: sha256 for path, (sha256, _) in added.items()
+    }
 
 
 _RESUMES = "a study that reused another's outputs resumes while they are there"
@@ -674,7 +728,8 @@ class EvaluationSession:
         must be what they read, and the session watches them from now on as its own. Raises
         :class:`~k4opt.execution.RunError` for a directory that does not exist (or, resumed, holds
         no record), and :class:`~k4opt.execution.ProvenanceError` for a resumed study one of
-        whose undeclared inputs changed since a trial read it."""
+        whose undeclared inputs changed since a trial read it, or whose candidates' geometries read
+        other files than the trials of the study read (:func:`_study_geometry`)."""
         runs: list[Path] = []
         for given in directories:
             path = Path(os.path.abspath(Path(given).expanduser()))
@@ -691,6 +746,8 @@ class EvaluationSession:
             inputs, looked, made = _study_inputs(runs, local)
             self._baseline.remember_observed(inputs)
             self._baseline.remember_looked(looked, made)
+            externals, added = _study_geometry(runs, self._baseline.problem.source.root)
+            self._baseline.remember(externals, added)
         return self._reuse.index(runs, across=not resumed)
 
     def check_limits(self) -> None:
@@ -960,7 +1017,7 @@ class EvaluationSession:
         assert run.prepared is not None
         try:
             self._baseline.check_changes(result, run.prepared.configuration)
-            self._baseline.check_read(candidate_reads(result))
+            self._baseline.check_read(candidate_reads(result), candidate_added(result))
         except RunError as exc:  # of the kind it is: a ProvenanceError stays one
             run_dir = run.workspace.root
             raise type(exc)(f"{exc} (in {run_dir}, which has no {SUMMARY_NAME})") from None

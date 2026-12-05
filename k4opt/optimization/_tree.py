@@ -257,7 +257,9 @@ class Tree:
     committed (:meth:`_validate`), with nothing written and no ledger opened to write; then, from
     the top down, each ledger is opened (a line a killed process cut short removed), the session
     begins in it, and what an earlier session left is recovered and told its strategy
-    (:meth:`_commit`). Whatever fails while the tree, or a study added to it, opens closes every
+    (:meth:`_commit`). Between the two, a resumed tree's records are given to the session
+    (:meth:`~k4opt.execution.EvaluationSession.reuse`), which refuses them if what they read
+    changed since. Whatever fails while the tree, or a study added to it, opens closes every
     ledger it opened; no trial is proposed before the whole tree is open. A study that ended is
     released at once: the run holds its open studies, however many it made."""
 
@@ -292,6 +294,9 @@ class Tree:
             validated = self._validate(directory, document, scope, ledger, resume, made=strategy)
             if session.observe == "files":  # before anything is written
                 _refuse_unverified(directory, self.runs)
+            if resume:  # every record of every level held up: their stages serve, wherever;
+                # refused before anything is written: inputs or a geometry changed since
+                session.reuse(self.runs, resumed=True)
             kept = {level: custom.kept() for level, custom in self._customs.items()}
             self._root = self._commit(validated, trials, progress, keeper=keeper, keeps=kept)
 

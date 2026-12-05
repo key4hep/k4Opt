@@ -526,19 +526,29 @@ def check_candidate_files(
 ) -> None:
     """Refuse the record of trial ``number`` if an external reference that only candidates name
     (``geometry.candidate_externals``: a ``ref`` parameter choosing ``${CAD}/other.stl``) reads
-    other files than for an earlier trial of the study; then add what it read to ``read``, by
-    reference: the first trial that read it and the files' content."""
+    other files than for an earlier trial of the study, or a file below the geometry's root that
+    only candidates reach (``geometry.candidate_files``: ``cad/other.stl``) is another; then add
+    what it read to ``read``, by reference (a file by ``./`` and its path): the first trial that
+    read it and the files' content."""
     where = f"trial {number}: {trial_directory(number)}/summary.json"
     if _get(summary, "geometry", "status") != "done":  # not made: its references read nothing
         return
     contents = _contents(_get(summary, "geometry", "candidate_externals"))
-    if not isinstance(contents, dict):
+    added = _get(summary, "geometry", "candidate_files")
+    if not isinstance(contents, dict) or not isinstance(added, Mapping):
         raise OptimizationError(f"{where} does not say what its candidate's own references read")
-    for ref, content in contents.items():
+    # a file below the geometry's root, by its path there: no external reference names one so
+    found = {**contents, **{f"{_LOCAL}{path}": sha256 for path, sha256 in added.items()}}
+    for ref, content in found.items():
         if ref in read and read[ref][1] != content:
             raise OptimizationError(
-                f"{where}: {ref} reads other files than for trial {read[ref][0]}, so the two "
-                "trials did not evaluate one geometry"
+                f"{where}: {ref.removeprefix(_LOCAL)} "
+                f"{'is another file' if ref.startswith(_LOCAL) else 'reads other files'} than "
+                f"for trial {read[ref][0]}, so the two trials did not evaluate one geometry"
             )
-    for ref, content in contents.items():
+    for ref, content in found.items():
         read.setdefault(ref, (number, content))
+
+
+_LOCAL = "./"
+"""What the keys of the files below the geometry's root start with in what candidates read."""

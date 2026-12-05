@@ -389,7 +389,10 @@ runs raises the `RunError` after its stages and evaluators ran, and its director
 files but no `summary.json`: the record could not say which files or code it was made with. A
 candidate whose values change a `ref` can name an external file the unmodified geometry does not
 (`${CAD}/other.stl`): its summary records what that file reads (`candidate_externals`), which
-must stay the same while the candidate runs and for every later candidate that names it.
+must stay the same while the candidate runs and for every later candidate that names it; so must a
+file below the geometry's root that only such a value reaches (`cad/other.stl`, recorded in
+`candidate_files`). A resumed study, at every level of a nested one, holds its new candidates to
+what its records read through both.
 `evaluate(candidate, output, statistics, run=...)` records `run`, any JSON-compatible mapping,
 as the summary's `run` (a study and trial, say; `null` for `k4opt evaluate`), and the
 `statistics` (refused, before anything is created, if they do not fit the problem: a sample

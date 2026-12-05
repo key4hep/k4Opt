@@ -11,15 +11,17 @@ stage contexts pinned, with its size and SHA-256) and k4opt's own code. Before a
 prepared and again before its record is written, :meth:`Baseline.verify` refuses if any of it
 changed, a nightly's slot republished as much as a variable set, so that no record names files,
 programs, software or code other than those its candidate ran with. What
-a reference only candidates name reads is remembered as candidates are recorded
-(:meth:`Baseline.remember`), so that every candidate of the session reads the same files
-through it (:meth:`Baseline.check_read`). So are the files a stage read that nothing else
-identifies, its *undeclared inputs* (:mod:`k4opt.software.observe`: a ``~/.rootrc``, a calibration
-file a helper reads through a variable): once a record names one, every later candidate is
-evaluated with it as it was (:meth:`Baseline.check_observed`), and a change to it stops the session
-(:meth:`Baseline.verify`). So does a path such a stage looked for in vain that a stage would find
-now (:meth:`Baseline.check_looked`), unless a stage of the study made it: a cache, by the study's
-own doing.
+a reference only candidates name reads, and each file below the geometry's root that only a
+candidate's ``ref`` reaches, is remembered as candidates are recorded (:meth:`Baseline.remember`;
+a resumed study's records, :meth:`~k4opt.execution.EvaluationSession.reuse`), so that every
+candidate of the session reads the same files through it (:meth:`Baseline.check_read`). So are
+the files a stage read that nothing else identifies, its *undeclared inputs*
+(:mod:`k4opt.software.observe`: a ``~/.rootrc``, a calibration file a helper reads through a
+variable): once a record names one, every later candidate is evaluated with it as it was
+(:meth:`Baseline.check_observed`), and a change to it stops the session (:meth:`Baseline.verify`).
+So does a path such a stage looked for in vain that a stage would find now
+(:meth:`Baseline.check_looked`), unless a stage of the study made it: a cache, by the study's own
+doing.
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ class Baseline:
     environment), and the implementations by binding (``classes``)."""
 
     __slots__ = (
+        "_added",
         "_inputs",
         "_listed",
         "_looked",
@@ -102,6 +105,8 @@ class Baseline:
         self.classes = FrozenMap(classes or {})
         # what the external references only candidates have read, by reference, without the path
         self._read: dict[str, Json] = {}
+        # the SHA-256 of each file below the geometry's root that only candidates reached, by path
+        self._added: dict[str, str] = {}
         # the compared variables as they were, which tell a change apart in microseconds
         self._variables = compared_variables()
         # what each undeclared input the records name was, by its path
@@ -419,9 +424,20 @@ class Baseline:
                     "process"
                 )
 
-    def check_read(self, externals: Mapping[str, Mapping[str, Json]]) -> None:
+    def check_read(
+        self, externals: Mapping[str, Mapping[str, Json]], added: Mapping[str, str]
+    ) -> None:
         """Raise :class:`ProvenanceError` if a reference only candidates name reads other files than
-        it did for a candidate recorded before."""
+        it did for a candidate recorded before, or a file below the geometry's root that only
+        candidates reach (``added``, by path: a ``ref`` choosing ``cad/other.stl``) is not the file
+        it was for one."""
+        for path, sha256 in added.items():
+            if self._added.get(path, sha256) != sha256:
+                raise ProvenanceError(
+                    f"geometry: {path} is not the file it was for an earlier candidate (SHA-256 "
+                    f"{self._added[path][:12]} then, {sha256[:12]} now); the candidates of a "
+                    "session start from one geometry"
+                )
         for ref, entry in externals.items():
             if ref in self._read and self._read[ref] != content(entry):
                 raise ProvenanceError(
@@ -430,10 +446,13 @@ class Baseline:
                     "from one geometry"
                 )
 
-    def remember(self, externals: Mapping[str, Mapping[str, Json]]) -> None:
-        """What the references only a recorded candidate names read: later candidates must read
-        the same through them."""
+    def remember(
+        self, externals: Mapping[str, Mapping[str, Json]], added: Mapping[str, str]
+    ) -> None:
+        """What the references only a recorded candidate names read, and the files below the
+        geometry's root only it reached (``added``): later candidates must read the same."""
         self._read |= {ref: content(entry) for ref, entry in externals.items()}
+        self._added |= added
 
     def _verify_externals(self) -> None:
         now = self.problem.source.external_files(self.problem.catalog)
@@ -515,6 +534,14 @@ def candidate_reads(geometry: TaskResult) -> dict[str, dict[str, Json]]:
     externals = thaw(geometry.provenance.get("candidate_externals") or {})
     assert isinstance(externals, dict)
     return externals
+
+
+def candidate_added(geometry: TaskResult) -> dict[str, str]:
+    """The SHA-256 of each file below the geometry's root that only the candidate's ``ref``
+    values reach, by root-relative path, as its geometry task recorded it."""
+    added = thaw(geometry.provenance.get("candidate_files") or {})
+    assert isinstance(added, dict)
+    return added
 
 
 def plain(value: object) -> object:

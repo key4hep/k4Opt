@@ -17,7 +17,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from k4opt.execution._baseline import Baseline, candidate_reads, plain, recorded_footprint
+from k4opt.execution._baseline import (
+    Baseline,
+    candidate_added,
+    candidate_reads,
+    plain,
+    recorded_footprint,
+)
 from k4opt.execution._drive import _finish_plan, _Run
 from k4opt.execution._files import changed_files, local
 from k4opt.execution._reuse import REUSED, resolved
@@ -127,9 +133,10 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
 
     Nothing is published, and nothing is remembered of the candidate, if what the session
     verifies changed while it ran, a file a task made is no longer what its record says, or a
-    reference only its geometry names reads other files than for a candidate recorded meanwhile, or
-    a stage would now find a path one of its stages, or of a candidate recorded before, looked for
-    in vain, which no stage of the study made: that raises :class:`ProvenanceError`."""
+    reference only its geometry names reads other files than for a candidate recorded meanwhile
+    (or a file below the geometry's root only it reaches is another), or a stage would now find a
+    path one of its stages, or of a candidate recorded before, looked for in vain, which no stage
+    of the study made: that raises :class:`ProvenanceError`."""
     spec, source = baseline.spec, baseline.problem.source
     run_dir = run.workspace.root
     assert run_dir is not None
@@ -139,7 +146,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         if task.directory is not None:
             shutil.rmtree(run_dir / task.directory / TRACE, ignore_errors=True)
     geometry = record.results[GEOMETRY]
-    externals = candidate_reads(geometry)
+    externals, added = candidate_reads(geometry), candidate_added(geometry)
     try:
         looked, made = looked_for(record.results.values(), baseline.software.local, run_dir)
         baseline.verify(made=made)  # the record names what the stages and evaluators read
@@ -162,7 +169,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
                 "candidate started"
             )
         # again, now: a candidate recorded while this one ran may have read other files
-        baseline.check_read(externals)
+        baseline.check_read(externals, added)
         inputs = observed_inputs(record.results.values())
         baseline.check_observed(inputs)
         baseline.check_looked(looked, made)
@@ -199,7 +206,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         write_json(run_dir / SUMMARY_NAME, summary)
     except OSError as exc:
         raise RunError(f"cannot write summary in {run_dir}: {exc}") from exc
-    baseline.remember(externals)
+    baseline.remember(externals, added)
     baseline.remember_observed(inputs)
     baseline.remember_looked(looked, made)
     fingerprint = geometry.provenance.get("fingerprint")  # none for a geometry not made

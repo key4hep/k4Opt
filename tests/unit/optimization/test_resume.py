@@ -24,6 +24,7 @@ pytest.importorskip("optuna")
 import optuna
 
 from k4opt.evaluation import load_evaluator
+from k4opt.execution import ProvenanceError
 from k4opt.optimization import OptimizationError, _trials, load_results
 from k4opt.optimization._ledger import LEDGER_NAME, LedgerWriter
 from k4opt.optimization._study import check_record
@@ -293,12 +294,70 @@ def test_a_file_only_candidates_name_reads_alike_in_every_trial_of_a_study(
         assert geometry["candidate_externals"] == {"${CAD}/b.stl": read}
         assert "${CAD}/b.stl" not in geometry["externals"]  # not in the unmodified geometry
     model.write_text("solid other")  # between two sessions, which the study identity cannot see
-    message = r"trial 2 stops the study.*\$\{CAD\}/b\.stl reads other files than for trial 0"
+    # the session holds what the study's records read: refused before the candidate's stages ran
+    message = (
+        r"trial 2 stops the study.*\$\{CAD\}/b\.stl does not read the files it read for an "
+        "earlier candidate"
+    )
     with pytest.raises(OptimizationError, match=message):
         run(problem, output, 1, resume=True)
     assert endings(output)[2] == "error"
     model.write_text("solid b")  # the file the study read is back
     assert len(run(problem, output, 1, resume=True).trials) == 4
+
+
+def test_a_file_below_the_root_only_candidates_reach_is_alike_in_every_trial_of_a_study(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    geo = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geo)
+    monkeypatch.setenv("K4GEO", str(geo))
+    model = geo / "compact" / "det_v1" / "cad" / "alternative.stl"
+    model.write_text("solid alternative")
+    problem, output = write_problem(), tmp_path / "s"
+    support = {
+        "targets": {"geometry": "InnerTrackerSupportCAD.shape.ref"},  # cad/support.stl
+        "type": "categorical",
+        "choices": ["cad/alternative.stl"],
+    }
+    _edit(problem, lambda d: d["parameters"].update(support=support))
+    run(problem, output, 2, seed=1)
+    sha256 = hashlib.sha256(b"solid alternative").hexdigest()
+    for number in (0, 1):  # not in the unmodified geometry: what each candidate copied
+        candidate = summary(output, number)["geometry"]["candidate_files"]
+        assert candidate == {"compact/det_v1/cad/alternative.stl": sha256}
+    model.write_text("solid other")  # between two sessions, which the study identity cannot see
+    before = tree_digest(output)
+    message = r"cad/alternative\.stl, which the candidate of trial-000000 read, changed since"
+    with pytest.raises(ProvenanceError, match=message):
+        run(problem, output, 1, resume=True)
+    assert tree_digest(output) == before  # refused before anything was written
+    model.write_text("solid alternative")  # the file the study read is back
+    assert len(run(problem, output, 1, resume=True).trials) == 3
+
+
+def test_a_record_whose_candidate_copied_another_file_below_the_root_is_refused(
+    tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    geo = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geo)
+    monkeypatch.setenv("K4GEO", str(geo))
+    (geo / "compact" / "det_v1" / "cad" / "alternative.stl").write_text("solid alternative")
+    problem, output = write_problem(), tmp_path / "s"
+    support = {
+        "targets": {"geometry": "InnerTrackerSupportCAD.shape.ref"},
+        "type": "categorical",
+        "choices": ["cad/alternative.stl"],
+    }
+    _edit(problem, lambda d: d["parameters"].update(support=support))
+    run(problem, output, 2, seed=1)
+    path = output / "trial-000001" / "summary.json"
+    data = json.loads(path.read_text())
+    data["geometry"]["candidate_files"]["compact/det_v1/cad/alternative.stl"] = "0" * 64
+    path.write_text(json.dumps(data))
+    message = r"trial 1: .*cad/alternative\.stl is another file than for trial 0"
+    with pytest.raises(OptimizationError, match=message):
+        load_results(output)
 
 
 def _copy_evaluator(directory: Path, comment: str = "") -> Any:
