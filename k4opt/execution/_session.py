@@ -93,7 +93,7 @@ from k4opt.record.signature import (
 )
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
 from k4opt.software import Local
-from k4opt.software.observe import changed_inputs, findable
+from k4opt.software.observe import changed_inputs, differing
 
 
 def _supplied(
@@ -244,14 +244,15 @@ def _study_inputs(
     runs: Iterable[Path], local: Sequence[Local]
 ) -> tuple[dict[str, Json], set[tuple[str, str]], set[str]]:
     """The undeclared inputs the records in ``runs`` read, by path, each as it is now, the paths
-    their stages looked for in vain outside the stack and the software (``local``), with how
-    (:meth:`~k4opt.software.Footprint.looked`), and the paths they made. Raises
+    their stages looked for outside the stack and the software (``local``), with how they found
+    them (:meth:`~k4opt.software.Footprint.looked`), and the paths they made. Raises
     :class:`ProvenanceError` if an input is not what a record says it read, two records read it as
-    different files, or a stage would now find a path one looked for in vain, and no stage of the
-    study made it (its footprint): a resume must not add trials made from other inputs."""
+    different files, or a stage would now find a path one looked for otherwise: one not found
+    then that no stage of the study made (its footprint), one found then that is gone or refuses
+    what was asked of it. A resume must not add trials made from other inputs."""
     held: dict[str, tuple[str, str]] = {}
     looked: list[tuple[str, list[str]]] = []  # what each stage would find now, by it
-    unfound: set[tuple[str, str]] = set()  # what the stages looked for in vain, and how
+    unfound: set[tuple[str, str]] = set()  # what the stages looked for, and how they found it
     made: set[str] = set()
     checked: set[Path] = set()  # a footprint many trials reused is read once
     for run in runs:
@@ -274,7 +275,7 @@ def _study_inputs(
             made.update(found.made)  # only what the checks need is kept, not the footprint
             missed = found.looked(local)
             unfound |= missed
-            looked.append((f"{run.name}/{stage}", findable(missed)))
+            looked.append((f"{run.name}/{stage}", differing(missed)))
         for path, (then, (stage, *_)) in recorded_inputs(summary).items():
             first = held.setdefault(path, (then, f"{run.name}/{stage}"))
             if first[0] != then:
@@ -292,9 +293,9 @@ def _study_inputs(
         appeared = [path for path in there if path not in made]
         if appeared:
             raise ProvenanceError(
-                f"{', '.join(appeared)}, which {stage} looked for and did not find, can be "
-                "found now: a resume would add trials made from other inputs; remove it, or start "
-                "a new study"
+                f"{', '.join(appeared)}, which {stage} looked for, would be found otherwise now "
+                "(there, gone or refused): a resume would add trials made from other inputs; "
+                "restore it as it was, or start a new study"
             )
     return {path: then for path, (then, _) in held.items()}, unfound, made
 
@@ -719,7 +720,8 @@ class EvaluationSession:
 
         An output recorded by an earlier session serves only while its stage's footprint holds
         (:mod:`k4opt.software.observe`: what it read is the same, what it did not find is still
-        not there); one of another study only with a complete footprint and no network either.
+        not there, what it found without opening it still is); one of another study only with a
+        complete footprint and no network either.
         ``resumed`` says the directories are the run directories of the study this session
         resumes, each as its ledger names it (a trial of any level whose record the study kept),
         read as they are and never searched: what else lies in the study's directory (a link to

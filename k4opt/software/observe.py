@@ -135,6 +135,8 @@ Read-write is not one (a database opened to be queried), nor is create without e
 existing file opened as it is): such a file is read, and one the run then changed has no
 identity."""
 _CREATES = (re.compile(rb"\bO_CREAT\b"), re.compile(rb"\bO_EXCL\b"))
+_ANEW = re.compile(rb"\b(O_TRUNC|O_TMPFILE)\b")
+"""A write that leaves nothing of what the file held: emptied, or a new nameless file."""
 """An open that makes the file anew, or fails: a file of the run's own."""
 _UNREADABLE = 5
 """How many lines a footprint keeps of those its traces held that could not be read."""
@@ -147,7 +149,12 @@ _LOADED = re.compile(rb"^\s*\d+:\s+calling init: (?P<path>.+?)\s*$")
 MISSING = "missing"
 """How a stage failed to open a path that was not there."""
 READ, WRITE, READ_WRITE, EXECUTE = "read", "write", "read-write", "execute"
-"""How a stage was refused a path: what the call that failed asked of it."""
+"""How a stage was refused a path, or granted one it looked at: what the call asked of it."""
+THERE = "there"
+"""How a stage found a path it looked at without opening it, asking nothing more of it."""
+_GRANTED = "granted "
+"""What the way a path was found starts with when the call asked more than that it is there:
+``granted read``, as :meth:`Footprint.looked` says it."""
 _ACCESS = {
     READ: (os.R_OK, "read"),
     WRITE: (os.W_OK, "written"),
@@ -236,8 +243,9 @@ class Footprint:
     one at another level than ``files``. ``made`` holds the paths it wrote or made outside what
     the stage was given or made in its own directory: what a path another stage looked for in
     vain may have become since (a cache), by the study's own doing. ``found`` holds each path it
-    looked at without opening it (``stat``, ``access``) and found there: whether it is there may
-    have decided what the run did."""
+    looked at without opening it (``stat``, ``access``) and found there, with what each call asked
+    and was granted (:data:`THERE`, or what an ``access`` asked: :data:`READ`, ...): what it found
+    may have decided what the run did."""
 
     level: Observation
     read: Mapping[str, str | None] = field(default_factory=dict)
@@ -248,7 +256,7 @@ class Footprint:
     unread: int = 0
     unreadable: tuple[str, ...] = ()
     made: tuple[str, ...] = ()
-    found: tuple[str, ...] = ()
+    found: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:
@@ -267,7 +275,7 @@ class Footprint:
             "unread": self.unread,
             "unreadable": list(self.unreadable),
             "made": list(self.made),
-            "found": list(self.found),
+            "found": {path: list(asked) for path, asked in sorted(self.found.items())},
         }
 
     @classmethod
@@ -277,12 +285,12 @@ class Footprint:
         keys |= {"unreadable", "made", "found"}
         if not isinstance(data, Mapping) or set(data) != keys or data["schema"] != SCHEMA:
             raise SoftwareError(f"no footprint of {SCHEMA}")
-        read, unread, denied = data["read"], data["unread"], data["denied"]
+        read, unread, denied, there = data["read"], data["unread"], data["denied"], data["found"]
         if data["level"] not in ("files", "libraries") or not isinstance(read, Mapping):
             raise SoftwareError("a footprint's level or files are not what a footprint holds")
         if not all(isinstance(v, str) or v is None for v in read.values()):
             raise SoftwareError("a footprint's files are not identities by path")
-        names = ("missing", "ran", "connected", "unreadable", "made", "found")
+        names = ("missing", "ran", "connected", "unreadable", "made")
         lists = [data[key] for key in names]
         if not all(isinstance(x, list) and all(isinstance(i, str) for i in x) for x in lists):
             raise SoftwareError("a footprint's paths are not lists of paths")
@@ -291,12 +299,16 @@ class Footprint:
             for asked in denied.values()
         ):
             raise SoftwareError("a footprint's refused paths are not what each call asked")
+        if not isinstance(there, Mapping) or not all(
+            isinstance(asked, list) and asked and all(how in (*_ACCESS, THERE) for how in asked)
+            for asked in there.values()
+        ):
+            raise SoftwareError("a footprint's paths found are not what each call asked")
         if isinstance(unread, bool) or not isinstance(unread, int) or unread < 0:
             raise SoftwareError(f"a footprint's unread lines are {unread!r}, no count")
-        missing, ran, connected, unreadable, made, there = (
-            tuple(cast(list[str], x)) for x in lists
-        )
+        missing, ran, connected, unreadable, made = (tuple(cast(list[str], x)) for x in lists)
         refused = {str(path): tuple(cast(list[str], asked)) for path, asked in denied.items()}
+        found = {str(path): tuple(cast(list[str], asked)) for path, asked in there.items()}
         return cls(
             data["level"],
             dict(read),
@@ -307,15 +319,15 @@ class Footprint:
             unread,
             unreadable,
             made,
-            there,
+            found,
         )
 
     def changes(self, at_most: int = 3) -> list[str]:
         """What no longer holds of it, each said for a person (the first ``at_most`` found);
         empty if every file it read is the same, every directory holds the same names, nothing
-        it failed to find exists, everything it found by looking is still there and nothing it
-        was refused grants now what the call asked (a file refused for writing may be read: it
-        holds while it cannot be written). A file that
+        it failed to find exists, everything it found by looking is still there and grants what
+        the call asked, and nothing it was refused grants now what the call asked (a file refused
+        for writing may be read: it holds while it cannot be written). A file that
         could not be identified when the stage ended, or changed while it ran, does not hold:
         what it read is not known."""
         found: list[str] = []
@@ -331,11 +343,20 @@ class Footprint:
                 found.append(f"{path} appeared")
                 if len(found) >= at_most:
                     return found
-        for path in self.found:
+        for path, asked in self.found.items():
             if not os.path.exists(path):
                 found.append(f"{path} went")
-                if len(found) >= at_most:
-                    return found
+            else:
+                refused = [
+                    _ACCESS[how][1]
+                    for how in asked
+                    if how != THERE and _differs(path, _GRANTED + how)
+                ]
+                if not refused:
+                    continue
+                found.append(f"{path} can no longer be {refused[0]}")
+            if len(found) >= at_most:
+                return found
         for path, asked in self.denied.items():
             granted = [_ACCESS[how][1] for how in asked if os.access(path, _ACCESS[how][0])]
             if granted:
@@ -345,21 +366,28 @@ class Footprint:
         return found
 
     def looked(self, local: Sequence[Local]) -> set[tuple[str, str]]:
-        """The paths it looked for in vain, of those outside the stack, the system and what the
-        software identifies (:func:`covered`), each with how, once for each way it failed:
-        :data:`MISSING`, or what a call it was refused asked (:attr:`denied`). What a session and
-        a resume watch, as inputs (:func:`findable`); those of many footprints are their union."""
-        failed = {(path, MISSING) for path in self.missing}
-        failed |= {(path, how) for path, asked in self.denied.items() for how in asked}
+        """The paths it looked for, of those outside the stack, the system and what the software
+        identifies (:func:`covered`), each with how, once for each answer it had: in vain, as
+        :data:`MISSING` or what a call it was refused asked (:attr:`denied`); or found without
+        being opened (:attr:`found`), as :data:`THERE` or ``granted`` and what a call asked
+        (``granted read``). What a session and a resume watch, as inputs (:func:`differing`);
+        those of many footprints are their union."""
+        answered = {(path, MISSING) for path in self.missing}
+        answered |= {(path, how) for path, asked in self.denied.items() for how in asked}
+        answered |= {
+            (path, how if how == THERE else _GRANTED + how)
+            for path, asked in self.found.items()
+            for how in asked
+        }
         return {
-            (path, how) for path, how in failed if _undeclared(path) and not covered(path, local)
+            (path, how) for path, how in answered if _undeclared(path) and not covered(path, local)
         }
 
     def appeared(self, local: Sequence[Local], made: Collection[str] = ()) -> list[str]:
-        """The paths it looked for in vain that a stage would find now (:meth:`looked`,
-        :func:`findable`), but those in ``made``: what the stages of a study made themselves. What a
-        resume refuses, as an input that changed."""
-        return [path for path in findable(self.looked(local)) if path not in made]
+        """The paths it looked for that a stage would find otherwise now (:meth:`looked`,
+        :func:`differing`), but those in ``made``: what the stages of a study made themselves.
+        What a resume refuses, as an input that changed."""
+        return [path for path in differing(self.looked(local)) if path not in made]
 
     def summary(self, local: Sequence[Local]) -> dict[str, Json]:
         """What a stage's record keeps of it: how it was observed (``level``), whether that is
@@ -444,7 +472,8 @@ class _Seen:
     ran: dict[str, None] = field(default_factory=dict)
     connected: dict[str, None] = field(default_factory=dict)
     written: set[str] = field(default_factory=set)
-    looked: dict[str, None] = field(default_factory=dict)  # found there, without opening it
+    # found there without opening it: what each call asked and was granted
+    looked: dict[str, dict[str, None]] = field(default_factory=dict)
     # what the process whose trace is read wrote or made so far, and the paths a process read
     # before it wrote them itself: a file that was there before the run, if the run wrote it too
     mine: set[str] = field(default_factory=set)
@@ -489,9 +518,13 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
         if named is None:  # what it was opened by, and whether by a link: unknown, if it matters
             seen.unresolved.append(path)
         if _WRITES.search(flags) or all(flag.search(flags) for flag in _CREATES):
+            # emptied or made anew, what this process reads of it is its own; appended to or
+            # written in place (O_WRONLY alone), it still holds what it held before the run
+            anew = _ANEW.search(flags) or all(flag.search(flags) for flag in _CREATES)
             for each in (path, path if named is None else named):
                 seen.written.add(each)
-                seen.mine.add(each)
+                if anew:
+                    seen.mine.add(each)
         else:
             seen.read[path] = None
             if path not in seen.mine:
@@ -595,18 +628,25 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
     if path is None:  # relative to a directory no one knows
         seen.unread += 1
         return
-    if match["ret"] == b"0":
-        seen.looked[path] = None
+    rest = args[found.end() :]
+    if match["ret"] == b"0":  # what it was granted, which may not be so later: kept as asked
+        seen.looked.setdefault(path, {})[_access_asked(rest) or THERE] = None
     elif match["errno"] in _MISSING:
         seen.missing[path] = None
     elif match["errno"] in _DENIED:  # what the call asked decides what would let it through
-        rest = args[found.end() :]
-        readable, writable = b"R_OK" in rest, b"W_OK" in rest
-        if writable:
-            asked = READ_WRITE if readable else WRITE
-        else:  # a stat refused: a directory on its way that cannot be searched
-            asked = EXECUTE if b"X_OK" in rest and not readable else READ
-        seen.denied.setdefault(path, {})[asked] = None
+        # a stat refused: a directory on its way that cannot be searched
+        seen.denied.setdefault(path, {})[_access_asked(rest) or READ] = None
+
+
+def _access_asked(rest: bytes) -> str | None:
+    """What an ``access`` call asked of a path (the arguments after it), ``None`` for nothing but
+    that it is there (``F_OK``, or a ``stat``)."""
+    readable, writable = b"R_OK" in rest, b"W_OK" in rest
+    if writable:
+        return READ_WRITE if readable else WRITE
+    if readable:
+        return READ
+    return EXECUTE if b"X_OK" in rest else None
 
 
 def _socket(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
@@ -736,11 +776,11 @@ def _footprint(
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]
     # found by looking, not opened: the file read, if it was, says more than that it is there
-    there = [
-        path
-        for path in kept(seen.looked)
+    there = {
+        path: tuple(seen.looked[path])
+        for path in sorted(kept(seen.looked))
         if path not in read and "__pycache__" not in path.split("/")
-    ]
+    }
     found = Footprint(
         level,
         read,
@@ -751,7 +791,7 @@ def _footprint(
         seen.unread,
         tuple(seen.unreadable),
         tuple(made),
-        tuple(sorted(there)),
+        there,
     )
     return found, seen
 
@@ -837,17 +877,24 @@ def load(path: Path) -> Footprint:
     return Footprint.from_dict(data)
 
 
-def findable(looked: Iterable[tuple[str, str]]) -> list[str]:
-    """Each of the paths ``looked`` for in vain (path and how, :meth:`Footprint.looked`) that a
-    stage would find now, in order: one that was missing exists, one that was refused grants what
-    the call asked (to read it, write it, both, or run it)."""
-    return sorted(
-        {
-            path
-            for path, how in looked
-            if (os.path.lexists(path) if how == MISSING else os.access(path, _ACCESS[how][0]))
-        }
-    )
+def differing(looked: Iterable[tuple[str, str]]) -> list[str]:
+    """Each of the paths ``looked`` for (path and how, :meth:`Footprint.looked`) that a stage
+    would find otherwise now, in order: one that was missing exists, one that was refused grants
+    what the call asked (to read it, write it, both, or run it), one that was found is gone or no
+    longer grants what the call asked."""
+    return sorted({path for path, how in looked if _differs(path, how)})
+
+
+def _differs(path: str, how: str) -> bool:
+    """Whether a call that looked for ``path`` as ``how`` says (:meth:`Footprint.looked`) would
+    have another answer now."""
+    if how == MISSING:
+        return os.path.lexists(path)
+    if how == THERE:
+        return not os.path.exists(path)
+    if how.startswith(_GRANTED):
+        return not os.access(path, _ACCESS[how.removeprefix(_GRANTED)][0])
+    return os.access(path, _ACCESS[how][0])
 
 
 def changed_inputs(undeclared: Mapping[str, Json]) -> list[str]:
@@ -867,11 +914,12 @@ __all__ = [
     "SERVICES",
     "STACK",
     "SYSTEM",
+    "THERE",
     "WRITE",
     "Footprint",
     "changed_inputs",
     "covered",
-    "findable",
+    "differing",
     "footprint",
     "identity",
     "load",

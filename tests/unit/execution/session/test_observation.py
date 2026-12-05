@@ -19,7 +19,7 @@ from k4opt.problem import load_problem
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord, unused_local
 from k4opt.software import Software
-from k4opt.software.observe import FOOTPRINT, load
+from k4opt.software.observe import FOOTPRINT, READ, THERE, load
 from tests.support import stack
 from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
@@ -444,6 +444,38 @@ def test_a_resumed_study_one_of_whose_trials_was_refused_a_file_it_can_read_now_
         pytest.raises(ProvenanceError, match=f"{override}, which a/gamma/simulation looked for"),
     ):
         session.reuse(run_directories(tmp_path), resumed=True)
+
+
+def test_a_resumed_study_one_of_whose_trials_found_a_file_that_is_gone_now_is_refused(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # if Path("use_new_algorithm").exists(): ... the trials took the new algorithm
+    marker = tmp_path / "use_new_algorithm"
+    marker.touch()
+    stack.install(monkeypatch, **{"*": {"look": [str(marker)]}})
+    evaluated(problem_file, tmp_path / "a")
+    looked = load(tmp_path / "a" / "samples" / "gamma" / "simulation" / FOOTPRINT)
+    assert looked.found[str(marker)] == (THERE, READ)
+    marker.unlink()
+    message = f"{marker}, which a/gamma/simulation looked for, would be found otherwise now"
+    with (
+        EvaluationSession.open(problem_file, [cell_count()]) as session,
+        pytest.raises(ProvenanceError, match=message),
+    ):
+        session.reuse(run_directories(tmp_path), resumed=True)
+
+
+def test_a_session_whose_candidate_found_a_file_stops_once_it_is_gone(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "use_new_algorithm"
+    marker.touch()
+    stack.install(monkeypatch, **{"*": {"look": [str(marker)]}})
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        marker.unlink()
+        with pytest.raises(ProvenanceError, match=f"{marker}, which a stage of this session"):
+            session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
 
 
 def test_a_resumed_study_watches_what_its_trials_looked_for(

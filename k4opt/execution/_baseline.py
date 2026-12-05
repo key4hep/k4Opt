@@ -19,9 +19,9 @@ the files a stage read that nothing else identifies, its *undeclared inputs*
 (:mod:`k4opt.software.observe`: a ``~/.rootrc``, a calibration file a helper reads through a
 variable): once a record names one, every later candidate is evaluated with it as it was
 (:meth:`Baseline.check_observed`), and a change to it stops the session (:meth:`Baseline.verify`).
-So does a path such a stage looked for in vain that a stage would find now
-(:meth:`Baseline.check_looked`), unless a stage of the study made it: a cache, by the study's own
-doing.
+So does a path such a stage looked for that a stage would find otherwise now: one it did not find
+(unless a stage of the study made it: a cache, by the study's own doing), or one it found that is
+gone or refuses what was asked of it (:meth:`Baseline.check_looked`).
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from k4opt.program import identify
 from k4opt.record.results import TaskResult
 from k4opt.revision import code_identity, code_unchanged
 from k4opt.software import Build, Footprint, Software, SoftwareError, System, compared_variables
-from k4opt.software.observe import changed_inputs, findable, load
+from k4opt.software.observe import changed_inputs, differing, load
 from k4opt.usercode import changed_code, source_of
 
 
@@ -364,20 +364,22 @@ class Baseline:
 
     def check_looked(self, looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> None:
         """Raise :class:`ProvenanceError` if a stage would now find one of the paths ``looked`` for
-        in vain (path and how, :meth:`k4opt.software.Footprint.looked`) that neither a stage of the
-        study (:meth:`remember_looked`) nor one in ``made`` made: a candidate evaluated now would
-        not be evaluated as the one that looked for it."""
-        appeared = [p for p in findable(looked) if p not in self._made and p not in made]
-        if appeared:
+        (path and how, :meth:`k4opt.software.Footprint.looked`) otherwise than a stage did: one it
+        did not find there now, unless a stage of the study (:meth:`remember_looked`) or one in
+        ``made`` made it, or one it found gone or no longer granting what was asked of it. A
+        candidate evaluated now would not be evaluated as the one that looked for it."""
+        otherwise = [p for p in differing(looked) if p not in self._made and p not in made]
+        if otherwise:
             raise ProvenanceError(
-                f"{', '.join(appeared)}, which a stage of this session looked for and did not "
-                "find, can be found now; the candidates of a session read the same files"
+                f"{', '.join(otherwise)}, which a stage of this session looked for, would be found "
+                "otherwise now (there, gone or refused); the candidates of a session read the "
+                "same files"
             )
 
     def remember_looked(self, looked: Iterable[tuple[str, str]], made: Iterable[str]) -> None:
-        """The paths ``looked`` for in vain by a recorded candidate's stages (path and how), and
-        those they ``made``: no later candidate may find one of the first that the study did not
-        make, however it failed to."""
+        """The paths ``looked`` for by a recorded candidate's stages (path and how), and those they
+        ``made``: no later candidate may find one of the first otherwise, but one the study made
+        that a stage did not find."""
         self._looked.update(looked)
         self._made.update(made)
 

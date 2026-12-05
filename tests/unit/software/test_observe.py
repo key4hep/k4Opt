@@ -20,10 +20,11 @@ from k4opt.software.observe import (
     MISSING,
     READ,
     READ_WRITE,
+    THERE,
     WRITE,
     changed_inputs,
     covered,
-    findable,
+    differing,
     footprint,
     identity,
     load,
@@ -420,7 +421,7 @@ def test_a_file_written_through_a_link_is_no_input_by_either_name(tmp_path: Path
     made.touch()
     link.symlink_to(made)
     lines = (
-        f'openat(AT_FDCWD</work>, "{link}", O_WRONLY|O_CREAT, 0600) = 3<{made}>',
+        f'openat(AT_FDCWD</work>, "{link}", O_WRONLY|O_CREAT|O_TRUNC, 0600) = 3<{made}>',
         f'openat(AT_FDCWD</work>, "{link}", O_RDONLY) = 4<{made}>',
     )
     assert footprint(traces(tmp_path / "raw", *lines), "files", []).read == {}
@@ -841,9 +842,9 @@ def test_what_a_run_looked_for_in_vain_is_found_as_it_failed(tmp_path: Path) -> 
     assert looked == {(str(absent), MISSING), (str(refused), READ)}
     refused.chmod(0)
     absent.symlink_to(tmp_path / "nowhere")  # it exists, though nothing can be read through it
-    assert findable(looked) == [str(absent)] + ([str(refused)] if os.geteuid() == 0 else [])
+    assert differing(looked) == [str(absent)] + ([str(refused)] if os.geteuid() == 0 else [])
     refused.chmod(0o644)
-    assert findable(looked) == [str(absent), str(refused)]
+    assert differing(looked) == [str(absent), str(refused)]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root is refused nothing")
@@ -871,11 +872,11 @@ def test_a_refused_call_holds_while_what_it_asked_is_still_refused(tmp_path: Pat
         str(database): (READ_WRITE,),
         str(program): (EXECUTE,),
     }
-    assert found.changes() == [] and findable(found.looked([])) == []
+    assert found.changes() == [] and differing(found.looked([])) == []
     cache.chmod(0o644)
     database.chmod(0o644)
     program.chmod(0o555)
-    assert findable(found.looked([])) == sorted(map(str, (cache, database, program)))
+    assert differing(found.looked([])) == sorted(map(str, (cache, database, program)))
     assert found.changes() == [
         f"{cache} can be written now",
         f"{database} can be read and written now",
@@ -891,7 +892,7 @@ def test_every_way_a_path_was_looked_for_in_vain_is_kept(tmp_path: Path) -> None
     looked = first.looked([]) | second.looked([])
     assert looked == {(str(override), MISSING), (str(override), READ)}
     override.touch(mode=0)
-    assert findable(looked) == [str(override)]  # it exists, though it cannot be read
+    assert differing(looked) == [str(override)]  # it exists, though it cannot be read
 
 
 def test_inputs_that_changed_are_named(tmp_path: Path) -> None:
@@ -1046,8 +1047,9 @@ def test_a_path_found_without_opening_it_no_longer_holds_once_gone(
     marker = tmp_path / "use_new_algorithm"
     marker.touch()
     found = footprint(traces(tmp_path / "raw", STARTED, looked(marker, call=call)), "files", [])
-    assert found.found == (str(marker),) and str(marker) not in found.read
-    assert load_back(found).changes() == []
+    assert found.found == {str(marker): (READ if call == "access" else THERE,)}
+    assert str(marker) not in found.read and load_back(found) == found
+    assert found.changes() == []
     marker.unlink()
     assert found.changes() == [f"{marker} went"]
 
@@ -1055,7 +1057,7 @@ def test_a_path_found_without_opening_it_no_longer_holds_once_gone(
 def test_a_look_at_an_open_descriptor_is_its_open(tmp_path: Path) -> None:
     line = 'newfstatat(3</etc/hostname>, "", {st_mode=S_IFREG|0644, ...}, AT_EMPTY_PATH) = 0'
     found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [])
-    assert found.found == () and found.complete
+    assert found.found == {} and found.complete
 
 
 def test_a_path_found_that_the_run_also_read_is_identified_by_what_it_read(
@@ -1064,9 +1066,52 @@ def test_a_path_found_that_the_run_also_read_is_identified_by_what_it_read(
     file = tmp_path / "steering.xml"
     file.write_text("<steer/>")
     found = footprint(traces(tmp_path / "raw", STARTED, looked(file), opened(file)), "files", [])
-    assert found.found == () and str(file) in found.read
+    assert found.found == {} and str(file) in found.read
 
 
 def load_back(found: Footprint) -> Footprint:
     """``found`` as a stage's directory keeps it."""
     return Footprint.from_dict(json.loads(json.dumps(found.to_dict())))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_file_an_access_call_found_readable_no_longer_holds_once_it_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    calibration = tmp_path / "calibration.txt"
+    calibration.write_text("rows")
+    line = f'access("{calibration}", R_OK) = 0'
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [])
+    assert found.looked([]) >= {(str(calibration), "granted read")}
+    assert found.changes() == [] and differing(found.looked([])) == []
+    calibration.chmod(0)
+    assert found.changes() == [f"{calibration} can no longer be read"]
+    assert differing(found.looked([])) == [str(calibration)]
+
+
+def test_a_file_found_by_looking_that_went_differs(tmp_path: Path) -> None:
+    marker = tmp_path / "marker"
+    marker.touch()
+    found = footprint(traces(tmp_path / "raw", STARTED, looked(marker)), "files", [])
+    assert (str(marker), THERE) in found.looked([]) and differing(found.looked([])) == []
+    marker.unlink()
+    assert differing(found.looked([])) == [str(marker)]
+
+
+def test_a_file_appended_to_and_then_read_still_holds_what_it_held_before(
+    tmp_path: Path,
+) -> None:
+    # appending leaves what it held before the run, which the read then read
+    calibration = tmp_path / "calibration.txt"
+    calibration.write_text("before, and appended")
+    appended = opened(calibration, "O_WRONLY|O_CREAT|O_APPEND")
+    found = footprint(traces(tmp_path / "raw", STARTED, appended, opened(calibration)), "files", [])
+    assert found.read[str(calibration)] is None
+
+
+def test_a_file_made_anew_exclusively_and_then_read_is_its_own(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch.txt"
+    scratch.write_text("made by the run")
+    made = opened(scratch, "O_WRONLY|O_CREAT|O_EXCL")
+    found = footprint(traces(tmp_path / "raw", STARTED, made, opened(scratch)), "files", [])
+    assert str(scratch) not in found.read
