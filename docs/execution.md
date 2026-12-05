@@ -362,7 +362,8 @@ session opens; without `domains` the candidates may take any value, so a reconst
 parameter reaches is dry-run with each candidate's own values instead. `session.defaults` holds
 the reference value of each parameter that has one (`default: geometry` read from the geometry),
 `session.unsettled` why the geometry gives none to a parameter whose default is the geometry's,
-and `session.root` the workspace root.
+`session.root` the workspace root, and `session.observe` the level its stages are observed at
+(the one asked for, or the one it fell back to).
 
 | Once, when the session opens | For every candidate, in `check()` and `evaluate()` |
 | --- | --- |
@@ -664,7 +665,9 @@ path, which marks them as not the study's own. A stage that reads another is sig
 stage's signature and the size and SHA-256 of the output it read
 ([signatures](evaluation.md)), so what is reused was made from the very file the candidate's
 upstream stage holds. The files of a reused stage's edits whose reading was not verified are named
-too (`unverified`); a session that observes files reuses no such output. Nothing is copied: the output stays in the run that made it, and the tasks
+too (`unverified`); a session that observes files reuses no such output, of its own candidates
+or of another study's. A study whose own trials hold such edits does not resume at the `files`
+level at all ([software](software.md#what-each-stage-used)). Nothing is copied: the output stays in the run that made it, and the tasks
 that read it read it there, watched like a file of the candidate until it ends. A reused output
 that is later deleted leaves the records that reused it as they are: they still say, by
 signature and SHA-256, what they read.

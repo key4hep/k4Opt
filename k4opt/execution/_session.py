@@ -586,6 +586,12 @@ class EvaluationSession:
         return self._baseline.problem.root
 
     @property
+    def observe(self) -> Observation:
+        """How closely the session observes the program of each stage: the level asked for, or
+        the one it fell back to where that could not be had (:meth:`open`)."""
+        return self._context.observe
+
+    @property
     def warnings(self) -> tuple[str, ...]:
         """Collections an evaluator reads that the simulation is not expected to write; the
         simulation's output decides, so they do not stop an evaluation (each summary keeps them

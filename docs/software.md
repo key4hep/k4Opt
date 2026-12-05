@@ -153,7 +153,11 @@ asked for (`--observe libraries`); it then warns that the edits are not verified
 `opened: null`, and `k4opt study show` names them for every trial that depends on them, a reused
 stage too. At the `files` level, a trace that cannot say whether such a file was opened fails its
 stage, and a session observing files reuses no output whose edits were not verified: it makes it
-again, so a study resumed with a stricter observation is held to it. The level
+again. Its own trials are not verified after the fact: a study whose trials (of any level) hold
+edits that were not verified does not resume at the `files` level, before anything runs or is
+written, since those trials would stay members of the study, told to its strategy and on its
+front, unlike the new ones; resume it with the level it was made with (`--observe libraries` or
+`none`), or start a new study. A resume at a lower level than the study's is allowed. The level
 is no part of any identity and changes no output: a program's exit status, signals and peak memory
 are its own. On a CLD job `strace` costs 3 to 4% of the wall time, mostly at start-up, and reading
 the traces about 0.2 s for a reconstruction and 0.4 s for a simulation. One real cost: under

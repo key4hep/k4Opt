@@ -47,6 +47,7 @@ alone.
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -106,7 +107,7 @@ from k4opt.optimization._trials import (
 )
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem.plan import Kind, judged_plan
-from k4opt.record import SUMMARY_NAME
+from k4opt.record import SUMMARY_NAME, unverified_edits
 
 type Check = Callable[[Mapping[str, Any], Mapping[str, Any], StudyScope], None]
 """What refuses to resume a study with what this session runs: ``study.json``, the session's
@@ -214,6 +215,32 @@ def read_study_ledger(directory: Path, document: Mapping[str, Any]) -> Ledger | 
         return None
 
 
+def _refuse_unverified(directory: Path, runs: Iterable[Path]) -> None:
+    """Raise :class:`OptimizationError` if a trial of ``runs`` (the run directories of the
+    trials of the study in ``directory``, of every level, each checked) was made with values its
+    parameters set in files that a program may not have read
+    (:func:`~k4opt.record.unverified_edits`): a session observing files cannot hold those
+    trials to what it shows of new ones, yet they would stay members of the study, told to its
+    strategies and on its front, as though it did."""
+    found = []
+    for run in runs:
+        try:  # read and checked as the tree opened
+            summary = json.loads((run / SUMMARY_NAME).read_bytes())
+        except (OSError, ValueError) as exc:
+            raise OptimizationError(f"{run / SUMMARY_NAME} cannot be read: {exc}") from None
+        held = unverified_edits(summary)
+        if held:
+            files = ", ".join(f"{label}: {file}" for label, file in held)
+            found.append(f"{run.relative_to(directory).as_posix()} ({files})")
+    if found:
+        raise OptimizationError(
+            f"the trials {'; '.join(found)} were made without observing whether their programs "
+            "read the files in which the parameters set values, so a session observing files "
+            "cannot hold them to it; resume with the observation the study was made with "
+            "(--observe libraries or --observe none), or start a new study"
+        )
+
+
 class Tree:
     """The studies of a run under the study ``document`` describes in ``directory`` (of
     ``scope``; its ``study.json`` written, and its lock held, by the caller), evaluated in
@@ -263,6 +290,8 @@ class Tree:
         with self._opening():
             ledger = read_study_ledger(directory, document) if resume else None
             validated = self._validate(directory, document, scope, ledger, resume, made=strategy)
+            if session.observe == "files":  # before anything is written
+                _refuse_unverified(directory, self.runs)
             kept = {level: custom.kept() for level, custom in self._customs.items()}
             self._root = self._commit(validated, trials, progress, keeper=keeper, keeps=kept)
 
