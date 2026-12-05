@@ -14,23 +14,28 @@ import pytest
 import yaml
 
 from k4opt.cli import main
+from k4opt.errors import K4OptError
 from k4opt.evaluation import (
     EvaluationContractError,
     Quantity,
     result_from,
 )
 from k4opt.execution import RunError
-from k4opt.execution._command import preview_candidate
-from k4opt.execution.cli import _preview
 from k4opt.geometry import GeometrySource
+from k4opt.optimization import load_study
+from k4opt.optimization._evaluate import preview
+from k4opt.optimization._report import render_preview
 from k4opt.problem import load_problem
+from k4opt.problem.candidate import parse_candidate
+from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.evaluators import (
     cell_count,
 )
-from tests.support.problems import add_targets
+from tests.support.problems import EVENTS, SEED, add_targets
 from tests.support.simulation import events_with
+from tests.support.studies import evaluation_study
 from tests.unit.execution.session.conftest import (
     RADIUS,
     UNEXPECTED,
@@ -50,7 +55,10 @@ def test_command_prints_the_result_and_exits_zero(
         str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
     )
     assert code == 0, err
-    assert out.startswith(f"candidate:   {RADIUS} = 450 mm\nstatus:      valid\n")
+    assert out.startswith(
+        f"candidate:   {RADIUS} = 450 mm\nstatistics:  evaluation seed 42, replicate 0\n"
+        "status:      valid\n"
+    )
     assert "evaluator:   test.cell_count 1 on gamma: valid" in out
     assert "simulation/ecal_barrel.mean_hit_cells = 3 +- 0.57735 [1]" in out
     assert "feasible:" not in out and "limit:" not in out  # judged by no criteria
@@ -78,11 +86,19 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
         "  simulation: physics.rangecut",
         "    gamma: 450*mm",
         "",
+        "Statistics",
+        "",
+        "evaluation seed 42, replicate 0",
+        f"  gamma/simulation: 3 events, seed {stage_seed(SEED, 'gamma', 'simulation')}",
+        "",
         "Configuration validated: the candidate's values, the options of every stage it runs, and "
         "every evaluator's settings and check().",
         "No simulation executed; no evaluation output created.",
     ]
-    assert fake.calls == [] and sorted(p.name for p in tmp_path.iterdir()) == ["problem.yaml"]
+    assert fake.calls == [] and sorted(p.name for p in tmp_path.iterdir()) == [
+        "problem.study.yaml",
+        "problem.yaml",
+    ]
     # a value the parameter does not take is refused as an evaluation refuses it
     code, _, err = evaluate(str(problem_file), "--param", f"{RADIUS}=inf", "--dry-run")
     assert code == 1 and "expected a number, got 'inf'" in err
@@ -191,11 +207,11 @@ def test_a_dry_run_shows_a_setting_in_every_entry_of_its_binding(
     class Thresholded(cell_count()):  # type: ignore[misc]
         settings = {"threshold": Quantity("GeV")}
 
-    preview = preview_candidate(
-        problem_file, [f"{RADIUS}=450", "threshold=70"], implementations=[Thresholded]
-    )
+    study = load_study(evaluation_study(problem_file))
+    values = parse_candidate(study.problem, [f"{RADIUS}=450", "threshold=70"])
+    shown = preview(study, values, implementations=[Thresholded])
     out = io.StringIO()
-    _preview(preview, out)
+    render_preview(shown, out)
     lines = out.getvalue().splitlines()
     at = lines.index("threshold = 70 keV")
     assert lines[at + 1 : at + 4] == [
@@ -333,12 +349,8 @@ def test_a_supplied_simulation_is_evaluated_but_never_counts_as_the_candidate(
             "status": "done",
             "message": None,
             # what it stands for, as the problem defines it for the candidate
-            "definition": {
-                "executor": "ddsim",
-                "events": 3,
-                "seed": 5,
-                "physics.list": "FTFP_BERT",
-            },
+            # with the events the file must hold, and no seed: not made from one k4opt knows
+            "definition": {"executor": "ddsim", "events": 3, "physics.list": "FTFP_BERT"},
             "provided": str(events_file),
             "bytes": 4,
             "sha256": hashlib.sha256(b"fake").hexdigest(),
@@ -397,7 +409,7 @@ def test_unusable_inputs_are_rejected_before_any_side_effect(
         # the evaluator reads the simulation, which the caller supplies too: generation is unused
         argument = [argument, f"gamma/simulation={supplied}"]
     output = tmp_path / "a"
-    with pytest.raises(RunError, match=message):
+    with pytest.raises(K4OptError, match=message):  # read by the command, or by the session
         run_candidate(
             problem_file,
             [f"{RADIUS}=450"],
@@ -410,7 +422,7 @@ def test_unusable_inputs_are_rejected_before_any_side_effect(
 def test_an_input_given_twice_is_rejected(tmp_path: Path, problem_file: Path) -> None:
     supplied = tmp_path / "mine.root"
     supplied.write_bytes(b"fake")
-    with pytest.raises(RunError, match="given more than once"):
+    with pytest.raises(K4OptError, match="given more than once"):
         run_candidate(
             problem_file,
             [f"{RADIUS}=450"],
@@ -423,7 +435,7 @@ def test_the_command_needs_an_evaluator_the_problem_does_not_name(
     problem_file: Path, tmp_path: Path
 ) -> None:
     out, err = io.StringIO(), io.StringIO()
-    argv = ["evaluate", str(problem_file), "--output", str(tmp_path / "o")]
+    argv = ["evaluate", str(evaluation_study(problem_file)), "--output", str(tmp_path / "o")]
     assert main(argv, stdout=out, stderr=err) == 1
     assert "no evaluator given for 'test.cell_count'" in err.getvalue()
     assert not (tmp_path / "o").exists()
@@ -432,7 +444,12 @@ def test_the_command_needs_an_evaluator_the_problem_does_not_name(
 def test_the_command_reports_an_unloadable_evaluator_without_creating_anything(
     problem_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    argv = ["evaluate", str(problem_file), "--evaluator", "test.cell_count=gone.py:Nope"]
+    argv = [
+        "evaluate",
+        str(evaluation_study(problem_file)),
+        "--evaluator",
+        "test.cell_count=gone.py:Nope",
+    ]
     with pytest.raises(SystemExit) as exited:  # a usage error, as the command line gave it
         main([*argv, "--output", str(tmp_path / "o")], stdout=io.StringIO(), stderr=io.StringIO())
     assert exited.value.code == 2 and "gone.py does not exist" in capsys.readouterr().err
@@ -467,7 +484,8 @@ def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
     # The validated request is reused after materialization; check() runs exactly once.
     assert len(spy.checked) == 1
     for checked in spy.checked:
-        assert (checked.events, checked.seed) == (3, 5)  # those of the simulation it reads
+        # those of the simulation it reads: the study's events, its seed of the study's
+        assert (checked.events, checked.seed) == (EVENTS, stage_seed(SEED, "gamma", "simulation"))
         for field in ("settings", "events", "seed"):
             assert getattr(checked, field) == getattr(evaluated, field)
 

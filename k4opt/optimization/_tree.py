@@ -578,7 +578,14 @@ class Tree:
         # the complete candidate: what the strategy proposed, with the values the study fixes
         candidate = study.scope.candidate(values)
         made_for = {"study": study.document["id"], "trial": number}
-        return RunRequest(candidate, output, made_for, study.scope.replicate, study.scope.judging)
+        return RunRequest(
+            candidate,
+            output,
+            study.scope.study.statistics,
+            made_for,
+            study.scope.replicate,
+            study.scope.judging,
+        )
 
     def _score(self, node: _Node, number: int, below: _Node) -> RunRequest | None:
         """The study ``below`` that trial ``number`` of ``node`` stands for ended: its best trial,
@@ -628,7 +635,14 @@ class Tree:
             "selected": {"study": selected["study"], "trial": selected["trial"]},
         }
         candidate = parent.scope.candidate({**entry.values, **selected["values"]})
-        return RunRequest(candidate, output, made_for, parent.scope.replicate, parent.scope.judging)
+        return RunRequest(
+            candidate,
+            output,
+            parent.scope.study.statistics,
+            made_for,
+            parent.scope.replicate,
+            parent.scope.judging,
+        )
 
     def ended(self, request: RunRequest, result: RunOutcome | Rejected | Exception) -> None:
         """End the trial of ``request`` as its candidate's evaluation ended; raise to stop the

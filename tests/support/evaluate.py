@@ -27,11 +27,13 @@ from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._schedule import Scheduler
 from k4opt.execution._stages import check_run_inputs
 from k4opt.execution._tasks import GeometryWork, Workspace
-from k4opt.problem.candidate import configure, validate_candidate
+from k4opt.problem import Statistics
+from k4opt.problem.candidate import configure, unseeded, validate_candidate
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, TaskId, stage_task
 from k4opt.problem.stages import STAGE_TYPES
 from k4opt.record.results import CandidateRecord
+from tests.support.problems import statistics as default_statistics
 
 
 def evaluate_candidate(
@@ -43,6 +45,7 @@ def evaluate_candidate(
     inputs: Mapping[str, Path] | None = None,
     workdir: Path | None = None,
     directory: Path | None = None,
+    statistics: Statistics | None = None,
 ) -> CandidateRecord:
     """Evaluate one complete ``candidate`` of ``spec``, whose file is in ``directory``, with an
     instance of each implementation.
@@ -50,7 +53,8 @@ def evaluate_candidate(
     The candidate maps each parameter's name to a scalar; ``implementations`` (evaluator classes, by
     binding or, in any order, each for the binding of its declared name) implement the problem's
     ``evaluators`` that name no implementation of their own. ``judging`` is what the candidate is
-    evaluated for (a standalone evaluation, every evaluation required, by default). Before any stage
+    evaluated for (a standalone evaluation, every evaluation required, by default), with
+    ``statistics`` (:func:`tests.support.problems.statistics` by default). Before any stage
     runs, raises :class:`~k4opt.problem.CandidateError` for a value a parameter does not take and
     :class:`EvaluationContractError` for implementations that cannot be created or do not match the
     problem (missing, undeclared, given twice, another version), settings an evaluator's ``check()``
@@ -90,7 +94,9 @@ def evaluate_candidate(
                 f"input {task.label!r}: no evaluator of the problem reads that stage of "
                 f"{task.sample}"
             )
-    prepared = _preflight(binding, configure(spec, values), judging=judging)
+    configuration = configure(spec, values, statistics or default_statistics(spec))
+    configuration = unseeded(configuration, {(t.sample or "", t.name) for t in supplied})
+    prepared = _preflight(binding, configuration, judging=judging)
     if isinstance(prepared, Rejected):
         raise CandidateRejected(str(prepared))
     checked = time.perf_counter() - started

@@ -11,11 +11,12 @@ import pytest
 import yaml
 
 from k4opt.problem import ProblemConfigError, parse_problem
-from k4opt.problem.candidate import configure, replicate_seed, validate_candidate
+from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.models import Stage, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
-from tests.support.problems import two_samples
+from k4opt.problem.statistics import stage_seed
+from tests.support.problems import statistics, two_samples
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 CLD = {
@@ -54,27 +55,33 @@ def test_a_reconstruction_reads_the_simulation_and_keeps_its_options(reco: dict[
     assert parse_problem(problem.to_dict()) == problem
 
 
-def test_a_reconstruction_may_have_a_seed_which_a_replicate_derives(reco: dict[str, Any]) -> None:
-    reco["samples"]["gamma"]["reconstruction"]["seed"] = 7
+def test_a_reconstruction_is_seeded_from_the_study_and_a_replicate_derives_another(
+    reco: dict[str, Any],
+) -> None:
     problem = parse_problem(reco)
-    stage = problem.samples["gamma"].stages["reconstruction"]
-    assert (stage.seed, stage.to_dict()["seed"]) == (7, 7)  # in its definition, and signature
-    assert "seed" not in stage.options and parse_problem(problem.to_dict()) == problem
+    assert problem.samples["gamma"].stages["reconstruction"].seed is None  # a study's
+    reco["samples"]["gamma"]["reconstruction"]["seed"] = 7
+    reject(reco, "samples.gamma.reconstruction.seed: the seed of the random numbers is a study's")
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0})
-    stages = configure(problem, values, 1).samples["gamma"].stages
-    simulation = problem.samples["gamma"].stages["simulation"]
-    assert stages["reconstruction"].seed == replicate_seed(7, 1)  # new random numbers too
-    assert stages["simulation"].seed == replicate_seed(simulation.seed or 0, 1)
-    assert configure(problem, values).samples["gamma"].stages["reconstruction"].seed == 7
+    given = statistics(problem, seed=42)
+    stages = configure(problem, values, given).samples["gamma"].stages
+    # each stage its own seed of the study's, in its definition and so its signature
+    assert stages["reconstruction"].seed == stage_seed(42, "gamma", "reconstruction")
+    assert stages["simulation"].seed == stage_seed(42, "gamma", "simulation")
+    assert stages["reconstruction"].to_dict()["seed"] == stages["reconstruction"].seed
+    assert stages["reconstruction"].seed != stages["simulation"].seed
+    again = configure(problem, values, given, 1).samples["gamma"].stages  # new random numbers too
+    assert again["reconstruction"].seed == stage_seed(42, "gamma", "reconstruction", 1)
+    assert again["simulation"].seed == stage_seed(42, "gamma", "simulation", 1)
+    assert again["reconstruction"].seed != stages["reconstruction"].seed
 
 
 def test_a_parameter_cannot_set_the_seed_the_reconstruction_has(reco: dict[str, Any]) -> None:
-    reco["samples"]["gamma"]["reconstruction"]["seed"] = 42
     reco["parameters"]["random_input"] = {
         "type": "integer",
         "targets": {"reconstruction": "seed"},
     }
-    reject(reco, "'seed' is a key of the stage itself, not an option of its executor")
+    reject(reco, "'seed' is a study's (seed: in the study), how a candidate is evaluated")
     # nor can a stage be made whose options hide its own seed: its definition would say 7, the
     # job take 42
     with pytest.raises(ProblemConfigError, match="seed is a key of the stage itself"):
@@ -98,22 +105,22 @@ def test_the_samples_complete_a_shared_reconstruction(reco: dict[str, Any]) -> N
     [
         (
             lambda s: s["reconstruction"].update(events=10),
-            "samples.gamma.reconstruction.events: k4run processes every event of "
-            "samples.gamma.simulation; set the events there",
+            "samples.gamma.reconstruction.events: how many events a candidate is evaluated on is "
+            "a study's",
         ),
         (
-            lambda s: s["reconstruction"].update(seed=-1),
-            "samples.gamma.reconstruction.seed: must be >= 0, got -1",
+            lambda s: s["reconstruction"].update(seed=1),
+            "samples.gamma.reconstruction.seed: the seed of the random numbers is a study's",
         ),
         (
             lambda s: s["reconstruction"].update({"UniqueIDGenSvc.Seed": 5}),
             "samples.gamma.reconstruction.UniqueIDGenSvc.Seed: k4opt sets this argument itself: "
-            "it is the stage's seed",
+            "k4opt gives the job the stage's seed, derived from the study's seed",
         ),
         (
             lambda s: s["reconstruction"].update({"Seeds.RndmGenSvc.Engine": [5]}),
             "samples.gamma.reconstruction.Seeds.RndmGenSvc.Engine: k4opt sets this argument "
-            "itself: it is the stage's seed",
+            "itself: k4opt gives the job the stage's seed, derived from the study's seed",
         ),
         (
             lambda s: s["reconstruction"].pop("options"),
@@ -160,7 +167,12 @@ def test_a_parameter_sets_an_argument_of_the_job(reco: dict[str, Any]) -> None:
     assert problem.parameters[1].targets == (StageDestination("reconstruction", "cms", ("gamma",)),)
     assert problem.pending("gamma") == {"reconstruction": frozenset({"cms"})}
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cms": 240})
-    options = configure(problem, values).samples["gamma"].stages["reconstruction"].options
+    options = (
+        configure(problem, values, statistics(problem))
+        .samples["gamma"]
+        .stages["reconstruction"]
+        .options
+    )
     assert options["cms"] == 240  # the value itself: the job decides its unit
 
 

@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sized
 from pathlib import Path
 from typing import Any, TextIO, cast
 
+from k4opt.optimization._outline import statistics_line
 from k4opt.optimization._render import _counts, _paint, _value
 from k4opt.optimization._results import StudyResults, TrialResult
 from k4opt.optimization._spec import recorded_strategies
@@ -156,6 +157,8 @@ def render_results(results: StudyResults, out: TextIO, *, color: bool = False) -
     _print(out, style, "study", [f"{style.bold(name)}, created {created}"])
     _print(out, style, "id", [printable(results.id)])
     _print(out, style, "directory", [printable(results.directory)])
+    if (evaluated := statistics_line(spec, results.statistics, results.names)) is not None:
+        _print(out, style, "statistics", [printable(evaluated)])
     strategy = printable(describe(results.document.get("strategy")))
     if results.exhausted:
         strategy += ", exhausted: it has nothing more to propose"

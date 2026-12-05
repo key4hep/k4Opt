@@ -46,6 +46,7 @@ from k4opt.problem import (
 )
 from k4opt.problem.domains import check_values
 from k4opt.problem.plan import Judging
+from k4opt.problem.statistics import Statistics
 from k4opt.yamlio import Source
 
 OPTUNA, GRID, CUSTOM = "optuna", "grid", "custom"
@@ -190,8 +191,14 @@ class StudySpec:
     """A study of ``problem``: its ``optimization`` (the top :class:`Level`), the ``objectives``
     and ``constraints`` its candidates are judged by, and the value of every
     parameter no level searches (``fixed``, in problem order: those the study fixes and the
-    problem's defaults of the others); ``name`` its name, if it has one. Every parameter is
-    searched by one level or in ``fixed``.
+    problem's defaults of the others); ``name`` its name, if it has one; and the ``statistics``
+    every candidate is evaluated with, how many events of each sample and the seed of their
+    random numbers (:class:`~k4opt.problem.Statistics`), which are the study's, never the
+    problem's. Every parameter is searched by one level or in ``fixed``.
+
+    A study that searches nothing (no ``optimization:`` in its file, :attr:`optimizes` false)
+    evaluates one candidate (``k4opt evaluate``): ``fixed`` holds then only what it fixes, and the
+    problem's defaults are taken where the candidate is evaluated, as a caller's values are.
 
     What it needs to run, and is never recorded: where the problem file is (``problem_path``)
     and the root of its workspace (``problem_root``), against which the problem's references are
@@ -205,6 +212,7 @@ class StudySpec:
     constraints: tuple[Constraint, ...] = ()
     fixed: Mapping[str, Scalar] = field(default_factory=lambda: FrozenMap({}))
     name: str | None = None
+    statistics: Statistics = field(default_factory=Statistics)
     problem_path: Path | None = None
     problem_root: Path | None = None
     root: Path | None = None
@@ -250,6 +258,11 @@ class StudySpec:
         held = {**self.fixed, **settled}
         ordered = {p.name: held[p.name] for p in self.problem.parameters if p.name in held}
         return replace(self, fixed=ordered, pending=())
+
+    @property
+    def optimizes(self) -> bool:
+        """Whether a level searches anything: a study that does not evaluates one candidate."""
+        return bool(self.optimization.parameters)
 
     @property
     def runnable(self) -> bool:

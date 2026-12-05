@@ -12,10 +12,19 @@ what is evaluated, the [problem](problem.md).
 ## `k4opt evaluate`
 
 ```bash
-k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \
-  --param ecal_cell_size=10.0 \
-  --output runs/cld-ecal-10mm
+k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm
 ```
+
+`k4opt evaluate` runs a study that searches nothing (a study file without `optimization`,
+[optimization](optimization.md#one-candidate-k4opt-evaluate)): its one candidate, evaluated with
+the study's statistics, the events of each sample and the seed every stage's derives from. A
+problem file is refused: it says what a candidate is, not on how many events it is evaluated, nor
+from which seed. The candidate is the values the study fixes, the problem's `default` of every
+other parameter ([problem](problem.md#parameters); `default: geometry`, the value the geometry
+holds), and `--param NAME=VALUE` for a parameter the study does not fix; one it fixes is refused,
+never overridden, and one without a value from any of them must be given. A value need only be
+one of its parameter: no search domain plays a part here. A study that optimizes is refused too:
+`k4opt optimize` runs it.
 
 Each binding of the problem's `evaluators` is measured by the class its entry names
 (`implementation:`, a file of the problem's workspace or a module). `--evaluator
@@ -25,76 +34,79 @@ that names its own, or for no binding of the problem, is refused. The file is ex
 ordinary Python ([`load_evaluator`](evaluation.md#loading-an-evaluator)), so name only code you
 trust.
 
-`--param NAME=VALUE` gives a parameter its value; a parameter not given takes its `default`
-([problem](problem.md#parameters); `default: geometry`, the value the geometry holds), and one
-without a default must be given. Without any `--param`, the command evaluates the problem's
-defaults: its reference candidate. A value need only be one of its parameter: a study's search
-domain plays no part here.
-
-A problem evaluated alone is judged by nothing but its workflow: it has no objectives or
-constraints (a study's), so every evaluation is required, the candidate is `valid` when every task
-succeeded, there are no diagnostics, and its record holds `criteria: null` and `assessment:
-null`, with every measurement of every evaluation.
+The candidate is judged by nothing but its workflow: a study that searches nothing has no
+objectives or constraints, so every evaluation is required, the candidate is `valid` when every
+task succeeded, there are no diagnostics, and its record holds `criteria: null` and `assessment:
+null`, with every measurement of every evaluation, and the `statistics` it was evaluated with.
 
 `--input SAMPLE/STAGE=FILE` (repeatable) uses an existing file as the output of a stage of a
 sample instead of running it, to try an evaluator on a simulation made earlier, say:
-`--input gamma_10gev/simulation=runs/cld-ecal-10mm/samples/gamma_10gev/simulation/events.edm4hep.root`.
+`--input pi0_50gev/simulation=runs/cld-pi0-8mm/samples/pi0_50gev/simulation/events.edm4hep.root`.
 The sample is always named, also in a problem with one. The stages of the sample only it would
 need do not run either; the other samples run as the problem says. Its path, size and SHA-256
-are recorded. A supplied stage that a parameter reaches (the simulation, when the parameters set
-the geometry, the gun or a ddsim option) was not made from this candidate's values: the command
-says so, and `summary.json` records `represents_candidate: false`, so such a run never counts as
-an evaluation of the candidate. One that no parameter reaches (the simulation, when they set
-only evaluator settings) is the same for every candidate, and the run represents the candidate:
-that says only that nothing the candidate changes was replaced. k4opt identifies the file but
-cannot verify that it is the output of the stage the problem defines; the command warns of that,
-and the record lists it under `supplied`. Only a record with `supplied: []` is determined by the
-problem, the candidate and the identified files alone, which is why a study supplies none.
+are recorded. A supplied simulation or reconstruction is never sliced: it must hold exactly as
+many events as the study evaluates of the sample, or its stage fails, saying how many it holds
+and the `events:` to give the study instead (`events_read` records what it holds). No seed is
+claimed for it: its record's definition has none, and an evaluator reading it, or a stage made
+from it, is given `seed: None`, as for a stage the problem gives as a `file:`. A supplied stage
+that a parameter reaches (the simulation, when the parameters set the geometry, the gun or a
+ddsim option) was not made from this candidate's values: the command says so, and `summary.json`
+records `represents_candidate: false`, so such a run never counts as an evaluation of the
+candidate. One that no parameter reaches (the simulation, when they set only evaluator settings)
+is the same for every candidate, and the run represents the candidate: that says only that
+nothing the candidate changes was replaced. k4opt identifies the file but cannot verify that it
+is the output of the stage the problem defines; the command warns of that, and the record lists
+it under `supplied`. Only a record with `supplied: []` is determined by the problem, the
+candidate, its statistics and the identified files alone, which is why a study supplies none.
 
-`--replicate N` evaluates the candidate on other events: every seed of the problem (each ddsim
-stage's `seed`, and each reconstruction's, which seeds its random numbers:
-[k4run](k4run.md#random-numbers)) is replaced by one derived from it and `N` (`k4opt.problem.candidate.replicate_seed`:
-the same on every machine; `N = 0`, the default, keeps the problem's seeds). `N` runs from 0 to
-2³¹ − 1, and no two replicates of a seed share their seed (`seed + N·K` modulo 2³¹, `K` odd). The record holds
-`replicate: N`, and its stages the seeds they ran with, which a reader checks against `N`. Only a
-problem whose samples make their events from their seeds has replicates: a sample whose
-generation or simulation is given as a `file` (a HepMC file, say) would see the same collisions
-again with another seed, so it is refused, as is a replicate with `--input` and one of a problem
-that makes no events from a seed (one that measures the geometry alone). The stages of two
-replicates never reuse each other's outputs (their seeds differ); those of one replicate do. A
-reconstruction without a `seed` reconstructs the new events with the random numbers it drew for the
-old, event by event.
+`--replicate N` evaluates the candidate on other events: every stage's seed is the `N`-th of the
+stream the study's seed starts for it ([seeds](optimization.md#statistics-events-and-seed): the
+same on every machine; `N = 0`, the default, is the study's own). `N` runs from 0 to 2³¹ − 2, and
+no two replicates of a stage share their seed. The record holds `replicate: N`, and its stages
+the seeds they ran with, which a reader checks against the record's statistics and `N`. Only a
+problem whose samples make their events themselves, from random numbers k4opt seeds, has
+replicates: a sample whose generation or simulation is given as a `file` (a HepMC file, say)
+would see the same collisions again with another seed, so it is refused, as is a replicate with
+`--input` and one of a problem that makes no events (one that measures the geometry alone). The
+stages of two replicates never reuse each other's outputs (their seeds differ); those of one
+replicate do. Every reconstruction draws its random numbers from its own seed, so on new events
+they are new too ([k4run](k4run.md#random-numbers)).
 
 `--dry-run`, instead of `--output`, checks the candidate as an evaluation checks it before it
 simulates (its values, the options of every stage it runs and its files, every evaluator's
 settings and `check()`) and shows what each parameter sets, below its value: each attribute of
 the geometry, from its value now to the candidate's, each stage option in each sample, each
-evaluator setting in each entry of its binding (by the samples the entry measures). No simulation
-runs and no output is written, so it is the quick way to see what a parameter changes before an
-expensive simulation. It does load the evaluators and calls their `check()`, and it does not show
-that the simulation or the evaluation will succeed. In particular, k4opt checks how a ddsim option
-is written, not that the installed ddsim knows it: a misspelt `physics.rangecuut` passes the dry
+evaluator setting in each entry of its binding (by the samples the entry measures); then the
+statistics, each stage with the events and the seed it would run with. No simulation runs and no
+output is written, so it is the quick way to see what a candidate changes before an expensive
+simulation. It does load the evaluators and calls their `check()`, and it does not show that the
+simulation or the evaluation will succeed. In particular, k4opt checks how a ddsim option is
+written, not that the installed ddsim knows it: a misspelt `physics.rangecuut` passes the dry
 run, and ddsim refuses it when it starts, which fails the simulation. A reconstruction's job is
-asked, though: opening the session dry-runs `k4run` with its arguments, so a misspelt argument
-of the job refuses the problem before anything runs ([k4run](k4run.md#the-dry-run)). For
-[`cld-ecal-bindings.yaml`](../examples/workspace/problems/cld-ecal-bindings.yaml), a target of
-each kind on two samples:
+asked, though: opening the session dry-runs `k4run` with its arguments and a seed, so a misspelt
+argument of the job refuses the problem before anything runs ([k4run](k4run.md#the-dry-run)).
+For [`studies/cld-pi0-check.yaml`](../examples/workspace/studies/cld-pi0-check.yaml), with a
+threshold of its own:
 
 ```text
-$ k4opt evaluate examples/workspace/problems/cld-ecal-bindings.yaml \
-    --param ecal_cell_size=8.0 --param range_cut=0.5 --param cell_threshold=70 --dry-run
+$ k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml \
+    --param ecal_mip_threshold=1.0 --dry-run
 Candidate
 
 ecal_cell_size = 8.0 mm
-  geometry: constants.ECal_cell_size (CLD_o2_v09/...xml)
+  geometry: constants.ECal_cell_size (FCCee/CLD/compact/CLD_o2_v09/ECalBarrel_o2_v01_03.xml)
     5.1*mm -> 8.0*mm
-range_cut = 0.5 mm
-  simulation: physics.rangecut
-    gamma_10gev: 0.5*mm
-    gamma_50gev: 0.5*mm
-cell_threshold = 70.0 keV
-  evaluator calo.photon: threshold
-    gamma_10gev, gamma_50gev: 70.0 keV
+  evaluator readout: cell_size
+    the candidate: 8.0 mm
+ecal_mip_threshold = 1.0
+  reconstruction: MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]
+    pi0_50gev: 1.0
+
+Statistics
+
+evaluation seed 1001, replicate 0
+  pi0_50gev/simulation: 2000 events, seed 1968260769
+  pi0_50gev/reconstruction: seed 973680465
 
 Configuration validated: the candidate's values, the options of every stage it runs, and every evaluator's settings and check().
 No simulation executed; no evaluation output created.
@@ -130,10 +142,11 @@ for the processors. The default, `inline`, runs them one after another in the co
 process, the easiest to debug. It is not part of the problem, and `summary.json` records it as
 provenance only (`environment.observed.execution`).
 
-One problem, one candidate, in an active Key4hep environment (`ddsim`, `podio`, `$K4GEO`); from
-Python, an [`EvaluationSession`](#evaluating-candidates-evaluationsession)
-evaluates many candidates of a problem the same way.
-`--param NAME=VALUE` names a parameter of the problem file and is repeated for each of
+One study, one candidate, in an active Key4hep environment (`ddsim`, `podio`, `$K4GEO`); from
+Python, `k4opt.optimization.evaluate(study, output, values=...)` does the same, and an
+[`EvaluationSession`](#evaluating-candidates-evaluationsession) evaluates many candidates of a
+problem, each with the statistics its request gives.
+`--param NAME=VALUE` names a parameter of the study's problem and is repeated for each of
 them; a number is read as written, exactly: `5` is the integer 5 and `5.0` the float, as a
 study's choices are, so a trial of a study is evaluated again with the very values it had.
 `--output` must not exist. Before anything is created, the candidate
@@ -247,7 +260,7 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
      `software` (the build of the stack, the system and the SHA-256 of every variable not known
      to be irrelevant, with their `id`: [software](software.md)).
 
-The command prints the candidate's values, its status, each evaluation's status and metrics with their
+The command prints the candidate's values, the evaluation seed and replicate, its status, each evaluation's status and metrics with their
 uncertainty (a binding named beside the evaluator its class declares, and the sample it measures:
 `photon_200kev (calo.photon 1) on gamma_10gev`), the events of each sample, the fingerprint and
 the paths. For the 10 mm candidate of the [example study](evaluators.md#the-example-study)
@@ -255,6 +268,7 @@ the paths. For the 10 mm candidate of the [example study](evaluators.md#the-exam
 
 ```text
 candidate:   ecal_cell_size = 10.0 mm
+statistics:  evaluation seed 42, replicate 0
 status:      valid
 evaluator:   calo.photon 1 on gamma_10gev: valid
 metric:      simulation/ecal_barrel.angular_residual = 0.946 +- 0.034 [mrad]
@@ -293,31 +307,37 @@ evaluators:
 ```
 
 ```bash
-k4opt evaluate problem.yaml --evaluator readout_cost=my_cost.py:ReadoutCost \
-  --param ecal_cell_size=10.0 --output runs/cost-10mm
+k4opt evaluate check.yaml --evaluator readout_cost=my_cost.py:ReadoutCost \
+  --param ecal_cell_size=10.0 --output runs/cost-10mm   # check.yaml: a study of problem.yaml
 ```
 
 and a study may then weigh one against the other, `{evaluator: calo.photon, stage: simulation,
 metric: ecal_barrel.angular_residual, direction: minimize}` and `{evaluator: readout_cost, stage:
 analysis, metric: ecal.readout_cost, direction: minimize}`.
 
-An evaluator that needs other events, another event count or seed measures another sample of the
-same problem ([problem](problem.md#samples)); each sample is simulated once per candidate, on the
-one geometry.
+An evaluator that needs other events measures another sample of the same problem
+([problem](problem.md#samples)); each sample is simulated once per candidate, on the one
+geometry, with as many events as the study gives it and a seed of its own.
 
 ## Evaluating candidates: `EvaluationSession`
 
 `k4opt.execution.EvaluationSession` evaluates candidates of one problem file,
 each into a run directory of its own with a `summary.json`, exactly as `k4opt evaluate` does
 for one ([evaluators](#k4opt-evaluate)). It knows no optimizer: a scan by hand, a
-script and an optimization library call it the same way, with candidates given as values.
+script and an optimization library call it the same way, with candidates given as values, each
+with the statistics it is evaluated with (`k4opt.problem.Statistics`: the events of each sample
+and the seed every stage's derives from, a study's). The session holds none: every request
+says its own, so a caller may evaluate one candidate cheaply and another on more events in one
+session (the stages of each are reused only where they ran alike).
 
 ```python
 from k4opt.execution import EvaluationSession, Rejected
+from k4opt.problem import Statistics
 
 session = EvaluationSession.open("examples/workspace/problems/cld-ecal-granularity.yaml")
+statistics = Statistics(seed=42, events={"gamma_10gev": 1000})
 for size in (5.0, 7.0, 10.0):
-    outcome = session.evaluate({"ecal_cell_size": size}, f"runs/scan/{size}mm")
+    outcome = session.evaluate({"ecal_cell_size": size}, f"runs/scan/{size}mm", statistics)
     if isinstance(outcome, Rejected):  # an evaluator's check() rejected it: nothing was created
         print(size, outcome)
         continue
@@ -350,7 +370,7 @@ and `session.root` the workspace root.
 No request or evaluator instance outlives the evaluation it was made for, so an evaluator's
 `check()` and `evaluate()` always see that candidate's values, and nothing an instance keeps
 reaches another candidate ([lifecycle](evaluation.md#lifecycle-a-class-and-an-instance-per-evaluation)).
-`check(candidate)` creates and runs nothing: it raises for what `evaluate()` would refuse
+`check(candidate, statistics)` creates and runs nothing: it raises for what `evaluate()` would refuse
 before creating anything, and `CandidateRejected` for a candidate an evaluator rejects, where
 `evaluate()` returns a [`Rejected`](#what-ends-a-candidate-and-what-stops-a-session). A file the stages read (named by the
 problem or supplied) that changes during a session (other bytes under the same path, or removed)
@@ -365,8 +385,10 @@ files but no `summary.json`: the record could not say which files or code it was
 candidate whose values change a `ref` can name an external file the unmodified geometry does not
 (`${CAD}/other.stl`): its summary records what that file reads (`candidate_externals`), which
 must stay the same while the candidate runs and for every later candidate that names it.
-`evaluate(candidate, output, run=...)` records `run`, any JSON-compatible mapping, as the
-summary's `run` (a study and trial, say; `null` for `k4opt evaluate`). `identity()` returns what
+`evaluate(candidate, output, statistics, run=...)` records `run`, any JSON-compatible mapping,
+as the summary's `run` (a study and trial, say; `null` for `k4opt evaluate`), and the
+`statistics` (refused, before anything is created, if they do not fit the problem: a sample
+without its events, one with events whose events are a file's, a missing seed). `identity()` returns what
 the session evaluates with: the problem's path, workspace root, the files it was composed of and
 its definition, the identities of the files the stages read, the `implementations` (the class,
 the name, version and stage it declares, source and declared metrics of the evaluator of each
@@ -390,7 +412,7 @@ Whatever proposes candidates (a person, an optimizer) can hand them over one by 
 ```python
 from k4opt.execution import RunRequest
 
-requests = (RunRequest({"ecal_cell_size": v}, f"runs/{v}mm") for v in (5.0, 7.0))
+requests = (RunRequest({"ecal_cell_size": v}, f"runs/{v}mm", statistics) for v in (5.0, 7.0))
 with session.evaluate_each(requests) as evaluations:
     for request, outcome in evaluations:  # a RunOutcome, a Rejected, or what stopped it
         ...

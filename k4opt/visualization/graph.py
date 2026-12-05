@@ -53,6 +53,7 @@ from k4opt.problem import (
 )
 from k4opt.problem.plan import GEOMETRY, Kind, Plan, Task, TaskId, judged_plan, reference_task
 from k4opt.problem.stages import executors
+from k4opt.problem.statistics import Statistics, realize
 from k4opt.visualization.errors import VisualizationError
 
 type NodeKind = Literal["parameter", "geometry", "stage", "evaluator", "objective", "constraint"]
@@ -195,7 +196,15 @@ def task_graph(
             sets.setdefault(target, []).append((name, parameter.name))
             edges.append(GraphEdge(f"parameter:{parameter.name}", target.label, "sets", name))
     nodes += [
-        _task(spec, task, sets.get(task.id, []), called, times.get(task.id.label), failures)
+        _task(
+            spec,
+            task,
+            sets.get(task.id, []),
+            called,
+            times.get(task.id.label),
+            failures,
+            study.statistics,
+        )
         for task in plan.tasks
     ]
     roles = _roles(spec)
@@ -420,9 +429,11 @@ def _task(
     called: Names,
     seconds: Mapping[tuple[int, ...], float] | None,
     failures: Mapping[str, list[int]],
+    statistics: Statistics,
 ) -> GraphNode:
     """One task: what it is, how it is made and what parameters set of it (``sets``: what, and
-    the name of the parameter that sets it)."""
+    the name of the parameter that sets it); a stage with the events and the seed the study's
+    ``statistics`` give it (none for a problem shown alone)."""
     task_id = task.id
     details: list[str] = []
     facts: list[tuple[str, str]] = [("task", task_id.label)]
@@ -435,11 +446,12 @@ def _task(
     elif task_id.kind is Kind.STAGE:
         assert task_id.sample is not None
         kind, title, group = "stage", task_id.name, f"stage:{task_id.name}"
-        stage = spec.samples[task_id.sample].stages[task_id.name]
+        written = spec.samples[task_id.sample].stages[task_id.name]
+        stage = realize(written, task_id.sample, statistics)
         details.append(_making(spec, task_id.sample, stage))
         if stage.executor is not None and executors(stage.type)[stage.executor].inside:
             seconds = None  # its work is that of the stage that runs it
-        details += [f"{key}: {_short(value)}" for key, value in _differing(spec, stage)]
+        details += [f"{key}: {_short(value)}" for key, value in _differing(spec, written)]
         facts += _stage_facts(stage)
     else:
         entry = next(e for e in spec.evaluators if e.binding == task_id.name)

@@ -8,13 +8,7 @@
 #   range_cut       targets the ddsim option physics.rangecut of both samples
 #   cell_threshold  targets the setting threshold of the evaluator calo.photon
 #
-# See what a candidate sets, and check it, without simulating anything:
-#
-#   k4opt evaluate examples/workspace/problems/cld-ecal-bindings.yaml \
-#       --param ecal_cell_size=8.0 --param range_cut=0.5 --param cell_threshold=70 --dry-run
-#
-# then replace --dry-run with --output runs/cld-ecal-bindings to evaluate it, or search all three
-# (docs/optimization.md):
+# Search all three (docs/optimization.md), on the events the study says:
 #
 #   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --output runs/cld-ecal-bindings
 #
@@ -69,7 +63,6 @@ stages:
       unit: deg
 
   simulation:
-    events: 1000
     physics.list: FTFP_BERT
 
 samples:
@@ -79,8 +72,6 @@ samples:
       energy:
         value: 10
         unit: GeV
-    simulation:
-      seed: 42
 
   gamma_50gev:
     title: 50 GeV γ
@@ -88,8 +79,6 @@ samples:
       energy:
         value: 50
         unit: GeV
-    simulation:
-      seed: 43
 
 evaluators:
   calo.photon:

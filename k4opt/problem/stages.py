@@ -37,15 +37,17 @@ from k4opt.program import Settable
 
 @dataclass(frozen=True, slots=True)
 class Executor:
-    """What runs a stage: whether it takes ``events`` (required) and ``seed``, or a ``seed`` alone
-    (optional: k4run's, of the job's random numbers), what checks its
+    """What runs a stage: whether a study gives it the number of ``events`` it makes (ddsim's:
+    the study's ``events`` of the sample) and whether it draws random numbers from a ``seed``
+    k4opt gives it (ddsim's and k4run's: derived from the study's seed,
+    :func:`k4opt.problem.statistics.stage_seed`), what checks its
     own options (raising a :class:`~k4opt.program.ProgramError`) given those that parameters
     set, which it then does not have (the pending ones), how a parameter sets one of its options
     (``settable``, raising for one it cannot set) and the stage whose process runs it, if another
-    one does (``inside``: the gun, fired by ddsim, which sets its events and seed). An executor
-    without ``events`` that runs in a process of its own processes every event of the stage it
-    reads (k4run). ``asks`` says whether k4opt asks the program itself whether it takes the
-    options, before anything runs (k4run's dry run): then a required stage whose option a
+    one does (``inside``: the gun, fired by ddsim, whose events and random numbers are ddsim's).
+    An executor without ``events`` that runs in a process of its own processes every event of
+    the stage it reads (k4run). ``asks`` says whether k4opt asks the program itself whether it
+    takes the options, before anything runs (k4run's dry run): then a required stage whose option a
     parameter sets is asked for each candidate, and rejects one whose values it does not take.
     ``program`` names the executable of the stack it runs (``ddsim``), ``None`` for one that runs
     none of its own. ``editable`` checks, given the stage's options, that a parameter can set a
@@ -101,6 +103,7 @@ _STAGES: Mapping[str, StageType] = {
                 options=ddsim.check_options,
                 settable=ddsim.settable_option,
                 program="ddsim",
+                seed=True,
             )
         },
         geometry=True,

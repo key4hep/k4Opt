@@ -31,7 +31,7 @@ from k4opt.problem.plan import (
     varied,
 )
 from tests.support.evaluators import calo_photon
-from tests.support.problems import two_samples
+from tests.support.problems import statistics, two_samples
 
 EVALUATOR = "calo.single_particle_shower"
 EXAMPLES = Path(__file__).parents[3] / "examples" / "workspace" / "problems"
@@ -293,18 +293,22 @@ def test_a_destination_is_set_once(
     reject(doc, message)
 
 
-@pytest.mark.parametrize(
-    ("stage", "key"),
-    [("simulation", "seed"), ("simulation", "events"), ("simulation", "timeout")],
-)
-def test_a_key_of_the_stage_itself_is_no_option_a_parameter_sets(
-    doc: dict[str, Any], stage: str, key: str
-) -> None:
+def test_a_key_of_the_stage_itself_is_no_option_a_parameter_sets(doc: dict[str, Any]) -> None:
     # as an option, its definition would record the parameter's value, its run use the stage's
     reject(
-        add(doc, "k", {stage: key}, type="integer"),
-        f"parameters.k.targets.{stage}: {key!r} is a key of the stage itself, not an option of "
+        add(doc, "k", {"simulation": "timeout"}, type="integer"),
+        "parameters.k.targets.simulation: 'timeout' is a key of the stage itself, not an option of "
         "its executor: a parameter cannot set it",
+    )
+
+
+@pytest.mark.parametrize("key", ["events", "seed"])
+def test_what_a_candidate_is_evaluated_with_is_no_parameter(doc: dict[str, Any], key: str) -> None:
+    # how many events, from which seed, is a study's: no property of a candidate
+    reject(
+        add(doc, "k", {"simulation": key}, type="integer"),
+        f"parameters.k.targets.simulation: {key!r} is a study's ({key}: in the study), how a "
+        "candidate is evaluated, not a property of the candidate: a parameter cannot set it",
     )
 
 
@@ -477,7 +481,7 @@ def test_configure_writes_each_value_where_it_goes(doc: dict[str, Any]) -> None:
     problem = parse_problem(mixed(doc))
     candidate = {"ecal_cell_size": 6, "energy": 1.5, "range_cut": 1.25, "threshold": 70}
     values, _ = validate_candidate(problem, candidate)
-    configuration = configure(problem, values)
+    configuration = configure(problem, values, statistics(problem))
     assert configuration.geometry == ("6*mm",)
     stages = configuration.samples["gamma"].stages
     assert stages["generation"].options["energy"] == {"value": 1.5, "unit": "GeV"}
@@ -491,7 +495,7 @@ def test_configure_writes_each_value_where_it_goes(doc: dict[str, Any]) -> None:
     # nothing of the problem changes, and the same candidate gives the same configuration
     assert "energy" not in problem.samples["gamma"].stages["generation"].options
     assert problem.evaluators[0].settings == {"collection": "ECalBarrelCollection"}
-    assert configure(problem, values) == configuration
+    assert configure(problem, values, statistics(problem)) == configuration
 
 
 def test_configure_sets_every_sample_and_entry_a_target_names(doc: dict[str, Any]) -> None:
@@ -506,7 +510,7 @@ def test_configure_sets_every_sample_and_entry_a_target_names(doc: dict[str, Any
     doc = add(doc, "t", {"evaluators": {EVALUATOR: "threshold"}})
     problem = parse_problem(doc)
     values, _ = validate_candidate(problem, {"ecal_cell_size": 5.0, "cut": 1.0, "t": 2.0})
-    configuration = configure(problem, values)
+    configuration = configure(problem, values, statistics(problem))
     for sample in ("gamma", "pion"):
         options = configuration.samples[sample].stages["simulation"].options
         assert options["physics.rangecut"] == "1.0*mm"
@@ -521,7 +525,7 @@ def test_configure_refuses_a_value_no_double_holds(doc: dict[str, Any]) -> None:
     problem = parse_problem(doc)
     values, _ = validate_candidate(problem, {"ecal_cell_size": 2**60 + 1})
     with pytest.raises(CandidateError, match="cannot hold it exactly"):
-        configure(problem, values)
+        configure(problem, values, statistics(problem))
 
 
 # --- what each task depends on ---------------------------------------------------------------
@@ -586,7 +590,7 @@ def test_the_example_of_every_kind_of_target_parses_and_fits_its_evaluator() -> 
     check_bound(calo_photon()(), "threshold", float, threshold.unit)  # keV into its GeV
     candidate = {"ecal_cell_size": 8.0, "range_cut": 0.5, "cell_threshold": 70.0}
     values, _ = validate_candidate(problem, candidate)
-    configuration = configure(problem, values)
+    configuration = configure(problem, values, statistics(problem))
     for sample in ("gamma_10gev", "gamma_50gev"):
         options = configuration.samples[sample].stages["simulation"].options
         assert options["physics.rangecut"] == "0.5*mm"

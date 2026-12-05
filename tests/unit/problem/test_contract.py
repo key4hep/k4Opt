@@ -29,6 +29,7 @@ from k4opt.problem import Constraint, Criteria, Objective
 from k4opt.problem.plan import Judging
 from k4opt.record import CheckedRecord, RecordError
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.problems import statistics
 
 RADIUS = "radius"
 ECHO = ("analysis", "candidate.first_value")
@@ -164,9 +165,9 @@ def test_a_record_is_refused_with_the_words_a_live_session_refuses_it_with(
         pytest.raises(EvaluationContractError) as live,
         EvaluationSession.open(problem_file, [variant], judgings=[JUDGING]) as session,
     ):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "live")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "live", statistics(session.spec))
     with EvaluationSession.open(problem_file, [Echo], judgings=[JUDGING]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "recorded")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "recorded", statistics(session.spec))
         spec = session.spec
     summary = json.loads(outcome.summary_path.read_text())
     assert CheckedRecord.from_summary(spec, summary).assessment.feasible is True  # as it was made
@@ -196,7 +197,7 @@ def test_a_record_is_read_back_without_its_implementation(
     )
     loaded = load_evaluator(f"{source}:Echo")
     with EvaluationSession.open(problem_file, [loaded], judgings=[JUDGING]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         spec = session.spec
     for name in [name for name, m in sys.modules.items() if m is sys.modules[loaded.__module__]]:
         del sys.modules[name]

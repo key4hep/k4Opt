@@ -18,6 +18,7 @@ from k4opt.problem import load_problem
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
 from tests.support.evaluators import cell_count
+from tests.support.problems import statistics
 from tests.support.software import lcg_view, republish
 from tests.support.stack import alive, eventually
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
@@ -39,8 +40,8 @@ def test_a_candidate_whose_simulation_was_made_already_reuses_it(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        first = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        second = session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        first = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        second = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
         CheckedRecord.from_summary(session.spec, dict(second.summary))  # the record holds up
     assert len(fake.calls) == 1  # one simulation for both
     assert second.candidate.status == "valid"
@@ -68,8 +69,8 @@ def test_another_geometry_is_simulated_again(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        session.evaluate({RADIUS: 460.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
     assert "reused" not in simulated(summary(tmp_path / "b"))
 
@@ -79,13 +80,13 @@ def test_a_source_that_changed_or_went_is_simulated_again(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, change: str
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         events = tmp_path / "a" / simulated(summary(tmp_path / "a"))["outputs"]["events"]["path"]
         if change == "rewritten":
             events.write_text(events.read_text() + " ")
         else:
             events.unlink()
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
     assert outcome.candidate.status == "valid"
     assert "reused" not in simulated(summary(tmp_path / "b"))
@@ -95,10 +96,10 @@ def test_a_session_reuses_what_the_records_it_is_given_made(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        first = session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / "a")
+        first = session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / "a", statistics(session.spec))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "runs"]) == 1  # a directory of runs, as a study is
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 1
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
@@ -107,13 +108,13 @@ def test_a_session_does_not_reuse_a_record_whose_signature_does_not_hold(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = summary(tmp_path / "a")
     simulated(record)["signature"]["document"]["definition"]["seed"] = 99  # its hash no more
     (tmp_path / "a" / SUMMARY_NAME).write_text(json.dumps(record))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "a"]) == 0
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
 
 
@@ -123,7 +124,7 @@ def test_a_session_does_not_reuse_a_record_whose_signature_is_not_its_stage(
     from k4opt.record.signature import digest
 
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = summary(tmp_path / "a")
     signature = simulated(record)["signature"]
     signature["document"]["definition"]["seed"] = 99  # hashed again: it holds by itself
@@ -131,7 +132,7 @@ def test_a_session_does_not_reuse_a_record_whose_signature_is_not_its_stage(
     (tmp_path / "a" / SUMMARY_NAME).write_text(json.dumps(record))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "a"]) == 0  # but its stage was made with another seed
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
 
 
@@ -147,8 +148,8 @@ def test_two_candidates_at_once_with_one_simulation_simulate_it_once(
         EvaluationSession.open(problem_file, [cell_count()], workers=2) as session,
         session.evaluate_each(
             [
-                RunRequest({RADIUS: 450.0}, tmp_path / "a"),
-                RunRequest({RADIUS: 450.0}, tmp_path / "b"),
+                RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)),
+                RunRequest({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)),
             ]
         ) as evaluations,
     ):
@@ -170,8 +171,8 @@ def test_a_stage_that_waited_for_one_that_failed_runs_itself(
         EvaluationSession.open(problem_file, [cell_count()], workers=2) as session,
         session.evaluate_each(
             [
-                RunRequest({RADIUS: 450.0}, tmp_path / "a"),
-                RunRequest({RADIUS: 450.0}, tmp_path / "b"),
+                RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)),
+                RunRequest({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)),
             ]
         ) as evaluations,
     ):
@@ -205,8 +206,8 @@ def test_what_a_candidate_that_was_not_published_made_is_not_reused(
     _unpublished(monkeypatch, "a")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         with pytest.raises(ProvenanceError, match="a is not published"):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+            session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2  # no record would say where a's simulation comes from
     assert "reused" not in simulated(summary(tmp_path / "b"))
 
@@ -225,8 +226,8 @@ def test_a_candidate_that_reused_what_one_not_published_made_is_not_published(
         EvaluationSession.open(problem_file, [cell_count()], workers=2) as session,
         session.evaluate_each(
             [
-                RunRequest({RADIUS: 450.0}, tmp_path / "a"),
-                RunRequest({RADIUS: 450.0}, tmp_path / "b"),
+                RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)),
+                RunRequest({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)),
             ]
         ) as evaluations,
     ):
@@ -247,15 +248,15 @@ def test_a_stage_of_the_same_path_with_another_build_is_not_reused(
     view = lcg_view(tmp_path / "cvmfs")
     monkeypatch.setenv("KEY4HEP_STACK", str(view))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path / "a"])
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 1  # the same build: its simulation is reused
     republish(view)
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path / "a"])
-        session.evaluate({RADIUS: 450.0}, tmp_path / "c")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
     assert len(fake.calls) == 2  # the same path, not the same build
 
 
@@ -266,11 +267,11 @@ def test_a_stage_run_with_another_variable_is_not_reused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     monkeypatch.setenv("MARLIN_DLL", "/home/me/install/lib/libDDMarlinPandora.so")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path / "a"])
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
 
 
@@ -285,18 +286,20 @@ def test_a_stage_made_before_a_local_library_was_rebuilt_is_not_reused(
     (lib / "libDDCore.so").write_bytes(b"ELF v1")
     monkeypatch.setenv("LD_LIBRARY_PATH", str(lib))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     (lib / "libDDCore.so").write_bytes(b"ELF v2")  # the same path and variable
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.reuse([tmp_path / "a"])
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
 
 
 def _reused_record(tmp_path: Path, problem_file: Path) -> tuple[EvaluationSession, dict[str, Any]]:
     session = EvaluationSession.open(problem_file, [cell_count()])
-    session.evaluate({RADIUS: 450.0}, tmp_path / "a")
-    return session, dict(session.evaluate({RADIUS: 450.0}, tmp_path / "b").summary)
+    session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    return session, dict(
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)).summary
+    )
 
 
 @pytest.mark.parametrize(
@@ -348,7 +351,6 @@ def mixed(tmp_path: Path, problem_file: Path) -> Path:
     pion = copy.deepcopy(document["samples"]["gamma"])
     pion["generation"]["particle"] = "pi-"
     del pion["generation"]["energy"]
-    pion["simulation"]["seed"] = 6
     document["samples"]["pion"] = pion
     document["parameters"]["energy"] = {
         "targets": {"generation": {"option": "energy", "samples": ["pion"]}},
@@ -393,8 +395,8 @@ def test_a_stage_waiting_for_its_twin_leaves_its_worker_to_another_stage(
     outcomes = evaluated(
         mixed,
         [
-            RunRequest({RADIUS: 450.0, "energy": 10.0}, tmp_path / "a"),
-            RunRequest({RADIUS: 450.0, "energy": 20.0}, tmp_path / "b"),
+            RunRequest({RADIUS: 450.0, "energy": 10.0}, tmp_path / "a", statistics(mixed)),
+            RunRequest({RADIUS: 450.0, "energy": 20.0}, tmp_path / "b", statistics(mixed)),
         ],
     )
     assert sorted(stack.started(marks)) == ["a.gamma", "a.pion", "b.pion"]  # gamma once
@@ -410,7 +412,10 @@ def test_stages_waiting_for_one_that_failed_run_once_more_and_the_rest_reuse_tha
     stack.install(monkeypatch, marks, **{"a.gamma": {"sleep": 1, "exit": 3}})
     outcomes = evaluated(
         problem_file,
-        [RunRequest({RADIUS: 450.0}, tmp_path / name) for name in ("a", "b", "c")],
+        [
+            RunRequest({RADIUS: 450.0}, tmp_path / name, statistics(problem_file))
+            for name in ("a", "b", "c")
+        ],
         workers=3,
     )
     assert outcomes["a"].candidate.status == "failed"
@@ -430,7 +435,11 @@ def test_a_stage_waiting_for_one_whose_worker_died_runs_itself(
         monkeypatch, marks, **{"*": {"sleep": 1}, "a.gamma": {"sleep": 1, "kill": "parent"}}
     )
     outcomes = evaluated(
-        problem_file, [RunRequest({RADIUS: 450.0}, tmp_path / name) for name in ("a", "b")]
+        problem_file,
+        [
+            RunRequest({RADIUS: 450.0}, tmp_path / name, statistics(problem_file))
+            for name in ("a", "b")
+        ],
     )
     assert outcomes["a"].candidate.status == "failed"
     assert sorted(stack.started(marks)) == ["a.gamma", "b.gamma"]
@@ -458,7 +467,10 @@ def test_stopping_while_a_stage_waits_for_its_twin_leaves_nothing_running_nor_wa
 
     monkeypatch.setattr(Scheduler, "park", stopping)
     with EvaluationSession.open(problem_file, [cell_count()], workers=2) as session:
-        requests = [RunRequest({RADIUS: 450.0}, tmp_path / name) for name in ("a", "b")]
+        requests = [
+            RunRequest({RADIUS: 450.0}, tmp_path / name, statistics(session.spec))
+            for name in ("a", "b")
+        ]
         with pytest.raises(_StoppedError), session.evaluate_each(requests) as each:
             list(each)
         assert seen == [1]  # the one that waits holds no worker
@@ -468,13 +480,13 @@ def test_stopping_while_a_stage_waits_for_its_twin_leaves_nothing_running_nor_wa
         assert not (tmp_path / "b" / SUMMARY_NAME).exists()
         monkeypatch.setattr(Scheduler, "park", park)
         # what they ran or waited for is forgotten: c simulates, as a stage of its own
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "c")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
     assert "reused" not in simulated(verified(outcome))
     assert "c.gamma" in stack.started(marks)
     assert stack.workers() == []
 
 
-def test_two_samples_alike_in_one_candidate_simulate_once_and_end_once(
+def test_two_samples_alike_in_one_candidate_each_simulate_their_own_events_once(
     tmp_path: Path, problem_file: Path, marks: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     document = yaml.safe_load(problem_file.read_text())
@@ -482,12 +494,15 @@ def test_two_samples_alike_in_one_candidate_simulate_once_and_end_once(
     document["evaluators"]["test.cell_count"]["samples"] = ["gamma", "twin"]
     problem_file.write_text(yaml.safe_dump(document))
     stack.install(monkeypatch, marks, **{"*": {"sleep": 1}})
-    outcomes = evaluated(problem_file, [RunRequest({RADIUS: 450.0}, tmp_path / "a")])
-    assert len(stack.started(marks)) == 1  # one of the two, the other reused it
+    outcomes = evaluated(
+        problem_file, [RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(problem_file))]
+    )
+    # each sample's seeds are its own: alike, they are two simulations, of other events
+    assert sorted(stack.started(marks)) == ["a.gamma", "a.twin"]
     record = verified(outcomes["a"])
     stages = [record["samples"][name]["stages"]["simulation"] for name in ("gamma", "twin")]
-    (reused,) = [stage["reused"] for stage in stages if "reused" in stage]
-    assert reused["record"] == record["id"] and reused["run_dir"] == str(tmp_path / "a")
+    assert not [stage for stage in stages if "reused" in stage]
+    assert stages[0]["signature"]["sha256"] != stages[1]["signature"]["sha256"]
 
 
 def test_a_failure_while_waiting_stages_are_settled_stops_only_its_own_candidate(
@@ -507,7 +522,9 @@ def test_a_failure_while_waiting_stages_are_settled_stops_only_its_own_candidate
     stack.install(monkeypatch, marks, **{"a.gamma": {"sleep": 1}})
     names = ("a", "b", "c")
     outcomes = evaluated(
-        problem_file, [RunRequest({RADIUS: 450.0}, tmp_path / name) for name in names], workers=3
+        problem_file,
+        [RunRequest({RADIUS: 450.0}, tmp_path / name, statistics(problem_file)) for name in names],
+        workers=3,
     )
     assert sorted(stack.started(marks)) == ["a.gamma"]
     made = verified(outcomes["a"])
@@ -524,12 +541,14 @@ def test_a_directory_is_searched_for_runs_at_any_depth(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        first = session.evaluate({RADIUS: 450.0}, tmp_path / "study" / "inner" / "t" / "a")
-        session.evaluate({RADIUS: 460.0}, tmp_path / "study" / "b")
+        first = session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "study" / "inner" / "t" / "a", statistics(session.spec)
+        )
+        session.evaluate({RADIUS: 460.0}, tmp_path / "study" / "b", statistics(session.spec))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "study"]) == 2
         assert session.reuse([tmp_path / "study", tmp_path / "study" / "b"]) == 0  # read already
-        session.evaluate({RADIUS: 450.0}, tmp_path / "c")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
     assert len(fake.calls) == 2
     assert simulated(summary(tmp_path / "c"))["reused"]["record"] == first.summary["id"]
 
@@ -542,9 +561,9 @@ def test_a_directory_searched_before_a_run_in_it_ended_is_searched_again(
     with EvaluationSession.open(problem_file, [cell_count()]) as later:
         assert later.reuse([runs]) == 0
         with EvaluationSession.open(problem_file, [cell_count()]) as session:
-            first = session.evaluate({RADIUS: 450.0}, runs / "a")
+            first = session.evaluate({RADIUS: 450.0}, runs / "a", statistics(session.spec))
         assert later.reuse([runs]) == 1
-        later.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        later.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(later.spec))
     assert len(fake.calls) == 1
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
@@ -555,7 +574,7 @@ def test_a_recorded_output_that_changed_gives_way_to_another_of_its_signature(
 ) -> None:
     for name in ("a", "b"):  # two sessions, each simulating what the other did
         with EvaluationSession.open(problem_file, [cell_count()]) as session:
-            session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / name)
+            session.evaluate({RADIUS: 450.0}, tmp_path / "runs" / name, statistics(session.spec))
     assert (
         simulated(summary(tmp_path / "runs" / "a"))["signature"]
         == simulated(summary(tmp_path / "runs" / "b"))["signature"]
@@ -572,8 +591,8 @@ def test_a_recorded_output_that_changed_gives_way_to_another_of_its_signature(
         events.unlink()
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "runs"]) == 2  # registered; hashed only when reused
-        session.evaluate({RADIUS: 450.0}, tmp_path / "c")
-        session.evaluate({RADIUS: 450.0}, tmp_path / "d")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
+        session.evaluate({RADIUS: 450.0}, tmp_path / "d", statistics(session.spec))
     assert len(fake.calls) == 2
     for name in ("c", "d"):
         assert simulated(summary(tmp_path / name))["reused"]["run_dir"] == str(
@@ -585,12 +604,12 @@ def test_a_recorded_output_that_changed_is_never_reused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     events = tmp_path / "a" / simulated(summary(tmp_path / "a"))["outputs"]["events"]["path"]
     events.write_text(events.read_text() + " ")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "a"]) == 1
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
     assert outcome.candidate.status == "valid"
     assert "reused" not in simulated(summary(tmp_path / "b"))
@@ -601,11 +620,11 @@ def test_a_summary_of_another_program_hides_no_run_below_it(
 ) -> None:
     results = tmp_path / "results"
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        first = session.evaluate({RADIUS: 450.0}, results / "study" / "a")
+        first = session.evaluate({RADIUS: 450.0}, results / "study" / "a", statistics(session.spec))
     (results / SUMMARY_NAME).write_text(json.dumps({"schema": "another.tool/1"}))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([results]) == 1
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 1
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
@@ -614,7 +633,9 @@ def test_a_run_reached_through_symlinks_is_found_once_and_a_loop_ends(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        first = session.evaluate({RADIUS: 450.0}, tmp_path / "storage" / "a")
+        first = session.evaluate(
+            {RADIUS: 450.0}, tmp_path / "storage" / "a", statistics(session.spec)
+        )
     study = tmp_path / "study"
     study.mkdir()
     (study / "trial-000000").symlink_to(tmp_path / "storage" / "a")  # kept elsewhere
@@ -622,7 +643,7 @@ def test_a_run_reached_through_symlinks_is_found_once_and_a_loop_ends(
     (study / "loop").symlink_to(study)
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([study]) == 1
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 1
     assert simulated(summary(tmp_path / "b"))["reused"]["record"] == first.summary["id"]
 
@@ -631,16 +652,16 @@ def test_a_recorded_output_out_of_reach_for_a_while_serves_again_once_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     events = tmp_path / "a" / simulated(summary(tmp_path / "a"))["outputs"]["events"]["path"]
     away = tmp_path / "away"
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.reuse([tmp_path / "a"]) == 1
         events.rename(away)  # a network mount that went away
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
         away.rename(events)  # and came back, the same file
         assert session.reuse([tmp_path / "a"]) == 0  # read already: nothing to read again
-        session.evaluate({RADIUS: 450.0}, tmp_path / "c")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
     assert len(fake.calls) == 2  # a's, and b's while a's was out of reach
     assert "reused" not in simulated(summary(tmp_path / "b"))
     assert simulated(summary(tmp_path / "c"))["reused"]["run_dir"] == str(tmp_path / "a")
@@ -650,7 +671,7 @@ def test_a_run_read_through_a_symlink_is_not_read_again_where_it_leads(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "storage" / "a")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "storage" / "a", statistics(session.spec))
     study = tmp_path / "study"
     study.mkdir()
     (study / "trial-000000").symlink_to(tmp_path / "storage" / "a")
@@ -658,7 +679,7 @@ def test_a_run_read_through_a_symlink_is_not_read_again_where_it_leads(
         assert session.reuse([study]) == 1
         assert session.reuse([tmp_path / "storage" / "a"]) == 0  # the same run
         assert session.reuse([tmp_path / "storage"]) == 0
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b")
+        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 1
     # where the first path that reached it puts it
     assert simulated(summary(tmp_path / "b"))["reused"]["run_dir"] == str(study / "trial-000000")

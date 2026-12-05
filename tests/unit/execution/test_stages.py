@@ -6,6 +6,7 @@ import copy
 import dataclasses
 import hashlib
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -39,11 +40,12 @@ from k4opt.problem import EvaluatorSpec, ProblemSpec, Sample, Stage, parse_probl
 from k4opt.problem import stages as catalog
 from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
 from k4opt.problem.stages import plan_stages
+from k4opt.problem.statistics import realize, stage_seed
 from k4opt.record.results import CandidateRecord, TaskResult
 from tests.support import simulation
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import implementations
-from tests.support.problems import run_in_order
+from tests.support.problems import EVENTS, SEED, run_in_order, statistics
 from tests.support.simulation import events_with
 
 CELL = "ecal_cell_size"
@@ -72,7 +74,12 @@ def spec(doc: dict[str, Any]) -> ProblemSpec:
 
 
 def context(spec: ProblemSpec, directory: Path | None = None) -> StageContext:
-    return StageContext.of(spec, "gamma", directory)
+    """The stages of ``gamma`` as a candidate runs them: with the events and seeds of the tests'
+    statistics."""
+    opened = StageContext.of(spec, "gamma", directory)
+    given = statistics(spec)
+    stages = {name: realize(stage, "gamma", given) for name, stage in opened.stages.items()}
+    return replace(opened, stages=stages)
 
 
 def with_stages(spec: ProblemSpec, **stages: Stage) -> StageContext:
@@ -183,7 +190,9 @@ def test_the_simulation_stage_runs_ddsim_from_the_problem(
     assert argv[0] == simulation.DDSIM
     assert argv[-1] == "--physics.list=FTFP_BERT"  # the problem's ddsim option
     assert f"--compactFile={geometry}" in argv
-    assert "--numberOfEvents=1000" in argv and "--random.seed=42" in argv
+    # the events and the seed of the tests' statistics, the seed the stage's own of it
+    seed = stage_seed(SEED, "gamma", "simulation")
+    assert f"--numberOfEvents={EVENTS}" in argv and f"--random.seed={seed}" in argv
     assert "--gun.particle=gamma" in argv  # the problem's gun
     assert kwargs["cwd"] == tmp_path / "run" / "simulation"
     assert outcome.provenance["argv"] == tuple(argv)
@@ -306,12 +315,12 @@ def test_the_stages_take_everything_from_their_context(
         pions, "simulation", inputs={"geometry": geometry}, workdir=tmp_path / "b"
     )
     (photon_argv, _), (pion_argv, _) = fake.calls
-    assert "--gun.particle=gamma" in photon_argv and "--numberOfEvents=1000" in photon_argv
+    assert "--gun.particle=gamma" in photon_argv and f"--numberOfEvents={EVENTS}" in photon_argv
     assert "--gun.particle=pi-" in pion_argv and "--numberOfEvents=7" in pion_argv
     assert "--random.seed=3" in pion_argv
     assert first_events == tmp_path / "a/events.edm4hep.root"
     assert second.outputs == {"events": second_events} and second.error is None
-    assert (first.provenance["events_read"], second.provenance["events_read"]) == (1000, 7)
+    assert (first.provenance["events_read"], second.provenance["events_read"]) == (EVENTS, 7)
 
 
 def test_a_stage_whose_file_cannot_be_read_fails_with_the_reason(
@@ -330,8 +339,7 @@ def test_a_stage_whose_file_cannot_be_read_fails_with_the_reason(
 def test_a_supplied_stage_reads_nothing_even_where_the_problem_gives_the_stage_before_it(
     spec: ProblemSpec, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    requested = spec.samples["gamma"].stages["simulation"].events
-    assert requested is not None
+    requested = EVENTS  # the study's, which the supplied file holds
     simulation.install(monkeypatch, events_with(*[[1]] * requested))
     events_file = tmp_path / "mine.root"
     events_file.write_bytes(b"fake")
@@ -504,7 +512,6 @@ def test_simulation_reads_the_generation_file_instead_of_a_gun(
 @pytest.mark.parametrize(
     ("stage", "error", "match"),
     [
-        (Stage("simulation", executor="ddsim"), EvaluationContractError, "needs the events"),
         (
             Stage("simulation", file="events.root"),
             EvaluationContractError,
@@ -518,7 +525,7 @@ def test_simulation_reads_the_generation_file_instead_of_a_gun(
         (
             Stage("simulation", executor="ddsim", events=5, options={"numberOfEvents": 5}),
             DdsimError,
-            "set events instead",
+            "the events are the study's",
         ),
         (
             Stage("simulation", executor="ddsim", events=5, options={"physics.pdgfile": "no.tbl"}),
@@ -734,8 +741,7 @@ def test_an_input_of_a_stage_no_evaluator_reads_is_refused(
 def test_an_input_supplied_by_the_caller_skips_the_stage(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    requested = spec.samples["gamma"].stages["simulation"].events
-    assert requested is not None
+    requested = EVENTS  # the study's, which the supplied file holds
     fake = simulation.install(monkeypatch, events_with(*[[1]] * requested))
     events_file = tmp_path / "mine.root"
     events_file.write_bytes(b"fake")
@@ -775,10 +781,20 @@ def test_a_supplied_generation_still_represents_the_candidate(
     assert candidate.supplied == {"gamma/generation"} and candidate.represents_candidate
 
 
-@pytest.mark.parametrize("supplied", [False, True])
 @pytest.mark.parametrize(
-    ("found", "message"),
-    [(2, "incomplete simulation: 2 of 1000 events"), (0, "incomplete simulation: 0 of 1000")],
+    ("supplied", "found", "message"),
+    [
+        (False, 2, f"incomplete simulation: 2 of {EVENTS} events"),
+        (False, 0, f"incomplete simulation: 0 of {EVENTS}"),
+        # a file the caller supplies is never sliced: it must hold the events the study asks for
+        (
+            True,
+            2,
+            f"mine.root holds 2 events, but the study evaluates {EVENTS} of gamma; to evaluate "
+            "this file, give events: {gamma: 2} in the study",
+        ),
+        (True, 0, f"mine.root holds 0 events, but the study evaluates {EVENTS} of gamma"),
+    ],
 )
 def test_a_simulation_output_without_the_requested_events_fails_before_the_evaluator(
     spec: ProblemSpec,
@@ -1095,7 +1111,8 @@ def test_the_request_carries_the_events_and_seed_of_its_stage(
     simulation.install(monkeypatch)
     reader = Reader()
     evaluate_one(spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run")
-    assert (reader.calls[0].events, reader.calls[0].seed) == (1000, 42)
+    seed = stage_seed(SEED, "gamma", "simulation")  # the seed the events were made from
+    assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, seed)
 
 
 class OwnWorkflow:
@@ -1173,7 +1190,7 @@ def test_check_and_evaluate_receive_the_same_request_fields(
     # what the preflight builds (no inputs yet) against what evaluate() was given
     preflight = _request(context(spec), spec.evaluators[0])
     (evaluated,) = checking.calls
-    assert (preflight.events, preflight.seed) == (1000, 42)
+    assert (preflight.events, preflight.seed) == (EVENTS, stage_seed(SEED, "gamma", "simulation"))
     for field in ("settings", "events", "seed"):
         assert getattr(preflight, field) == getattr(evaluated, field)
 
@@ -1301,8 +1318,7 @@ def test_an_artifact_must_be_a_file_of_the_evaluation_and_as_declared(
 def test_an_artifact_needs_a_directory_of_the_evaluation(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    requested = spec.samples["gamma"].stages["simulation"].events
-    assert requested is not None
+    requested = EVENTS  # the study's, which the supplied file holds
     simulation.install(monkeypatch, events_with(*[[1]] * requested))
 
     class Without(Reader):

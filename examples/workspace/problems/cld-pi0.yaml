@@ -4,17 +4,19 @@
 # studies/cld-pi0-*.yaml search it broadly or narrowly, for the photons or for the cost, on a
 # grid, by a strategy of one's own, or nested, the threshold tuned for each cell size.
 #
+# The problem holds no event count and no seed: how many events a candidate is evaluated on is a
+# study's, so the same problem is searched on few events (studies/cld-pi0-explore.yaml, 200) and
+# a candidate of it checked on many (studies/cld-pi0-check.yaml, 2000).
+#
 # It is made of fragments of this workspace (paths relative to its root, the directory of
 # .k4opt-root). See what k4opt reads, and what a candidate runs, with
 #
 #   k4opt problem resolve examples/workspace/problems/cld-pi0.yaml
 #   k4opt explain examples/workspace/problems/cld-pi0.yaml
 #
-# and evaluate CLD itself (the defaults), or another cell size, with
+# and evaluate one candidate, on many events, with a study that fixes it:
 #
-#   k4opt evaluate examples/workspace/problems/cld-pi0.yaml --output runs/cld-pi0-baseline
-#   k4opt evaluate examples/workspace/problems/cld-pi0.yaml --param ecal_cell_size=8 \
-#       --output runs/cld-pi0-8mm
+#   k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm
 #
 # Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
 

@@ -1,6 +1,9 @@
-"""Command-line interface of the optimization component: ``k4opt optimize``, ``k4opt explain``
-and ``k4opt study``.
+"""Command-line interface of the optimization component: ``k4opt evaluate``, ``k4opt optimize``,
+``k4opt explain`` and ``k4opt study``.
 
+    k4opt evaluate STUDY [--param NAME=VALUE ...] [--evaluator BINDING=FILE.py:Class ...]
+        [--input SAMPLE/STAGE=FILE ...] [--replicate N] [--reuse DIR] [--workers N|auto|inline]
+        [--observe files|libraries|none] (--output DIR | --dry-run)
     k4opt optimize STUDY --output DIR [--trials N] [--evaluator BINDING=FILE.py:Class ...]
         [--resume] [--reuse DIR] [--workers N|auto|inline] [--observe files|libraries|none]
     k4opt explain STUDY|PROBLEM [--trials N]
@@ -9,11 +12,16 @@ and ``k4opt study``.
     k4opt study export DIR --format {csv,json} [--output FILE]
 
 STUDY is a study file (``k4opt.study/v1alpha1``: :func:`k4opt.optimization.load_study`): its
-problem, what to optimize of it and how. Thin wrappers over :func:`k4opt.optimization.optimize`
-and :func:`k4opt.optimization.load_results`; :func:`register` plugs them into the top-level
-``k4opt`` command (:mod:`k4opt.cli`). ``optimize`` exits 0 when the study has as many trials as
-asked for in all (or its strategy has nothing more to propose), whatever its candidates'
-statuses, and 1 when the study cannot start or resume, a trial stops it, or it is interrupted; a
+problem, the events and seed every candidate is evaluated with, and what to optimize of it and
+how; ``evaluate`` runs one that optimizes nothing, its one candidate. Thin wrappers over
+:func:`k4opt.optimization.evaluate`, :func:`k4opt.optimization.optimize` and
+:func:`k4opt.optimization.load_results`; :func:`register` plugs them into the top-level
+``k4opt`` command (:mod:`k4opt.cli`). ``evaluate`` exits 0 only for a ``valid`` candidate (every
+evaluation required, no criteria judged) or one ``--dry-run`` checked; 1 for a candidate that is
+not valid or that an evaluator rejected (nothing is created for it). ``optimize`` exits 0 when
+the study has as many trials as asked for in all (or its strategy has nothing more to
+propose), whatever its candidates' statuses, and 1 when the study cannot start or resume, a trial
+stops it, or it is interrupted; a
 new study first prints what it will do, as ``k4opt explain`` does, and the grid of a grid study.
 ``explain`` reads the files alone (no geometry, no code) and needs no Key4hep; of a problem it
 says what evaluating a candidate runs. ``study`` exits 0 once it has printed or exported the
@@ -24,25 +32,32 @@ only the data to its output, any warning to stderr.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from typing import TextIO
 
+from k4opt.evaluation import CandidateRejected, Status
+from k4opt.execution import Rejected
 from k4opt.execution.cli import evaluator_class, given_classes, workers
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
+    evaluate,
     load_results,
     optimize,
 )
 from k4opt.optimization._config import is_study, load_study
+from k4opt.optimization._evaluate import preview
 from k4opt.optimization._export import FORMATS, export
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._grid import points as points_of
-from k4opt.optimization._outline import render_outline, render_problem
+from k4opt.optimization._outline import evaluation_outline, render_outline, render_problem
 from k4opt.optimization._read import trials_of
 from k4opt.optimization._render import Progress, render_study
+from k4opt.optimization._report import render_outcome, render_preview
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._spec import StudySpec
 from k4opt.problem import read_problem
+from k4opt.problem.candidate import parse_candidate
 from k4opt.program import OBSERVATIONS
 from k4opt.terminal import color, interactive, printable
 
@@ -60,8 +75,129 @@ def _trials(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add the ``evaluate`` command to the top-level parser."""
+    evaluate = commands.add_parser(
+        "evaluate",
+        help="simulate the one candidate of a study and measure it",
+        description=(
+            "Evaluate the one candidate of a study that searches nothing (no optimization): the "
+            "values it fixes and the problem's defaults, with the study's events and seed. "
+            "Generate the candidate's geometry, run the stages of each sample of the problem on "
+            "it once (ddsim, k4run) and measure the result with every evaluator of the problem. "
+            "Needs the Key4hep environment."
+        ),
+    )
+    evaluate.add_argument(
+        "study",
+        metavar="STUDY",
+        help=(
+            "a study file without optimization: its problem, the values it fixes, its events and "
+            "seed; the paths inside it are relative to its workspace root"
+        ),
+    )
+    evaluate.add_argument(
+        "--evaluator",
+        action="append",
+        default=[],
+        metavar="BINDING=FILE.py:Class",
+        type=evaluator_class,
+        help=(
+            "the class of an evaluator binding whose entry in the problem names no "
+            "implementation: the binding's name, then a file and class (relative to the current "
+            "directory) or package.module:Class (repeatable). The file is executed. A binding "
+            "whose entry names its implementation is measured by that one alone"
+        ),
+    )
+    evaluate.add_argument(
+        "--param",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help=(
+            "value of a parameter the study does not fix, e.g. ecal_cell_size=6.0 (repeatable); "
+            "one the study fixes is refused, and one given neither takes the problem's default"
+        ),
+    )
+    evaluate.add_argument(
+        "--replicate",
+        type=int,
+        default=0,
+        metavar="N",
+        help=(
+            "evaluate the candidate on other events: every stage's seed another of its stream, "
+            "derived from the study's seed and N, the same on every machine (default 0: the "
+            "study's own); for samples that make their events from random numbers, without "
+            "--input"
+        ),
+    )
+    evaluate.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="SAMPLE/STAGE=FILE",
+        help=(
+            "use FILE as the output of STAGE of SAMPLE instead of running it, e.g. "
+            "gamma/simulation=events.root to try an evaluator on an existing file (repeatable). "
+            "A simulation supplied this way was not made with this candidate's geometry, and the "
+            "summary says so; it must hold as many events as the study evaluates of the sample, "
+            "and no seed is claimed for it"
+        ),
+    )
+    evaluate.add_argument(
+        "--reuse",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help=(
+            "a run or a study whose stages a stage of this candidate reuses when it would be "
+            "made from the same things (the same signature: definition, inputs, geometry, files, "
+            "programs, environment and k4opt code) and its output is still there, unchanged; "
+            "the summary says where it comes from (repeatable)"
+        ),
+    )
+    evaluate.add_argument(
+        "--workers",
+        type=workers,
+        metavar="N|auto|inline",
+        help=(
+            "run the tasks (simulations of different samples, evaluators, the geometry) in N "
+            "worker processes, at most N at once; a simulation with numberOfThreads holds as "
+            "many. 'auto': as many as the processors this process may use. It bounds what k4opt "
+            "starts, not the memory of each task. Default inline: one after another, in this "
+            "process"
+        ),
+    )
+    evaluate.add_argument(
+        "--observe",
+        choices=OBSERVATIONS,
+        help=(
+            "how closely the program of each stage is watched as it runs: 'files' (default) "
+            "records every file it read, under strace, which another study needs to reuse its "
+            "output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace "
+            "cannot run, the next level that works is taken, with a warning. It changes no "
+            "output and the summary says how each stage was watched"
+        ),
+    )
+    evaluate.add_argument("--output", help="new directory for the geometry, simulation and summary")
+    evaluate.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "check the candidate as an evaluation would before it simulates (its values, the "
+            "options of its stages, every evaluator's settings and check()) and show what each "
+            "parameter sets: in the geometry, the stages and the evaluators. Nothing is "
+            "simulated and no output is written, so no --output is needed; it does not show that "
+            "the simulation or the evaluation will succeed"
+        ),
+    )
+    evaluate.set_defaults(func=cmd_evaluate)
+
+
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add the ``optimize``, ``explain`` and ``study`` commands to the top-level parser."""
+    """Add the ``evaluate``, ``optimize``, ``explain`` and ``study`` commands to the top-level
+    parser."""
+    _register_evaluate(commands)
     parser = commands.add_parser(
         "optimize",
         help="search a problem for its best candidates, as a study says",
@@ -229,6 +365,11 @@ def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     implementations = given_classes(args.evaluator)
     study = load_study(args.study)
+    if not study.optimizes:  # before anything is planned
+        raise OptimizationError(
+            "the study searches nothing (it has no optimization): it evaluates one candidate; "
+            "run it with k4opt evaluate"
+        )
     if args.resume:
         known = trials_of(args.output)
         total = study.trials if args.trials is None else args.trials
@@ -268,6 +409,14 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         render_problem(spec, out)
         return 0
     study = load_study(args.file)
+    if not study.optimizes:
+        if args.trials is not None:
+            raise OptimizationError(
+                "--trials is an optimization's: this study evaluates one candidate"
+            )
+        for line in evaluation_outline(study):
+            print(printable(line), file=out)
+        return 0
     render_outline(study, _planned(study, args.trials, out), out, color=color(out))
     return 0
 
@@ -311,3 +460,89 @@ def cmd_trial(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     export(_load(args, err), args.format, out, args.output)
     return 0
+
+
+def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    if (args.output is None) != args.dry_run:
+        print("k4opt evaluate: give exactly one of --output DIR and --dry-run", file=err)
+        return 2
+    told = [name for name in ("workers", "observe") if getattr(args, name) is not None]
+    if args.dry_run and told:
+        print(
+            f"k4opt evaluate: --{told[0]} says how a candidate runs, and --dry-run runs none; "
+            "leave it out",
+            file=err,
+        )
+        return 2
+    implementations = given_classes(args.evaluator)
+    study = _evaluated(args.study)
+    values = parse_candidate(study.problem, args.param)
+    inputs = _inputs(args.input)
+    if args.dry_run:
+        try:
+            shown = preview(
+                study,
+                values,
+                implementations=implementations,
+                inputs=inputs,
+                warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
+                replicate=args.replicate,
+            )
+        except CandidateRejected as exc:
+            print(f"k4opt: candidate {exc}; nothing would be created", file=err)
+            return 1
+        render_preview(shown, out)
+        return 0
+    outcome = evaluate(
+        study,
+        args.output,
+        values=values,
+        implementations=implementations,
+        inputs=inputs,
+        workers="inline" if args.workers is None else args.workers,
+        reuse=args.reuse,
+        observe=args.observe or "files",
+        warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
+        replicate=args.replicate,
+    )
+    if isinstance(outcome, Rejected):
+        print(f"k4opt: candidate {outcome}; nothing was created", file=err)
+        return 1
+    render_outcome(outcome, out)
+    candidate = outcome.candidate
+    for result in candidate.diagnostics:  # the candidate's status leaves them out
+        print(
+            f"k4opt: warning: diagnostic {result.id.label} {result.status}: {result.message}",
+            file=err,
+        )
+    if candidate.status is not Status.VALID:
+        print(f"k4opt: evaluation {candidate.status}: {candidate.message}", file=err)
+        return 1
+    return 0
+
+
+def _evaluated(path: str) -> StudySpec:
+    """The study ``k4opt evaluate`` runs: a study file (a problem file is refused, since it
+    says neither the events nor the seed a candidate is evaluated with)."""
+    if not is_study(path):
+        read_problem(path)  # a file that is neither says why first
+        raise OptimizationError(
+            f"{path} is a problem, which says what a candidate is, not how many events it is "
+            "evaluated on nor from which seed: name it in a study (problem:, seed:, events:) and "
+            "evaluate that"
+        )
+    return load_study(path)
+
+
+def _inputs(assignments: Sequence[str]) -> dict[str, str]:
+    """``--input SAMPLE/STAGE=FILE`` strings as files by stage label; the session checks the
+    samples, stages and files."""
+    inputs: dict[str, str] = {}
+    for assignment in assignments:
+        label, separator, text = assignment.partition("=")
+        if not separator or not label or not text:
+            raise OptimizationError(f"--input {assignment!r}: expected SAMPLE/STAGE=FILE")
+        if label in inputs:
+            raise OptimizationError(f"--input {label} is given more than once")
+        inputs[label] = text
+    return inputs

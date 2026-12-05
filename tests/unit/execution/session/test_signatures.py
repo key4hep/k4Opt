@@ -11,15 +11,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from k4opt.execution import EvaluationSession
 from k4opt.problem import load_problem
+from k4opt.problem.statistics import stage_seed
 from k4opt.record import CheckedRecord, RecordError
 from k4opt.record.read import check_summary
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.evaluators import cell_count
+from tests.support.problems import EVENTS, SEED, statistics
 from tests.unit.execution.session.conftest import RADIUS
 
 SIMULATED = ("samples", "gamma", "stages", "simulation")
@@ -31,7 +32,7 @@ def signature(record: dict[str, Any], stage: str = "simulation") -> dict[str, An
 
 
 def evaluate(session: EvaluationSession, radius: float, output: Path) -> dict[str, Any]:
-    outcome = session.evaluate({RADIUS: radius}, output)
+    outcome = session.evaluate({RADIUS: radius}, output, statistics(session.spec))
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     return data
 
@@ -73,20 +74,29 @@ def test_a_stage_made_from_the_same_things_has_the_same_signature(
     assert document["software"] == first["environment"]["observed"]["software"]["id"]
 
 
-def test_another_seed_makes_another_signature(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+@pytest.mark.parametrize(
+    ("seed", "events"), [(SEED + 1, EVENTS), (SEED, EVENTS + 1)], ids=["seed", "events"]
+)
+def test_other_statistics_make_another_signature_and_the_same_ones_the_same(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, seed: int, events: int
 ) -> None:
+    # what a stage is made with is the study's: its signature follows what it ran with, never
+    # which study asked
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         first = evaluate(session, 450.0, tmp_path / "a")
-    document = yaml.safe_load(problem_file.read_text())
-    document["samples"]["gamma"]["simulation"]["seed"] += 1
-    problem_file.write_text(yaml.safe_dump(document))
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        reseeded = evaluate(session, 450.0, tmp_path / "b")
-    assert signature(first)["sha256"] != signature(reseeded)["sha256"]
-    assert signature(reseeded)["document"]["definition"]["seed"] == (
-        signature(first)["document"]["definition"]["seed"] + 1
+        given = statistics(session.spec, events=events, seed=seed)
+        other = session.evaluate({RADIUS: 450.0}, tmp_path / "b", given)
+        again = session.evaluate({RADIUS: 460.0}, tmp_path / "c", given)
+    made = json.loads(other.summary_path.read_text())
+    assert signature(first)["sha256"] != signature(made)["sha256"]
+    defined = signature(made)["document"]["definition"]
+    assert (defined["seed"], defined["events"]) == (
+        stage_seed(seed, "gamma", "simulation"),
+        events,
     )
+    # the same statistics, another candidate's geometry: the same definition, other inputs
+    later = json.loads(again.summary_path.read_text())
+    assert signature(later)["document"]["definition"] == defined
 
 
 def _resigned(data: dict[str, Any], change: Any) -> None:

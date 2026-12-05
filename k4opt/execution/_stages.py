@@ -115,14 +115,11 @@ def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
         raise EvaluationContractError(
             f"{context.where('simulation')}: the sample has no simulation to run"
         )
-    if stage.events is None:
-        raise EvaluationContractError(
-            f"{context.where('simulation')}.events: ddsim needs the events to simulate"
-        )
     given = "generation" in provided or "generation" in context.files()
     particle_gun, input_file = _primaries(context, Path("generation") if given else None)
     check_arguments(
-        events=stage.events,
+        # a study's, which each candidate is given with: one stands for them before any is
+        events=1 if stage.events is None else stage.events,
         seed=stage.seed,
         particle_gun=particle_gun,
         input_file=input_file,
@@ -194,6 +191,12 @@ def _inspect_simulation(
     observed: dict[str, Json] = {"events_read": count}
     expected, _ = context.conditions("simulation")
     if expected is not None and count != expected:
+        if "simulation" in context.supplied:  # never sliced: every event of it is read
+            return observed, (
+                f"{path.name} holds {count} events, but the study evaluates {expected} of "
+                f"{context.sample}; to evaluate this file, give events: {{{context.sample}: "
+                f"{count}}} in the study"
+            )
         return observed, f"incomplete simulation: {count} of {expected} events in {path.name}"
     if count == 0:
         return observed, f"{path.name} contains no events"

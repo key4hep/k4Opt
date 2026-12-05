@@ -14,9 +14,13 @@ import yaml
 from k4opt.cli import main
 from k4opt.evaluation import Quantity
 from k4opt.execution import RunOutcome
-from k4opt.execution._command import run_candidate as _run_candidate
 from k4opt.geometry import GeometrySource
+from k4opt.optimization import evaluate as evaluate_study
+from k4opt.optimization import load_study
+from k4opt.optimization._config import is_study
+from k4opt.optimization.cli import _inputs as parse_inputs
 from k4opt.problem import Criteria, Objective, parse_problem
+from k4opt.problem.candidate import parse_candidate
 from k4opt.problem.plan import Judging
 from tests.support import simulation
 from tests.support.evaluators import (
@@ -29,6 +33,7 @@ from tests.support.evaluators import (
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import add_targets, judging
 from tests.support.simulation import COLLECTION, events_with
+from tests.support.studies import evaluation_study
 
 RADIUS = "radius"
 
@@ -44,10 +49,17 @@ UNEXPECTED = (
 def run_candidate(
     problem: Path, assignments: list[str], output: Path, **changes: Any
 ) -> RunOutcome:
-    """``run_candidate`` with the test evaluator unless the test passes ``evaluators`` of its own:
-    classes, or instances to watch."""
+    """``k4opt evaluate`` from Python: the candidate of ``NAME=VALUE`` strings of the problem file
+    ``problem``, evaluated by the study beside it that fixes nothing
+    (:func:`~tests.support.studies.evaluation_study`, its ``events`` if given), with the test
+    evaluator unless the test passes ``evaluators`` of its own (classes, or instances to watch);
+    ``inputs`` as ``SAMPLE/STAGE=FILE`` strings. The other ``changes`` are those of
+    :func:`k4opt.optimization.evaluate`."""
     changes["implementations"] = implementations(*changes.pop("evaluators", [cell_count()]))
-    return _run_candidate(problem, assignments, output, **changes)
+    study = load_study(evaluation_study(problem, changes.pop("events", None)))
+    values = parse_candidate(study.problem, assignments)
+    inputs = parse_inputs(changes.pop("inputs", [])) or None  # as k4opt evaluate reads them
+    return evaluate_study(study, output, values=values, inputs=inputs, **changes)
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +80,6 @@ def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
             "unit": "mm",
         }
     }
-    doc["samples"]["gamma"]["simulation"].update(events=3, seed=5)
     doc["evaluators"] = {
         "test.cell_count": {"stage": "simulation", "collections": {"hits": COLLECTION}}
     }
@@ -130,9 +141,15 @@ def errors(err: str) -> str:
 
 
 def evaluate(*argv: str) -> tuple[int, str, str]:
+    """``k4opt evaluate`` with the test evaluator; a problem file in ``argv`` stands for the
+    study beside it that fixes nothing (:func:`~tests.support.studies.evaluation_study`)."""
     out, err = io.StringIO(), io.StringIO()
     flag = f"test.cell_count={CELL_COUNT}"
-    code = main(["evaluate", "--evaluator", flag, *argv], stdout=out, stderr=err)
+    given = [
+        str(evaluation_study(arg)) if arg.endswith(".yaml") and not is_study(arg) else arg
+        for arg in argv
+    ]
+    code = main(["evaluate", "--evaluator", flag, *given], stdout=out, stderr=err)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -226,7 +243,6 @@ def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
     doc = yaml.safe_load(problem_file.read_text())
     stages = copy.deepcopy(doc["samples"]["gamma"])
     stages["generation"]["particle"] = "pi-"
-    stages["simulation"]["seed"] = 6
     doc["samples"]["pion"] = pion or stages
     doc["evaluators"]["test.cell_count"]["samples"] = ["gamma", "pion"]
     problem_file.write_text(yaml.safe_dump(doc))
@@ -258,12 +274,13 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
     significance); ``changes`` replace entries of the document. The document."""
     doc = yaml.safe_load(problem_file.read_text())
     gamma = doc["samples"].pop("gamma")
-    for seed, (name, particle, cross_section) in enumerate(
-        [("sig", "gamma", 200), ("zz", "pi-", 1360), ("ww", "pi+", 16400)], start=1
+    for name, particle, cross_section in (
+        ("sig", "gamma", 200),
+        ("zz", "pi-", 1360),
+        ("ww", "pi+", 16400),
     ):
         stages = copy.deepcopy(gamma)
         stages["generation"]["particle"] = particle
-        stages["simulation"]["seed"] = seed
         properties = {"cross_section": {"value": cross_section, "unit": "fb"}}
         doc["samples"][name] = {"properties": properties, **stages}
     doc["evaluators"] = {

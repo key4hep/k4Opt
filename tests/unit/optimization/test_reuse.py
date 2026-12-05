@@ -45,7 +45,7 @@ def analysis_problem(write_problem: Callable[..., Path]) -> Path:
     document["samples"] = {
         "gamma": {
             "generation": GUN | {"particle": "gamma"},
-            "simulation": {"executor": "ddsim", "events": 2, "seed": 1},
+            "simulation": {"executor": "ddsim"},
         }
     }
     path.write_text(yaml.safe_dump(document))

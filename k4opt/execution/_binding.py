@@ -76,6 +76,7 @@ from k4opt.problem.plan import (
     rejecting,
     stage_task,
 )
+from k4opt.problem.statistics import seeded
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs
 
@@ -167,7 +168,8 @@ def _identical(
     """A warning for each binding that binds an implementation as an earlier one does on the same
     sample, or on the candidate: with the same settings (their defaults filled in), collections
     and roles, it measures the same twice. And one for each sample whose stages are those of an
-    earlier one: its events are simulated again."""
+    earlier one: it simulates the same conditions again, on events of its own (each sample's
+    seeds are its own, :func:`~k4opt.problem.statistics.stage_seed`), or reads the same files."""
     keys = {  # by entry: one binding name may bind its samples with other settings
         id(entry): (
             evaluator,
@@ -215,9 +217,12 @@ def _identical(
         )
         stages = (tuple(sample.stages.items()), tuple(set_by))
         if stages in first:
+            alike = f"samples {first[stages]} and {name} have identical stages"
             warnings[
-                f"samples {first[stages]} and {name} have identical stages: they are simulated "
-                "once and measure the same events"
+                f"{alike}: each is made from seeds of its own, so they measure the same "
+                "conditions on other events"
+                if seeded(sample)
+                else f"{alike}: they read the same files and measure the same events"
             ] = None
         else:
             first[stages] = name
@@ -455,7 +460,11 @@ def _bind_problem(
             found.source
         )
     contexts = {
-        sample: replace(context, sources=FrozenMap(sources.get(sample, {})))
+        sample: replace(
+            context,
+            sources=FrozenMap(sources.get(sample, {})),
+            supplied=frozenset(task.name for task in provided if task.sample == sample),
+        )
         for sample, context in contexts.items()
     }
     return _Binding(

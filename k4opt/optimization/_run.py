@@ -181,6 +181,11 @@ def optimize(
             "the study says neither where its problem is nor the roots of its workspaces: a study "
             "read back from its record is inspected, not run; give its study file"
         )
+    if not study.optimizes:
+        raise OptimizationError(
+            "the study searches nothing (it has no optimization): it evaluates one candidate; "
+            "run it with k4opt evaluate"
+        )
     assert study.problem_path is not None
     assert study.problem_root is not None
     total = study.trials if trials is None else trials
@@ -260,7 +265,8 @@ def _run_study(
     # everything that can be checked before a file is created
     session.check_limits()  # the problem's time limits can be kept where the trials run
     # the evaluators' settings were checked when the session opened
-    identity: dict[str, Any] = session.identity()
+    # what the session runs with, and what the study evaluates every candidate with
+    identity: dict[str, Any] = {**session.identity(), "statistics": study.statistics.to_dict()}
     reasons = unhashed(identity)
     if reasons:
         raise OptimizationError(f"the study could not identify what it runs: {'; '.join(reasons)}")

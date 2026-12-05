@@ -9,24 +9,28 @@ each evaluation measures its sample, or the candidate. The tasks of candidates r
 process or in worker processes, as the scheduler gives them slots; what each candidate's
 evaluation found is published as its ``summary.json`` (:mod:`k4opt.record`), judged against the
 objectives and constraints (:class:`RunOutcome`). It knows no optimizer: whatever proposes
-candidates, a person or an optimization library, calls it the same way. :func:`run_candidate`
-is ``k4opt evaluate``. See ``docs/execution.md``.
+candidates, a person, a study or an optimization library, calls it the same way, and gives each
+candidate the statistics it is evaluated with (:class:`~k4opt.problem.Statistics`: how many events
+of each sample, from which seed), which the session never holds itself. See
+``docs/execution.md``.
 
 Typical use::
 
     from k4opt.execution import EvaluationSession
+    from k4opt.problem import Statistics
 
     session = EvaluationSession.open("problem.yaml", [MyEvaluator])  # the class
-    outcome = session.evaluate({"ecal_cell_size": 7.0}, "runs/7mm")
+    statistics = Statistics(seed=42, events={"gamma_10gev": 1000})
+    outcome = session.evaluate({"ecal_cell_size": 7.0}, "runs/7mm", statistics)
     outcome.assessment.feasible  # True, False or None (not assessed)
 """
 
 from k4opt.execution._binding import Implementations
-from k4opt.execution._command import run_candidate
 from k4opt.execution._drive import WAIT, Activity, Wait
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.execution._session import Evaluations, EvaluationSession, RunRequest
+from k4opt.execution._stages import Resolved
 from k4opt.execution.errors import ProvenanceError, RunError
 
 __all__ = [
@@ -37,9 +41,9 @@ __all__ = [
     "Implementations",
     "ProvenanceError",
     "Rejected",
+    "Resolved",
     "RunError",
     "RunOutcome",
     "RunRequest",
     "Wait",
-    "run_candidate",
 ]

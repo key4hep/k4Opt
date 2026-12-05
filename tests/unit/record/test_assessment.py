@@ -25,6 +25,7 @@ from k4opt.record.assess import assess
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import implementations
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.problems import statistics
 
 CELL = "ecal_cell_size"
 
@@ -404,7 +405,7 @@ def session(tmp_path: Path) -> EvaluationSession:
 
 
 def summary_of(session: EvaluationSession, value: float, output: Path) -> dict[str, Any]:
-    outcome = session.evaluate({RADIUS: value}, output)
+    outcome = session.evaluate({RADIUS: value}, output, statistics(session.spec))
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     assert CheckedRecord.from_summary(session.spec, data).assessment == outcome.assessment
     return data
@@ -445,7 +446,7 @@ def test_a_record_of_a_problem_that_differs_only_in_its_titles_is_accepted(
 
 def test_a_standalone_record_validates_without_criteria(tmp_path: Path) -> None:
     session = open_session(tmp_path, Echo(), Cost(), judged=False)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run")
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     # judged by its workflow alone: every evaluation required, nothing assessed or diagnosed
     assert (data["criteria"], data["assessment"], data["diagnostics"]) == (None, None, [])

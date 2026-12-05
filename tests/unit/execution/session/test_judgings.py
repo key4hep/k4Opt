@@ -20,6 +20,7 @@ from k4opt.problem.plan import Judging
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.evaluators import candidate_check, cell_count, trade_off
+from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
 
 CELLS = "gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells"
@@ -56,7 +57,9 @@ def below(path: Path, objective: object = None) -> Judging:
 def evaluate(
     session: EvaluationSession, x: float, output: Path, judging: Judging | None = None
 ) -> dict[str, Any]:
-    outcome = session.evaluate({RADIUS: 450.0, "x": x}, output, judging=judging)
+    outcome = session.evaluate(
+        {RADIUS: 450.0, "x": x}, output, statistics(session.spec), judging=judging
+    )
     data: dict[str, Any] = json.loads((outcome.run_dir / SUMMARY_NAME).read_text())
     return data
 
@@ -137,7 +140,12 @@ def test_a_judging_the_session_was_not_opened_for_is_refused_before_anything_is_
         ) as session,
         pytest.raises(CandidateError, match="the session was opened to judge by"),
     ):
-        session.evaluate({RADIUS: 450.0, "x": 0.8}, tmp_path / "a", judging=below(nested_file))
+        session.evaluate(
+            {RADIUS: 450.0, "x": 0.8},
+            tmp_path / "a",
+            statistics(session.spec),
+            judging=below(nested_file),
+        )
     assert not (tmp_path / "a").exists() and fake.calls == []
 
 
@@ -159,7 +167,13 @@ def test_candidates_of_two_judgings_in_one_evaluation_share_their_stages(
 ) -> None:
     cells = below(nested_file, "ecal_barrel.mean_hit_cells")  # both levels simulate
     requests = [
-        RunRequest({RADIUS: 450.0, "x": 0.8}, tmp_path / name, {"name": name}, judging=judging)
+        RunRequest(
+            {RADIUS: 450.0, "x": 0.8},
+            tmp_path / name,
+            statistics(nested_file),
+            {"name": name},
+            judging=judging,
+        )
         for name, judging in (("top", None), ("inner", cells))
     ]
     with (
@@ -194,11 +208,15 @@ def test_check_and_evaluate_reject_a_candidate_for_the_judgings_that_require_its
     with EvaluationSession.open(
         nested_file, implementations, judgings=[BY_CELLS, checked]
     ) as session:
-        session.check(candidate)  # a diagnostic's rejection decides nothing at the top
+        session.check(
+            candidate, statistics(session.spec)
+        )  # a diagnostic's rejection decides nothing at the top
         with pytest.raises(CandidateRejected, match=r"cannot measure 0\.3"):
-            session.check(candidate, judging=checked)
-        rejected = session.evaluate(candidate, tmp_path / "inner", judging=checked)
-        top = session.evaluate(candidate, tmp_path / "top")
+            session.check(candidate, statistics(session.spec), judging=checked)
+        rejected = session.evaluate(
+            candidate, tmp_path / "inner", statistics(session.spec), judging=checked
+        )
+        top = session.evaluate(candidate, tmp_path / "top", statistics(session.spec))
     assert isinstance(rejected, Rejected) and not (tmp_path / "inner").exists()
     assert isinstance(top, RunOutcome) and top.candidate.status == "valid"
 
@@ -219,9 +237,12 @@ def test_a_stage_a_judging_does_not_run_is_not_checked_for_its_candidates(
             _stages._RUNNERS, "simulation", replace(_stages._RUNNERS["simulation"], check=refuse)
         )
         inner = session.evaluate(
-            {RADIUS: 450.0, "x": 0.8}, tmp_path / "inner", judging=inner_judging
+            {RADIUS: 450.0, "x": 0.8},
+            tmp_path / "inner",
+            statistics(session.spec),
+            judging=inner_judging,
         )
         assert isinstance(inner, RunOutcome) and inner.candidate.status == "valid"
         with pytest.raises(EvaluationContractError, match="this simulation cannot run"):
-            session.evaluate({RADIUS: 450.0, "x": 0.8}, tmp_path / "top")
+            session.evaluate({RADIUS: 450.0, "x": 0.8}, tmp_path / "top", statistics(session.spec))
     assert not (tmp_path / "top").exists()

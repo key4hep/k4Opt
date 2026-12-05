@@ -1,0 +1,26 @@
+# One candidate of problems/cld-pi0.yaml, checked on many events: the problem the searches of
+# studies/cld-pi0-*.yaml run on 200 events, with no change to it. A study without optimization
+# searches nothing: it evaluates the values it fixes, the problem's defaults for the rest (CLD's
+# Pandora threshold), with its own seed and events. Fix the value a search found to check it on
+# events it never saw (another seed), and on more of them.
+#
+#   k4opt explain examples/workspace/studies/cld-pi0-check.yaml
+#   k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --dry-run
+#   k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --workers 8 \
+#       --output runs/cld-pi0-check
+#
+# A parameter the study does not fix may be given on the command line instead of its default
+# (--param ecal_mip_threshold=1.0); one it fixes may not.
+#
+# Needs the Key4hep environment (ddsim, k4run, podio, $K4GEO, $CLDCONFIG).
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+
+fixed:
+  ecal_cell_size: 8.0
+
+# other events than the searches' (seed 42), and ten times as many
+seed: 1001
+events:
+  pi0_50gev: 2000

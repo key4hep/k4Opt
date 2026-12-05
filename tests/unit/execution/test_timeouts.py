@@ -19,6 +19,7 @@ from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.problem.plan import GEOMETRY
 from tests.support import stack
+from tests.support.problems import statistics
 from tests.support.stack import alive, eventually
 from tests.unit.execution.test_parallel import (  # noqa: F401 - mini_k4geo is a fixture
     GAMMA_CELLS,
@@ -84,7 +85,7 @@ def limited(
 
 
 def evaluated(session: EvaluationSession, output: Path) -> RunOutcome:
-    outcome = session.evaluate({RADIUS: 450.0}, output)
+    outcome = session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
     assert isinstance(outcome, RunOutcome)
     return outcome
 
@@ -243,8 +244,8 @@ def test_a_problem_that_limits_its_evaluations_is_checked_but_not_evaluated_inli
     # nothing stops an evaluation in the session's own process: no limit is claimed that is not
     # kept; a candidate is still checked (a dry run), and a stage's limit alone stops its program
     opened = session(workers="inline", **{limit: 5.0})
-    opened.check({RADIUS: 450.0})
+    opened.check({RADIUS: 450.0}, statistics(opened.spec))
     with pytest.raises(RunError, match=r"timeout: an evaluation .* cannot be stopped.*--workers"):
-        opened.evaluate({RADIUS: 450.0}, tmp_path / "a")
+        opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert not (tmp_path / "a").exists()
     session(workers="inline", simulation=5.0).check_limits()

@@ -16,7 +16,6 @@ from k4opt.cli import main
 from k4opt.optimization import StudySpec, load_study
 from k4opt.optimization._outline import outline, render_outline
 from k4opt.problem import read_problem
-from k4opt.problem.candidate import replicate_seed
 from tests.support.evaluators import EXAMPLES, TRADE_OFF
 from tests.support.geometry import MINI_GEO
 from tests.support.studies import study_beside, write_study
@@ -42,12 +41,16 @@ def example(tmp_path: Path) -> Callable[..., StudySpec]:
         fixed: dict[str, Any] | None = None,
     ) -> StudySpec:
         problem = read_problem(PROBLEM).to_dict()
-        optimization = yaml.safe_load(NESTED.read_text())["optimization"]
+        written = yaml.safe_load(NESTED.read_text())
+        optimization = written["optimization"]
         if change is not None:
             change(problem)
         if levels is not None:
             levels(optimization)
-        extra = {} if fixed is None else {"fixed": fixed}
+        # the example's statistics: what every candidate is evaluated with
+        extra: dict[str, Any] = {"seed": written["seed"], "events": written["events"]}
+        if fixed is not None:
+            extra["fixed"] = fixed
         return study_beside(tmp_path / "study", problem, optimization, **extra)
 
     return made
@@ -58,32 +61,20 @@ def test_the_levels_read_as_loops_with_what_picks_and_what_judges(example: Any) 
     assert lines == [
         "For each ECAL cell size (8 trials of optuna, seed 42):",
         "  tune Pandora ECAL hit threshold: grid of 5 points maximizing π⁰ photons resolved",
-        f"  evaluate the best again on new events (seed 42 → {replicate_seed(42, 1)})",
+        "  evaluate the best again on new events (replicate 1)",
         "compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)",
+        "each candidate evaluated on 200 events of 50 GeV π⁰, evaluation seed 42",
         "at most, if every stage succeeds: simulation 16 · reconstruction 48 · pi0 48 · readout 8",
+        "  (3200 events simulated)",
     ]
     assert warnings == []
 
 
-def test_a_reconstruction_of_a_nested_problem_without_a_seed_is_warned_of(example: Any) -> None:
-    def unseeded(document: dict[str, Any]) -> None:
-        del document["samples"]["pi0_50gev"]["reconstruction"]["seed"]
-
-    _, warnings = outline(example(change=unseeded), 8)
-    assert warnings == [
-        "the reconstruction of 50 GeV π⁰ has no seed: on the new events it draws the random "
-        "numbers of the old, event by event (smearing, overlay); give it one "
-        "(samples.pi0_50gev.reconstruction.seed)"
-    ]
-    assert outline(load_study(ORDINARY), 8)[1] == []  # no new events: nothing to warn of
-
-    def seeded(document: dict[str, Any]) -> None:
-        document["samples"]["pi0_50gev"]["reconstruction"]["seed"] = 7
-
-    lines, warnings = outline(example(change=seeded), 8)
-    assert warnings == []
-    derived = f"seeds 42 → {replicate_seed(42, 1)}, 7 → {replicate_seed(7, 1)}"
-    assert lines[2] == f"  evaluate the best again on new events ({derived})"
+def test_a_nested_study_whose_every_stage_is_seeded_warns_of_no_seed(example: Any) -> None:
+    # every reconstruction draws from a seed of the study's: the new events of a level above
+    # bring new random numbers too, and nothing is left to warn of
+    assert outline(example(), 8)[1] == []
+    assert outline(load_study(ORDINARY), 8)[1] == []
 
 
 def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
@@ -113,8 +104,8 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
         "resolved):",
         "    tune HCAL hit threshold: 3 trials of optuna, seed drawn at start maximizing π⁰ "
         "photons resolved",
-        f"    evaluate the best again on new events (seed 42 → {replicate_seed(42, 1)})",
-        f"  evaluate the best again on new events (seed 42 → {replicate_seed(42, 2)})",
+        "    evaluate the best again on new events (replicate 1)",
+        "  evaluate the best again on new events (replicate 2)",
         "compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)",
     ]
 
@@ -137,7 +128,9 @@ def test_an_ordinary_study_is_one_line_and_the_cost_of_its_trials() -> None:
     assert lines == [
         "Search ECAL cell size (1 trial of optuna, seed 42) by π⁰ photons resolved (maximize) and "
         "Readout channels (minimize)",
+        "each candidate evaluated on 200 events of 50 GeV π⁰, evaluation seed 42",
         "at most, if every stage succeeds: simulation 1 · reconstruction 1 · pfo.pi0 1 · readout 1",
+        "  (200 events simulated)",
     ]
 
 
@@ -149,7 +142,9 @@ def test_a_fixed_parameter_is_said_and_not_counted(example: Any) -> None:
     assert lines == [
         "Search Pandora ECAL hit threshold, with ECAL cell size = 5.1 (6 trials of optuna, seed "
         "42) by π⁰ photons resolved (maximize) and Readout channels (minimize)",
+        "each candidate evaluated on 200 events of 50 GeV π⁰, evaluation seed 42",
         "at most, if every stage succeeds: simulation 1 · reconstruction 6 · pi0 6 · readout 6",
+        "  (200 events simulated)",
     ]
 
 
@@ -220,6 +215,8 @@ def held(tmp_path: Path, fixed: dict[str, Any], searched: dict[str, Any]) -> str
         "schema_version": "k4opt.study/v1alpha1",
         "problem": str(PROBLEM),
         "fixed": fixed,
+        "seed": 42,
+        "events": {"pi0_50gev": 200},
         "optimization": {"parameters": searched, "objectives": objectives},
     }
     path = tmp_path / "held.yaml"

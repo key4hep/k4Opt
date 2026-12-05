@@ -348,14 +348,15 @@ class Stage:
 
     ``type`` says what the stage does (``generation``, ``simulation``); the entry is named after
     it. A stage that runs has its executor's ``options``: the particle gun's keys for ``gun``,
-    ddsim options for ``ddsim``, which also has ``events`` (how many to simulate) and ``seed``, the
-    job's options and arguments for ``k4run``, which may have a ``seed`` of its random numbers.
-    ``edits`` are what one candidate writes into the files of the directory such a stage runs a
-    private copy of (:class:`~k4opt.xmlio.Edit`), in the order of the parameters' destinations:
-    only a candidate's stage has them (:func:`~k4opt.problem.candidate.configure`), never the
-    problem's. A stage given as a ``file`` (a path; a relative one is read from the problem file's
-    directory) is not run: the file is its output. Which executors and options are valid is
-    checked by :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that
+    ddsim options for ``ddsim``, the job's options and arguments for ``k4run``. ``events`` (how
+    many ddsim simulates) and ``seed`` (of ddsim's or the job's random numbers), and ``edits``
+    (what one candidate writes into the files of the directory such a stage runs a private copy
+    of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
+    candidate's stage's (:func:`~k4opt.problem.candidate.configure`, from a study's
+    :class:`~k4opt.problem.statistics.Statistics`), never the problem's. A stage given as a
+    ``file`` (a path; a relative one is read from the problem file's directory) is not run: the
+    file is its output. Which executors and options are valid is checked by
+    :func:`k4opt.problem.parse_problem`. ``timeout`` is how many seconds a stage that
     runs may take (``None``: the problem's ``timeout``, if any): one that takes longer is stopped,
     and fails.
     """
@@ -598,24 +599,6 @@ def measured(criteria: Iterable[Criteria]) -> tuple[MetricRef, ...]:
     return tuple(dict.fromkeys(ref for each in criteria for ref in each.references))
 
 
-def fixed_events(samples: Mapping[str, Sample]) -> str | None:
-    """Why the candidates of a problem with ``samples`` cannot be evaluated on other events
-    (:func:`k4opt.problem.candidate.check_replicate`), ``None`` if they can: a sample reads a
-    stage from a file (another seed would see the same collisions again), or no stage has a seed
-    (nothing would differ)."""
-    for name, sample in samples.items():
-        given = [stage for stage, entry in sample.stages.items() if entry.file is not None]
-        if given:
-            return (
-                f"samples.{name} reads its {', '.join(given)} from a file, so another seed would "
-                "not make new events; only samples that make their events from a seed (the "
-                "particle gun, fired by ddsim) have them"
-            )
-    if not any(stage.seed is not None for s in samples.values() for stage in s.stages.values()):
-        return "the problem makes no events from a seed (no sample simulates any)"
-    return None
-
-
 @dataclass(frozen=True, slots=True)
 class ProblemSpec:
     """A validated problem definition (``k4opt.problem/v1alpha1``).
@@ -640,6 +623,13 @@ class ProblemSpec:
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
+        for sample in self.samples.values():
+            for stage in sample.stages.values():
+                if stage.events is not None or stage.seed is not None or stage.edits:
+                    raise ProblemConfigError(
+                        f"samples.{sample.name}.{stage.type}: events, seed and edits are a "
+                        "candidate's stage's, made with a study's statistics, never a problem's"
+                    )
 
     @property
     def bindings(self) -> tuple[str, ...]:

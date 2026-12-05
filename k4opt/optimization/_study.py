@@ -90,6 +90,8 @@ PORTABLE: Mapping[str, _Kept] = {
     "name": True,
     # where its evaluators' classes are is a location too: their identity is kept below
     "problem": {"definition": True},
+    # what every candidate is evaluated with: the events of each sample, the seed
+    "statistics": True,
     "inputs": {"*": {"bytes": True, "sha256": True}},
     "implementations": {
         "*": {
@@ -354,7 +356,9 @@ def check_record(
     selected: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Refuse a record that is not the one trial ``number`` of ``study`` asked for with the
-    complete candidate ``params``, as its ``replicate`` and evaluated for ``judging`` (its
+    complete candidate ``params``, with the study's statistics (its events and seed: the record
+    then proves its stages were made with them, :class:`~k4opt.record.CheckedRecord`), as its
+    ``replicate`` and evaluated for ``judging`` (its
     criteria, and whether diagnostics ran: the study's scope), or was made with something the
     study does not compare equal;
     a trial that stands for a study of the level below names the trial ``selected`` of it. Return
@@ -375,6 +379,13 @@ def check_record(
         (k, type(v), v) for k, v in params.items()
     ]:
         raise OptimizationError(f"{where} holds candidate {candidate!r}, but the trial is {params}")
+    # the statistics the study evaluates every candidate with: a record valid on its own, made
+    # with others (more events, another seed), is no trial of the study
+    if not same_json(summary.get("statistics"), study.get("statistics")):
+        raise OptimizationError(
+            f"{where} was evaluated with the statistics {summary.get('statistics')!r}, not the "
+            f"study's {study.get('statistics')!r}"
+        )
     made = summary.get("replicate")
     if made != replicate or isinstance(made, bool):  # the events the trial asked for
         raise OptimizationError(

@@ -48,6 +48,7 @@ from k4opt.problem import (
 from k4opt.problem.candidate import in_domain, validate_value
 from k4opt.problem.contract import Demands, check_bindings, check_entries, check_measurements
 from k4opt.problem.plan import Kind, Plan, TaskId, judged_plan
+from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.record import SUMMARY_NAME, Assessment, CheckedRecord, RecordedTask, RecordError
 from k4opt.record.assess import judge_tasks
 from k4opt.record.read import peak, seconds
@@ -281,10 +282,20 @@ class StudyResults:
             return StudySpec.flat(self.problem)
         try:
             return recorded_study(
-                self.problem, self.document["optimization"], str(self.document.get("name"))
+                self.problem,
+                self.document["optimization"],
+                str(self.document.get("name")),
+                self.statistics,
             )
         except StudyConfigError as exc:
             raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
+
+    @property
+    def statistics(self) -> Statistics:
+        """What the study evaluates every candidate with: the events of each sample and the seed
+        every stage's derives from, as ``study.json`` records them (none for a document that
+        records none, one made by hand)."""
+        return recorded_statistics(self.document, self.problem)
 
     @property
     def names(self) -> Names:
@@ -349,6 +360,20 @@ class StudyResults:
 # --- reading ---------------------------------------------------------------------------------
 
 
+def recorded_statistics(document: Mapping[str, Any], spec: ProblemSpec) -> Statistics:
+    """The statistics ``study.json`` (``document``) records, checked against its problem
+    (:func:`~k4opt.problem.statistics.check_statistics`); none for a document that records none
+    (one made by hand, which no study reads back)."""
+    if "statistics" not in document:
+        return Statistics()
+    try:
+        statistics = Statistics.of(thaw(document["statistics"]))
+        check_statistics(spec, statistics)
+    except ProblemConfigError as exc:
+        raise OptimizationError(f"{STUDY_NAME}: statistics: {exc}") from None
+    return statistics
+
+
 def recorded_scope(document: Mapping[str, Any]) -> StudyScope:
     """The scope of the study ``study.json`` records (:class:`StudyScope`, with its problem),
     once the document holds together: its identity digest is that of its parts, it says which
@@ -374,8 +399,9 @@ def recorded_scope(document: Mapping[str, Any]) -> StudyScope:
     strategy = document.get("strategy")
     if not isinstance(strategy, Mapping) or not isinstance(strategy.get("name"), str):
         raise OptimizationError(f"{STUDY_NAME} records no strategy of the study: {strategy!r}")
+    statistics = recorded_statistics(document, spec)
     try:
-        study = recorded_study(spec, document.get("optimization"), str(named[2]))
+        study = recorded_study(spec, document.get("optimization"), str(named[2]), statistics)
     except StudyConfigError as exc:
         raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
     scope = StudyScope.recorded(study, document)
@@ -569,6 +595,11 @@ def check_inner(document: Mapping[str, Any], scope: StudyScope, trial: TrialResu
     )
     if problems:
         raise OptimizationError(f"{where}: its inner study's strategy: {'; '.join(problems)}")
+    if not same_json(inner.document.get("statistics"), document.get("statistics")):
+        raise OptimizationError(
+            f"{where}: its inner study evaluates its trials with the statistics "
+            f"{inner.document.get('statistics')!r}, not the study's {document.get('statistics')!r}"
+        )
     if inner.document.get("identity") != document.get("identity"):
         raise OptimizationError(
             f"{where}: its inner study is not of the study's problem, files, code and stack (its "

@@ -62,6 +62,7 @@ from k4opt.problem.candidate import (
     Configuration,
     configure,
     geometry_overrides,
+    unseeded,
     validate_candidate,
     with_defaults,
 )
@@ -70,6 +71,7 @@ from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
 from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages
+from k4opt.problem.statistics import Statistics
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import (
@@ -155,13 +157,17 @@ def _run_reference(run: Mapping[str, Json] | None) -> object:
 
 @dataclass(frozen=True, slots=True)
 class RunRequest:
-    """A candidate to evaluate into the new directory ``output``, as
-    :meth:`EvaluationSession.evaluate` takes it; ``run`` is recorded as the summary's ``run``."""
+    """A candidate to evaluate into the new directory ``output`` with ``statistics`` (how many
+    events of each sample, from which seed: a study's), as :meth:`EvaluationSession.evaluate`
+    takes it; ``run`` is recorded as the summary's ``run``. Each request says its own
+    statistics: the session holds none."""
 
     candidate: Mapping[str, Scalar]
     output: str | os.PathLike[str]
+    statistics: Statistics
     run: Mapping[str, Json] | None = None
-    # the same candidate on other events: every seed derived (:func:`k4opt.problem.configure`)
+    # the same candidate on other events: every seed of another replicate of its stream
+    # (:func:`k4opt.problem.statistics.stage_seed`)
     replicate: int = 0
     # what it is evaluated for: the criteria that judge it, and whether diagnostics run (the
     # problem's own, with diagnostics, if None); one the session was opened for
@@ -671,13 +677,15 @@ class EvaluationSession:
     def check(
         self,
         candidate: Mapping[str, Scalar],
+        statistics: Statistics,
         replicate: int = 0,
         judging: Judging | None = None,
     ) -> Configuration:
         """Check ``candidate`` as :meth:`evaluate` does before it creates anything, and stop there;
-        what the candidate configures, each value written where its parameter sends it, with the
-        seeds of ``replicate``; the evaluations that may reject it are those required by
-        ``judging`` (the problem's own criteria by default).
+        what the candidate configures, each value written where its parameter sends it, each
+        stage with the events and the seed (of ``replicate``) that ``statistics`` give it; the
+        evaluations that may reject it are those required by ``judging`` (the problem's own
+        criteria by default).
 
         ``candidate`` maps the name of each parameter to its value. Raises
         :class:`~k4opt.problem.CandidateError` for a value outside its domain, what creating an
@@ -685,7 +693,7 @@ class EvaluationSession:
         :class:`~k4opt.execution.RunError` for a file the stages or the geometry read, the
         environment or k4opt's code that changed since the session opened.
         """
-        _, _, prepared, _ = self._prepare(candidate, replicate, judging)
+        _, _, prepared, _ = self._prepare(candidate, statistics, replicate, judging)
         if isinstance(prepared, Rejected):
             raise CandidateRejected(str(prepared))
         return prepared.configuration
@@ -694,20 +702,24 @@ class EvaluationSession:
         self,
         candidate: Mapping[str, Scalar],
         output: str | os.PathLike[str],
+        statistics: Statistics,
         *,
         run: Mapping[str, Json] | None = None,
         replicate: int = 0,
         judging: Judging | None = None,
     ) -> RunOutcome | Rejected:
-        """Evaluate ``candidate`` into the new directory ``output`` and write its summary there;
-        :class:`Rejected`, with nothing created, if an evaluator's ``check`` rejects it.
+        """Evaluate ``candidate`` into the new directory ``output`` with ``statistics`` and write
+        its summary there; :class:`Rejected`, with nothing created, if an evaluator's ``check``
+        rejects it.
 
-        ``candidate`` maps the name of each parameter to its value. ``run`` is recorded
-        as the summary's ``run``: JSON-compatible data that says what the record was made for
-        (a study and a trial, say). ``replicate`` above 0 evaluates the candidate on other events:
-        each stage's seed derived from the problem's
-        (:func:`k4opt.problem.candidate.replicate_seed`), for a problem whose samples make their
-        events from their seeds and with no stage supplied. ``judging`` is what it is evaluated
+        ``candidate`` maps the name of each parameter to its value. ``statistics`` say how many
+        events of each sample it is evaluated on and the seed every stage's derives from
+        (:class:`~k4opt.problem.Statistics`, a study's: they must fit the problem). ``run`` is
+        recorded as the summary's ``run``: JSON-compatible data that says what the record was
+        made for (a study and a trial, say). ``replicate`` above 0 evaluates the candidate on
+        other events: each stage's seed another of its stream
+        (:func:`k4opt.problem.statistics.stage_seed`), for a problem whose samples make their
+        events from random numbers and with no stage supplied. ``judging`` is what it is evaluated
         for (:class:`~k4opt.problem.plan.Judging`: the criteria that judge it, and whether the
         problem's other evaluations run as diagnostics), the problem's own by default; one the
         session was opened for. Raises a
@@ -720,7 +732,7 @@ class EvaluationSession:
         candidate ran: that raises a :class:`~k4opt.execution.RunError`, since the record could not
         say which files or code the candidate was evaluated with.
         """
-        request = RunRequest(candidate, output, run, replicate, judging)
+        request = RunRequest(candidate, output, statistics, run, replicate, judging)
         with self.evaluate_each([request]) as evaluations:
             for _, result in evaluations:
                 if isinstance(result, Exception):
@@ -858,7 +870,7 @@ class EvaluationSession:
         reference = _run_reference(request.run)
         started = time.perf_counter()
         values, key, prepared, overrides = self._prepare(
-            request.candidate, request.replicate, request.judging
+            request.candidate, request.statistics, request.replicate, request.judging
         )
         if isinstance(prepared, Rejected):
             return _Run(
@@ -877,6 +889,7 @@ class EvaluationSession:
             request=request,
             values=values,
             reference=reference,
+            statistics=request.statistics,
             replicate=request.replicate,
             judging=prepared.judging,  # the one the session settled: a study's, by default
         )
@@ -959,13 +972,14 @@ class EvaluationSession:
     def _prepare(
         self,
         candidate: Mapping[str, Scalar],
+        statistics: Statistics,
         replicate: int = 0,
         judging: Judging | None = None,
     ) -> tuple[dict[str, Scalar], CandidateKey, _Prepared | Rejected, list[Override]]:
         """The checked candidate, its key, what its preflight prepared (its configuration and
         the requests made for it, or why an evaluator rejected it) and its overrides; with the
-        seeds of ``replicate``, which a stage the caller supplies would not follow, judged by
-        ``judging``."""
+        events and seeds of ``statistics`` and ``replicate``, which a stage the caller supplies
+        would not follow (its seed is none: k4opt did not make it), judged by ``judging``."""
         spec = self._baseline.spec
         values, key = validate_candidate(
             spec, with_defaults(spec, candidate, self.defaults, self.unsettled)
@@ -980,7 +994,10 @@ class EvaluationSession:
                 f"replicate {replicate}: the stages {supplied} are supplied, so another seed would "
                 "not make new events for them; a replicate makes every stage from its seeds"
             )
-        configuration = configure(spec, values, replicate)
+        configuration = unseeded(
+            configure(spec, values, statistics, replicate),
+            {(task.sample or "", task.name) for task in self._inputs},
+        )
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses
         self._baseline.verify(local=False)

@@ -80,17 +80,20 @@ default of one worker provides; `--workers inline` refuses it before anything is
 
 ## Study files
 
-A study file (`k4opt.study/v1alpha1`) names its problem and says what to optimize of it: which
-parameters are searched, each in a search domain, which are held, by what the candidates are
-judged, by which strategy, and how many trials a run goes to. The problem says what can be
-evaluated and how it is measured ([problem](problem.md)); it is the same whichever study searches
-it, so one problem serves many studies, and every stage two of them would run alike is
+A study file (`k4opt.study/v1alpha1`) names its problem and says what is done with it: how many
+events of each sample every candidate is evaluated on and from which seed, which parameters are
+searched, each in a search domain, which are held, by what the candidates are judged, by which
+strategy, and how many trials a run goes to. The problem says what can be evaluated and how it is
+measured ([problem](problem.md)); it is the same whichever study evaluates it, with whatever
+budget, so one problem serves many studies, and every stage two of them would run alike is
 [reused](#trials-at-once---workers):
 
 ```yaml
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-pi0.yaml          # relative to the workspace root, or absolute
 fixed: {ecal_mip_threshold: 0.5}        # optional; held for every trial
+seed: 42                                # the evaluation seed: every stage's seed derives from it
+events: {pi0_50gev: 200}                # how many events of each sample a candidate is evaluated on
 optimization:
   parameters:                           # what the study searches, each in its domain
     ecal_cell_size: {range: [2.5, 30.0]}
@@ -113,7 +116,9 @@ the photons or for the cost, on a grid, by a strategy of one's own, or nested.)
 | `name` | no | the study's name, the file name when not given; it names the study directory's study (`<name>-<8 hex>`) |
 | `problem` | yes | the problem file: a path relative to the study's workspace root, of the same workspace, or an absolute path, of the workspace it is in (it then means what it means loaded alone) |
 | `fixed` | no | values held for every trial, by parameter; each a value of its parameter |
-| `optimization` | yes | the top level: `parameters`, `objectives` (required), `constraints`, `strategy`, `trials`, and `inner` for a [nested study](#nested-studies) |
+| `seed` | if a stage that runs draws random numbers (ddsim, k4run) | the evaluation seed, a non-negative integer: every stage's seed derives from it ([below](#statistics-events-and-seed)) |
+| `events` | for each sample that simulates its events | how many events of each sample every candidate is evaluated on, by sample: `{gamma_10gev: 1000, gamma_50gev: 500}` |
+| `optimization` | no | the top level: `parameters`, `objectives` (required), `constraints`, `strategy`, `trials`, and `inner` for a [nested study](#nested-studies). Without it, the study evaluates [one candidate](#one-candidate-k4opt-evaluate) |
 
 **Search domains.** `optimization.parameters` maps each parameter the level searches to its
 domain: `range: [low, high]` (both included) for a continuous or integer parameter, or
@@ -152,13 +157,72 @@ recorded without it; a grid takes none. Each level states a strategy of its own,
 level below the top then takes the one of the level above it whole, its settings and seed
 included ([nested studies](#each-level-its-strategy)).
 
-**Seeds.** Four kinds of seed are told apart: the *seed a study file gives* a level's strategy;
-the *seed drawn* for a level that draws random numbers and gives none (`drawn: true` in
-`study.json`); the *seed of each study* of a level, derived from its level's and the trial
-numbers that lead to it from the top (each study of a nested level draws other random numbers;
-the same study file gives the same seeds again), which Optuna's sampler is seeded from and a
-strategy of your own is given (`context.seed`); and the *simulation and reconstruction seeds*
-of each sample, which are the problem's and no strategy's.
+**Seeds.** A strategy's seeds and the evaluation seed are kept apart: one says which candidates
+are proposed, the other which events they are evaluated on, and changing the strategy (its kind,
+seed or settings) changes no event. Of a strategy, three are told apart: the *seed a study file
+gives* a level's strategy; the *seed drawn* for a level that draws random numbers and gives none
+(`drawn: true` in `study.json`); and the *seed of each study* of a level, derived from its
+level's and the trial numbers that lead to it from the top (each study of a nested level draws
+other random numbers; the same study file gives the same seeds again), which Optuna's sampler is
+seeded from and a strategy of your own is given (`context.seed`). The *evaluation seed* is the
+study's top-level `seed`, from which each stage's is derived (below).
+
+### Statistics: events and seed
+
+How many events of each sample a candidate is evaluated on (`events`) and the seed of their
+random numbers (`seed`) are the study's *statistics*: a problem holds neither, so the same
+problem is searched on few events and a candidate of it checked on many, and two studies of
+other budgets are studies of one problem. Every sample whose events a simulation makes (ddsim)
+needs its number, and one whose simulation is a `file:` takes none (its events are the file's);
+an unknown sample, a missing one, a number that is not a positive integer and a missing seed are
+refused when the study is read, each saying where. A study gives every sample its statistics:
+one that wants fewer samples names another problem, which the same fragments compose
+([workspaces](problem.md#workspaces-and-composed-files)).
+
+**Each stage's seed** is derived from the study's seed, the sample's name and the stage's type:
+the first 8 bytes of the SHA-256 of `["k4opt.seed", seed, sample, stage]` modulo the prime
+2³¹ − 1, plus one, so every seed lies in [1, 2³¹ − 1] (what ddsim draws itself when given none,
+what Gaudi's random engine and `UniqueIDGenSvc` take, and never 0). A replicate (the same
+candidate on other events, [below](#nested-studies)) adds `replicate × K` to it before the
+modulo, `K` not a multiple of the prime: the replicates of one stage never share a seed. What
+this does and does not promise:
+
+- the same study seed, sample, stage and replicate give the same seed on every machine, whatever
+  the study is called or where it is, whichever strategy proposed the candidate, however many
+  workers run it and in which order;
+- the seeds of two samples or stages differ with high probability, not by construction (a 64-bit
+  digest reduced to 31 bits), and nothing checks it;
+- distinct seeds start distinct pseudorandom streams; their statistical independence is the
+  generator's, not something k4opt proves;
+- every candidate of a study is evaluated with the same seeds (common random numbers), but two
+  candidates whose geometry or options draw their random numbers otherwise do not see identical
+  events; renaming a sample changes its events.
+
+ddsim's seed is the gun's too, since the gun is fired inside it; an event file (HepMC) has none
+of its own. Every reconstruction is given its seed ([k4run](k4run.md#random-numbers)). Each
+stage's definition in a record holds the events and the seed it ran with, its signature with it,
+so a stage of another study with the same statistics is [reused](#trials-at-once---workers), and
+one with other statistics is not; the record also holds the requested `statistics`, which a
+reader checks the stages against ([record](record.md)).
+
+### One candidate: `k4opt evaluate`
+
+A study without `optimization` searches nothing: it evaluates one candidate, the values it
+fixes, the problem's defaults for the rest, with its statistics (`k4opt evaluate STUDY`,
+[execution](execution.md#k4opt-evaluate)). It is the way to check a candidate a search found
+on more events, or on other ones:
+
+```yaml
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+fixed: {ecal_cell_size: 8.0}            # the threshold: the problem's default
+seed: 1001                              # other events than the searches' (seed 42)
+events: {pi0_50gev: 2000}               # ten times as many
+```
+
+([`studies/cld-pi0-check.yaml`](../examples/workspace/studies/cld-pi0-check.yaml), of the problem
+the searches of `studies/cld-pi0-*.yaml` run on 200 events.) `k4opt optimize` refuses such a
+study, and `k4opt evaluate` one that optimizes; `k4opt explain` says what either does.
 
 **Trials.** `trials` at the top is the total a run goes to: every trial number counts, also one
 that was interrupted, so a resume of a study that has its total only finishes what an interrupted
@@ -168,7 +232,8 @@ the study: a resume may give another.
 
 A study file is composed as a problem is (`!include`, `!join`) in its workspace, and reading it
 reads its problem without its geometry: `k4opt explain STUDY` needs no Key4hep, and nothing is
-imported. `study.json` records the study's configuration (`optimization`: the fixed values, the
+imported. `study.json` records the study's statistics (`statistics`: its seed and the events of
+each sample, part of its identity), its configuration (`optimization`: the fixed values, the
 objectives and constraints, each level's domains and strategy and, below the top, its budget and
 objective)
 and the files the study and its problem were composed of (`sources`, by their names in their
@@ -640,7 +705,7 @@ k4opt explain examples/workspace/studies/cld-pi0-nested.yaml
 ```text
 For each ECAL cell size (8 trials):
   tune Pandora ECAL hit threshold: 12 trials maximizing π⁰ photons resolved
-  evaluate the best again on new events (seed 42 → 506952155)
+  evaluate the best again on new events (replicate 1)
 compare them by π⁰ photons resolved (maximize) and Readout channels (minimize)
 at most, if every stage succeeds: simulation 16 · reconstruction 104 · pi0 104 · readout 8
 ```
@@ -742,8 +807,11 @@ rejects is a finding about that candidate.
 `summary.json` is read back from disk and checked:
 
 - it was made for this study and trial;
-- its candidate is the trial's, type and value, on the problem's own events (replicate 0, not
-  [another replicate](execution.md#k4opt-evaluate) of it);
+- its candidate is the trial's, type and value, evaluated with the study's statistics (its seed
+  and the events of each sample: a record valid on its own, made with more events or another
+  seed, is no trial of the study), on the replicate the trial asked for (0, or the next for the
+  best of an inner study evaluated again); each stage's definition holds the events and the seed
+  those make it;
 - its evaluators, [software](software.md), k4opt code, input files and the files the geometry's
   external references read are the study's;
 - a file that only candidates name (a `ref` parameter choosing `${CAD}/other.stl`), which the
@@ -970,13 +1038,16 @@ one that measures both a cheap metric an inner level reads and an expensive one 
 reads runs whole at the inner level too, so split such work into two evaluators to keep the
 expensive part at the top.
 
-**New events.** The best trial of each inner study is evaluated once more on new events (its seeds
-derived, [replicates](execution.md#k4opt-evaluate)) before its level above is told it, since the
-best of many trials on the same events looks better than it is. So every sample must make its
-events from its seeds: a problem with a stage given as a `file` (HepMC generation, a given
-simulation) is refused for a study with `inner` levels. A reconstruction's random numbers are new
-only if it has a `seed` ([k4run](k4run.md#random-numbers)); `k4opt explain` warns of one that has
-none.
+**New events.** The best trial of each inner study is evaluated once more on new events (another
+replicate of each stage's seed, [above](#statistics-events-and-seed)) before its level above is
+told it, since the best of many trials on the same events looks better than it is. So every
+sample must make its events itself, from random numbers k4opt seeds: a problem with a stage
+given as a `file` (HepMC generation, a given simulation) is refused for a study with `inner`
+levels, since another seed of the same generated or simulated events is no new physics events.
+Every reconstruction draws its own random numbers from a seed of the study's
+([k4run](k4run.md#random-numbers)), so on the new events they are new too. The statistics are the
+study's at every level: the inner trials, and the trial each selects evaluated again, are
+evaluated on as many events of each sample.
 
 **One methodology among others.** A hierarchy of levels, each tuning its own parameters for the
 level above, is one way of searching a problem that k4opt supports, not an assumption the rest of
@@ -1057,7 +1128,7 @@ to it ([Artifacts and the files of a run](evaluation.md#artifacts-and-the-files-
 | Part | Compared: must be equal | Recorded only |
 | --- | --- | --- |
 | problem | its definition (parameters with their types, choices, defaults and targets, samples, bindings and settings), but not its `name` or titles | the path of the file, its workspace root and the files it was composed of |
-| study | its configuration: the values held (defaults included), the objectives and constraints with their scales, each level's parameters with their domains and, below the top, its budget and objective; not its titles, nor the top's total | the files it was composed of, its workspace root |
+| study | its statistics (`statistics`: the seed and the events of each sample, part of the identity); its configuration: the values held (defaults included), the objectives and constraints with their scales, each level's parameters with their domains and, below the top, its budget and objective; not its titles, nor the top's total | the files it was composed of, its workspace root |
 | files the problem names | size and SHA-256 of each | their paths |
 | evaluators | the implementation of each binding: its `class`, the name and version it declares, SHA-256 of the source file (one without a hash, or whose hash is not known to be of the code that runs, `executed: false`, cannot make a study) and of the modules it imports from beside it (`helpers`), the metrics it declares with their units and the artifacts it declares (read from its class, where an evaluator declares them) | path, the reference it was loaded by, whether the bytes were `executed`, the git revision (a change warns) |
 | geometry | the fingerprint of the unmodified geometry, which covers every reachable file below its root, the attribute each geometry target of the parameters resolves to (its file below the root, locator, attribute and unmodified value; every trial's record must change exactly those) and the SHA-256 of each file its external references read (`null` for one that names no file) | compact path, source root, the paths the external references resolve to, `K4GEO` |

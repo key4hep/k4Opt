@@ -18,6 +18,7 @@ from k4opt.optimization import StudyResults, StudySpec, TrialResult
 from k4opt.optimization._outline import level_costs
 from k4opt.problem import ProblemSpec, names, parse_problem
 from k4opt.problem.plan import evaluator_task, stage_task
+from k4opt.problem.statistics import stage_seed
 from k4opt.record import RecordedTask
 from k4opt.visualization import (
     COLLAPSED,
@@ -33,6 +34,7 @@ from tests.unit.visualization.conftest import (
     WORKSPACE,
     example_optimization,
     example_problem,
+    example_statistics,
     results_of,
     study_from,
 )
@@ -235,8 +237,24 @@ def test_a_stage_shows_how_it_is_made_and_what_tells_the_samples_apart() -> None
     generation = graph.node("pi0_50gev/generation")
     assert generation.details == ("gun, run by ddsim", "particle: pi0")  # not the same energy
     assert ("option energy", "50 GeV") in generation.facts  # all of it in the facts
-    assert graph.node("pi0_50gev/simulation").details[0] == "ddsim · 500 events"
-    assert ("seed", "2") in graph.node("pi0_50gev/simulation").facts
+    # a problem alone holds no events and no seed: they are its studies'
+    simulation = graph.node("pi0_50gev/simulation")
+    assert simulation.details[0] == "ddsim"
+    assert not [fact for fact in simulation.facts if fact[0] in ("events", "seed")]
+
+
+def test_a_stage_of_a_study_shows_the_events_and_the_seed_it_is_evaluated_with() -> None:
+    name = "cld-ecal-pi0-rejection"
+    spec = parse_problem(example(name))
+    evaluated = example_statistics(name)
+    graph = task_graph(
+        results_of(study_from(spec, example_optimization(name), evaluated=evaluated))
+    )
+    simulation = graph.node("pi0_50gev/simulation")
+    assert simulation.details[0] == f"ddsim · {evaluated.events['pi0_50gev']} events"
+    assert evaluated.seed is not None
+    seed = stage_seed(evaluated.seed, "pi0_50gev", "simulation")
+    assert ("seed", str(seed)) in simulation.facts
 
 
 def test_a_diagnostic_is_not_required() -> None:

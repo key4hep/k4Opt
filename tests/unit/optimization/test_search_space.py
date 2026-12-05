@@ -27,7 +27,7 @@ from k4opt.optimization._trials import constraint_values, objective_values
 from k4opt.problem import parse_problem
 from k4opt.record import Assessment, Limit, ObjectiveValue
 from tests.support.evaluators import candidate_check
-from tests.support.problems import document, optimization
+from tests.support.problems import document, optimization, study_statistics
 from tests.support.studies import optimize_problem, split, study_of
 from tests.unit.optimization.conftest import Log, problem_document, summary
 
@@ -239,6 +239,7 @@ def test_whole_numbers_no_double_tells_apart_stay_two_values(tmp_path: Path) -> 
         {
             "schema_version": "k4opt.study/v1alpha1",
             "problem": "problem.yaml",
+            **study_statistics(problem),
             "optimization": optimization() | {"parameters": searched},
         },
         root=tmp_path,

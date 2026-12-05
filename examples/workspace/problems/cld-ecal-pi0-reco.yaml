@@ -6,10 +6,8 @@
 # matched, so split showers do not count); ecal.channels the approximate readout cost
 # (docs/evaluators.md).
 #
-#   k4opt evaluate examples/workspace/problems/cld-ecal-pi0-reco.yaml \
-#       --param ecal_cell_size=10.0 --output runs/cld-pi0-reco-10mm
-#
-# or let the optimizer search the cell size, as studies/cld-ecal-pi0-reco.yaml says:
+# The optimizer searches the cell size, as studies/cld-ecal-pi0-reco.yaml says, on as many
+# events and from the seed that study gives:
 #
 #   k4opt optimize examples/workspace/studies/cld-ecal-pi0-reco.yaml --workers 8 --output runs/cld-ecal-pi0-reco
 #
@@ -45,8 +43,6 @@ samples:
         phi: [0, 360]
         unit: deg
     simulation:
-      events: 200
-      seed: 42
       physics.list: FTFP_BERT
     reconstruction:
       # CLD's reconstruction runs only from (a copy of) its own directory

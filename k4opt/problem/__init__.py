@@ -52,6 +52,7 @@ from k4opt.problem.models import (
     StageDestination,
 )
 from k4opt.problem.names import Names, names
+from k4opt.problem.statistics import Statistics
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -74,6 +75,7 @@ __all__ = [
     "SettingDestination",
     "Stage",
     "StageDestination",
+    "Statistics",
     "load_problem",
     "names",
     "parse_problem",

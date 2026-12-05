@@ -300,7 +300,8 @@ def bests(results: StudyResults) -> list[Best]:
 
 def provenance(results: StudyResults) -> list[Row]:
     """What the study was made with, as its ``study.json`` records it: k4opt, the Key4hep stack,
-    the geometry and the strategy that proposed its candidates."""
+    the geometry, the events and the evaluation seed every candidate was evaluated with, and the
+    strategy that proposed its candidates (whose seed is another)."""
     document = results.document
     k4opt = _get(document, "k4opt")
     geometry, strategy = _get(document, "geometry"), _get(document, "strategy")
@@ -313,11 +314,23 @@ def provenance(results: StudyResults) -> list[Row]:
         ("Software id", _get(_get(document, "software"), "id")),
         ("Geometry", _get(geometry, "compact")),
         ("Geometry fingerprint", _get(geometry, "fingerprint")),
+        ("Events", _events(results)),
+        ("Evaluation seed", _get(_get(document, "statistics"), "seed")),
         ("Strategy", _strategy(strategy)),
         *_levels(document),
         ("Identity digest", _get(document, "identity")),
     ]
     return [{"": key, "Value": value} for key, value in rows]
+
+
+def _events(results: StudyResults) -> str | None:
+    """How many events of each sample every candidate was evaluated on, each sample as the
+    problem titles it: ``200 of 50 GeV π⁰``; ``None`` where the study records none."""
+    events = _get(_get(results.document, "statistics"), "events")
+    if not isinstance(events, Mapping) or not events:
+        return None
+    called = results.names
+    return ", ".join(f"{count} of {called.sample(sample)}" for sample, count in events.items())
 
 
 def _levels(document: object) -> list[tuple[str, object]]:

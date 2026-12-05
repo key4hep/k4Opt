@@ -24,6 +24,7 @@ from tests.support.evaluators import (
     cell_count,
 )
 from tests.support.geometry import MINI_COMPACT
+from tests.support.problems import statistics
 from tests.unit.execution.session.conftest import (
     RADIUS,
     SIGNIFICANT,
@@ -71,7 +72,7 @@ def test_a_task_crosses_to_where_it_runs_as_plain_data_named_in_its_workspace(
     combined(problem_file)
     handed = described(monkeypatch)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     assert [spec.task.id for spec, _, _ in handed] == [t.id for t in outcome.candidate.plan.tasks]
     run_dir = tmp_path / "a"
@@ -102,7 +103,7 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
     combined(problem_file)
     handed = described(monkeypatch)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     spec, made, observed = next(h for h in handed if h[0].task.id.label == "zz/test.yields")
     copy_dir = tmp_path / "copy"
     shutil.copytree(tmp_path / "a", copy_dir)
@@ -126,7 +127,7 @@ def test_a_record_reads_back_without_any_optimizer(
 ) -> None:
     combined(problem_file)
     session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a")
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
     assert observed["execution"] == {"backend": "inline"}
     script = (
@@ -160,7 +161,9 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
     def requests() -> Iterator[RunRequest]:
         for name, radius in (("a", 300.0), ("b", "far"), ("c", 400.0)):
             taken.append(name)
-            yield RunRequest({RADIUS: radius}, tmp_path / name, {"name": name})
+            yield RunRequest(
+                {RADIUS: radius}, tmp_path / name, statistics(session.spec), {"name": name}
+            )
 
     seen = []
     with session.evaluate_each(requests()) as evaluations:
@@ -180,17 +183,22 @@ def test_evaluations_stopped_early_are_closed_and_the_session_evaluates_again(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     session = EvaluationSession.open(problem_file, [cell_count()])
-    requests = (RunRequest({RADIUS: 300.0 + i}, tmp_path / f"r{i}") for i in range(5))
+    requests = (
+        RunRequest({RADIUS: 300.0 + i}, tmp_path / f"r{i}", statistics(session.spec))
+        for i in range(5)
+    )
     evaluations = session.evaluate_each(requests)
     with pytest.raises(RunError, match="evaluating already"):
-        session.evaluate({RADIUS: 300.0}, tmp_path / "other")
+        session.evaluate({RADIUS: 300.0}, tmp_path / "other", statistics(session.spec))
     next(evaluations)
     evaluations.close()  # kept, not consumed further: closing it is what ends it
     with pytest.raises(StopIteration):
         next(evaluations)
     assert sorted(f.name for f in tmp_path.iterdir() if f.name.startswith("r")) == ["r0"]
     with session:
-        session.evaluate({RADIUS: 300.0}, tmp_path / "after")  # the session evaluates again
+        session.evaluate(
+            {RADIUS: 300.0}, tmp_path / "after", statistics(session.spec)
+        )  # the session evaluates again
     assert (tmp_path / "after" / SUMMARY_NAME).is_file()
 
 
@@ -199,7 +207,7 @@ def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, how: str
 ) -> None:
     session = EvaluationSession.open(problem_file, [cell_count()])
-    requests = [RunRequest({RADIUS: 300.0}, tmp_path / "never")]
+    requests = [RunRequest({RADIUS: 300.0}, tmp_path / "never", statistics(session.spec))]
     if how == "with":
         with session.evaluate_each(requests):
             pass
@@ -211,7 +219,7 @@ def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
             with pytest.raises(StopIteration):
                 next(evaluations)
     assert not (tmp_path / "never").exists()
-    session.evaluate({RADIUS: 300.0}, tmp_path / "after")
+    session.evaluate({RADIUS: 300.0}, tmp_path / "after", statistics(session.spec))
     assert (tmp_path / "after" / SUMMARY_NAME).is_file()
 
 
@@ -219,9 +227,13 @@ def test_evaluations_that_ran_out_give_the_session_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     session = EvaluationSession.open(problem_file, [cell_count()])
-    evaluations = session.evaluate_each([RunRequest({RADIUS: 300.0}, tmp_path / "a")])
+    evaluations = session.evaluate_each(
+        [RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))]
+    )
     assert [type(outcome).__name__ for _, outcome in evaluations] == ["RunOutcome"]
-    session.evaluate({RADIUS: 300.0}, tmp_path / "b")  # not closed, but nothing is left of it
+    session.evaluate(
+        {RADIUS: 300.0}, tmp_path / "b", statistics(session.spec)
+    )  # not closed, but nothing is left of it
 
 
 @pytest.mark.parametrize("item", [None, {RADIUS: 300.0}])
@@ -229,8 +241,8 @@ def test_an_item_that_is_no_request_is_refused_and_ends_nothing_silently(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, item: Any
 ) -> None:
     session = EvaluationSession.open(problem_file, [cell_count()])
-    first = RunRequest({RADIUS: 300.0}, tmp_path / "a")
-    after = RunRequest({RADIUS: 300.0}, tmp_path / "b")
+    first = RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))
+    after = RunRequest({RADIUS: 300.0}, tmp_path / "b", statistics(session.spec))
     given = []
 
     def consume() -> None:
@@ -241,7 +253,9 @@ def test_an_item_that_is_no_request_is_refused_and_ends_nothing_silently(
     with pytest.raises(RunError, match="expected a RunRequest"):
         consume()
     assert given == [first] and not (tmp_path / "b").exists()
-    session.evaluate({RADIUS: 300.0}, tmp_path / "c")  # the session is free again
+    session.evaluate(
+        {RADIUS: 300.0}, tmp_path / "c", statistics(session.spec)
+    )  # the session is free again
 
 
 def test_the_collections_of_earlier_candidates_files_are_not_kept_for_ever(
@@ -253,7 +267,12 @@ def test_the_collections_of_earlier_candidates_files_are_not_kept_for_ever(
     session = EvaluationSession.open(problem_file, [cell_count()])
     for name, radius in zip("abcd", (300.0, 310.0, 320.0, 330.0), strict=True):
         # each another geometry: another simulation, whose file is listed
-        assert session.evaluate({RADIUS: radius}, tmp_path / name).candidate.status == "valid"
+        assert (
+            session.evaluate(
+                {RADIUS: radius}, tmp_path / name, statistics(session.spec)
+            ).candidate.status
+            == "valid"
+        )
     assert [path.parent.parent.parent.parent.name for path, _ in session._context.listed] == [
         "c",
         "d",

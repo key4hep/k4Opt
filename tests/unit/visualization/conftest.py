@@ -16,8 +16,9 @@ from k4opt.optimization import StudyResults, StudySpec, TrialResult
 from k4opt.optimization._config import _effective, _top
 from k4opt.optimization._results import pareto_front
 from k4opt.optimization._scope import StudyScope
-from k4opt.problem import ProblemSpec, parse_problem
+from k4opt.problem import ProblemSpec, Statistics, parse_problem
 from k4opt.yamlio import compose
+from tests.support.problems import statistics
 from tests.support.studies import mini_environment, offline, split
 
 WORKSPACE = Path(__file__).resolve().parents[3] / "examples" / "workspace"
@@ -45,19 +46,35 @@ def example_optimization(name: str) -> dict[str, Any]:
     return optimization
 
 
+def example_statistics(name: str) -> Statistics:
+    """What the study ``examples/workspace/studies/<name>.yaml`` evaluates every candidate with."""
+    study = yaml.safe_load((WORKSPACE / "studies" / f"{name}.yaml").read_text(encoding="utf-8"))
+    return Statistics(study.get("seed"), study.get("events") or {})
+
+
 def study_from(
     spec: ProblemSpec,
     optimization: Mapping[str, Any],
     *,
     fixed: Mapping[str, Scalar] | None = None,
     name: str = "s",
+    evaluated: Statistics | None = None,
 ) -> StudySpec:
     """The study of ``spec`` an ``optimization`` (and ``fixed`` values) of a study file make, its
-    settled with :data:`GEOMETRY_DEFAULTS`: as ``load_study`` reads it, without
-    a problem file."""
+    settled with :data:`GEOMETRY_DEFAULTS`, evaluating with ``evaluated`` (the tests' statistics
+    by default): as ``load_study`` reads it, without a problem file."""
     level, objectives, constraints = _top(dict(optimization), spec, root=WORKSPACE)
     held, pending = _effective(spec, level, fixed or {})
-    study = StudySpec(spec, level, objectives, constraints, fixed=held, name=name, pending=pending)
+    study = StudySpec(
+        spec,
+        level,
+        objectives,
+        constraints,
+        fixed=held,
+        name=name,
+        statistics=evaluated or statistics(spec),
+        pending=pending,
+    )
     return study.settled(GEOMETRY_DEFAULTS)
 
 
@@ -82,6 +99,7 @@ def results_of(study: StudySpec, trials: Sequence[TrialResult] = ()) -> StudyRes
         scope = StudyScope.of(study)
         recorded = {
             "name": name,
+            "statistics": study.statistics.to_dict(),
             "optimization": study.recorded(),
             "scope": scope.to_dict(),
             "strategy": {"name": study.strategies[0].kind},

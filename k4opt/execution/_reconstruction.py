@@ -15,6 +15,7 @@ import json
 import shutil
 import tempfile
 from collections.abc import Collection, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from k4opt import k4run
@@ -24,6 +25,7 @@ from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
 from k4opt.problem.models import Domain, FileDestination, ProblemSpec, Stage, StageDestination
+from k4opt.problem.statistics import probing, stage_seed
 
 
 def _variable_hint(context: StageContext, value: str) -> str:
@@ -173,7 +175,9 @@ def _inspect_reconstruction(
     context: StageContext, path: Path, inputs: Mapping[str, Path]
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the reconstruction stage: it holds every
-    event of the simulation it read, if it read one here (not given as a file)."""
+    event of the simulation it read, if it read one here (not given as a file); one the caller
+    supplies holds as many events as the study evaluates of the sample, if it says (a
+    simulation the problem runs: never sliced, every event of it is read)."""
     try:
         count = count_events(path)
         read = None if "simulation" not in inputs else count_events(inputs["simulation"])
@@ -183,6 +187,13 @@ def _inspect_reconstruction(
     if read is not None and count != read:
         return observed, (
             f"incomplete reconstruction: {count} of the {read} simulated events in {path.name}"
+        )
+    expected, _ = context.conditions("reconstruction")
+    if "reconstruction" in context.supplied and expected is not None and count != expected:
+        return observed, (
+            f"{path.name} holds {count} events, but the study evaluates {expected} of "
+            f"{context.sample}; to evaluate this file, give events: {{{context.sample}: "
+            f"{count}}} in the study"
         )
     if count == 0:
         return observed, f"{path.name} contains no events"
@@ -227,14 +238,16 @@ def _variants(
     ]
 
     assert context.sample is not None
-    if not reaching:
-        return [("", spec.samples[context.sample].stages["reconstruction"])]
+    if not reaching:  # seeded as when it runs: k4opt gives every reconstruction a seed
+        written = spec.samples[context.sample].stages["reconstruction"]
+        return [("", replace(written, seed=stage_seed(0, context.sample, written.type)))]
     if len(first) < len(spec.parameters):
         return []
 
     def stage(values: Mapping[str, Scalar]) -> Stage:
         assert context.sample is not None
-        return configure(spec, values).samples[context.sample].stages["reconstruction"]
+        configured = configure(spec, values, probing(spec))  # seeded, as when it runs
+        return configured.samples[context.sample].stages["reconstruction"]
 
     variants: list[tuple[str, Stage]] = [("", stage(first))]
     if reaching:
@@ -267,7 +280,8 @@ class DryRuns:
         """Why the job of the reconstruction ``stage`` of ``context``'s sample (its options and
         the values it sets in its files) does not take its arguments; ``None`` if it does."""
         files, directory = _job(context, stage)
-        # any seed is taken alike: a replicate's derived one asks nothing new
+        # any seed is taken alike (k4opt's options file gives it, whatever its value): another
+        # candidate's, study's or replicate's asks nothing new; a job is asked seeded, as it runs
         seeded = stage.seed is not None
         edits = [edit.to_dict() for edit in stage.edits]
         key = json.dumps(
