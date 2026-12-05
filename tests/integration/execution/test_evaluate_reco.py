@@ -142,3 +142,49 @@ def test_how_closely_a_candidate_is_watched_changes_nothing_it_measures(
     _, other = evaluate(problem, tmp_path / level, "--observe", level)
     assert measured(other) == measured(run)
     assert stages(other)["reconstruction"]["observed"]["level"] == level
+
+
+def _hits(record: dict[str, Any], prefix: str) -> dict[str, list[list[tuple[float, ...]]]]:
+    """Each collection of the reconstruction's output whose name starts with ``prefix``: per
+    event, the position or energy of each of its items."""
+    from podio.reading import get_reader
+
+    root = Path(record["run_dir"])
+    path = root / stages(record)["reconstruction"]["outputs"]["events"]["path"]
+    found: dict[str, list[list[tuple[float, ...]]]] = {}
+    for frame in get_reader(str(path)).get("events"):
+        for name in frame.getAvailableCollections():
+            if not name.startswith(prefix):
+                continue
+            items = []
+            for item in frame.get(name):
+                if hasattr(item, "getPosition"):
+                    at = item.getPosition()
+                    items.append((at.x, at.y, at.z))
+                else:
+                    items.append((item.getEnergy(),))
+            found.setdefault(name, []).append(items)
+    return found
+
+
+def test_another_evaluation_seed_smears_the_same_events_otherwise(
+    problem: Path, run: dict[str, Any], tmp_path: Path
+) -> None:
+    """Two studies of other evaluation seeds reconstruct the same supplied simulation: the job
+    draws its random numbers from the seed each gives it, so the smeared tracker hits differ,
+    and the calorimeter hits, which no random number touches, are the same. The same seed
+    again smears them as before."""
+    root = Path(run["run_dir"])
+    simulated = root / stages(run)["simulation"]["outputs"]["events"]["path"]
+    given = ("--input", f"pi0_50gev/simulation={simulated}")
+    _, first = evaluate(problem, tmp_path / "first", *given, seed=1)
+    _, second = evaluate(problem, tmp_path / "second", *given, seed=2)
+    _, again = evaluate(problem, tmp_path / "again", *given, seed=1)
+    seeds = [stages(r)["reconstruction"]["definition"]["seed"] for r in (first, second, again)]
+    assert seeds[0] != seeds[1] and seeds[0] == seeds[2]
+    tracker = [_hits(r, "OTracker") for r in (first, second, again)]
+    calorimeter = [_hits(r, "ECAL") for r in (first, second, again)]
+    assert tracker[0] and calorimeter[0]  # what CLD's reconstruction writes
+    assert tracker[0] != tracker[1]  # smeared with other random numbers
+    assert tracker[0] == tracker[2]  # and with the same ones alike
+    assert calorimeter[0] == calorimeter[1] == calorimeter[2]
