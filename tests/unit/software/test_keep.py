@@ -316,6 +316,34 @@ def test_a_file_two_stages_declare_is_kept_for_both(tmp_path: Path) -> None:
     assert kept["stages"] == ["pi0/reconstruction", "pi0/simulation"]
 
 
+def test_only_a_reconstructions_job_directory_is_steering_whatever_data_is_called(
+    tmp_path: Path,
+) -> None:
+    calibration = tmp_path / "calibration" / "calibration.txt"
+    calibration.parent.mkdir()
+    calibration.write_text("2.0")
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "run.py").write_text("x = 1\n")
+    data = {"path": str(calibration), "sha256": hashlib.sha256(b"2.0").hexdigest()}
+    identity = identity_of(job)
+    identity["inputs"] |= {
+        "evaluators.test.calibrated.data.directory/calibration.txt": data,
+        "evaluators.samples.a.reconstruction.directory/x.txt": data,
+        "samples.pi0.reconstruction.directory.more/calibration.txt": data,
+    }
+    taken = take(tmp_path / "kept", Software.now({}, site=[]), identity, {})
+    (steering,) = json.loads(taken.path.read_text())["steering"]
+    assert steering["stage"] == "pi0/reconstruction" and set(steering["added"]) == {"run.py"}
+    (kept,) = keep.kept_inputs(tmp_path / "kept")  # data, approved as an input is
+    assert kept["path"] == str(calibration)
+    assert "evaluators.test.calibrated.data.directory/calibration.txt" in kept["stages"]
+    assert keep.steering_file("samples.pi0.reconstruction.directory/a/b.py") == (
+        "samples.pi0.reconstruction",
+        "a/b.py",
+    )
+
+
 def test_steering_keeps_what_its_bytes_do_not_say(tmp_path: Path) -> None:
     job = tmp_path / "job"
     job.mkdir()

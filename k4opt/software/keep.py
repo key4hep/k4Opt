@@ -331,6 +331,21 @@ def _origin(store: Store, problems: list[str], origin: Origin) -> dict[str, Any]
     }
 
 
+def steering_file(label: str) -> tuple[str, str] | None:
+    """The stage (``samples.<sample>.<stage>``) and the file of the reconstruction's job directory
+    that the input ``label`` names, if it names one (``samples.<sample>.<stage>.directory/<file>``,
+    read as a whole: sample and stage names hold no dot); ``None`` for any other input, such as a
+    file of an evaluator's data (``evaluators.<binding>.data.<name>/<file>``), whatever it is
+    called."""
+    head, separator, relative = label.partition("/")
+    parts = head.split(".")
+    if not separator or not relative or len(parts) != 4:
+        return None
+    if parts[0] != "samples" or parts[3] != "directory" or not parts[1] or not parts[2]:
+        return None
+    return ".".join(parts[:3]), relative
+
+
 def _steering(
     store: Store, problems: list[str], identity: Mapping[str, Any], release: Release | None
 ) -> list[dict[str, Any]]:
@@ -339,9 +354,9 @@ def _steering(
     differ from that package's, and those it adds, kept; those it lacks, named."""
     directories: dict[str, dict[str, Mapping[str, Any]]] = {}
     for label, entry in (identity.get("inputs") or {}).items():
-        where, separator, relative = label.partition(".directory/")
-        if separator and isinstance(entry, Mapping) and isinstance(entry.get("path"), str):
-            directories.setdefault(where, {})[relative] = entry
+        steering = steering_file(label)
+        if steering and isinstance(entry, Mapping) and isinstance(entry.get("path"), str):
+            directories.setdefault(steering[0], {})[steering[1]] = entry
     found = []
     for where, files in directories.items():
         relative, entry = next(iter(files.items()))
@@ -717,7 +732,7 @@ def declared_inputs(identity: Mapping[str, Any]) -> dict[tuple[str, str], list[s
     declare it."""
     found: dict[tuple[str, str], list[str]] = {}
     for label, entry in (identity.get("inputs") or {}).items():
-        if ".directory/" in label or not isinstance(entry, Mapping):
+        if steering_file(label) is not None or not isinstance(entry, Mapping):
             continue
         path, sha256 = entry.get("path"), entry.get("sha256")
         if not isinstance(path, str) or not isinstance(sha256, str):
