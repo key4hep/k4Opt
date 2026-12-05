@@ -688,3 +688,40 @@ def test_an_xpath_is_no_local_path_but_a_path_it_writes_as_a_string_is() -> None
             }
         )
     )
+
+
+def test_an_earlier_state_of_a_nested_study_is_refused_though_its_top_level_is_alike(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the top trial runs in both states; only its inner study went on
+    from tests.support import simulation
+    from tests.unit.optimization.conftest import problem_document
+    from tests.unit.optimization.test_nested import (
+        Stop,
+        nested_problem,
+        run,
+        stop_at_settle,
+        stop_in,
+    )
+
+    def write_problem(**changes: Any) -> Path:
+        path = tmp_path / "problem.yaml"
+        path.write_text(json.dumps(problem_document(**changes)), encoding="utf-8")
+        return path
+
+    simulation.install(monkeypatch)
+    problem, output = nested_problem(write_problem), tmp_path / "s"
+    for stop, resume in ((stop_at_settle(1, 2), False), (stop_in("_score"), True)):
+        with monkeypatch.context() as patched:
+            stop(patched)
+            with pytest.raises(Stop):
+                run(problem, output, 0 if resume else 1, "grid", resume=resume)
+        (output / ".lock").unlink(missing_ok=True)  # a kill leaves it
+        if not resume:
+            earlier = load_results(output)
+    later = load_results(output)
+    assert [t.status for t in earlier.trials] == [t.status for t in later.trials] == ["running"]
+    first = publish(later, tmp_path / "pub")
+    with pytest.raises(PublicationError, match=r"holds a later state .*4 trials, 3 ended"):
+        publish(earlier, tmp_path / "pub")
+    assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()).studies == (first,)

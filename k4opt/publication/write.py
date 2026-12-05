@@ -67,9 +67,9 @@ def publish(
     software sheet included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
     values a reader takes), the catalog is malformed, another publication holds its lock, or
-    the catalog's entry of this study is further along (more
-    trials, or more of them ended): a publisher that read the study earlier never takes it back
-    to that state.
+    the catalog's entry of this study is further along (more trials, or more of them ended, at
+    any level: an inner study's count too): a publisher that read the study earlier never takes
+    it back to that state.
     """
     directory = Path(os.path.abspath(Path(root).expanduser()))
     study = results.directory
@@ -120,17 +120,16 @@ def publish(
         current = catalog.study(results.id)
         made = datetime.now(UTC).isoformat(timespec="seconds")
         entry = CatalogEntry.of(results, snapshot, made)
-        if (
-            current is not None
-            and current.snapshot != snapshot
-            and (entry.trials < current.trials or entry.finished < current.finished)
-        ):  # before anything is written: a refused publication leaves nothing to read
-            raise PublicationError(
-                f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
-                f"{current.trials} trials, {current.finished} ended (published "
-                f"{current.published}), not {entry.trials} and {entry.finished}; read the study "
-                "again and publish what it holds now"
-            )
+        if current is not None and current.snapshot != snapshot:
+            # before anything is written: a refused publication leaves nothing to read
+            then, now = _published_progress(directory, current), _progress(results)
+            if now[0] < then[0] or now[1] < then[1]:
+                raise PublicationError(
+                    f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
+                    f"{then[0]} trials, {then[1]} ended, at every level (published "
+                    f"{current.published}), not {now[0]} and {now[1]}; read the study again and "
+                    "publish what it holds now"
+                )
         artifacts = bundled(results.id, approved.pieces)
         sheet = _sheet(  # made and checked before any file is written
             directory,
@@ -207,6 +206,31 @@ def _replace_catalog(directory: Path, text: bytes) -> None:
         jsonio.replace(directory / CATALOG_NAME, text)
     except OSError as exc:
         raise PublicationError(f"cannot write {directory / CATALOG_NAME}: {exc}") from exc
+
+
+def _progress(results: StudyResults) -> tuple[int, int]:
+    """How many trials the study of ``results`` had, and how many of them had ended, at every
+    level: those of the studies its trials stand for counted too. Neither ever goes down as a
+    study goes on, so a state of it with fewer of either is an earlier one."""
+    trials, ended = len(results.trials), sum(t.status != "running" for t in results.trials)
+    for trial in results.trials:
+        if trial.inner is not None:
+            below = _progress(trial.inner)
+            trials, ended = trials + below[0], ended + below[1]
+    return trials, ended
+
+
+def _published_progress(directory: Path, current: CatalogEntry) -> tuple[int, int]:
+    """:func:`_progress` of the state of a study the catalog of ``directory`` holds
+    (``current``), read from its snapshot; of its top level alone, as its entry says, if that
+    snapshot is not intact."""
+    data = _verified(directory / current.snapshot.path, current.snapshot)
+    if data is not None:
+        try:
+            return _progress(StudyResults.from_dict(json.loads(data)))
+        except (OptimizationError, ValueError):
+            pass
+    return current.trials, current.finished
 
 
 def _verified(path: Path, held: Snapshot | PublishedArtifact) -> bytes | None:

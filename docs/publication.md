@@ -141,7 +141,7 @@ published: what a rerun needs is **checked again**, and the study's software she
 an earlier one published that is still of the study ([below](#what-else-is-published)). A
 publication that fails removes every file it wrote, and writes nothing until its software sheet is
 made and checked. Publishing a study's JSON form again keeps its sheet. A
-**later state** (more trials, or more of them ended) replaces the study's entry; its earlier
+**later state** (more trials, or more of them ended, counted at every level of a nested study) replaces the study's entry; its earlier
 snapshot stays, unnamed, so a reader that was reading it still reads it whole. An **earlier
 state** is refused: a publisher that read the study before another published it never takes the
 catalog back. One publisher per study is the expected way of working, and this is its
