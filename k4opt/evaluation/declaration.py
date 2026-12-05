@@ -406,7 +406,10 @@ class Declaration:
         artifacts = declared_artifacts(evaluator)
         metrics = metric_units(evaluator)
         for each in settings:
-            for key, unit in (metric_units(evaluator, each) or {}).items():
+            found = metric_units(evaluator, each)
+            if found is not None and metrics is None:
+                metrics = {}  # declared, if empty: no metric is measured
+            for key, unit in (found or {}).items():
                 if metrics is not None and metrics.get(key, unit) != unit:
                     raise EvaluationContractError(
                         f"metric {key[0]}/{key[1]}: metrics_for declares unit {unit!r} for one "

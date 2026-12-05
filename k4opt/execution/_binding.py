@@ -575,7 +575,9 @@ def _context(
             {
                 task: Measuring(
                     bound.entry,
-                    bound.declaration,
+                    # units by the binding's declaration, as the record holds it: a metric has
+                    # one unit in every evaluation of a binding
+                    bound.binding_declaration,
                     binding.demands.get(task, ()),
                     binding.constraints,
                 )

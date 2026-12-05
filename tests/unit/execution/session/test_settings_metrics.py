@@ -168,3 +168,54 @@ def test_a_metric_is_checked_against_the_sample_that_measures_it(
     EvaluationSession.open(
         problem_file, [cell_count(), PerSample], judgings=[at("pion", "at_20gev")]
     ).close()
+
+
+class Optional:
+    """Declares its metric only where its setting asks for it, and measures it everywhere."""
+
+    name, version, stage = "test.optional", "1", "simulation"
+    settings = {"declare": True}
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
+        return {("analysis", "x"): "GeV"} if settings["declare"] else {}
+
+    def evaluate(self, request: Any) -> dict[tuple[str, str], float]:
+        return {("analysis", "x"): 1.0}
+
+
+def optional_on_two_samples(problem_file: Path, gamma: bool, pion: bool) -> Path:
+    doc = two_samples(yaml.safe_load(problem_file.read_text()))
+    doc["evaluators"]["test.optional"] = {
+        "stage": "simulation",
+        "samples": {
+            "gamma": {"settings": {"declare": gamma}},
+            "pion": {"settings": {"declare": pion}},
+        },
+    }
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return problem_file
+
+
+def test_a_record_of_samples_declaring_differently_reads_back(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # gamma declares x, pion does not but measures it: one metric has one unit in the binding,
+    # live as in the record
+    path = optional_on_two_samples(problem_file, gamma=True, pion=False)
+    with EvaluationSession.open(path, [cell_count(), Optional]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        assert outcome.summary["status"] == "valid"
+        CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # the record holds up
+    pion = outcome.summary["samples"]["pion"]["evaluations"]["test.optional"]["measurements"]
+    assert [(m["metric"], m["unit"]) for m in pion] == [("x", "GeV")]
+
+
+def test_an_empty_declaration_declares_no_metric(
+    problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    path = optional_on_two_samples(problem_file, gamma=False, pion=False)
+    wanted = {"evaluator": "test.optional", "stage": "analysis", "metric": "x", "sample": "gamma"}
+    judging = judged(path, [wanted | {"direction": "minimize"}])
+    with pytest.raises(EvaluationContractError, match=r"does not measure analysis/x"):
+        EvaluationSession.open(path, [cell_count(), Optional], judgings=[judging])

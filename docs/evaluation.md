@@ -156,8 +156,15 @@ What the optional parts do:
   metrics whose names depend on the settings (a resolution at each energy a setting lists, a
   quantity a setting names): it returns more `{metric: unit}`, declared for each binding from its
   settings (defaults included; for an entry of several samples with settings of their own, from
-  each), and a study may judge by them like by any declared metric. It must not declare a metric
-  `metrics` declares, nor one metric with two units; the record holds each binding's metrics.
+  each), and a study may judge by them like by any declared metric, on the samples whose
+  settings declare them. It must not declare a metric `metrics` declares, nor one metric with two
+  units; a metric has one unit in every evaluation of a binding, and the record holds each
+  binding's metrics. An empty mapping declares no metric (an objective on one is refused).
+
+  **The names and units must not depend on what a parameter varies.** A parameter may set a
+  setting that `metrics_for` reads only if every value gives the same metrics: a candidate whose
+  settings would change a metric's name or unit is refused before anything of it runs, since a
+  metric must mean one thing, in one unit, in every record of a study.
 
   ```python
   settings = {"energies": [10.0, 45.6, 100.0]}
