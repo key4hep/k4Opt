@@ -425,7 +425,10 @@ def _data_identity(value: object, where: str) -> dict[str, object]:
     """``{bytes, sha256}`` of a file an evaluator read beyond the stages; both ``null`` for one the
     session could not read (the evaluator reports that)."""
     item = _mapping(value, where)
-    if item.get("bytes") is None and item.get("sha256") is None:
+    for key in ("bytes", "sha256"):
+        if key not in item:
+            raise RecordError(f"{where} names no {key}")
+    if item["bytes"] is None and item["sha256"] is None:
         return {"bytes": None, "sha256": None}
     return _identity_of(item, where)
 

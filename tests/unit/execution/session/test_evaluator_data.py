@@ -88,7 +88,10 @@ def test_each_evaluation_records_the_data_it_read_by_content(
     ("change", "message"),
     [
         (lambda d: d["calibration"].update(sha256="2.0"), r"calibration\.sha256 must be 64"),
-        (lambda d: d["calibration"].pop("bytes"), r"calibration\.bytes must be a size"),
+        (lambda d: d["calibration"].update(bytes=-1), r"calibration\.bytes must be a size"),
+        (lambda d: d["calibration"].pop("bytes"), r"calibration names no bytes"),
+        (lambda d: d["calibration"].pop("sha256"), r"calibration names no sha256"),
+        (lambda d: d.update(calibration={"path": d["calibration"]["path"]}), "names no bytes"),
         (lambda d: d.pop("calibration"), r"data names \[\], but the evaluation read"),
         (lambda d: d.update(other=d["calibration"]), r"names \['calibration', 'other'\]"),
         (lambda d: d["calibration"].update(path="calibration.txt"), "is not absolute"),

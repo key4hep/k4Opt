@@ -1073,6 +1073,23 @@ def test_a_trial_record_of_other_evaluator_data_than_the_study_is_refused(
         check_record(study, record, 0, record["candidate"])
 
 
+def test_the_data_of_a_binding_named_like_the_data_of_another_is_its_own(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    # `test.trade_off.data.other` is a binding of its own, not data `other` of `test.trade_off`
+    calibration = tmp_path / "calibration.txt"
+    calibration.write_text("2.0")
+    data = {"calibration": str(calibration)}
+    problem = write_problem(evaluators=[{"name": "test.trade_off", "version": "1", "data": data}])
+    output = tmp_path / "s"
+    run(problem, output, 1, seed=1)
+    study, record = json.loads((output / "study.json").read_text()), summary(output, 0)
+    identity = study["inputs"]["evaluators.test.trade_off.data.calibration"]
+    for label in ("data.x", "data.x/a.txt", "data.calibration/a.data.b"):
+        study["inputs"][f"evaluators.test.trade_off.data.other.{label}"] = identity
+    check_record(study, record, 0, record["candidate"])
+
+
 SAMPLE_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "option": (
         lambda d: d["samples"]["pion"]["simulation"].update({"physics.list": "QGSP_BERT"}),

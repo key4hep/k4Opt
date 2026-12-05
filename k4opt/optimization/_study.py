@@ -322,6 +322,18 @@ def _contents_of(item: object) -> object:
     return (item.get("bytes"), item.get("sha256"))
 
 
+def _data_label(label: str) -> tuple[str | None, str, str, str]:
+    """The binding, data name, ``/`` and path in the directory of an input ``label`` of evaluator
+    data (``evaluators.<binding>.data.<name>[/<file>]``); the binding is ``None`` for any other
+    label. A data name holds no dot and a binding no ``/``: the last ``.data.`` before the first
+    ``/`` ends the binding, which may itself hold ``.data.``."""
+    head, slash, inner = label.partition("/")
+    owner, found, name = head.rpartition(".data.")
+    if not found or not owner.startswith("evaluators."):
+        return None, "", "", ""
+    return owner.removeprefix("evaluators."), name, slash, inner
+
+
 def _check_data(study: Mapping[str, Any], summary: object, where: str) -> None:
     """Each evaluation of the record that was called read the files its binding names beyond the
     stages (its ``data``) as the study identified them (``inputs``: ``evaluators.<binding>.data.
@@ -339,12 +351,11 @@ def _check_data(study: Mapping[str, Any], summary: object, where: str) -> None:
             continue
         data = _get(entry, "data")
         data = data if isinstance(data, Mapping) else {}
-        prefix = f"evaluators.{binding}.data."
         expected: dict[str, Any] = {}
         for label, identity in study["inputs"].items():
-            if not label.startswith(prefix):
+            owner, name, slash, inner = _data_label(label)
+            if owner != binding:
                 continue
-            name, slash, inner = label.removeprefix(prefix).partition("/")
             contents = (identity.get("bytes"), identity.get("sha256"))
             if slash:  # a file of a directory
                 expected.setdefault(name, {})[inner] = contents
