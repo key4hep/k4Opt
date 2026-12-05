@@ -188,7 +188,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         run.statistics,
         run.replicate,
         run.judging,
-        {
+        identified={
             label: identity
             for label, (_, identity) in baseline.files.items()
             if label.startswith("evaluators.")

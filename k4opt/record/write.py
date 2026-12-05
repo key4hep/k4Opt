@@ -174,7 +174,8 @@ def assemble(
     statistics: Statistics,
     replicate: int = 0,
     judging: Judging | None = None,
-    identified: Mapping[str, Mapping[str, Json] | None] | None = None,
+    *,
+    identified: Mapping[str, Mapping[str, Json] | None],
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
@@ -197,7 +198,8 @@ def assemble(
     both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
     evaluated for. ``identified`` holds the identity of each file the evaluators read beyond the
     stages, by where it is named (``evaluators.<binding>.data.<name>``), as the session
-    identified it; each evaluation that was called records those of its binding.
+    identified it; each evaluation that was called records those of its binding. It is required:
+    a record without them, of a binding with data, does not hold up.
     """
     judged, diagnosed = judging or Judging()
     plan, results = candidate.plan, candidate.results
@@ -209,9 +211,7 @@ def assemble(
     def measured(sample: str | None) -> dict[str, object]:
         """The evaluations of ``sample``, or of the candidate, by binding."""
         return {
-            task.id.name: _evaluation(
-                task, results[task.id], entries[task.id], run_dir, identified or {}
-            )
+            task.id.name: _evaluation(task, results[task.id], entries[task.id], run_dir, identified)
             for task in plan.of(Kind.EVALUATOR)
             if task.id.sample == sample
         }
