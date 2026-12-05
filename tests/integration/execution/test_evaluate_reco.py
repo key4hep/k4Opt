@@ -116,7 +116,9 @@ def test_each_stage_says_what_it_used(run: dict[str, Any]) -> None:
         assert observed["network"] == []
     assert {"DD4hep", "Geant4", "ROOT"} <= simulation["packages"].keys()
     assert {"Gaudi", "k4fwcore", "marlin"} <= reconstruction["packages"].keys()
-    assert "marlin" not in simulation["packages"]  # only what a stage reads, not what is around
+    # what the simulation does not use is not asserted: ROOT's interpreter may read every library
+    # on the path for a symbol (ROOT 6.42), and what it read is what it used (unit tests check that
+    # registries and listings alone are not)
 
 
 def test_another_run_reuses_stages_whose_footprints_hold(
