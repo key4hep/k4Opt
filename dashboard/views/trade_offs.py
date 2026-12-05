@@ -131,9 +131,9 @@ def _trade_offs(results: StudyResults) -> TradeOffs | None:
             key=f"trade-noise-{results.id}",
             help="A trial improves only beyond the uncertainty of its value and of the "
             "reference's (added in quadrature), and worsening within it is no worsening. The "
-            "quadrature treats the two as independent, but the trials of a study share their "
-            "events, so their difference is less uncertain than that: improving is asked more than "
-            "it needs, and worsening is forgiven more than it should be. An approximation, not a "
+            "quadrature treats the two as independent; trials that share simulated events or a "
+            "seed can be correlated, so the uncertainty of their difference may be smaller or "
+            "larger. k4opt does not estimate the correlation: an approximation, not a "
             "significance test.",
         )
     widgets.keep_in_url(REFERENCE, None if reference is None else str(reference))

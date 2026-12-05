@@ -58,6 +58,7 @@ from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
     Configuration,
     check_replicate,
@@ -115,13 +116,21 @@ def _supplied(
 
 def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path]:
     """Every file the stages of the session read, by where it is named
-    (:func:`~k4opt.execution._stages.input_files`, ``supplied.<sample>.<stage>``), as the
-    directories the problem names hold them now."""
+    (:func:`~k4opt.execution._stages.input_files`, ``supplied.<sample>.<stage>``), and that the
+    evaluators read beyond them (``evaluators.<binding>.data.<name>``, each file of a directory
+    as ``.../<name>/<file>``), as the directories the problem names hold them now."""
     named: dict[str, Path] = {}
     for sample, context in binding.contexts.items():
         given = {task.name for task in supplied if task.sample == sample}
         named |= input_files(context, *binding.targets[sample], provided=given)
     named |= {f"supplied.{task.sample}.{task.name}": file for task, file in supplied.items()}
+    for evaluator, data in binding.data.items():  # what evaluators read beyond the stages
+        for name, path in data.items():
+            label = f"evaluators.{evaluator}.data.{name}"
+            if path.is_dir():
+                named |= {f"{label}/{inner}": file for inner, file in job_files(path).items()}
+            else:
+                named[label] = path
     return named
 
 
@@ -372,7 +381,8 @@ class EvaluationSession:
             execution = {"backend": "process", "workers": workers}
         self._execution: Mapping[str, Json] = FrozenMap(execution)
         self._open: Evaluations | None = None
-        self._reuse = Reuse()
+        # observing files, a stage whose edits were not shown to be read is not reused either
+        self._reuse = Reuse(verified=observe == "files")
         self._backend: ProcessBackend | None = None
         if workers is not None:  # one worker started at once: one that cannot work refuses here
             environment = baseline.process["environment"]
@@ -520,8 +530,9 @@ class EvaluationSession:
                 runs.close()
                 raise RunError(
                     f"parameters set values in files of {', '.join(edited)}, and only observing "
-                    f"the files a program opens shows that it read them; {unobserved}. Observe "
-                    f"at the {observed} level (--observe {observed}) to evaluate without knowing"
+                    "the files a program opens shows that it read them, which cannot be done "
+                    f"here: {unobservable('files')}. Observe at the {observed} level (--observe "
+                    f"{observed}) to evaluate without knowing"
                 )
             crowded.append(
                 f"stages are observed at the {observed} level: whether {', '.join(edited)} read "

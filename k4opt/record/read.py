@@ -367,7 +367,8 @@ def _reused(
     """Whether the stage ``task`` of a record reused the output of a stage with its signature:
     then it is ``done``, ran nothing (it was not given as a file), made nothing in its directory
     and kept no logs, and ``reused`` says where the output comes from (the record, the stage of
-    the same type, its path in that run, its size and SHA-256)."""
+    the same type, its path in that run, its size and SHA-256), and the files of that stage's
+    edits its program was not shown to read (``unverified``, if any)."""
     entry = part.get("reused")
     if entry is None:
         return False
@@ -381,6 +382,9 @@ def _reused(
         _text(item.get(key), f"{at}: reused.{key}")
     if not isinstance(item.get("sha256"), str):
         raise RecordError(f"{at}: reused an output without its SHA-256")
+    held = item.get("unverified", [])
+    if not isinstance(held, (list, tuple)) or not all(isinstance(file, str) for file in held):
+        raise RecordError(f"{at}: reused.unverified must be a list of files, got {held!r}")
     try:
         Artifact(
             f"{source}#{stage_output(task.name)}",

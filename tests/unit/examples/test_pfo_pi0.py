@@ -148,6 +148,25 @@ def test_two_photons_that_gave_as_much_make_no_main_origin(
     assert resolved(tmp_path, monkeypatch, event([parent, first, second], [one, two], links)) == 0
 
 
+def test_shares_that_add_up_to_as_much_are_a_tie_however_they_are_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.1 + 0.2 is not 0.3 in floating point; the shares are added as the link encodes them."""
+    parent, first, second = pion()
+    shower = Generated(3, pdg=11, parents=[second])
+    one, two = Reconstructed(0), Reconstructed(1)
+    # added as floats, the second photon's 0.1 + 0.2 would outweigh the first's 0.3, and the
+    # pion would be resolved
+    links = [
+        Link(one, first, 0.9),
+        Link(two, second, 0.1),
+        Link(two, shower, 0.2),
+        Link(two, first, 0.3),
+    ]
+    generated = [parent, first, second, shower]
+    assert resolved(tmp_path, monkeypatch, event(generated, [one, two], links)) == 0
+
+
 def test_a_shower_particle_counts_for_a_photon_through_any_of_its_parents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

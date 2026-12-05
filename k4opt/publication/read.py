@@ -22,8 +22,9 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from k4opt import __version__
 from k4opt.optimization import OptimizationError, StudyResults
@@ -46,8 +47,9 @@ TIMEOUT = 30.0
 """Seconds a server may take to connect, and between two parts of an answer."""
 DEADLINE = 120.0
 """Seconds a whole answer may take to arrive, however steadily it trickles in: once they are up,
-its connection is shut down, whatever read waits on it (one that is still being made, at most
-:data:`TIMEOUT`, is shut down as soon as it is made)."""
+its TCP connection is shut down, whatever waits on it (a proxy's tunnel, TLS, the headers, the
+body). One that is still being made, at most :data:`TIMEOUT`, is shut down as soon as it is made;
+looking the host's name up is the system resolver's, which no deadline here bounds."""
 _CHUNK = 2**16
 
 
@@ -219,15 +221,28 @@ class _Deadline:
         """An opener whose connections are watched, which follows no redirect."""
         watch = self.watch
 
+        def watched(connection: http.client.HTTPConnection) -> None:
+            # the TCP connection, watched as soon as it is made: before a proxy's tunnel is
+            # negotiated over it and TLS is, each of which a server could make last
+            # http.client makes it with the instance's own ``_create_connection``
+            made: Callable[..., socket.socket] = vars(connection)["_create_connection"]
+
+            def create(*args: Any, **kwargs: Any) -> socket.socket:
+                sock = made(*args, **kwargs)
+                watch(sock)
+                return sock
+
+            vars(connection)["_create_connection"] = create
+
         class Http(http.client.HTTPConnection):
-            def connect(self) -> None:
-                super().connect()
-                watch(self.sock)
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                watched(self)
 
         class Https(http.client.HTTPSConnection):
-            def connect(self) -> None:
-                super().connect()
-                watch(self.sock)
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                watched(self)
 
         class HttpHandler(urllib.request.HTTPHandler):
             def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:

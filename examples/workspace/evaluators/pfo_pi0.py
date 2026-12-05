@@ -27,10 +27,11 @@ def key(particle):
 
 
 def calorimeter_share(weight):
-    """The fraction of a reconstructed particle's calorimeter energy that a generated particle
-    deposited, as CLD's RecoMCTruthLinker encodes it in the link's weight:
-    10000 * int(1000 * calorimeter share) + int(1000 * track share)."""
-    return (int(weight) // 10000) / 1000
+    """The share of a reconstructed particle's calorimeter energy that a generated particle
+    deposited, in thousandths, as CLD's RecoMCTruthLinker encodes it in the link's weight:
+    10000 * int(1000 * calorimeter share) + int(1000 * track share). Whole numbers, so that
+    shares added up compare exactly: two photons that gave as much are a tie."""
+    return int(weight) // 10000
 
 
 def origins(particle, photons):
@@ -53,7 +54,7 @@ def origins(particle, photons):
 def main_origin(shares):
     """The generated photon that gave a reconstructed photon most of its calorimeter energy, from
     the ``shares`` of each; ``None`` if none gave it any, or two gave it as much."""
-    most = max(shares.values(), default=0.0)
+    most = max(shares.values(), default=0)
     if most <= 0:
         return None
     first = [source for source, share in shares.items() if share == most]
@@ -104,7 +105,7 @@ class PfoPi0(Evaluator):
                 if share > 0 and len(sources) == 1:
                     by = shares.setdefault(key(link.getFrom()), {})
                     (source,) = sources
-                    by[source] = by.get(source, 0.0) + share
+                    by[source] = by.get(source, 0) + share
             main = {main_origin(shares.get(key(p), {})) for p in found} - {None}
             # resolved: each generated photon is the main origin of a reconstructed photon of its
             # own; two fragments of one photon do not count, however many there are

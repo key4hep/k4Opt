@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from k4opt import program
+from k4opt.program import Observation
 
 UNTRACEABLE = program.unobservable("files")
 """Why programs cannot be observed at the files level here, ``None`` if they can."""
@@ -16,3 +17,8 @@ UNTRACEABLE = program.unobservable("files")
 needs_tracing = pytest.mark.skipif(
     UNTRACEABLE is not None, reason=f"strace cannot trace here: {UNTRACEABLE}"
 )
+
+OBSERVE: Observation = "files" if UNTRACEABLE is None else "none"
+"""How closely a test that does not depend on the observation asks its session to observe: the
+``files`` level where ``strace`` can trace, else none, asked for explicitly, which a session whose
+parameters set values in files accepts (it refuses only a level it fell back to)."""

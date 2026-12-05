@@ -43,6 +43,14 @@ study (:meth:`Reuse.index` with ``across``) needs more: a complete footprint, ob
 ``files`` level, and no network connection, since what is not known is taken to differ. With equal
 signatures both ran on the same software, its local builds included. A refused output is skipped, as
 one that changed is, and the stage that runs instead says why (:meth:`Reuse.refusal`).
+
+A stage whose parameters set values in its files carries, with its output, the files of which its
+program was not shown to have read them (``edited.<file>.opened`` ``null``: it was not observed at
+the ``files`` level, as a session may be told). A session that observes files (:class:`Reuse`
+``verified``) reuses no such output: its stage runs again, observed, whether the study made it in
+an earlier session or not, so that a study resumed with a stricter observation is held to it. A
+reused stage's record names those files (``reused.unverified``), so that every candidate that
+depends on them says so.
 """
 
 from __future__ import annotations
@@ -79,7 +87,8 @@ class Source:
     candidate whose record is ``record``, in the run directory ``run_dir``, and the events found
     in it. One that a record of an earlier session holds says how its stage was ``observed``
     (as the record says) and where its footprint is (``footprint``: the file and its SHA-256),
-    and whether it comes from another study (``across``)."""
+    and whether it comes from another study (``across``); the files in which its stage's
+    parameters set values that its program was not shown to read (``unverified``)."""
 
     path: Path
     bytes: int
@@ -92,6 +101,7 @@ class Source:
     footprint: tuple[Path, str] | None = None
     recorded: bool = False
     across: bool = False
+    unverified: tuple[str, ...] = ()
 
     def refused(self) -> str | None:
         """Why this output may not stand in for a stage now, ``None`` if it may: an output of an
@@ -136,6 +146,8 @@ class Source:
             # from another study: admitted because its footprint held (Source.refused)
             "by_footprint": self.across,
         }
+        if self.unverified:  # what every candidate that depends on it says
+            reused["unverified"] = tuple(self.unverified)
         undeclared = self.observed.get("undeclared") if isinstance(self.observed, Mapping) else None
         if undeclared:  # what the output depends on: watched as what a stage of the session read
             reused["undeclared"] = undeclared
@@ -169,6 +181,8 @@ class Reuse:
     # why each output of an earlier session may not serve, None if it may: checked once
     _verdicts: dict[Path, str | None] = field(default_factory=dict)
     _refusals: dict[str, str] = field(default_factory=dict)  # signature: why its outputs did not
+    # whether an output whose stage's edits were not shown to be read is refused (files observed)
+    verified: bool = False
 
     def find(self, signature: str) -> tuple[Source, Stat] | None:
         """The output that stands in for a stage with ``signature``, checked now, with the stat
@@ -183,6 +197,12 @@ class Reuse:
             except OSError:
                 continue
             if now != {"bytes": source.bytes, "sha256": source.sha256}:
+                continue
+            if self.verified and source.unverified:
+                self._refusals[signature] = (
+                    f"{source.task} of {source.run_dir}: whether its program read "
+                    f"{', '.join(source.unverified)}, in which parameters set values, is not known"
+                )
                 continue
             if source.path not in self._verdicts:
                 self._verdicts[source.path] = source.refused()
@@ -380,6 +400,7 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
         observed,
         footprint,
         recorded=True,
+        unverified=unverified(stage.get("edited")),
     )
     return str(sha256), source
 
@@ -399,7 +420,16 @@ def made(task: Task, result: TaskResult, record: str, run_dir: Path | None) -> S
     if output is None or output.sha256 is None:
         return None
     events = result.provenance.get("events_read")
-    return Source(output.path, output.bytes, output.sha256, record, task.id.label, run_dir, events)
+    return Source(
+        output.path,
+        output.bytes,
+        output.sha256,
+        record,
+        task.id.label,
+        run_dir,
+        events,
+        unverified=unverified(result.provenance.get("edited")),
+    )
 
 
 def reused(task: Task, source: Source, stat: Stat, run_dir: Path) -> tuple[TaskResult, Observed]:
@@ -426,3 +456,15 @@ def resolved(run_dir: Path, named: str) -> Path:
     is, for the record in ``run_dir``: relative to it, for a source of the same study; as it is,
     for one of another study (an absolute path)."""
     return Path(os.path.normpath(run_dir / named))
+
+
+def unverified(edited: object) -> tuple[str, ...]:
+    """The files of a stage's ``edited`` (as its provenance and record hold it) that its program
+    was not shown to have opened: ``opened`` ``null``."""
+    if not isinstance(edited, Mapping):
+        return ()
+    return tuple(
+        str(file)
+        for file, entry in edited.items()
+        if isinstance(entry, Mapping) and entry.get("opened") is None
+    )

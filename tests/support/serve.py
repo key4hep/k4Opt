@@ -5,6 +5,7 @@ answer cut short, an answer that never comes."""
 from __future__ import annotations
 
 import http.server
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -82,3 +83,38 @@ def served(root: Path) -> Iterator[Server]:
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+@contextmanager
+def trickling_proxy() -> Iterator[str]:
+    """The URL of an HTTP proxy on 127.0.0.1 that answers each ``CONNECT`` a byte every 0.1 s, each
+    in time, the whole never: a tunnel that is never made."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def answer(client: socket.socket) -> None:
+        with client:
+            client.recv(65536)  # the CONNECT request
+            for byte in b"HTTP/1.1 200 Connection established\r\nX-Padding: " + b"a" * 30:
+                if stop.is_set():
+                    return
+                try:
+                    client.sendall(bytes([byte]))
+                except OSError:
+                    return
+                time.sleep(0.1)
+
+    def serve() -> None:
+        while not stop.is_set():
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=answer, args=(client,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+    finally:
+        stop.set()
+        listener.close()

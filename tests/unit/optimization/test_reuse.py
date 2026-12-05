@@ -88,6 +88,35 @@ def test_the_trials_of_a_study_reuse_its_one_simulation_also_after_a_resume(
     assert [t.status for t in load_results(output).trials] == ["valid"] * 5
 
 
+def test_a_resume_reuses_its_own_trials_not_a_study_linked_into_its_directory(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    _optimize(analysis_problem, tmp_path / "a", 1, seed=1)
+    _optimize(analysis_problem, tmp_path / "b", 1, seed=1)
+    assert len(fake.calls) == 2  # another study: nothing of a was given to b
+    made = summary(tmp_path / "b", 0)["samples"]["gamma"]["stages"]["simulation"]
+    (tmp_path / "b" / "trial-000000" / made["outputs"]["events"]["path"]).unlink()
+    (tmp_path / "b" / "elsewhere").symlink_to(tmp_path / "a")  # a's trials, in b's directory
+    _optimize(analysis_problem, tmp_path / "b", 1, resume=True)
+    assert len(fake.calls) == 3  # simulated again: a's simulation is no trial of b
+    assert _reused(tmp_path / "b", 1) is None
+
+
+def test_a_study_moved_after_a_resume_resumes_again(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    _optimize(analysis_problem, tmp_path / "s", 1, seed=1)
+    _optimize(analysis_problem, tmp_path / "s", 1, resume=True)  # trial 1 reuses trial 0's
+    (tmp_path / "s").rename(tmp_path / "moved")
+    moved = _optimize(analysis_problem, tmp_path / "moved", 1, resume=True)
+    assert [t.status for t in moved.trials] == ["valid"] * 3
+    assert len(fake.calls) == 1  # what the study made still serves where it is now
+    assert _reused(tmp_path / "moved", 1)["run_dir"] == "../trial-000000"  # type: ignore[index]
+    assert _reused(tmp_path / "moved", 2)["run_dir"] == "../trial-000000"  # type: ignore[index]
+
+
 def test_a_stage_that_reused_an_output_ran_nothing_and_has_no_time(
     tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

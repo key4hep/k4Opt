@@ -707,6 +707,7 @@ record names those steps beside the evaluators. Each entry:
 | `settings` | Optional. Evaluator-defined, semantically meaningful inputs (a threshold, a cut, ...). |
 | `required` | Optional, and only `true`. Makes the candidate's status depend on this binding on each of its samples, as it does on one an objective or constraint names; see below. |
 | `timeout` | Optional. Seconds each evaluation of this binding may take, its evaluator's creation included; the problem's `timeout` when not given ([Time limits](#time-limits)). |
+| `data` | Optional. The files the evaluator reads beyond the stages it is given (a calibration, a reference histogram, an efficiency map, a trained model), by the name it reads each under: `data: {calibration: data/calibration.json, models: models/}`. A file or a directory, written as a reconstruction's `data` is (relative to the workspace root, absolute, `~` or `$VARIABLE`). The session identifies each file by content when it opens (a directory by every file in it), hands the evaluator their absolute paths (`request.data`), and stops if one changes, appears or goes; a resume compares them too, as every file the study's stages read. An evaluator reads its data from there, never from a path of its own, which k4opt cannot watch. |
 
 **Required evaluations and diagnostics.** The candidate's status is decided by its required
 evaluations alone: in a study, those whose metrics an objective or a constraint of the study

@@ -340,15 +340,21 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
 
 def unverified_edits(summary: Mapping[str, object]) -> list[tuple[str, str]]:
     """The files in which a ``summary.json``'s parameters set values that the program of a stage
-    that ran may not have read (``edited.<file>.opened`` ``None``: it was not observed at the
-    ``files`` level), each with the stage's label: their values may have had no effect."""
-    return [
-        (f"{sample}/{name}", str(file))
-        for sample in _within(summary, "samples")
-        for name in _within(summary, "samples", sample, "stages")
-        for file, entry in _within(summary, "samples", sample, "stages", name, "edited").items()
-        if isinstance(entry, Mapping) and entry.get("opened") is None
-    ]
+    may not have read (``edited.<file>.opened`` ``None``: it was not observed at the ``files``
+    level), each with the stage's label: their values may have had no effect. A stage that
+    reused another's output names those of the stage that made it (``reused.unverified``)."""
+    found = []
+    for sample in _within(summary, "samples"):
+        for name in _within(summary, "samples", sample, "stages"):
+            stage = _within(summary, "samples", sample, "stages", name)
+            edited = _within(stage, "edited")
+            files = [
+                f for f, e in edited.items() if isinstance(e, Mapping) and e.get("opened") is None
+            ]
+            held = _within(stage, "reused").get("unverified")
+            files += [str(f) for f in held] if isinstance(held, (list, tuple)) else []
+            found += [(f"{sample}/{name}", str(file)) for file in files]
+    return found
 
 
 def unused_local(summary: Mapping[str, object]) -> list[str]:

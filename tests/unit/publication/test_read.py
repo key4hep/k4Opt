@@ -26,7 +26,7 @@ from k4opt.publication import (
     open_publication,
 )
 from k4opt.publication import read as read_module
-from tests.support.serve import Server, served
+from tests.support.serve import Server, served, trickling_proxy
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -129,6 +129,21 @@ def test_an_answer_that_trickles_in_ends_at_its_deadline_not_a_wait_later(
     with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
         open_publication(server.url).catalog()
     assert time.monotonic() - started < 1.5  # its deadline, however steadily the bytes came
+
+
+def test_a_proxy_that_trickles_its_tunnel_in_ends_at_the_deadline_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(read_module, "DEADLINE", 0.3)
+    monkeypatch.setattr(read_module, "TIMEOUT", 0.2)
+    for name in ("no_proxy", "NO_PROXY", "HTTPS_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    with trickling_proxy() as proxy:
+        monkeypatch.setenv("https_proxy", proxy)
+        started = time.monotonic()
+        with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
+            open_publication("https://publication.invalid").catalog()
+    assert time.monotonic() - started < 1.5  # 3 s of tunnel, cut off at the deadline
 
 
 def closed_port() -> str:

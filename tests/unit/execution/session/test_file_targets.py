@@ -14,16 +14,16 @@ import yaml
 from k4opt import k4run
 from k4opt.errors import XmlError
 from k4opt.evaluation import EvaluationContractError
-from k4opt.execution import EvaluationSession, ProvenanceError, Rejected
+from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError, _session
 from k4opt.problem import Domain
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError, unverified_edits
 from tests.support import simulation
 from tests.support.evaluators import implementations, reco_cells
 from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.stack import install_k4run
 from tests.support.studies import evaluation_study
-from tests.support.tracing import needs_tracing
+from tests.support.tracing import OBSERVE, needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
 
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
@@ -79,6 +79,7 @@ def opened(problem: Path, **options: Any) -> EvaluationSession:
     """A session of ``problem`` measured by ``test.reco_cells``, for a study that searches
     :data:`DOMAINS` (and ``domains``, if given)."""
     domains = DOMAINS | options.pop("domains", {})
+    options.setdefault("observe", OBSERVE)
     return EvaluationSession.open(
         problem, implementations(reco_cells()), domains=domains, **options
     )
@@ -181,6 +182,57 @@ def test_only_the_reconstruction_runs_again_for_other_values_in_its_files(
     assert [("reused" in each) for each in simulations] == [False, True, True]
 
 
+def test_where_strace_cannot_trace_values_in_files_need_a_lower_observation_asked_for(
+    reco_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only observing the files a program opens shows that the job read the values set in its
+    files: a session that would fall back from it is refused, one told to observe less says
+    what it cannot show."""
+    monkeypatch.setattr(
+        _session, "unobservable", lambda level: "no ptrace here" if level == "files" else None
+    )
+    with pytest.raises(
+        RunError, match=r"files of gamma/reconstruction.*no ptrace here.*--observe libraries"
+    ):
+        opened(reco_file, observe="files")
+    with opened(reco_file, observe="libraries") as session:
+        assert any("opened: null" in warning for warning in session.warnings)
+
+
+def test_a_candidate_that_reuses_an_unverified_reconstruction_says_so_too(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    with opened(reco_file, observe="none") as session:
+        for name in "ab":
+            outcome = session.evaluate(
+                {RADIUS: 450.0, "cut": 1.0}, tmp_path / name, statistics(session.spec)
+            )
+            CheckedRecord.from_summary(session.spec, dict(outcome.summary))
+    a, b = (json.loads((tmp_path / name / SUMMARY_NAME).read_text()) for name in "ab")
+    assert unverified_edits(a) == [("gamma/reconstruction", SETTINGS)]
+    assert stage(tmp_path / "b")["reused"]["unverified"] == [SETTINGS]
+    assert unverified_edits(b) == unverified_edits(a)  # it depends on the same reconstruction
+
+
+@needs_tracing
+def test_a_session_that_observes_files_does_not_reuse_an_unverified_reconstruction(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    """A study resumed with a stricter observation is held to it: an output made without it
+    is made again, observed."""
+    with opened(reco_file, observe="none") as session:
+        session.evaluate({RADIUS: 450.0, "cut": 1.0}, tmp_path / "a", statistics(session.spec))
+    with opened(reco_file) as session:
+        session.reuse([tmp_path / "a"], resumed=True)
+        outcome = session.evaluate(
+            {RADIUS: 450.0, "cut": 1.0}, tmp_path / "b", statistics(session.spec)
+        )
+    assert outcome.candidate.status == "valid"
+    b = stage(tmp_path / "b")
+    assert "reused" not in b and "is not known" in b["not_reused"]
+    assert [edited["opened"] for edited in b["edited"].values()] == [True]
+
+
 def test_values_in_files_are_set_alike_by_parallel_workers(
     tmp_path: Path, reco_file: Path, job: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -242,7 +294,9 @@ def test_a_job_the_session_could_not_try_is_tried_for_each_candidate(
     # evaluated alone, without defaults: no candidate to dry-run the job with when the session
     # opens, so each candidate's own values are tried before anything of it runs
     install_k4run(monkeypatch, read=[SETTINGS], refuse="argument --cms: invalid choice: '91'")
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with EvaluationSession.open(
+        reco_file, implementations(reco_cells()), observe=OBSERVE
+    ) as session:
         rejected = session.evaluate(
             {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
         )
@@ -524,7 +578,9 @@ def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
         return dry_run(**kwargs)
 
     monkeypatch.setattr(k4run, "dry_run", spy)
-    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+    with EvaluationSession.open(
+        reco_file, implementations(reco_cells()), observe=OBSERVE
+    ) as session:
         assert tried == []  # no candidate yet: nothing to try
         session.check({"cut": 2.5}, statistics(session.spec))
         session.check({}, statistics(session.spec))  # the default
