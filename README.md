@@ -20,7 +20,7 @@ API, command group, documentation and tests.
 | --- | --- | --- |
 | [`k4opt.geometry`](docs/geometry.md) | Discover addressable parameters of a DD4hep XML geometry, override them, materialize modified geometries | available |
 | [`k4opt.software`](docs/software.md) | Say what candidates run on, by what is there rather than where: the build of the stack (an LCG view's manifests and build time), the system and every environment variable not known to be irrelevant, as one id that a stage's signature and a study hold (`k4opt software show`) | first version |
-| [`k4opt.problem`](docs/problem.md) | Declare what can be evaluated and how it is measured: the parameters (type, unit, an optional reference value, what each sets), what each candidate is measured on (named `samples`, each with its stages, each stage run by an executor or given as a file) and who measures it (`evaluators`, keyed by binding, each naming its implementation). Problem files compose from fragments (`!include`, `!join`) and resolve their paths against one workspace root (`.k4opt-root`). A problem can be loaded, validated and its geometry targets resolved (`k4opt.problem.load_problem`, against the active `$K4GEO`); what to optimize of it is a study's | in progress |
+| [`k4opt.problem`](docs/problem.md) | Declare what can be evaluated and how it is measured: the parameters (type, unit, an optional reference value, what each sets), what each candidate is measured on (named `samples`, each with its stages, each stage run by an executor or given as a file) and who measures it (`evaluators`, keyed by binding, each naming its implementation). The geometry may also hold values every candidate is built with (`geometry.set`: DD4hep expressions of the parameters' constants, sensitive passive material). Problem files compose from fragments (`!include`, `!join`) and resolve their paths against one workspace root (`.k4opt-root`). A problem can be loaded, validated and its geometry targets resolved (`k4opt.problem.load_problem`, against the active `$K4GEO`); what to optimize of it is a study's | in progress |
 | [`k4opt.evaluation`](docs/evaluation.md) | The contract an evaluator implements (request, result, measurements, what it declares); evaluators read a pipeline stage or combine per-sample measurements and artifacts through declared roles. `load_evaluator` loads an evaluator from a file | in progress |
 | [`k4opt.execution`](docs/execution.md) | Evaluate candidates end to end: `EvaluationSession` (and `k4opt evaluate` for one candidate) materializes each candidate's geometry, runs each sample's stages once and calls every evaluator, inline or in worker processes, and publishes the candidate's record | in progress |
 | [`k4opt.record`](docs/record.md) | What a candidate's evaluation found, as its `summary.json` holds it: task results, status, measurements, the criteria it was judged by (none for a standalone evaluation) and its assessment against them, read back and checked without the evaluators (`Assessment.from_summary`) | in progress |
@@ -34,6 +34,12 @@ API, command group, documentation and tests.
 
 The planned components are directions, not commitments; their shape depends on
 what the first ones teach.
+
+**Scientific studies live in [k4OptHub](https://github.com/key4hep/k4OptHub)**: the community
+repository of detector optimization problems, physics samples, evaluators and studies built on
+k4opt (k4OptHub depends on k4opt, never the other way around). The examples here are small,
+self-contained demonstrations of the framework and the fixtures of its tests; they are not
+physics results.
 
 Design principles:
 

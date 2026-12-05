@@ -206,6 +206,11 @@ configuration: no entity expansion, no DTD loading, no network access.
   reported together.
 - Edits are structural (`lxml`): no regex or line-based replacement.
 
+A problem uses these overrides for the values its parameters set and for what its
+[`geometry.set`](problem.md#geometry) writes for every candidate (a DD4hep expression of the
+constants the parameters set, for instance): both are overrides like any other, resolved and
+recorded together.
+
 ## Materialization and manifest
 
 `GeometrySource.materialize` performs these steps:

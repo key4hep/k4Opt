@@ -612,6 +612,13 @@ class EvaluationSession:
         return self._baseline.problem.targets
 
     @property
+    def set_targets(self) -> tuple[GeometryParameter, ...]:
+        """The attribute each value of the problem's ``geometry.set`` is written to, with its
+        value in the unmodified geometry, in the order of
+        :attr:`~k4opt.problem.ProblemSpec.geometry_set`."""
+        return self._baseline.problem.set_targets
+
+    @property
     def edits(self) -> tuple[Resolved, ...]:
         """Each value in a file of a stage that a parameter sets, where the session found it, with
         its value there, in problem order."""
@@ -980,7 +987,11 @@ class EvaluationSession:
             return _Run(
                 Workspace("", None), None, key, rejected=prepared, request=request, values=values
             )
-        parameters = tuple(p.name for p, _ in self._baseline.spec.geometry_destinations)
+        spec = self._baseline.spec
+        # what geometry.set writes comes first in the overrides, by no parameter
+        parameters = (None,) * len(spec.geometry_set) + tuple(
+            p.name for p, _ in spec.geometry_destinations
+        )
         run_dir = Path(os.path.abspath(request.output))
         _check_output(run_dir, [root for root in under_way if root is not None])
         return _Run(

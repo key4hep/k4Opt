@@ -546,15 +546,20 @@ def _check_form(item: _Declared, settable: Settable, option: str, path: str) -> 
     _check_expression(item, path)
 
 
+# units a geometry spells otherwise (``50.18*degree``), by what a parameter writes instead
+_SPELLED = {"degree": "deg", "degrees": "deg", "radian": "rad", "radians": "rad"}
+
+
 def _check_expression(item: _Declared, path: str) -> None:
     """The parameter's values can be written as a DD4hep expression, as the geometry and ddsim
     read them: a number, with a unit DD4hep knows if it has one, a string or a boolean, each
     number a double exactly."""
     if item.unit is not None and item.unit not in EXPRESSION_UNITS:
+        hint = _SPELLED.get(item.unit)
         raise _fail(
             path,
             f"unit {item.unit!r} cannot be written into a DD4hep expression; supported: "
-            f"{', '.join(EXPRESSION_UNITS)}",
+            f"{', '.join(EXPRESSION_UNITS)}" + (f" (write {hint!r})" if hint else ""),
         )
     _check_exact(item, path)
 

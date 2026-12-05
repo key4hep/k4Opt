@@ -48,6 +48,14 @@ Rules of thumb:
 - `source setup.sh` sets up the Key4hep stack, a venv and the pre-commit hooks;
   `pre-commit run --all-files` must pass, as must `mypy` (strict), `pytest`.
 
+## k4opt and k4OptHub
+
+Scientific contributions (problems of real detectors, physics samples, evaluators that measure
+physics, studies and their results) belong in [k4OptHub](https://github.com/key4hep/k4OptHub),
+which depends on k4opt. k4opt's own examples, tests and documentation never depend on k4OptHub:
+keep them small, self-contained and labeled as demonstrations. A limitation a k4OptHub study
+runs into is fixed here in general terms, with a test of its own on k4opt's fixtures.
+
 ## Before you push
 
 ```bash

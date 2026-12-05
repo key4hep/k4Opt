@@ -56,7 +56,7 @@ from k4opt.execution._tasks import (
 )
 from k4opt.execution.errors import RunError
 from k4opt.frozen import Json, thaw
-from k4opt.geometry import GeometryError, GeometrySource
+from k4opt.geometry import GeometryError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat, stat_of
 from k4opt.problem.contract import check_result
 from k4opt.problem.plan import GEOMETRY, Kind, TaskId
@@ -197,6 +197,19 @@ def _declared(provenance: Mapping[str, Json]) -> list[Path]:
     ]
 
 
+def _change(change: ResolvedOverride) -> dict[str, Json]:
+    """What a record says of an attribute the geometry changed: where it is, and its text before
+    and after."""
+    return {
+        "target": change.target,
+        "file": change.file,
+        "locator": change.locator,
+        "attribute": change.attribute,
+        "old_value": change.old_value,
+        "new_value": change.new_value,
+    }
+
+
 def _geometry(
     context: SessionContext, spec: TaskSpec, root: Path | None, began: float
 ) -> tuple[TaskOutcome, Observations]:
@@ -233,18 +246,23 @@ def _geometry(
         "compact": portable(snapshot.compact_path, root).as_posix(),
         "manifest": portable(snapshot.manifest_path, root).as_posix(),
         "source_root": str(snapshot.source_root),
-        # each attribute the candidate sets, with the parameter that sets it
+        # each attribute the candidate's parameters set, with the parameter that sets it
         "changes": tuple(
-            {
-                "parameter": parameter,
-                "target": c.target,
-                "file": c.file,
-                "locator": c.locator,
-                "attribute": c.attribute,
-                "old_value": c.old_value,
-                "new_value": c.new_value,
-            }
+            {"parameter": parameter, **_change(c)}
             for parameter, c in zip(work.parameters, snapshot.changes, strict=True)
+            if parameter is not None
+        ),
+        # each attribute the problem's geometry.set writes for every candidate, if it writes any
+        **(
+            {
+                "set": tuple(
+                    _change(c)
+                    for parameter, c in zip(work.parameters, snapshot.changes, strict=True)
+                    if parameter is None
+                )
+            }
+            if None in work.parameters
+            else {}
         ),
         "externals": context.externals,
         "candidate_externals": externals,

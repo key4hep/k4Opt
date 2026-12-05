@@ -85,6 +85,11 @@ def render_preview(preview: Preview, out: TextIO) -> None:
                         lines.append(
                             f"    {where}: {_written(entry.settings[destination.setting])}"
                         )
+    if spec.geometry_set:
+        lines += ["", "Written into the geometry of every candidate (geometry.set)", ""]
+        for target, text in zip(preview.set_targets, spec.geometry_set.values(), strict=True):
+            lines.append(f"{target.target} ({target.file})")
+            lines.append(f"  {target.value} -> {text}")
     lines += ["", "Statistics", ""]
     seed = "none" if preview.statistics.seed is None else str(preview.statistics.seed)
     lines.append(f"evaluation seed {seed}, replicate {preview.replicate}")
