@@ -89,7 +89,9 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
         patched.setattr(tree, "settle", killed)
         out, err = io.StringIO(), io.StringIO()
         command = ["optimize", str(study), "--output", str(output), "--trials", "1"]
-        assert main([*command, "--workers", "4"], stdout=out, stderr=err) == 1
+        # one worker: the kill comes as a record was published, with nothing else under way (an
+        # interrupted grid point is not tried again, so the inner study would select among fewer)
+        assert main([*command, "--workers", "1"], stdout=out, stderr=err) == 1
     first = out.getvalue()
     assert first.splitlines()[:2] == [
         f"grid of level 1: {TUNING} points: ecal_mip_threshold 0.1, 0.5, 2.0",
