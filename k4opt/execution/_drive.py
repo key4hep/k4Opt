@@ -125,7 +125,7 @@ def _declaration(prepared: _Prepared, task: TaskId) -> Declaration:
     are the evaluator's own, never the problem's."""
     for each, bound in prepared.binding.evaluations:
         if each == task:
-            return bound.declared.declaration
+            return bound.declaration
     raise AssertionError(f"{task.label} is no evaluation of the session")  # pragma: no cover
 
 

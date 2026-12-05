@@ -88,6 +88,11 @@ class _Bound:
 
     entry: EvaluatorSpec
     declared: _Declared
+    # what the entry declares: the class's declaration, with the metrics its settings add
+    # (metrics_for); every candidate's must be the same
+    declaration: Declaration
+    # what the binding declares, over all its entries: what its record says
+    binding_declaration: Declaration
 
     @property
     def implementation(self) -> type[EvaluatorProtocol]:

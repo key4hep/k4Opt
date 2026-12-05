@@ -475,7 +475,7 @@ def _evaluation(
         with surrounding:  # what its __init__ prints goes where its evaluate() prints
             evaluator = _instance(bound)
             started = time.perf_counter()
-            result = result_from(evaluator, evaluator.evaluate(request))
+            result = result_from(evaluator, evaluator.evaluate(request), measuring.declaration)
     except EvaluationFailed as exc:
         result = EvaluationResult.failed(str(exc))
     except EvaluationInvalid as exc:

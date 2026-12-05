@@ -75,6 +75,7 @@ def check_bindings(
     declarations: Mapping[str, Declaration],
     error: type[K4OptError],
     criteria: Sequence[Criteria] = (),
+    tasks: Mapping[TaskId, Declaration] | None = None,
 ) -> dict[TaskId, tuple[MetricKey, ...]]:
     """Each metric that ``criteria`` name (all a candidate may be judged by: a study's at each of
     its levels; none for a standalone evaluation) is one its evaluator measures, if that one
@@ -84,18 +85,26 @@ def check_bindings(
     other, one item unless the role reads ``many``, evaluations where the role reads them (of
     evaluators that declare the metrics and artifacts it reads) and the files of its stage
     otherwise. Returns what a ``valid`` result of each evaluation must carry: the metrics of it
-    ``measured`` names, then those the roles read. Raises ``error``."""
+    ``measured`` names, then those the roles read. With ``tasks``, what each evaluation declares
+    (an evaluator whose metrics depend on its settings, ``metrics_for``, may declare others for
+    each sample), a metric is checked against the evaluation that measures it; otherwise against
+    its binding's ``declarations``. Raises ``error``."""
     of = {entry.binding: declarations[entry.binding] for entry in spec.evaluators}
+
+    def declaration_of(binding: str, sample: str | None) -> Declaration:
+        task = evaluator_task(binding, sample)
+        return tasks[task] if tasks is not None and task in tasks else of[binding]
+
     refs = measured(criteria)
     for ref in refs:
-        metrics = of[ref.evaluator].metrics
+        metrics = declaration_of(ref.evaluator, ref.sample).metrics
         if metrics is not None and (ref.stage, ref.metric) not in metrics:
             raise error(
                 f"evaluator {ref.evaluator!r} does not measure {ref.stage}/{ref.metric}; "
                 f"supported: {show(sorted(metrics))}"
             )
     for constraint in dict.fromkeys(c for each in criteria for c in each.constraints):
-        metrics = of[constraint.evaluator].metrics
+        metrics = declaration_of(constraint.evaluator, constraint.sample).metrics
         if metrics is None or constraint.unit is None:
             continue
         unit = metrics[(constraint.stage, constraint.metric)]
@@ -142,7 +151,7 @@ def check_bindings(
                         f"{at} reads evaluations, as {{sample: ..., evaluator: ...}}; got the "
                         f"stage {item.label}"
                     )
-                upstream = of[item.evaluator]
+                upstream = declaration_of(item.evaluator, item.sample)
                 undeclared = [key for key in role.metrics if key not in (upstream.metrics or {})]
                 if undeclared:
                     raise error(

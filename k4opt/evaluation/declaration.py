@@ -22,7 +22,7 @@ from __future__ import annotations
 import inspect
 import keyword
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -246,14 +246,35 @@ def collection_names(evaluator: object, given: Mapping[str, Json]) -> dict[str, 
     return names
 
 
-def metric_units(evaluator: object) -> dict[tuple[str, str], str] | None:
-    """The declared ``{(stage, metric): unit}`` of ``evaluator``, ``None`` if it declares none."""
+def metric_units(
+    evaluator: object, settings: Mapping[str, object] | None = None
+) -> dict[tuple[str, str], str] | None:
+    """The declared ``{(stage, metric): unit}`` of ``evaluator``, ``None`` if it declares none:
+    its ``metrics``, and with ``settings`` (those of a binding, defaults included) also what its
+    classmethod ``metrics_for(settings)`` declares, if it has one: metrics whose names depend on
+    the settings (a value at each energy a setting lists, say)."""
     declared = getattr(evaluator, "metrics", None)
-    if declared is None:
-        return None
+    units = None if declared is None else _units(evaluator, declared, "metrics")
+    more = getattr(evaluator, "metrics_for", None)
+    if settings is None or more is None:
+        return units
+    extra = _units(evaluator, more(settings), "metrics_for")
+    clash = sorted(
+        f"{stage}/{metric}" for stage, metric in extra if (stage, metric) in (units or {})
+    )
+    if clash:
+        raise EvaluationContractError(
+            f"metrics_for declares {', '.join(clash)}, which metrics declares already"
+        )
+    return {**(units or {}), **extra}
+
+
+def _units(evaluator: object, declared: object, what: str) -> dict[tuple[str, str], str]:
+    """``declared`` (``metrics``, or what ``metrics_for`` returned) as ``{(stage, metric):
+    unit}``; raises :class:`EvaluationContractError` for what is not such a mapping."""
     if not isinstance(declared, Mapping):
         raise EvaluationContractError(
-            "metrics: declare a mapping of metric to its unit, such as "
+            f"{what}: declare a mapping of metric to its unit, such as "
             f"{{'ecal.cells': '1', ('analysis', 'rms'): 'mm'}}; got {declared!r}"
         )
     units: dict[tuple[str, str], str] = {}
@@ -373,17 +394,33 @@ class Declaration:
             object.__setattr__(self, "roles", FrozenMap(dict(self.roles)))
 
     @classmethod
-    def of(cls, implementation: object) -> Declaration:
+    def of(
+        cls, implementation: object, settings: Iterable[Mapping[str, object]] = ()
+    ) -> Declaration:
         """What the evaluator class ``implementation`` declares, read without running its code
-        (:func:`check_class`); raises :class:`EvaluationContractError` for a class that is no
-        evaluator or a declaration that cannot be read."""
+        (:func:`check_class`), but for ``metrics_for``, which declares the metrics that depend on
+        the settings of each of ``settings`` (those of a binding's entries, defaults included);
+        raises :class:`EvaluationContractError` for a class that is no evaluator or a
+        declaration that cannot be read."""
         evaluator: Any = check_class(implementation)
         artifacts = declared_artifacts(evaluator)
+        metrics = metric_units(evaluator)
+        for each in settings:
+            found = metric_units(evaluator, each)
+            if found is not None and metrics is None:
+                metrics = {}  # declared, if empty: no metric is measured
+            for key, unit in (found or {}).items():
+                if metrics is not None and metrics.get(key, unit) != unit:
+                    raise EvaluationContractError(
+                        f"metric {key[0]}/{key[1]}: metrics_for declares unit {unit!r} for one "
+                        f"entry and {metrics[key]!r} for another"
+                    )
+                metrics = {**(metrics or {}), key: unit}
         return cls(
             evaluator.name,
             evaluator.version,
             getattr(evaluator, "stage", None),
-            metric_units(evaluator),
+            metrics,
             None if artifacts is None else tuple(artifacts),
             declared_roles(evaluator),
         )
