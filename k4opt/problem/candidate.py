@@ -485,9 +485,16 @@ def unseeded(configuration: Configuration, stages: Collection[tuple[str, str]]) 
 
 
 def geometry_overrides(problem: ResolvedProblem, configuration: Configuration) -> list[Override]:
-    """The override of each attribute of the geometry the candidate of ``configuration`` sets,
-    in the order of the problem's geometry destinations."""
-    return [
+    """The override of each attribute of the geometry the candidate of ``configuration`` is made
+    with: first what the problem's ``geometry.set`` writes for every candidate, then what the
+    candidate's parameters set, in the order of the problem's geometry destinations."""
+    fixed = [
+        Override(target=target.target, value=text, file=target.file)
+        for target, text in zip(
+            problem.set_targets, problem.spec.geometry_set.values(), strict=True
+        )
+    ]
+    return fixed + [
         Override(target=target.target, value=text, file=target.file)
         for target, text in zip(problem.targets, configuration.geometry, strict=True)
     ]

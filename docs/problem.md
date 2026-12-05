@@ -151,7 +151,7 @@ and the problem names only what each candidate runs.
 | `schema_version` | yes | `k4opt.problem/v1alpha1`. Draft; incompatible changes are expected until a `v1`. |
 | `name` | no | Human-readable label of the problem. It carries no semantics and is not an identity; if omitted, the file name is used. |
 | `timeout` | no | Seconds every stage that runs and every evaluation may take, unless it sets its own `timeout` ([Time limits](#time-limits)). |
-| `geometry` | yes | The starting detector description. |
+| `geometry` | yes | The starting detector description: its compact file, and what the problem writes into it for every candidate (`set`). |
 | `parameters` | yes | The quantities that vary between candidates. |
 | `stages` | no | Stages every sample starts from, so that samples say only what differs. |
 | `samples` | no | The events a candidate is measured on: named samples, each with the stages that make its data, each stage run by an executor or given as a file. Not needed when no evaluator reads a stage. |
@@ -213,6 +213,53 @@ YAML document, as k4opt reads it.
 The compact geometry file, relative to the installed k4geo (`$K4GEO`), resolved as
 described in [docs/geometry.md](geometry.md#where-the-geometry-comes-from). Resolution is
 the job of `k4opt.geometry`, not of this component.
+
+A problem may also write values into the geometry for **every** candidate: `geometry` is then a
+mapping of the compact file (`file`) and what it sets (`set`), each attribute by its reference (a
+constant by its name, or any attribute by the reference `k4opt geometry inspect` prints) to the
+text written there:
+
+```yaml
+geometry:
+  file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
+  set:
+    # the number of absorber plates follows the inclination a parameter sets
+    ECalBarrelNumPlanes: 2*round(pi/asin((Pb_thickness + 1.4*mm + Sensitive_thickness)/(2*EMBarrel_rmin*cos(InclinationAngle)))/2)
+    # absorbers record their deposits (a calibration of the sampling fraction reads them)
+    EM_barrel.passive.inner.sensitive: true
+parameters:
+  ecal_plate_inclination:
+    type: continuous
+    unit: deg
+    default: 50.18
+    targets:
+      geometry: InclinationAngle
+```
+
+`parameters` are what may vary between candidates; `set` is what defines the problem's detector
+besides the starting geometry, the same for all of them. Use it for what a parameter's value
+implies elsewhere in the geometry (a value is a DD4hep expression, evaluated by DD4hep when the
+candidate's geometry is built, so it may follow the constants the parameters set) and for what
+every candidate needs that the geometry does not hold (making passive material sensitive, to read
+its deposits). k4opt writes each value as it is and never evaluates it, as for a parameter's
+values; `true`/`false` and integers are written as YAML gives them, a fractional number is
+refused (write its unit: `2.5*mm`).
+
+An attribute is either fixed in `set` or set by one parameter, never both, and each value names
+one attribute of its own; a reference that is unknown or ambiguous is refused when the problem is
+loaded, with the files it was found in. What `set` writes is part of the problem: another value
+is another problem, which a study made with the first refuses to resume
+([optimization](optimization.md#resuming-a-study)). It reaches the candidate's geometry like a
+parameter's value, so the geometry's [fingerprint](geometry.md#fingerprint) and every stage that
+reads the geometry tell it apart: a simulation of another value is never reused. A record keeps
+it apart from what the parameters changed, under its geometry's `set` (where each value is, and
+its text before and after), and a publication keeps it with the problem.
+
+A value that the geometry cannot build with fails the candidate's evaluation, as any geometry
+that cannot be built does: k4opt does not know what DD4hep makes of it. That a geometry builds,
+and builds what was meant, for every value a study may give a parameter, is for the problem's
+author to check (an evaluator that checks the geometry, [`required`](#evaluators), checks each
+candidate).
 
 ### `parameters`
 
@@ -1087,7 +1134,8 @@ adjudicate the user's scientific choices.
 
 Four identities are kept separate:
 
-1. **Problem identity**: parameters (types, choices, defaults and targets), the workflow of each
+1. **Problem identity**: the geometry and what `geometry.set` writes into it, parameters (types,
+   choices, defaults and targets), the workflow of each
    sample, the evaluator bindings with their settings, collections and roles; not the problem's
    `name` or any [title](#titles), which only name things for a reader, and not where its
    implementations or its workspace are.

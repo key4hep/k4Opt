@@ -600,7 +600,11 @@ def test_an_objective_names_a_binding_not_an_implementation(doc: dict[str, Any])
 @pytest.mark.parametrize(
     ("section", "value", "message"),
     [
-        ("geometry", {"entry": "a.xml"}, "geometry: must be a non-empty string, got dict"),
+        (
+            "geometry",
+            {"entry": "a.xml"},
+            "geometry: unknown key(s) ['entry']; allowed: ['file', 'set']",
+        ),
         ("parameters", [], "parameters: must be a mapping, got list"),
         ("parameters", {}, "parameters: must name at least one parameter"),
         ("parameters", {"x": "y"}, "parameters.x: must be a mapping, got str"),

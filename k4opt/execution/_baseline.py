@@ -225,6 +225,8 @@ class Baseline:
                 "fingerprint": source.fingerprint([], catalog=catalog),
                 "externals": thaw(self.externals),
                 "targets": self.targets(),
+                # what geometry.set writes for every candidate, resolved; none without one
+                **({"set": self.set_targets()} if self.spec.geometry_set else {}),
             },
             # where the values parameters set in files of the stages are, if any
             **({"edits": [found.to_dict() for found in self.edits]} if self.edits else {}),
@@ -251,10 +253,29 @@ class Baseline:
             for (parameter, _), target in zip(destinations, self.problem.targets, strict=True)
         ]
 
+    def set_targets(self) -> list[dict[str, object]]:
+        """The attribute each value of the problem's ``geometry.set`` is written to, as the
+        session resolved it, with its unmodified value and the text written, in the problem's
+        order: what every candidate's geometry changes besides what its parameters set."""
+        return [
+            {
+                "target": target.target,
+                "file": target.file,
+                "locator": target.locator,
+                "attribute": target.attribute,
+                "old_value": target.value,
+                "new_value": text,
+            }
+            for target, text in zip(
+                self.problem.set_targets, self.spec.geometry_set.values(), strict=True
+            )
+        ]
+
     def check_changes(self, geometry: TaskResult, configuration: Configuration) -> None:
         """Raise :class:`ProvenanceError` unless the geometry task's ``changes`` are those of the
         attributes the session resolved, each by its parameter, from its unmodified value to the
-        text ``configuration`` gives it, in the problem's order."""
+        text ``configuration`` gives it, in the problem's order, and what it wrote for the
+        problem's ``geometry.set`` (``set``) is what the session resolved of it."""
         expected = [
             {**{k: v for k, v in target.items() if k != "value"}, "old_value": target["value"]}
             | {"new_value": text}
@@ -265,6 +286,12 @@ class Baseline:
             raise ProvenanceError(
                 f"geometry: it changed {recorded!r}, but the session resolved the candidate's "
                 f"changes as {expected!r}"
+            )
+        written = thaw(geometry.provenance.get("set", ()))
+        if written != self.set_targets():
+            raise ProvenanceError(
+                f"geometry: it wrote {written!r} for the problem's geometry.set, but the session "
+                f"resolved it as {self.set_targets()!r}"
             )
 
     def check_edits(self, stage: TaskResult, configuration: Configuration) -> None:

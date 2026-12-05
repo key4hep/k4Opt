@@ -116,12 +116,13 @@ class SessionContext:
 @dataclass(frozen=True, slots=True)
 class GeometryWork:
     """How the geometry task makes the candidate's geometry: by applying ``overrides`` to the
-    session's geometry, each set by the parameter of the same place in ``parameters``, or by
+    session's geometry, each set by the parameter of the same place in ``parameters`` (``None``:
+    written for every candidate by the problem's ``geometry.set``), or by
     taking the compact file ``given``, already prepared (named by its absolute path: it is an
     input from outside the workspace)."""
 
     overrides: tuple[Override, ...] = ()
-    parameters: tuple[str, ...] = ()
+    parameters: tuple[str | None, ...] = ()
     given: Path | None = None
 
 

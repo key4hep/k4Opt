@@ -42,6 +42,12 @@ def freeze(value: object, path: str) -> Json:
     return _freeze_json(value, path, ProblemConfigError)
 
 
+def canonical_reference(reference: str) -> str:
+    """The target reference a problem's geometry ``reference`` stands for: ``constants.<name>``
+    for a constant's name, any other reference as it is."""
+    return reference if "." in reference else f"constants.{reference}"
+
+
 @dataclass(frozen=True, slots=True)
 class GeometryDestination:
     """The attribute of the geometry a parameter sets, by ``reference``: a constant by its name
@@ -54,7 +60,7 @@ class GeometryDestination:
     @property
     def canonical_target(self) -> str:
         """The target reference it stands for: ``constants.<name>`` for a constant's name."""
-        return self.reference if "." in self.reference else f"constants.{self.reference}"
+        return canonical_reference(self.reference)
 
     @property
     def label(self) -> str:
@@ -627,10 +633,15 @@ class ProblemSpec:
     name: str | None = None
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
+    # what the problem writes into the geometry for every candidate (``geometry.set``): the text
+    # of each attribute, by reference, in problem order; a DD4hep expression is written as it is
+    # and evaluated by DD4hep, so it may follow the values the parameters set
+    geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
+        object.__setattr__(self, "geometry_set", FrozenMap(self.geometry_set))
         for sample in self.samples.values():
             for stage in sample.stages.values():
                 if stage.events is not None or stage.seed is not None or stage.edits:
@@ -690,7 +701,11 @@ class ProblemSpec:
             data["name"] = self.name
         if self.timeout is not None:
             data["timeout"] = self.timeout
-        data["geometry"] = self.geometry
+        data["geometry"] = (
+            {"file": self.geometry, "set": dict(self.geometry_set)}
+            if self.geometry_set
+            else self.geometry
+        )
         data["parameters"] = {parameter.name: parameter.to_dict() for parameter in self.parameters}
         if self.samples:
             data["samples"] = {name: sample.to_dict() for name, sample in self.samples.items()}
@@ -820,3 +835,6 @@ class ResolvedProblem:
     # (an expression, another unit, different values where it sets it), by name: said where that
     # default is needed, never before
     unsettled: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
+    # the attribute each value of ``geometry.set`` is written to, in the order of
+    # :attr:`ProblemSpec.geometry_set`
+    set_targets: tuple[GeometryParameter, ...] = ()

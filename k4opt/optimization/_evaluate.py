@@ -42,6 +42,8 @@ class Preview:
     configuration: Configuration
     targets: tuple[GeometryParameter, ...]
     edits: tuple[Resolved, ...] = ()
+    # the attribute each value of the problem's geometry.set is written to, with its value now
+    set_targets: tuple[GeometryParameter, ...] = ()
 
 
 def candidate_of(study: StudySpec, values: Mapping[str, Scalar] | None) -> dict[str, Scalar]:
@@ -125,6 +127,7 @@ def preview(
             configuration,
             session.targets,
             session.edits,
+            session.set_targets,
         )
 
 

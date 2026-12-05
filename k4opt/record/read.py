@@ -54,6 +54,7 @@ from k4opt.problem.models import (
     MetricRef,
     ProblemSpec,
     Stage,
+    canonical_reference,
     essential,
 )
 from k4opt.problem.plan import (
@@ -808,6 +809,7 @@ def _results(
         for key in ("compact", "manifest"):
             _in_run(geometry.get(key), GEOMETRY.name, f"geometry: {key}")
         _check_changes(spec, configuration, geometry.get("changes"))
+        _check_set(spec, geometry)
         geometry_result = TaskResult(GEOMETRY, DONE)
     elif status == Status.FAILED:  # it ran out of time, or its worker died: nothing was made
         message = geometry.get("message")
@@ -852,11 +854,53 @@ _MADE = (
     "fingerprint",
     "source_root",
     "changes",
+    "set",
     "externals",
     "candidate_externals",
     "candidate_files",
 )
 """What the record of a geometry that was made holds, of what it made and reads."""
+
+
+def _check_set(spec: ProblemSpec, geometry: Mapping[str, object]) -> None:
+    """What a record's geometry wrote for the problem's ``geometry.set`` (``set``, absent for a
+    problem without one): one entry for each of its values, in its order, of the target it names
+    (in the canonical form a geometry looks it up by), to the text it gives, each of an attribute
+    of its own. Where the attribute is and its unmodified value need the geometry: they are
+    checked against the session that made it, and across the records of a study."""
+    if not spec.geometry_set:
+        if "set" in geometry:
+            raise RecordError("geometry: set is recorded, but the problem has no geometry.set")
+        return
+    written = [
+        _mapping(entry, f"geometry: set[{index}]")
+        for index, entry in enumerate(_list(geometry.get("set"), "geometry: set"))
+    ]
+    if len(written) != len(spec.geometry_set):
+        raise RecordError(
+            f"geometry: it wrote {len(written)} value(s) for geometry.set, but the problem's "
+            f"geometry.set has {len(spec.geometry_set)}"
+        )
+    seen: dict[tuple[object, ...], int] = {}
+    for index, (entry, (reference, text)) in enumerate(
+        zip(written, spec.geometry_set.items(), strict=True)
+    ):
+        where = f"geometry: set[{index}]"
+        target = parse_reference(canonical_reference(reference)).text
+        expected = {"target": target, "new_value": text}
+        found = {key: entry.get(key) for key in expected}
+        if found != expected:
+            raise RecordError(
+                f"{where} is {found!r}, but the problem's geometry.set gives {expected!r}"
+            )
+        for key in ("file", "locator", "attribute"):
+            _text(entry.get(key), f"{where}.{key}")
+        if not isinstance(entry.get("old_value"), str):
+            raise RecordError(f"{where}.old_value must be a string, got {entry.get('old_value')!r}")
+        attribute = tuple(entry.get(key) for key in ("file", "locator", "attribute"))
+        if attribute in seen:
+            raise RecordError(f"{where} writes the attribute set[{seen[attribute]}] does")
+        seen[attribute] = index
 
 
 def _check_changes(spec: ProblemSpec, configuration: Configuration, value: object) -> None:

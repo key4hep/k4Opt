@@ -24,7 +24,14 @@ from typing import Any, cast
 
 from k4opt import ddsim, k4run
 from k4opt.errors import ConfigError
-from k4opt.geometry import AmbiguousTargetError, GeometrySource, TargetError
+from k4opt.geometry import (
+    AmbiguousTargetError,
+    Catalog,
+    GeometryError,
+    GeometrySource,
+    Override,
+    TargetError,
+)
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem._evaluators import _evaluators
 from k4opt.problem._fields import (
@@ -55,6 +62,7 @@ from k4opt.problem.models import (
     ProblemSpec,
     ResolvedProblem,
     Sample,
+    canonical_reference,
 )
 from k4opt.workspace import check_reference, find_root
 from k4opt.yamlio import Composed, Source, compose
@@ -156,39 +164,47 @@ def parse_problem(data: object, *, source: str | os.PathLike[str] | None = None)
 def _resolve_geometry(
     spec: ProblemSpec, problem_path: Path, root: Path, sources: tuple[Source, ...]
 ) -> ResolvedProblem:
-    """``spec`` with its geometry discovered once and every geometry destination resolved, each
-    to an attribute of its own."""
+    """``spec`` with its geometry discovered once, every value of ``geometry.set`` and every
+    geometry destination resolved, each to an attribute of its own: an attribute is either fixed
+    for every candidate or set by one parameter."""
     source = GeometrySource(spec.geometry)
     catalog = source.discover()
+    first: dict[tuple[str, str, str], str] = {}  # each attribute: who set it first
+    set_targets: list[GeometryParameter] = []
+    for reference in spec.geometry_set:
+        where = f"{problem_path}: geometry.set: {reference!r}"
+        target = _lookup(catalog, source, canonical_reference(reference), where)
+        attribute = (target.file, target.locator, target.attribute)
+        if attribute in first:
+            raise ProblemConfigError(
+                f"{where} selects attribute {target.attribute!r} of {target.locator} in "
+                f"{target.file}, which geometry.set {first[attribute]!r} sets already; "
+                "keep one of them"
+            )
+        first[attribute] = reference
+        set_targets.append(target)
+    owner = {attribute: f"geometry.set {by!r}" for attribute, by in first.items()}
     targets: list[GeometryParameter] = []
-    first: dict[tuple[str, str, str], str] = {}  # each attribute: the parameter that set it first
     for parameter, destination in spec.geometry_destinations:
         reference = destination.canonical_target
         where = f"{problem_path}: parameters.{parameter.name}.targets.geometry: {reference!r}"
-        try:
-            target = catalog.lookup(reference)
-        except AmbiguousTargetError as exc:
-            listing = "\n".join(
-                f"  - {c.file}:{c.line} (value {c.value!r})" for c in exc.candidates
-            )
-            raise ProblemConfigError(
-                f"{where} matches {len(exc.candidates)} attributes in different files and "
-                "cannot currently be selected unambiguously from the problem "
-                f"specification:\n{listing}"
-            ) from exc
-        except TargetError as exc:
-            raise ProblemConfigError(
-                f"{where} cannot be resolved in {source.compact}: {exc}"
-            ) from exc
+        target = _lookup(catalog, source, reference, where)
         attribute = (target.file, target.locator, target.attribute)
-        if attribute in first:
-            by = first[attribute]
+        if attribute in owner:
+            by = owner[attribute]
+            if by.startswith("geometry.set"):
+                raise ProblemConfigError(
+                    f"{where} selects attribute {target.attribute!r} of {target.locator} in "
+                    f"{target.file}, which {by} fixes for every candidate: an attribute is "
+                    "either fixed in geometry.set or varied by a parameter; remove it from one "
+                    "of them"
+                )
             whom = "this parameter" if by == parameter.name else f"parameters.{by}"
             raise ProblemConfigError(
                 f"{where} selects attribute {target.attribute!r} of {target.locator} in "
                 f"{target.file}, which {whom} sets already"
             )
-        first[attribute] = parameter.name
+        owner[attribute] = parameter.name
         targets.append(target)
     defaults, unsettled = _defaults(spec, tuple(targets), problem_path)
     return ResolvedProblem(
@@ -201,7 +217,25 @@ def _resolve_geometry(
         sources,
         defaults,
         unsettled,
+        tuple(set_targets),
     )
+
+
+def _lookup(
+    catalog: Catalog, source: GeometrySource, reference: str, where: str
+) -> GeometryParameter:
+    """The one attribute of the geometry ``reference`` selects; ``where`` begins an error."""
+    try:
+        return catalog.lookup(reference)
+    except AmbiguousTargetError as exc:
+        listing = "\n".join(f"  - {c.file}:{c.line} (value {c.value!r})" for c in exc.candidates)
+        raise ProblemConfigError(
+            f"{where} matches {len(exc.candidates)} attributes in different files and "
+            "cannot currently be selected unambiguously from the problem "
+            f"specification:\n{listing}"
+        ) from exc
+    except TargetError as exc:
+        raise ProblemConfigError(f"{where} cannot be resolved in {source.compact}: {exc}") from exc
 
 
 # a number, then its unit if any: what a geometry holds of a parameter with default: geometry
@@ -280,7 +314,7 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     name = _optional_text(top, "name", "")
     if name is None and source is not None:
         name = source.stem
-    geometry = _text(top["geometry"], "geometry")
+    geometry, geometry_set = _geometry(top["geometry"])
     # each section on its own first, then the parameters' destinations against the samples and
     # evaluators, and the stages' options with what the parameters set
     declared = _parameters(top["parameters"])
@@ -299,11 +333,60 @@ def _parse(data: object, source: Path | None) -> ProblemSpec:
     return ProblemSpec(
         name=name,
         geometry=geometry,
+        geometry_set=geometry_set,
         parameters=parameters,
         samples=samples,
         evaluators=evaluators,
         timeout=_seconds(top["timeout"], "timeout") if "timeout" in top else None,
     )
+
+
+def _geometry(value: object) -> tuple[str, dict[str, str]]:
+    """The ``geometry`` of a problem: the compact file it starts from, and what ``set`` writes into
+    it for every candidate, the text of each attribute by its reference, in document order.
+
+    ``geometry`` is the compact file alone, or ``{file, set}``. A value of ``set`` is written as
+    it is (a DD4hep expression is evaluated by DD4hep, never by k4opt); ``true``/``false`` and
+    integers are written as YAML gives them, a fractional number is refused since it has no unit
+    and DD4hep would read it in its own (``2.5*mm`` says what it means)."""
+    if not isinstance(value, Mapping):
+        return _text(value, "geometry"), {}
+    entry = _mapping(value, "geometry", ("file", "set"), ("file",))
+    compact = _text(entry["file"], "geometry.file")
+    if "set" not in entry:
+        return compact, {}
+    written = entry["set"]
+    if not isinstance(written, Mapping):
+        raise _fail(
+            "geometry.set",
+            "must map the reference of each attribute (as k4opt geometry inspect prints it) to "
+            f"the text written there, got {type(written).__name__} {_show(written)}",
+        )
+    values: dict[str, str] = {}
+    for reference, text in written.items():
+        path = f"geometry.set.{reference}"
+        if not isinstance(reference, str):
+            raise _fail(
+                "geometry.set", f"keys must be references (strings), got {_show(reference)}"
+            )
+        if isinstance(text, bool):
+            text = "true" if text else "false"
+        elif isinstance(text, int):
+            text = str(text)
+        elif isinstance(text, float):
+            raise _fail(
+                path,
+                f"{text!r} has no unit, and DD4hep would read it in its own; write the value as "
+                f"text with its unit, e.g. '{text!r}*mm', or as an expression",
+            )
+        text = _text(text, path)
+        try:
+            # the reference's syntax and XML-valid text
+            Override(target=canonical_reference(reference), value=text)
+        except GeometryError as exc:
+            raise _fail(path, str(exc)) from None
+        values[reference] = text
+    return compact, values
 
 
 def _check_paths(samples: Mapping[str, Sample]) -> None:

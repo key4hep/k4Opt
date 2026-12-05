@@ -503,6 +503,10 @@ def check_record(
             raise OptimizationError(
                 f"{where} changed other attributes of the geometry than the study's parameters set"
             )
+        if _get(summary, "geometry", "set") != study["geometry"].get("set"):
+            raise OptimizationError(
+                f"{where} wrote other values into the geometry than the study's geometry.set"
+            )
         externals = _get(summary, "geometry", "externals")
         if externals is None or _contents(externals) != _contents(study["geometry"]["externals"]):
             raise OptimizationError(
