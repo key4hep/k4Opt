@@ -88,6 +88,7 @@ def test_a_study_with_the_geometry_fixed_searches_the_rest_and_simulates_once(
         "searched": ["x"],
         "fixed": {RADIUS: 300.0},
         "replicate": 0,
+        "path": [],
         "parent": None,
     }
     assert list(document["strategy"]["distributions"]) == ["x"]  # what the sampler searches
@@ -125,7 +126,7 @@ def test_the_command_line_runs_a_study_file_that_fixes_a_parameter(
     from tests.support.evaluators import CANDIDATE_CHECK, CELL_COUNT
 
     simulation.install(monkeypatch)
-    study = write_study(two_parameters, settings={"seed": 1}, fixed={RADIUS: 320.0})
+    study = write_study(two_parameters, seed=1, fixed={RADIUS: 320.0})
     out, err = io.StringIO(), io.StringIO()
     argv = ["optimize", str(study), "--evaluator", f"test.cell_count={CELL_COUNT}"]
     argv += ["--evaluator", f"test.candidate_check={CANDIDATE_CHECK}"]

@@ -26,6 +26,7 @@ from k4opt.optimization import (
 )
 from k4opt.optimization._config import recorded_study
 from k4opt.optimization._scope import StudyScope
+from k4opt.optimization._strategy import resolve
 from k4opt.problem import Criteria, Domain, Objective, read_problem
 from k4opt.problem.models import essential
 from tests.support.problems import document, optimization
@@ -92,8 +93,16 @@ def test_a_nested_study_has_its_levels_and_their_criteria(
     (objective,) = study.objectives
     assert objective.metric == "a.rms"
     cells, cut = Domain(range=(4.0, 8.0)), Domain(range=(0.1, 1.0))
+    optuna = StrategySpec("optuna")  # stated by default, and taken by the level below
     assert study.optimization == Level(
-        {"ecal_cell_size": cells}, inner=Level({"threshold": cut}, trials=5, objective=objective)
+        {"ecal_cell_size": cells},
+        inner=Level(
+            {"threshold": cut},
+            trials=5,
+            objective=objective,
+            strategy=replace(optuna, inherited=True),
+        ),
+        strategy=optuna,
     )
     assert [level.parameters for level in study.levels] == [
         {"ecal_cell_size": cells},
@@ -101,7 +110,6 @@ def test_a_nested_study_has_its_levels_and_their_criteria(
     ]
     assert study.all_domains == {"ecal_cell_size": cells, "threshold": cut}
     assert study.depth == 1
-    assert study.strategy == StrategySpec("optuna")  # stated by default
     # the study's one objective picks the best trial of each inner study, by default
     assert study.criteria(0) == Criteria(study.objectives, study.constraints)
     assert [c.metric for c in study.constraints] == ["a.cells"]
@@ -110,17 +118,28 @@ def test_a_nested_study_has_its_levels_and_their_criteria(
     for level in (2, -1, True, 1.0):  # True is no level 1
         with pytest.raises(ValueError, match="the study's levels are 0 to 1"):
             study.criteria(level)
-    assert study.recorded() == {
+    seeded = resolve(replace(study, optimization=_seeded(study.optimization, 7)))
+    top = dict(seeded.strategies[0].record or {})
+    assert (top["name"], top["seed"], top["drawn"], top["inherited"]) == ("optuna", 7, False, False)
+    assert dict(seeded.strategies[1].record or {}) == top | {"inherited": True}
+    assert seeded.recorded() == {
         "fixed": {},
         "objectives": [objective.to_dict()],
         "constraints": [c.to_dict() for c in study.constraints],
         "parameters": {"ecal_cell_size": {"range": [4.0, 8.0]}},
+        "strategy": top,
         "inner": {
             "parameters": {"threshold": {"range": [0.1, 1.0]}},
             "trials": 5,
             "objective": objective.to_dict(),
+            "strategy": top | {"inherited": True},
         },
     }
+
+
+def _seeded(level: Level, seed: int) -> Level:
+    """``level`` with the seed ``seed`` stated at its top."""
+    return replace(level, strategy=replace(level.strategy, seed=seed))
 
 
 def test_what_a_study_does_not_search_is_fixed_or_at_the_problems_default(
@@ -234,15 +253,55 @@ def test_strategies_and_their_settings(parse: Any) -> None:
             strategy={"name": "grid"},
         )
     )
-    assert grid.strategy == StrategySpec("grid") and grid.trials is None  # a grid's every point
-    optuna = parse(flat(strategy={"name": "optuna", "settings": {"seed": 3}}, trials=9))
-    assert (dict(optuna.strategy.settings), optuna.trials) == ({"seed": 3}, 9)
-    own = {"implementation": "strategies/mine.py:Mine", "settings": {"step": 0.1}}
+    assert grid.strategies == (StrategySpec("grid"),)
+    assert grid.trials is None and grid.budget(0) == 2  # a grid's every point
+    optuna = parse(flat(strategy={"name": "optuna", "seed": 3}, trials=9))
+    assert (optuna.strategies[0].seed, optuna.trials) == (3, 9)
+    assert parse(flat()).budget(0) is None  # the run is given its total: --trials
+    own = {"implementation": "strategies/mine.py:Mine", "seed": 5, "settings": {"step": 0.1}}
     custom = parse(flat(strategy=own))
-    assert custom.strategy.implementation is not None
-    assert custom.strategy.implementation.endswith("/strategies/mine.py:Mine")  # by the root
+    (stated,) = custom.strategies
+    assert stated.implementation is not None and stated.seeded
+    assert stated.implementation.endswith("/strategies/mine.py:Mine")  # by the root
+    assert (stated.seed, dict(stated.settings)) == (5, {"step": 0.1})
     package = parse(flat(strategy={"implementation": "pkg.mod:Mine"}))
-    assert package.strategy.implementation == "pkg.mod:Mine"
+    assert package.strategies[0].implementation == "pkg.mod:Mine"
+
+
+def test_each_level_states_its_strategy_or_takes_the_one_above_whole(
+    parse: Any, problem: dict[str, Any], nested: dict[str, Any]
+) -> None:
+    cut = copy.deepcopy(THRESHOLD)
+    cut["targets"] = {"evaluators": {"calo.single_particle_shower": "cut"}}
+    problem["parameters"]["cut"] = cut
+    own = {"implementation": "pkg.mod:Mine", "seed": 4, "settings": {"step": 0.1}}
+    nested["optimization"]["strategy"] = own
+    nested["optimization"]["inner"]["inner"] = {
+        "parameters": {"cut": {"values": [0.1, 0.2, 0.3]}},
+        "strategy": {"name": "grid"},
+    }
+    study = parse(nested)
+    top, middle, bottom = study.strategies
+    # left out: the level above's whole, settings and seed; stated: replaced, nothing merged
+    assert middle == replace(top, inherited=True)
+    assert (middle.seed, dict(middle.settings)) == (4, {"step": 0.1})
+    assert bottom == StrategySpec("grid") and not bottom.settings
+    # a grid without trials runs every point; the levels that state trials run so many
+    assert [study.budget(level) for level in range(3)] == [None, 5, 3]
+    nested["optimization"]["inner"]["inner"]["trials"] = 2  # a limited grid
+    assert parse(nested).budget(2) == 2
+    # a level below a grid takes the grid, and so must search finite domains
+    nested["optimization"]["strategy"] = {"name": "optuna"}
+    nested["optimization"]["inner"]["strategy"] = {"name": "grid"}
+    del nested["optimization"]["inner"]["inner"]["strategy"]
+    reject(
+        parse, nested, "optimization.inner.parameters.threshold: this level is searched by a grid"
+    )
+    nested["optimization"]["inner"]["parameters"] = {"threshold": {"values": [0.5, 1.0]}}
+    assert parse(nested).strategies[1:] == (
+        StrategySpec("grid"),
+        StrategySpec("grid", inherited=True),
+    )
 
 
 def _level(**update: Any) -> Callable[[dict[str, Any]], None]:
@@ -302,13 +361,29 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
         "(gamma/calo.single_particle_shower/simulation/a.rms)",
     ),
     "an unknown key": (_inner(sampler="tpe"), "optimization.inner"),
-    "a strategy of each level": (
+    "a grid of an interval below": (
         _inner(strategy={"name": "grid"}),
-        "optimization.inner.strategy: a strategy of each level of its own is still to come (#95)",
+        "optimization.inner.parameters.threshold: this level is searched by a grid",
     ),
-    "a strategy of one's own with levels": (
-        _level(strategy={"implementation": "pkg.mod:Mine"}),
-        "optimization.strategy: a strategy of one's own runs a study without inner levels",
+    "no inner trials of a strategy of one's own": (
+        lambda d: (
+            d["optimization"]["inner"].pop("trials")
+            and d["optimization"]["inner"].update(strategy={"implementation": "pkg.mod:Mine"})
+        ),
+        "optimization.inner: missing trials: how many trials each study of this level runs",
+    ),
+    "a seed of a grid": (
+        _inner(strategy={"name": "grid", "seed": 1}),
+        "optimization.inner.strategy.seed: a grid draws nothing at random: it takes no seed",
+    ),
+    "a seed as a setting": (
+        _level(strategy={"name": "optuna", "settings": {"seed": 1}}),
+        "optimization.strategy.settings: the strategy optuna takes no settings, got ['seed'] "
+        "(its seed is the strategy's seed:, beside its name)",
+    ),
+    "an unknown key of a strategy": (
+        _inner(strategy={"name": "optuna", "sampler": "tpe"}),
+        "optimization.inner.strategy: unknown key(s) ['sampler']",
     ),
     "both a name and an implementation": (
         _level(strategy={"name": "grid", "implementation": "pkg.mod:Mine"}),
@@ -317,19 +392,20 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "an unknown strategy": (_level(strategy={"name": "cmaes"}), "optimization.strategy.name"),
     "an unknown setting": (
         _level(strategy={"name": "optuna", "settings": {"sampler": "tpe"}}),
-        "unknown setting(s) ['sampler'] of the strategy optuna",
+        "the strategy optuna takes no settings, got ['sampler']",
     ),
     "a grid of settings": (
         _level(strategy={"name": "grid", "settings": {"values": {}}}),
-        "unknown setting(s) ['values'] of the strategy grid; it takes no settings",
+        "the strategy grid takes no settings, got ['values']",
     ),
     "a grid of an interval": (
         _level(strategy={"name": "grid"}),
-        "optimization.parameters.ecal_cell_size: a grid takes each value of a finite domain",
+        "optimization.parameters.ecal_cell_size: this level is searched by a grid, which takes "
+        "each value of a finite domain",
     ),
     "a seed out of range": (
-        _level(strategy={"name": "optuna", "settings": {"seed": 2**32}}),
-        "optimization.strategy.settings.seed: must be in [0, 2**32)",
+        _level(strategy={"name": "optuna", "seed": 2**32}),
+        "optimization.strategy.seed: must be in [0, 2**32)",
     ),
     "an implementation going up": (
         lambda d: d["optimization"].update(strategy={"implementation": "../s.py:S"}),
@@ -439,7 +515,7 @@ def test_a_study_reads_no_code_of_its_problem_or_strategy(
     (tmp_path / "study.yaml").write_text(yaml.safe_dump(study), encoding="utf-8")
     from k4opt.cli import main
 
-    assert load_study(tmp_path / "study.yaml").strategy.custom
+    assert load_study(tmp_path / "study.yaml").strategies[0].custom
     import io
 
     out, err = io.StringIO(), io.StringIO()
@@ -516,18 +592,19 @@ def test_a_default_the_geometry_gives_is_held_once_known_and_checked(
 
 
 def test_a_recorded_study_holds_every_parameter_once(parse: Any, nested: dict[str, Any]) -> None:
-    study = parse(nested)
+    study = resolve(parse(nested))
     recorded = study.recorded()
-    assert recorded_study(study.problem, recorded, {"name": "optuna"}) == replace(
-        study, strategy=StrategySpec("optuna"), problem_path=None, problem_root=None, root=None
-    )
+    read = recorded_study(study.problem, recorded)
+    assert read.recorded() == recorded
+    assert [s.kind for s in read.strategies] == ["optuna", "optuna"]
+    assert [s.seed for s in read.strategies] == [s.seed for s in study.strategies]
     twice = copy.deepcopy(recorded)
     twice["parameters"] = {"threshold": {"range": [0.1, 1.0]}}  # searched by both levels
     with pytest.raises(StudyConfigError, match=re.escape("is in optimization.parameters already")):
-        recorded_study(study.problem, twice, {"name": "optuna"})
+        recorded_study(study.problem, twice)
     held_and_searched = copy.deepcopy(recorded) | {"fixed": {"threshold": 0.5}}
     with pytest.raises(StudyConfigError, match=re.escape("is in fixed already")):
-        recorded_study(study.problem, held_and_searched, {"name": "optuna"})
+        recorded_study(study.problem, held_and_searched)
     # a parameter neither searched nor held: a study without trials holds none that says so
     flat_record = copy.deepcopy(recorded)
     del flat_record["inner"]
@@ -535,7 +612,7 @@ def test_a_recorded_study_holds_every_parameter_once(parse: Any, nested: dict[st
         StudyConfigError,
         match=re.escape("threshold is neither searched by a level nor held by the study"),
     ):
-        recorded_study(study.problem, flat_record, {"name": "optuna"})
+        recorded_study(study.problem, flat_record)
 
 
 def test_a_study_read_against_a_relative_root_does_not_follow_the_working_directory(
@@ -552,7 +629,7 @@ def test_a_study_read_against_a_relative_root_does_not_follow_the_working_direct
     monkeypatch.chdir(elsewhere)  # what a caller may do between reading a study and running it
     assert study.root == study.problem_root == space
     assert study.problem_path == space / "problem.yaml"
-    assert study.strategy.implementation == f"{space / 'strategies' / 'mine.py'}:Mine"
+    assert study.strategies[0].implementation == f"{space / 'strategies' / 'mine.py'}:Mine"
     for path in (study.root, study.problem_root, study.problem_path):
         assert path is not None and path.is_absolute() and path.exists()
 
@@ -562,30 +639,31 @@ def test_an_inner_study_holds_what_it_inherits_in_the_domain_of_the_level_above(
 ) -> None:
     study = parse(nested)  # the cell size searched in [4, 8] above the threshold
     parent = {"study": "top", "trial": 0}
-    assert StudyScope.of(study, {"ecal_cell_size": 5.0}, level=1, parent=parent).fixed == {
-        "ecal_cell_size": 5.0
-    }
+    assert StudyScope.of(
+        study, {"ecal_cell_size": 5.0}, level=1, parent=parent, path=(0,)
+    ).fixed == {"ecal_cell_size": 5.0}
     # a value the parameter takes, but no candidate of the level above could have given it
     with pytest.raises(
         OptimizationError,
         match=re.escape("fixed: ecal_cell_size: 100.0 is outside the range [4.0, 8.0]"),
     ):
-        StudyScope.of(study, {"ecal_cell_size": 100.0}, level=1, parent=parent)
+        StudyScope.of(study, {"ecal_cell_size": 100.0}, level=1, parent=parent, path=(0,))
 
 
 def test_a_recorded_study_runs_a_strategy_of_a_kind_k4opt_has(
     parse: Any, nested: dict[str, Any]
 ) -> None:
-    study = parse(nested)
+    study = resolve(parse(nested))
     recorded = study.recorded()
-    # a strategy of one's own runs no study with levels, recorded or authored
-    with pytest.raises(StudyConfigError, match="a strategy of one's own runs a study without"):
-        recorded_study(study.problem, recorded, {"name": "custom", "class": "mine:Mine"})
-    flat_study = parse(flat())
-    assert recorded_study(flat_study.problem, flat_study.recorded(), {"name": "custom"})
-    for named in ({"name": "annealing"}, {}, None):
-        with pytest.raises(StudyConfigError, match="is no strategy k4opt runs"):
-            recorded_study(study.problem, recorded, named)
+    for named in ({"name": "annealing"}, {}, None, {"name": "optuna"}):
+        broken = copy.deepcopy(recorded)
+        broken["inner"]["strategy"] = named
+        with pytest.raises(StudyConfigError, match=r"optimization\.inner\.strategy: "):
+            recorded_study(study.problem, broken)
+    drawn = copy.deepcopy(recorded)
+    drawn["strategy"]["seed"] = 2**32
+    with pytest.raises(StudyConfigError, match=re.escape("is no seed in [0, 2**32)")):
+        recorded_study(study.problem, drawn)
 
 
 @pytest.mark.parametrize("value", [False, 0, []])

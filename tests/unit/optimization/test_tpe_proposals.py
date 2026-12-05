@@ -151,7 +151,7 @@ def test_tpe_proposes_as_its_ledger_drives_it_with_trials_ending_out_of_order_an
     monkeypatch.setenv("PYTEST_K4OPT_PROBE", json.dumps(told))
     output, seed = tmp_path / "s", 5
     reference = f"{tmp_path / 'evaluators' / 'probe.py'}:Probe"
-    study = write_study(problem, strategy="optuna", settings={"seed": seed})
+    study = write_study(problem, strategy="optuna", seed=seed)
     given = f"test.trade_off={reference}"
     command = [
         *(sys.executable, "-m", "k4opt", "optimize", str(study), "--evaluator", given),

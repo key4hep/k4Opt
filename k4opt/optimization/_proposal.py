@@ -121,15 +121,18 @@ class Feedback:
 @dataclass(frozen=True, slots=True)
 class StudyContext:
     """What a strategy of one's own is made with of the study it proposes for: the study's
-    ``study`` id (the same whenever it opens: to name what the strategy keeps elsewhere, or to
-    derive a seed), the ``parameters`` it searches, in problem order, as the problem defines them
+    ``study`` id (the same whenever it opens: to name what the strategy keeps elsewhere), the
+    ``parameters`` it searches, in problem order, as the problem defines them
     (kind, unit, title, what each sets, a categorical one's choices), the search domain of each
     (``domains``, by name: :class:`~k4opt.problem.Domain`, ``range`` or ``values``), the values
     every trial has (``fixed``: those the study holds, the problem's defaults of the others and,
     below the top, those of the trial it was started for), the ``objectives`` its trials are judged
     by (label, direction, title), in the order of :attr:`Feedback.values`, its ``constraints`` and
-    the name of each of their limits, as :attr:`Feedback.constraints` names them (``limits``).
-    Read-only, and no document or optimizer's type: the problem and the study are not the
+    the name of each of their limits, as :attr:`Feedback.constraints` names them (``limits``),
+    and the study's ``seed``, in [0, 2**32): derived from its level's (the study file's
+    ``seed:``, or one drawn) and the trials that lead to the study from the top, so that each
+    study of a level draws other random numbers, and the same study file gives the same ones
+    again. Read-only, and no document or optimizer's type: the problem and the study are not the
     strategy's."""
 
     study: str
@@ -139,10 +142,11 @@ class StudyContext:
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...]
     limits: tuple[str, ...]
+    seed: int = 0
 
     @classmethod
-    def of(cls, scope: StudyScope, study: str) -> StudyContext:
-        """The context of the study ``study`` of ``scope``."""
+    def of(cls, scope: StudyScope, study: str, seed: int = 0) -> StudyContext:
+        """The context of the study ``study`` of ``scope``, whose seed is ``seed``."""
         declared = {parameter.name: parameter for parameter in scope.spec.parameters}
         criteria = scope.criteria
         return cls(
@@ -153,6 +157,7 @@ class StudyContext:
             criteria.objectives,
             criteria.constraints,
             tuple(scope.limit_names),
+            seed,
         )
 
 

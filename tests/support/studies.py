@@ -29,16 +29,16 @@ def split(
     settings: Mapping[str, Any] | None = None,
     grid: Mapping[str, Sequence[Any]] | None = None,
     fixed: Mapping[str, Any] | None = None,
+    seed: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The problem and the study a test's one-document notation stands for: a problem document
     that also holds what a study says (each parameter's ``range``, the ``objectives`` and
     ``constraints``, an ``optimization`` block of levels that list their parameters, evaluators
     as a list with ``name``/``as``, ``version`` kept as the version expected), split as a user
-    writes them. ``strategy`` (a name
-    or a reference), its ``settings``, ``grid`` values (finite domains of those parameters) and
-    ``fixed`` values are the study's; without levels, the study searches every parameter not
-    fixed. Returns ``(problem, study)`` documents; the study's ``problem`` is left to the
-    caller."""
+    writes them. ``strategy`` (a name or a reference), its ``settings`` and ``seed``, ``grid``
+    values (finite domains of those parameters) and ``fixed`` values are the study's; without
+    levels, the study searches every parameter not fixed. Returns ``(problem, study)``
+    documents; the study's ``problem`` is left to the caller."""
     problem = copy.deepcopy(dict(document))
     domains: dict[str, dict[str, Any]] = {}
     for name, parameter in problem.get("parameters", {}).items():
@@ -93,12 +93,14 @@ def split(
     constraints = problem.pop("constraints", None)
     if constraints:
         top["constraints"] = constraints
-    if strategy is not None or settings or grid:
+    if strategy is not None or settings or grid or seed is not None:
         stated: dict[str, Any] = {}
         if strategy is not None and ":" in strategy:
             stated["implementation"] = strategy
         else:
             stated["name"] = strategy or ("grid" if grid else "optuna")
+        if seed is not None:
+            stated["seed"] = seed
         if settings:
             stated["settings"] = dict(settings)
         top["strategy"] = stated
@@ -119,6 +121,7 @@ def write_study(
     settings: Mapping[str, Any] | None = None,
     grid: Mapping[str, Sequence[Any]] | None = None,
     fixed: Mapping[str, Any] | None = None,
+    seed: int | None = None,
 ) -> Path:
     """The study file of the one-document study in the file ``path`` (:func:`split`): the
     problem written beside it as ``<stem>.problem.yaml``, the study as ``<stem>.study.yaml``, in
@@ -126,7 +129,9 @@ def write_study(
     file of one's own is named by its absolute path, made relative to that directory when it is
     in it, and copied into it when it is not (a study's code is of its workspace)."""
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    problem, study = split(document, strategy=strategy, settings=settings, grid=grid, fixed=fixed)
+    problem, study = split(
+        document, strategy=strategy, settings=settings, grid=grid, fixed=fixed, seed=seed
+    )
     problem_path = path.with_name(f"{path.stem}.problem.yaml")
     problem_path.write_text(yaml.safe_dump(problem, sort_keys=False), encoding="utf-8")
     study["problem"] = problem_path.name
@@ -210,15 +215,15 @@ def optimize_problem(
     if more is not None:
         trials = proposed(output) + more
     settings: dict[str, Any] = dict(strategy_settings or {})
-    if seed is not None:
-        settings["seed"] = seed
     named = strategy
     if isinstance(strategy, type):
         named = str(source_of(strategy).get("reference"))
     path = Path(problem)
     study_file = path.with_name(f"{path.stem}.study.yaml")
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    given = named is not None or settings or grid is not None or fixed is not None
+    given = (
+        named is not None or settings or grid is not None or fixed is not None or seed is not None
+    )
     if rest.get("resume") and not given and study_file.is_file():
         # the study as the test writes it now, with the strategy it was made with, the values it
         # held and the grid values it was given (values of a parameter the test gives a range)
@@ -238,7 +243,9 @@ def optimize_problem(
             now["optimization"]["strategy"] = kept["strategy"]
         study_file.write_text(yaml.safe_dump(now, sort_keys=False), encoding="utf-8")
     else:
-        study_file = write_study(path, strategy=named, settings=settings, grid=grid, fixed=fixed)
+        study_file = write_study(
+            path, strategy=named, settings=settings, grid=grid, fixed=fixed, seed=seed
+        )
     bound = bindings_of(document, implementations)
     return optimize(load_study(study_file), output, trials=trials, implementations=bound, **rest)
 
@@ -419,33 +426,33 @@ def study_of(
     whose ``optimization`` and ``fixed`` are as a study file writes them, checked as
     :func:`~k4opt.optimization.load_study` checks them; it names no file, so it is inspected, not
     run. A strategy file of one's own is read against ``root``."""
-    from k4opt.optimization import StrategySpec, StudySpec
-    from k4opt.optimization._config import _check, _effective, _fixed, _strategy, _top
+    from k4opt.optimization import StudySpec
+    from k4opt.optimization._config import _check, _effective, _fixed, _top
 
-    raw = dict(optimization)
-    stated = raw.pop("strategy", None)
-    strategy = StrategySpec("optuna") if stated is None else _strategy(stated, root or Path("/"))
-    level, objectives, constraints = _top(raw, problem)
+    level, objectives, constraints = _top(dict(optimization), problem, root=root or Path("/"))
     held, pending = _effective(problem, level, _fixed(problem, dict(fixed or {}), "fixed"))
-    study = StudySpec(problem, level, objectives, constraints, strategy, held, pending=pending)
+    study = StudySpec(problem, level, objectives, constraints, held, pending=pending)
     _check(study, "fixed")
     return study
 
 
 def recorded_parts(document: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     """The problem of the one-document study ``document`` and what ``study.json`` records of its
-    study (``optimization``, ``scope`` and its strategy, Optuna), for a
+    study (``optimization``, ``scope`` and its strategy, Optuna seeded with 1), for a
     :class:`~k4opt.optimization.StudyResults` a test makes by hand."""
     from k4opt.optimization._scope import StudyScope
+    from k4opt.optimization._strategy import node_record, resolve
     from k4opt.problem import parse_problem
 
-    problem, study = split(document)
+    problem, study = split(document, seed=1)
     spec = parse_problem(problem)
-    searched = study_of(spec, study["optimization"])
+    searched = resolve(study_of(spec, study["optimization"]))
+    scope = StudyScope.of(searched)
+    level = searched.strategies[0].record
     return spec, {
         "optimization": searched.recorded(),
-        "scope": StudyScope.of(searched).to_dict(),
-        "strategy": {"name": "optuna"},
+        "scope": scope.to_dict(),
+        "strategy": node_record(level, scope),
     }
 
 
@@ -453,3 +460,39 @@ def budget(trials: int, resume: bool) -> dict[str, int]:
     """What :func:`optimize_problem` is given for ``trials`` new trials: the total for a new
     study, as many more than the study has for a resume."""
     return {"more": trials} if resume else {"trials": trials}
+
+
+SAMPLER = {
+    "name": "TPESampler",
+    "n_startup_trials": 10,
+    "constant_liar": True,
+    "seeding": "per session, from the seed and the number of trials",
+}
+"""What a study records of Optuna's sampler, but its seed (``_optuna.sampler``), for the tests
+that run where Optuna is not installed (the dashboard's)."""
+
+
+def offline(study: Any, version: str = "5.1.0", seed: int = 1) -> Any:
+    """``study`` with each level's strategy resolved as :func:`~k4opt.optimization._strategy.
+    resolve` would, without importing Optuna (Optuna ``version``; a seed the study leaves out
+    is ``seed``): what a test that records a study by hand, where Optuna may be missing, needs."""
+    records: list[dict[str, Any]] = []
+    for strategy in study.strategies:
+        if strategy.inherited:
+            records.append(records[-1] | {"inherited": True})
+        elif strategy.kind == "grid":
+            records.append({"name": "grid", "inherited": False})
+        else:
+            assert strategy.kind == "optuna", strategy
+            drawn = strategy.seed is None
+            records.append(
+                {
+                    "name": "optuna",
+                    "version": version,
+                    "sampler": dict(SAMPLER),
+                    "seed": seed if drawn else strategy.seed,
+                    "drawn": drawn,
+                    "inherited": False,
+                }
+            )
+    return study.resolved(records)

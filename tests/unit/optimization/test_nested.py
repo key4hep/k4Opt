@@ -38,6 +38,11 @@ SEEN = {
 
 @pytest.fixture
 def nested(write_problem: Callable[..., Path]) -> Path:
+    """The problem of :func:`nested_problem`."""
+    return nested_problem(write_problem)
+
+
+def nested_problem(write_problem: Callable[..., Path]) -> Path:
     """The radius of the geometry at the top, compared by the cells of the simulation; for each
     radius, three trials of the setting ``x`` of ``test.candidate_check``, tuned by its metric
     ``seen``, which no objective of the problem names, and which reads no stage."""
@@ -595,8 +600,12 @@ def test_an_inner_study_whose_making_was_cut_short_is_no_error_and_is_made_on_re
     simulation.install(monkeypatch)
     output = tmp_path / "s"
 
-    def stopping(*args: Any) -> Any:
-        raise Stop
+    opening = tree.open_ledger
+
+    def stopping(directory: Path, document: Any, *args: Any) -> Any:
+        if document["scope"]["level"] > 0:  # the inner study's: its study.json written
+            raise Stop
+        return opening(directory, document, *args)
 
     with monkeypatch.context() as patched:
         patched.setattr(tree, "open_ledger", stopping)  # its study.json written, no ledger
@@ -643,13 +652,10 @@ def test_an_inner_study_runs_the_strategy_its_parent_derives_or_is_refused(
             recorded["sampler"]["seed"] = 7
 
     _restrategize(inner, change)
-    message = "is not the strategy its parent's gives it"
-    if strategy == "grid":  # on its own, a grid is the one its domains make, and this is not
-        message = f"{message}|is not the one its values make for the study"
-        with pytest.raises(OptimizationError, match="is not the one its values make"):
-            load_results(inner)
-    else:
-        load_results(inner)  # on its own, it holds together
+    message = "is not its level's"
+    # on its own too: its strategy is not the one its level's gives it, for its path
+    with pytest.raises(OptimizationError, match=message):
+        load_results(inner)
     with pytest.raises(OptimizationError, match=message):
         run(nested, output, 0, strategy, resume=True)
     # a tree that ended reads back, and its JSON form, only with each inner study's own
@@ -1017,9 +1023,9 @@ def test_a_middle_level_shares_what_only_its_own_plan_reads(
     nested.write_text(yaml.safe_dump(document))
     spec = load_study(write_study(nested))
     # the deepest level simulates gamma, which z reaches: its trials share nothing
-    assert not tree._shares(StudyScope.of(spec, {RADIUS: 450.0, "x": 1.5}, level=2))
+    assert not tree._shares(StudyScope.of(spec, {RADIUS: 450.0, "x": 1.5}, level=2, path=(0, 0)))
     # the middle level's own candidates simulate pion, which neither x nor z reaches
-    assert tree._shares(StudyScope.of(spec, {RADIUS: 450.0}, level=1))
+    assert tree._shares(StudyScope.of(spec, {RADIUS: 450.0}, level=1, path=(0,)))
 
 
 def test_a_resumed_inner_study_that_shares_a_stage_is_held_back_again(
@@ -1032,14 +1038,15 @@ def test_a_resumed_inner_study_that_shares_a_stage_is_held_back_again(
         with pytest.raises(Stop):
             run(shared, output, 1)
     (output / ".lock").unlink(missing_ok=True)
-    made, held = tree.Tree._node, []
+    made, held = tree.Tree._commit, []
 
-    def watched(self: tree.Tree, study: Any, *args: Any, **kwargs: Any) -> Any:
-        node = made(self, study, *args, **kwargs)
+    def watched(self: tree.Tree, validated: Any, *args: Any, **kwargs: Any) -> Any:
+        node = made(self, validated, *args, **kwargs)
+        study = node.study
         held.append((study.scope.level, len(study.ledger.ledger.entries), node.held))
         return node
 
-    monkeypatch.setattr(tree.Tree, "_node", watched)
+    monkeypatch.setattr(tree.Tree, "_commit", watched)
     study = run(shared, output, 0, resume=True)
     assert study.trials[0].status == "valid"
     by_level = {level: (trials, flag) for level, trials, flag in held}

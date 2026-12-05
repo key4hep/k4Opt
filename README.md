@@ -148,7 +148,7 @@ optimization:
   objectives:
     - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
     - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
-  strategy: {name: optuna, settings: {seed: 42}}
+  strategy: {name: optuna, seed: 42}
   trials: 30
 ```
 

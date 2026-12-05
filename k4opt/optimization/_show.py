@@ -17,6 +17,7 @@ from typing import Any, TextIO, cast
 
 from k4opt.optimization._render import _counts, _paint, _value
 from k4opt.optimization._results import StudyResults, TrialResult
+from k4opt.optimization._spec import recorded_strategies
 from k4opt.optimization._strategy import describe
 from k4opt.optimization._study import INNER_NAME, trial_directory
 from k4opt.problem import Domain, MetricRef, Parameter, ProblemSpec
@@ -140,6 +141,13 @@ def _front_line(trial: TrialResult, results: StudyResults, style: Style) -> str:
     return f"trial {trial.number}:  " + "  ".join(candidate + objectives)
 
 
+def _level_strategy(record: object) -> str:
+    """The strategy of a level below, for a person, and whether the study file left it to the
+    level above."""
+    inherited = isinstance(record, Mapping) and record.get("inherited") is True
+    return describe(record) + (", as the level above" if inherited else "")
+
+
 def render_results(results: StudyResults, out: TextIO, *, color: bool = False) -> None:
     """Print what the study optimizes, how its trials ended and its Pareto front."""
     style = Style(color)
@@ -152,6 +160,17 @@ def render_results(results: StudyResults, out: TextIO, *, color: bool = False) -
     if results.exhausted:
         strategy += ", exhausted: it has nothing more to propose"
     _print(out, style, "strategy", [strategy])
+    below = recorded_strategies(results.document.get("optimization"))[results.scope.level + 1 :]
+    if below:  # each level below searched by its own, as the study records it
+        _print(
+            out,
+            style,
+            "below",
+            [
+                printable(f"level {results.scope.level + 1 + n}: {_level_strategy(record)}")
+                for n, record in enumerate(below)
+            ],
+        )
     fixed, domains = results.scope.fixed, results.study.all_domains
     parameters = [
         f"{printable(p.name)}  "

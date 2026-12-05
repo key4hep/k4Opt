@@ -66,7 +66,11 @@ def test_a_study_of_each_level_fixes_the_values_of_the_levels_above() -> None:
         {"pitch": 0.5},
     )
     middle = StudyScope.of(
-        study, {"pitch": 0.5, "ecal_cell_size": 5.0}, level=1, parent={"study": "a", "trial": 3}
+        study,
+        {"pitch": 0.5, "ecal_cell_size": 5.0},
+        level=1,
+        parent={"study": "a", "trial": 3},
+        path=(3,),
     )
     assert (middle.searched, middle.replicate, middle.criteria) == (
         ("threshold",),
@@ -74,14 +78,16 @@ def test_a_study_of_each_level_fixes_the_values_of_the_levels_above() -> None:
         study.criteria(1),
     )
     assert not middle.judging.diagnostics
-    assert dict(middle.parent or {}) == {"study": "a", "trial": 3}
+    assert dict(middle.parent or {}) == {"study": "a", "trial": 3} and middle.path == (3,)
     # without the cut, which the studies of the level below choose
     assert middle.candidate({"threshold": 0.5}) == {
         "ecal_cell_size": 5.0,
         "threshold": 0.5,
         "pitch": 0.5,
     }
-    last = StudyScope.of(study, {"threshold": 0.5, "pitch": 0.5, "ecal_cell_size": 5.0}, level=2)
+    last = StudyScope.of(
+        study, {"threshold": 0.5, "pitch": 0.5, "ecal_cell_size": 5.0}, level=2, path=(3, 0)
+    )
     assert (last.searched, last.replicate) == (("cut",), 0)
     assert list(last.fixed) == ["ecal_cell_size", "threshold", "pitch"]  # in problem order
     assert StudyScope.recorded(study, {"scope": last.to_dict()}) == last
@@ -111,12 +117,29 @@ def test_a_study_of_each_level_fixes_the_values_of_the_levels_above() -> None:
 )
 def test_what_a_scope_may_not_be(fixed: dict[str, Any], level: int, message: str) -> None:
     with pytest.raises(OptimizationError, match=message):
-        StudyScope.of(nested(), fixed, level=level)
+        StudyScope.of(nested(), fixed, level=level, path=(0,) * level)
+
+
+@pytest.mark.parametrize(
+    ("path", "parent"),
+    [
+        ((), None),
+        ((1, 2), None),
+        ((-1,), None),
+        ((True,), None),
+        ((2,), {"study": "a", "trial": 3}),
+    ],
+)
+def test_a_study_is_reached_by_a_trial_of_each_level_above(path: Any, parent: Any) -> None:
+    with pytest.raises(OptimizationError, match="path: a study of level 1 is reached by 1"):
+        StudyScope.of(
+            nested(), {"pitch": 0.5, "ecal_cell_size": 5.0}, level=1, path=path, parent=parent
+        )
 
 
 def test_a_recorded_scope_must_be_the_one_its_study_makes() -> None:
     study = nested()
-    scope = StudyScope.of(study, {"pitch": 0.5, "ecal_cell_size": 5.0}, level=1)
+    scope = StudyScope.of(study, {"pitch": 0.5, "ecal_cell_size": 5.0}, level=1, path=(4,))
     for change in (
         lambda d: d.update(replicate=0),
         lambda d: d.update(searched=["threshold", "cut"]),

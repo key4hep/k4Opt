@@ -6,7 +6,8 @@ every trial (``fixed``): it searches those of its level of the study's optimizat
 level below the top is started for a candidate of the levels above, whose values it fixes too.
 Its trials are judged by the criteria of its ``level`` (:meth:`StudySpec.criteria`) and
 evaluated as its ``replicate`` (:func:`~k4opt.problem.candidate.configure`), and a study started
-for a trial of another names it (``parent``). ``study.json`` records the scope under
+for a trial of another names it (``parent``) and the trial numbers that lead to it from the top
+(``path``), from which its strategy's seed is derived. ``study.json`` records the scope under
 ``scope``; the optimizer knows only the searched parameters, while every record holds the
 complete candidate (:meth:`StudyScope.candidate`).
 """
@@ -30,12 +31,15 @@ from k4opt.problem.plan import Judging
 class StudyScope:
     """One study of the study definition ``study``: at ``level`` (0 for the top), its parameters
     searched, those ``fixed`` held, started for the trial ``parent`` (``{"study": id, "trial":
-    n}``) of a study of the level above, if any. Made by :meth:`of`, which checks it."""
+    n}``) of a study of the level above, if any, reached from the top by the trial numbers
+    ``path`` (one for each level above it: ``()`` at the top). Made by :meth:`of`, which checks
+    it."""
 
     study: StudySpec
     level: int = 0
     fixed: Mapping[str, Scalar] = field(default_factory=lambda: FrozenMap({}))
     parent: Mapping[str, Json] | None = None
+    path: tuple[int, ...] = ()
 
     @classmethod
     def of(
@@ -45,6 +49,7 @@ class StudyScope:
         *,
         level: int = 0,
         parent: Mapping[str, Any] | None = None,
+        path: tuple[int, ...] = (),
     ) -> StudyScope:
         """The scope of a study of ``study`` at ``level`` that gives the parameters ``fixed``
         their value: those the study fixes (with their values), and every parameter of the levels
@@ -53,11 +58,13 @@ class StudyScope:
         for a level the study lacks, a value of the levels above missing, a value the study
         fixes otherwise or not at all, a parameter of this level or a level below, a value its
         parameter does not take, and a value inherited from a level above outside that level's
-        search domain."""
+        search domain, and a ``path`` that is not one trial number for each level above (the last
+        the ``parent``'s trial)."""
         try:
             study.check_level(level)
         except ValueError as exc:
             raise OptimizationError(str(exc)) from None
+
         given = dict(study.fixed if fixed is None else fixed)
         above = [name for each in study.levels[:level] for name in each.parameters]
         missing = [name for name in above if name not in given]
@@ -90,12 +97,22 @@ class StudyScope:
                         raise CandidateError(f"fixed: {exc}, the domain of a level above") from None
         except CandidateError as exc:
             raise OptimizationError(str(exc)) from None
+        if (
+            not isinstance(path, (tuple, list))
+            or len(path) != level
+            or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in path)
+            or (parent is not None and level > 0 and parent.get("trial") != path[-1])
+        ):
+            raise OptimizationError(
+                f"path: a study of level {level} is reached by {level} trial number(s), one of "
+                f"each level above, the last its parent's trial; not {path!r}"
+            )
         ordered = {p.name: given[p.name] for p in spec.parameters if p.name in given}
         plain = freeze(ordered, "fixed", OptimizationError)
         parent_json = None if parent is None else freeze(parent, "parent", OptimizationError)
         assert isinstance(plain, Mapping)
         assert parent_json is None or isinstance(parent_json, Mapping)
-        return cls(study, level, plain, parent_json)  # type: ignore[arg-type]  # scalars, checked
+        return cls(study, level, plain, parent_json, tuple(path))  # type: ignore[arg-type]
 
     @property
     def spec(self) -> ProblemSpec:
@@ -117,9 +134,10 @@ class StudyScope:
 
     @property
     def child_trials(self) -> int:
-        """How many trials each study of the level below runs (only of a :attr:`nested` scope)."""
-        trials = self.study.levels[self.level + 1].trials
-        assert trials is not None  # parse_study: every level below the top has them
+        """How many trials each study of the level below runs (only of a :attr:`nested` scope):
+        its ``trials``, or its grid's every point (:meth:`StudySpec.budget`)."""
+        trials = self.study.budget(self.level + 1)
+        assert trials is not None  # parse_study: every level below the top has them, or a grid
         return trials
 
     @property
@@ -171,6 +189,7 @@ class StudyScope:
             "fixed": thaw(self.fixed),
             "replicate": self.replicate,
             "parent": None if self.parent is None else thaw(self.parent),
+            "path": list(self.path),
         }
 
     @classmethod
@@ -181,9 +200,20 @@ class StudyScope:
         if not isinstance(recorded, Mapping):
             raise OptimizationError("study.json records no scope of the study")
         fixed, parent = recorded.get("fixed"), recorded.get("parent")
-        if not isinstance(fixed, Mapping) or not (parent is None or isinstance(parent, Mapping)):
+        path = recorded.get("path")
+        if (
+            not isinstance(fixed, Mapping)
+            or not (parent is None or isinstance(parent, Mapping))
+            or not isinstance(path, (list, tuple))
+        ):
             raise OptimizationError(f"study.json records no scope k4opt reads: {recorded!r}")
-        scope = cls.of(study, fixed, level=recorded.get("level"), parent=parent)  # type: ignore[arg-type]
+        scope = cls.of(
+            study,
+            fixed,
+            level=recorded.get("level"),  # type: ignore[arg-type]
+            parent=parent,
+            path=tuple(path),
+        )
         if not same_json(recorded, scope.to_dict()):
             raise OptimizationError(
                 f"study.json records the scope {thaw(recorded)!r}, but its problem makes it "

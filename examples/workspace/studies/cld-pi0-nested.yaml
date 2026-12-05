@@ -4,6 +4,10 @@
 # threshold, and the cell sizes are compared each at its best, measured again on events the
 # tuning never saw (docs/optimization.md).
 #
+# Each level has a strategy of its own: Optuna proposes the cell sizes, whose every simulation is
+# expensive, and a grid tries every threshold for each of them, each a reconstruction of the same
+# simulated events.
+#
 #   k4opt explain examples/workspace/studies/cld-pi0-nested.yaml
 #   k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml --workers 16 \
 #       --output runs/cld-pi0-nested
@@ -34,15 +38,16 @@ optimization:
 
   strategy:
     name: optuna
-    settings:
-      seed: 42
+    seed: 42
 
   trials: 8
 
   inner:
     parameters:
       ecal_mip_threshold:
-        range: [0.1, 4.0]
+        values: [0.1, 0.5, 1.0, 2.0, 4.0]
 
     objective: pi0.resolved  # the top objective of that metric
-    trials: 12
+
+    strategy:
+      name: grid  # every threshold: no trials needed

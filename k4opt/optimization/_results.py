@@ -21,12 +21,11 @@ from typing import Any, NoReturn
 
 from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
-from k4opt.optimization import _grid
 from k4opt.optimization._config import recorded_study
 from k4opt.optimization._identity import digest
 from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._spec import StudySpec, compared_levels
-from k4opt.optimization._strategy import derived
+from k4opt.optimization._strategy import level_differences, node_differences
 from k4opt.optimization._study import (
     STUDY_NAME,
     check_candidate_files,
@@ -282,10 +281,7 @@ class StudyResults:
             return StudySpec.flat(self.problem)
         try:
             return recorded_study(
-                self.problem,
-                self.document["optimization"],
-                self.document.get("strategy"),
-                str(self.document.get("name")),
+                self.problem, self.document["optimization"], str(self.document.get("name"))
             )
         except StudyConfigError as exc:
             raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
@@ -379,15 +375,16 @@ def recorded_scope(document: Mapping[str, Any]) -> StudyScope:
     if not isinstance(strategy, Mapping) or not isinstance(strategy.get("name"), str):
         raise OptimizationError(f"{STUDY_NAME} records no strategy of the study: {strategy!r}")
     try:
-        study = recorded_study(spec, document.get("optimization"), strategy, str(named[2]))
+        study = recorded_study(spec, document.get("optimization"), str(named[2]))
     except StudyConfigError as exc:
         raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
     scope = StudyScope.recorded(study, document)
-    if strategy["name"] == _grid.NAME:  # its axes and points, those the study's domains make
-        try:
-            _grid.recorded_values(strategy, scope)
-        except OptimizationError as exc:
-            raise OptimizationError(f"{STUDY_NAME}: {exc}") from None
+    # the study's own strategy is the one its level's gives it, for its path (a grid: its
+    # values and points, those its level's search domains make)
+    level = study.strategies[scope.level].record
+    problems = node_differences(level, strategy, scope)
+    if problems:
+        raise OptimizationError(f"{STUDY_NAME}: its strategy: {'; '.join(problems)}")
     return scope
 
 
@@ -552,18 +549,26 @@ def check_inner(document: Mapping[str, Any], scope: StudyScope, trial: TrialResu
             f"{where}: its inner study was started for {below.parent!r} at level {below.level}, "
             "not for this trial"
         )
-    problems = derived(
-        document.get("strategy"), inner.document.get("strategy"), below, trial.number
+    if below.path != (*scope.path, trial.number):
+        raise OptimizationError(
+            f"{where}: its inner study is reached by the trials {list(below.path)}, not "
+            f"{[*scope.path, trial.number]}"
+        )
+    # as a resume compares them: titles only name things for a reader, and each level's
+    # strategy is compared by its method
+    theirs, ours = inner.document.get("optimization"), document.get("optimization")
+    problems = level_differences(theirs, scope.study)
+    if not same_json(compared_levels(theirs), compared_levels(ours)) or problems:
+        raise OptimizationError(
+            f"{where}: its inner study is not of the study's optimization (its recorded levels "
+            f"differ{': ' + '; '.join(problems) if problems else ''})"
+        )
+    # its own strategy is the one its level's gives it (checked as it was read back, too)
+    problems = node_differences(
+        below.study.strategies[below.level].record, inner.document.get("strategy"), below
     )
     if problems:
         raise OptimizationError(f"{where}: its inner study's strategy: {'; '.join(problems)}")
-    # as a resume compares them: titles only name things for a reader
-    theirs, ours = inner.document.get("optimization"), document.get("optimization")
-    if not same_json(compared_levels(theirs), compared_levels(ours)):
-        raise OptimizationError(
-            f"{where}: its inner study is not of the study's optimization (its recorded levels "
-            "differ)"
-        )
     if inner.document.get("identity") != document.get("identity"):
         raise OptimizationError(
             f"{where}: its inner study is not of the study's problem, files, code and stack (its "

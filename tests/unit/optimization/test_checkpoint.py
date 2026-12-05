@@ -611,8 +611,9 @@ def test_a_state_that_cannot_be_restored_refuses_the_resume_and_leaves_the_ledge
     before = (output / LEDGER_NAME).read_bytes()
     with pytest.raises(OptimizationError, match=message):
         run(problem, output, stateful, 1, resume=True)
-    # nothing the ledger holds changed: at most the line that was never written was removed
-    assert (output / LEDGER_NAME).read_bytes() == before.removesuffix(b'{"seq":99,"ev')
+    # nothing of the ledger changed, not even the line that was never written: the study is
+    # read and checked whole before its ledger is opened to write
+    assert (output / LEDGER_NAME).read_bytes() == before
 
 
 def test_a_strategy_that_fails_as_it_is_told_on_a_resume_leaves_what_the_session_kept(

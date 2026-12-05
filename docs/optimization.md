@@ -98,7 +98,7 @@ optimization:
     - {evaluator: readout, stage: geometry, metric: ecal_barrel.channels, direction: minimize}
   constraints:                          # optional
     - {evaluator: pi0, stage: reconstruction, metric: pi0.resolved, min: 0.7}
-  strategy: {name: optuna, settings: {seed: 42}}
+  strategy: {name: optuna, seed: 42}
   trials: 20                            # the total a run goes to
 ```
 
@@ -142,23 +142,35 @@ metrics of the problem's evaluations, as [problem](problem.md#objectives-and-con
 describes. They are the top level's; a level below picks its best trial by an `objective` of its
 own ([nested studies](#nested-studies)), and the constraints apply at every level.
 
-**Strategy.** `strategy` is `{name: optuna}` (the default when it is left out) with an optional
-`settings: {seed: S}` in [0, 2**32), one being drawn and recorded without it (it is not the
-simulation's seed, which stays each sample's `simulation.seed`); `{name: grid}`, which takes no
-settings; or `{implementation: FILE.py:Class, settings: {...}}` (a file of the workspace, or
-`package.module:Class`), [a strategy of your own](#a-strategy-of-your-own). Settings may come
-from a file of their own, `settings: !include strategies/compass.yaml`. The strategy is the top
-level's, and proposes the candidates of every level.
+**Strategy.** `strategy` is `{name: optuna}` (the default when it is left out at the top),
+`{name: grid}`, or `{implementation: FILE.py:Class, settings: {...}}` (a file of the workspace,
+or `package.module:Class`), [a strategy of your own](#a-strategy-of-your-own), whose `settings`
+are its keyword arguments (they may come from a file of their own, `settings: !include
+strategies/compass.yaml`; k4opt's strategies take none). A strategy that draws random numbers
+(Optuna, one of your own) takes a `seed` in [0, 2**32), beside its name: one is drawn and
+recorded without it; a grid takes none. Each level states a strategy of its own, or none: a
+level below the top then takes the one of the level above it whole, its settings and seed
+included ([nested studies](#each-level-its-strategy)).
+
+**Seeds.** Four kinds of seed are told apart: the *seed a study file gives* a level's strategy;
+the *seed drawn* for a level that draws random numbers and gives none (`drawn: true` in
+`study.json`); the *seed of each study* of a level, derived from its level's and the trial
+numbers that lead to it from the top (each study of a nested level draws other random numbers;
+the same study file gives the same seeds again), which Optuna's sampler is seeded from and a
+strategy of your own is given (`context.seed`); and the *simulation and reconstruction seeds*
+of each sample, which are the problem's and no strategy's.
 
 **Trials.** `trials` at the top is the total a run goes to: every trial number counts, also one
 that was interrupted, so a resume of a study that has its total only finishes what an interrupted
-session left. `--trials N` overrides it; a grid without either runs every point. The top budget is
-no part of the study: a resume may give another.
+session left. `--trials N` (or `optimize(trials=)`) overrides it; a grid without either runs every
+point; another strategy needs one or the other when the run starts. The top budget is no part of
+the study: a resume may give another.
 
 A study file is composed as a problem is (`!include`, `!join`) in its workspace, and reading it
 reads its problem without its geometry: `k4opt explain STUDY` needs no Key4hep, and nothing is
 imported. `study.json` records the study's configuration (`optimization`: the fixed values, the
-objectives and constraints, each level's domains and, below the top, its budget and objective)
+objectives and constraints, each level's domains and strategy and, below the top, its budget and
+objective)
 and the files the study and its problem were composed of (`sources`, by their names in their
 workspaces, with sizes and SHA-256).
 
@@ -168,8 +180,8 @@ A strategy proposes values for the parameters a study searches, and is told how 
 ended. It does nothing else: k4opt checks each proposal, evaluates it, keeps the trial and its
 record, decides when to ask for the next one, and reads the study back. Two strategies come with
 k4opt, and you can write [your own](#a-strategy-of-your-own); a study records which one it runs
-with under `strategy` in `study.json`, and every study of a [nested
-optimization](#nested-studies) runs with the same one, for its own parameters.
+with under `strategy` in `study.json`, and each level of a [nested
+optimization](#each-level-its-strategy) runs a strategy of its own, for its own parameters.
 
 **`optuna`**, the default: Optuna's TPE sampler ([below](#optunas-tpe-sampler)). It learns from
 every trial that ended, so what it proposes depends on the results and, with several
@@ -361,7 +373,8 @@ What it is given, `StudyContext`, read-only:
 
 | Field | |
 | --- | --- |
-| `study` | the study's id, the same whenever it opens: to name what the strategy keeps elsewhere, or to derive a seed |
+| `study` | the study's id, the same whenever it opens: to name what the strategy keeps elsewhere |
+| `seed` | the study's seed, in [0, 2**32): derived from the level's `seed` (the study file's, or one drawn) and the trial numbers that lead to the study from the top, so that each study of a level draws other random numbers and the same study file gives the same ones again |
 | `parameters` | the parameters it searches, in problem order, as the problem declares them: `name`, `kind` (`continuous`, `integer`, `categorical`), a categorical one's `choices`, `unit`, `title`, `targets` |
 | `domains` | the search domain of each, by name: a `Domain` with `range` (low, high) or `values`, what the study searches; a proposal outside it is malformed |
 | `fixed` | the values every trial has: those the study holds, the problem's defaults of the others and, below the top, those of the trial it was started for |
@@ -453,7 +466,7 @@ was.
 What it decides that it could not decide again from those calls (a random draw, a model's answer,
 a whole batch it asked for at once) belongs in the note of its proposal, a JSON object the ledger
 keeps with the trial and gives back to `proposed`. A strategy that draws at random can also derive
-a seed from its settings and the trial's number. The values and the note together may take 64 KiB
+a seed from `context.seed` and the trial's number. The values and the note together may take 64 KiB
 of JSON; a transcript belongs in a file of the strategy's own, which the note names by its SHA-256.
 k4opt cannot check this rule: a strategy that decides in `tell`, or that asks a remote model again,
 proposes otherwise after a resume than an uninterrupted run would have, while the ledger and the
@@ -591,21 +604,24 @@ on](software.md#the-variables), so a key rotated between two sessions does not r
 ```json
 {"name": "custom", "class": "CompassSearch",
  "source": {"bytes": 5657, "sha256": "c7a2db40...", "helpers": {}, "executed": true, "revision": null},
- "settings": {"step": 0.25, "min_step": 0.02}, "files": {}}
+ "settings": {"step": 0.25, "min_step": 0.02}, "files": {}, "seed": 2961853316}
 ```
 
 its class, the source it was loaded from as an evaluator's is identified (the file's bytes and the
-local modules it imports, and the commit of its checkout), its settings and its files, without
-where any of them is; the [ledger](#how-a-study-is-kept-the-ledger-and-its-strategy) commits to
+local modules it imports, and the commit of its checkout), its settings, its files and the study's
+seed, without where any of them is (and its level, in `optimization`, the same with the level's
+seed and whether it was drawn); the [ledger](#how-a-study-is-kept-the-ledger-and-its-strategy) commits to
 it. The study keeps a private copy of the code and the files, with where they were, in its
 [`software/`](software.md) directory. A resume runs the class the study file names, with the
 settings it gives: k4opt never runs code because a `study.json` names it. It is refused, saying
-what differs, for another class, another file or module it imports, other settings or another
-file's content; the strategy's checkout at another commit only warns. `k4opt study`,
-`load_results`, the JSON form and the dashboard need none of it.
+what differs, for another class, another file or module it imports, other settings, another
+file's content or another seed; the strategy's checkout at another commit only warns. `k4opt
+study`, `load_results`, the JSON form and the dashboard need none of it.
 
-A strategy of one's own runs a study without inner levels for now; choosing a strategy per level
-(yours for the geometry, Optuna's below it, say) is still to come.
+A strategy of one's own runs any level of a [nested study](#each-level-its-strategy): yours for
+the geometry and a grid below it, say, or Optuna for the geometry and yours below. Each study of
+its level gets an instance of its own, made with the level's settings and the study's own
+`context.seed`, and, if it keeps a state, its own `strategy/` directory in its study directory.
 
 ## What a study will do: `k4opt explain`
 
@@ -853,7 +869,9 @@ keeps its geometry and its EDM4hep file.
   trial of another study it was started for (`parent`; [nested studies](#nested-studies));
 - `strategy`: what proposes its candidates. For `optuna`, its version, the sampler with its
   seed and settings, and the searched parameters' distributions; for `grid`, the values of each
-  parameter it and the levels below it search, and how many points its own grid has.
+  parameter it searches, and how many points its grid has; for a strategy of one's own, its
+  class, source, settings, files and seed. It is the one the strategy of its level
+  (`optimization`, each level's `strategy`) gives the study, with the study's own seed.
 
 Combined objectives use `binding/stage/metric` without a sample prefix. Two combined bindings
 reporting the same metric have separate objective columns. `study show` and `study trial`
@@ -880,12 +898,13 @@ optimization:
   parameters:
     ecal_cell_size: {range: [2.5, 10.0]}     # the top level searches these
   objectives: [...]
+  strategy: {name: optuna, seed: 42}
   trials: 8
   inner:                                      # for each of its trials, a study of these:
     parameters:
-      ecal_mip_threshold: {range: [0.1, 4.0]}
-    trials: 12                                # trials of each such study
+      ecal_mip_threshold: {values: [0.1, 0.5, 1.0, 2.0, 4.0]}
     objective: pi0.resolved                   # what picks its best trial
+    strategy: {name: grid}                    # every threshold: no trials needed
 ```
 
 Each searched parameter is listed in the `parameters` of exactly one level, with its domain.
@@ -895,9 +914,43 @@ study is flat: one level searches its parameters.
 | Key | Where | Meaning |
 | --- | --- | --- |
 | `parameters` | every level | The parameters the level searches, each in its domain; the levels above fix theirs. |
-| `trials` | every level; required below the top | How many trials each study of the level runs before its best is chosen. It changes what the level above measures (the best of 20 is not the best of 200), so it is part of the study's configuration. The top level's is the run's total, which `--trials` overrides. |
+| `trials` | every level; required below the top, but for a grid | How many trials each study of the level runs before its best is chosen. It changes what the level above measures (the best of 20 is not the best of 200), so it is part of the study's configuration. A grid without it runs every point; with it, at most so many. The top level's is the run's total, which `--trials` overrides. |
 | `objective` | inner levels | Picks the best (feasible) trial of each study of the level: an objective of the study, by its metric or its label, or any metric an evaluator of the problem measures, as a mapping with `sample`, `evaluator`, `stage`, `metric` and `direction`, as an objective has. It may be left out when the study has one objective, which then picks. |
-| `strategy` | the top only | A strategy per level is still to come; the top's proposes the candidates of every level. |
+| `strategy` | every level | What proposes the candidates of the studies of the level ([below](#each-level-its-strategy)); left out, the level above's. |
+
+### Each level its strategy
+
+Each level states its strategy, or takes the one of the level above it whole: its name or
+implementation, its settings and its seed. A strategy a level states replaces the one above
+entirely: settings of two strategies are never merged. Levels differ in cost and in what they
+search, so they may well want different methods: Optuna for a geometry, each candidate of which
+is a Geant4 simulation, and a grid for the reconstruction settings, each of which reconstructs
+the same simulated events again. Any combination works, a strategy of your own at any level
+included, and `k4opt explain` names each level's strategy and budget:
+
+```text
+grid of level 1: 5 points: ecal_mip_threshold 0.1, 0.5, 1.0, 2.0, 4.0
+For each ECAL cell size (8 trials of optuna, seed 42):
+  tune Pandora ECAL hit threshold: grid of 5 points maximizing π⁰ photons resolved
+```
+
+Each study of a level, one for each trial of the level above, runs an instance of the level's
+strategy of its own, made for it with its own context: its parameters and domains, the values the
+levels above give it, its criteria, its id and its seed. Its seed is derived from the level's and
+the trial numbers that lead to it from the top (`scope.path`), so that no two studies of a run
+draw the same random numbers, and the same study file and seeds give the same seeds again; a level
+that inherits Optuna from the one above seeds each of its studies from the parent's seed and the
+trial's number. A strategy never learns how the level below chose its candidate: it proposes its
+own parameters and is told how its trial ended, the selected candidate's record on new events.
+
+`study.json` records each level's strategy under `optimization` (its kind and its method:
+Optuna's version, sampler and seed; a strategy of your own's class, source, settings, files and
+seed; and whether its seed was `drawn` and its declaration `inherited`), the same in every study
+of the tree, and each study its own under `strategy`. A resume compares each level's method, not
+how it was stated: a seed left out is the one recorded, stating the inherited strategy anew is the
+same, and another kind, Optuna version, class, source, settings, file or seed at any level refuses
+it before anything runs. A reader checks that each study ran the strategy its level gives it,
+without Optuna or the strategy's code.
 
 **What judges a candidate at each level.** The top level is judged by the study's `objectives`
 (one or several: a Pareto front) and `constraints`; an inner level by its `objective` and the
@@ -927,15 +980,17 @@ none.
 
 **One methodology among others.** A hierarchy of levels, each tuning its own parameters for the
 level above, is one way of searching a problem that k4opt supports, not an assumption the rest of
-k4opt makes: a problem knows nothing of levels, a flat study has one, and a future strategy may
-search all parameters at once, or in another order, without a change to the problem or to how a
-candidate is evaluated and recorded.
+k4opt makes: a problem knows nothing of levels, a flat study has one, and a strategy may search
+all parameters at once, or in another order, without a change to the problem or to how a
+candidate is evaluated and recorded. The strategy of a level changes how candidates are proposed,
+never how one is evaluated: the stages of a candidate, their signatures and their reuse are the
+same whatever searches it.
 
 The study runs as a tree of studies, in one session, with the same `k4opt optimize` (the top
 level's total is the run's). For each trial of a level, a study of the level below searches its
-parameters with the trial's values fixed, with the strategy of the top (the grid of its
-parameters' domains, or Optuna seeded from the trial). Once it ran its `trials`, or its strategy is
-exhausted, its best feasible trial by its `objective` (the
+parameters with the trial's values fixed, with the strategy of its level, seeded for it. Once it
+ran its `trials` (a grid without them: every point), or its strategy is exhausted, its best
+feasible trial by its `objective` (the
 lowest number among equals) is *selected*, and that candidate is evaluated once more, on new events
 (its seeds derived: [replicate](execution.md#k4opt-evaluate) = the levels below), for the level's
 own criteria. That record is the trial's: its objectives and limits are judged on those new events,
@@ -978,8 +1033,8 @@ runs/nested/
   through its top study alone, whose lock covers the tree.
 - `load_results` reads the tree: `trial.inner` is the study of the level below, `trial.selected` the
   trial chosen and the values it adds, each link checked (the study was started for this trial,
-  with its values and the strategy the trial's study gives it: the grid values of its
-  parameters, or the same sampler seeded from the trial; it ran all its trials or its strategy
+  with its values and the strategy its level gives it, seeded for its path; it ran all its
+  trials or its strategy
   was exhausted, the selected trial is its
   best by its records, and the
   trial's candidate is those values with that trial's). The JSON form holds the
@@ -1010,7 +1065,7 @@ to it ([Artifacts and the files of a run](evaluation.md#artifacts-and-the-files-
 | software | its `id` (the build of the stack, the system and every variable not known to be irrelevant: [software](software.md)), its build and its system; every trial's record must have run on the same | `KEY4HEP_STACK` |
 | programs | each program the stages run (`ddsim`, `k4run`): the path of its executable, where its links lead (a release of the stack is told apart by its path), its size and SHA-256, and its interpreter; every trial's record must have run the same | |
 | k4opt | the SHA-256 of its code | version, git commit |
-| strategy | its name; for Optuna, its exact version, the sampler and its settings and seed, and the distributions; for the grid, its values and points; and that it is the one the study's ledger committed to when the study was made | |
+| strategy | each level's method (`optimization`): its kind; for Optuna, its exact version, the sampler and its settings and the level's seed; for one of your own, its class, source, settings, files and seed; and the study's own (`strategy`): for Optuna also the distributions, for the grid its values and points, and that it is the one the study's ledger committed to when the study was made | whether a level's seed was drawn and its strategy inherited; the revision of a strategy of your own's checkout (a warning) |
 
 The `identity` digest covers the compared column only, but for the programs, which are compared
 apart, so that a refusal names the program that differs. Both
@@ -1019,9 +1074,10 @@ layered over the release) runs other code, so any difference in the software ref
 naming the variable or the build. **Resume a study the way it was started**: a login shell and a
 bare service unit differ in dozens of variables, and each refusal names them. A resume is refused,
 with what changed, for any difference in it. It is also refused for a study file whose strategy
-is not the recorded one: it must name the same strategy (`optuna` when it names none) and give the
-same settings; a seed it leaves out is the one the study drew, so only a drawn seed is inherited,
-and a grid's values are its domains, compared with them. It is refused for a recorded strategy
+of any level is not the recorded one: it must name the same strategy (`optuna` when the top names
+none, the level above's when a level below names none) and give the same settings and seed; a seed
+it leaves out is the one recorded, drawn or given, and a grid's values are its domains, compared
+with them. It is refused for a recorded strategy
 (sampler, seed, startup trials, distributions; a grid's values; the class, source, settings and
 files of one of its own) other than the one this k4opt would run the study with, and for a
 directory that holds no `study.json`; using a study directory without `--resume` is refused too.
@@ -1040,8 +1096,9 @@ candidate and again after it ran, before its record is written; the geometry's o
 materialization. A change while a candidate runs leaves its directory without a
 `summary.json`, and the trial stops the study.
 
-**Seeds.** With Optuna, each session samples with a seed derived from the study's seed and the
-number of trials already in the study. Otherwise a resumed session would replay the first
+**Seeds.** With Optuna, each session samples with a seed derived from the study's seed (its
+level's, derived for it: [each level its strategy](#each-level-its-strategy)) and the number of
+trials already in the study. Otherwise a resumed session would replay the first
 session's random proposals (with Optuna, the same seed repeats them). What this does not
 guarantee:
 
@@ -1492,11 +1549,12 @@ the [dashboard](dashboard.md) asks in its Trade-offs tab.
 
 ## Not done
 
-Retrying interrupted trials, reusing the record of a candidate proposed twice, a warm start from
-`k4opt evaluate` records, other Optuna samplers and sampler options (those that keep state of
-their own, CMA-ES and NSGA-II, would keep it as a strategy of one's own does, which TPE, made
-from the ledger alone, does not need), a strategy per level (a strategy of one's own runs a
-study without inner levels), conditional search spaces, inner levels with several objectives or
+Retrying interrupted trials (an interrupted trial of a grid is not tried again: an inner grid
+then selects among the points that ran), reusing the record of a candidate proposed twice, a
+warm start from `k4opt evaluate` records, other Optuna samplers and sampler options (those that
+keep state of their own, CMA-ES and NSGA-II, would keep it as a strategy of one's own does,
+which TPE, made from the ledger alone, does not need), sharing a budget between levels,
+conditional search spaces, inner levels with several objectives or
 constraints of their own, letting the trials under way finish when a strategy fails, a
 typed view of a record's
 other measurements for a strategy, grids of evenly spaced points or of physical units, a characteristic `scale` per constraint, treating invalid candidates as

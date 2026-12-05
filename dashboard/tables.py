@@ -314,24 +314,48 @@ def provenance(results: StudyResults) -> list[Row]:
         ("Geometry", _get(geometry, "compact")),
         ("Geometry fingerprint", _get(geometry, "fingerprint")),
         ("Strategy", _strategy(strategy)),
+        *_levels(document),
         ("Identity digest", _get(document, "identity")),
     ]
     return [{"": key, "Value": value} for key, value in rows]
 
 
+def _levels(document: object) -> list[tuple[str, object]]:
+    """A row for the strategy of each level below the study's, as its ``optimization`` records
+    them: each level of a nested study is searched by a strategy of its own."""
+    level = _get(_get(document, "scope"), "level")
+    records, at = [], _get(document, "optimization")
+    while at is not None:
+        records.append(_get(at, "strategy"))
+        at = _get(at, "inner")
+    first = (level if isinstance(level, int) else 0) + 1
+    return [
+        (f"Strategy, level {first + n}", _strategy(record))
+        for n, record in enumerate(records[first:])
+    ]
+
+
 def _strategy(strategy: object) -> str:
-    """The strategy a study records, for a person: Optuna's version, sampler and seed, how many
-    points its grid has, or the class of a strategy of its own and the start of its source's
-    SHA-256."""
+    """The strategy a study, or a level of it, records, for a person: Optuna's version, sampler
+    and seed, a grid (of how many points, a study's), or the class of a strategy of its own, the
+    start of its source's SHA-256 and its seed; and whether the study file left a level's to the
+    level above."""
+    inherited = ", as the level above" if _get(strategy, "inherited") is True else ""
+    seed = _get(_get(strategy, "sampler"), "seed")
+    seed = _get(strategy, "seed") if seed is None else seed
     if _get(strategy, "name") == "grid":
-        return f"grid of {_get(strategy, 'points')} points"
+        points = _get(strategy, "points")
+        return ("grid" if points is None else f"grid of {points} points") + inherited
     if _get(strategy, "name") == "custom":
         sha256 = str(_get(_get(strategy, "source"), "sha256"))[:12]
-        return f"{_get(strategy, 'class')}, a strategy of its own (source {sha256})"
+        return (
+            f"{_get(strategy, 'class')}, a strategy of its own (source {sha256}), seed {seed}"
+            + inherited
+        )
     sampler = _get(strategy, "sampler")
     return (
         f"{_get(strategy, 'name')} {_get(strategy, 'version')}, {_get(sampler, 'name')}, "
-        f"seed {_get(sampler, 'seed')}"
+        f"seed {seed}{inherited}"
     )
 
 

@@ -516,3 +516,20 @@ def test_a_published_environment_is_recreated_from_its_list() -> None:
     steps = "\n".join(tables.rerun_steps(_sheet(_base(), published)))
     assert "pip install -r its requirements.txt (published here)" in steps
     assert tables.rerun_missing(_sheet(_base(), published)) == []
+
+
+def test_the_provenance_of_a_nested_study_names_the_strategy_of_each_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.studies import nested_study
+
+    import tables
+
+    results = load_results(nested_study(tmp_path / "n", monkeypatch))
+    made = {row[""]: row["Value"] for row in tables.provenance(results)}
+    assert made["Strategy"] == "grid of 2 points"
+    assert made["Strategy, level 1"] == "grid, as the level above"  # the study file states none
+    inner = results.trials[0].inner
+    assert inner is not None
+    rows = {row[""]: row["Value"] for row in tables.provenance(inner)}
+    assert rows["Strategy"] == "grid of 3 points" and "Strategy, level 1" not in rows

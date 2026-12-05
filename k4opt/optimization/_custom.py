@@ -247,40 +247,59 @@ def _identity(key: str, path: Path) -> dict[str, Json]:
 
 def differences(recorded: Mapping[str, Any], custom: Custom) -> list[str]:
     """Why the strategy of one's own a study records is not ``custom``: another class, another
-    source or modules it imports, other settings or files. Each said for a person; none if it is
-    the same."""
-    now = custom.record()
+    source or modules it imports, other settings or files (:func:`record_differences`). Each
+    said for a person; none if it is the same."""
+    return record_differences(recorded, custom.record(), custom.files)
+
+
+def record_differences(
+    recorded: Mapping[str, Any],
+    now: Mapping[str, Any],
+    paths: Mapping[str, Path] | None = None,
+) -> list[str]:
+    """Why the strategy of one's own a study records is not the one recorded as ``now``: another
+    class, another source (its SHA-256) or modules it imports, other settings or files by
+    content (``paths``: where each file of ``now`` is, to name it). What only says where the
+    source came from (its revision, its size, how it was executed) is no part of it: a resume
+    warns of it (:func:`revision_warnings`). Needs no strategy class. Each said for a person;
+    none if it is the same."""
     found = []
-    if recorded.get("class") != now["class"]:
-        found.append(f"it was made with the strategy {recorded.get('class')}, not {now['class']}")
+    if recorded.get("class") != now.get("class"):
+        found.append(
+            f"it was made with the strategy {recorded.get('class')}, not {now.get('class')}"
+        )
         return found
     then_source = recorded.get("source")
     then_source = then_source if isinstance(then_source, Mapping) else {}
-    if then_source.get("sha256") != now["source"]["sha256"]:
-        found.append(f"the file of the strategy {now['class']} changed")
-    elif thaw(then_source.get("helpers")) != now["source"]["helpers"]:
+    now_source = now.get("source")
+    now_source = now_source if isinstance(now_source, Mapping) else {}
+    if then_source.get("sha256") != now_source.get("sha256"):
+        found.append(f"the file of the strategy {now.get('class')} changed")
+    elif not same_json(then_source.get("helpers"), now_source.get("helpers")):
         then_helpers: dict[str, Any] = dict(then_source.get("helpers") or {})
-        helpers: dict[str, Any] = dict(now["source"]["helpers"] or {})
+        helpers: dict[str, Any] = dict(now_source.get("helpers") or {})
         changed = [
             module
             for module in dict.fromkeys([*then_helpers, *helpers])
             if then_helpers.get(module) != helpers.get(module)
         ]
         found.append(f"the modules the strategy's file imports changed: {', '.join(changed)}")
-    if not same_json(recorded.get("settings"), now["settings"]):  # 1, 1.0 and true differ
+    if not same_json(recorded.get("settings"), now.get("settings")):  # 1, 1.0 and true differ
         found.append(
             f"its strategy's settings are {thaw(recorded.get('settings'))!r}, not "
-            f"{now['settings']!r} (the study must give the recorded settings)"
+            f"{thaw(now.get('settings'))!r} (the study must give the recorded settings)"
         )
     then_files = thaw(recorded.get("files"))
     then_files = then_files if isinstance(then_files, Mapping) else {}
-    for key in dict.fromkeys([*then_files, *now["files"]]):
-        if not same_json(then_files.get(key), now["files"].get(key)):
-            path = custom.files.get(key)
-            found.append(
-                f"its strategy's {key} is not the file the study read"
-                + (f" ({path} holds other bytes)" if path is not None else " (none given)")
-            )
+    now_files = thaw(now.get("files"))
+    now_files = now_files if isinstance(now_files, Mapping) else {}
+    for key in dict.fromkeys([*then_files, *now_files]):
+        if not same_json(then_files.get(key), now_files.get(key)):
+            path = (paths or {}).get(key)
+            shown = "" if paths is None else " (none given)"
+            if path is not None:
+                shown = f" ({path} holds other bytes)"
+            found.append(f"its strategy's {key} is not the file the study read{shown}")
     return found
 
 

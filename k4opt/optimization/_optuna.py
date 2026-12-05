@@ -94,19 +94,29 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
     return space
 
 
+def version() -> str:
+    """The version of Optuna that runs, which a study records and a resume needs again."""
+    return str(optuna.__version__)
+
+
+def sampler() -> dict[str, Any]:
+    """What a study records of the sampler of a level, but its seed: the sampler and its
+    settings."""
+    return {
+        "name": "TPESampler",
+        "n_startup_trials": STARTUP_TRIALS,
+        "constant_liar": CONSTANT_LIAR,
+        "seeding": SEEDING,
+    }
+
+
 def config(scope: StudyScope, seed: int) -> dict[str, Any]:
     """What ``study.json`` records of the sampler of the study of ``scope``, seeded with
     ``seed``."""
     return {
         "name": NAME,
-        "version": optuna.__version__,
-        "sampler": {
-            "name": "TPESampler",
-            "seed": seed,
-            "n_startup_trials": STARTUP_TRIALS,
-            "constant_liar": CONSTANT_LIAR,
-            "seeding": SEEDING,
-        },
+        "version": version(),
+        "sampler": {**sampler(), "seed": seed},
         "distributions": {
             key: json.loads(distribution_to_json(distribution))
             for key, distribution in search_space(scope.spec, scope.domains).items()
@@ -139,12 +149,6 @@ def differences(recorded: Mapping[str, Any], scope: StudyScope) -> list[str]:
             f"{optuna.__version__}: install optuna=={recorded.get('version')} to resume it"
         )
     return found
-
-
-def child(recorded: Mapping[str, Any], scope: StudyScope, number: int) -> dict[str, Any]:
-    """The sampler of the study ``scope`` of the level below, started for trial ``number`` of
-    the study whose sampler is ``recorded``: seeded from its seed and the trial's number."""
-    return config(scope, session_seed(_seed(recorded), number))
 
 
 @contextlib.contextmanager

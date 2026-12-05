@@ -36,7 +36,7 @@ from k4opt.frozen import Json
 from k4opt.optimization._checkpoint import StateFiles, encode
 from k4opt.optimization._custom import Custom
 from k4opt.optimization._keep import Keeper
-from k4opt.optimization._ledger import Ending, Entry, LedgerWriter
+from k4opt.optimization._ledger import Ending, Entry, Ledger, LedgerWriter
 from k4opt.optimization._proposal import Feedback, Proposal, Strategy
 from k4opt.optimization._read import trial_result
 from k4opt.optimization._results import TrialResult, record_of
@@ -304,20 +304,9 @@ def report(study: OpenStudy, number: int) -> TrialResult:
     Raises :class:`OptimizationError`, before anything is kept, for a record that does not hold
     up."""
     entry = study.ledger.entry(number)
-    result, warnings = record_of(
-        study.directory,
-        study.document,
-        study.scope,
-        number,
-        entry.values,
-        study.read,
-        entry.selected,
+    result, warnings = checked_record(
+        study.directory, study.document, study.scope, entry, study.read
     )
-    if study.scope.nested and entry.selected is None:
-        raise OptimizationError(
-            f"trial {number} has a record, but selected no trial of its study of the level below"
-        )
-    feedback(result, study.record(number))  # what the strategy is told holds up, as floats
     for warning in warnings:
         study.warn(warning)
     if study.keeper is not None:  # what its stages read, before anything of it can change
@@ -328,6 +317,32 @@ def report(study: OpenStudy, number: int) -> TrialResult:
     result = replace(result, recovered=study.ledger.entry(number).recovered)
     _tell(study, result)
     return result
+
+
+def checked_record(
+    directory: Path,
+    document: Mapping[str, Any],
+    scope: StudyScope,
+    entry: Entry,
+    read: dict[str, tuple[int, object]],
+) -> tuple[TrialResult, list[str]]:
+    """The trial ``entry`` of the study ``document`` describes in ``directory`` as its
+    ``summary.json`` holds it, with the warnings of its record, checked as :func:`report` keeps
+    it: against the study and the earlier trials (``read``), a trial whose trials stand for a
+    study of the level below having selected one, and what its strategy will be told holding up.
+    Writes nothing, so that a resume checks a record before anything of the study changes.
+    Raises :class:`OptimizationError`."""
+    result, warnings = record_of(
+        directory, document, scope, entry.number, entry.values, read, entry.selected
+    )
+    if scope.nested and entry.selected is None:
+        raise OptimizationError(
+            f"trial {entry.number} has a record, but selected no trial of its study of the level "
+            "below"
+        )
+    record = directory / trial_directory(entry.number) / SUMMARY_NAME
+    feedback(result, record)  # what the strategy is told holds up, as floats
+    return result, warnings
 
 
 def _end(study: OpenStudy, number: int, kind: str, **told: str) -> TrialResult:
@@ -434,27 +449,33 @@ def close_interrupted(study: OpenStudy, number: int, output: Path) -> None:
         _end(study, number, "interrupted")
 
 
-def check_trials(study: OpenStudy) -> list[TrialResult]:
-    """Every trial of a study a session opens again, by number, as it reads back, before
-    anything changes: refuse if a trial directory belongs to no trial, or if a trial does not
-    hold up as :func:`~k4opt.optimization.load_results` checks it (its record is gone or was
-    changed, is not the one the ledger names, or is not made for it)."""
-    entries = study.ledger.ledger.entries
+def check_trials(
+    directory: Path,
+    document: Mapping[str, Any],
+    scope: StudyScope,
+    ledger: Ledger,
+    read: dict[str, tuple[int, object]],
+) -> list[TrialResult]:
+    """Every trial of the study ``document`` describes in ``directory``, which a session opens
+    again, by number, as it reads back from ``ledger``, before anything changes: refuse if a
+    trial directory belongs to no trial, or if a trial does not hold up as
+    :func:`~k4opt.optimization.load_results` checks it (its record is gone or was changed, is not
+    the one the ledger names, or is not made for it). ``read`` is filled with what each reference
+    only candidates name read (:attr:`OpenStudy.read`)."""
+    entries = ledger.entries
     known = {trial_directory(entry.number) for entry in entries}
-    stray = [name for name in trial_directories(study.directory) if name not in known]
+    stray = [name for name in trial_directories(directory) if name not in known]
     if stray:
         raise OptimizationError(
-            f"{', '.join(stray)} in {study.directory} belong(s) to no trial of the study; move "
+            f"{', '.join(stray)} in {directory} belong(s) to no trial of the study; move "
             "them out of the study directory to resume it"
         )
     results = []
     for entry in entries:
         # the trials still to come must read what the earlier candidates' own references read
-        # (``study.read``); the warnings of a record were given when it was kept
+        # (``read``); the warnings of a record were given when it was kept
         try:
-            result, _ = trial_result(
-                study.directory, study.document, study.scope, entry, study.read
-            )
+            result, _ = trial_result(directory, document, scope, entry, read)
         except OptimizationError as exc:
             raise OptimizationError(
                 f"{exc}; the study resumes only with every trial as its record holds it"

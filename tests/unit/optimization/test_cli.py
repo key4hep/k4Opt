@@ -35,7 +35,7 @@ def optimize(study: Path, *argv: str) -> tuple[int, str, str]:
 
 def seeded(problem: Path) -> Path:
     """The study of the one-document study ``problem``, run by Optuna seeded with 1."""
-    return write_study(problem, strategy="optuna", settings={"seed": 1})
+    return write_study(problem, strategy="optuna", seed=1)
 
 
 def test_the_command_prints_each_trial_and_the_study(
@@ -114,12 +114,12 @@ def test_a_grid_is_previewed_run_in_order_and_ends_when_exhausted(
     assert lines[-1] == "strategy: exhausted: it has nothing more to propose"
     code, out, err = optimize(grid, "--trials", "6", "--resume", "--output", str(output))
     assert code == 0 and not out.startswith("trial ")  # nothing is left to propose
-    other = write_study(problem, strategy="optuna", settings={"seed": 1})
+    other = write_study(problem, strategy="optuna", seed=1)
     code, out, err = optimize(other, "--trials", "6", "--resume", "--output", str(output))
     assert code == 1 and "it was made with the strategy grid, not optuna" in err
     continuous = write_study(problem, strategy="grid")
     code, out, err = optimize(continuous, "--trials", "1", "--output", str(tmp_path / "t"))
-    assert code == 1 and f"{RADIUS}: a grid takes each value of a finite domain" in err
+    assert code == 1 and f"{RADIUS}: this level is searched by a grid" in err
     assert not (tmp_path / "t").exists()
 
 
