@@ -186,7 +186,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class _Deadline:
     """The time one answer may take as a whole (:data:`DEADLINE`): once it is up, the connection
     that brings it is shut down, which ends any read that waits on it, however little at a time a
-    server sends (a socket's timeout bounds only each wait). Started and stopped as a context."""
+    server sends (a socket's timeout bounds only each wait). Each connection is watched by a
+    descriptor of its own, made with it: TLS takes the descriptor it was made with, not the
+    connection, and shutting either down shuts the connection down. Started and stopped as a
+    context, which closes those descriptors."""
 
     def __init__(self, seconds: float) -> None:
         self.expired = False
@@ -201,15 +204,19 @@ class _Deadline:
 
     def __exit__(self, *exc: object) -> None:
         self._timer.cancel()
-
-    def watch(self, made: socket.socket | None) -> None:
-        """Shut ``made``, a connection just made, down when the time is up: at once if it is."""
-        if made is None:
-            return
         with self._lock:
-            self._sockets.append(made)
+            for each in self._sockets:
+                each.close()
+            self._sockets.clear()
+
+    def watch(self, made: socket.socket) -> None:
+        """Shut ``made``, a connection just made, down when the time is up: at once if it is.
+        Raises :class:`OSError` if it cannot be watched."""
+        held = made.dup()  # the connection, whatever takes ``made``'s own descriptor
+        with self._lock:
+            self._sockets.append(held)
             if self.expired:
-                _shut(made)
+                _shut(held)
 
     def _expire(self) -> None:
         with self._lock:
@@ -229,7 +236,11 @@ class _Deadline:
 
             def create(*args: Any, **kwargs: Any) -> socket.socket:
                 sock = made(*args, **kwargs)
-                watch(sock)
+                try:
+                    watch(sock)
+                except OSError:
+                    sock.close()
+                    raise
                 return sock
 
             vars(connection)["_create_connection"] = create
