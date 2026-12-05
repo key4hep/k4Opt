@@ -398,13 +398,22 @@ def _bind_problem(
     contexts = {name: StageContext.of(spec, name, root) for name in spec.samples}
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
     probed = _bind(spec, implementations)
-    # each binding's declaration: its class's, with the metrics that its entries' settings add
+    # what each entry declares: its class's declaration, with the metrics its settings add; and
+    # each binding's, over its entries, which its record holds
+    entry_declarations = {
+        id(entry): Declaration.of(found.cls, [with_defaults(found.cls, entry.settings)])
+        for entry, found in probed
+    }
     declarations = {
         binding: Declaration.of(
             found.cls,
             [with_defaults(found.cls, e.settings) for e, _ in probed if e.binding == binding],
         )
         for binding, found in {entry.binding: found for entry, found in probed}.items()
+    }
+    task_declarations = {
+        task: entry_declarations[id(entry)]
+        for task, entry in evaluations(spec.samples, spec.evaluators)
     }
     check_entries(spec, declarations, EvaluationContractError)
     bound: list[tuple[EvaluatorSpec, type]] = [(entry, found.cls) for entry, found in probed]
@@ -449,9 +458,14 @@ def _bind_problem(
         collection_names(evaluator, entry.collections)
     judged = list(dict.fromkeys(judgings or [Judging()]))
     criteria = [j.criteria for j in judged if j.criteria is not None]
-    demands = check_bindings(spec, declarations, EvaluationContractError, criteria)
+    demands = check_bindings(
+        spec, declarations, EvaluationContractError, criteria, task_declarations
+    )
     warnings = _unexpected_collections(spec, catalog, bound, provided) + _identical(spec, bound)
-    evaluators = tuple(_Bound(entry, found, declarations[entry.binding]) for entry, found in probed)
+    evaluators = tuple(
+        _Bound(entry, found, entry_declarations[id(entry)], declarations[entry.binding])
+        for entry, found in probed
+    )
     of = {id(bound.entry): bound for bound in evaluators}
     planned = tuple(
         (task, of[id(entry)]) for task, entry in evaluations(spec.samples, spec.evaluators)
@@ -594,7 +608,7 @@ def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     for bound in binding.evaluators:
         if bound.entry.binding in taken:
             continue
-        declaration = bound.declaration
+        declaration = bound.binding_declaration
         data = {
             "name": declaration.name,
             **declaration.to_dict(),

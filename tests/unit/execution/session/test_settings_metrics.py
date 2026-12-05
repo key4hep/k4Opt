@@ -12,10 +12,11 @@ import yaml
 
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession
+from k4opt.problem import CandidateError
 from k4opt.record import CheckedRecord
 from tests.support import simulation
 from tests.support.evaluators import cell_count
-from tests.support.problems import statistics
+from tests.support.problems import statistics, two_samples
 from tests.unit.execution.session.conftest import RADIUS, judged
 
 
@@ -94,3 +95,76 @@ def test_metrics_for_may_not_declare_a_metric_again(
     path = with_binding(problem_file)
     with pytest.raises(EvaluationContractError, match=r"analysis/total, which metrics declares"):
         EvaluationSession.open(path, [cell_count(), Twice])
+
+
+class Length:
+    """A length of 10 mm, reported in the unit its setting asks for: a unit that metrics_for
+    reads."""
+
+    name, version = "test.length", "1"
+    settings = {"unit": "mm"}
+
+    @classmethod
+    def metrics_for(cls, settings: dict[str, Any]) -> dict[tuple[str, str], str]:
+        return {("analysis", "length"): settings["unit"]}
+
+    def evaluate(self, request: Any) -> dict[tuple[str, str], float]:
+        return {("analysis", "length"): 10.0 if request.settings["unit"] == "mm" else 1.0}
+
+
+def test_a_candidate_that_would_change_the_metrics_is_refused(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # a parameter sets the setting metrics_for reads: the metric would be recorded in the unit
+    # declared when the session opened, whatever the candidate measures it in
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.length"] = {}
+    doc["parameters"]["unit"] = {
+        "type": "categorical",
+        "choices": ["mm", "cm"],
+        "default": "mm",
+        "targets": {"evaluators": {"test.length": "unit"}},
+    }
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    with EvaluationSession.open(problem_file, [cell_count(), Length]) as session:
+        kept = session.evaluate(
+            {RADIUS: 450.0, "unit": "mm"}, tmp_path / "a", statistics(session.spec)
+        )
+        assert kept.summary["status"] == "valid"
+        with pytest.raises(
+            CandidateError, match=r"'test.length' would measure other metrics .*analysis/length"
+        ):
+            session.evaluate(
+                {RADIUS: 450.0, "unit": "cm"}, tmp_path / "b", statistics(session.spec)
+            )
+    assert not (tmp_path / "b").exists()  # refused before anything of it was made
+
+
+class PerSample(AtEnergies):
+    name, version, stage = "test.per_sample", "1", "simulation"
+
+
+def test_a_metric_is_checked_against_the_sample_that_measures_it(
+    problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    doc = two_samples(yaml.safe_load(problem_file.read_text()))
+    doc["evaluators"]["test.per_sample"] = {
+        "stage": "simulation",
+        "samples": {
+            "gamma": {"settings": {"energies": [10]}},
+            "pion": {"settings": {"energies": [20]}},
+        },
+    }
+    problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
+
+    def at(sample: str, metric: str) -> Any:
+        wanted = {"evaluator": "test.per_sample", "stage": "analysis", "metric": metric}
+        return judged(problem_file, [wanted | {"sample": sample, "direction": "minimize"}])
+
+    with pytest.raises(EvaluationContractError, match=r"does not measure analysis/at_20gev"):
+        EvaluationSession.open(
+            problem_file, [cell_count(), PerSample], judgings=[at("gamma", "at_20gev")]
+        )
+    EvaluationSession.open(
+        problem_file, [cell_count(), PerSample], judgings=[at("pion", "at_20gev")]
+    ).close()
