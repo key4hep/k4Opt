@@ -84,12 +84,16 @@ studies are read from. The pages:
     ([`pipeline_figure`](visualization.md#how-a-candidate-is-evaluated-pipeline_figure), in the
     page's colors: drag to pan; a graph of more than 30 tasks shows each sample's box as one
     node at first; click a folded sample or a stack of samples alike to draw what it holds, a
-    task for what the problem says of it and its time or failures in each trial; *Full screen*
-    shows it across the screen, where the wheel zooms it); its parameters, objectives and
-    constraints; and, folded away, what it was made with (k4opt, the Key4hep stack, the
-    geometry, each evaluator's version, source hash and commit, the strategy: Optuna's sampler
-    and seed, how many points a grid has, or the class and seed of one of your own; and of a
-    nested study, the strategy of each level below).
+    task for what the problem says of it, its time or failures in each trial and, of a stage,
+    the events and the seed its trials ran with: those of the study's statistics, in the
+    replicate of the study's level, so a level above a nested one shows the seeds of its new
+    events; *Full screen* shows it across the screen, where the wheel zooms it); its parameters,
+    objectives and constraints; and, folded away, what it was made with (k4opt, the Key4hep
+    stack, the geometry, the events of each sample and the evaluation seed every candidate was
+    evaluated with, each evaluator's version, source hash and commit, the strategy: Optuna's
+    sampler and seed, how many points a grid has, or the class and seed of one of your own,
+    whose seed is the strategy's and no event's; and of a nested study, the strategy of each
+    level below).
   - **Results**: [`trials_figure`](visualization.md) with its axes and what colors it, and the
     trials on the Pareto front.
   - **Trade-offs**: asks of each objective that it improve by at least, worsen by at most (in

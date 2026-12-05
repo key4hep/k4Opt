@@ -216,6 +216,33 @@ def test_a_supplied_simulation_is_reconstructed_without_ddsim(
     assert list(record["environment"]["observed"]["programs"]) == ["k4run"]
 
 
+@pytest.mark.parametrize(("held", "valid"), [(3, True), (2, False)])
+def test_a_supplied_reconstruction_holds_the_events_the_study_asks_for(
+    tmp_path: Path,
+    reco_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    held: int,
+    valid: bool,
+) -> None:
+    # never sliced: a reconstruction of other events than the study's evaluates no candidate of
+    # it, and says what to give the study to evaluate the file
+    simulation.install(monkeypatch, simulation.events_with(*[[1]] * held))
+    given = tmp_path / "earlier.edm4hep.root"
+    given.write_text("earlier")
+    outcome = evaluate(reco_file, tmp_path / "run", inputs=[f"gamma/reconstruction={given}"])
+    record = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
+    stage = record["samples"]["gamma"]["stages"]["reconstruction"]
+    assert stage["events_read"] == held and "seed" not in stage["definition"]
+    if valid:
+        assert outcome.candidate.status == "valid"
+    else:
+        assert outcome.candidate.status == "failed"
+        assert stage["message"] == (
+            "earlier.edm4hep.root holds 2 events, but the study evaluates 3 of gamma; to evaluate "
+            "this file, give events: {gamma: 2} in the study"
+        )
+
+
 def test_a_reconstruction_runs_in_a_worker_and_loses_events_there_too(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path
 ) -> None:

@@ -27,6 +27,13 @@ studies can share one problem: changing a range, an objective, the number of eve
 changes no problem. A study that searches nothing evaluates one candidate (`k4opt evaluate`),
 judged by nothing but its workflow.
 
+| Concept | What it is | Example |
+| --- | --- | --- |
+| Problem | the scientific workflow: geometry, parameters and what each sets, samples and how their events are made, evaluators | `problems/cld-pi0.yaml` |
+| Study | one investigation of a problem: the events of each sample and the seed every candidate is evaluated with, what is searched or fixed, the criteria, the strategy and budget | `studies/cld-pi0-explore.yaml` (200 events, a search), `studies/cld-pi0-check.yaml` (2000 events, one candidate) |
+| Candidate | one point of the parameter space: a value of each parameter | `ecal_cell_size = 8.0 mm`, the threshold at its default |
+| Replicate | the same candidate evaluated again with another random stream: every stage's seed another of its stream, on as many events | the best of an inner study, evaluated on new events |
+
 **How to read this page.** Everything you write in a problem is in `geometry`, `parameters`,
 `samples`, `stages` and `evaluators` ([Key reference](#key-reference)), in files of a
 [workspace](#workspaces-and-composed-files). The objectives and constraints a study writes name

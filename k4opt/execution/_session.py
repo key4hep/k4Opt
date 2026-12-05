@@ -60,6 +60,7 @@ from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.problem.candidate import (
     Configuration,
+    check_replicate,
     configure,
     geometry_overrides,
     unseeded,
@@ -988,12 +989,7 @@ class EvaluationSession:
             judging = self._binding.judged(judging)
         except ValueError as exc:
             raise CandidateError(str(exc)) from None
-        if replicate and self._inputs:
-            supplied = ", ".join(sorted(task.label for task in self._inputs))
-            raise CandidateError(
-                f"replicate {replicate}: the stages {supplied} are supplied, so another seed would "
-                "not make new events for them; a replicate makes every stage from its seeds"
-            )
+        check_replicate(spec, replicate, [task.label for task in self._inputs])
         configuration = unseeded(
             configure(spec, values, statistics, replicate),
             {(task.sample or "", task.name) for task in self._inputs},

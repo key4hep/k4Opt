@@ -303,6 +303,11 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
     four = evaluated(session_of(4, problem), {RADIUS: 450.0}, tmp_path / "four")
     first, second = verified(one), verified(four)
     assert scientific(first) == scientific(second)
+    # each stage made with the same events and seed, whatever ran it: the same signature
+    for sample in ("gamma", "pion"):
+        made = [r["samples"][sample]["stages"]["simulation"] for r in (first, second)]
+        assert made[0]["definition"] == made[1]["definition"]
+        assert made[0]["signature"]["sha256"] == made[1]["signature"]["sha256"]
     assert first["environment"]["observed"]["execution"] == {
         "backend": "inline",
     }

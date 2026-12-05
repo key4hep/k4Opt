@@ -293,8 +293,10 @@ class StudyResults:
     @property
     def statistics(self) -> Statistics:
         """What the study evaluates every candidate with: the events of each sample and the seed
-        every stage's derives from, as ``study.json`` records them (none for a document that
-        records none, one made by hand)."""
+        every stage's derives from, as ``study.json`` records them. A document that records no
+        optimization (one made by hand, shown flat, never read from a study) holds none."""
+        if "optimization" not in self.document:
+            return Statistics()
         return recorded_statistics(self.document, self.problem)
 
     @property
@@ -362,10 +364,12 @@ class StudyResults:
 
 def recorded_statistics(document: Mapping[str, Any], spec: ProblemSpec) -> Statistics:
     """The statistics ``study.json`` (``document``) records, checked against its problem
-    (:func:`~k4opt.problem.statistics.check_statistics`); none for a document that records none
-    (one made by hand, which no study reads back)."""
+    (:func:`~k4opt.problem.statistics.check_statistics`): every study records them, as part of
+    its identity, and one that does not is refused."""
     if "statistics" not in document:
-        return Statistics()
+        raise OptimizationError(
+            f"{STUDY_NAME} records no statistics (the events and seed of its evaluations)"
+        )
     try:
         statistics = Statistics.of(thaw(document["statistics"]))
         check_statistics(spec, statistics)

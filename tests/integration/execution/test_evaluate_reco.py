@@ -21,7 +21,8 @@ import pytest
 from k4opt.cli import main
 from k4opt.k4run import properties
 from tests.support.geometry import CLD_COMPACT
-from tests.support.workspaces import copy_workspace, edit
+from tests.support.studies import evaluation_study
+from tests.support.workspaces import copy_workspace
 
 pytestmark = pytest.mark.integration
 
@@ -38,17 +39,18 @@ def problem(tmp_path_factory: pytest.TempPathFactory) -> Path:
     ):
         pytest.skip("ddsim, k4run and podio from the Key4hep stack are required")
     root = copy_workspace(tmp_path_factory.mktemp("cld") / "workspace")
-
-    def few(problem: dict[str, Any]) -> None:
-        problem["samples"]["pi0_50gev"]["simulation"]["events"] = EVENTS
-
-    return edit(root / "problems" / "cld-ecal-pi0-reco.yaml", few)
+    return root / "problems" / "cld-ecal-pi0-reco.yaml"
 
 
-def evaluate(problem: Path, output: Path, *extra: str) -> tuple[str, dict[str, Any]]:
+def evaluate(
+    problem: Path, output: Path, *extra: str, seed: int = 42
+) -> tuple[str, dict[str, Any]]:
+    """``k4opt evaluate`` of the 8 mm candidate of ``problem``, by a study (written beside it) of
+    :data:`EVENTS` events from ``seed``."""
     out, err = io.StringIO(), io.StringIO()
+    study = evaluation_study(problem, EVENTS, seed)
     argv = ["--param", "ecal_cell_size=8.0", "--output", str(output), *extra]
-    code = main(["evaluate", str(problem), *argv], stdout=out, stderr=err)
+    code = main(["evaluate", str(study), *argv], stdout=out, stderr=err)
     assert code == 0, out.getvalue() + err.getvalue()
     return out.getvalue(), json.loads((output / "summary.json").read_text())
 

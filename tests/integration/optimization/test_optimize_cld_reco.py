@@ -44,7 +44,6 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     def joint(problem: dict[str, Any]) -> None:
         sample = problem["samples"]["pi0_50gev"]
-        sample["simulation"]["events"] = EVENTS
         del sample["reconstruction"]["cms"]  # a parameter sets it
         problem["parameters"]["reco_cms"] = {
             "title": "Center-of-mass energy the reconstruction is configured for",
@@ -56,6 +55,7 @@ def study(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     def searched(study: dict[str, Any]) -> None:
         study["optimization"]["parameters"]["reco_cms"] = {}  # each of its choices
+        study["events"] = {"pi0_50gev": EVENTS}  # the study's: the problem holds none
 
     edit(root / "problems" / "cld-ecal-pi0-reco.yaml", joint)
     return edit(root / "studies" / "cld-ecal-pi0-reco.yaml", searched)

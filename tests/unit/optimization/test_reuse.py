@@ -166,3 +166,35 @@ def test_a_study_whose_input_changed_is_not_resumed(
     with pytest.raises(K4OptError, match=f"{private}, read by the study's trials, changed"):
         _optimize(analysis_problem, output, 1, resume=True)
     assert len(load_results(output).trials) == 2  # nothing added
+
+
+@pytest.mark.parametrize(
+    ("statistics", "reused"),
+    [
+        ({}, True),  # the same statistics, another strategy seed: the same physics
+        ({"events": 3}, False),  # other events: another simulation
+        ({"evaluation_seed": 43}, False),  # another evaluation seed: other events
+    ],
+    ids=["same", "events", "seed"],
+)
+def test_a_study_reuses_another_s_stages_only_with_the_same_statistics(
+    tmp_path: Path,
+    analysis_problem: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    statistics: dict[str, Any],
+    reused: bool,
+) -> None:
+    # what a stage is made with is in its signature: another study's output stands for it
+    # exactly when it ran with the same events and seed, whatever the strategy proposed
+    fake = simulation.install(monkeypatch)
+    _optimize(analysis_problem, tmp_path / "first", 1, seed=1)
+    _optimize(
+        analysis_problem, tmp_path / "second", 1, seed=2, reuse=[tmp_path / "first"], **statistics
+    )
+    assert len(fake.calls) == (1 if reused else 2)
+    assert (_reused(tmp_path / "second", 0) is not None) == reused
+    first, second = (
+        summary(tmp_path / name, 0)["samples"]["gamma"]["stages"]["simulation"]["definition"]
+        for name in ("first", "second")
+    )
+    assert (first == second) == reused

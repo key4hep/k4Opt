@@ -18,6 +18,7 @@ from k4opt.record import CheckedRecord, peak_memory
 summary = json.loads(Path("runs/7mm/summary.json").read_text())
 record = CheckedRecord.from_summary(load_problem("problem.yaml"), summary)
 summary["criteria"]  # what it was judged by: objectives and constraints, or None (standalone)
+summary["statistics"]  # what it was evaluated with: {"seed": 42, "events": {"gamma_10gev": 1000}}
 record.assessment.feasible  # True, False or None (not assessed); record.assessment is None
 # for a standalone evaluation
 record.measurements  # every measurement of each valid evaluation, by MetricRef
@@ -27,8 +28,12 @@ peak_memory(summary)  # by task label, PeakMemory(process, program)
 
 **A record is checked before anything trusts it.** `CheckedRecord.from_summary(spec, summary)`
 checks the record against its problem: its form, that it was made for this problem and
-candidate (with the seeds of its `replicate`: 0, or the replicate of the candidate it was
-evaluated on, see [execution](execution.md); and judged by the `criteria` it records, a study's
+candidate, with the `statistics` it records (the events of each sample and the seed every
+stage's derives from, a study's: they must fit the problem, and each stage's definition holds
+the events and the seed they make it, or none for a stage the caller supplied) and the seeds of
+its `replicate` (0, or the replicate of the candidate it was evaluated on, see
+[execution](execution.md); a record that claims a replicate of a supplied stage, which no live
+session makes, is refused); and judged by the `criteria` it records, a study's
 at the level of a [nested study](optimization.md#nested-studies) it was evaluated for, or `null`
 for a standalone evaluation, with `diagnosed` saying whether the other evaluations ran as
 diagnostics: together they decide its required tasks, its `metrics` and its assessment), what

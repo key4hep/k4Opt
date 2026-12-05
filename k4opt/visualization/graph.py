@@ -204,6 +204,7 @@ def task_graph(
             times.get(task.id.label),
             failures,
             study.statistics,
+            0 if results is None else results.scope.replicate,
         )
         for task in plan.tasks
     ]
@@ -430,10 +431,13 @@ def _task(
     seconds: Mapping[tuple[int, ...], float] | None,
     failures: Mapping[str, list[int]],
     statistics: Statistics,
+    replicate: int = 0,
 ) -> GraphNode:
     """One task: what it is, how it is made and what parameters set of it (``sets``: what, and
     the name of the parameter that sets it); a stage with the events and the seed the study's
-    ``statistics`` give it (none for a problem shown alone)."""
+    ``statistics`` give it in the ``replicate`` its trials are evaluated as (that of the study's
+    level: a level above a nested one evaluates its trials on new events), none for a problem
+    shown alone."""
     task_id = task.id
     details: list[str] = []
     facts: list[tuple[str, str]] = [("task", task_id.label)]
@@ -447,7 +451,7 @@ def _task(
         assert task_id.sample is not None
         kind, title, group = "stage", task_id.name, f"stage:{task_id.name}"
         written = spec.samples[task_id.sample].stages[task_id.name]
-        stage = realize(written, task_id.sample, statistics)
+        stage = realize(written, task_id.sample, statistics, replicate)
         details.append(_making(spec, task_id.sample, stage))
         if stage.executor is not None and executors(stage.type)[stage.executor].inside:
             seconds = None  # its work is that of the stage that runs it

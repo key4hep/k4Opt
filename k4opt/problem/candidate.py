@@ -349,12 +349,14 @@ def check_fixed(spec: ProblemSpec, fixed: Mapping[str, Scalar]) -> None:
             raise CandidateError(f"fixed: {exc}") from None
 
 
-def check_replicate(spec: ProblemSpec, replicate: object) -> int:
+def check_replicate(spec: ProblemSpec, replicate: object, supplied: Collection[str] = ()) -> int:
     """``replicate`` as a replicate of the candidates of ``spec``: an integer from 0 to
     :data:`~k4opt.problem.statistics.REPLICATES` - 1, and above 0 only if every sample makes its
     events itself from random numbers k4opt seeds (:func:`~k4opt.problem.statistics.fixed_events`):
-    its generation fired by the particle gun inside ddsim, no stage given as a file. A new seed
-    of events read from a file is not new events. Raises :class:`CandidateError`."""
+    its generation fired by the particle gun inside ddsim, no stage given as a file, and no stage
+    a caller ``supplied`` (``k4opt evaluate --input``: its labels, ``gamma/simulation``). A new
+    seed of events read from a file is not new events. The one rule of a live evaluation and of
+    a record read back. Raises :class:`CandidateError`."""
     if (
         isinstance(replicate, bool)
         or not isinstance(replicate, int)
@@ -365,6 +367,12 @@ def check_replicate(spec: ProblemSpec, replicate: object) -> int:
         )
     if replicate == 0:
         return 0
+    if supplied:
+        raise CandidateError(
+            f"replicate {replicate}: the stages {', '.join(sorted(supplied))} are supplied, so "
+            "another seed would not make new events for them; a replicate makes every stage from "
+            "its seeds"
+        )
     reason = fixed_events(spec)
     if reason is not None:
         raise CandidateError(f"replicate {replicate}: {reason}, so it has no replicates")

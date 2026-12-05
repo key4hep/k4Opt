@@ -46,7 +46,7 @@ from k4opt.problem import (
 )
 from k4opt.problem.domains import check_values
 from k4opt.problem.plan import Judging
-from k4opt.problem.statistics import Statistics
+from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.yamlio import Source
 
 OPTUNA, GRID, CUSTOM = "optuna", "grid", "custom"
@@ -258,6 +258,15 @@ class StudySpec:
         held = {**self.fixed, **settled}
         ordered = {p.name: held[p.name] for p in self.problem.parameters if p.name in held}
         return replace(self, fixed=ordered, pending=())
+
+    def check_statistics(self) -> None:
+        """Raise :class:`~k4opt.optimization.StudyConfigError` unless the study's statistics fit
+        its problem (:func:`~k4opt.problem.statistics.check_statistics`): what a study file is
+        checked for when it is read, and a study made in Python before it creates anything."""
+        try:
+            check_statistics(self.problem, self.statistics)
+        except ProblemConfigError as exc:
+            raise StudyConfigError(f"the study's statistics: {exc}") from None
 
     @property
     def optimizes(self) -> bool:

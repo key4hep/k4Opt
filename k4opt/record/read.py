@@ -37,7 +37,13 @@ from k4opt.evaluation import (
 )
 from k4opt.frozen import same_json, thaw
 from k4opt.geometry import parse_reference
-from k4opt.problem.candidate import Configuration, configure, unseeded, validate_candidate
+from k4opt.problem.candidate import (
+    Configuration,
+    check_replicate,
+    configure,
+    unseeded,
+    validate_candidate,
+)
 from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
@@ -268,10 +274,16 @@ def _check_candidate(
     except ProblemConfigError as exc:
         raise RecordError(f"its statistics do not fit its problem: {exc}") from None
     candidate = _mapping(record.get("candidate"), "candidate")
+    try:  # a replicate is no replicate of what a caller supplied: refused as a live session does
+        replicate = check_replicate(
+            spec, record.get("replicate"), [task.label for task in supplied]
+        )
+    except CandidateError as exc:
+        raise RecordError(str(exc)) from None
     try:  # the values are checked for their types and domains here
         values, key = validate_candidate(spec, cast(Mapping[str, Scalar], candidate))
         # the events and seeds of its statistics and replicate: a stage's definition holds them
-        configuration = configure(spec, values, statistics, cast(int, record.get("replicate")))
+        configuration = configure(spec, values, statistics, replicate)
     except CandidateError as exc:
         raise RecordError(f"its candidate is not one of the problem's: {exc}") from None
     configuration = unseeded(configuration, {(task.sample or "", task.name) for task in supplied})

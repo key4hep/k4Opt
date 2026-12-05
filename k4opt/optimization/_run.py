@@ -186,6 +186,7 @@ def optimize(
             "the study searches nothing (it has no optimization): it evaluates one candidate; "
             "run it with k4opt evaluate"
         )
+    study.check_statistics()  # a study made in Python too, before anything is created
     assert study.problem_path is not None
     assert study.problem_root is not None
     total = study.trials if trials is None else trials

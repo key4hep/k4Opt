@@ -77,6 +77,7 @@ def _open(
     workers: int | Literal["auto", "inline"],
     observe: Observation,
 ) -> EvaluationSession:
+    study.check_statistics()  # a study made in Python too, before anything is created
     if not study.runnable:
         raise OptimizationError(
             "the study says neither where its problem is nor the roots of its workspaces: a study "

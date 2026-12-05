@@ -678,6 +678,23 @@ def test_an_inner_study_runs_the_strategy_its_parent_derives_or_is_refused(
         load_results(finished)
 
 
+def test_an_inner_study_of_other_statistics_is_refused(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # each valid alone, of one problem and code: the inner study of a study of more events
+    # stands for no trial of this one
+    simulation.install(monkeypatch)
+    data = json.loads(run(nested, tmp_path / "a", 1).to_json())
+    theirs = json.loads(run(nested, tmp_path / "b", 1, events=3).to_json())["trials"][0]["inner"]
+    theirs["study"]["scope"]["parent"]["study"] = data["study"]["id"]
+    edited = copy.deepcopy(data)
+    edited["trials"][0]["inner"] = theirs
+    with pytest.raises(OptimizationError, match="its inner study evaluates its trials with the"):
+        StudyResults.from_dict(edited)
+    assert data["study"]["statistics"] == {"seed": STUDY_SEED, "events": {"gamma": EVENTS}}
+    assert theirs["study"]["statistics"]["events"] == {"gamma": 3}
+
+
 def test_an_inner_study_of_another_problem_or_other_programs_is_refused(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

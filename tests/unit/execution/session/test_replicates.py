@@ -203,6 +203,24 @@ def test_a_replicate_with_a_supplied_stage_is_refused_before_anything_is_created
     assert not (tmp_path / "a").exists() and fake.calls == []
 
 
+def test_a_record_of_a_supplied_stage_that_claims_a_replicate_is_refused(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # a record of what a session refuses to make: another seed would not make the supplied
+    # events anew, so a reader refuses it by the same rule, though every stage still agrees
+    events = tmp_path / "earlier.edm4hep.root"
+    events.write_bytes(b"fake")
+    inputs = {"gamma/simulation": events}
+    with EvaluationSession.open(problem_file, [cell_count()], inputs=inputs) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        data = summary(outcome.run_dir)
+        CheckedRecord.from_summary(session.spec, data)  # as made, it holds up
+        assert "seed" not in simulated(data)["definition"]  # no seed k4opt made it with
+        data["replicate"] = 1
+        with pytest.raises(RecordError, match=r"replicate 1: the stages gamma/simulation are"):
+            CheckedRecord.from_summary(session.spec, data)
+
+
 def test_k4opt_evaluate_replicate(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:

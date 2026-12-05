@@ -6,15 +6,18 @@ Graphviz in a Plotly figure, samples alike stacked into one box until expanded."
 from __future__ import annotations
 
 import base64
+import json
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("plotly")
 
-from k4opt.optimization import StudyResults, StudySpec, TrialResult
+from k4opt.optimization import StudyResults, StudySpec, TrialResult, load_results
 from k4opt.optimization._outline import level_costs
 from k4opt.problem import ProblemSpec, names, parse_problem
 from k4opt.problem.plan import evaluator_task, stage_task
@@ -30,6 +33,8 @@ from k4opt.visualization import (
     task_graph,
 )
 from k4opt.visualization.graph import _loop
+from tests.support.problems import SEED
+from tests.support.studies import optimize_problem
 from tests.unit.visualization.conftest import (
     WORKSPACE,
     example_optimization,
@@ -599,3 +604,61 @@ def test_the_loop_of_a_study_names_only_what_it_searches() -> None:
     # in a study given one cell size, the loop is over the range cut alone
     fixed = _loop(study, 0, 0, names(study.problem), None, {"ecal_cell_size": 5.1})
     assert fixed.title == "for each Range cut"
+
+
+def test_the_seeds_a_study_s_graph_shows_are_those_its_trials_ran_with_at_every_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a nested study whose both levels simulate: the top level evaluates its trials on new
+    # events (replicate 1), the level below on the study's own (replicate 0); each graph says
+    # the seeds of its own level's records
+    from tests.support import simulation
+    from tests.support.evaluators import candidate_check, cell_count
+    from tests.unit.optimization.conftest import GUN, RADIUS, problem_document
+
+    cells = {"stage": "simulation", "metric": "ecal_barrel.mean_hit_cells"}
+    document = problem_document(
+        evaluators=[
+            {
+                "name": "test.cell_count",
+                "version": "1",
+                "stage": "simulation",
+                "collections": {"hits": "ECalBarrelCollection"},
+            },
+            {"name": "test.candidate_check", "version": "1"},
+        ],
+        objectives=[("test.cell_count", *cells.values(), "minimize")],
+    )
+    document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
+    document["parameters"]["x"] = {
+        "type": "continuous",
+        "range": [1.0, 2.0],
+        "targets": {"evaluators": {"test.candidate_check": "x"}},
+    }
+    document["samples"] = {
+        "gamma": {"generation": GUN | {"particle": "gamma"}, "simulation": {"executor": "ddsim"}}
+    }
+    tuned = {"evaluator": "test.cell_count", **cells, "direction": "minimize"}
+    document["optimization"] = {
+        "parameters": [RADIUS],
+        "inner": {"parameters": ["x"], "trials": 2, "objective": tuned},
+    }
+    problem = tmp_path / "nested.yaml"
+    problem.write_text(yaml.safe_dump(document))
+    simulation.install(monkeypatch)
+    grid = {RADIUS: [300.0], "x": [1.5, 1.0]}
+    implementations = [cell_count(), candidate_check()]
+    output = tmp_path / "s"
+    optimize_problem(problem, implementations, output, trials=1, strategy="grid", grid=grid)
+    top = load_results(output)
+    inner = top.trial(0).inner
+    assert inner is not None
+    for results, replicate in ((top, 1), (inner, 0)):
+        assert results.scope.replicate == replicate
+        directory = results.directory
+        assert directory is not None
+        record = json.loads((directory / "trial-000000" / "summary.json").read_text())
+        ran = record["samples"]["gamma"]["stages"]["simulation"]["definition"]
+        facts = dict(task_graph(results).node("gamma/simulation").facts)
+        assert (facts["events"], facts["seed"]) == (str(ran["events"]), str(ran["seed"]))
+        assert ran["seed"] == stage_seed(SEED, "gamma", "simulation", replicate)

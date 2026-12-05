@@ -133,6 +133,7 @@ def write_study(
     fixed: Mapping[str, Any] | None = None,
     seed: int | None = None,
     events: int | Mapping[str, int] | None = None,
+    evaluation_seed: int = SEED,
 ) -> Path:
     """The study file of the one-document study in the file ``path`` (:func:`split`): the
     problem written beside it as ``<stem>.problem.yaml``, the study as ``<stem>.study.yaml``, in
@@ -148,6 +149,7 @@ def write_study(
         fixed=fixed,
         seed=seed,
         events=events,
+        evaluation_seed=evaluation_seed,
     )
     problem_path = path.with_name(f"{path.stem}.problem.yaml")
     problem_path.write_text(yaml.safe_dump(problem, sort_keys=False), encoding="utf-8")
@@ -175,11 +177,16 @@ def evaluation_study(
     **keys: Any,
 ) -> Path:
     """A study that evaluates one candidate of the problem file ``problem``, written beside it as
-    ``<stem>.study.yaml`` (in the same workspace): ``events`` of each sample that simulates them,
-    from ``seed``, with the other study ``keys`` (``fixed``) a test gives. A problem a test means
-    to be refused gets no statistics: it is refused for itself when the study is read."""
+    ``<stem>.study.yaml`` (in the same workspace, naming the problem as it names it): ``events``
+    of each sample that simulates them, from ``seed``, with the other study ``keys`` (``fixed``) a
+    test gives. A problem a test means to be refused gets no statistics: it is refused for itself
+    when the study is read."""
+    from k4opt.workspace import find_root
+
     path = Path(problem).expanduser()
-    document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": path.name}
+    # named as its workspace names it: relative to the root, which a marker may set above it
+    reference = path.resolve().relative_to(find_root(path)).as_posix()
+    document: dict[str, Any] = {"schema_version": "k4opt.study/v1alpha1", "problem": reference}
     with contextlib.suppress(ProblemConfigError, OSError, yaml.YAMLError):
         document |= study_statistics(yaml.safe_load(path.read_text(encoding="utf-8")), events, seed)
     document |= keys
@@ -240,6 +247,7 @@ def optimize_problem(
     fixed: Mapping[str, Any] | None = None,
     more: int | None = None,
     events: int | Mapping[str, int] | None = None,
+    evaluation_seed: int = SEED,
     **rest: Any,
 ) -> Any:
     """A study of the one-document study in the file ``problem`` (:func:`write_study`), run
@@ -275,7 +283,13 @@ def optimize_problem(
                 if "values" in domain and "range" in declared:
                     grids[name] = domain["values"]
             level = level.get("inner")
-        write_study(path, grid=grids or None, fixed=made.get("fixed"), events=events)
+        write_study(
+            path,
+            grid=grids or None,
+            fixed=made.get("fixed"),
+            events=events,
+            evaluation_seed=evaluation_seed,
+        )
         now = yaml.safe_load(study_file.read_text(encoding="utf-8"))
         if "strategy" in kept:
             now["optimization"]["strategy"] = kept["strategy"]
@@ -289,6 +303,7 @@ def optimize_problem(
             fixed=fixed,
             seed=seed,
             events=events,
+            evaluation_seed=evaluation_seed,
         )
     bound = bindings_of(document, implementations)
     return optimize(load_study(study_file), output, trials=trials, implementations=bound, **rest)
