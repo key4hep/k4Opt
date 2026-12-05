@@ -18,13 +18,13 @@ same, each directory holds the same names and no path it failed to find exists: 
 files goes, the stage would find what it found. A file that could not be identified, or that
 changed while the stage ran, never holds: what is not known is taken to differ.
 
-A footprint is *complete* when its traces could be read to the end: every file the run opened is
-in it. That is not every dependency of the run:
-
-what was decided from a file's size or time, or from whether it exists, without opening it
-(``stat``), an import that failed in Python, which answers from a listing it keeps, and a file the
-stage read and also wrote, which counts as its own, are not in it. With the same software, the
-first two can only concern files outside the stack and the local builds.
+A footprint is *complete* when its traces could be read to the end: every file the run opened or
+looked for is in it. Whether a path is there, looked at without opening it (``stat``,
+``access``), is: one found must still be there, one not found must still not be. A file a process
+read before it wrote it was there before the run, which changed it: it never holds. That is not
+every dependency of the run: what was decided from a file's size or time, and an import that
+failed in Python, which answers from a listing it keeps, are not in it. With the same software,
+both can only concern files outside the stack and the local builds.
 
 At the ``libraries`` level only the libraries the loader loaded are known (``LD_DEBUG``): enough to
 say which packages ran, not what else was read, so such a footprint never holds for another study.
@@ -110,7 +110,13 @@ _MAKES = frozenset(
 they name (``rename(from, to)``, ``symlinkat(target, dirfd, path)``)."""
 _SENDS = frozenset((b"connect", b"sendto", b"sendmsg"))
 """The calls that name where a socket reaches: a connection, or a datagram sent without one."""
-_CALLS = _MAKES | _SENDS | {b"open", b"openat", b"openat2", b"execve", b"execveat", b"socket"}
+_LOOKS = frozenset(
+    (b"stat", b"lstat", b"newfstatat", b"statx", b"access", b"faccessat", b"faccessat2")
+)
+"""The calls by which a program looks whether a path is there (and what it may do with it)
+without opening it: ``os.path.exists``, ``access(path, R_OK)``."""
+_CALLS = _MAKES | _SENDS | _LOOKS
+_CALLS |= {b"open", b"openat", b"openat2", b"execve", b"execveat", b"socket"}
 _RESULT = re.compile(
     rb"^(?P<ret>-?\d+|\?)(?:<(?P<fd>[^>\\]*(?:\\.[^>\\]*)*)>)?(?: (?P<errno>E[A-Z0-9]+)\b.*)?$"
 )
@@ -229,7 +235,9 @@ class Footprint:
     holds the first few, or why it is incomplete: a footprint with any is incomplete, and so is
     one at another level than ``files``. ``made`` holds the paths it wrote or made outside what
     the stage was given or made in its own directory: what a path another stage looked for in
-    vain may have become since (a cache), by the study's own doing."""
+    vain may have become since (a cache), by the study's own doing. ``found`` holds each path it
+    looked at without opening it (``stat``, ``access``) and found there: whether it is there may
+    have decided what the run did."""
 
     level: Observation
     read: Mapping[str, str | None] = field(default_factory=dict)
@@ -240,6 +248,7 @@ class Footprint:
     unread: int = 0
     unreadable: tuple[str, ...] = ()
     made: tuple[str, ...] = ()
+    found: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -258,13 +267,14 @@ class Footprint:
             "unread": self.unread,
             "unreadable": list(self.unreadable),
             "made": list(self.made),
+            "found": list(self.found),
         }
 
     @classmethod
     def from_dict(cls, data: object) -> Footprint:
         """The footprint :meth:`to_dict` wrote; raises :class:`SoftwareError`."""
         keys = {"schema", "level", "read", "missing", "denied", "ran", "connected", "unread"}
-        keys |= {"unreadable", "made"}
+        keys |= {"unreadable", "made", "found"}
         if not isinstance(data, Mapping) or set(data) != keys or data["schema"] != SCHEMA:
             raise SoftwareError(f"no footprint of {SCHEMA}")
         read, unread, denied = data["read"], data["unread"], data["denied"]
@@ -272,7 +282,7 @@ class Footprint:
             raise SoftwareError("a footprint's level or files are not what a footprint holds")
         if not all(isinstance(v, str) or v is None for v in read.values()):
             raise SoftwareError("a footprint's files are not identities by path")
-        names = ("missing", "ran", "connected", "unreadable", "made")
+        names = ("missing", "ran", "connected", "unreadable", "made", "found")
         lists = [data[key] for key in names]
         if not all(isinstance(x, list) and all(isinstance(i, str) for i in x) for x in lists):
             raise SoftwareError("a footprint's paths are not lists of paths")
@@ -283,17 +293,29 @@ class Footprint:
             raise SoftwareError("a footprint's refused paths are not what each call asked")
         if isinstance(unread, bool) or not isinstance(unread, int) or unread < 0:
             raise SoftwareError(f"a footprint's unread lines are {unread!r}, no count")
-        missing, ran, connected, unreadable, made = (tuple(cast(list[str], x)) for x in lists)
+        missing, ran, connected, unreadable, made, there = (
+            tuple(cast(list[str], x)) for x in lists
+        )
         refused = {str(path): tuple(cast(list[str], asked)) for path, asked in denied.items()}
         return cls(
-            data["level"], dict(read), missing, refused, ran, connected, unread, unreadable, made
+            data["level"],
+            dict(read),
+            missing,
+            refused,
+            ran,
+            connected,
+            unread,
+            unreadable,
+            made,
+            there,
         )
 
     def changes(self, at_most: int = 3) -> list[str]:
         """What no longer holds of it, each said for a person (the first ``at_most`` found);
         empty if every file it read is the same, every directory holds the same names, nothing
-        it failed to find exists and nothing it was refused grants now what the call asked (a
-        file refused for writing may be read: it holds while it cannot be written). A file that
+        it failed to find exists, everything it found by looking is still there and nothing it
+        was refused grants now what the call asked (a file refused for writing may be read: it
+        holds while it cannot be written). A file that
         could not be identified when the stage ended, or changed while it ran, does not hold:
         what it read is not known."""
         found: list[str] = []
@@ -307,6 +329,11 @@ class Footprint:
         for path in self.missing:
             if os.path.lexists(path):
                 found.append(f"{path} appeared")
+                if len(found) >= at_most:
+                    return found
+        for path in self.found:
+            if not os.path.exists(path):
+                found.append(f"{path} went")
                 if len(found) >= at_most:
                     return found
         for path, asked in self.denied.items():
@@ -417,6 +444,11 @@ class _Seen:
     ran: dict[str, None] = field(default_factory=dict)
     connected: dict[str, None] = field(default_factory=dict)
     written: set[str] = field(default_factory=set)
+    looked: dict[str, None] = field(default_factory=dict)  # found there, without opening it
+    # what the process whose trace is read wrote or made so far, and the paths a process read
+    # before it wrote them itself: a file that was there before the run, if the run wrote it too
+    mine: set[str] = field(default_factory=set)
+    early: dict[str, None] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)  # a path opened: the file it reached
     sockets: dict[str, None] = field(default_factory=dict)  # local sockets no one was at
     # files reached by a relative path from a directory the trace does not say
@@ -457,10 +489,13 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
         if named is None:  # what it was opened by, and whether by a link: unknown, if it matters
             seen.unresolved.append(path)
         if _WRITES.search(flags) or all(flag.search(flags) for flag in _CREATES):
-            seen.written.add(path)
-            seen.written.add(path if named is None else named)
+            for each in (path, path if named is None else named):
+                seen.written.add(each)
+                seen.mine.add(each)
         else:
             seen.read[path] = None
+            if path not in seen.mine:
+                seen.early[path] = None
             if named is not None and named != path:
                 seen.aliases[named] = path
         return
@@ -536,8 +571,42 @@ def _made(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
     base = None if named.group(1) is None else _unescape(named.group(1))
     path = _named(_unescape(named.group(2)), base)
     if path is not None:
-        seen.written.add(path)
-        seen.written.add(os.path.normpath(path))
+        for each in (path, os.path.normpath(path)):
+            seen.written.add(each)
+            seen.mine.add(each)
+
+
+def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> None:
+    """A path the program looked for without opening it: found, missing or refused, as an open of
+    it would be. One looked at through a descriptor (``fstat``: an empty path) is that
+    descriptor's file, which its open said."""
+    found = _PATH.match(args) if call in (b"stat", b"lstat", b"access") else _DIRFD.match(args)
+    if found is None:
+        seen.unread += 1
+        return
+    if call in (b"stat", b"lstat", b"access"):
+        base, given = None, _unescape(found.group(1))
+    else:
+        base = None if found.group(1) is None else _unescape(found.group(1))
+        given = _unescape(found.group(2))
+    if not given:
+        return
+    path = _named(given, base)
+    if path is None:  # relative to a directory no one knows
+        seen.unread += 1
+        return
+    if match["ret"] == b"0":
+        seen.looked[path] = None
+    elif match["errno"] in _MISSING:
+        seen.missing[path] = None
+    elif match["errno"] in _DENIED:  # what the call asked decides what would let it through
+        rest = args[found.end() :]
+        readable, writable = b"R_OK" in rest, b"W_OK" in rest
+        if writable:
+            asked = READ_WRITE if readable else WRITE
+        else:  # a stat refused: a directory on its way that cannot be searched
+            asked = EXECUTE if b"X_OK" in rest and not readable else READ
+        seen.denied.setdefault(path, {})[asked] = None
 
 
 def _socket(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
@@ -555,16 +624,20 @@ def _lines(trace: Path, prefix: str) -> Iterator[bytes]:
 
 
 def _traced(trace: Path) -> _Seen:
-    """What the strace traces in ``trace`` say."""
+    """What the strace traces in ``trace`` say: each file is one process (``-ff``), whose calls
+    are in the order it made them; those of two processes are in no known order."""
     seen = _Seen()
-    for line in _lines(trace, "t"):
-        line = line.rstrip(b"\n")
-        if not line or line.startswith((b"+++", b"---")):
-            continue
-        before = seen.unread
-        _line(seen, line)
-        if seen.unread > before and len(seen.unreadable) < _UNREADABLE:
-            seen.unreadable.append(line[:500].decode(errors="replace"))
+    for path in sorted(trace.glob("t.*")):
+        seen.mine = set()  # what this process wrote: what another did may have come later
+        with path.open("rb") as handle:
+            for line in handle:
+                line = line.rstrip(b"\n")
+                if not line or line.startswith((b"+++", b"---")):
+                    continue
+                before = seen.unread
+                _line(seen, line)
+                if seen.unread > before and len(seen.unreadable) < _UNREADABLE:
+                    seen.unreadable.append(line[:500].decode(errors="replace"))
     return seen
 
 
@@ -588,6 +661,8 @@ def _line(seen: _Seen, line: bytes) -> None:
         _socket(seen, args, match)
     elif call in _MAKES:
         _made(seen, args, match)
+    elif call in _LOOKS:
+        _looked(seen, call, args, match)
     else:  # a connection, or a datagram that says where it goes
         _connected(seen, args, match)
 
@@ -612,8 +687,10 @@ def footprint(
     run began (:func:`identity`). A file reached through a link is kept under the path it was
     opened by too, with no identity if that path leads elsewhere now or a link on its way changed
     since the run began. A path it wrote or made (by a rename, a link, a directory) is none of
-    these, wherever it is. A path it failed to find stays missing though it exists now, unless it
-    made it: another process may have, while it ran. Only ``__pycache__`` is never missing: Python
+    these, wherever it is, unless a process read it before that process wrote it: then it was
+    there before the run, which changed it, and is read with no identity. A path it failed to
+    find stays missing though it exists now, unless it made it: another process may have, while
+    it ran. Only ``__pycache__`` is never missing: Python
     checks what it finds there against the source, whoever wrote it.
     Traces in which no program started are incomplete, whatever they say: every run starts one,
     so they are what a tracer that died or a full disk left."""
@@ -641,6 +718,12 @@ def _footprint(
             seen.unreadable.append(f"opened by a path relative to an unknown directory: {path}")
 
     read = {path: identity(path, since) for path in kept(seen.read)}
+    # read before the process that read it wrote it, by it or another: what it held before the
+    # run cannot be told now, so the footprint never holds (Python checks its __pycache__)
+    for path in seen.early:
+        exempt = _under(path, skipped) or "__pycache__" in path.split("/")
+        if path in seen.written and not exempt:
+            read[path] = None
     for path in kept(seen.ran):  # a program started through a link retargeted since: not known
         if path in read and not _steady(path, None, since):
             read[path] = None
@@ -652,6 +735,12 @@ def _footprint(
     absent = [path for path in kept(seen.missing) if "__pycache__" not in path.split("/")]
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]
+    # found by looking, not opened: the file read, if it was, says more than that it is there
+    there = [
+        path
+        for path in kept(seen.looked)
+        if path not in read and "__pycache__" not in path.split("/")
+    ]
     found = Footprint(
         level,
         read,
@@ -662,6 +751,7 @@ def _footprint(
         seen.unread,
         tuple(seen.unreadable),
         tuple(made),
+        tuple(sorted(there)),
     )
     return found, seen
 

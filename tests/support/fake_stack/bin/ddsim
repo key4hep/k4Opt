@@ -42,7 +42,10 @@ if waited is not None:
     def arrived():
         if isinstance(waited, int):
             return len(list(marks.glob("*.started"))) >= waited
-        return all((marks / name).exists() for name in waited)
+        # by listing the directory, never looking for the mark itself: a stage that looked for a
+        # path a stage of another candidate then made would not be the candidate it was
+        paths = [marks / name for name in waited]
+        return all(path.parent.is_dir() and path.name in os.listdir(path.parent) for path in paths)
 
     deadline = time.monotonic() + 60
     while not arrived():

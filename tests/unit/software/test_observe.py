@@ -985,3 +985,88 @@ def test_traces_in_which_no_program_started_are_no_complete_footprint(tmp_path: 
     raw.mkdir()
     summary, _, _ = observe(raw, "files", directory=tmp_path, own=[])
     assert summary["complete"] is False
+
+
+# --- a file read and then written; what a run looked at without opening it -------------------
+
+
+def test_a_file_read_before_the_run_wrote_it_vouches_for_nothing(tmp_path: Path) -> None:
+    # a calibration updated in place: what it held when the run read it is gone
+    calibration = tmp_path / "calibration.txt"
+    calibration.write_text("after")
+    read, written = opened(calibration), opened(calibration, "O_WRONLY|O_CREAT|O_TRUNC")
+    found = footprint(traces(tmp_path / "raw", STARTED, read, written), "files", [])
+    assert found.read[str(calibration)] is None
+    assert f"{calibration} could not be identified" in found.changes()
+
+
+def test_a_file_the_run_wrote_and_then_read_is_its_own(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch.txt"
+    scratch.write_text("made by the run")
+    written, read = opened(scratch, "O_WRONLY|O_CREAT|O_TRUNC"), opened(scratch)
+    found = footprint(traces(tmp_path / "raw", STARTED, written, read), "files", [])
+    assert str(scratch) not in found.read and found.changes() == []
+
+
+def test_a_file_one_process_read_before_another_wrote_it_vouches_for_nothing(
+    tmp_path: Path,
+) -> None:
+    # two processes' calls are in no known order: the read may have come first
+    shared = tmp_path / "shared.txt"
+    shared.write_text("now")
+    raw = traces(tmp_path / "raw", STARTED, opened(shared, "O_WRONLY|O_CREAT|O_TRUNC"))
+    traces(raw, opened(shared), name="t.2")
+    assert footprint(raw, "files", []).read[str(shared)] is None
+
+
+def looked(path: Path | str, result: str = "0", call: str = "newfstatat") -> str:
+    struct = "{st_mode=S_IFREG|0644, st_size=1, ...}" if result == "0" else "0x7ffc"
+    if call == "access":
+        return f'access("{path}", R_OK) = {result}'
+    return f'{call}(AT_FDCWD</work>, "{path}", {struct}, 0) = {result}'
+
+
+def test_a_path_looked_for_in_vain_without_opening_it_no_longer_holds_once_there(
+    tmp_path: Path,
+) -> None:
+    # if Path("/calibration/use_new_algorithm").exists(): ...
+    marker = tmp_path / "use_new_algorithm"
+    missing = looked(marker, "-1 ENOENT (No such file or directory)")
+    found = footprint(traces(tmp_path / "raw", STARTED, missing), "files", [])
+    assert found.missing == (str(marker),) and found.complete
+    assert found.changes() == []
+    marker.touch()
+    assert found.changes() == [f"{marker} appeared"]
+
+
+@pytest.mark.parametrize("call", ["newfstatat", "access"])
+def test_a_path_found_without_opening_it_no_longer_holds_once_gone(
+    tmp_path: Path, call: str
+) -> None:
+    marker = tmp_path / "use_new_algorithm"
+    marker.touch()
+    found = footprint(traces(tmp_path / "raw", STARTED, looked(marker, call=call)), "files", [])
+    assert found.found == (str(marker),) and str(marker) not in found.read
+    assert load_back(found).changes() == []
+    marker.unlink()
+    assert found.changes() == [f"{marker} went"]
+
+
+def test_a_look_at_an_open_descriptor_is_its_open(tmp_path: Path) -> None:
+    line = 'newfstatat(3</etc/hostname>, "", {st_mode=S_IFREG|0644, ...}, AT_EMPTY_PATH) = 0'
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [])
+    assert found.found == () and found.complete
+
+
+def test_a_path_found_that_the_run_also_read_is_identified_by_what_it_read(
+    tmp_path: Path,
+) -> None:
+    file = tmp_path / "steering.xml"
+    file.write_text("<steer/>")
+    found = footprint(traces(tmp_path / "raw", STARTED, looked(file), opened(file)), "files", [])
+    assert found.found == () and str(file) in found.read
+
+
+def load_back(found: Footprint) -> Footprint:
+    """``found`` as a stage's directory keeps it."""
+    return Footprint.from_dict(json.loads(json.dumps(found.to_dict())))

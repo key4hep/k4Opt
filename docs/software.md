@@ -189,18 +189,21 @@ under both names, so a link retargeted to another file is seen though the old fi
 link changed while the stage ran has no identity. It leaves out what the stage made, what it was
 given, what the problem names, what it wrote or made (a file opened write-only, emptied or made anew,
 a compiler's scratch file, a file renamed into place; a file opened read-write is read, and one the
-stage changed has no identity), Python's `__pycache__`, whose files Python checks against their source, and `/proc`, `/sys`,
+stage changed has no identity; a file a process read before that process wrote it was there before
+the stage, which changed it, so it is read and has no identity), Python's `__pycache__`, whose files Python checks against their source, and `/proc`, `/sys`,
 `/dev`, `/run` and the user database's caches. A path looked for in vain stays so though it exists
 when the stage ends, unless the stage made it: another process may have, while it ran. It *holds* while
-each file is the same, each directory holds the same names, no path looked for in vain exists and none refused grants what the call asked: a file refused for writing that can be read still holds. A program started through a link that changed while the stage ran has no identity. An
+each file is the same, each directory holds the same names, no path looked for in vain exists, each
+path found without being opened (`stat`, `access`: whether it is there) is still there and none
+refused grants what the call asked: a file refused for writing that can be read still holds. A program started through a link that changed while the stage ran has no identity. An
 empty trace, a line that cannot be read, a file that could not be identified or that changed while
 the stage ran, a pipe or a socket read as a file (it gives what it is sent), a relative path opened
 from a directory the trace does not say, or a program started
 by a relative path never vouch for anything: what is not known is taken to differ.
 
-**What it cannot show.** A decision from a file's size or time, or from whether it exists, without
-opening it; an import that failed in Python, which answers from a listing it keeps; a file the stage
-both read and wrote, which counts as its own; whatever an evaluator reads, in k4opt's own process,
+**What it cannot show.** A decision from a file's size or time, without opening it (whether it
+exists is shown: the stage's `stat` and `access` calls are traced too); an import that failed in
+Python, which answers from a listing it keeps; whatever an evaluator reads, in k4opt's own process,
 beyond the files its `data` names (which the session identifies and watches as it does the stages'
 files).
 So a complete footprint is a complete list of what was opened, not proof of every dependency. This
