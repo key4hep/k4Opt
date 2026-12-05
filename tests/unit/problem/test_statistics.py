@@ -164,3 +164,20 @@ def test_a_dry_run_is_given_statistics_that_seed_every_stage_that_draws() -> Non
     given = spec()
     assert probing(given) == Statistics(0, {"gamma": 1})
     check_statistics(given, probing(given))
+
+
+def test_a_sample_whose_events_are_a_file_s_is_said_beside_those_a_study_counts() -> None:
+    # simulated photons and a realistic sample generated elsewhere: each said, in problem order
+    from k4opt.problem import names
+    from k4opt.problem.statistics import described_events
+
+    doc = measured(document())
+    doc["samples"]["zh"] = {"simulation": {"file": "zh.edm4hep.root"}}  # type: ignore[index]
+    doc["evaluators"]["calo.single_particle_shower"]["samples"] = ["gamma", "zh"]  # type: ignore[index]
+    given = spec(doc)
+    statistics = Statistics(42, {"gamma": 1000})
+    check_statistics(given, statistics)
+    assert described_events(given, statistics, names(given)) == [
+        "1000 events of gamma",
+        "the events of the file of zh",
+    ]

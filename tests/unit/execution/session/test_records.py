@@ -689,3 +689,34 @@ def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representativ
     outcome = evaluated(tmp_path / "b")
     assert outcome.summary["represents_candidate"] is False
     assert outcome.assessment.feasible is None
+
+
+@pytest.mark.parametrize(
+    ("read", "says"),
+    [(2, "its study asked for 3 events of gamma"), (0, "a stage that is done read events")],
+)
+def test_a_done_stage_that_read_other_events_than_its_study_asked_for_is_refused(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, read: int, says: str
+) -> None:
+    # a live session fails a simulation of fewer events: its record may not say it was done
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        data = json.loads(outcome.summary_path.read_text())
+        CheckedRecord.from_summary(session.spec, data)
+        stage = data["samples"]["gamma"]["stages"]["simulation"]
+        assert (stage["status"], stage["events_read"]) == ("done", 3)
+        stage["events_read"] = read
+        with pytest.raises(RecordError, match=says):
+            CheckedRecord.from_summary(session.spec, data)
+
+
+def test_a_failed_stage_records_the_events_it_found(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation.install(monkeypatch, events_with([1], [2]))  # 2 of the 3 asked for
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        data = json.loads(outcome.summary_path.read_text())
+        stage = data["samples"]["gamma"]["stages"]["simulation"]
+        assert (stage["status"], stage["events_read"]) == ("failed", 2)
+        CheckedRecord.from_summary(session.spec, data)  # what it found says why it failed

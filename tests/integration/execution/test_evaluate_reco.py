@@ -184,7 +184,10 @@ def test_another_evaluation_seed_smears_the_same_events_otherwise(
     assert seeds[0] != seeds[1] and seeds[0] == seeds[2]
     tracker = [_hits(r, "OTracker") for r in (first, second, again)]
     calorimeter = [_hits(r, "ECAL") for r in (first, second, again)]
-    assert tracker[0] and calorimeter[0]  # what CLD's reconstruction writes
+    # hits to smear: the photons of the pi0s convert in the tracker's material (the simulation's
+    # seed is the study's, so these events are the same in every run of this test)
+    assert sum(len(items) for events in tracker[0].values() for items in events) > 0
+    assert sum(len(items) for events in calorimeter[0].values() for items in events) > 0
     assert tracker[0] != tracker[1]  # smeared with other random numbers
     assert tracker[0] == tracker[2]  # and with the same ones alike
     assert calorimeter[0] == calorimeter[1] == calorimeter[2]

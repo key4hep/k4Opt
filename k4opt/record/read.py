@@ -59,7 +59,7 @@ from k4opt.problem.plan import (
     represents_candidate,
     stage_task,
 )
-from k4opt.problem.stages import STAGE_TYPES, executors, stage_output
+from k4opt.problem.stages import STAGE_TYPES, counts_events, executors, stage_output
 from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.record.errors import RecordError
 from k4opt.record.results import (
@@ -650,6 +650,39 @@ def _supplied(spec: ProblemSpec, record: Mapping[str, object]) -> list[TaskId]:
 _STAGE_STATUSES = (DONE, Status.FAILED, Status.BLOCKED)
 
 
+def _check_counts(
+    sample: str,
+    stages: Mapping[str, object],
+    configuration: Configuration,
+    fragments: Mapping[TaskId, _Fragment],
+) -> None:
+    """Each stage of ``sample`` that is ``done`` and whose events are counted holds as many as it
+    should, as a live evaluation refuses one that does not: a simulation the events its study
+    asked for (``events`` of its definition, run, reused or supplied), at least one where none was
+    asked (a file's); a reconstruction every event of the simulation it read: those asked for, or
+    those its simulation's record counted. A stage that failed may hold any count, which says
+    why."""
+    asked = configuration.samples[sample].stages.get("simulation")
+    expected: int | None = None if asked is None else asked.events
+    for name, entry in stages.items():
+        assert isinstance(entry, Mapping)
+        if not counts_events(name) or fragments[stage_task(name, sample)].status != DONE:
+            continue
+        at = f"stage {sample}/{name!r}"
+        found = entry.get("events_read")
+        if isinstance(found, bool) or not isinstance(found, int) or found < 1:
+            raise RecordError(
+                f"{at}: events_read is {found!r}, but a stage that is done read events"
+            )
+        if expected is not None and found != expected:
+            raise RecordError(
+                f"{at}: events_read is {found}, but the stage is done and its study asked for "
+                f"{expected} events of {sample}"
+            )
+        if expected is None:  # a file's: what follows it reads every event of it
+            expected = found
+
+
 def _results(
     spec: ProblemSpec,
     configuration: Configuration,
@@ -706,6 +739,7 @@ def _results(
                 )
             for role, path in _mapping(part.get("logs"), f"{at}: logs").items():
                 _in_run(path, directory, f"{at}: logs.{role}")
+        _check_counts(sample, stages, configuration, fragments)
     geometry = _mapping(record.get("geometry"), "geometry")
     if geometry.get("varies") != list(plan[GEOMETRY].varies):
         raise RecordError(

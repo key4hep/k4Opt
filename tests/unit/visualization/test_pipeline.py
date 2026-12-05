@@ -19,7 +19,7 @@ pytest.importorskip("plotly")
 
 from k4opt.optimization import StudyResults, StudySpec, TrialResult, load_results
 from k4opt.optimization._outline import level_costs
-from k4opt.problem import ProblemSpec, names, parse_problem
+from k4opt.problem import ProblemSpec, Statistics, names, parse_problem
 from k4opt.problem.plan import evaluator_task, stage_task
 from k4opt.problem.statistics import stage_seed
 from k4opt.record import RecordedTask
@@ -662,3 +662,26 @@ def test_the_seeds_a_study_s_graph_shows_are_those_its_trials_ran_with_at_every_
         facts = dict(task_graph(results).node("gamma/simulation").facts)
         assert (facts["events"], facts["seed"]) == (str(ran["events"]), str(ran["seed"]))
         assert ran["seed"] == stage_seed(SEED, "gamma", "simulation", replicate)
+
+
+def test_a_stack_says_each_sample_s_own_events_and_seed_and_what_they_share() -> None:
+    # samples alike but for their statistics: each its own seed, here its own number of events
+    name = "cld-ecal-bindings"
+    spec = parse_problem(example(name))
+    evaluated = Statistics(42, {"gamma_10gev": 1000, "gamma_50gev": 2000})
+    graph = task_graph(
+        results_of(study_from(spec, example_optimization(name), evaluated=evaluated))
+    )
+    (box,) = graph.samples.values()
+    assert box.is_stack
+    facts = dict(graph.node("stack:gamma_10gev|stage:simulation").facts)
+    assert facts["events"] == "gamma_10gev: 1000; gamma_50gev: 2000"
+    seeds = [f"{s}: {stage_seed(42, s, 'simulation')}" for s in ("gamma_10gev", "gamma_50gev")]
+    assert facts["seed"] == "; ".join(seeds)
+    assert facts["executor"] == "ddsim"  # what they share, once
+    details = graph.node("stack:gamma_10gev|stage:simulation").details
+    assert not [d for d in details if "events" in d]  # no count stands for both
+    same = Statistics(42, {"gamma_10gev": 1000, "gamma_50gev": 1000})
+    graph = task_graph(results_of(study_from(spec, example_optimization(name), evaluated=same)))
+    shared = graph.node("stack:gamma_10gev|stage:simulation")
+    assert dict(shared.facts)["events"] == "1000" and "ddsim · 1000 events" in shared.details

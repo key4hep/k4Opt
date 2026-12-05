@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from k4opt.optimization import StudyResults, TradeOffs, TrialResult
 from k4opt.problem import Domain, Parameter
+from k4opt.problem.statistics import described_events
 from k4opt.publication import PublishedArtifact, PublishedRequirement, SoftwareSheet
 from k4opt.record import Limit, ObjectiveValue
 from k4opt.visualization import GraphNode
@@ -324,13 +325,12 @@ def provenance(results: StudyResults) -> list[Row]:
 
 
 def _events(results: StudyResults) -> str | None:
-    """How many events of each sample every candidate was evaluated on, each sample as the
-    problem titles it: ``200 of 50 GeV π⁰``; ``None`` where the study records none."""
-    events = _get(_get(results.document, "statistics"), "events")
-    if not isinstance(events, Mapping) or not events:
+    """The events of each sample every candidate was evaluated on, each sample as the problem
+    titles it, as ``k4opt explain`` says them: ``200 events of 50 GeV π⁰``, ``the events of the
+    file of Z → bb``; ``None`` for a problem of no samples."""
+    if not results.problem.samples:
         return None
-    called = results.names
-    return ", ".join(f"{count} of {called.sample(sample)}" for sample, count in events.items())
+    return ", ".join(described_events(results.problem, results.statistics, results.names))
 
 
 def _levels(document: object) -> list[tuple[str, object]]:

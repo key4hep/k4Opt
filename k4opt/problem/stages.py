@@ -70,8 +70,9 @@ class StageType:
     """One stage type: the stage types it reads (``needs``), its ``executors`` by name, whether
     it reads the prepared geometry (``geometry``) and writes files, so that it needs a directory
     of its own (``writes``), the name of its main ``output`` and of the files besides it that it
-    leaves in its directory, by role (``logs``). Its first executor is its default
-    (:func:`default_executor`): what runs a stage that names none."""
+    leaves in its directory, by role (``logs``), and whether the events of its output, an
+    EDM4hep file, are counted (``counted``: its record says how many, ``events_read``). Its first
+    executor is its default (:func:`default_executor`): what runs a stage that names none."""
 
     needs: tuple[str, ...]
     executors: Mapping[str, Executor]
@@ -79,6 +80,7 @@ class StageType:
     writes: bool
     output: str = "events"
     logs: Mapping[str, str] = field(default_factory=dict)
+    counted: bool = False
 
 
 _STAGES: Mapping[str, StageType] = {
@@ -109,6 +111,7 @@ _STAGES: Mapping[str, StageType] = {
         geometry=True,
         writes=True,
         logs=ddsim.LOG_FILES,
+        counted=True,
     ),
     "reconstruction": StageType(
         ("simulation",),
@@ -126,6 +129,7 @@ _STAGES: Mapping[str, StageType] = {
         geometry=True,
         writes=True,
         logs=k4run.LOG_FILES,
+        counted=True,
     ),
 }
 
@@ -156,6 +160,11 @@ def reads_geometry(stage: str) -> bool:
 def writes_files(stage: str) -> bool:
     """Whether ``stage``, when it runs, writes files, and so needs a directory of its own."""
     return _STAGES[stage].writes
+
+
+def counts_events(stage: str) -> bool:
+    """Whether the events of the output of ``stage`` are counted: its record says how many."""
+    return _STAGES[stage].counted
 
 
 def stage_output(stage: str) -> str:

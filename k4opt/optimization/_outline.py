@@ -30,7 +30,7 @@ from k4opt.optimization._spec import GRID, StrategySpec, StudySpec
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.names import Names, names
 from k4opt.problem.plan import Kind, TaskId, judged_plan
-from k4opt.problem.statistics import Statistics, counted
+from k4opt.problem.statistics import Statistics, counted, described_events
 from k4opt.terminal import Style, printable
 
 
@@ -154,19 +154,14 @@ def _resimulated(study: StudySpec, called: Names) -> list[str]:
 
 
 def statistics_line(spec: ProblemSpec, statistics: Statistics, called: Names) -> str | None:
-    """What every candidate is evaluated with, for a person: ``each candidate evaluated on 200
-    events of 50 GeV π⁰, evaluation seed 42``; ``None`` for a problem of no samples, whose
-    candidates are evaluated on no events."""
+    """What every candidate is evaluated with, for a person: each sample, in problem order, by
+    the events the study asks of it or, for one whose events are a file's, by that (``each
+    candidate evaluated on 1000 events of 10 GeV γ and the events of the file of Z → bb,
+    evaluation seed 42``); ``None`` for a problem of no samples, whose candidates are evaluated on
+    no events."""
     if not spec.samples:
         return None
-    events = (
-        _listed(
-            f"{count} events of {called.sample(sample)}"
-            for sample, count in statistics.events.items()
-        )
-        if statistics.events
-        else "the events of its files"
-    )
+    events = _listed(described_events(spec, statistics, called))
     seed = "" if statistics.seed is None else f", evaluation seed {statistics.seed}"
     return f"each candidate evaluated on {events}{seed}"
 

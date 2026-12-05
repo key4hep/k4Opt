@@ -46,6 +46,7 @@ from dataclasses import dataclass, field, replace
 from k4opt.frozen import FrozenMap
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import ProblemSpec, Sample, Stage
+from k4opt.problem.names import Names
 from k4opt.problem.stages import executors
 
 REPLICATES = 2**31 - 1
@@ -232,3 +233,14 @@ def fixed_events(spec: ProblemSpec) -> str | None:
     if not spec.samples:
         return "the problem makes no events (it has no samples)"
     return None
+
+
+def described_events(spec: ProblemSpec, statistics: Statistics, called: Names) -> list[str]:
+    """Each sample's events, in problem order, for a person: ``200 events of 50 GeV π⁰``, or
+    ``the events of the file of Z → bb`` for one whose events no stage of it makes."""
+    return [
+        f"{statistics.events[name]} events of {called.sample(name)}"
+        if name in statistics.events
+        else f"the events of the file of {called.sample(name)}"
+        for name in spec.samples
+    ]

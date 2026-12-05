@@ -750,12 +750,24 @@ def _signature(graph: TaskGraph, sample: str, nodes: Sequence[GraphNode]) -> obj
 def _merge(
     node: GraphNode, group: Sequence[GraphNode], key: str, members: Sequence[str]
 ) -> GraphNode:
-    """One node of a stack standing for ``group``, the node of each of its samples: the details
-    they share, each trial's mean time over the samples whose stage ran in it (another may have
-    reused an output) and every trial one of them did not succeed in."""
+    """One node of a stack standing for ``group``, the node of each of its samples (in the order
+    of ``members``): the details they share, each fact they share, and a fact that differs
+    between them (each sample's own seed, its number of events) with the value of each sample;
+    each trial's mean time over the samples whose stage ran in it (another may have reused an
+    output) and every trial one of them did not succeed in."""
     details = tuple(d for d in node.details if all(d in other.details for other in group))
-    kept = [(name, value) for name, value in node.facts if name not in ("task", "directory")]
-    facts = (("samples", ", ".join(members)), *kept)
+    facts: list[tuple[str, str]] = [("samples", ", ".join(members))]
+    for name, value in node.facts:
+        if name in ("task", "directory"):
+            continue
+        values = [dict(member.facts).get(name) for member in group]
+        if all(each == value for each in values):
+            facts.append((name, value))
+        else:
+            each = "; ".join(
+                f"{sample}: {v or '-'}" for sample, v in zip(members, values, strict=True)
+            )
+            facts.append((name, each))
     ran = [member.seconds for member in group if member.seconds]
     seconds = {
         trial: statistics.fmean(times[trial] for times in ran if trial in times)
@@ -769,7 +781,7 @@ def _merge(
         node,
         id=f"stack:{key}|{node.group}",
         details=details,
-        facts=facts,
+        facts=tuple(facts),
         sample=key,
         seconds=seconds or None,
         failed=failed,
