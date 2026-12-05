@@ -114,6 +114,13 @@ type Check = Callable[[Mapping[str, Any], Mapping[str, Any], StudyScope], None]
 identity and the scope the study must have."""
 
 
+class _Opened:
+    """What :meth:`Tree._ask` answers once it opened the study a new parent trial stands for."""
+
+
+_OPENED = _Opened()
+
+
 @dataclass(slots=True)
 class _Node:
     """One study of the tree: its ``budget`` of trials still to ask for, its trials being
@@ -548,36 +555,42 @@ class Tree:
     def _next(self, node: _Node, eager: bool = False) -> RunRequest | Wait | None:
         """What ``node`` and the studies below it have to evaluate next: a candidate, ``WAIT``
         while all of that waits for what runs, or ``None`` once all of it ended. A study held
-        back asks for a new trial only if ``eager``."""
-        waiting = False
-        for number, below in list(node.open.items()):
-            if number in node.in_flight:
-                waiting = True  # the selected candidate is evaluated on new events
-                continue
-            request = self._next(below, eager)
-            if request is WAIT:
-                waiting = True
-            elif request is not None:
-                return request
-            else:
-                request = self._score(node, number, below)
-                if request is not None:
+        back asks for a new trial only if ``eager``. Iterative over the trials of ``node``: only a
+        level below adds a call, so that however many of its trials end at once (studies of the
+        level below that evaluate nothing), the stack is only as deep as the levels."""
+        while True:
+            waiting = False
+            for number, below in list(node.open.items()):
+                if number in node.in_flight:
+                    waiting = True  # the selected candidate is evaluated on new events
+                    continue
+                request = self._next(below, eager)
+                if request is WAIT:
+                    waiting = True
+                elif request is not None:
                     return request
-        while node.budget > 0 and not node.exhausted:
-            if node.held and bool(node.in_flight or node.open) and not eager:
-                break
-            asked = self._ask(node)
-            if asked is WAIT:
-                waiting = True
-                break
-            if asked is not None:
-                return asked
-        return WAIT if waiting or node.in_flight else None
+                else:
+                    request = self._score(node, number, below)
+                    if request is not None:
+                        return request
+            asked: RunRequest | Wait | _Opened | None = None
+            while node.budget > 0 and not node.exhausted:
+                if node.held and bool(node.in_flight or node.open) and not eager:
+                    break
+                asked = self._ask(node)
+                if isinstance(asked, _Opened) or asked is WAIT:
+                    break
+                if asked is not None:
+                    return asked
+            if not isinstance(asked, _Opened):
+                return WAIT if waiting or asked is WAIT or node.in_flight else None
+            eager = False  # a study opened below it: looked at again, as when it was first asked
 
-    def _ask(self, node: _Node) -> RunRequest | Wait | None:
-        """A new trial of ``node``: the candidate to evaluate, or for a parent trial what its new
-        study of the level below has to evaluate; ``WAIT`` while its strategy waits, ``None`` when
-        it proposed nothing to evaluate (it is exhausted, or its proposal is malformed)."""
+    def _ask(self, node: _Node) -> RunRequest | Wait | _Opened | None:
+        """A new trial of ``node``: the candidate to evaluate, or for a parent trial ``_OPENED``,
+        the study of the level below it stands for opened, for :meth:`_next` to look at;
+        ``WAIT`` while its strategy waits, ``None`` when it proposed nothing to evaluate (it is
+        exhausted, or its proposal is malformed)."""
         study = node.study
         number = study.ledger.next_number
         assert study.strategy is not None
@@ -627,7 +640,7 @@ class Tree:
         self._exhausted(node)  # its last proposal: kept as such at once, whatever the budget
         if study.scope.nested:
             self._open(node, number)
-            return self._next(node)
+            return _OPENED
         output = study.directory / trial_directory(number)
         node.in_flight[number] = output
         # the complete candidate: what the strategy proposed, with the values the study fixes
