@@ -251,7 +251,7 @@ def _study_inputs(
     then that no stage of the study made (its footprint), one found then that is gone or refuses
     what was asked of it. A resume must not add trials made from other inputs."""
     held: dict[str, tuple[str, str]] = {}
-    looked: list[tuple[str, list[str]]] = []  # what each stage would find now, by it
+    looked: list[tuple[str, set[tuple[str, str]]]] = []  # what each stage looked for, by it
     unfound: set[tuple[str, str]] = set()  # what the stages looked for, and how they found it
     made: set[str] = set()
     checked: set[Path] = set()  # a footprint many trials reused is read once
@@ -275,7 +275,7 @@ def _study_inputs(
             made.update(found.made)  # only what the checks need is kept, not the footprint
             missed = found.looked(local)
             unfound |= missed
-            looked.append((f"{run.name}/{stage}", differing(missed)))
+            looked.append((f"{run.name}/{stage}", missed))
         for path, (then, (stage, *_)) in recorded_inputs(summary).items():
             first = held.setdefault(path, (then, f"{run.name}/{stage}"))
             if first[0] != then:
@@ -290,7 +290,7 @@ def _study_inputs(
             "trials made from other inputs; restore it as it was, or start a new study"
         )
     for stage, there in looked:
-        appeared = [path for path in there if path not in made]
+        appeared = differing(there, made)
         if appeared:
             raise ProvenanceError(
                 f"{', '.join(appeared)}, which {stage} looked for, would be found otherwise now "

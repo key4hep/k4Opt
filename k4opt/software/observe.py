@@ -160,8 +160,13 @@ _ACCESS = {
     WRITE: (os.W_OK, "written"),
     READ_WRITE: (os.R_OK | os.W_OK, "read and written"),
     EXECUTE: (os.X_OK, "run"),
+    "read-execute": (os.R_OK | os.X_OK, "read and run"),
+    "write-execute": (os.W_OK | os.X_OK, "written and run"),
+    "read-write-execute": (os.R_OK | os.W_OK | os.X_OK, "read, written and run"),
 }
-"""What :func:`os.access` asks for each way a path was refused, and what it says once granted."""
+"""What :func:`os.access` asks for each way a path was refused or granted, and what it says once
+granted: every mode an ``access`` call can ask together (``R_OK|X_OK``), as one."""
+_BY_MASK = {mask: how for how, (mask, _) in _ACCESS.items()}
 _RDWR = re.compile(rb"\bO_RDWR\b")
 _WRONLY = re.compile(rb"\bO_WRONLY\b")
 _MISSING = (b"ENOENT", b"ENOTDIR")
@@ -387,7 +392,7 @@ class Footprint:
         """The paths it looked for that a stage would find otherwise now (:meth:`looked`,
         :func:`differing`), but those in ``made``: what the stages of a study made themselves.
         What a resume refuses, as an input that changed."""
-        return [path for path in differing(self.looked(local)) if path not in made]
+        return differing(self.looked(local), made)
 
     def summary(self, local: Sequence[Local]) -> dict[str, Json]:
         """What a stage's record keeps of it: how it was observed (``level``), whether that is
@@ -639,14 +644,11 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
 
 
 def _access_asked(rest: bytes) -> str | None:
-    """What an ``access`` call asked of a path (the arguments after it), ``None`` for nothing but
-    that it is there (``F_OK``, or a ``stat``)."""
-    readable, writable = b"R_OK" in rest, b"W_OK" in rest
-    if writable:
-        return READ_WRITE if readable else WRITE
-    if readable:
-        return READ
-    return EXECUTE if b"X_OK" in rest else None
+    """What an ``access`` call asked of a path (the arguments after it), all of it as one
+    (:data:`_ACCESS`), ``None`` for nothing but that it is there (``F_OK``, or a ``stat``)."""
+    bits = ((b"R_OK", os.R_OK), (b"W_OK", os.W_OK), (b"X_OK", os.X_OK))
+    mask = sum(bit for name, bit in bits if re.search(rb"\b" + name + rb"\b", rest))
+    return _BY_MASK.get(mask)
 
 
 def _socket(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
@@ -776,11 +778,14 @@ def _footprint(
     absent += [path for path in seen.sockets if path not in seen.written and path not in absent]
     made = [path for path in sorted(seen.written) if not _under(path, skipped)]
     # found by looking, not opened: the file read, if it was, says more than that it is there
+    # what a call was granted holds apart from what the file read holds: reading it says it is
+    # there, not that it may be written or run
     there = {
-        path: tuple(seen.looked[path])
+        path: tuple(how for how in seen.looked[path] if how != THERE or path not in read)
         for path in sorted(kept(seen.looked))
-        if path not in read and "__pycache__" not in path.split("/")
+        if "__pycache__" not in path.split("/")
     }
+    there = {path: asked for path, asked in there.items() if asked}
     found = Footprint(
         level,
         read,
@@ -877,12 +882,24 @@ def load(path: Path) -> Footprint:
     return Footprint.from_dict(data)
 
 
-def differing(looked: Iterable[tuple[str, str]]) -> list[str]:
+def differing(looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> list[str]:
     """Each of the paths ``looked`` for (path and how, :meth:`Footprint.looked`) that a stage
     would find otherwise now, in order: one that was missing exists, one that was refused grants
-    what the call asked (to read it, write it, both, or run it), one that was found is gone or no
-    longer grants what the call asked."""
-    return sorted({path for path, how in looked if _differs(path, how)})
+    what the call asked (to read it, write it, run it, or several of these), one that was found
+    is gone or no longer grants what the call asked. A path in ``made``, which the stages of a
+    study made themselves (a cache), may be found where it was not, never lost where it was."""
+    return sorted(
+        {
+            path
+            for path, how in looked
+            if _differs(path, how) and (path not in made or how == THERE or _granted(how))
+        }
+    )
+
+
+def _granted(how: str) -> bool:
+    """Whether a way a path was looked for (:meth:`Footprint.looked`) says it was found."""
+    return how.startswith(_GRANTED)
 
 
 def _differs(path: str, how: str) -> bool:

@@ -478,6 +478,21 @@ def test_a_session_whose_candidate_found_a_file_stops_once_it_is_gone(
             session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
 
 
+def test_a_file_the_study_made_and_a_later_candidate_found_may_not_go(
+    tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a makes it, b finds it (and takes the branch that needs it), then it goes: c is refused
+    marker = tmp_path / "use_new_algorithm"
+    told = {"a.gamma": {"write": {str(marker): ""}}, "*": {"look": [str(marker)]}}
+    stack.install(monkeypatch, **told)
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        for name, radius in (("a", 450.0), ("b", 460.0)):
+            session.evaluate({RADIUS: radius}, tmp_path / name, statistics(session.spec))
+        marker.unlink()
+        with pytest.raises(ProvenanceError, match=f"{marker}, which a stage of this session"):
+            session.evaluate({RADIUS: 470.0}, tmp_path / "c", statistics(session.spec))
+
+
 def test_a_resumed_study_watches_what_its_trials_looked_for(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

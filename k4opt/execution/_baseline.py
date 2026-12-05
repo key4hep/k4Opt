@@ -366,9 +366,10 @@ class Baseline:
         """Raise :class:`ProvenanceError` if a stage would now find one of the paths ``looked`` for
         (path and how, :meth:`k4opt.software.Footprint.looked`) otherwise than a stage did: one it
         did not find there now, unless a stage of the study (:meth:`remember_looked`) or one in
-        ``made`` made it, or one it found gone or no longer granting what was asked of it. A
-        candidate evaluated now would not be evaluated as the one that looked for it."""
-        otherwise = [p for p in differing(looked) if p not in self._made and p not in made]
+        ``made`` made it, or one it found gone or no longer granting what was asked of it, made by
+        the study or not. A candidate evaluated now would not be evaluated as the one that looked
+        for it."""
+        otherwise = differing(looked, {*self._made, *made})
         if otherwise:
             raise ProvenanceError(
                 f"{', '.join(otherwise)}, which a stage of this session looked for, would be found "

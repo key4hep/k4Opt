@@ -1115,3 +1115,51 @@ def test_a_file_made_anew_exclusively_and_then_read_is_its_own(tmp_path: Path) -
     made = opened(scratch, "O_WRONLY|O_CREAT|O_EXCL")
     found = footprint(traces(tmp_path / "raw", STARTED, made, opened(scratch)), "files", [])
     assert str(scratch) not in found.read
+
+
+def test_a_path_the_study_made_may_appear_but_never_go_unnoticed(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    looked = {(str(cache), MISSING)}
+    cache.touch()  # made by a stage of the study: as it would find it, not as it differs
+    assert differing(looked, made=[str(cache)]) == [] and differing(looked) == [str(cache)]
+    found = {(str(cache), THERE), (str(cache), "granted read")}
+    assert differing(found, made=[str(cache)]) == []
+    cache.unlink()  # found by a later stage, then gone: the study having made it changes nothing
+    assert differing(found, made=[str(cache)]) == [str(cache)]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_access_call_keeps_every_mode_it_asked_together(tmp_path: Path) -> None:
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    granted = f'access("{tool}", R_OK|X_OK) = 0'
+    found = footprint(traces(tmp_path / "raw", STARTED, granted), "files", [])
+    assert found.found == {str(tool): ("read-execute",)}
+    tool.chmod(0o644)  # still readable, no longer runnable
+    assert found.changes() == [f"{tool} can no longer be read and run"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_combined_access_refused_holds_until_all_of_it_is_granted(tmp_path: Path) -> None:
+    tool = tmp_path / "tool"
+    tool.write_text("data")
+    tool.chmod(0o644)  # readable, not runnable: R_OK|X_OK is refused
+    refused = f'access("{tool}", R_OK|X_OK) = -1 EACCES (Permission denied)'
+    found = footprint(traces(tmp_path / "raw", STARTED, refused), "files", [])
+    assert found.denied == {str(tool): ("read-execute",)} and found.changes() == []
+    tool.chmod(0o755)
+    assert found.changes() == [f"{tool} can be read and run now"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_what_an_access_call_was_granted_holds_apart_from_reading_the_file(tmp_path: Path) -> None:
+    # reading a file says it is there and what it holds, not that it may be written
+    settings = tmp_path / "settings.xml"
+    settings.write_text("<settings/>")
+    granted = f'access("{settings}", W_OK) = 0'
+    lines = (STARTED, granted, opened(settings))
+    found = footprint(traces(tmp_path / "raw", *lines), "files", [])
+    assert str(settings) in found.read and found.found == {str(settings): (WRITE,)}
+    settings.chmod(0o444)
+    assert found.changes() == [f"{settings} can no longer be written"]
