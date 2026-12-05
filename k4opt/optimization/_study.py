@@ -311,6 +311,58 @@ def _recorded_input(summary: Mapping[str, Any], label: str) -> Mapping[str, Any]
     return entry
 
 
+def _contents_of(item: object) -> object:
+    """What an evaluation's record says one entry of its ``data`` held: the size and SHA-256 of
+    a file, or of each file of a directory, by its path in it; not where it was."""
+    if not isinstance(item, Mapping):
+        return item
+    files = item.get("files")
+    if "files" in item and isinstance(files, Mapping):
+        return {inner: _contents_of(identity) for inner, identity in files.items()}
+    return (item.get("bytes"), item.get("sha256"))
+
+
+def _check_data(study: Mapping[str, Any], summary: object, where: str) -> None:
+    """Each evaluation of the record that was called read the files its binding names beyond the
+    stages (its ``data``) as the study identified them (``inputs``: ``evaluators.<binding>.data.
+    <name>``, each file of a directory as ``.../<name>/<file>``): the same files, each with the
+    same content."""
+    held: list[tuple[str, object]] = []
+    samples = _get(summary, "samples")
+    for part in samples.values() if isinstance(samples, Mapping) else ():
+        evaluations = _get(part, "evaluations")
+        held += list(evaluations.items()) if isinstance(evaluations, Mapping) else []
+    evaluations = _get(summary, "evaluations")
+    held += list(evaluations.items()) if isinstance(evaluations, Mapping) else []
+    for binding, entry in held:
+        if _get(entry, "workdir") is None:  # not called: it read nothing
+            continue
+        data = _get(entry, "data")
+        data = data if isinstance(data, Mapping) else {}
+        prefix = f"evaluators.{binding}.data."
+        expected: dict[str, Any] = {}
+        for label, identity in study["inputs"].items():
+            if not label.startswith(prefix):
+                continue
+            name, slash, inner = label.removeprefix(prefix).partition("/")
+            contents = (identity.get("bytes"), identity.get("sha256"))
+            if slash:  # a file of a directory
+                expected.setdefault(name, {})[inner] = contents
+            else:
+                expected[name] = contents
+        recorded = {name: _contents_of(item) for name, item in data.items()}
+        # a directory of the study that holds no file has no input of its own
+        expected |= {
+            name: {} for name, got in recorded.items() if got == {} and name not in expected
+        }
+        differ = [n for n in {**expected, **recorded} if recorded.get(n) != expected.get(n)]
+        if differ:
+            raise OptimizationError(
+                f"{where}: evaluator {binding!r} read other data than the study identified: "
+                f"{', '.join(differ)}"
+            )
+
+
 # what says which attribute of the geometry a change is of, and by which parameter
 _RESOLVED = ("parameter", "target", "file", "locator", "attribute")
 
@@ -447,6 +499,7 @@ def check_record(
                 "study"
             )
     _check_edits(study, summary, where)
+    _check_data(study, summary, where)
     for label, entry in study["inputs"].items():
         recorded = _recorded_input(summary, label)
         if recorded is not None and (recorded.get("bytes"), recorded.get("sha256")) != (

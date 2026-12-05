@@ -163,7 +163,11 @@ binding whose evaluator declares metrics declares those named of it, and a const
 declares a unit is in the unit of its metric. Each file a task made is named by its reference
 and by a path relative to the run directory, in the task's own directory: the output of a stage
 that ran and is `done`, with `sha256` `null`, and the artifacts of an evaluation, each with its
-SHA-256, those its evaluator declares and, for a `valid` one, every one of them. Each time it
+SHA-256, those its evaluator declares and, for a `valid` one, every one of them. An evaluation
+that was called names the data its binding reads (`data`): each name the problem gives, with an
+absolute `path` and a size and SHA-256 (both `null` for a file that could not be read), or, for a
+directory, those of each file in it by a plain path relative to it; one that was not called
+names none. Each time it
 records is a number of seconds and each peak memory a number of bytes: none of a blocked task
 or of a diagnostic whose `check()` declined the candidate, and a time of 0 and no peak memory of a
 stage that reused an output. It raises

@@ -188,6 +188,11 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         run.statistics,
         run.replicate,
         run.judging,
+        {
+            label: identity
+            for label, (_, identity) in baseline.files.items()
+            if label.startswith("evaluators.")
+        },
     )
     try:
         run_dir.mkdir(parents=True, exist_ok=True)  # a geometry that was not made made none

@@ -47,7 +47,15 @@ from k4opt.problem.candidate import (
 from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
-from k4opt.problem.models import Constraint, Criteria, MetricRef, ProblemSpec, Stage, essential
+from k4opt.problem.models import (
+    Constraint,
+    Criteria,
+    EvaluatorSpec,
+    MetricRef,
+    ProblemSpec,
+    Stage,
+    essential,
+)
 from k4opt.problem.plan import (
     GEOMETRY,
     Judging,
@@ -413,6 +421,40 @@ def _identity_of(value: object, where: str) -> dict[str, object]:
     return {"bytes": size, "sha256": sha256}
 
 
+def _data_identity(value: object, where: str) -> dict[str, object]:
+    """``{bytes, sha256}`` of a file an evaluator read beyond the stages; both ``null`` for one the
+    session could not read (the evaluator reports that)."""
+    item = _mapping(value, where)
+    if item.get("bytes") is None and item.get("sha256") is None:
+        return {"bytes": None, "sha256": None}
+    return _identity_of(item, where)
+
+
+def _check_data(value: object, entry: EvaluatorSpec, called: bool, where: str) -> None:
+    """What an evaluation's record says it read beyond the stages (``data``): nothing unless it
+    was called; if it was, each file or directory its binding names (``entry.data``) by its name
+    and path, a file with its size and SHA-256, a directory with those of each file in it, by a
+    plain path relative to it."""
+    at = f"{where}: data"
+    data = _mapping(value, at)
+    expected = sorted(entry.data) if called else []
+    if sorted(data) != expected:
+        raise RecordError(f"{at} names {sorted(data)}, but the evaluation read {expected}")
+    for name, item in data.items():
+        part = _mapping(item, f"{at}.{name}")
+        path = _text(part.get("path"), f"{at}.{name}.path")
+        if not path.startswith("/"):
+            raise RecordError(f"{at}.{name}.path: {path!r} is not absolute")
+        if "files" not in part:
+            _data_identity(part, f"{at}.{name}")
+            continue
+        for inner, identity in _mapping(part.get("files"), f"{at}.{name}.files").items():
+            relative = PurePosixPath(inner)
+            if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != inner:
+                raise RecordError(f"{at}.{name}.files: {inner!r} is no path in the directory")
+            _data_identity(identity, f"{at}.{name}.files.{inner}")
+
+
 def _check_edits(
     part: Mapping[str, object], stage: Stage, status: str, prepared: bool, at: str
 ) -> None:
@@ -588,6 +630,7 @@ def _evaluations(
         files = _files(entry.get("artifacts"), task, workdir, f"{where}: artifacts", hashed=True)
         if fragment.status == Status.BLOCKED and workdir is not None:
             raise RecordError(f"{where}: it is blocked, so it was never called, yet has a workdir")
+        _check_data(entry.get("data"), spec_entry, workdir is not None, where)
         own: dict[MetricKey, Measurement] = {}
         for index, item in enumerate(_list(entry.get("measurements"), f"{where}: measurements")):
             at = f"{where}: measurements[{index}]"
@@ -628,7 +671,7 @@ def _check_declined(entry: Mapping[str, object], fragment: _Fragment, where: str
             f"{where}: it is invalid without a workdir, which only a diagnostic whose check() "
             f"rejected the candidate is, but its message is {message!r}"
         )
-    ran = [key for key in ("measurements", "artifacts", "provenance") if entry.get(key)]
+    ran = [key for key in ("measurements", "artifacts", "provenance", "data") if entry.get(key)]
     ran += [
         key for key in ("log", "elapsed_seconds", "peak_memory_bytes") if entry.get(key) is not None
     ]

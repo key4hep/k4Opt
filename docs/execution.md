@@ -234,8 +234,12 @@ goes on ([why only a warning](evaluation.md#collections)). Then, in order:
        unit), the collection of each role, the tasks it `reads` (`geometry` and the sample's
        stages) and those it was `blocked_by`, its measurements with uncertainty, the artifacts it
        returned (each with its reference `gamma_10gev/calo.photon#histogram`, path, size and
-       SHA-256, taken when it returned) and its provenance, its directory (`workdir`, `null` if it
-       was not called) and the time of its `evaluate()` call (`null` if it was not called);
+       SHA-256, taken when it returned) and its provenance, the files it read beyond the stages
+       (`data`, by the name the problem gives each: a file with its `path`, size and SHA-256, a
+       directory with its `path` and the size and SHA-256 of each file in it, by its path there
+       (`files`); as the session identified them, so a study checks each trial against its own;
+       empty if it was not called), its directory (`workdir`, `null` if it was not called) and
+       the time of its `evaluate()` call (`null` if it was not called);
    - `evaluations`: those of the bindings that measure the candidate, with `roles` mapping each
      input role to its ordered producer labels (empty for cost models), otherwise recorded
      the same way;
