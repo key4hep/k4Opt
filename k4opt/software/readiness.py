@@ -310,17 +310,32 @@ def records(top: Path) -> list[tuple[str, Mapping[str, Any]]]:
 _HOPS = 8  # how many reused outputs a stage's evidence is followed through
 
 
+def _reused_from(run: Path, stage: Mapping[str, Any]) -> Path | None:
+    """The run directory whose output ``stage``, of the record in ``run``, reused: named relative
+    to ``run`` in the same study, absolute in another; ``None`` if it reused none."""
+    reused = stage.get("reused")
+    if not isinstance(reused, Mapping):
+        return None
+    return Path(os.path.normpath(run / str(reused.get("run_dir"))))
+
+
 def _evidence(
-    label: str, stage: Mapping[str, Any], cache: dict[str, Mapping[str, Any] | None]
+    label: str,
+    stage: Mapping[str, Any],
+    run: Path,
+    cache: dict[str, Mapping[str, Any] | None],
 ) -> tuple[Mapping[str, Any] | None, tuple[str, str] | None]:
-    """What the stage ``label`` used (its ``observed``) and, if that is not fully known, why, as
-    a gap (:class:`_Gaps`): a stage that ran its program says how it was observed; one whose output
-    was reused is what the stage that made it says, in that stage's record, wherever it is."""
+    """What the stage ``label`` of the record in ``run`` used (its ``observed``) and, if that is
+    not fully known, why, as a gap (:class:`_Gaps`): a stage that ran its program says how it was
+    observed; one whose output was reused is what the stage that made it says, in that stage's
+    record, wherever it is."""
     for _ in range(_HOPS):
-        reused = stage.get("reused")
-        if not isinstance(reused, Mapping):
+        origin = _reused_from(run, stage)
+        if origin is None:
             break
-        where = str(reused.get("run_dir"))
+        reused = stage["reused"]
+        where = str(origin)
+        run = origin
         if where not in cache:
             cache[where] = _load(Path(where) / "summary.json")
         source = cache[where]
@@ -402,9 +417,12 @@ def requirements(
     reused_from: dict[str, str] = {}  # stage: the run directory it reused an output of
     for trial, summary in found_records:
         trials_seen.add(trial)
+        # where the record is, against which it names the runs of the study it reused: found in
+        # the study, or where it was made
+        run = directory.parent / trial if summaries is None else Path(str(summary.get("run_dir")))
         expected.update((path, then) for path, then, _, _ in candidate_geometry(summary))
         for label, stage in _stages(summary):
-            observed, gap = _evidence(label, stage, cache)
+            observed, gap = _evidence(label, stage, run, cache)
             if gap is not None:
                 gaps.add(*gap)
             if isinstance(_footprint(stage), str) and _footprint(stage) not in footprints:
@@ -424,9 +442,9 @@ def requirements(
                     listed.setdefault(str(path), then)
                 else:
                     expected.add((str(path), then))
-            reused = stage.get("reused")
-            if isinstance(reused, Mapping):
-                reused_from[label] = str(reused.get("run_dir"))
+            source = _reused_from(run, stage)
+            if source is not None:
+                reused_from[label] = str(source)
     if not found_records:
         gaps.add("no trial has a record yet: what its stages use is not known")
     if summaries is None and found_records and USED not in altered:

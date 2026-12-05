@@ -23,6 +23,7 @@ from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.stack import install_k4run
 from tests.support.studies import evaluation_study
+from tests.support.tracing import needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
 
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
@@ -104,6 +105,7 @@ def rewrite(problem: Path, change: Any) -> None:
     problem.write_text(yaml.safe_dump(doc))
 
 
+@needs_tracing
 def test_the_job_runs_with_the_candidate_s_values_in_its_copy_and_the_record_says_so(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, job: Path
 ) -> None:
@@ -310,6 +312,7 @@ def test_a_file_that_changed_before_the_dry_run_is_refused_by_it(
         pass
 
 
+@needs_tracing
 def test_a_job_that_never_opens_its_edited_file_fails_and_its_record_says_so(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:

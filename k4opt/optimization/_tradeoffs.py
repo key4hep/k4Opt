@@ -7,8 +7,11 @@ An amount is a share of the reference's value (``relative``: 0.05 is 5 %) or in 
 unit. Better and worse follow each objective's direction. With ``within_uncertainty``, a
 difference within the uncertainty of the two values (each trial's, added in quadrature; none
 counts as zero) counts as no difference: a trial must improve beyond its uncertainty to improve
-at all, and worsening within it is no worsening. Nothing here is a judgment of the study: it is
-a question asked of its results.
+at all, and worsening within it is no worsening. The quadrature takes the two values to be
+independent, which the trials of a study, evaluated on the same events, are not: their difference
+is less uncertain than that, so an improvement is asked to clear more than it needs to, and a
+worsening is forgiven more than it should be. It is an approximation, not a significance test.
+Nothing here is a judgment of the study: it is a question asked of its results.
 """
 
 from __future__ import annotations

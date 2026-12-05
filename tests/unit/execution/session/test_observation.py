@@ -14,17 +14,19 @@ from typing import Any
 import pytest
 
 from k4opt.execution import EvaluationSession, ProvenanceError, RunError, _session
+from k4opt.execution._reuse import run_directories
 from k4opt.problem import load_problem
-from k4opt.program import Observation, unobservable
+from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord, unused_local
 from k4opt.software import Software
 from k4opt.software.observe import FOOTPRINT, load
 from tests.support import stack
 from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
+from tests.support.tracing import needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
 
-pytestmark = pytest.mark.skipif(unobservable("files") is not None, reason="strace cannot trace")
+pytestmark = needs_tracing
 
 
 def simulated(run: Path) -> dict[str, Any]:
@@ -45,7 +47,7 @@ def evaluated(
 ) -> dict[str, Any]:
     """The simulation's part of the record of one candidate, of a session of its own."""
     with EvaluationSession.open(problem, [cell_count()], observe=observe) as session:
-        session.reuse(reuse, resumed=resumed)
+        session.reuse([run for each in reuse for run in run_directories(each)], resumed=resumed)
         outcome = session.evaluate({RADIUS: radius}, run, statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     return simulated(run)
@@ -197,7 +199,7 @@ def test_a_file_a_stage_may_read_but_was_refused_writing_stops_nothing(
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match=f"{cache}, which a/gamma/simulation looked for"),
     ):
-        session.reuse([tmp_path], resumed=True)
+        session.reuse(run_directories(tmp_path), resumed=True)
 
 
 def test_a_file_that_appears_while_its_candidate_runs_leaves_it_unrecorded(
@@ -358,7 +360,7 @@ def test_a_resumed_study_whose_input_changed_is_refused(
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match=f"{calibration}, read by the study's trials"),
     ):
-        session.reuse([tmp_path / "a"], resumed=True)
+        session.reuse(run_directories(tmp_path / "a"), resumed=True)
 
 
 def test_a_resumed_study_watches_what_its_trials_read(
@@ -366,7 +368,7 @@ def test_a_resumed_study_watches_what_its_trials_read(
 ) -> None:
     evaluated(problem_file, tmp_path / "a")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.reuse([tmp_path / "a"], resumed=True)
+        session.reuse(run_directories(tmp_path / "a"), resumed=True)
         calibration.write_text('{"scale": 1.10}\n')  # before any trial of this session
         with pytest.raises(ProvenanceError, match=str(calibration)):
             session.evaluate({RADIUS: 470.0}, tmp_path / "b", statistics(session.spec))
@@ -385,7 +387,7 @@ def test_two_trials_that_read_an_input_as_two_files_cannot_be_resumed(
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match="was not the same file for a/gamma/simulation"),
     ):
-        session.reuse([tmp_path], resumed=True)
+        session.reuse(run_directories(tmp_path), resumed=True)
 
 
 def test_an_output_copied_elsewhere_with_its_record_still_serves(
@@ -424,7 +426,7 @@ def test_a_resumed_study_one_of_whose_trials_missed_a_file_that_is_there_now_is_
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match=f"{override}, which a/gamma/simulation looked for"),
     ):
-        session.reuse([tmp_path], resumed=True)
+        session.reuse(run_directories(tmp_path), resumed=True)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
@@ -441,7 +443,7 @@ def test_a_resumed_study_one_of_whose_trials_was_refused_a_file_it_can_read_now_
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match=f"{override}, which a/gamma/simulation looked for"),
     ):
-        session.reuse([tmp_path], resumed=True)
+        session.reuse(run_directories(tmp_path), resumed=True)
 
 
 def test_a_resumed_study_watches_what_its_trials_looked_for(
@@ -451,7 +453,7 @@ def test_a_resumed_study_watches_what_its_trials_looked_for(
     stack.install(monkeypatch, **{"*": {"read": [str(override)]}})
     evaluated(problem_file, tmp_path / "a")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.reuse([tmp_path], resumed=True)
+        session.reuse(run_directories(tmp_path), resumed=True)
         override.write_text("{}")
         with pytest.raises(ProvenanceError, match=str(override)):
             session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
@@ -468,7 +470,7 @@ def test_what_a_stage_of_the_study_made_keeps_its_resume(
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.reuse([tmp_path], resumed=True)  # not refused
+        session.reuse(run_directories(tmp_path), resumed=True)  # not refused
 
 
 @pytest.mark.parametrize("damage", ["removed", "replaced"])
@@ -485,7 +487,7 @@ def test_a_resumed_study_whose_footprint_is_gone_or_another_is_refused(
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match="what it looked for cannot be checked"),
     ):
-        session.reuse([tmp_path / "a"], resumed=True)
+        session.reuse(run_directories(tmp_path / "a"), resumed=True)
 
 
 def test_a_stage_not_observed_has_no_footprint_to_check_on_resume(
@@ -493,7 +495,9 @@ def test_a_stage_not_observed_has_no_footprint_to_check_on_resume(
 ) -> None:
     evaluated(problem_file, tmp_path / "a", observe="none")
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.reuse([tmp_path / "a"], resumed=True)  # nothing to check, nothing refused
+        session.reuse(
+            run_directories(tmp_path / "a"), resumed=True
+        )  # nothing to check, nothing refused
 
 
 def test_a_study_that_reused_another_s_output_checks_what_that_stage_missed_on_resume(
@@ -510,7 +514,7 @@ def test_a_study_that_reused_another_s_output_checks_what_that_stage_missed_on_r
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match=f"{override}, which t0/gamma/simulation looked for"),
     ):
-        session.reuse([tmp_path / "B"], resumed=True)
+        session.reuse(run_directories(tmp_path / "B"), resumed=True)
 
 
 def test_a_study_whose_reused_source_is_gone_cannot_be_resumed(
@@ -523,4 +527,4 @@ def test_a_study_whose_reused_source_is_gone_cannot_be_resumed(
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match="resumes while they are there"),
     ):
-        session.reuse([tmp_path / "B"], resumed=True)
+        session.reuse(run_directories(tmp_path / "B"), resumed=True)

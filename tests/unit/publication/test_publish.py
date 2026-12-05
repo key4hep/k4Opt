@@ -152,6 +152,59 @@ def test_a_catalog_that_cannot_be_written_stays_as_it_was(
     assert not (tmp_path / "pub" / ".catalog.lock").exists()
 
 
+def test_an_interruption_after_the_catalog_was_replaced_keeps_every_file_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The catalog is the commit: an interruption once it is replaced (as the call returns) leaves
+    the files it names, so that the publication stays readable."""
+    from k4opt import jsonio
+
+    real = jsonio.replace
+
+    def replaced_then_interrupted(path: Path, text: str | bytes, private: bool = False) -> None:
+        real(path, text, private)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("k4opt.jsonio.replace", replaced_then_interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        publish(load_results(mixed_study(tmp_path / "s", trials=2)), tmp_path / "pub")
+    publication = open_publication(tmp_path / "pub")
+    (entry,) = publication.catalog().studies
+    assert publication.study(entry).id == entry.id  # its snapshot is there
+    assert publication.software(entry) is not None  # and its software sheet
+    assert not (tmp_path / "pub" / ".catalog.lock").exists()
+
+
+def test_an_interruption_before_the_catalog_was_replaced_leaves_nothing_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = publish(load_results(mixed_study(tmp_path / "one", trials=2)), tmp_path / "pub")
+    before = files(tmp_path / "pub")
+
+    def interrupted(path: Path, text: str | bytes, private: bool = False) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("k4opt.jsonio.replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        publish(load_results(mixed_study(tmp_path / "two", trials=2)), tmp_path / "pub")
+    assert files(tmp_path / "pub") == before  # no file of the second, the catalog as it was
+    assert open_publication(tmp_path / "pub").catalog().studies == (first,)
+
+
+def test_a_catalog_a_reader_would_refuse_for_its_size_is_never_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A catalog grown beyond what a reader reads would hide every study of the publication."""
+    first = publish(load_results(mixed_study(tmp_path / "one", trials=2)), tmp_path / "pub")
+    before = files(tmp_path / "pub")
+    size = len((tmp_path / "pub" / CATALOG_NAME).read_bytes())
+    monkeypatch.setattr("k4opt.publication.write.MAX_CATALOG_BYTES", size + 100)
+    with pytest.raises(PublicationError, match=rf"more than the {size + 100} a reader reads"):
+        publish(load_results(mixed_study(tmp_path / "two", trials=2)), tmp_path / "pub")
+    assert files(tmp_path / "pub") == before
+    assert open_publication(tmp_path / "pub").catalog().studies == (first,)
+
+
 def test_a_file_in_place_of_a_snapshot_is_never_replaced(tmp_path: Path) -> None:
     results = load_results(mixed_study(tmp_path / "s", trials=2))
     entry = publish(results, tmp_path / "elsewhere")

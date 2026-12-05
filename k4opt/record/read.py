@@ -80,6 +80,7 @@ from k4opt.record.signature import (
     digest,
     geometry_identity,
     given_identity,
+    made_identity,
     stage_document,
 )
 from k4opt.software import Software, SoftwareError
@@ -418,7 +419,8 @@ def _check_edits(
     text, each of a value of its own, and ``edited``, the identity of each edited file before and
     as prepared, its source the file the stage's ``files`` identify, and whether the program
     opened it (``True``, ``False``, ``None``: not known). A ``done`` stage's program did not leave
-    one unopened, which fails it. Where each value is and what it held need the file, which a
+    one unopened, which fails it, nor, observed at the ``files`` level, one of which that is not
+    known. Where each value is and what it held need the file, which a
     record is read without: they are checked against the session that made it, and across the
     records of a study."""
     held = [key for key in ("edits", "edited") if key in part]
@@ -476,6 +478,11 @@ def _check_edits(
             raise RecordError(f"{where}.opened must be true, false or null, got {opened!r}")
         if opened is False and status == DONE:
             raise RecordError(f"{where}: its program never opened it, but the stage is done")
+        if opened is None and status == DONE and _within(part, "observed").get("level") == "files":
+            raise RecordError(
+                f"{where}: whether its program opened it is not known, but the stage observed at "
+                "the files level is done"
+            )
         label = f"directory/{file}"
         if label not in read:
             raise RecordError(
@@ -919,7 +926,8 @@ def _check_signatures(
 ) -> None:
     """Each stage that ran holds its signature (:mod:`k4opt.record.signature`), and that
     signature is what the record says the stage was made from: its definition, the geometry and
-    the stages it read, the files the problem names for it, the program it ran, the software
+    the stages it read (each by its signature and the output it read), the files the problem
+    names for it, the program it ran, the software
     and k4opt's code; its SHA-256 is that of its document. A blocked stage, and one given as a
     file, has none."""
     samples = cast(Mapping[str, Mapping[str, Any]], record["samples"])  # checked by _samples
@@ -952,8 +960,11 @@ def _check_signatures(
             upstream = samples[need.sample]["stages"][need.name]
             if plan[need].given is not None:
                 reads[need.name] = given_identity(upstream)
-            else:
-                reads[need.name] = (upstream.get(SIGNATURE) or {}).get("sha256")
+            else:  # the file it read: the output its upstream made, or the one it reused
+                output = upstream.get("reused") or _within(upstream, "outputs").get(
+                    stage_output(need.name)
+                )
+                reads[need.name] = made_identity(upstream.get(SIGNATURE), output)
         files = part.get("files")
         if not isinstance(files, Mapping):  # it ended before it read them: its document says
             files = _within(document, "files")

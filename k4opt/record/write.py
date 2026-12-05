@@ -319,7 +319,9 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
     """The footprint each stage of a ``summary.json`` depends on, by the stage's label: its file
     and the SHA-256 the record holds of it. A stage that ran its program and kept one names it
     relative to the run directory; one that reused an output names the footprint of the stage
-    that made it, by its absolute path. A stage that was not observed has none. A file the record
+    that made it: relative to the run directory too, if that stage is of the same study (``..``
+    then leads out of it), by its absolute path if it is of another. A stage that was not
+    observed has none. A file the record
     names that is not where it may be (``..``) is ``None``, which no footprint matches."""
     found: dict[str, tuple[str, object]] = {}
     for sample in _within(summary, "samples"):
@@ -334,6 +336,19 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
             elif reused := _within(stage, "reused", "footprint"):
                 found[f"{sample}/{name}"] = (str(reused.get("path") or ""), reused.get("sha256"))
     return found
+
+
+def unverified_edits(summary: Mapping[str, object]) -> list[tuple[str, str]]:
+    """The files in which a ``summary.json``'s parameters set values that the program of a stage
+    that ran may not have read (``edited.<file>.opened`` ``None``: it was not observed at the
+    ``files`` level), each with the stage's label: their values may have had no effect."""
+    return [
+        (f"{sample}/{name}", str(file))
+        for sample in _within(summary, "samples")
+        for name in _within(summary, "samples", sample, "stages")
+        for file, entry in _within(summary, "samples", sample, "stages", name, "edited").items()
+        if isinstance(entry, Mapping) and entry.get("opened") is None
+    ]
 
 
 def unused_local(summary: Mapping[str, object]) -> list[str]:

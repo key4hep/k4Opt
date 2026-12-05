@@ -372,6 +372,45 @@ def test_a_parameter_reaches_a_key_of_a_map_and_the_record_says_what_it_varied(
         ] == {"Cut": [str(cut)]}
 
 
+def test_a_reconstruction_of_a_simulation_made_again_otherwise_is_not_reused(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    """Two simulations of one signature need not be one file (a program that is not deterministic,
+    an output made again after the first went): a reconstruction is made from the file it reads,
+    so that of another file runs again, however alike the simulations were made."""
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        a = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
+        (tmp_path / "a" / a["simulation"]["outputs"]["events"]["path"]).unlink()
+        fake.content = b"other events"  # simulated again, it makes another file
+        second = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+        CheckedRecord.from_summary(session.spec, dict(second.summary))  # the record holds up
+    b = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
+    assert len(fake.calls) == 2
+    assert b["simulation"]["signature"] == a["simulation"]["signature"]
+    assert "reused" not in b["reconstruction"]  # it ran on b's own events
+    assert b["reconstruction"]["signature"] != a["reconstruction"]["signature"]
+    events = b["simulation"]["outputs"]["events"]
+    assert b["reconstruction"]["signature"]["document"]["reads"]["simulation"] == {
+        "signature": b["simulation"]["signature"]["sha256"],
+        "bytes": events["bytes"],
+        "sha256": events["sha256"],
+    }
+
+
+def test_a_reconstruction_of_a_reused_simulation_is_reused_too(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    with EvaluationSession.open(reco_file, implementations(reco_cells())) as session:
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        second = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+        CheckedRecord.from_summary(session.spec, dict(second.summary))
+    b = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())["samples"]["gamma"]["stages"]
+    assert len(fake.calls) == 1
+    assert b["simulation"]["reused"]["run_dir"] == "../a"  # the same study: where it is from b
+    assert b["reconstruction"]["reused"]["run_dir"] == "../a"
+
+
 def test_the_data_a_job_reads_is_passed_and_identified_and_a_change_is_caught(
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:

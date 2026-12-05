@@ -22,7 +22,7 @@ from k4opt.optimization._spec import recorded_strategies
 from k4opt.optimization._strategy import describe
 from k4opt.optimization._study import INNER_NAME, trial_directory
 from k4opt.problem import Domain, MetricRef, Parameter, ProblemSpec
-from k4opt.record import observed_stages, unused_local
+from k4opt.record import observed_stages, unused_local, unverified_edits
 from k4opt.software.readiness import ALL_AVAILABLE, Requirement, requirements
 from k4opt.terminal import Style, printable
 
@@ -287,6 +287,13 @@ def _used(record: Path | None) -> list[str]:
             parts.append(f"{level} level: what else it read is not known")
         lines.append(printable(f"{label}: {'; '.join(parts)}"))
     lines += [printable(f"not used by any stage: {path}") for path in unused_local(summary)]
+    lines += [
+        printable(
+            f"{label}: whether it read {file}, in which parameters set values, is not known (not "
+            "observed at the files level): the values may have had no effect"
+        )
+        for label, file in unverified_edits(summary)
+    ]
     return lines
 
 

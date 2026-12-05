@@ -17,8 +17,9 @@ from pathlib import Path
 class Server:
     """Where the publication is served, and the fault to answer each path with, by path relative
     to it: ``missing``, ``error``, ``redirect``, ``cut`` (a ``Content-Length`` the body does not
-    reach), ``short`` (fewer bytes, no ``Content-Length``), ``stall`` (no answer for 2 s) or
-    ``trickle`` (a byte every 0.1 s, each in time, the whole never)."""
+    reach), ``short`` (fewer bytes, no ``Content-Length``), ``stall`` (no answer for 2 s),
+    ``trickle`` (a byte of the body every 0.1 s, each in time, the whole never) or ``headers``
+    (likewise a byte of the headers every 0.1 s)."""
 
     url: str
     faults: dict[str, str] = field(default_factory=dict)
@@ -36,6 +37,12 @@ def served(root: Path) -> Iterator[Server]:
             fault = server.faults.get(relative)
             if fault == "stall":
                 time.sleep(2)
+            if fault == "headers":
+                for byte in b"HTTP/1.0 200 OK\r\nX-Padding: " + b"a" * 30:
+                    self.wfile.write(bytes([byte]))
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                return
             if fault == "error":
                 self.send_error(503)
                 return

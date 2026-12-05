@@ -127,6 +127,8 @@ def test_a_reused_output_replaced_after_it_was_checked_is_seen_changed(tmp_path:
     assert found is not None
     source, stat = found
     path.write_bytes(b"other events")  # between the check and the watch
-    _, observed = reused(Task(SIMULATION, (GEOMETRY,), "samples/gamma/simulation"), source, stat)
+    _, observed = reused(
+        Task(SIMULATION, (GEOMETRY,), "samples/gamma/simulation"), source, stat, tmp_path
+    )
     # watched from the stat at which its hash was checked, so the other bytes are seen
     assert changed_files({SIMULATION: observed}) == ["gamma/simulation#events"]

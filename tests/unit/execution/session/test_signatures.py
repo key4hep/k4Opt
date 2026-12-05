@@ -52,8 +52,10 @@ def test_a_stage_made_from_the_same_things_has_the_same_signature(
     differ = [key for key in document if document[key] != changed[key]]
     assert differ == ["reads"]  # the geometry it read, and nothing else
     assert document["reads"]["geometry"]["fingerprint"] == first["geometry"]["fingerprint"]
-    # the gun the simulation fires is a stage too: its signature is what the simulation reads
-    assert document["reads"]["generation"] == signature(first, "generation")["sha256"]
+    # the gun the simulation fires is a stage too, which makes no file: the simulation reads its
+    # signature alone
+    gun = signature(first, "generation")["sha256"]
+    assert document["reads"]["generation"] == {"signature": gun}
     assert document["definition"] == {
         key: value
         for key, value in first["samples"]["gamma"]["stages"]["simulation"]["definition"].items()

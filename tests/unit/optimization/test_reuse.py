@@ -18,6 +18,7 @@ from k4opt.optimization._show import render_trial
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count
 from tests.support.studies import budget, optimize_problem
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import GUN, summary
 
 
@@ -98,6 +99,7 @@ def test_a_stage_that_reused_an_output_ran_nothing_and_has_no_time(
     assert ["gamma/simulation" in t.stage_seconds for t in results.trials] == [True, False, False]
 
 
+@needs_tracing
 def test_a_study_reuses_what_another_one_it_is_given_made(
     tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -119,6 +121,7 @@ def private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+@needs_tracing
 def test_a_trial_says_what_its_stages_used_and_a_published_study_does_not(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -133,6 +136,7 @@ def test_a_trial_says_what_its_stages_used_and_a_published_study_does_not(
     assert str(private) not in public and "undeclared" not in public
 
 
+@needs_tracing
 def test_a_study_refuses_an_output_of_another_whose_input_changed(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -144,6 +148,7 @@ def test_a_study_refuses_an_output_of_another_whose_input_changed(
     assert f"{private} changed" in stage["not_reused"]
 
 
+@needs_tracing
 def test_a_study_watches_what_its_stages_read_while_it_runs(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -155,6 +160,7 @@ def test_a_study_watches_what_its_stages_read_while_it_runs(
         _optimize(analysis_problem, tmp_path / "s", 3, seed=1, progress=changed)
 
 
+@needs_tracing
 def test_a_study_whose_input_changed_is_not_resumed(
     tmp_path: Path, analysis_problem: Path, private: Path
 ) -> None:
@@ -168,6 +174,7 @@ def test_a_study_whose_input_changed_is_not_resumed(
     assert len(load_results(output).trials) == 2  # nothing added
 
 
+@needs_tracing
 @pytest.mark.parametrize(
     ("statistics", "reused"),
     [

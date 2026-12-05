@@ -989,9 +989,8 @@ def test_a_resume_simulates_again_what_an_inner_trial_made_that_changed_since(
     assert seeds(fake) == [SEED, seed_of(1), SEED]  # the tuning's, once more
     again = output / "inner" / trial_directory(1) / trial_directory(0)
     assert "reused" not in simulation_of(again)
-    assert simulation_of(output / trial_directory(1))["reused"]["run_dir"] == str(
-        output / trial_directory(0)
-    )  # the new events of the first top trial still serve
+    # the new events of the first top trial still serve, named from the second, in the study
+    assert simulation_of(output / trial_directory(1))["reused"]["run_dir"] == "../trial-000000"
 
 
 def test_a_session_given_a_nested_study_reuses_the_outputs_of_its_every_level(

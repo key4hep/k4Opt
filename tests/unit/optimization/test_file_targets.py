@@ -20,6 +20,7 @@ from tests.support import simulation
 from tests.support.evaluators import reco_cells
 from tests.support.stack import install_k4run
 from tests.support.studies import optimize_problem
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import GUN, RADIUS, document, problem_document, summary
 
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
@@ -93,6 +94,7 @@ def run(problem: Path, output: Path, grid: dict[str, list[Any]], **more: Any) ->
     )
 
 
+@needs_tracing
 def test_a_study_of_values_in_files_simulates_once_and_identifies_them(
     tmp_path: Path, fake: simulation.FakeDdsim
 ) -> None:

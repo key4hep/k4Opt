@@ -114,6 +114,7 @@ class FakeDdsim:
     returncode: int = 0
     write_output: bool = True
     stderr: str = ""
+    content: bytes = b"fake"  # what the output file holds
     calls: list[tuple[list[str], dict[str, Any]]] = field(default_factory=list)
 
     def __call__(self, argv: list[str], **kwargs: Any) -> int | None:
@@ -121,7 +122,7 @@ class FakeDdsim:
         kwargs["stderr"].write(self.stderr.encode())
         if self.write_output:
             output = next(a for a in argv if a.startswith("--outputFile="))
-            Path(output.partition("=")[2]).write_bytes(b"fake")
+            Path(output.partition("=")[2]).write_bytes(self.content)
         return self.returncode
 
 

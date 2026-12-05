@@ -35,6 +35,7 @@ from tests.support.imports import FromFile
 from tests.support.problems import add_targets
 from tests.support.software import VIEW, lcg_view, republish
 from tests.support.studies import budget, optimize_problem
+from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import (
     RADIUS,
     TRADE,
@@ -566,6 +567,7 @@ def test_a_study_does_not_resume_with_other_artifacts_declared(
         run(problem, output, 1, resume=True, evaluators=[other])
 
 
+@needs_tracing
 def test_location_is_not_identity(
     tmp_path: Path, write_problem: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

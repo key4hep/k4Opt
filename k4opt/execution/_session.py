@@ -49,7 +49,7 @@ from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._publish import RunOutcome, publish
 from k4opt.execution._reconstruction import DryRuns, try_reconstruction
-from k4opt.execution._reuse import Reuse, is_run, run_directories
+from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_directories
 from k4opt.execution._schedule import Scheduler
 from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
@@ -71,7 +71,7 @@ from k4opt.problem.config import resolve_problem
 from k4opt.problem.errors import CandidateError
 from k4opt.problem.models import Domain, ProblemSpec, ResolvedProblem, same_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, TaskId, stage_task
-from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages
+from k4opt.problem.stages import STAGE_TYPES, executors, plan_stages, stage_output
 from k4opt.problem.statistics import Statistics
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
@@ -79,6 +79,7 @@ from k4opt.record.signature import (
     SIGNATURE,
     geometry_identity,
     given_identity,
+    made_identity,
     signed,
     stage_document,
 )
@@ -245,10 +246,13 @@ def _study_inputs(
         if not isinstance(summary, Mapping):
             continue
         for stage, (file, sha256) in recorded_footprints(summary).items():
-            at = run / file if file else None  # an absolute file: the one another study made
+            # relative to the run: its own, or that of a trial of the study whose output it
+            # reused; an absolute file is the one another study made
+            at = resolved(run, file) if file else None
             if at is not None and at in checked:
                 continue
-            found = recorded_footprint(at, sha256, f"{run.name}/{stage}", _RESUMES)
+            advice = _RESUMES if Path(file).is_absolute() else _OWN
+            found = recorded_footprint(at, sha256, f"{run.name}/{stage}", advice)
             assert at is not None  # recorded_footprint refused a record that names none
             checked.add(at)
             made.update(found.made)  # only what the checks need is kept, not the footprint
@@ -280,6 +284,7 @@ def _study_inputs(
 
 
 _RESUMES = "a study that reused another's outputs resumes while they are there"
+_OWN = "a study resumes with every trial's files as its trials made them"
 
 
 def _observation(asked: Observation) -> tuple[Observation, str | None]:
@@ -509,6 +514,20 @@ class EvaluationSession:
                 "identified (size and SHA-256), not verified to be the output of the stage the "
                 "problem defines; the records list it as supplied"
             )
+        if binding.edits and observed != "files":
+            edited = sorted({f"{found.sample}/{found.stage}" for found in binding.edits})
+            if unobserved is not None:  # not what was asked: refused, not taken in its place
+                runs.close()
+                raise RunError(
+                    f"parameters set values in files of {', '.join(edited)}, and only observing "
+                    f"the files a program opens shows that it read them; {unobserved}. Observe "
+                    f"at the {observed} level (--observe {observed}) to evaluate without knowing"
+                )
+            crowded.append(
+                f"stages are observed at the {observed} level: whether {', '.join(edited)} read "
+                "the files in which parameters set values is not known (their records say "
+                "opened: null), so the values may have had no effect"
+            )
         if unobserved is not None:
             crowded.append(unobserved)
         warned = (*binding.warnings, *crowded)
@@ -630,18 +649,26 @@ class EvaluationSession:
         An output recorded by an earlier session serves only while its stage's footprint holds
         (:mod:`k4opt.software.observe`: what it read is the same, what it did not find is still
         not there); one of another study only with a complete footprint and no network either.
-        ``resumed`` says the directories are those of the study this session resumes, whose
-        records need no complete footprint: one study holds one set of inputs, so every
-        undeclared input its records name must be what they read, and the session watches them
-        from now on as its own. Raises :class:`~k4opt.execution.RunError` for a directory that
-        does not exist, and :class:`~k4opt.execution.ProvenanceError` for a resumed study one of
+        ``resumed`` says the directories are the run directories of the study this session
+        resumes, each as its ledger names it (a trial of any level whose record the study kept),
+        read as they are and never searched: what else lies in the study's directory (a link to
+        another study, an abandoned run) is no trial of it. Their records need no complete
+        footprint: one study holds one set of inputs, so every undeclared input its records name
+        must be what they read, and the session watches them from now on as its own. Raises
+        :class:`~k4opt.execution.RunError` for a directory that does not exist (or, resumed, holds
+        no record), and :class:`~k4opt.execution.ProvenanceError` for a resumed study one of
         whose undeclared inputs changed since a trial read it."""
         runs: list[Path] = []
         for given in directories:
             path = Path(os.path.abspath(Path(given).expanduser()))
             if not path.is_dir():
                 raise RunError(f"reuse {os.fspath(given)}: {path} is no directory")
-            runs += run_directories(path)
+            if not resumed:
+                runs += run_directories(path)
+            elif is_run(path / SUMMARY_NAME):
+                runs.append(path)
+            else:
+                raise RunError(f"{path} holds no record of a trial of the study it resumes")
         if resumed:
             local = self._baseline.software.local
             inputs, looked, made = _study_inputs(runs, local)
@@ -925,8 +952,9 @@ class EvaluationSession:
         self, run: _Run, task: Task, results: Mapping[TaskId, TaskResult]
     ) -> Mapping[str, Json] | None:
         """The signature of ``task`` of ``run`` (:mod:`k4opt.record.signature`), from the results
-        of what it reads: for a stage that runs, what it is made from; ``None`` for anything
-        else, and for a stage that reads a geometry without a fingerprint."""
+        of what it reads: for a stage that runs, what it is made from, the very files it reads
+        included; ``None`` for anything else, and for a stage that reads a geometry without a
+        fingerprint or an output that was not hashed."""
         if task.id.kind is not Kind.STAGE or task.given is not None:
             return None
         sample, name = task.id.sample, task.id.name
@@ -940,9 +968,11 @@ class EvaluationSession:
                 reads[need.name] = geometry_identity(provenance)
             elif self._binding.plan[need].given is not None:
                 reads[need.name] = given_identity(provenance)
-            else:
-                upstream = provenance.get(SIGNATURE)
-                reads[need.name] = upstream.get("sha256") if isinstance(upstream, Mapping) else None
+            else:  # the file it reads, which a run of its signature may have made otherwise
+                output: object = provenance.get(REUSED)
+                if output is None and (made := results[need].made.get(stage_output(need.name))):
+                    output = {"bytes": made.bytes, "sha256": made.sha256}
+                reads[need.name] = made_identity(provenance.get(SIGNATURE), output)
         if any(identity is None for identity in reads.values()):
             return None  # what it reads is not identified: neither is what it makes
         prefix = f"samples.{sample}.{name}."

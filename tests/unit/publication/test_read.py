@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -115,6 +116,19 @@ def test_a_server_that_does_not_answer_is_told_apart(
     server.faults.clear()
     with pytest.raises(PublicationUnavailableError, match="just now"):
         open_publication(closed_port()).catalog()
+
+
+@pytest.mark.parametrize("fault", ["trickle", "headers"])
+def test_an_answer_that_trickles_in_ends_at_its_deadline_not_a_wait_later(
+    published: Path, server: Server, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.setattr(read_module, "DEADLINE", 0.3)
+    monkeypatch.setattr(read_module, "TIMEOUT", 0.2)  # each byte comes in time
+    server.faults[CATALOG_NAME] = fault  # 3 s in all
+    started = time.monotonic()
+    with pytest.raises(PublicationUnavailableError, match=r"did not arrive within 0\.3 s"):
+        open_publication(server.url).catalog()
+    assert time.monotonic() - started < 1.5  # its deadline, however steadily the bytes came
 
 
 def closed_port() -> str:

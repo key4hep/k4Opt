@@ -20,7 +20,7 @@ from pathlib import Path
 from k4opt.execution._baseline import Baseline, candidate_reads, plain, recorded_footprint
 from k4opt.execution._drive import _finish_plan, _Run
 from k4opt.execution._files import changed_files, local
-from k4opt.execution._reuse import REUSED
+from k4opt.execution._reuse import REUSED, resolved
 from k4opt.execution._work import candidate_externals
 from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import Json
@@ -110,7 +110,7 @@ def looked_for(
             at = local(result.artifacts["footprint"], run_dir)
             sha256 = held.get("sha256") if isinstance(held, Mapping) else None
         elif isinstance(source, Mapping):
-            at, sha256 = Path(str(source.get("path"))), source.get("sha256")
+            at, sha256 = resolved(run_dir, str(source.get("path"))), source.get("sha256")
         else:
             continue  # not observed at the files level, or its output reused from none
         found = recorded_footprint(

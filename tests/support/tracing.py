@@ -1,0 +1,18 @@
+"""Whether ``strace`` can observe the programs of stages here (:func:`k4opt.program.unobservable`):
+a test that needs the ``files`` level (a complete footprint, which reuse across studies and the
+check of edited files rely on) is marked :data:`needs_tracing`, and skipped where ``strace`` is
+missing or may not trace (a container that forbids ``ptrace``). A test of how k4opt falls back
+where it cannot fakes that instead, so it runs everywhere."""
+
+from __future__ import annotations
+
+import pytest
+
+from k4opt import program
+
+UNTRACEABLE = program.unobservable("files")
+"""Why programs cannot be observed at the files level here, ``None`` if they can."""
+
+needs_tracing = pytest.mark.skipif(
+    UNTRACEABLE is not None, reason=f"strace cannot trace here: {UNTRACEABLE}"
+)

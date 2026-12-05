@@ -342,7 +342,7 @@ def _run_study(
                     "the trials an interrupted session left are finished"
                 )
             if resume:  # every record of every level held up: their stages serve, wherever
-                session.reuse([directory], resumed=True)
+                session.reuse(tree.runs, resumed=True)
             _run_trials(tree, session, activity)
             # read back as load_results reads it: with the problem study.json records, whose
             # titles a resume with other titles leaves as they were

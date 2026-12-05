@@ -1612,8 +1612,17 @@ Better and worse follow each objective's direction. An amount is a share of the 
 value (`0.05`: 5 %), or with `relative=False` in the objective's unit, which a reference value
 of zero needs. By default a difference within the uncertainty of the two values (each trial's,
 added in quadrature) counts as none: a trial must improve beyond its uncertainty to improve at
-all, and worsening within it is no worsening, so that a trade-off is never decided by noise;
-`within_uncertainty=False` compares the values as they are. It refuses (`OptimizationError`) a
+all, and worsening within it is no worsening, so that a trade-off is not decided by noise;
+`within_uncertainty=False` compares the values as they are.
+
+Adding the uncertainties in quadrature takes the two values to be independent, which the trials of
+a study are not: they are evaluated on the same events (the study's seed), and those that vary only
+the reconstruction read the very same simulated events, so their fluctuations largely cancel in a
+difference. The uncertainty of a difference is then smaller than the sum says
+(σ² = σ²<sub>A</sub> + σ²<sub>B</sub> − 2ρσ<sub>A</sub>σ<sub>B</sub>, with ρ > 0): an *improve*
+rule is stricter than it needs to be, while *worsen* and *keep* forgive more worsening than they
+should. It is an approximation for looking through results, not a significance test; k4opt does not
+know the correlation, which only an evaluator comparing the two trials event by event could give. It refuses (`OptimizationError`) a
 reference without objective values, an objective the study does not have, two rules on one, and
 a negative amount. It decides nothing of the study: it is a question asked of its results, which
 the [dashboard](dashboard.md) asks in its Trade-offs tab.

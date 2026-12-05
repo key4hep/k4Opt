@@ -27,7 +27,11 @@ only when a stage would reuse it, never before (:meth:`Reuse.find`).
 
 A reused stage's result names the file where it is, outside the candidate's directory, as a file
 the caller supplies is named, and says where it comes from (``reused``: the record, the stage, its
-path in that run, its size and SHA-256).
+path in that run, its size and SHA-256). The run directory, and the footprint of the stage that
+made the output, are named relative to the run directory of the candidate that reused it when
+they are of the same study (of this session, or of the study it resumes), so that a study moved
+as a whole still resumes; those of another study keep their absolute path, which says they are
+not the study's own (:func:`resolved`).
 
 An output recorded by an earlier session serves only while what made it would still find what it
 found: its stage's footprint (:mod:`k4opt.software.observe`) must hold, each file it read the same,
@@ -114,8 +118,10 @@ class Source:
             return f"what its stage read differs now: {'; '.join(changes)}"
         return None
 
-    def provenance(self) -> dict[str, Json]:
-        """What a reused stage's provenance says of it."""
+    def provenance(self, at: Path) -> dict[str, Json]:
+        """What the provenance of a stage of the candidate in the run directory ``at`` that
+        reused this output says of it: where it comes from, relative to ``at`` if it is of the
+        same study, by its absolute path if it is of another (``across``)."""
         try:
             where = self.path.relative_to(self.run_dir).as_posix()
         except ValueError:
@@ -123,7 +129,7 @@ class Source:
         reused: dict[str, Json] = {
             "record": self.record,
             "task": self.task,
-            "run_dir": str(self.run_dir),
+            "run_dir": self._named(self.run_dir, at),
             "path": where,
             "bytes": self.bytes,
             "sha256": self.sha256,
@@ -135,11 +141,16 @@ class Source:
             reused["undeclared"] = undeclared
         if self.footprint is not None:  # what its stage found, for a resume to check again
             path, sha256 = self.footprint
-            reused["footprint"] = FrozenMap({"path": str(path), "sha256": sha256})
+            reused["footprint"] = FrozenMap({"path": self._named(path, at), "sha256": sha256})
         provenance: dict[str, Json] = {REUSED: FrozenMap(reused)}
         if self.events_read is not None:
             provenance["events_read"] = self.events_read
         return provenance
+
+    def _named(self, path: Path, at: Path) -> str:
+        """``path`` as the record of the run in ``at`` names it: relative to ``at``, in the
+        study; absolute, of another study."""
+        return str(path) if self.across else Path(os.path.relpath(path, at)).as_posix()
 
 
 @dataclass(slots=True)
@@ -391,11 +402,11 @@ def made(task: Task, result: TaskResult, record: str, run_dir: Path | None) -> S
     return Source(output.path, output.bytes, output.sha256, record, task.id.label, run_dir, events)
 
 
-def reused(task: Task, source: Source, stat: Stat) -> tuple[TaskResult, Observed]:
-    """The result of the stage ``task`` whose output ``source`` stands in for it, and what the
-    coordinator watches of that file until the candidate ends, as of a file the stage made: from
-    ``stat``, at which :meth:`Reuse.find` checked its hash, never one taken later, which could be
-    that of another version of the file."""
+def reused(task: Task, source: Source, stat: Stat, run_dir: Path) -> tuple[TaskResult, Observed]:
+    """The result of the stage ``task`` of the candidate in ``run_dir`` whose output ``source``
+    stands in for it, and what the coordinator watches of that file until the candidate ends, as
+    of a file the stage made: from ``stat``, at which :meth:`Reuse.find` checked its hash, never
+    one taken later, which could be that of another version of the file."""
     name = stage_output(task.id.name)
     artifact = Artifact(f"{task.id.label}#{name}", source.path, source.bytes, source.sha256)
     watched = Observed(FrozenMap({name: Made(artifact, stat)}))
@@ -404,7 +415,14 @@ def reused(task: Task, source: Source, stat: Stat) -> tuple[TaskResult, Observed
         DONE,
         None,
         source.path,
-        provenance=FrozenMap(source.provenance()),
+        provenance=FrozenMap(source.provenance(run_dir)),
         elapsed_seconds=0.0,
     )
     return result, watched
+
+
+def resolved(run_dir: Path, named: str) -> Path:
+    """Where a path a reused stage's record names (``reused.run_dir``, ``reused.footprint.path``)
+    is, for the record in ``run_dir``: relative to it, for a source of the same study; as it is,
+    for one of another study (an absolute path)."""
+    return Path(os.path.normpath(run_dir / named))

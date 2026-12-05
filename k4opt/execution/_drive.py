@@ -288,7 +288,9 @@ def _drive(
         assert reuse is not None
         source, stat = found
         try:
-            result, run.observed[task.id] = reused(task, source, stat)
+            root = run.workspace.root
+            assert root is not None  # a candidate whose stage writes a file has a directory
+            result, run.observed[task.id] = reused(task, source, stat, root)
         except Exception as exc:
             stop(run, exc)
             return
