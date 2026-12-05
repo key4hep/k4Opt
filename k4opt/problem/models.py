@@ -634,8 +634,9 @@ class ProblemSpec:
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
     # what the problem writes into the geometry for every candidate (``geometry.set``): the text
-    # of each attribute, by reference, in problem order; a DD4hep expression is written as it is
-    # and evaluated by DD4hep, so it may follow the values the parameters set
+    # of each attribute, by reference, ordered by reference (the file's order means nothing); a
+    # DD4hep expression is written as it is and evaluated by DD4hep, so it may follow the values
+    # the parameters set
     geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:

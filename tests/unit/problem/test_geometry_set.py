@@ -51,15 +51,24 @@ def test_the_compact_file_alone_is_a_geometry_without_set(doc: dict[str, Any]) -
     assert spec.to_dict()["geometry"] == MINI_COMPACT  # written back as it was
 
 
-def test_set_is_read_in_order_and_written_back(problem_doc: dict[str, Any]) -> None:
+def test_set_is_read_by_reference_and_written_back(problem_doc: dict[str, Any]) -> None:
     spec = parse_problem(problem_doc)
     assert spec.geometry == MINI_COMPACT
+    # ordered by the reference each stands for, whatever order the file writes them in
     assert list(spec.geometry_set.items()) == [
-        ("world_side", "2*InnerTracker_Barrel_radius_1 + 1*m"),
         ("constants.InnerTracker_Barrel_radius_0", "127*mm"),
+        ("world_side", "2*InnerTracker_Barrel_radius_1 + 1*m"),
     ]
     assert spec.to_dict()["geometry"] == problem_doc["geometry"]
     assert parse_problem(spec.to_dict()) == spec
+
+
+def test_the_order_set_is_written_in_does_not_matter(problem_doc: dict[str, Any]) -> None:
+    spec = parse_problem(problem_doc)
+    problem_doc["geometry"]["set"] = dict(reversed(problem_doc["geometry"]["set"].items()))
+    other = parse_problem(problem_doc)
+    assert other == spec
+    assert list(other.to_dict()["geometry"]["set"]) == list(spec.to_dict()["geometry"]["set"])
 
 
 def test_a_changed_value_is_another_problem(problem_doc: dict[str, Any]) -> None:
@@ -119,8 +128,8 @@ def test_set_resolves_to_the_attributes_of_the_geometry(
 ) -> None:
     problem = resolve_problem(write(tmp_path, problem_doc))
     assert [(t.target, t.value) for t in problem.set_targets] == [
-        ("constants.world_side", "6100*mm"),
         ("constants.InnerTracker_Barrel_radius_0", "127*mm"),
+        ("constants.world_side", "6100*mm"),
     ]
     assert [t.target for t in problem.targets] == ["constants.InnerTracker_Barrel_radius_1"]
 
@@ -132,8 +141,8 @@ def test_every_candidate_writes_set_before_its_parameters(
     configuration = configure(problem.spec, {"radius": 450.0}, statistics(problem.spec))
     overrides = geometry_overrides(problem, configuration)
     assert [(o.target, o.value) for o in overrides] == [
-        ("constants.world_side", "2*InnerTracker_Barrel_radius_1 + 1*m"),
         ("constants.InnerTracker_Barrel_radius_0", "127*mm"),
+        ("constants.world_side", "2*InnerTracker_Barrel_radius_1 + 1*m"),
         ("constants.InnerTracker_Barrel_radius_1", "450.0*mm"),
     ]
 

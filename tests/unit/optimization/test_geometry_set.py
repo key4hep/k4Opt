@@ -37,6 +37,18 @@ def test_a_resume_after_set_changed_is_refused(tmp_path: Path) -> None:
     assert len(resumed.trials) == 3
 
 
+def test_a_resume_after_set_was_reordered_goes_on(tmp_path: Path) -> None:
+    # the same values written in another order are the same problem: the resume is accepted,
+    # and so are the records of the trials it makes
+    two = {"world_side": "7*m", "InnerTracker_Barrel_radius_0": "120*mm"}
+    output = tmp_path / "study"
+    optimize_problem(problem(tmp_path, two), [trade_off()], output, trials=2, seed=1)
+    reordered = problem(tmp_path, dict(reversed(two.items())))
+    resumed = optimize_problem(reordered, [trade_off()], output, more=2, resume=True)
+    assert [trial.status for trial in resumed.trials] == ["valid"] * 4
+    load_results(output)  # every record holds up against the study
+
+
 def test_each_trial_and_the_publication_say_what_set_wrote(tmp_path: Path) -> None:
     output = tmp_path / "study"
     optimize_problem(problem(tmp_path, SET), [trade_off()], output, trials=2, seed=1)

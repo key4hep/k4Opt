@@ -386,7 +386,9 @@ def _geometry(value: object) -> tuple[str, dict[str, str]]:
         except GeometryError as exc:
             raise _fail(path, str(exc)) from None
         values[reference] = text
-    return compact, values
+    # the order they are written in means nothing: kept in one order, by reference, so that
+    # equal problems are equal, and identity, overrides and records agree
+    return compact, dict(sorted(values.items(), key=lambda item: canonical_reference(item[0])))
 
 
 def _check_paths(samples: Mapping[str, Sample]) -> None:
