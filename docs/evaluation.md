@@ -152,6 +152,23 @@ What the optional parts do:
   declaring one metric twice (`"rms"` and `("simulation", "rms")`) is an error, and so is a unit
   that is not a nonblank string (`"1"` for a dimensionless metric). Both are checked before
   anything runs.
+- `metrics_for`: an optional classmethod, `@classmethod def metrics_for(cls, settings)`, for
+  metrics whose names depend on the settings (a resolution at each energy a setting lists, a
+  quantity a setting names): it returns more `{metric: unit}`, declared for each binding from its
+  settings (defaults included; for an entry of several samples with settings of their own, from
+  each), and a study may judge by them like by any declared metric. It must not declare a metric
+  `metrics` declares, nor one metric with two units; the record holds each binding's metrics.
+
+  ```python
+  settings = {"energies": [10.0, 45.6, 100.0]}
+
+
+  @classmethod
+  def metrics_for(cls, settings):
+      return {
+          ("analysis", f"resolution_at_{e:g}gev".replace(".", "p")): "%" for e in settings["energies"]
+      }
+  ```
 - `artifacts`: the files a `valid` result returns besides its measurements, each name with what
   the file holds (`{"histogram": "shower widths, JSON {edges, counts}"}`). A `valid` result must
   return every one, and no result another; an evaluator that declares none may return any (see

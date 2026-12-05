@@ -46,6 +46,7 @@ from typing import NoReturn, cast
 
 from k4opt.evaluation.declaration import (
     Collection,
+    Declaration,
     MetricKey,
     Role,
     _qualified,
@@ -67,8 +68,12 @@ type Values = Mapping[MetricKey, int | float | Iterable[int | float]]
 """What ``evaluate`` may return instead of an :class:`EvaluationResult`."""
 
 
-def result_from(evaluator: object, returned: EvaluationResult | Values) -> EvaluationResult:
-    """The result that ``evaluate`` returned, or the ``valid`` one its metric values stand for."""
+def result_from(
+    evaluator: object, returned: EvaluationResult | Values, declaration: Declaration | None = None
+) -> EvaluationResult:
+    """The result that ``evaluate`` returned, or the ``valid`` one its metric values stand for,
+    each with the unit ``declaration`` (the binding's, with the metrics its settings add) or the
+    evaluator declares for it."""
     if isinstance(returned, EvaluationResult):
         if returned.status is Status.BLOCKED:
             raise EvaluationContractError(
@@ -82,7 +87,7 @@ def result_from(evaluator: object, returned: EvaluationResult | Values) -> Evalu
             "evaluator must return an EvaluationResult or a mapping of metric to value, "
             f"got {type(returned).__name__}"
         )
-    units = metric_units(evaluator) or {}
+    units = (declaration.metrics if declaration is not None else metric_units(evaluator)) or {}
     measurements = []
     for key, value in returned.items():
         stage, metric = _qualified(evaluator, key)
