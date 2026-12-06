@@ -39,6 +39,7 @@ from k4opt.execution._files import (
     Made,
     Tree,
     artifacts,
+    inspected,
     local,
     local_artifact,
     portable,
@@ -61,7 +62,7 @@ from k4opt.execution.errors import (
     UnfencedLossError,
 )
 from k4opt.frozen import Json, thaw
-from k4opt.geometry import GeometryError, GeometrySource, ResolvedOverride
+from k4opt.geometry import GeometryError, GeometryIOError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat, stat_of
 from k4opt.problem.contract import check_result
 from k4opt.problem.plan import GEOMETRY, Kind, TaskId
@@ -83,6 +84,8 @@ def candidate_externals(
         return {}
     try:
         now = GeometrySource(compact, root=output_root).external_files()
+    except GeometryIOError:
+        raise  # a file that cannot be read now: the filesystem's, not the geometry's
     except GeometryError as exc:
         raise RunError(f"geometry: {exc}") from exc
     opened = thaw(externals)
@@ -167,13 +170,18 @@ def _run_task(
     kind = spec.task.id.kind
     if kind is Kind.EVALUATOR:
         # an evaluator's own errors are its own, an OSError too: only k4opt's work around its
-        # call is told from it there
+        # call (the files it reads checked and looked into, its directory and its log, what it
+        # returned hashed) is told from it there, each where it is done
         assert bound is not None
         return _evaluation(context, spec, root, seen, bound, began, output)
     try:
         if kind is Kind.GEOMETRY:
             return _geometry(context, spec, root, began)
         return _stage(context, spec, root, seen, began)
+    except GeometryIOError as exc:
+        # the geometry component says so itself: the filesystem failed it (a full disk, a file
+        # that is there and cannot be read), which a geometry that is wrong never raises
+        raise InfrastructureLossError(f"{spec.task.id.label}: {exc}") from exc
     except OSError as exc:
         # k4opt's own work on files and processes (no code of the problem's runs here): where
         # the machine or its filesystem fails it, that says nothing about the candidate
@@ -241,7 +249,7 @@ def _geometry(
         # an input the caller gave: named by its absolute path, even inside the workspace
         given = Path(os.path.abspath(work.given))
         outcome = TaskOutcome(task, DONE, output=given, elapsed_seconds=_since(began))
-        return outcome, Observations(tree=None if tree is None else tree.stats)
+        return outcome, _tree_observed(tree)
     source, catalog = context.source, context.catalog
     assert source is not None
     assert root is not None
@@ -297,15 +305,22 @@ def _geometry(
         elapsed_seconds=_since(began),
         own_refs=refs,
     )
-    return outcome, Observations(tree=None if tree is None else tree.stats)
+    return outcome, _tree_observed(tree)
+
+
+def _tree_observed(tree: Tree | None) -> Observations:
+    """What is observed of the geometry a task made: the stat and the SHA-256 of each file."""
+    return Observations() if tree is None else Observations(tree=tree.stats, hashes=tree.hashes)
 
 
 def changed_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
     """The files the task's reads made that changed since: the reference of each, or for the
-    geometry its path below the task (``geometry/compact/ECalBarrel.xml``)."""
+    geometry its path below the task (``geometry/compact/ECalBarrel.xml``). A file whose stat
+    is another here than where it was made is unchanged if it holds the same bytes. Raises
+    :class:`OSError` if the filesystem cannot say: that is no change of any file."""
     changed = []
     if spec.tree is not None and seen.tree is not None:
-        tree = Tree(local(spec.tree, root), seen.tree)
+        tree = Tree(local(spec.tree, root), seen.tree, seen.hashes)
         changed += [f"{GEOMETRY.label}/{name}" for name in tree.changed()]
     for artifact in spec.watched:
         made = Made(local_artifact(artifact, root), seen.made[artifact.ref])
@@ -385,9 +400,12 @@ def _stage(
     )
     inputs = _inputs(spec, root)
     since = time.time_ns()  # what changed from now on need not be what it read
-    outcome, main = make_stage(
-        stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
-    )
+    try:
+        outcome, main = make_stage(
+            stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
+        )
+    except InfrastructureLossError as exc:  # its file cannot be looked into, for now
+        raise InfrastructureLossError(f"{task.label}: {exc}") from None
     if outcome.infrastructure:
         # its program never ran, or what it left could not be kept or read: the machine's or
         # its filesystem's doing, no verdict on the candidate
@@ -489,12 +507,27 @@ def _evaluation(
             task, result.status, result.message, elapsed_seconds=_since(began), result=result
         ), Observations()
 
+    def watched() -> list[str]:
+        """The files it reads that changed (:func:`changed_reads`); a filesystem that cannot
+        say is no change of them, and no failure of an evaluator that is not running."""
+        try:
+            return changed_reads(spec, root, seen)
+        except OSError as exc:
+            raise InfrastructureLossError(
+                f"{task.label}: the files it reads cannot be checked: {exc.strerror or exc}"
+                + (f" ({exc.filename})" if exc.filename else "")
+            ) from None
+
     if spec.declined is not None:  # a diagnostic whose check() rejected the candidate
         return ended(EvaluationResult.invalid(declined(spec.declined)))
-    changed = changed_reads(spec, root, seen)
+    changed = watched()
     if changed:
         return ended(EvaluationResult.failed(_changed_before(changed)))
-    error = collection_error(bound.implementation, request, context.listed)
+    made_as = {local_artifact(a, root).path: a.sha256 for a in spec.watched}
+    try:
+        error = collection_error(bound.implementation, request, context.listed, made_as)
+    except InfrastructureLossError as exc:  # its stage's file cannot be read here, for now
+        raise InfrastructureLossError(f"{task.label}: {exc}") from None
     if error is not None:
         return ended(EvaluationResult.failed(error))
     workdir = _own(spec, root)
@@ -527,7 +560,7 @@ def _evaluation(
     elapsed = time.perf_counter() - started
     _check_result(context, task, measuring, result)
     made = artifacts(task, result, workdir)
-    changed = changed_reads(spec, root, seen)
+    changed = watched()
     if changed:  # what it returned stays, as diagnostics of a failed result
         result = EvaluationResult.failed(
             _changed_during(changed),
@@ -595,22 +628,30 @@ def collection_error(
     evaluator: object,
     request: EvaluationRequest,
     listed: dict[tuple[Path, Stat | None], tuple[str, ...] | str],
+    made_as: Mapping[Path, str | None] | None = None,
 ) -> str | None:
     """Why the file of the evaluator's stage lacks a collection it declares, or holds it with
     another type; ``None`` if every one is there. Only the declared collections are read, so one
     the evaluator does not read cannot fail it. ``listed`` keeps the collection names of each file
-    (or why they cannot be listed), so a file read by several evaluators is listed once."""
+    (or why they cannot be listed), so a file read by several evaluators is listed once.
+
+    This is k4opt's own look into the file, before the evaluator is called: a file the
+    filesystem cannot give now, or gives with other bytes than its task made (``made_as``: the
+    SHA-256 of each file a task made, by its path), raises an
+    :class:`~k4opt.execution.errors.InfrastructureLossError` and is never a reason
+    (:func:`~k4opt.execution._files.inspected`)."""
     declared = declared_collections(evaluator)
     stage: str | None = getattr(evaluator, "stage", None)
     if not declared or stage is None or stage not in request.inputs:
         return None
     path = request.inputs[stage]
+    sha256 = (made_as or {}).get(path)
     key = (path, stat_of(path))
     if key not in listed:
         if len(listed) >= _LISTED:  # those of earlier candidates' files, named nowhere any more
             del listed[next(iter(listed))]
         try:
-            listed[key] = available_collections(path)
+            listed[key] = inspected(path, available_collections, sha256)
         except EvaluationFailed as exc:
             listed[key] = str(exc)
     available = listed[key]
@@ -622,7 +663,7 @@ def collection_error(
             listing = ", ".join(available) or "no collections"
             return f"collection {name!r} ({role}) is not in {path.name}, which holds: {listing}"
     try:
-        types = collection_types(path, names.values())
+        types = inspected(path, lambda file: collection_types(file, names.values()), sha256)
     except EvaluationFailed as exc:
         return str(exc)
     for role, collection in declared.items():

@@ -106,14 +106,25 @@ def evaluation_outcome() -> TaskOutcome:
     )
 
 
+def observed_of(ended: object) -> Observations:
+    """What a task that left ``ended`` observed of the files it made: a stat of each."""
+    if not isinstance(ended, TaskOutcome):
+        return Observations()
+    return Observations(
+        FrozenMap({made.ref: (made.bytes, 1, 2, 3) for made in ended.made.values()})
+    )
+
+
 @pytest.mark.parametrize(
     ("spec", "outcome"), [(STAGE_SPEC, stage_outcome()), (EVALUATION_SPEC, evaluation_outcome())]
 )
 def test_an_outcome_reads_back_as_it_was_written(
     tmp_path: Path, spec: TaskSpec, outcome: TaskOutcome
 ) -> None:
-    observed = Observations(
-        FrozenMap({"gamma/simulation#events": (1234, 1, 2, 3)}), FrozenMap({"a.xml": (5, 6, 7, 8)})
+    observed = replace(
+        observed_of(outcome),
+        tree=FrozenMap({"a.xml": (5, 6, 7, 8)}),
+        hashes=FrozenMap({"a.xml": SHA}),
     )
     encoded = encode(spec, outcome, observed)
     attempt = spec.attempt
@@ -133,10 +144,10 @@ def test_an_outcome_reads_back_as_it_was_written(
 
 def test_an_outcome_is_plain_json_and_written_once(tmp_path: Path) -> None:
     attempt = new_attempt()
-    encoded = encode(STAGE_SPEC, stage_outcome(), Observations())
+    encoded = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
     publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
     path = tmp_path / DIRECTORY / "attempts" / f"{attempt}.outcome.json"
-    assert json.loads(path.read_text())["schema"] == "k4opt.outcome/3"
+    assert json.loads(path.read_text())["schema"] == "k4opt.outcome/4"
     with pytest.raises(FileExistsError):
         publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
 
@@ -156,7 +167,7 @@ def test_an_exception_is_raised_again_as_the_k4opt_error_it_was(
     try:
         raise error
     except Exception as exc:  # with its traceback
-        encoded = encode(STAGE_SPEC, exc, Observations())
+        encoded = encode(STAGE_SPEC, exc, observed_of(exc))
     raised, observed = decode(json.loads(json.dumps(encoded)), STAGE_SPEC)
     assert type(raised) is kind and str(error) in str(raised)
     assert isinstance(raised.__cause__, RemoteTraceback)
@@ -209,17 +220,22 @@ def test_reading_an_outcome_imports_no_module_not_even_one_of_k4opt() -> None:
 )
 def test_an_outcome_of_another_attempt_is_refused_before_it_is_read(other: TaskSpec) -> None:
     for ended in (stage_outcome(), RunError("x")):
-        held = encode(other, ended, Observations())
+        held = encode(other, ended, observed_of(ended))
         with pytest.raises(RunError, match="an outcome of another attempt"):
             decode(held, STAGE_SPEC)
-    with pytest.raises(RunError, match=r"no k4opt\.outcome/3"):
-        decode({**encode(STAGE_SPEC, stage_outcome(), Observations()), "schema": "x"}, STAGE_SPEC)
+
+
+def test_an_outcome_of_another_schema_is_a_loss_as_one_that_cannot_be_read() -> None:
+    held = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
+    for other in ({**held, "schema": "x"}, {k: v for k, v in held.items() if k != "schema"}):
+        with pytest.raises(InfrastructureLossError, match="is incomplete"):
+            decode(other, STAGE_SPEC)
 
 
 def test_an_outcome_of_another_attempt_is_an_error_and_an_incomplete_one_a_loss() -> None:
     # what must never happen is never retried over; an outcome of the attempt itself that does
     # not hold all an outcome holds says nothing of the candidate, and is
-    held = encode(STAGE_SPEC, stage_outcome(), Observations())
+    held = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
     with pytest.raises(RunError, match="an outcome of another attempt") as refused:
         decode(held | {"attempt": "f" * 16}, STAGE_SPEC)
     assert not isinstance(refused.value, LostError)
@@ -232,10 +248,68 @@ def test_an_outcome_of_another_attempt_is_an_error_and_an_incomplete_one_a_loss(
         decode(cut, STAGE_SPEC)
 
 
+@pytest.mark.parametrize("missing", ["workspace", "task", "attempt"])
+def test_an_outcome_that_does_not_name_its_attempt_whole_is_a_loss_not_another_attempt_s(
+    missing: str,
+) -> None:
+    # valid JSON, cut where it names its attempt: nothing says it is another attempt's, so it is
+    # incomplete, and its task runs again; only one that names another attempt is refused
+    held = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
+    without = {key: value for key, value in held.items() if key != missing}
+    with pytest.raises(InfrastructureLossError, match="is incomplete") as lost:
+        decode(without, STAGE_SPEC)
+    assert isinstance(lost.value, LostError)
+    for malformed in (None, 7, ["a"], {"kind": "stage"}):  # there, but no name of an attempt
+        with pytest.raises(InfrastructureLossError, match="is incomplete"):
+            decode(held | {missing: malformed}, STAGE_SPEC)
+    whole = {"workspace": "another", "attempt": "f" * 16, "task": held["task"] | {"name": "x"}}
+    with pytest.raises(RunError, match="an outcome of another attempt") as refused:
+        decode(held | {missing: whole[missing]}, STAGE_SPEC)
+    assert not isinstance(refused.value, LostError)
+
+
+def test_an_outcome_without_what_was_observed_of_its_files_is_a_loss() -> None:
+    # the coordinator watches each file a task made from the stat taken where it was made: an
+    # outcome that names a file and no observation of it is not whole, and is never taken (it
+    # used to be, and failed later, as a KeyError where its result was made)
+    made = stage_outcome()
+    with pytest.raises(InfrastructureLossError, match="nothing observed of gamma/simulation#"):
+        decode(encode(STAGE_SPEC, made, Observations()), STAGE_SPEC)
+    held = encode(STAGE_SPEC, made, observed_of(made))
+    for part, value in (("made", None), ("made", {"gamma/simulation#events": [1, 2, 3]})):
+        with pytest.raises(InfrastructureLossError, match="is incomplete"):
+            decode(held | {"observed": held["observed"] | {part: value}}, STAGE_SPEC)
+    unhashed = held | {"observed": held["observed"] | {"tree": {"a.xml": [5, 6, 7, 8]}}}
+    with pytest.raises(InfrastructureLossError, match="not all hashed"):
+        decode(unhashed, STAGE_SPEC)
+
+
+@pytest.mark.parametrize(
+    ("part", "value"),
+    [
+        ("status", 3),
+        ("message", 3),
+        ("output", 3),
+        ("artifacts", ["x"]),
+        ("provenance", None),
+        ("elapsed_seconds", "soon"),
+        ("made", {"events": {"ref": "gamma/simulation#events", "path": "p", "bytes": "many"}}),
+        ("own_refs", None),
+        ("memory", {"process": "much", "program": None}),
+        ("task", {"kind": "nothing", "name": "simulation", "sample": "gamma"}),
+    ],
+)
+def test_an_outcome_with_a_part_of_another_kind_is_a_loss(part: str, value: object) -> None:
+    held = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
+    malformed = held | {"outcome": held["outcome"] | {part: value}}
+    with pytest.raises(InfrastructureLossError, match="is incomplete"):
+        decode(malformed, STAGE_SPEC)
+
+
 def test_an_outcome_the_filesystem_fails_to_read_is_a_loss_and_none_is_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    held = encode(STAGE_SPEC, stage_outcome(), Observations())
+    held = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
     publish_outcome(tmp_path, DIRECTORY, "a" * 16, held)
     real = Path.read_bytes
 
@@ -269,17 +343,17 @@ def test_an_outcome_whose_files_are_not_its_attempt_s_is_refused(where: Path) ->
         replace(good, made=FrozenMap({"events": replace(good.made["events"], path=where)})),
     ):
         with pytest.raises(RunError, match="not in its attempt's directory"):
-            decode(encode(STAGE_SPEC, bad, Observations()), STAGE_SPEC)
+            decode(encode(STAGE_SPEC, bad, observed_of(bad)), STAGE_SPEC)
     evaluated = evaluation_outcome()
     assert evaluated.result is not None
     stale = replace(evaluated, workdir=Path(f"{EVALUATED}/attempts/{'c' * 16}"))
     with pytest.raises(RunError, match="is not its attempt's"):
-        decode(encode(EVALUATION_SPEC, stale, Observations()), EVALUATION_SPEC)
+        decode(encode(EVALUATION_SPEC, stale, observed_of(stale)), EVALUATION_SPEC)
     returned = replace(evaluated.result, artifacts={"histogram": where})
-    held = encode(EVALUATION_SPEC, replace(evaluated, result=returned), Observations())
+    held = encode(EVALUATION_SPEC, replace(evaluated, result=returned), observed_of(evaluated))
     with pytest.raises(RunError, match="not in its attempt's directory"):
         decode(held, EVALUATION_SPEC)
-    assert decode(encode(EVALUATION_SPEC, evaluated, Observations()), EVALUATION_SPEC)
+    assert decode(encode(EVALUATION_SPEC, evaluated, observed_of(evaluated)), EVALUATION_SPEC)
 
 
 def test_an_output_from_outside_is_taken_only_as_the_file_the_task_was_given() -> None:
@@ -291,11 +365,11 @@ def test_an_output_from_outside_is_taken_only_as_the_file_the_task_was_given() -
         attempt="d" * 16,
     )
     made = TaskOutcome(GEOMETRY, "done", output=given)
-    taken, _ = decode(encode(spec, made, Observations()), spec)
+    taken, _ = decode(encode(spec, made, observed_of(made)), spec)
     assert isinstance(taken, TaskOutcome) and taken.output == given
     other = replace(made, output=Path("/data/compact/other.xml"))
     with pytest.raises(RunError, match="not in its attempt's directory"):
-        decode(encode(spec, other, Observations()), spec)
+        decode(encode(spec, other, observed_of(other)), spec)
 
 
 def test_an_attempt_is_claimed_once(tmp_path: Path) -> None:
@@ -439,11 +513,11 @@ def test_a_geometry_whose_files_are_another_attempt_s_is_refused(key: str) -> No
             "manifest": (own / "manifest.json").as_posix(),
         },
     )
-    assert decode(encode(GEOMETRY_SPEC, made, Observations()), GEOMETRY_SPEC)
+    assert decode(encode(GEOMETRY_SPEC, made, observed_of(made)), GEOMETRY_SPEC)
     other = f"geometry/attempts/{'f' * 16}/elsewhere"
     stale = replace(made, provenance={**made.provenance, key: other})
     with pytest.raises(RunError, match=rf"provenance\.{key} .* not in its attempt's directory"):
-        decode(encode(GEOMETRY_SPEC, stale, Observations()), GEOMETRY_SPEC)
+        decode(encode(GEOMETRY_SPEC, stale, observed_of(stale)), GEOMETRY_SPEC)
 
 
 def test_a_file_that_leads_into_another_attempt_is_refused(tmp_path: Path) -> None:

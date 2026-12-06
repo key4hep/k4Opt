@@ -730,7 +730,8 @@ def to_result(
         assert root is not None
         own = own or task.directory
         assert own is not None
-        tree = Tree(root / own, FrozenMap(dict(observed.tree)))
+        hashes = None if observed.hashes is None else FrozenMap(dict(observed.hashes))
+        tree = Tree(root / own, FrozenMap(dict(observed.tree)), hashes)
     watched = Observed(
         FrozenMap({name: Made(made[name], observed.made[made[name].ref]) for name in made}), tree
     )

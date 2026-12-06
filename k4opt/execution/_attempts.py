@@ -43,15 +43,18 @@ it executes nothing. It names the attempt it is of (its workspace, task and atte
   :class:`~k4opt.execution.errors.LostError` it was.
 
 An outcome that cannot be read (the filesystem fails, no JSON, another schema, or not all an
-outcome holds: cut short, or never complete) is an
-:class:`~k4opt.execution.errors.InfrastructureLossError`: nothing of it is taken, and its file keeps
-any other outcome of the attempt from being written. One that names another attempt, or files
-outside its attempt's directory, is a :class:`~k4opt.execution.RunError`: that is no loss, but
-something that must never happen.
+outcome holds, each part of the kind it is: cut short, or never complete, or lacking what names
+its attempt) is an :class:`~k4opt.execution.errors.InfrastructureLossError`: nothing of it is
+taken, its file keeps any other outcome of the attempt from being written, and the task runs
+again as a new attempt. One that is complete and names another attempt, or files outside its
+attempt's directory, is a :class:`~k4opt.execution.RunError`: that is no loss, but something
+that must never happen. Only a complete outcome of the attempt itself is taken.
 
 The stats of :class:`~k4opt.execution._tasks.Observations` (size, times, inode) hold only on the
 filesystem that took them: the coordinator and whatever runs an attempt must see the run
-directory on the same filesystem (one machine, or a shared filesystem), as they do today.
+directory on the same filesystem (one machine, or a shared filesystem), as they do today. Two
+machines may see it with other stats all the same, so the SHA-256 kept with each file decides
+where they differ (:meth:`k4opt.execution._files.Made.changed`).
 """
 
 from __future__ import annotations
@@ -89,7 +92,7 @@ from k4opt.record.results import PeakMemory
 ACCEPTED = "accepted.json"
 """The file of a task's directory that names its accepted attempt; the coordinator's alone."""
 
-OUTCOME_SCHEMA = "k4opt.outcome/3"
+OUTCOME_SCHEMA = "k4opt.outcome/4"
 """What an outcome file holds (:func:`encode`): one of an earlier schema is never taken."""
 
 OWNER = "owner.json"
@@ -235,7 +238,7 @@ def forget_accepted(root: Path, plan: Plan) -> None:
     """Remove the ``accepted.json`` of every task of ``plan`` in the run directory ``root``: what
     an earlier, interrupted evaluation of the candidate there accepted. The attempts stay; a
     task of the evaluation under way that ends names its own, and one that does not (blocked,
-    reused) names none."""
+    reused) names none. Raises :class:`OSError` if one cannot be removed."""
     for task in plan.tasks:
         if task.directory is not None:
             (root / task.directory / ACCEPTED).unlink(missing_ok=True)
@@ -299,9 +302,9 @@ class Owner:
                 "at": time.time(),
             }
         )
-        if again and self._may_take_over(authority):
-            self.path.unlink(missing_ok=True)
         try:
+            if again and self._may_take_over(authority):
+                self.path.unlink(missing_ok=True)
             descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         except FileExistsError:
             raise OwnedError(
@@ -343,7 +346,10 @@ class Owner:
     def release(self) -> None:
         """Give the run directory up: remove ``owner.json`` if it is still the one this owner
         wrote (a person may have removed it, and another coordinator made its own since). One
-        this owner created and nothing was written in is removed again."""
+        this owner created and nothing was written in is removed again. Where the filesystem
+        fails, the file stays: nothing is raised for it, since what it would stop (a candidate
+        that ended, or one that never began) is not the filesystem's to decide; whoever
+        evaluates there next is told whose it is (:meth:`acquire`)."""
         held, self._held = self._held, None
         if held is None:
             return
@@ -352,7 +358,8 @@ class Owner:
         except OSError:
             mine = False
         if mine:
-            self.path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                self.path.unlink(missing_ok=True)
         if self._created:  # removed only if empty: nothing of the candidate was made
             with contextlib.suppress(OSError):
                 self.root.rmdir()
@@ -429,38 +436,108 @@ def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Excep
     session, and the :class:`~k4opt.execution.errors.LostError` it was for an abandoned
     attempt.
 
-    Raises :class:`~k4opt.execution.RunError`, before anything of it is read, for an outcome of
-    another attempt (another task, attempt or workspace: another candidate's, an earlier
-    evaluation's), and for one whose files are not all in the attempt's own directory: what must
-    never happen. One of this attempt that does not hold all an outcome holds (cut short where it
-    was written, though it reads as JSON) is an
-    :class:`~k4opt.execution.errors.InfrastructureLossError`: it says nothing of the candidate."""
+    An outcome that does not hold all an outcome holds, each part of the kind it is (cut short
+    where it was written, though it reads as JSON; what names its attempt left out; a file it
+    made without what was observed of it), is an
+    :class:`~k4opt.execution.errors.InfrastructureLossError`: it says nothing of the candidate.
+    Raises :class:`~k4opt.execution.RunError` for a complete one of another attempt (another
+    task, attempt or workspace: another candidate's, an earlier evaluation's), before anything
+    else of it is read, and for one whose files are not all in the attempt's own directory: what
+    must never happen."""
     label = spec.task.id.label
-    if data.get("schema") != OUTCOME_SCHEMA:
-        raise RunError(f"{label}: an outcome that is no {OUTCOME_SCHEMA}")
+
+    def incomplete(error: Exception) -> InfrastructureLossError:
+        return InfrastructureLossError(
+            f"{label}: the outcome of attempt {spec.attempt} is incomplete: {error!r}"
+        )
+
+    try:
+        if data["schema"] != OUTCOME_SCHEMA:
+            raise ValueError(f"no {OUTCOME_SCHEMA}")
+        named = _named_attempt(data)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise incomplete(exc) from None
     expected = _identity(spec)
-    named = {key: data.get(key) for key in expected}
     if named != expected:
         raise RunError(f"{label}: an outcome of another attempt ({named}), not of {expected}")
     try:
         if "abandoned" in data:
             given = data["abandoned"]
-            return _lost(str(given["cause"]), str(given["message"])), Observations()
+            return _lost(_str(given["cause"]), _str(given["message"])), Observations()
         if "refused" in data:
-            return EnvironmentLossError(str(data["refused"]["message"])), Observations()
+            return EnvironmentLossError(_str(data["refused"]["message"])), Observations()
         if "error" in data:
             error = data["error"]
             return _exception(
-                str(error["type"]), str(error["message"]), str(error["traceback"])
+                _str(error["type"]), _str(error["message"]), _str(error["traceback"])
             ), Observations()
         outcome = _from_outcome(data["outcome"])
         observed = _from_observed(data["observed"])
+        unobserved = sorted(
+            made.ref for made in outcome.made.values() if made.ref not in observed.made
+        )
+        if unobserved:
+            raise ValueError(f"nothing observed of {', '.join(unobserved)}, which it made")
+        if observed.tree is not None and (
+            observed.hashes is None or set(observed.hashes) != set(observed.tree)
+        ):
+            raise ValueError("the files of its geometry are not all hashed")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise InfrastructureLossError(
-            f"{label}: the outcome of attempt {spec.attempt} is incomplete: {exc!r}"
-        ) from None
+        raise incomplete(exc) from None
     _check_own(outcome, spec)
     return outcome, observed
+
+
+def _named_attempt(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The attempt the outcome ``data`` names, as :func:`_identity` writes it; raises
+    :class:`KeyError` or :class:`TypeError` for one that does not name one whole."""
+    task = data["task"]
+    sample = task["sample"]
+    return {
+        "workspace": _str(data["workspace"]),
+        "task": {
+            "kind": _str(task["kind"]),
+            "name": _str(task["name"]),
+            "sample": None if sample is None else _str(sample),
+        },
+        "attempt": _str(data["attempt"]),
+    }
+
+
+def _str(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{value!r} is no text")
+    return value
+
+
+def _opt_str(value: object) -> str | None:
+    return None if value is None else _str(value)
+
+
+def _num(value: object) -> int | float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{value!r} is no number")
+    return value
+
+
+def _opt_num(value: object) -> int | float | None:
+    return None if value is None else _num(value)
+
+
+def _int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{value!r} is no whole number")
+    return value
+
+
+def _opt_int(value: object) -> int | None:
+    return None if value is None else _int(value)
+
+
+def _dict(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise TypeError(f"{value!r} is no mapping by name")
+    return value
 
 
 def same_outcome(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
@@ -557,15 +634,19 @@ def _task(task: TaskId) -> dict[str, Any]:
 
 
 def _from_task(data: Mapping[str, Any]) -> TaskId:
-    return TaskId(Kind(data["kind"]), data["name"], data["sample"])
+    return TaskId(Kind(_str(data["kind"])), _str(data["name"]), _opt_str(data["sample"]))
 
 
 def _path(path: Path | None) -> str | None:
     return None if path is None else path.as_posix()
 
 
-def _from_path(text: str | None) -> Path | None:
-    return None if text is None else Path(text)
+def _from_path(text: object) -> Path | None:
+    return None if text is None else Path(_str(text))
+
+
+def _from_paths(data: object) -> dict[str, Path]:
+    return {name: Path(_str(path)) for name, path in _dict(data).items()}
 
 
 def _artifact(artifact: Artifact) -> dict[str, Any]:
@@ -578,7 +659,9 @@ def _artifact(artifact: Artifact) -> dict[str, Any]:
 
 
 def _from_artifact(data: Mapping[str, Any]) -> Artifact:
-    return Artifact(data["ref"], Path(data["path"]), data["bytes"], data["sha256"])
+    return Artifact(
+        _str(data["ref"]), Path(_str(data["path"])), _int(data["bytes"]), _opt_str(data["sha256"])
+    )
 
 
 def _result(result: EvaluationResult) -> dict[str, Any]:
@@ -602,14 +685,20 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
 
 def _from_result(data: Mapping[str, Any]) -> EvaluationResult:
     return EvaluationResult(
-        Status(data["status"]),
+        Status(_str(data["status"])),
         tuple(
-            Measurement(m["stage"], m["metric"], m["value"], m["unit"], m["uncertainty"])
+            Measurement(
+                _str(m["stage"]),
+                _str(m["metric"]),
+                _num(m["value"]),
+                _opt_str(m["unit"]),
+                _opt_num(m["uncertainty"]),
+            )
             for m in data["measurements"]
         ),
-        {name: Path(path) for name, path in data["artifacts"].items()},
-        data["message"],
-        data["provenance"],
+        _from_paths(data["artifacts"]),
+        _opt_str(data["message"]),
+        _dict(data["provenance"]),
     )
 
 
@@ -633,21 +722,25 @@ def _outcome(outcome: TaskOutcome) -> dict[str, Any]:
 
 
 def _from_outcome(data: Mapping[str, Any]) -> TaskOutcome:
-    memory = data["memory"]
+    memory, own_refs = data["memory"], data["own_refs"]
+    if not isinstance(own_refs, bool):
+        raise TypeError(f"{own_refs!r} is neither true nor false")
     return TaskOutcome(
         _from_task(data["task"]),
-        data["status"],
-        data["message"],
+        _str(data["status"]),
+        _opt_str(data["message"]),
         _from_path(data["output"]),
-        FrozenMap({role: Path(path) for role, path in data["artifacts"].items()}),
-        _frozen(data["provenance"]),
-        data["elapsed_seconds"],
-        FrozenMap({name: _from_artifact(made) for name, made in data["made"].items()}),
+        FrozenMap(_from_paths(data["artifacts"])),
+        _frozen(_dict(data["provenance"])),
+        _opt_num(data["elapsed_seconds"]),
+        FrozenMap({name: _from_artifact(made) for name, made in _dict(data["made"]).items()}),
         None if data["result"] is None else _from_result(data["result"]),
         _from_path(data["workdir"]),
-        data["call_seconds"],
-        data["own_refs"],
-        None if memory is None else PeakMemory(memory["process"], memory["program"]),
+        _opt_num(data["call_seconds"]),
+        own_refs,
+        None
+        if memory is None
+        else PeakMemory(_opt_int(memory["process"]), _opt_int(memory["program"])),
     )
 
 
@@ -657,20 +750,22 @@ def _observed(observed: Observations) -> dict[str, Any]:
         "tree": None
         if observed.tree is None
         else {name: list(stat) for name, stat in observed.tree.items()},
+        "hashes": None if observed.hashes is None else dict(observed.hashes),
     }
 
 
 def _from_observed(data: Mapping[str, Any]) -> Observations:
-    tree = data["tree"]
+    tree, hashes = data["tree"], data["hashes"]
     return Observations(
-        FrozenMap({ref: _stat(stat) for ref, stat in data["made"].items()}),
-        None if tree is None else FrozenMap({name: _stat(stat) for name, stat in tree.items()}),
+        FrozenMap({ref: _stat(stat) for ref, stat in _dict(data["made"]).items()}),
+        None if tree is None else FrozenMap({n: _stat(stat) for n, stat in _dict(tree).items()}),
+        None if hashes is None else FrozenMap({n: _str(sha) for n, sha in _dict(hashes).items()}),
     )
 
 
 def _stat(value: list[int]) -> tuple[int, int, int, int]:
     size, mtime, ctime, inode = value
-    return (size, mtime, ctime, inode)
+    return (_int(size), _int(mtime), _int(ctime), _int(inode))
 
 
 def _frozen(value: Mapping[str, Json]) -> FrozenMap[str, Json]:

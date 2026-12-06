@@ -25,14 +25,18 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   coordinator gives a lost attempt up by writing that it was, unless the job's outcome came first
   (:func:`~k4opt.execution._attempts.abandon`);
 * while the batch system cannot be reached, or cannot say what became of one job (gone from
-  the queue, and the search by its tag fails), nothing changes, for
-  :attr:`~k4opt.execution.batch.Timing.patience` at most: then the attempts under way, or that
-  one, are lost.
+  the queue, and the search by its tag fails), nothing changes for an attempt, for
+  :attr:`~k4opt.execution.batch.Timing.patience` at most, counted for each attempt from the
+  first look that could say nothing of it: then it is lost. An attempt handed out during an
+  outage (the new attempt of a task whose last one was lost to it) has its own patience from
+  then, so an outage costs a task one attempt per patience, never all of them at once.
 
 A cancelled attempt is forgotten at once and its job removed, now or, if the batch system cannot be
 reached, at a later look; an attempt given up can never be accepted, whether or not its job still
-runs. A submission whose answer never came may still create its job after the owner was disowned and
-its last jobs removed: no journal outlives the session to remove it then (a later session of the
+runs. The jobs of attempts given up that appear late are looked for with one search of the owner's
+jobs per look, however many attempts were given up since the session began. A submission whose
+answer never came may still create its job after the owner was disowned and its last jobs removed:
+no journal outlives the session to remove it then (a later session of the
 owner does, before it submits). Such a job costs a start and nothing more: its attempt was given up
 in its outcome file, so the job runs nothing (:data:`~k4opt.execution._job.FENCED`). Jobs are only
 submitted for an owner (:meth:`BatchBackend.own`, under the study's lock): every job of that owner
@@ -97,7 +101,9 @@ class _Attempt:
     submitted: float
     since: float | None = None
     looked: int = 0  # how many times an uncertain submission was looked for, and not found
-    unknown: float | None = None  # since when the batch system could not say what became of it
+    # since when the batch system could not say what became of it: unreachable, or without an
+    # answer for this one. Its own clock: no other attempt's outage counts against it
+    unknown: float | None = None
 
 
 class BatchBackend:
@@ -122,7 +128,7 @@ class BatchBackend:
         self._owner: str | None = None
         self._remove: set[str] = set()  # jobs to remove, which could not be yet
         self._sweep: set[str] = set()  # attempts whose job may appear late: removed if found
-        self._unreachable: float | None = None  # since when the batch system cannot be reached
+        self._swept = 0.0  # when the owner's jobs were last searched for those
         self._polled = 0.0
         self._recipe = batch.recipe.write(batch.directory)
         self._cwd = Path.cwd()
@@ -280,15 +286,13 @@ class BatchBackend:
         try:
             known = jobs.query(ids) if ids else {}
         except SchedulerError as exc:
-            if self._unreachable is None:
-                self._unreachable = now
-            if now - self._unreachable < timing.patience:
-                return []
+            # nothing is known of any of them: each waits, for its own patience
             lost = f"the batch system could not be reached for {timing.patience:g} s: {exc}"
             return [
-                self._lost(a, InfrastructureLossError(lost)) for a in list(self._attempts.values())
+                self._lost(attempt, InfrastructureLossError(lost))
+                for attempt in list(self._attempts.values())
+                if self._out_of_patience(attempt, now)
             ]
-        self._unreachable = None
         ended: list[Completion] = []
         for attempt in list(self._attempts.values()):
             try:
@@ -299,13 +303,20 @@ class BatchBackend:
                 # most, whether its job is known (gone from the queue, and not found by its tag)
                 # or not (its submission had no answer)
                 completion = None
-                if attempt.unknown is None:
-                    attempt.unknown = now
-                if now - attempt.unknown >= timing.patience:
+                if self._out_of_patience(attempt, now):
                     completion = self._lost(attempt, _unresolved(attempt, timing.patience, exc))
             if completion is not None:
                 ended.append(completion)
         return ended
+
+    def _out_of_patience(self, attempt: _Attempt, now: float) -> bool:
+        """Whether the batch system could say nothing of ``attempt`` for
+        :attr:`~k4opt.execution.batch.Timing.patience`, counted from the first look (this one,
+        if it is the first) that could not: the attempt's own clock, which a look that says
+        what became of it stops."""
+        if attempt.unknown is None:
+            attempt.unknown = now
+        return now - attempt.unknown >= self._batch.timing.patience
 
     def _look(
         self, attempt: _Attempt, known: Mapping[str, JobInfo], now: float
@@ -410,15 +421,20 @@ class BatchBackend:
         return self._done(attempt, lost)
 
     def _tidy(self) -> None:
-        """Remove the jobs given up, and those of attempts given up that appeared since."""
-        jobs = self._batch.jobs
-        if self._sweep and self._owner is not None:
-            for attempt in list(self._sweep):
-                try:
-                    found = jobs.find(self._owner, attempt)
-                except SchedulerError:
-                    break
-                self._remove.update(job.id for job in found if job.state in _LIVE)
+        """Remove the jobs given up, and those of attempts given up that appeared since: found
+        by one search of the owner's jobs, at most once per
+        :attr:`~k4opt.execution.batch.Timing.poll`, whatever the number of attempts given up."""
+        jobs, now = self._batch.jobs, time.monotonic()
+        due = now - self._swept >= self._batch.timing.poll
+        if self._sweep and self._owner is not None and due:
+            self._swept = now
+            try:
+                found = jobs.find(self._owner)
+            except SchedulerError:
+                found = []  # looked for again at a later look
+            self._remove.update(
+                job.id for job in found if job.tags.attempt in self._sweep and job.state in _LIVE
+            )
         if self._remove:
             try:
                 jobs.remove(sorted(self._remove))

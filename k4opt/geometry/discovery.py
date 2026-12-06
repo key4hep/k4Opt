@@ -33,10 +33,16 @@ from typing import Any, overload
 
 from lxml import etree
 
-from k4opt.geometry.errors import AmbiguousTargetError, IncludeError, UnknownTargetError
+from k4opt.geometry.errors import AmbiguousTargetError, UnknownTargetError
 from k4opt.geometry.includes import ExternalInclude, IncludeEdge, walk_includes
 from k4opt.geometry.references import CONSTANTS_PREFIX, Step, is_name, is_value, parse_reference
-from k4opt.geometry.xmlio import element_locator, iter_elements, line_of, sha256_file
+from k4opt.geometry.xmlio import (
+    element_locator,
+    iter_elements,
+    line_of,
+    sha256_file,
+    unreadable,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,7 +437,7 @@ def discover(root: Path, compact: str) -> Catalog:
     try:
         resource_hashes = {rel: sha256_file(root / rel) for rel in graph.resources}
     except OSError as exc:
-        raise IncludeError(f"cannot read {exc.filename or root}: {exc.strerror or exc}") from exc
+        raise unreadable(f"cannot read {exc.filename or root}: {exc.strerror or exc}", exc) from exc
     return Catalog(
         root=root,
         compact=compact,

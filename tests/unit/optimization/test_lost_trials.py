@@ -5,6 +5,7 @@ strategy hears of it; nor does a session that stops (Ctrl-C, a crash) end a tria
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -152,6 +153,57 @@ def test_a_trial_a_stopped_session_left_is_evaluated_again_and_counts_once(
     assert recovered.recovered and recovered.status == "valid"
     after = {path.relative_to(left) for path in left.rglob("*")}
     assert before <= after  # what it left stays beside the new attempts, which alone count
+
+
+@pytest.mark.parametrize("failing", ["forget_accepted", "unlink"])
+def test_a_filesystem_that_fails_as_a_trial_is_taken_up_again_does_not_end_the_trial(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+) -> None:
+    # what an interrupted evaluation left in the trial's directory is cleared before the trial
+    # is evaluated again (what it accepted, the owner file of a session that died): where the
+    # filesystem fails that, nothing of the candidate ran. It used to end the trial with an
+    # error, for good; the trial stays running, and is evaluated once the filesystem is back
+    from k4opt.execution import _attempts, _session
+
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    optimize_problem(problem, [probe], output, trials=1, seed=1)
+    number = left_running(output, problem, directory=True)
+    owned = output / f"trial-{number:06d}" / "owner.json"
+    dead = {"workspace": "w", "host": socket.gethostname(), "pid": _dead_pid(), "at": 0}
+    owned.write_text(json.dumps(dead))
+    eio = OSError(errno.EIO, "Input/output error")
+    with monkeypatch.context() as patched:
+        if failing == "forget_accepted":
+
+            def forget(root: Path, plan: Any) -> None:
+                raise eio
+
+            patched.setattr(_session, "forget_accepted", forget)
+        else:
+            unlink = Path.unlink
+
+            def failed(self: Path, missing_ok: bool = False) -> None:
+                if self == owned:  # the dead session's owner file cannot be removed
+                    raise eio
+                unlink(self, missing_ok=missing_ok)
+
+            patched.setattr(_attempts.Path, "unlink", failed)
+        with pytest.raises(OptimizationError, match=r"cannot be written.*Input/output error"):
+            optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
+    assert endings(output)[number] is None  # no ending: still to be evaluated
+    (lost,) = ledger(output).entries[number].lost
+    assert lost["cause"] == "infrastructure" and "Input/output error" in lost["message"]
+    # the filesystem is back: the same trial, under its number, with its values
+    report = optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
+    assert [t.status for t in report.trials] == ["valid", "valid"]
+    assert report.trials[number].recovered
+    assert endings(output)[number] == "recorded"
+    assert len(ledger(output).entries[number].lost) == 1  # the loss stays in its ledger
 
 
 def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned(

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from k4opt.geometry.errors import IncludeError
+from k4opt.geometry.errors import IncludeError, IncludeIOError, is_io_failure
 from k4opt.xmlio import make_parser
 
 
@@ -23,11 +23,19 @@ def parse_xml_bytes(data: bytes, *, label: str) -> etree._ElementTree:
 
 
 def read_xml_file(path: Path, *, label: str | None = None) -> bytes:
-    """The bytes of the XML file at ``path``, raising :class:`IncludeError` if it is unreadable."""
+    """The bytes of the XML file at ``path``, raising :class:`IncludeError` if it is unreadable:
+    an :class:`~k4opt.geometry.errors.IncludeIOError` where the filesystem fails a file that is
+    there."""
     try:
         return path.read_bytes()
     except OSError as exc:
-        raise IncludeError(f"{label or path}: cannot read file: {exc}") from exc
+        raise unreadable(f"{label or path}: cannot read file: {exc}", exc) from exc
+
+
+def unreadable(message: str, error: OSError) -> IncludeError:
+    """The :class:`IncludeError` with ``message`` for a file that ``error`` kept from being read:
+    an :class:`~k4opt.geometry.errors.IncludeIOError` if the filesystem failed it."""
+    return (IncludeIOError if is_io_failure(error) else IncludeError)(message)
 
 
 def parse_xml_file(path: Path, *, label: str | None = None) -> etree._ElementTree:

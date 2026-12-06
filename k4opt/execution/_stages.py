@@ -50,6 +50,7 @@ from k4opt.ddsim import (
 from k4opt.errors import XmlError
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
+from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
     _check_reconstruction,
     _inspect_reconstruction,
@@ -193,7 +194,7 @@ def _inspect_simulation(
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the simulation stage."""
     try:
-        count = count_events(path)
+        count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}

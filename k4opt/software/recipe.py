@@ -24,6 +24,13 @@ emptied:
 3. it goes back to the working directory it was given, whatever the recipe ``cd``'d to (or
    ends so), and runs the command.
 
+Each line runs as it would in the shell of the person who wrote it: at the top level, never as
+part of a ``||`` or an ``if``, where bash ignores ``set -e``. A script a line sources that sets
+``-e`` therefore ends the shell at its first failing command, as it does when sourced by hand,
+instead of going on half set up; whatever ends the shell before the recipe's last line (that, an
+``exit`` in a sourced script, a ``return`` at the top of a line) ends the job with
+:data:`RECIPE_FAILED`, through a trap on the shell's exit that the recipe's last line removes.
+
 The recipe is the person's: it is kept in a private file, never in the command line, a log or
 anything a batch system shows, and records name it by its SHA-256 alone. A recipe that holds what
 looks like a secret is refused (:func:`~k4opt.credentials.secrets_in`), but that check cannot see
@@ -60,8 +67,19 @@ BASE_PATH = "/usr/bin:/bin"
 PYTHON = "/usr/bin/python3"
 """The system's Python, which empties the environment before anything else runs."""
 
+_LINE = "k4opt_recipe_line"  # the shell variable that holds the line of the recipe that runs
+_DONE = "done"  # what it holds once every line succeeded
+
+# what the shell runs: the recipe, sourced at the top level (so that a ``set -e`` of a script it
+# sources is obeyed), under a trap that turns whatever ends the shell before the recipe's last
+# line into RECIPE_FAILED, naming the line; then the working directory, and the command
 _SCRIPT = (
-    f'source "$1" || exit {RECIPE_FAILED}; cd -- "$2" || exit {RECIPE_FAILED}; shift 2; exec "$@"'
+    f"{_LINE}=0; "
+    f"trap 'echo \"k4opt: line ${_LINE} of the recipe failed\" >&2; exit {RECIPE_FAILED}' EXIT; "
+    f'source "$1"; '
+    f'[ "${{{_LINE}-}}" = {_DONE} ] || exit {RECIPE_FAILED}; '
+    f"trap - EXIT; unset {_LINE}; "
+    f'cd -- "$2" || exit {RECIPE_FAILED}; shift 2; exec "$@"'
 )
 
 # the launcher, run by the system's Python (3.6 or later), with nothing of k4opt; static: only
@@ -101,14 +119,18 @@ class Recipe:
 
     @property
     def script(self) -> str:
-        """The file a job sources: each command, then an end with :data:`RECIPE_FAILED` if it
-        failed, naming its line, never its text."""
+        """The file a job sources: each command at the top level, as a person's shell would run
+        it, then an end with :data:`RECIPE_FAILED` if it failed. The launcher's trap names the
+        line that failed, never its text (:data:`_SCRIPT`), also where the command itself ended
+        the shell (a sourced script that sets ``-e``, or exits)."""
         lines = ["# k4opt: the recipe of a session's software"]
         for number, command in enumerate(self.commands, start=1):
-            lines.append(
-                f"{{\n{command}\n}} || {{ echo 'k4opt: line {number} of the recipe failed' >&2; "
-                f"exit {RECIPE_FAILED}; }}"
-            )
+            lines += [
+                f"{_LINE}={number}",
+                f"{{\n{command}\n}}",
+                f"[ $? -eq 0 ] || exit {RECIPE_FAILED}",
+            ]
+        lines.append(f"{_LINE}={_DONE}")
         return "\n".join(lines) + "\n"
 
     @property

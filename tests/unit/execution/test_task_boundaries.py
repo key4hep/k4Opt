@@ -6,6 +6,7 @@ never recorded as failed. What the program or an evaluator did itself stays its 
 from __future__ import annotations
 
 import errno
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -13,12 +14,15 @@ from typing import Any
 import pytest
 
 from k4opt import program
-from k4opt.execution import EvaluationSession, RunOutcome, _work
+from k4opt.evaluation import EvaluationFailed
+from k4opt.execution import EvaluationSession, RunOutcome, _files, _stages, _work, _worker
 from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
+from k4opt.geometry import materialize
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
+from tests.support.tracing import needs_tracing
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
@@ -48,7 +52,7 @@ def session(
         yield opened
 
 
-def once(monkeypatch: pytest.MonkeyPatch, where: Any, name: str, error: OSError) -> list[int]:
+def once(monkeypatch: pytest.MonkeyPatch, where: Any, name: str, error: Exception) -> list[int]:
     """Have ``where.name`` raise ``error`` the first time it is called; how often it did."""
     real, failed = getattr(where, name), []
 
@@ -183,3 +187,307 @@ def test_an_error_of_an_evaluators_own_stays_its_own(
     ):
         evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
     assert not isinstance(raised.value, LostError)
+
+
+# --- a program that never ran, behind something that ended in its place ---
+
+LOGS = {"stdout": "out", "stderr": "err", "command": "cmd"}
+
+
+def started(tmp_path: Path, executable: Path, **more: Any) -> program.ProgramRun:
+    """Run ``executable`` as a stage would run its program, in a directory of its own."""
+    workdir = tmp_path / f"run-{len(list(tmp_path.iterdir()))}"
+    workdir.mkdir()
+    return program.run("ddsim", [], workdir=workdir, logs=LOGS, executable=executable, **more)
+
+
+def script(path: Path, text: str) -> Path:
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("die_with_parent", [False, True])
+def test_a_program_that_could_not_be_started_is_the_machine_s_however_it_is_started(
+    tmp_path: Path, die_with_parent: bool
+) -> None:
+    # a worker starts its programs through a launcher that becomes them: a launcher that cannot
+    # (the executable went since it was found, its interpreter is not there) used to end with
+    # status 1, which read as the program's own failure, and so as its candidate's
+    more = {"die_with_parent": die_with_parent}
+    gone = started(tmp_path, tmp_path / "gone", **more)
+    assert gone.returncode is None and gone.infrastructure
+    assert "ddsim could not be started" in (gone.error or "") and "No such file" in gone.error
+    headless = script(tmp_path / "headless", "#!/no/such/interpreter-of-k4opt\n")
+    unrun = started(tmp_path, headless, **more)
+    assert unrun.returncode is None and unrun.infrastructure
+    assert "could not be started" in (unrun.error or "")
+    # found by env, which finds no interpreter for it: env's status, not the program's
+    lost = script(tmp_path / "lost", "#!/usr/bin/env no-such-interpreter-of-k4opt\n")
+    unfound = started(tmp_path, lost, **more)
+    assert unfound.returncode is None and unfound.infrastructure
+    assert "PATH finds no no-such-interpreter-of-k4opt" in (unfound.error or "")
+    # a program that ran and ended with a status of its own is the program's, whatever status
+    for status in (1, 127):
+        own = started(
+            tmp_path, script(tmp_path / f"own{status}", f"#!/bin/sh\nexit {status}\n"), **more
+        )
+        assert own.returncode == status and not own.infrastructure
+        assert f"exited with status {status}" in (own.error or "")
+    fine = started(tmp_path, script(tmp_path / "fine", "#!/bin/sh\nexit 0\n"), **more)
+    assert fine.returncode == 0 and fine.error is None and not fine.infrastructure
+
+
+def test_a_launcher_that_never_got_to_the_program_is_no_exit_status_of_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the launcher itself fails before it reports anything (its Python cannot start): its exit
+    # status 1 is nobody's verdict
+    broken = script(tmp_path / "launcher.py", "raise SystemExit(1)\n")
+    monkeypatch.setattr(program, "_LAUNCHER", broken)
+    fine = script(tmp_path / "fine", "#!/bin/sh\nexit 0\n")
+    unstarted = started(tmp_path, fine, die_with_parent=True)
+    assert unstarted.returncode is None and unstarted.infrastructure
+    assert "its launcher ended before it started it" in (unstarted.error or "")
+
+
+@needs_tracing
+@pytest.mark.parametrize("die_with_parent", [False, True])
+def test_a_program_strace_could_not_start_is_the_machine_s(
+    tmp_path: Path, die_with_parent: bool
+) -> None:
+    more: dict[str, Any] = {"die_with_parent": die_with_parent, "observe": "files"}
+    gone = started(tmp_path, tmp_path / "gone", **more)
+    assert gone.returncode is None and gone.infrastructure
+    assert "not started under strace" in (gone.error or "")
+    own = started(tmp_path, script(tmp_path / "own", "#!/bin/sh\nexit 1\n"), **more)
+    assert own.returncode == 1 and not own.infrastructure and own.observed == "files"
+
+
+@pytest.mark.parametrize("die_with_parent", [False, True])
+def test_a_stage_whose_program_went_is_lost_never_failed(
+    tmp_path: Path,
+    session: EvaluationSession,
+    monkeypatch: pytest.MonkeyPatch,
+    die_with_parent: bool,
+) -> None:
+    # the session found ddsim when it opened; it is gone when the stage starts it (a node whose
+    # software is not there for a moment). Through a worker's launcher too, the stage is lost
+    real, failed = program.execute, []
+
+    def gone(argv: list[str], **more: Any) -> int | None:
+        if not failed:
+            failed.append(1)
+            argv = [str(tmp_path / "gone"), *argv[1:]]
+        return real(argv, **{**more, "die_with_parent": die_with_parent})
+
+    monkeypatch.setattr(program, "execute", gone)
+    with pytest.raises(InfrastructureLossError, match="ddsim could not be started") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert failed and isinstance(raised.value, LostError)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    again = evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+    assert isinstance(again, RunOutcome) and again.candidate.status == "valid"
+
+
+# --- the geometry: a filesystem that fails is no geometry that is wrong ---
+
+
+@pytest.mark.parametrize(
+    ("where", "name", "error"),
+    [
+        (materialize.tempfile, "mkdtemp", OSError(errno.ENOSPC, "No space left on device")),
+        (materialize.shutil, "copy2", OSError(errno.EIO, "Input/output error")),
+        (materialize, "sha256_file", OSError(errno.ESTALE, "Stale file handle")),
+        (materialize, "_publish", PermissionError(errno.EACCES, "Permission denied")),
+    ],
+)
+def test_a_geometry_the_filesystem_failed_is_lost_never_an_error_of_the_candidate(
+    tmp_path: Path,
+    session: EvaluationSession,
+    monkeypatch: pytest.MonkeyPatch,
+    where: Any,
+    name: str,
+    error: OSError,
+) -> None:
+    # the geometry component wraps what stops it in its own errors: a full disk read as a
+    # geometry that cannot be made, and ended its trial for good
+    failed = once(monkeypatch, where, name, error)
+    with pytest.raises(InfrastructureLossError, match=f"geometry: .*{error.strerror}") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert failed and isinstance(raised.value, LostError)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    again = evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+    assert isinstance(again, RunOutcome) and again.candidate.status == "valid"
+
+
+def test_a_geometry_that_is_wrong_is_still_the_geometry_s(
+    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # what the geometry itself says (its files changed since they were discovered) is no loss
+    from k4opt.geometry import MaterializationError
+
+    once(monkeypatch, materialize, "_verify_copies", MaterializationError("x changed"))
+    with pytest.raises(MaterializationError, match="x changed") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert not isinstance(raised.value, LostError)
+
+
+# --- k4opt's own look into an EDM4hep file, before any evaluator is called ---
+
+
+def unread(error: BaseException | None = None) -> EvaluationFailed:
+    """What the EDM4hep readers raise for a file the reader could not read (``error``: what it
+    raised, a C++ exception that is no :class:`OSError` if ``None``)."""
+    failed = EvaluationFailed("cannot read events.edm4hep.root: runtime_error: cannot open")
+    failed.__cause__ = error
+    return failed
+
+
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [
+        (_stages, "count_events"),  # the simulation's own output, counted when it ended
+        (_work, "available_collections"),  # the collections an evaluator declares, listed
+        (_work, "collection_types"),
+    ],
+)
+def test_an_edm4hep_file_the_filesystem_cannot_give_is_lost_never_failed(
+    tmp_path: Path,
+    session: EvaluationSession,
+    monkeypatch: pytest.MonkeyPatch,
+    where: Any,
+    name: str,
+) -> None:
+    # the reader says only that it cannot read the file. Whether the file is unusable or the
+    # filesystem failed is asked of the filesystem: where it cannot give the bytes, nothing
+    # says anything about the candidate, and no evaluator was called
+    eio = OSError(errno.EIO, "Input/output error")
+    failed = once(monkeypatch, where, name, unread(eio))  # the reader was told so itself
+    with pytest.raises(InfrastructureLossError, match="Input/output error") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert failed and isinstance(raised.value, LostError)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    monkeypatch.undo()
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    monkeypatch.setenv("K4GEO", str(MINI_GEO))
+    failed = once(monkeypatch, where, name, unread())  # a C++ exception: no more is known
+    monkeypatch.setattr(_files, "read_sha256", lambda path: (_ for _ in ()).throw(eio))
+    with pytest.raises(InfrastructureLossError, match="Input/output error"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+    assert failed and not (tmp_path / "b" / SUMMARY_NAME).exists()
+
+
+def test_an_edm4hep_file_read_at_the_second_look_is_no_failure(
+    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the reader failed once, and the filesystem gives the file's bytes: looked into again, it
+    # reads, and the candidate is evaluated as if nothing had happened
+    counted = once(monkeypatch, _stages, "count_events", unread())
+    listed = once(monkeypatch, _work, "available_collections", unread())
+    outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert counted and listed
+    assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
+
+
+def test_an_edm4hep_file_no_reader_reads_though_its_bytes_are_there_fails_its_task(
+    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # read whole, as bytes, and unread by the reader a second time: the file is unusable, which
+    # is what its stage made, and recorded
+    def never(path: Path) -> int:
+        raise unread()
+
+    monkeypatch.setattr(_stages, "count_events", never)
+    outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "failed"
+    failed = [
+        stage
+        for sample in verified(outcome)["samples"].values()
+        for stage in sample["stages"].values()
+        if stage["status"] == "failed"
+    ]
+    assert failed and all("cannot read events.edm4hep.root" in s["message"] for s in failed)
+
+
+def test_a_file_whose_bytes_are_others_than_its_task_made_is_lost_never_failed(
+    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the stat still vouches for the file, and it reads as other bytes: the filesystem's doing
+    once(monkeypatch, _work, "available_collections", unread())
+    monkeypatch.setattr(_files, "read_sha256", lambda path: "0" * 64)
+    with pytest.raises(InfrastructureLossError, match="reads as other bytes than its task made"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+# --- around an evaluator's call: the files it reads, its log, what it returned ---
+
+
+def test_files_an_evaluation_reads_that_cannot_be_checked_are_lost_never_changed(
+    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "changed after it was made" fails an evaluation that was never called: a filesystem that
+    # cannot say whether a file changed says no such thing
+    real, failed = _work.changed_reads, []
+
+    def unsure(spec: Any, root: Any, seen: Any) -> list[str]:
+        if spec.task.id.kind.value == "evaluator" and not failed:
+            failed.append(1)
+            raise OSError(errno.EIO, "Input/output error", "events.edm4hep.root")
+        return real(spec, root, seen)
+
+    monkeypatch.setattr(_work, "changed_reads", unsure)
+    with pytest.raises(InfrastructureLossError, match=r"cannot be checked: Input/output error"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert failed and not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_an_artifact_the_filesystem_cannot_read_is_lost_and_one_not_there_breaks_the_contract(
+    tmp_path: Path,
+) -> None:
+    from k4opt.evaluation import EvaluationContractError, EvaluationResult
+    from k4opt.problem.plan import evaluator_task
+
+    task = evaluator_task("plot", "gamma")
+    path = tmp_path / "histogram.json"
+    path.write_text("{}")
+    result = EvaluationResult.valid([], artifacts={"histogram": path})
+    assert set(_files.artifacts(task, result, tmp_path)) == {"histogram"}
+    with pytest.MonkeyPatch.context() as patched:
+        once(patched, _files.Made, "file", OSError(errno.EIO, "Input/output error"))
+        with pytest.raises(InfrastructureLossError, match="cannot be read: Input/output error"):
+            _files.artifacts(task, result, tmp_path)
+    path.unlink()  # the evaluator named a file it did not write: its own doing
+    with pytest.raises(EvaluationContractError, match="is no file it can read"):
+        _files.artifacts(task, result, tmp_path)
+    with pytest.raises(EvaluationContractError, match="is no file it can read"):
+        _files.artifacts(
+            task, EvaluationResult.valid([], artifacts={"histogram": tmp_path / "sub"}), tmp_path
+        )
+
+
+def test_an_evaluator_log_that_cannot_be_opened_is_the_machine_s_and_an_error_inside_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.open
+
+    def unopened(self: Path, *args: Any, **more: Any) -> Any:
+        if self.name == _worker.LOG_NAME:
+            raise OSError(errno.EDQUOT, "Disk quota exceeded")
+        return real(self, *args, **more)
+
+    called = []
+    refused = pytest.raises(InfrastructureLossError, match="cannot be opened: Disk quota")
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", unopened)
+        with refused, _worker._logged(tmp_path):
+            called.append(1)  # the evaluator's call: never reached
+    assert not called
+    own = pytest.raises(FileNotFoundError, match="the evaluator's own")  # passes through
+    with own, _worker._logged(tmp_path):
+        raise FileNotFoundError("the evaluator's own")
+    with _worker._logged(tmp_path):
+        os.write(1, b"printed\n")
+    assert (tmp_path / _worker.LOG_NAME).read_text() == "printed\n"

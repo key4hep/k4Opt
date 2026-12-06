@@ -21,28 +21,63 @@ workspace is on this machine.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import stat as modes
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from k4opt.evaluation import Artifact, EvaluationContractError, EvaluationResult
+from k4opt.evaluation import (
+    Artifact,
+    EvaluationContractError,
+    EvaluationFailed,
+    EvaluationResult,
+)
+from k4opt.execution.errors import InfrastructureLossError
 from k4opt.frozen import FrozenMap, Json
-from k4opt.hashing import Stat, file_identity, stat_of
+from k4opt.hashing import Stat, read_sha256, sha256_of
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.problem.plan import TaskId
 
 
+_NOT_THERE = (FileNotFoundError, NotADirectoryError)
+"""What looking at a path raises when nothing is there: a file that went, which is what changed.
+Any other :class:`OSError` is the filesystem failing to say, which says nothing about the file."""
+
+
+def _stat(path: Path) -> Stat | None:
+    """The :data:`~k4opt.hashing.Stat` of the file at ``path`` (links followed), ``None`` if
+    nothing is there; raises :class:`OSError` if the filesystem cannot say
+    (:func:`~k4opt.hashing.stat_of` would answer that nothing is there)."""
+    try:
+        status = os.stat(path)
+    except _NOT_THERE:
+        return None
+    return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+
+
+def _same_bytes(path: Path, now: Stat, sha256: str) -> bool:
+    """Whether the file at ``path``, whose stat is ``now``, holds the bytes ``sha256`` names:
+    what decides where the stats do not agree (they hold only where they were taken: another
+    machine's view of a shared filesystem may give other times or another inode for the same
+    bytes). Hashed once per version of the file. Raises :class:`OSError` if it cannot be read."""
+    try:
+        return sha256_of(path, now) == sha256
+    except _NOT_THERE:
+        return False  # went as it was read
+
+
 def snapshot(path: Path) -> tuple[Stat, dict[str, Json]]:
     """The stat of the file at ``path`` and its :func:`file_identity` at that stat: one version
-    of it, so that a later equal stat vouches for its hash. Raises :class:`OSError` if it cannot
-    be read, or if it changes while it is hashed (a size and a hash of other versions)."""
-    stat = stat_of(path)
+    of it, so that a later equal stat vouches for its hash. Raises :class:`OSError`: the
+    filesystem's own if it cannot be read, one without an ``errno`` if nothing is there, or if
+    it changes while it is hashed (a size and a hash of other versions)."""
+    stat = _stat(path)
     if stat is None:
         raise OSError(f"{path} is no file")
-    identity = file_identity(path)
-    if stat_of(path) != stat:
+    identity: dict[str, Json] = {"bytes": stat[0], "sha256": sha256_of(path, stat)}
+    if _stat(path) != stat:
         raise OSError(f"{path} changed while it was hashed")
     return stat, identity
 
@@ -58,11 +93,13 @@ class Made:
     @classmethod
     def file(cls, task: TaskId, name: str, path: Path, *, hashed: bool) -> Made:
         """The file ``path`` that ``task`` made as ``name``, with its SHA-256 if ``hashed``;
-        raises :class:`OSError` if it cannot be read, or if it changes while it is hashed (its
-        size and its hash would describe other versions of it)."""
-        stat = stat_of(path)
-        if stat is None or not path.is_file():
+        raises :class:`OSError`: a :class:`FileNotFoundError` if it is not there, one without
+        an ``errno`` if it is no file or changes while it is hashed (its size and its hash would
+        describe other versions of it), and the filesystem's own if it cannot be read."""
+        status = os.stat(path)
+        if not modes.S_ISREG(status.st_mode):
             raise OSError(f"{path} is no file")
+        stat: Stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
         sha256: str | None = None
         if hashed:
             stat, identity = snapshot(path)
@@ -73,44 +110,75 @@ class Made:
 
     def changed(self) -> bool:
         """Whether the file is no longer what the record says: it is gone, or its stat changed
-        and it is not hashed, or hashed again it has other bytes. Equal stats are trusted."""
-        now = stat_of(self.artifact.path)
+        and it is not hashed, or hashed again it has other bytes. Equal stats are trusted.
+        Raises :class:`OSError` if the filesystem cannot say: that is no change of the file."""
+        now = _stat(self.artifact.path)
         if now == self.stat:
             return False
         if now is None or self.artifact.sha256 is None:
             return True
-        try:
-            return file_identity(self.artifact.path)["sha256"] != self.artifact.sha256
-        except OSError:
-            return True
+        return not _same_bytes(self.artifact.path, now, self.artifact.sha256)
+
+
+def _tree_stats(root: Path) -> dict[str, Stat]:
+    """The stat of every file below the directory ``root``, by its path relative to it (none
+    for a directory that is not there). Raises :class:`OSError` if a directory of it cannot be
+    listed, or a file not looked at: a file left out would read as one that went."""
+
+    def refuse(error: OSError) -> None:
+        if not isinstance(error, _NOT_THERE):
+            raise error
+
+    stats: dict[str, Stat] = {}
+    for directory, _, names in os.walk(root, onerror=refuse):
+        for name in names:
+            path = Path(directory, name)
+            stat = _stat(path)  # none for a link to nothing
+            if stat is not None and not path.is_dir():
+                stats[path.relative_to(root).as_posix()] = stat
+    return dict(sorted(stats.items()))
 
 
 @dataclass(frozen=True, slots=True)
 class Tree:
     """Every file below ``root``, a directory a task made, by its path relative to ``root``, with
     its stat when the task was done: a tree the record identifies as a whole (the geometry, by
-    its fingerprint), so any file in it that changes, goes or is added changes it."""
+    its fingerprint), so any file in it that changes, goes or is added changes it. ``hashes``
+    holds the SHA-256 of each file then (``None`` for a tree that was not hashed): a file whose
+    stat is another is still the same if it holds the same bytes, as :meth:`Made.changed` has it,
+    so that a machine which sees the directory with other times or inodes reads the same tree."""
 
     root: Path
     stats: Mapping[str, Stat]
+    hashes: Mapping[str, str] | None = None
 
     @classmethod
     def of(cls, root: Path) -> Tree:
-        stats = {
-            path.relative_to(root).as_posix(): stat
-            for path in sorted(root.rglob("*"))
-            if not path.is_dir() and (stat := stat_of(path)) is not None
-        }
-        return cls(root, FrozenMap(stats))
+        """The tree below ``root`` as it is now, each file hashed once. Raises :class:`OSError`
+        if a file of it cannot be read."""
+        stats = _tree_stats(root)
+        hashes = {name: sha256_of(root / name, stat) for name, stat in stats.items()}
+        return cls(root, FrozenMap(stats), FrozenMap(hashes))
 
     def changed(self) -> list[str]:
-        """The files of the tree, by relative path, that are not as they were."""
-        now = Tree.of(self.root).stats
-        return [
-            name
-            for name in dict.fromkeys([*self.stats, *now])
-            if now.get(name) != self.stats.get(name)
-        ]
+        """The files of the tree, by relative path, that are not as they were: gone, added, or
+        with another stat and, hashed again, other bytes (any other stat, for a tree that was
+        not hashed). Raises :class:`OSError` if the filesystem cannot say."""
+        now = _tree_stats(self.root)
+        hashes = self.hashes or {}
+        changed = []
+        for name in dict.fromkeys([*self.stats, *now]):
+            then, held, sha256 = self.stats.get(name), now.get(name), hashes.get(name)
+            if then == held:
+                continue
+            if (
+                then is None
+                or held is None
+                or sha256 is None
+                or not _same_bytes(self.root / name, held, sha256)
+            ):
+                changed.append(name)
+        return changed
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +264,42 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
         try:
             made[name] = Made.file(task, name, resolved, hashed=True)
         except OSError as exc:
+            if exc.errno is not None and not isinstance(exc, _NOT_THERE):
+                # there, and not read: the filesystem's failure, after the evaluator returned
+                raise InfrastructureLossError(
+                    f"{where}: artifact {name!r} ({path}) cannot be read: {exc.strerror or exc}"
+                ) from None
             raise EvaluationContractError(
                 f"{where}: artifact {name!r} ({path}) is no file it can read: {exc}"
             ) from None
     return made
+
+
+def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = None) -> T:
+    """What k4opt's own look into the EDM4hep file ``path`` gives (``read``: its events counted,
+    its collections listed), before any evaluator is called.
+
+    A reader that fails (:class:`~k4opt.evaluation.EvaluationFailed`) says the file is unusable
+    only if the filesystem gives its bytes: the file is then read whole, as bytes, and looked
+    into once more, and what fails again is the file's. Where it cannot be read, or holds other
+    bytes than ``sha256`` (those its task made), the filesystem failed, which says nothing
+    about the candidate: an :class:`~k4opt.execution.errors.InfrastructureLossError`. A file
+    that is not there is its stage's, as ever."""
+    try:
+        return read(path)
+    except EvaluationFailed as failed:
+        cause = failed.__cause__
+        try:
+            if isinstance(cause, OSError) and not isinstance(cause, _NOT_THERE):
+                raise cause
+            held = read_sha256(path)
+        except _NOT_THERE:
+            raise failed from None
+        except OSError as exc:
+            raise InfrastructureLossError(f"{path} cannot be read: {exc.strerror or exc}") from None
+        if sha256 is not None and held != sha256:
+            raise InfrastructureLossError(
+                f"{path} reads as other bytes than its task made (SHA-256 {held[:12]}…, not "
+                f"{sha256[:12]}…)"
+            ) from None
+    return read(path)

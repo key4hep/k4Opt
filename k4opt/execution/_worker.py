@@ -46,7 +46,7 @@ from k4opt.evaluation import load_evaluator
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec
 from k4opt.execution._work import execute_task
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import InfrastructureLossError, ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Known, known, learn
 from k4opt.problem.plan import Kind, TaskId
@@ -303,19 +303,42 @@ def _flush() -> None:
 @contextlib.contextmanager
 def _logged(workdir: Path) -> Iterator[None]:
     """Standard output and error of this process, Python's and every library's, in
-    ``workdir/evaluator.log`` while the context lasts."""
+    ``workdir/evaluator.log`` while the context lasts.
+
+    The log is k4opt's, not the evaluator's: where it cannot be opened (the evaluator is then
+    never called) or what was printed cannot be kept in it, the filesystem failed, which says
+    nothing about the candidate: an :class:`~k4opt.execution.errors.InfrastructureLossError`.
+    What the evaluator raises while the context lasts passes through as it is."""
+    path = workdir / LOG_NAME
+
+    def unkept(what: str, error: OSError) -> InfrastructureLossError:
+        return InfrastructureLossError(f"{path} {what}: {error.strerror or error}")
+
     _flush()
-    saved = os.dup(1), os.dup(2)
     try:
-        with (workdir / LOG_NAME).open("ab") as log:
+        saved = os.dup(1), os.dup(2)
+    except OSError as exc:
+        raise unkept("cannot be written to", exc) from None
+    try:
+        try:
+            log = path.open("ab")
+        except OSError as exc:
+            raise unkept("cannot be opened", exc) from None
+        returned = False
+        try:
             os.dup2(log.fileno(), 1)
             os.dup2(log.fileno(), 2)
+            yield
+            returned = True
+        finally:
+            _flush()
+            os.dup2(saved[0], 1)
+            os.dup2(saved[1], 2)
             try:
-                yield
-            finally:
-                _flush()
-                os.dup2(saved[0], 1)
-                os.dup2(saved[1], 2)
+                log.close()
+            except OSError as exc:  # what it printed is not all there (a full disk, a quota)
+                if returned:  # otherwise what the evaluator raised is what is said
+                    raise unkept("could not be written", exc) from None
     finally:
         os.close(saved[0])
         os.close(saved[1])

@@ -28,7 +28,12 @@ from k4opt.execution._drive import _finish_plan, _Run
 from k4opt.execution._files import changed_files, local
 from k4opt.execution._reuse import REUSED, resolved
 from k4opt.execution._work import candidate_externals
-from k4opt.execution.errors import ProvenanceError, RunError, UnfencedLossError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    ProvenanceError,
+    RunError,
+    UnfencedLossError,
+)
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
 from k4opt.problem.plan import GEOMETRY, Kind
@@ -153,7 +158,13 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         baseline.verify(made=made)  # the record names what the stages and evaluators read
         # in plan order, what is watched of the files each task that ran made
         watched = {t.id: run.observed[t.id] for t in record.plan.tasks if t.id in run.observed}
-        changed = changed_files(watched)
+        try:
+            changed = changed_files(watched)
+        except OSError as exc:  # the filesystem cannot say: no change of any file, no verdict
+            raise InfrastructureLossError(
+                f"what the candidate's tasks made cannot be checked: {exc.strerror or exc}"
+                + (f" ({exc.filename})" if exc.filename else "")
+            ) from None
         if changed:
             raise ProvenanceError(
                 f"{', '.join(changed)} changed after it was made, so the record could not "

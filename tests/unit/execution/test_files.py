@@ -2,21 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
 import pytest
 
-from k4opt.execution._files import (
-    Made,
-    Observed,
-    Tree,
-    changed_files,
-    file_identity,
-    snapshot,
-    stat_of,
-)
+from k4opt import hashing
+from k4opt.execution._files import Made, Observed, Tree, changed_files, snapshot
 from k4opt.execution._reuse import Reuse, Source, reused
+from k4opt.hashing import file_identity, stat_of
 from k4opt.problem.plan import GEOMETRY, Task, evaluator_task, stage_task
 
 SIMULATION = stage_task("simulation", "gamma")
@@ -46,13 +41,13 @@ def test_a_file_replaced_while_it_is_hashed_is_refused(
 
     path = tmp_path / "histogram.json"
     path.write_bytes(b"old")
-    identity = _files.file_identity
+    sha256_of = _files.sha256_of
 
-    def replaced(file: Path) -> dict[str, object]:
+    def replaced(file: Path, stat: object = None) -> str:
         file.write_bytes(b"new, and longer")  # between the stat and the hash
-        return identity(file)
+        return sha256_of(file)
 
-    monkeypatch.setattr(_files, "file_identity", replaced)
+    monkeypatch.setattr(_files, "sha256_of", replaced)
     # the size of one version with the hash of another, which changed() would then trust
     with pytest.raises(OSError, match="changed while it was hashed"):
         Made.file(evaluator_task("plot", "gamma"), "histogram", path, hashed=True)
@@ -104,6 +99,74 @@ def test_a_tree_is_changed_by_any_file_in_it_that_changes_goes_or_is_added(
     assert tree.changed() == ["b.xml", "compact/a.xml", "c.xml"]
     observed = {GEOMETRY: Observed(tree=tree)}
     assert changed_files(observed) == ["geometry/b.xml", "geometry/compact/a.xml", "geometry/c.xml"]
+
+
+def test_a_tree_whose_stats_are_others_is_unchanged_if_its_bytes_are_the_same(
+    tmp_path: Path,
+) -> None:
+    # stats hold only where they were taken: a machine that sees the directory with other times
+    # or inodes reads the same tree, by the hash of each file, as an artifact is told by its own
+    (tmp_path / "compact").mkdir()
+    a, b = tmp_path / "compact" / "a.xml", tmp_path / "b.xml"
+    a.write_text("<a/>")
+    b.write_text("<b/>")
+    tree = Tree.of(tmp_path)
+    assert tree.hashes is not None and set(tree.hashes) == set(tree.stats)
+    os.utime(a, ns=(1, 1))  # another stat, the same bytes
+    b.write_text("<b/>")  # rewritten with what it held
+    os.utime(b, ns=(2, 2))  # (within one tick of the kernel's clock its times would stay)
+    assert tree.changed() == []
+    assert Tree(tree.root, tree.stats).changed() == ["b.xml", "compact/a.xml"]  # not hashed
+    a.write_text("<A/>")  # the same size, other bytes
+    assert tree.changed() == ["compact/a.xml"]
+
+
+def test_a_filesystem_that_cannot_say_is_no_change_of_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a file that went changed; one the filesystem cannot look at, or read, did not: whoever
+    # asks is told that the filesystem failed, and decides nothing about the file
+    (tmp_path / "geometry").mkdir()
+    path, xml = tmp_path / "events.root", tmp_path / "geometry" / "a.xml"
+    path.write_bytes(b"events")
+    xml.write_text("<a/>")
+    made = Made.file(SIMULATION, "events", path, hashed=True)
+    tree = Tree.of(tmp_path / "geometry")
+    stat = os.stat
+
+    def failing(file: object, *args: object, **more: object) -> os.stat_result:
+        if str(file) in (str(path), str(xml)):
+            raise OSError(errno.EIO, "Input/output error", str(file))
+        return stat(file, *args, **more)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        with pytest.raises(OSError, match="Input/output error"):
+            made.changed()
+        with pytest.raises(OSError, match="Input/output error"):
+            tree.changed()
+        with pytest.raises(OSError, match="Input/output error"):
+            changed_files({SIMULATION: Observed({"events": made})})
+        with pytest.raises(OSError, match="Input/output error"):
+            Made.file(SIMULATION, "events", path, hashed=True)
+    os.utime(path, ns=(1, 1))  # hashed again: read, which fails
+    os.utime(xml, ns=(1, 1))
+    with monkeypatch.context() as patched:
+        patched.setattr(hashing, "_read", _eio)
+        with pytest.raises(OSError, match="Input/output error"):
+            made.changed()
+        with pytest.raises(OSError, match="Input/output error"):
+            tree.changed()
+    assert not made.changed() and tree.changed() == []
+    path.unlink()
+    xml.unlink()
+    assert made.changed() and tree.changed() == ["a.xml"]  # gone: that is a change
+    with pytest.raises(FileNotFoundError):
+        Made.file(SIMULATION, "events", path, hashed=True)
+
+
+def _eio(name: str) -> str:
+    raise OSError(errno.EIO, "Input/output error", name)
 
 
 def test_a_snapshot_is_the_hash_of_the_file_at_its_stat(tmp_path: Path) -> None:

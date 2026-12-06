@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from lxml import etree
 
 from k4opt.frozen import Json
-from k4opt.geometry.errors import IncludeError
+from k4opt.geometry.errors import IncludeError, IncludeIOError, is_io_failure
 from k4opt.geometry.xmlio import (
     element_locator,
     iter_elements,
@@ -131,15 +132,24 @@ def resolve_local_path(
             f"{label}: include {ref!r} escapes the geometry root {root}; "
             "set 'root' to a directory containing every included file"
         )
-    if not lexical.exists():
-        raise IncludeError(f"{label}: local include {ref!r} not found (expected {lexical})")
+    try:
+        status = os.stat(lexical)
+    except OSError as exc:
+        if is_io_failure(exc):  # there or not, the filesystem cannot say: not the include's
+            raise IncludeIOError(
+                f"{label}: local include {ref!r} cannot be looked for ({lexical}: "
+                f"{exc.strerror or exc})"
+            ) from exc
+        raise IncludeError(
+            f"{label}: local include {ref!r} not found (expected {lexical})"
+        ) from None
     real = Path(os.path.realpath(lexical))
     if not _is_within(root_real, real):
         raise IncludeError(
             f"{label}: include {ref!r} resolves through a symlink to {real}, "
             "outside the geometry root"
         )
-    if not lexical.is_file():
+    if not stat.S_ISREG(status.st_mode):
         raise IncludeError(f"{label}: local include {ref!r} is not a regular file ({lexical})")
     return lexical
 

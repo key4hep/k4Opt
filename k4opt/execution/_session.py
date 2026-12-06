@@ -63,7 +63,7 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
-from k4opt.execution.errors import LostError, ProvenanceError, RunError
+from k4opt.execution.errors import LostError, ProvenanceError, RunError, UnfencedLossError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
@@ -1218,22 +1218,42 @@ def _own(run: _Run, again: bool, authority: Authority | None) -> Owner:
     """Own the run directory of ``run`` (:class:`~k4opt.execution._attempts.Owner`), created now
     unless ``again``: then what an earlier evaluation there accepted is forgotten, and each task
     names the attempt of this one it ends with, or none; under ``authority``, one a coordinator of
-    this host that no longer runs left owned is taken over."""
+    this host that no longer runs left owned is taken over.
+
+    Where the filesystem fails any of it, nothing of the candidate ran: an
+    :class:`~k4opt.execution.errors.UnfencedLossError`, never an error of the candidate's, so that
+    whoever asked for it evaluates it again, under its number, once the directory can be written."""
     root = run.workspace.root
     assert root is not None
     assert run.prepared is not None
     owner = Owner(root, run.workspace.id)
-    owner.acquire(again, authority)
-    if again:
-        try:
+    try:
+        owner.acquire(again, authority)
+        if again:
             # checked again now that no other coordinator can publish one here
-            if (root / SUMMARY_NAME).exists():
+            if _there(root / SUMMARY_NAME):
                 raise RunError(f"output {root} holds a record already; choose a new directory")
             forget_accepted(root, run.prepared.plan)
-        except BaseException:
-            owner.release()
-            raise
+    except OSError as exc:
+        owner.release()
+        raise UnfencedLossError(
+            f"what an earlier evaluation left in {root} could not be taken over: "
+            f"{exc.strerror or exc}" + (f" ({exc.filename})" if exc.filename else "")
+        ) from None
+    except BaseException:
+        owner.release()
+        raise
     return owner
+
+
+def _there(path: Path) -> bool:
+    """Whether ``path`` exists; raises :class:`OSError` if the filesystem cannot say
+    (:meth:`~pathlib.Path.exists` would answer that it does not)."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
 
 
 def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False) -> None:

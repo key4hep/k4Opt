@@ -1,0 +1,110 @@
+"""The recipe of a session's software, as a job's launcher runs it (no Key4hep): each line as a
+person's shell would run it, and a job that ends before anything of it ran whenever the recipe
+did not run to its last line."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from k4opt.software import SoftwareError
+from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
+
+SHOW = (
+    "/bin/bash",
+    "-c",
+    'echo "ran EXAMPLE=${EXAMPLE-} EARLY=${EARLY-} LATE=${LATE-} '
+    'line=${k4opt_recipe_line-unset} in=$PWD"; exit 7',
+)
+"""The command a recipe is tried with: it says what the recipe made, and ends with a status of
+its own, which a launcher that ran it gives back."""
+
+
+def run(tmp_path: Path, *commands: str) -> subprocess.CompletedProcess[str]:
+    """Run :data:`SHOW` in ``tmp_path`` in the environment the recipe ``commands`` makes."""
+    recipe = Recipe(commands).write(tmp_path / "batch")
+    return subprocess.run(
+        launcher(recipe, tmp_path, SHOW),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def script(tmp_path: Path, name: str, text: str) -> Path:
+    path = tmp_path / name
+    path.write_text(text)
+    return path
+
+
+def test_a_recipe_makes_the_environment_its_command_runs_in(tmp_path: Path) -> None:
+    done = run(tmp_path, "export EXAMPLE=ok", "cd /", "if true; then\n  export EARLY=1\nfi")
+    assert done.returncode == 7, done.stderr  # the command's own status
+    # in the directory it was given, whatever the recipe cd'd to, without the launcher's own
+    assert done.stdout.strip() == f"ran EXAMPLE=ok EARLY=1 LATE= line=unset in={tmp_path}"
+    assert done.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("commands", "line"),
+    [
+        (("false",), 1),
+        (("true", "false", "export EXAMPLE=ok"), 2),
+        (("true\nfalse",), 1),  # a block ends as its last command does
+        (("source /no/such/setup.sh",), 1),
+        (("return 0", "export EXAMPLE=ok"), 1),  # the lines after it would not run
+    ],
+)
+def test_a_line_that_fails_ends_the_job_before_anything_runs(
+    tmp_path: Path, commands: tuple[str, ...], line: int
+) -> None:
+    done = run(tmp_path, *commands)
+    assert done.returncode == RECIPE_FAILED and done.stdout == ""
+    assert done.stderr.strip().splitlines()[-1] == f"k4opt: line {line} of the recipe failed"
+
+
+def test_a_sourced_script_that_sets_errexit_ends_at_its_first_failing_command(
+    tmp_path: Path,
+) -> None:
+    # as when a person sources it. Run as part of a `||` list, bash ignores `set -e`: the script
+    # went on past the command that failed, and the job ran in half an environment, with status 0
+    strict = script(tmp_path, "strict.sh", "set -e\nfalse\nexport EXAMPLE=ok\n")
+    done = run(tmp_path, f"source {strict}", "export LATE=1")
+    assert done.returncode == RECIPE_FAILED and done.stdout == ""
+    assert done.stderr.strip() == "k4opt: line 1 of the recipe failed"
+    # one that succeeds may leave -e (and -u) set: the lines after it run under them, and so
+    # does nothing of k4opt's own
+    fine = script(tmp_path, "fine.sh", "set -eu\nexport EXAMPLE=ok\n")
+    done = run(tmp_path, f"source {fine}", "export LATE=1")
+    assert done.returncode == 7 and "ran EXAMPLE=ok EARLY= LATE=1" in done.stdout
+    done = run(tmp_path, f"source {fine}", "false", "export LATE=1")
+    assert done.returncode == RECIPE_FAILED and done.stdout == ""
+    assert done.stderr.strip() == "k4opt: line 2 of the recipe failed"
+
+
+def test_a_sourced_script_that_ends_the_shell_ends_the_job_as_failed(tmp_path: Path) -> None:
+    # even with status 0: the command would never run, and the job would seem to have succeeded
+    leaves = script(tmp_path, "leaves.sh", "export EARLY=1\nexit 0\n")
+    done = run(tmp_path, f"source {leaves}", "export LATE=1")
+    assert done.returncode == RECIPE_FAILED and done.stdout == ""
+    assert done.stderr.strip() == "k4opt: line 1 of the recipe failed"
+    # a return ends the sourced script alone, as it is meant to
+    returns = script(tmp_path, "returns.sh", "export EARLY=1\nreturn 0\nexport LATE=1\n")
+    done = run(tmp_path, f"source {returns}")
+    assert done.returncode == 7 and "ran EXAMPLE= EARLY=1 LATE= " in done.stdout
+
+
+def test_a_recipe_is_named_by_its_hash_and_holds_no_secret(tmp_path: Path) -> None:
+    recipe = Recipe(("export EXAMPLE=ok",))
+    path = recipe.write(tmp_path / "batch")
+    assert (
+        path.name == f"recipe-{recipe.sha256[:16]}.sh" and recipe.write(tmp_path / "batch") == path
+    )
+    assert path.stat().st_mode & 0o077 == 0  # its owner's alone
+    with pytest.raises(SoftwareError, match="none of them empty"):
+        Recipe(("true", " "))
+    with pytest.raises(SoftwareError, match="looks like a secret"):
+        Recipe(("export GITHUB_TOKEN=ghp_" + "a1B2" * 9,))

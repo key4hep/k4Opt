@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import errno
 import hashlib
 import re
 from dataclasses import replace
@@ -35,6 +36,7 @@ from k4opt.execution._stages import (
     make_stage,
     run_stage,
 )
+from k4opt.execution.errors import InfrastructureLossError
 from k4opt.frozen import thaw
 from k4opt.problem import EvaluatorSpec, ProblemSpec, Sample, Stage, parse_problem
 from k4opt.problem import stages as catalog
@@ -1035,19 +1037,25 @@ def test_a_generation_file_problem_runs_generation_then_simulation_and_records_t
     assert stages["generation"]["sha256"] == hashlib.sha256(hepmc.read_bytes()).hexdigest()
 
 
+def _open_failing(monkeypatch: pytest.MonkeyPatch, path: Path, error: OSError) -> None:
+    """Have opening ``path`` raise ``error``."""
+    real_open = Path.open
+
+    def failing(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == path:
+            raise error
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing)
+
+
 def test_a_failed_generation_stops_before_simulation(
     file_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = simulation.install(monkeypatch)
     hepmc = tmp_path / "events" / "zh.hepmc"
-    real_open = Path.open
-
-    def unreadable(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == hepmc:
-            raise PermissionError("denied")
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", unreadable)
+    # gone since the session identified it: the problem's file, so the stage's failure
+    _open_failing(monkeypatch, hepmc, FileNotFoundError("gone"))
     reader = Reader()
     candidate = evaluate(
         file_spec,
@@ -1060,7 +1068,7 @@ def test_a_failed_generation_stops_before_simulation(
     (record,) = candidate.records
     assert record.result.status is Status.BLOCKED
     assert record.result.message == "not run: gamma/generation failed"
-    assert f"cannot read {hepmc}: denied" in (stage(candidate, "generation").message or "")
+    assert f"cannot read {hepmc}: gone" in (stage(candidate, "generation").message or "")
     assert fake.calls == [] and reader.calls == []
     # the simulation stage is recorded as not run, with the reason
     simulated = stage(candidate, "simulation")
@@ -1069,6 +1077,27 @@ def test_a_failed_generation_stops_before_simulation(
     assert (candidate.message or "").endswith(
         "; blocked: gamma/simulation, gamma/calo.single_particle_shower"
     )
+
+
+def test_a_generation_file_the_filesystem_cannot_read_is_a_loss_never_a_failed_stage(
+    file_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # there, and not read (a permission that went with a token, an I/O error): nothing says the
+    # candidate failed, so no stage is recorded as failed and nothing is blocked for it
+    fake = simulation.install(monkeypatch)
+    hepmc = tmp_path / "events" / "zh.hepmc"
+    _open_failing(monkeypatch, hepmc, PermissionError(errno.EACCES, "Permission denied"))
+    reader = Reader()
+    with pytest.raises(InfrastructureLossError, match=f"cannot read {hepmc}"):
+        evaluate(
+            file_spec,
+            {CELL: 6},
+            reader,
+            inputs={"geometry": geometry},
+            workdir=tmp_path / "run",
+            directory=tmp_path,
+        )
+    assert fake.calls == [] and reader.calls == []
 
 
 # --- a supplied generation file is authoritative (review finding) ---

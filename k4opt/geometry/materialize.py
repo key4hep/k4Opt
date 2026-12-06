@@ -29,7 +29,13 @@ from lxml import etree
 
 from k4opt.errors import K4OptError
 from k4opt.geometry.discovery import Catalog
-from k4opt.geometry.errors import IncludeError, MaterializationError
+from k4opt.geometry.errors import (
+    GeometryIOError,
+    IncludeError,
+    MaterializationError,
+    MaterializationIOError,
+    is_io_failure,
+)
 from k4opt.geometry.includes import (
     INCLUDE_TAGS,
     OUTSIDE_ROOT,
@@ -134,7 +140,7 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
         try:
             into[rel] = sha256_file(catalog.root / rel)
         except OSError as exc:
-            raise MaterializationError(f"cannot read {rel}: {exc}") from exc
+            raise _failed(f"cannot read {rel}: {exc}", exc) from exc
 
     # a redirected include can reach a file under a new name (symlink), from which the other
     # edits of that file resolve as well, so redirects go first
@@ -275,13 +281,36 @@ def check_outside_source(source_root: Path, output: str | os.PathLike[str]) -> P
     return out
 
 
+def _failed(message: str, error: OSError) -> MaterializationError:
+    """The :class:`MaterializationError` with ``message`` for what ``error`` stopped: a
+    :class:`~k4opt.geometry.errors.MaterializationIOError` if the filesystem failed, which says
+    nothing about the geometry or the values it was given."""
+    return (MaterializationIOError if is_io_failure(error) else MaterializationError)(message)
+
+
+def _is_file(path: Path) -> bool:
+    """Whether ``path`` is a file; raises :class:`OSError` if the filesystem cannot say
+    (:meth:`~pathlib.Path.is_file` would answer that it is none)."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return False
+
+
 def materialize(
     source: GeometrySource,
     catalog: Catalog,
     resolved: Sequence[ResolvedOverride],
     output: str | os.PathLike[str],
 ) -> MaterializationResult:
-    """Copy the reachable files of ``source`` to ``output`` with ``resolved`` applied."""
+    """Copy the reachable files of ``source`` to ``output`` with ``resolved`` applied.
+
+    Raises :class:`MaterializationError` for a geometry or an output location that cannot be
+    materialized, and its kind :class:`~k4opt.geometry.errors.MaterializationIOError` (or an
+    :class:`~k4opt.geometry.errors.IncludeIOError`) where the filesystem failed instead: a full
+    disk, an I/O error, a file that is there and cannot be read."""
     out = check_output_location(source.root, output)
     extra = new_files(catalog, resolved)
     if MANIFEST_NAME in {*catalog.files, *catalog.resources, *extra.hashes}:
@@ -295,7 +324,7 @@ def materialize(
             tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".k4opt-tmp", dir=out.parent)
         )
     except OSError as exc:
-        raise MaterializationError(f"materialization failed: {exc}") from exc
+        raise _failed(f"materialization failed: {exc}", exc) from exc
     try:
         snapshot = staging / "snapshot"
         aliases = _aliases(source.root, catalog, extra)
@@ -309,7 +338,7 @@ def materialize(
         changed = _apply_edits(source.root, snapshot, [r for r in resolved if r.changed])
         graph = _verify_snapshot(source.root, snapshot, source.compact)
         for rel in graph.resources:
-            if not (snapshot / rel).is_file():
+            if not _is_file(snapshot / rel):
                 raise MaterializationError(
                     f"generated snapshot is not self-consistent: the edited geometry references "
                     f"{rel}, which was not copied"
@@ -333,7 +362,7 @@ def materialize(
         raise
     except (OSError, shutil.Error) as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        raise MaterializationError(f"materialization failed: {exc}") from exc
+        raise _failed(f"materialization failed: {exc}", exc) from exc
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -440,6 +469,8 @@ def _verify_snapshot(source_root: Path, snapshot: Path, compact: str) -> Include
     """
     try:
         return walk_includes(snapshot, compact, resources_at=source_root)
+    except GeometryIOError:
+        raise  # a file of it that cannot be read: not a snapshot that is wrong
     except IncludeError as exc:
         raise MaterializationError(f"generated snapshot is not self-consistent: {exc}") from exc
 

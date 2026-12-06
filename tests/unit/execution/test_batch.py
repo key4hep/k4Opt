@@ -711,3 +711,170 @@ def test_a_job_that_cannot_be_written_asks_nothing_of_the_batch_system_and_fails
     with session.owned(None, OWNER), refused:
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert jobs.submitted == [] and not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+# --- the backend's own bookkeeping, against a batch system that only answers ---
+
+
+class Scripted:
+    """A batch system that runs nothing: it names the jobs it is given, counts what it is asked
+    and answers as the test says (``down``: it cannot be reached)."""
+
+    name = "scripted"
+
+    def __init__(self) -> None:
+        self.down = False
+        self.asked: list[tuple[str, Any]] = []
+        self.known: dict[str, _batch.JobInfo] = {}
+        self.removed: list[str] = []
+
+    def _ask(self, call: str, of: Any) -> None:
+        self.asked.append((call, of))
+        if self.down:
+            raise _batch.SchedulerError("the batch system cannot be reached")
+
+    def submit(self, request: JobRequest) -> str:
+        job = str(len(self.known) + 1)
+        self.known[job] = _batch.JobInfo(job, request.tags, JobState.RUNNING)
+        return job
+
+    def query(self, ids: Any) -> dict[str, _batch.JobInfo]:
+        self._ask("query", sorted(ids))
+        return {job: self.known[job] for job in ids if job in self.known}
+
+    def find(self, owner: str, attempt: str | None = None) -> list[_batch.JobInfo]:
+        self._ask("find", attempt)
+        return [
+            job
+            for job in self.known.values()
+            if job.tags.owner == owner and attempt in (None, job.tags.attempt)
+        ]
+
+    def remove(self, ids: Any) -> None:
+        self._ask("remove", sorted(ids))
+        self.removed += sorted(ids)
+
+    def count(self, call: str) -> int:
+        return sum(1 for asked, _ in self.asked if asked == call)
+
+
+class Clock:
+    """The time a backend reads, moved by the test alone."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def scripted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Scripted, Clock]:
+    """A batch backend over a :class:`Scripted` batch system, owned, on a clock of its own, with
+    the workspace ``w`` open in ``tmp_path/run``."""
+    from k4opt.execution._tasks import Workspace
+
+    clock, system = Clock(), Scripted()
+    monkeypatch.setattr(_batch, "time", clock)
+    timing = Timing(poll=10.0, patience=100.0, grace=20.0, overrun=600.0)
+    batch = Batch(system, Recipe(("true",)), 4, tmp_path / "batch", timing=timing)
+    backend = _batch.BatchBackend("session", batch, None, {})  # type: ignore[arg-type]
+    backend.own(OWNER)
+    backend.open(Workspace("w", tmp_path / "run"))
+    system.asked.clear()
+    return backend, system, clock
+
+
+def _attempt(number: int) -> Any:
+    """The description of attempt ``number`` of a simulation, as the coordinator hands it out."""
+    from k4opt.execution._tasks import TaskSpec
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import stage_task
+
+    task = Planned(stage_task("simulation", "gamma"), (), "samples/gamma/simulation")
+    return TaskSpec("w", task, attempt=f"{number:016x}")
+
+
+def test_an_outage_costs_each_attempt_its_own_patience_never_every_retry_at_once(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # the batch system stays unreachable: the attempt under way is lost once its patience ran
+    # out, and the new attempt of its task, handed out during the outage, has a patience of its
+    # own from its first look. It used to be lost at that look, on the first one's clock, so
+    # that every retry of a task went within seconds of the patience running out
+    backend, system, clock = scripted
+    first = backend.submit(_attempt(1), Observations())
+    system.down = True
+    assert backend._poll() == []
+    clock.now += 99.0
+    assert backend._poll() == []  # within its patience: nothing is lost
+    clock.now += 1.0
+    ((handle, lost, _),) = backend._poll()
+    assert handle == first and isinstance(lost, LostError) and lost.cause == "infrastructure"
+    assert "could not be reached for 100 s" in str(lost)
+    system.down = False  # the submission of its retry gets through; then nothing does again
+    second = backend.submit(_attempt(2), Observations())
+    system.down = True
+    for _ in range(9):  # the looks of the next 90 s: its own patience, not the first one's
+        clock.now += 10.0
+        assert backend._poll() == []
+    clock.now += 10.0  # 100 s after its first look that could say nothing
+    assert backend._poll() == []
+    clock.now += 10.0
+    ((handle, lost, _),) = backend._poll()
+    assert handle == second and "could not be reached" in str(lost)
+
+
+def test_a_batch_system_that_answers_again_stops_the_clock_of_what_it_answers_for(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    system.down = True
+    assert backend._poll() == []
+    clock.now += 90.0
+    system.down = False
+    assert backend._poll() == []  # it runs: its clock stops
+    system.down = True
+    clock.now += 90.0  # 180 s after the first outage began, 0 s into the second
+    assert backend._poll() == []
+    clock.now += 99.0
+    assert backend._poll() == []
+    clock.now += 1.0
+    assert len(backend._poll()) == 1  # a patience after the second outage began
+
+
+def test_the_jobs_of_attempts_given_up_are_looked_for_with_one_search_however_many(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a long study gives up thousands of attempts: each look asks the batch system once for the
+    # owner's jobs, never once for every attempt given up since the session began
+    backend, system, clock = scripted
+    handles = [backend.submit(_attempt(number), Observations()) for number in range(1, 41)]
+    under_way = backend.submit(_attempt(99), Observations())
+    backend.cancel(handles)  # given up: their jobs are removed, and their tags looked for
+    assert sorted(system.removed) == sorted(str(number) for number in range(1, 41))
+    system.asked.clear()
+    system.removed.clear()
+    # a job of an attempt given up appears late (a submission whose answer never came)
+    late = JobTags(OWNER, "w", "gamma/simulation", f"{7:016x}")
+    system.known["late"] = _batch.JobInfo("late", late, JobState.QUEUED)
+    for _ in range(5):
+        clock.now += 10.0
+        assert backend._poll() == []  # the one under way runs on
+    assert system.count("find") == 5 and all(
+        of is None for call, of in system.asked if call == "find"
+    )
+    assert "late" in system.removed and str(41) not in system.removed
+    assert under_way in backend._attempts
+    # and never more than once per look, whatever else tidies (a candidate that stops)
+    system.asked.clear()
+    backend.cancel([])
+    backend.cancel([])
+    assert system.count("find") == 0

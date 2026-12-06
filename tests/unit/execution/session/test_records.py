@@ -413,7 +413,12 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
     # what the stage looked for in vain (if strace could observe it)
     footprint = events.with_name(FOOTPRINT)
     observed = [str(footprint)] if footprint.exists() else []
-    assert hashed == [str(events), str(artifact / "histogram.json"), *observed]
+    # each file of the geometry is hashed when it is made, so that whatever reads it where the
+    # filesystem gives it other stats (another machine) tells it by its bytes: once, never
+    # again while its stat is the same
+    made = accepted(tmp_path / "a", "geometry")
+    geometry = sorted(str(path) for path in made.rglob("*") if path.is_file())
+    assert hashed == [*geometry, str(events), str(artifact / "histogram.json"), *observed]
 
 
 @pytest.mark.parametrize(

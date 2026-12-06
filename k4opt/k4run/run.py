@@ -486,7 +486,9 @@ def dry_run(
     prepared as :func:`reconstruct` prepares it, ``edits`` made in its copy (:func:`_prepare`), so
     its options files read what the run would. They run, a key of a map the job does not set is
     refused, the job's random engine is given ``seed``, and every argument is parsed, strictly;
-    nothing is reconstructed. Raises :class:`K4runError` as :func:`reconstruct` does."""
+    nothing is reconstructed. Raises :class:`K4runError` as :func:`reconstruct` does, and
+    :class:`OSError` where the machine failed the dry run itself (its directory could not be
+    prepared, k4run could not be started): that is no answer of the job, and no reason."""
     check_options(options)
     workdir = Path(os.path.abspath(workdir))
     if placeholder is None:
@@ -496,8 +498,10 @@ def dry_run(
     text = _k4opt_options(options, seed, placeholder=placeholder)
     try:
         job, _, _ = _prepare(workdir, directory, text, edits, sources)
-    except (OSError, XmlError) as exc:
+    except XmlError as exc:
         return f"cannot prepare the dry run in {workdir}: {exc}"
+    except OSError as exc:  # the copy of its directory: the filesystem's failure, not the job's
+        raise OSError(f"cannot prepare the dry run in {workdir}: {exc}") from exc
     arguments = k4run_arguments(
         files=_run_files(files, directory),
         k4opt_options=mine,
@@ -519,6 +523,8 @@ def dry_run(
     )
     if run.error is None:
         return None
+    if run.infrastructure:  # it never ran, or what it left could not be kept: no answer
+        raise OSError(run.error)
     if run.returncode == 2:  # argparse: the last line says which argument
         lines = program.tail(run.stderr).splitlines()
         said = lines[-1] if lines else run.error

@@ -30,6 +30,7 @@ import hashlib
 import math
 import os
 import resource
+import select
 import shutil
 import signal
 import subprocess
@@ -317,15 +318,81 @@ def _observed(
     return [strace, *STRACE_OPTIONS, "-o", str(trace / "t"), "--", *argv], {}, "files"
 
 
+_NOT_RUN = (126, 127)
+"""The exit statuses of ``env`` (and of a shell) for a command it found but could not run, and
+for one it did not find: what a script started by ``#!/usr/bin/env NAME`` ends with when ``PATH``
+no longer finds its interpreter."""
+
+
+def _never_ran(
+    argv: Sequence[str], returncode: int, observed: Observation, trace: Path | None, stderr: Path
+) -> str | None:
+    """Why the program ``argv`` never ran although something ended with ``returncode`` in its
+    place, ``None`` if it ran, as far as can be told: ``strace`` that could not start it (it
+    says so first on ``stderr``, and its traces hold no program started), or ``env`` that finds
+    no interpreter for it now, or one that cannot be run. Then the status is the wrapper's, and
+    says nothing about what the program was given."""
+    if observed == "files" and trace is not None and not _traced_start(trace):
+        said = _first_line(stderr)
+        if os.path.basename(said.partition(":")[0]) == "strace":  # as it names itself
+            return f"it was not started under strace (exit status {returncode}): {said}"
+    if returncode in _NOT_RUN:
+        try:
+            interpreter = _interpreter(Path(argv[0]))
+        except OSError as exc:
+            return str(exc)
+        if interpreter is not None and not os.access(interpreter, os.X_OK):
+            return f"its interpreter {interpreter} cannot be run"
+    return None
+
+
+def _first_line(path: Path) -> str:
+    """The first line of the text file ``path``; empty if it cannot be read."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return handle.readline(4096).strip()
+    except OSError:
+        return ""
+
+
+def _traced_start(trace: Path) -> bool:
+    """Whether the traces ``strace`` left in ``trace`` hold a program that started: the first
+    call of the first process traced is the ``execve`` that made it the program. True if they
+    cannot be read: nothing then says it did not start."""
+    try:
+        for path in trace.iterdir():
+            with path.open("rb") as handle:
+                first = handle.readline(1 << 16).rstrip()
+            if first.startswith(b"execve(") and first.endswith(b"= 0"):
+                return True
+    except OSError:
+        return True
+    return False
+
+
 _LAUNCHER = Path(__file__).with_name("_launch.py")
 
+_READY = b"+"  # what the launcher reports before it becomes the program (k4opt._launch.READY)
 
-def _launched(argv: list[str], die_with_parent: bool) -> list[str]:
-    """``argv``, started so that it dies with the calling thread if ``die_with_parent`` (where
-    the system can do that: Linux)."""
-    if not die_with_parent or not sys.platform.startswith("linux"):
-        return argv
-    return [sys.executable, "-I", str(_LAUNCHER), str(os.getpid()), *argv]
+
+def _launched(argv: list[str], report: int) -> list[str]:
+    """``argv``, started so that it dies with the calling thread (Linux), through a launcher that
+    says on the descriptor ``report`` whether it became the program."""
+    return [sys.executable, "-I", str(_LAUNCHER), str(os.getpid()), str(report), *argv]
+
+
+def _reported(report: int, deadline: float | None) -> bytes | None:
+    """What the launcher wrote on the pipe ``report`` until it closed its end (it became the
+    program, or ended); ``None`` if it did neither by ``deadline``."""
+    said = b""
+    while True:
+        left = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+        if not select.select([report], [], [], left)[0]:
+            return None
+        block = os.read(report, 4096)
+        if not block:
+            return said
+        said += block
 
 
 def _peak(usage: resource.struct_rusage | None) -> int | None:
@@ -382,32 +449,68 @@ def execute(
     ``started`` is told the id of that group as soon as it exists, and ``measured`` the peak
     resident memory in bytes of the program, and of the processes it started and waited for, once
     it ended by itself (where the system says). With ``die_with_parent`` the
-    program is killed when this thread ends, even by SIGKILL (on Linux; through a launcher that
-    fails the run, with the reason in ``stderr``, if the system refuses that).
+    program is killed when this thread ends, even by SIGKILL (on Linux, through a launcher:
+    :mod:`k4opt._launch`).
+
+    Raises :class:`OSError` if the program never ran: it could not be started, or its launcher
+    could not become it (the system refuses to tie it to this thread, its executable is gone or
+    cannot be run, the launcher itself did not get that far), which the launcher reports apart
+    from its exit status, so that it is never taken for the program's own.
     """
-    with subprocess.Popen(
-        _launched(argv, die_with_parent),
-        cwd=cwd,
-        env={**os.environ, **(added or {})},
-        stdin=subprocess.DEVNULL,
-        stdout=stdout,
-        stderr=stderr,
-        process_group=0,
-    ) as process:
+    deadline = None if timeout is None else time.monotonic() + timeout
+    report = theirs = None
+    if die_with_parent and sys.platform.startswith("linux"):
+        report, theirs = os.pipe()
+        argv = _launched(argv, theirs)
+    try:
         try:
-            if started is not None:
-                started(process.pid)  # the leader of its own group: the group's id
-            returncode, peak = _reap(process, timeout)
-            if measured is not None and peak is not None:
-                measured(peak)
-            return returncode
-        except BaseException as exc:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            if isinstance(exc, subprocess.TimeoutExpired):
-                return None
-            raise
+            process = subprocess.Popen(
+                argv,
+                cwd=cwd,
+                env={**os.environ, **(added or {})},
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                process_group=0,
+                pass_fds=() if theirs is None else (theirs,),
+            )
+        finally:
+            if theirs is not None:
+                os.close(theirs)  # the launcher's end: the report ends once it closed its own
+        with process:
+            try:
+                if started is not None:
+                    started(process.pid)  # the leader of its own group: the group's id
+                if report is not None:
+                    said = _reported(report, deadline)
+                    if said is None:  # its time ran out as it started: as while it runs
+                        raise subprocess.TimeoutExpired(argv, timeout or 0)
+                    _check_launched(said)
+                left = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+                returncode, peak = _reap(process, left)
+                if measured is not None and peak is not None:
+                    measured(peak)
+                return returncode
+            except BaseException as exc:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    return None
+                raise
+    finally:
+        if report is not None:
+            os.close(report)
+
+
+def _check_launched(said: bytes) -> None:
+    """Raise :class:`OSError` unless the launcher's report ``said`` that it became the program
+    (:func:`_reported`): the program never ran, which its exit status could not tell."""
+    if said == _READY:
+        return
+    if not said:
+        raise OSError("its launcher ended before it started it")
+    raise OSError(said.removeprefix(_READY).decode(errors="replace"))
 
 
 def run(
@@ -480,6 +583,13 @@ def run(
         if trace is not None:
             shutil.rmtree(trace, ignore_errors=True)
         return unstarted(argv, f"{name} could not be started: {exc}")
+    hidden = None
+    if returncode is not None and returncode != 0:
+        hidden = _never_ran(argv, returncode, observed, trace, stderr)
+    if hidden is not None:
+        if trace is not None:
+            shutil.rmtree(trace, ignore_errors=True)
+        return unstarted(argv, f"{name} could not be started: {hidden}")
     error, unkept = None, False
     if returncode is None:
         error = f"{name} ran longer than {timeout:g} s and was killed (logs in {workdir}):\n"

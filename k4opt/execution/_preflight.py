@@ -36,6 +36,7 @@ from k4opt.execution._conditions import StageContext
 from k4opt.execution._instances import _check_unchanged
 from k4opt.execution._reconstruction import DryRuns, try_candidate
 from k4opt.execution._stages import check_stages
+from k4opt.execution.errors import InfrastructureLossError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec
@@ -109,7 +110,9 @@ def _preflight(
     which the session tried, do not decide every value between them. Raises
     :class:`EvaluationContractError` for settings that do not match what an evaluator declares
     and for a ``check`` that ends with ``EvaluationFailed`` or ``EvaluationInvalid`` (nothing ran
-    that could fail or be invalid), and whatever else a ``check`` or a stage's check raises.
+    that could fail or be invalid), and whatever else a ``check`` or a stage's check raises; an
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if a dry run could not be made at
+    all (the machine's failure): the candidate is then neither rejected nor prepared.
     """
     contexts = {
         sample: context.configured(configuration.samples[sample].stages)
@@ -177,7 +180,15 @@ def _preflight(
         if task.kind is Kind.STAGE and task.name == "reconstruction" and dry_runs is not None:
             assert task.sample is not None
             pending = binding.contexts[task.sample].pending.get("reconstruction", ())
-            reason = try_candidate(contexts[task.sample], pending, dry_runs)
+            try:
+                reason = try_candidate(contexts[task.sample], pending, dry_runs)
+            except OSError as exc:
+                # the dry run itself failed (its scratch directory, a k4run that could not be
+                # started): the job refused nothing, so the candidate is not rejected for it
+                raise InfrastructureLossError(
+                    f"{task.label}: whether the job takes the candidate's arguments could not "
+                    f"be tried: {exc}"
+                ) from exc
             if reason is not None:
                 return Rejected(task.label, reason)
     return _Prepared(

@@ -21,6 +21,8 @@ from pathlib import Path
 from k4opt import k4run
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
+from k4opt.execution._files import inspected
+from k4opt.execution.errors import RunError
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
@@ -188,8 +190,9 @@ def _inspect_reconstruction(
     supplies holds as many events as the study evaluates of the sample, if it says (a
     simulation the problem runs: never sliced, every event of it is read)."""
     try:
-        count = count_events(path)
-        read = None if "simulation" not in inputs else count_events(inputs["simulation"])
+        count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
+        simulated = inputs.get("simulation")
+        read = None if simulated is None else inspected(simulated, count_events)
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
@@ -284,10 +287,13 @@ class DryRuns:
         self.untried: set[str] = set()
         self._said: dict[str, str | None] = {}
         self._scratch: Path | None = None
+        self._tried = 0
 
     def said(self, context: StageContext, stage: Stage) -> str | None:
         """Why the job of the reconstruction ``stage`` of ``context``'s sample (its options and
-        the values it sets in its files) does not take its arguments; ``None`` if it does."""
+        the values it sets in its files) does not take its arguments; ``None`` if it does.
+        Raises :class:`OSError` where the machine failed the dry run (:func:`k4opt.k4run.
+        dry_run`): the job gave no answer, and none is kept for it."""
         files, directory = _job(context, stage)
         # any seed is taken alike (k4opt's options file gives it, whatever its value): another
         # candidate's, study's or replicate's asks nothing new; a job is asked seeded, as it runs
@@ -302,7 +308,9 @@ class DryRuns:
         if key not in self._said:
             if self._scratch is None:
                 self._scratch = Path(tempfile.mkdtemp(prefix="k4opt-dry-run-"))
-            workdir = self._scratch / f"dry-run-{len(self._said)}"
+            # a new directory for each try: one that failed leaves no answer, and is tried again
+            self._tried += 1
+            workdir = self._scratch / f"dry-run-{self._tried}"
             self._said[key] = k4run.dry_run(
                 files=files,
                 directory=directory,
@@ -344,7 +352,12 @@ def try_reconstruction(
         assert context.sample is not None
         runs.untried.add(context.sample)
     for written, variant in variants:
-        reason = runs.said(context, variant)
+        try:
+            reason = runs.said(context, variant)
+        except OSError as exc:  # the machine's failure: the session cannot say, and does not open
+            raise RunError(
+                f"{context.where('reconstruction')}: the job could not be tried: {exc}"
+            ) from exc
         if reason is not None:
             raise EvaluationContractError(
                 f"{context.where('reconstruction')}: {reason}"
@@ -360,7 +373,8 @@ def try_candidate(context: StageContext, pending: Collection[str], runs: DryRuns
     sets only values in files is not asked: preflight runs in the session's one process, a dry
     run per candidate would hold up every worker, and a value between the ends that the job
     refuses fails its reconstruction instead. A sample the session could not try when it opened
-    (``runs.untried``) is tried for every candidate."""
+    (``runs.untried``) is tried for every candidate. Raises :class:`OSError` where the machine
+    failed the dry run: the job said nothing of the candidate."""
     if not pending and context.sample not in runs.untried:
         return None
     reason = runs.said(context, context.stages["reconstruction"])
