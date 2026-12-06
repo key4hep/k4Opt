@@ -5,8 +5,9 @@ repo_url: https://github.com/key4hep/k4Opt
 repo_name: key4hep/k4Opt
 edit_uri: edit/main/docs/
 copyright: >-
-  &copy; CERN for the benefit of the <a href="https://fcc.web.cern.ch/">FCC project</a><br>
-  Created by <strong>Joshua Falco Beirer</strong> <span class="k4-affiliation">(CERN)</span>
+  &copy; CERN for the benefit of the <a href="https://fcc.web.cern.ch/">FCC project</a>
+  <span class="k4-credit">Created by <strong>Joshua Falco Beirer</strong>
+  <span class="k4-affiliation">(CERN)</span></span>
 
 theme:
   name: material
@@ -40,6 +41,7 @@ plugins:
   - tags
 
 extra:
+  generator: false
   social:
     - {icon: fontawesome/brands/github, link: "https://github.com/key4hep/k4Opt"}
 
