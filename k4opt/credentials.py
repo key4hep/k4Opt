@@ -61,6 +61,9 @@ _CREDENTIAL_NAMES = re.compile(
 # a key that names a credential, and what such a key's value is when it is one: a word of 8 to
 # 256 characters, not a path or a variable
 _CREDENTIAL_KEY = re.compile(_CREDENTIAL + "$", re.IGNORECASE)
+CREDENTIAL_NAME = _CREDENTIAL_KEY.pattern
+"""The regular expression, matched case-insensitively at the end of a name, of the names that name
+a credential (:func:`names_credential`), for a program that cannot import this module."""
 _CREDENTIAL_VALUE = re.compile(r"(?![/$~])\S{8,256}")
 KEYED = "a secret, by the key it is under"
 """What a value under a key that names a credential is found as (:func:`suspected`)."""

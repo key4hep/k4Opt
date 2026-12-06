@@ -147,7 +147,20 @@ def test_a_variable_known_to_be_irrelevant_is_not_compared(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["ANTHROPIC_API_KEY", "HF_TOKEN", "DB_PASSWORD", "GITHUB_TOKEN", "client_secret"]
+    "name",
+    [
+        "ANTHROPIC_API_KEY",
+        "HF_TOKEN",
+        "DB_PASSWORD",
+        "GITHUB_TOKEN",
+        "client_secret",
+        # where a machine keeps its own: a Kerberos cache, a grid proxy, a token's file
+        "KRB5CCNAME",
+        "X509_USER_PROXY",
+        "X509_USER_CERT",
+        "X509_USER_KEY",
+        "BEARER_TOKEN_FILE",
+    ],
 )
 def test_a_credential_is_not_compared_so_a_rotated_key_is_the_same_software(name: str) -> None:
     assert software(**{name: "sk-one-1234"}).id == software(**{name: "sk-two-5678"}).id
@@ -157,6 +170,16 @@ def test_a_credential_is_not_compared_so_a_rotated_key_is_the_same_software(name
 @pytest.mark.parametrize("name", ["TOKENIZER", "MAX_TOKENS", "PUBLIC_KEY", "KEY_PATH"])
 def test_a_variable_whose_last_word_names_no_credential_is_compared(name: str) -> None:
     assert software(**{name: "one"}).id != software(**{name: "two"}).id
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "PYTHON_CPU_COUNT", "_CONDOR_SLOT", "SLURM_JOB_ID"],
+)
+def test_threads_and_what_a_batch_system_sets_are_compared(name: str) -> None:
+    # nothing of what changes a computation is ignored: a job never sees a batch system's own
+    # variables (its recipe starts from an empty environment), and threads are the software's
+    assert software(**{name: "1"}).id != software(**{name: "4"}).id
 
 
 def test_an_exported_shell_function_is_code_and_compared() -> None:
