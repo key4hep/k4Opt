@@ -22,6 +22,7 @@ from k4opt.optimization._show import render_results
 from k4opt.optimization._study import trial_directory
 from k4opt.problem.statistics import stage_seed
 from tests.support import simulation, stack
+from tests.support.common import accepted
 from tests.support.evaluators import candidate_check, cell_count, trade_off
 from tests.support.problems import SEED as STUDY_SEED
 from tests.support.studies import bindings_of, budget, optimize_problem, write_study
@@ -503,7 +504,7 @@ def test_a_run_stopped_anywhere_goes_on_from_where_it_was(
     assert again.to_dict() == study.to_dict() and len(fake.calls) == 1
 
 
-def test_what_an_interrupted_evaluation_left_is_kept_aside(
+def test_what_an_interrupted_evaluation_left_is_kept_where_it_is(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch)
@@ -517,8 +518,14 @@ def test_what_an_interrupted_evaluation_left_is_kept_aside(
     (output / "trial-000000" / "half").write_text("written")
     study = run(nested, output, 0, resume=True)
     assert study.trials[0].status == "valid"
-    (aside,) = (output / "inner").glob("interrupted-trial-000000-*")
-    assert (aside / "half").read_text() == "written"
+    # nothing is moved: the evaluation on new events ran beside it, each task in a new attempt
+    assert (output / "trial-000000" / "half").read_text() == "written"
+    assert not list((output / "inner").glob("interrupted-*"))
+    summary = json.loads((output / "trial-000000" / "summary.json").read_text())
+    simulated = summary["samples"]["gamma"]["stages"]["simulation"]
+    assert (
+        simulated["attempt"] == accepted(output / "trial-000000", "samples/gamma/simulation").name
+    )
 
 
 def test_a_selection_that_later_differs_stops_the_run(

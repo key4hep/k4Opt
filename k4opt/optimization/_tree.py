@@ -36,7 +36,7 @@ was:
 - its best feasible trial is selected from the records (``selected`` in the ledger), or, without
   one, the parent is ``unscored``. Selected once: a selection that later differs stops the run;
 - the selected candidate is evaluated once more, on new events (the scope's replicate), into the
-  parent's trial directory; what an interruption left there is moved aside first;
+  parent's trial directory; what an interruption left there stays, beside the new attempts;
 - the parent gets that record, as any trial gets its own.
 
 A parent trial is never ended by an interruption: it stays running, and a resume goes on with its
@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -691,11 +690,10 @@ class Tree:
                 f"trial {number} selected {stored!r}, but the best trial of its inner study is "
                 f"now {selected!r}: the study changed"
             )
-        name = trial_directory(number)
-        output = parent.directory / name
-        if output.exists():  # what an interrupted evaluation left: it had no record to keep
-            aside = parent.directory / INNER_NAME / f"interrupted-{name}-{uuid.uuid4().hex[:8]}"
-            output.rename(aside)
+        output = parent.directory / trial_directory(number)
+        # what an interrupted evaluation left there stays, without a record; this one runs its
+        # tasks in new attempts beside it, and its record names those alone
+        again = output.exists()
         node.in_flight[number] = output
         made_for = {
             "study": parent.document["id"],
@@ -710,6 +708,7 @@ class Tree:
             made_for,
             parent.scope.replicate,
             parent.scope.judging,
+            again,
         )
 
     def ended(self, request: RunRequest, result: RunOutcome | Rejected | Exception) -> None:

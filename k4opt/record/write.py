@@ -20,7 +20,7 @@ from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, evaluations
+from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.problem.statistics import Statistics
 from k4opt.record.assess import Assessment
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
@@ -48,6 +48,13 @@ def _memory(result: TaskResult) -> dict[str, object]:
     work (``process``) and of the program a stage ran (``program``); ``null`` for one that did
     not run. How it ran, never what was evaluated."""
     return {"peak_memory_bytes": None if result.memory is None else result.memory.to_dict()}
+
+
+def _attempt(result: TaskResult) -> dict[str, object]:
+    """The attempt a task ran as, if it ran as one: a geometry that failed (it ran out of time,
+    its worker died) names it too, as the attempt the session accepted."""
+    attempt = result.provenance.get("attempt")
+    return {} if attempt is None else {"attempt": attempt}
 
 
 def _fragment(result: TaskResult) -> dict[str, object]:
@@ -131,6 +138,9 @@ def _evaluation(
     record = result.record
     assert record is not None  # every binding has one, a blocked one too
     outcome, request = record.result, record.request
+    attempt = result.provenance.get("attempt")
+    assert attempt is None or isinstance(attempt, str)
+    own = None if task.directory is None else attempt_directory(task.directory, attempt)
     # what each role of an evaluation of the candidate reads, by the task that made it
     roles = {role: [item.label for item in items] for role, items in entry.roles.items()}
     return {
@@ -148,8 +158,10 @@ def _evaluation(
         "provenance": thaw(outcome.provenance),
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
-        # its own directory, made just before it was called; none if it was not
-        "workdir": None if request.workdir is None else task.directory,
+        # the attempt it ran as, and its own directory there, made just before it was called;
+        # none if it was not
+        "attempt": attempt,
+        "workdir": None if request.workdir is None else own,
         # what it printed while it was called in a worker process; none in the caller's process
         "log": _relative(log, run_dir) if (log := result.artifacts.get("log")) else None,
         "elapsed_seconds": record.elapsed_seconds,
@@ -283,7 +295,7 @@ def assemble(
         "elapsed_seconds": candidate.elapsed_seconds,
         # what a geometry that was made changed and reads; one that was not, why
         "geometry": {"status": geometry.status}
-        | (made if geometry.status == DONE else {"message": geometry.message})
+        | (made if geometry.status == DONE else {"message": geometry.message} | _attempt(geometry))
         | {"varies": list(plan[GEOMETRY].varies), "elapsed_seconds": geometry.elapsed_seconds}
         | _memory(geometry),
         "environment": {

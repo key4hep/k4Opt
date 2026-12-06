@@ -451,7 +451,7 @@ PROBE = """
 
         def evaluate(self, request):
             told = json.loads(os.environ["PYTEST_K4OPT_PROBE"])
-            run = request.workdir.parents[1].name  # <trial>/evaluators/test.trade_off
+            run = request.workdir.parents[3].name  # <trial>/evaluators/test.trade_off/attempts/<a>
             marks = Path(told["marks"])
             (marks / f"{run}.started").write_text(str(os.getpid()))
             waiting = told.get("await", {}).get(run)

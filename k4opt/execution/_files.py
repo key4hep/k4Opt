@@ -139,12 +139,19 @@ def changed_files(observed: Mapping[TaskId, Observed]) -> list[str]:
 
 
 def portable(path: Path, root: Path | None) -> Path:
-    """``path`` relative to the workspace ``root`` if it lies in it (lexically), else absolute."""
+    """``path`` relative to the workspace ``root`` if it lies in it, else absolute. It lies in it
+    as written (lexically), or where its links lead: an artifact is named by its resolved path,
+    and the workspace may be below a symlinked directory (``/eos/user/...`` through a link in
+    one's home)."""
     absolute = Path(os.path.abspath(path))
     if root is None:
         return absolute
     try:
         return absolute.relative_to(Path(os.path.abspath(root)))
+    except ValueError:
+        pass
+    try:
+        return Path(os.path.realpath(path)).relative_to(os.path.realpath(root))
     except ValueError:
         return absolute
 

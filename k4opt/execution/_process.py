@@ -26,7 +26,7 @@ from pathlib import Path
 
 import k4opt
 from k4opt.evaluation import EvaluationResult, Status
-from k4opt.execution._backends import Completion, Handle
+from k4opt.execution._backends import Completion, Handle, claimed
 from k4opt.execution._files import portable
 from k4opt.execution._stages import stage_logs
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
@@ -187,6 +187,7 @@ class ProcessBackend:
         self._roots[workspace.id] = workspace.root
 
     def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
+        claimed(spec, self._roots[spec.workspace])  # before a worker is taken for it
         worker = self._idle() or self._spawn()
         handle = Handle(spec.workspace, spec.task.id)
         worker.running = (handle, spec)
@@ -434,7 +435,7 @@ def _limit(spec: TaskSpec) -> float | None:
 def _died(spec: TaskSpec, root: Path | None, how: str, elapsed: float | None = None) -> TaskOutcome:
     """The ``failed`` outcome of the task ``spec``, whose worker died or was stopped after
     ``elapsed`` seconds: what it left in its directory stays there, named in the message."""
-    task, directory = spec.task.id, spec.task.directory
+    task, directory = spec.task.id, spec.own
     own = None if root is None or directory is None else root / directory
     message = how if own is None else f"{how}; what it left is in {own}"
     if task.kind is not Kind.EVALUATOR:  # the logs of what it ran, as far as it got

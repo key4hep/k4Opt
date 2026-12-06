@@ -1,0 +1,405 @@
+"""The attempts of a task: claimed once, their outcome written once as plain JSON, one of them
+accepted by the coordinator alone."""
+
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from k4opt.evaluation import (
+    Artifact,
+    EvaluationContractError,
+    EvaluationResult,
+    Measurement,
+    Status,
+)
+from k4opt.execution import ProvenanceError, RunError
+from k4opt.execution._attempts import (
+    ClaimedError,
+    OwnedError,
+    Owner,
+    accept,
+    accepted,
+    check_resolved,
+    claim,
+    decode,
+    encode,
+    forget_accepted,
+    new_attempt,
+    publish_outcome,
+    read_outcome,
+)
+from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
+from k4opt.execution._worker import RemoteTraceback, TaskError
+from k4opt.frozen import FrozenMap, same_json
+from k4opt.problem.plan import (
+    ATTEMPT_ID,
+    GEOMETRY,
+    Kind,
+    Plan,
+    Task,
+    TaskId,
+    attempt_directory,
+)
+from k4opt.record.results import PeakMemory
+
+STAGE = TaskId(Kind.STAGE, "simulation", "gamma")
+EVALUATION = TaskId(Kind.EVALUATOR, "test.cell_count", "gamma")
+DIRECTORY = "samples/gamma/simulation"
+EVALUATED = "samples/gamma/evaluators/test.cell_count"
+SHA = "0" * 64
+WORKSPACE = "c0ffee"
+STAGE_SPEC = TaskSpec(WORKSPACE, Task(STAGE, (GEOMETRY,), DIRECTORY), attempt="a" * 16)
+EVALUATION_SPEC = TaskSpec(WORKSPACE, Task(EVALUATION, (STAGE,), EVALUATED), attempt="b" * 16)
+
+
+def stage_outcome() -> TaskOutcome:
+    """An outcome of a stage, with every kind of value an outcome holds."""
+    output = Path(f"{DIRECTORY}/attempts/{'a' * 16}/events.edm4hep.root")
+    return TaskOutcome(
+        STAGE,
+        "done",
+        None,
+        output,
+        FrozenMap({"stdout": output.parent / "ddsim.out"}),
+        {
+            "argv": ("ddsim", "--steeringFile", "x"),
+            "events_read": 1000,
+            "observed": {"level": "files", "complete": True, "undeclared": {}},
+            "files": {"steering": {"path": "/abs/steer.py", "bytes": 3, "sha256": SHA}},
+        },
+        12.5,
+        FrozenMap({"events": Artifact("gamma/simulation#events", output, 1234, SHA)}),
+        memory=PeakMemory(1_000_000, 2_000_000),
+    )
+
+
+def evaluation_outcome() -> TaskOutcome:
+    workdir = Path(f"samples/gamma/evaluators/test.cell_count/attempts/{'b' * 16}")
+    result = EvaluationResult.invalid(
+        "too few cells",
+        [Measurement("simulation", "cells", 3), Measurement("simulation", "r", 0.1, "mm", 0.01)],
+        artifacts={"histogram": workdir / "h.json"},
+        provenance={"version": [1, 2], "note": None},
+    )
+    return TaskOutcome(
+        EVALUATION,
+        Status.INVALID,
+        "too few cells",
+        made=FrozenMap(
+            {"histogram": Artifact("gamma/test.cell_count#histogram", workdir / "h.json", 7, SHA)}
+        ),
+        result=result,
+        workdir=workdir,
+        call_seconds=0.25,
+        memory=PeakMemory(None, None),
+    )
+
+
+@pytest.mark.parametrize(
+    ("spec", "outcome"), [(STAGE_SPEC, stage_outcome()), (EVALUATION_SPEC, evaluation_outcome())]
+)
+def test_an_outcome_reads_back_as_it_was_written(
+    tmp_path: Path, spec: TaskSpec, outcome: TaskOutcome
+) -> None:
+    observed = Observations(
+        FrozenMap({"gamma/simulation#events": (1234, 1, 2, 3)}), FrozenMap({"a.xml": (5, 6, 7, 8)})
+    )
+    encoded = encode(spec, outcome, observed)
+    attempt = spec.attempt
+    assert attempt is not None
+    sha256 = publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
+    held, read_sha = read_outcome(tmp_path, DIRECTORY, attempt)
+    assert read_sha == sha256 and same_json(held, encoded)
+    assert (held["workspace"], held["attempt"]) == (WORKSPACE, attempt)
+    taken, seen = decode(held, spec)
+    assert isinstance(taken, TaskOutcome)
+    assert same_json(encode(spec, taken, seen), encoded)
+    assert taken.task == outcome.task and taken.made == outcome.made and seen == observed
+    if outcome.result is not None:
+        assert taken.result == outcome.result
+    assert same_json(taken.provenance, outcome.provenance)
+
+
+def test_an_outcome_is_plain_json_and_written_once(tmp_path: Path) -> None:
+    attempt = new_attempt()
+    encoded = encode(STAGE_SPEC, stage_outcome(), Observations())
+    publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
+    path = tmp_path / DIRECTORY / "attempts" / f"{attempt}.outcome.json"
+    assert json.loads(path.read_text())["schema"] == "k4opt.outcome/2"
+    with pytest.raises(FileExistsError):
+        publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (ProvenanceError("k4opt's code changed"), ProvenanceError),
+        (EvaluationContractError("no metric"), EvaluationContractError),
+        (RunError("a worker refused"), RunError),
+        (ZeroDivisionError("an evaluator's own"), TaskError),
+    ],
+)
+def test_an_exception_is_raised_again_as_the_k4opt_error_it_was(
+    error: Exception, kind: type[Exception]
+) -> None:
+    try:
+        raise error
+    except Exception as exc:  # with its traceback
+        encoded = encode(STAGE_SPEC, exc, Observations())
+    raised, observed = decode(json.loads(json.dumps(encoded)), STAGE_SPEC)
+    assert type(raised) is kind and str(error) in str(raised)
+    assert isinstance(raised.__cause__, RemoteTraceback)
+    assert "Traceback" in str(raised.__cause__) and observed == Observations()
+
+
+def test_an_outcome_imports_no_code_but_k4opt_s_own_errors() -> None:
+    encoded = encode(STAGE_SPEC, RunError("x"), Observations())
+    for named in ("os.system", "k4opt.execution._job.run_job", "subprocess.Popen"):
+        encoded["error"]["type"] = named
+        raised, _ = decode(encoded, STAGE_SPEC)
+        assert type(raised) is TaskError and named in str(raised)
+
+
+def test_reading_an_outcome_imports_no_module_not_even_one_of_k4opt() -> None:
+    # importing k4opt.__main__ runs the command line, which exits; decoding names it alone
+    script = (
+        "import sys, json\n"
+        "from k4opt.execution._attempts import decode\n"
+        "from k4opt.execution._worker import TaskError\n"
+        "from k4opt.execution._tasks import TaskSpec\n"
+        "from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId\n"
+        "stage = Task(TaskId(Kind.STAGE, 'simulation', 'gamma'), (GEOMETRY,), sys.argv[2])\n"
+        "STAGE_SPEC = TaskSpec(sys.argv[3], stage, attempt=sys.argv[4])\n"
+        "held = json.loads(sys.argv[1])\n"
+        "before = set(sys.modules)\n"
+        "for name in ('k4opt.__main__.Nothing', 'k4opt.publication.write.Nothing'):\n"
+        "    held['error']['type'] = name\n"
+        "    raised, _ = decode(held, STAGE_SPEC)\n"
+        "    assert type(raised) is TaskError, raised\n"
+        "assert set(sys.modules) == before, set(sys.modules) - before\n"
+        "print('decoded')\n"
+    )
+    held = encode(STAGE_SPEC, RunError("x"), Observations())
+    done = subprocess.run(
+        [sys.executable, "-c", script, json.dumps(held), DIRECTORY, WORKSPACE, "a" * 16],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0 and done.stdout == "decoded\n", done.stderr
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        replace(STAGE_SPEC, workspace="another"),  # another candidate's
+        replace(STAGE_SPEC, attempt="c" * 16),  # another attempt of the task
+        TaskSpec(WORKSPACE, Task(EVALUATION, (STAGE,), DIRECTORY), attempt="a" * 16),
+    ],
+)
+def test_an_outcome_of_another_attempt_is_refused_before_it_is_read(other: TaskSpec) -> None:
+    for ended in (stage_outcome(), RunError("x")):
+        held = encode(other, ended, Observations())
+        with pytest.raises(RunError, match="an outcome of another attempt"):
+            decode(held, STAGE_SPEC)
+    with pytest.raises(RunError, match=r"no k4opt\.outcome/2"):
+        decode({**encode(STAGE_SPEC, stage_outcome(), Observations()), "schema": "x"}, STAGE_SPEC)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        Path(f"{DIRECTORY}/attempts/{'c' * 16}/events.edm4hep.root"),  # another attempt's
+        Path(f"{DIRECTORY}/attempts/{'a' * 16}/../{'c' * 16}/events.edm4hep.root"),
+        Path(f"{DIRECTORY}/events.edm4hep.root"),  # the task's directory, no attempt's
+        Path("/elsewhere/run/events.edm4hep.root"),  # outside the workspace
+    ],
+)
+def test_an_outcome_whose_files_are_not_its_attempt_s_is_refused(where: Path) -> None:
+    good = stage_outcome()
+    for bad in (
+        replace(good, output=where),
+        replace(good, artifacts=FrozenMap({"stdout": where})),
+        replace(good, made=FrozenMap({"events": replace(good.made["events"], path=where)})),
+    ):
+        with pytest.raises(RunError, match="not in its attempt's directory"):
+            decode(encode(STAGE_SPEC, bad, Observations()), STAGE_SPEC)
+    evaluated = evaluation_outcome()
+    assert evaluated.result is not None
+    stale = replace(evaluated, workdir=Path(f"{EVALUATED}/attempts/{'c' * 16}"))
+    with pytest.raises(RunError, match="is not its attempt's"):
+        decode(encode(EVALUATION_SPEC, stale, Observations()), EVALUATION_SPEC)
+    returned = replace(evaluated.result, artifacts={"histogram": where})
+    held = encode(EVALUATION_SPEC, replace(evaluated, result=returned), Observations())
+    with pytest.raises(RunError, match="not in its attempt's directory"):
+        decode(held, EVALUATION_SPEC)
+    assert decode(encode(EVALUATION_SPEC, evaluated, Observations()), EVALUATION_SPEC)
+
+
+def test_an_output_from_outside_is_taken_only_as_the_file_the_task_was_given() -> None:
+    given = Path("/data/compact/detector.xml")
+    spec = TaskSpec(
+        WORKSPACE,
+        Task(GEOMETRY, (), "geometry"),
+        geometry=GeometryWork(given=given),
+        attempt="d" * 16,
+    )
+    made = TaskOutcome(GEOMETRY, "done", output=given)
+    taken, _ = decode(encode(spec, made, Observations()), spec)
+    assert isinstance(taken, TaskOutcome) and taken.output == given
+    other = replace(made, output=Path("/data/compact/other.xml"))
+    with pytest.raises(RunError, match="not in its attempt's directory"):
+        decode(encode(spec, other, Observations()), spec)
+
+
+def test_an_attempt_is_claimed_once(tmp_path: Path) -> None:
+    attempt = new_attempt()
+    assert ATTEMPT_ID.fullmatch(attempt) and attempt != new_attempt()
+    claim(tmp_path, DIRECTORY, attempt)
+    with pytest.raises(ClaimedError, match="claimed already"):
+        claim(tmp_path, DIRECTORY, attempt)
+    holder = json.loads((tmp_path / DIRECTORY / "attempts" / f"{attempt}.claim").read_text())
+    assert holder["attempt"] == attempt and isinstance(holder["pid"], int)
+    claim(tmp_path, DIRECTORY, new_attempt())  # another attempt of the same task
+
+
+def test_the_coordinator_names_the_accepted_attempt(tmp_path: Path) -> None:
+    assert accepted(tmp_path, DIRECTORY) is None
+    first, second = new_attempt(), new_attempt()
+    accept(tmp_path, DIRECTORY, STAGE, first, SHA, WORKSPACE)
+    assert accepted(tmp_path, DIRECTORY) == first
+    held = json.loads((tmp_path / DIRECTORY / "accepted.json").read_text())
+    assert held == {
+        "task": "gamma/simulation",
+        "attempt": first,
+        "outcome": SHA,
+        "workspace": WORKSPACE,
+    }
+    # a later evaluation of the candidate in the same directory forgets it first, then accepts
+    # its own; the attempts stay
+    claim(tmp_path, DIRECTORY, first)
+    forget_accepted(tmp_path, Plan((Task(STAGE, (), DIRECTORY), Task(GEOMETRY, (), "geometry"))))
+    assert accepted(tmp_path, DIRECTORY) is None
+    assert (tmp_path / DIRECTORY / "attempts" / f"{first}.claim").exists()
+    accept(tmp_path, DIRECTORY, STAGE, second, SHA, "later")
+    assert accepted(tmp_path, DIRECTORY) == second
+
+
+def test_one_coordinator_owns_a_new_run_directory(tmp_path: Path) -> None:
+    run = tmp_path / "a" / "run"
+    first = Owner(run, "first")
+    first.acquire(again=False)
+    assert json.loads((run / "owner.json").read_text())["workspace"] == "first"
+    for again in (False, True):  # a second one, for a new directory or to resume it
+        with pytest.raises(OwnedError, match=r"already exists|is in use"):
+            Owner(run, "second").acquire(again)
+    assert json.loads((run / "owner.json").read_text())["workspace"] == "first"
+    first.release()
+    assert not run.exists()  # it created the directory, and nothing was made in it
+    second = Owner(run, "second")
+    second.acquire(again=False)
+    (run / "geometry").mkdir()
+    second.release()
+    assert run.is_dir() and not (run / "owner.json").exists()
+
+
+def test_a_run_directory_whose_owner_left_its_file_is_never_taken_over(tmp_path: Path) -> None:
+    # a coordinator of this host that was killed: its file stays until a person removes it
+    gone = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    left = json.dumps({"workspace": "w", "host": socket.gethostname(), "pid": int(gone.stdout)})
+    (tmp_path / "owner.json").write_text(left)
+    for _ in range(2):  # two coordinators that find it: neither takes it
+        with pytest.raises(OwnedError, match=r"which no longer runs\. .*remove .*owner\.json"):
+            Owner(tmp_path, "later").acquire(again=True)
+    assert (tmp_path / "owner.json").read_text() == left
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["owner.json"]
+    (tmp_path / "owner.json").unlink()  # removed by a person: the next one owns it
+    owner = Owner(tmp_path, "later")
+    owner.acquire(again=True)
+    assert json.loads((tmp_path / "owner.json").read_text())["workspace"] == "later"
+    owner.release()
+    assert not (tmp_path / "owner.json").exists()
+
+
+def test_an_owner_releases_its_own_file_alone(tmp_path: Path) -> None:
+    first = Owner(tmp_path, "first")
+    first.acquire(again=True)
+    # a person removed it while the first still ran, and a second coordinator made its own
+    (tmp_path / "owner.json").unlink()
+    second = Owner(tmp_path, "second")
+    second.acquire(again=True)
+    first.release()
+    assert json.loads((tmp_path / "owner.json").read_text())["workspace"] == "second"
+    second.release()
+    assert not (tmp_path / "owner.json").exists()
+
+
+GEOMETRY_SPEC = TaskSpec(WORKSPACE, Task(GEOMETRY, (), "geometry"), attempt="e" * 16)
+
+
+@pytest.mark.parametrize("key", ["compact", "manifest"])
+def test_a_geometry_whose_files_are_another_attempt_s_is_refused(key: str) -> None:
+    own = Path("geometry/attempts") / ("e" * 16)
+    made = TaskOutcome(
+        GEOMETRY,
+        "done",
+        output=own / "compact/det.xml",
+        provenance={
+            "compact": (own / "compact/det.xml").as_posix(),
+            "manifest": (own / "manifest.json").as_posix(),
+        },
+    )
+    assert decode(encode(GEOMETRY_SPEC, made, Observations()), GEOMETRY_SPEC)
+    other = f"geometry/attempts/{'f' * 16}/elsewhere"
+    stale = replace(made, provenance={**made.provenance, key: other})
+    with pytest.raises(RunError, match=rf"provenance\.{key} .* not in its attempt's directory"):
+        decode(encode(GEOMETRY_SPEC, stale, Observations()), GEOMETRY_SPEC)
+
+
+def test_a_file_that_leads_into_another_attempt_is_refused(tmp_path: Path) -> None:
+    own = tmp_path / DIRECTORY / "attempts" / ("a" * 16)
+    other = tmp_path / DIRECTORY / "attempts" / ("c" * 16)
+    own.mkdir(parents=True)
+    other.mkdir()
+    (other / "events.edm4hep.root").write_bytes(b"another attempt's events")
+    for name in ("ddsim.out",):
+        (own / name).write_text("")
+    outcome = stage_outcome()
+    (own / "events.edm4hep.root").write_bytes(b"its events")
+    check_resolved(outcome, STAGE_SPEC, tmp_path)  # its own files, where they are
+    # a workspace below a symlinked directory is followed alike on both sides
+    (tmp_path.parent / f"{tmp_path.name}-alias").symlink_to(tmp_path)
+    check_resolved(outcome, STAGE_SPEC, tmp_path.parent / f"{tmp_path.name}-alias")
+    (own / "events.edm4hep.root").unlink()
+    (own / "events.edm4hep.root").symlink_to(other / "events.edm4hep.root")
+    with pytest.raises(RunError, match=r"leads to .* outside its attempt's directory"):
+        check_resolved(outcome, STAGE_SPEC, tmp_path)
+    # nor may the attempt's own directory be a link to another's
+    (own / "events.edm4hep.root").unlink()
+    (own / "ddsim.out").unlink()
+    own.rmdir()
+    own.symlink_to(other)
+    with pytest.raises(RunError, match=r"its attempt's directory .* leads to"):
+        check_resolved(outcome, STAGE_SPEC, tmp_path)
+
+
+def test_a_task_writes_in_its_attempt_s_own_directory() -> None:
+    attempt = new_attempt()
+    spec = TaskSpec("w", Task(STAGE, (GEOMETRY,), DIRECTORY), attempt=attempt)
+    assert spec.own == attempt_directory(DIRECTORY, attempt) == f"{DIRECTORY}/attempts/{attempt}"
+    assert TaskSpec("w", Task(STAGE, (), None)).own is None  # a stage that writes nothing
+    with pytest.raises(ValueError, match="no attempt id"):
+        attempt_directory(DIRECTORY, "../../elsewhere")
+    with pytest.raises(RunError, match="no attempt id"):
+        claim(Path("/nonexistent"), DIRECTORY, "../x")

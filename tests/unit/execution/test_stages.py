@@ -43,6 +43,7 @@ from k4opt.problem.stages import plan_stages
 from k4opt.problem.statistics import realize, stage_seed
 from k4opt.record.results import CandidateRecord, TaskResult
 from tests.support import simulation
+from tests.support.common import accepted
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import implementations
 from tests.support.problems import EVENTS, SEED, run_in_order, statistics
@@ -632,14 +633,14 @@ def test_the_bridge_runs_the_stage_and_gives_the_evaluator_its_file(
         spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run"
     )
     assert len(fake.calls) == 1 and len(reader.calls) == 1
-    events_file = tmp_path / "run/samples/gamma/simulation/events.edm4hep.root"
+    events_file = accepted(tmp_path / "run", "samples/gamma/simulation") / "events.edm4hep.root"
     assert reader.calls[0].inputs["simulation"] == events_file
     (record,) = candidate.records
     assert record.request == reader.calls[0]
     result = record.result
     assert result.status is Status.VALID
     # the result is the evaluator's own; the stage's files and record are the candidate's
-    own = tmp_path / "run/samples/gamma/evaluators/calo.single_particle_shower"
+    own = accepted(tmp_path / "run", "samples/gamma/evaluators/calo.single_particle_shower")
     assert result.artifacts == {"mine": own / "read.txt"}
     assert result.provenance == {"read": events_file.name}
     simulated = stage(candidate, "simulation")
@@ -1226,19 +1227,23 @@ def test_check_and_evaluate_receive_the_same_request_fields(
 
 
 class Colliding(Reader):
-    def __init__(self, artifacts: dict[str, Path], provenance: dict[str, Any]) -> None:
+    """A reader that writes the files ``artifacts`` names in its directory, and returns them."""
+
+    def __init__(self, artifacts: dict[str, str], provenance: dict[str, Any]) -> None:
         super().__init__()
         self.own_artifacts, self.own_provenance = artifacts, provenance
 
     def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
-        for path in self.own_artifacts.values():
+        assert request.workdir is not None
+        made = {name: request.workdir / file for name, file in self.own_artifacts.items()}
+        for path in made.values():
             path.write_text("its own")
         return EvaluationResult.valid(
             [
                 Measurement("simulation", "a.rms", 1.0, unit="mm"),
                 Measurement("simulation", "a.cells", 5),
             ],
-            artifacts=self.own_artifacts,
+            artifacts=made,
             provenance=self.own_provenance,
         )
 
@@ -1248,20 +1253,19 @@ def test_an_evaluator_keeps_its_own_artifacts_and_provenance_whatever_their_name
 ) -> None:
     # stages are recorded apart from the results, so no name of an evaluator can clash with them
     simulation.install(monkeypatch)
-    own = tmp_path / "run/samples/gamma/evaluators/calo.single_particle_shower"
-    mine = own / "other.root"
     claimed = {"stages": {"simulation": {"returncode": 0}}}
     candidate = evaluate(
         spec,
         {CELL: 6},
-        Colliding({"simulation.edm4hep": mine}, claimed),
+        Colliding({"simulation.edm4hep": "other.root"}, claimed),
         inputs={"geometry": geometry},
         workdir=tmp_path / "run",
     )
     (record,) = candidate.records
-    assert record.result.artifacts == {"simulation.edm4hep": mine}
+    own = accepted(tmp_path / "run", "samples/gamma/evaluators/calo.single_particle_shower")
+    assert record.result.artifacts == {"simulation.edm4hep": own / "other.root"}
     assert thaw(record.result.provenance) == claimed
-    events_file = tmp_path / "run/samples/gamma/simulation/events.edm4hep.root"
+    events_file = accepted(tmp_path / "run", "samples/gamma/simulation") / "events.edm4hep.root"
     simulated = stage(candidate, "simulation")
     assert simulated.made["events"].path == events_file
     assert simulated.provenance["argv"][0] == simulation.DDSIM  # type: ignore[index]

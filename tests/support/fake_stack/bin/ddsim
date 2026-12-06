@@ -31,6 +31,8 @@ from pathlib import Path
 options = dict(arg[2:].split("=", 1) for arg in sys.argv[1:] if arg.startswith("--") and "=" in arg)
 control = json.loads(os.environ.get("PYTEST_FAKE_DDSIM", "{}"))
 here = Path.cwd()
+if here.parent.name == "attempts":  # <run>/samples/<sample>/simulation/attempts/<attempt>
+    here = here.parents[1]
 sample, run = here.parent.name, here.parents[2].name
 told = {**control.get("*", {}), **control.get(sample, {}), **control.get(f"{run}.{sample}", {})}
 marks = Path(control["dir"]) if "dir" in control else None

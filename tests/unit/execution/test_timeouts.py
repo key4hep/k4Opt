@@ -19,6 +19,7 @@ from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.problem.plan import GEOMETRY
 from tests.support import stack
+from tests.support.common import accepted
 from tests.support.problems import statistics
 from tests.support.stack import alive, eventually
 from tests.unit.execution.test_parallel import (  # noqa: F401 - mini_k4geo is a fixture
@@ -192,10 +193,16 @@ def test_a_geometry_that_runs_too_long_is_a_recorded_failure(
     assert set(summary["geometry"]) == {
         "status",
         "message",
+        "attempt",
         "varies",
         "elapsed_seconds",
         "peak_memory_bytes",
     }
+    # the attempt it ran as, which the session accepted, with the outcome it left
+    held = json.loads((tmp_path / "a" / "geometry" / "accepted.json").read_text())
+    assert summary["geometry"]["attempt"] == held["attempt"]
+    outcome_file = tmp_path / "a" / "geometry" / "attempts" / f"{held['attempt']}.outcome.json"
+    assert json.loads(outcome_file.read_text())["outcome"]["status"] == "failed"
 
 
 def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(
@@ -207,7 +214,7 @@ def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(
     simulated = verified(outcome)["samples"]["gamma"]["stages"]["simulation"]
     assert "ddsim ran longer than 1 s and was killed" in simulated["message"]
     assert (simulated["timeout"], simulated["returncode"]) == (1.0, None)
-    assert (tmp_path / "a" / "samples" / "gamma" / "simulation" / "ddsim.stderr.log").is_file()
+    assert (accepted(tmp_path / "a", "samples/gamma/simulation") / "ddsim.stderr.log").is_file()
     assert outcome.candidate.stage("simulation", "pion").status == "done"  # (not limited)
 
 

@@ -608,7 +608,8 @@ def test_an_unwritable_evaluator_directory_is_a_recorded_failure(
     mkdir = Path.mkdir
 
     def denied(self: Path, *args: Any, **kwargs: Any) -> None:
-        if self.name == "test.cell_count":
+        # the evaluator's own directory: that of the attempt it runs as
+        if self.parent.name == "attempts" and self.parent.parent.name == "test.cell_count":
             raise PermissionError("evaluator directory is not writable")
         mkdir(self, *args, **kwargs)
 

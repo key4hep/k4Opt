@@ -892,7 +892,7 @@ runs/cld-ecal-study/
 ├── trials.jsonl      the ledger: every trial and how it ended, one event per line
 ├── .lock             while a process works on the study: its host, process and start time
 ├── strategy/         the state a strategy of one's own committed last, private (its own state)
-├── trial-000000/     what k4opt evaluate writes: geometry/, simulation/, evaluators/
+├── trial-000000/     what k4opt evaluate writes: geometry/, samples/, each task in its attempts/
 │   └── summary.json  the record; "run": {"study": <study id>, "trial": 0}
 └── trial-000001/ ...
 ```
@@ -1100,7 +1100,9 @@ runs/nested/
   resume to as many trials as the top study has adds no new trial of the top), its selection is
   made or checked again, and a selection that no longer is the
   study's best stops the run. What an interrupted evaluation of the new events left in a trial
-  directory is moved to `inner/interrupted-trial-NNNNNN-*`. A study of a level below is resumed
+  directory stays there: the new evaluation runs each task in a new
+  [attempt](execution.md#attempts) beside it, and its record names those alone. A study of a level
+  below is resumed
   through its top study alone, whose lock covers the tree.
 - `load_results` reads the tree: `trial.inner` is the study of the level below, `trial.selected` the
   trial chosen and the values it adds, each link checked (the study was started for this trial,

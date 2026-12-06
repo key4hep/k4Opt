@@ -61,8 +61,10 @@ class WorkerProbe(Evaluator):
 
     def evaluate(self, request):
         binding = request.settings["binding"]
-        # <run>/samples/<sample>/evaluators/<binding>
-        run, sample = request.workdir.parents[3].name, request.workdir.parents[1].name
+        workdir = request.workdir  # <run>/samples/<sample>/evaluators/<binding>/attempts/<id>
+        if workdir.parent.name == "attempts":
+            workdir = workdir.parents[1]  # <run>/samples/<sample>/evaluators/<binding>
+        run, sample = workdir.parents[3].name, workdir.parents[1].name
         given = json.loads(os.environ.get("PYTEST_WORKER_PROBE", "{}"))
         told = {
             **given.get(binding, {}),

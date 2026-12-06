@@ -35,6 +35,7 @@ changes until the candidate ends (:class:`~k4opt.execution._files.Observed`).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -86,6 +87,28 @@ class TaskId:
 GEOMETRY = TaskId(Kind.GEOMETRY, "geometry")
 
 RESERVED_NAMES = (GEOMETRY.name, *STAGE_TYPES)
+
+ATTEMPTS = "attempts"
+"""The directory of a task's directory that holds its attempts: each time a task that writes
+files is run, it writes them in ``<directory>/attempts/<attempt>`` (:func:`attempt_directory`),
+never in its directory itself."""
+
+ATTEMPT_ID = re.compile(r"[0-9a-f]{16}")
+"""What an attempt id looks like: 16 hexadecimal digits, random."""
+
+
+def attempt_directory(directory: str, attempt: str | None) -> str:
+    """Where ``attempt`` of the task whose directory is ``directory`` writes, relative to the
+    candidate's run directory as ``directory`` is; ``directory`` itself for no attempt (a record
+    of a task that ran before tasks ran in attempts). Raises :class:`ValueError` for an attempt
+    that is no :data:`ATTEMPT_ID`."""
+    if attempt is None:
+        return directory
+    if not ATTEMPT_ID.fullmatch(attempt):
+        raise ValueError(f"{attempt!r} is no attempt id")
+    return f"{directory}/{ATTEMPTS}/{attempt}"
+
+
 """Names of tasks k4opt runs itself, which no binding of an evaluator may take."""
 
 

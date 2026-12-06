@@ -18,6 +18,7 @@ from k4opt.k4run import properties
 from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from tests.support import simulation, stack
+from tests.support.common import accepted
 from tests.support.evaluators import implementations, reco_cells
 from tests.support.problems import SEED, statistics
 from tests.support.simulation import COLLECTION, events_with
@@ -81,13 +82,16 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
     assert record["reads"] == ["geometry", "gamma/simulation"]
     assert record["varies"] == [RADIUS]
     assert record["events_read"] == 3
-    here = tmp_path / "run" / "samples" / "gamma"
+    simulated = accepted(tmp_path / "run", "samples/gamma/simulation")
+    reconstructed = accepted(tmp_path / "run", "samples/gamma/reconstruction")
     argv = record["argv"]
     assert argv[1] == "CLDReconstruction.py"
     assert "--IOSvc.Input" in argv
-    assert argv[argv.index("--IOSvc.Input") + 1] == str(here / "simulation" / "events.edm4hep.root")
+    assert argv[argv.index("--IOSvc.Input") + 1] == str(simulated / "events.edm4hep.root")
     assert any(arg.startswith("--compactFile=") and "geometry" in arg for arg in argv)
-    assert record["outputs"]["events"]["path"] == "samples/gamma/reconstruction/events.edm4hep.root"
+    assert record["outputs"]["events"]["path"] == (
+        f"samples/gamma/reconstruction/attempts/{reconstructed.name}/events.edm4hep.root"
+    )
     logs = ["command", "footprint", "joboptions", "options", "stderr", "stdout"]
     assert sorted(record["logs"]) == logs
     assert sorted(record["files"]) == [
@@ -95,7 +99,7 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
         "directory/PandoraSettingsCLD/Likelihood.xml",
     ]
     assert record["files"]["directory/CLDReconstruction.py"]["bytes"] == len("# the job\n")
-    assert (here / "reconstruction" / "job" / "PandoraSettingsCLD" / "Likelihood.xml").is_file()
+    assert (reconstructed / "job" / "PandoraSettingsCLD" / "Likelihood.xml").is_file()
     programs = summary["environment"]["observed"]["programs"]
     assert programs["k4run"]["path"].endswith("fake_stack/bin/k4run")
     assert (
@@ -124,7 +128,7 @@ def test_a_reconstruction_draws_new_random_numbers_for_a_replicate(
             CheckedRecord.from_summary(session.spec, outcome.summary)  # its seed checked
     for name, replicate in (("a", 0), ("b", 1)):
         seed = stage_seed(SEED, "gamma", "reconstruction", replicate)
-        stage = tmp_path / name / "samples" / "gamma" / "reconstruction"
+        stage = accepted(tmp_path / name, "samples/gamma/reconstruction")
         assert f"UniqueIDGenSvc().Seed = {seed}" in (stage / "k4opt.opts.py").read_text()
         assert properties((stage / "joboptions.txt").read_text())["UniqueIDGenSvc.Seed"] == seed
         record = json.loads((tmp_path / name / SUMMARY_NAME).read_text())
@@ -189,7 +193,7 @@ def test_a_reconstruction_that_lost_events_fails(
     monkeypatch.setattr(
         edm4hep,
         "_frames",
-        lambda path: read(path)[: 2 if Path(path).parent.name == "reconstruction" else 3],
+        lambda path: read(path)[: 2 if "reconstruction" in Path(path).parts else 3],
     )
     outcome = evaluate(reco_file, tmp_path / "run")
     assert outcome.candidate.status == "failed"
@@ -283,7 +287,7 @@ def test_the_variable_that_names_a_job_s_directory_stops_a_session_when_it_chang
     summary = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
     files = summary["samples"]["gamma"]["stages"]["reconstruction"]["files"]
     assert files["directory/CLDReconstruction.py"]["path"] == str(job / "CLDReconstruction.py")
-    copied = tmp_path / "run" / "samples" / "gamma" / "reconstruction" / "job"
+    copied = accepted(tmp_path / "run", "samples/gamma/reconstruction") / "job"
     assert (copied / "CLDReconstruction.py").read_text() == "# the job\n"
 
 

@@ -7,6 +7,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import textwrap
@@ -67,11 +68,31 @@ def tree_digest(root: Path) -> dict[str, str]:
     return digest
 
 
+def accepted(run: Path, directory: str) -> Path:
+    """The own directory of the accepted attempt of the task whose directory in the run directory
+    ``run`` is ``directory`` (``samples/gamma/simulation``), as ``accepted.json`` names it."""
+    attempt = json.loads((run / directory / "accepted.json").read_text())["attempt"]
+    return run / directory / "attempts" / attempt
+
+
+_ATTEMPT = re.compile(r"attempts/[0-9a-f]{16}")
+
+
 def scientific(summary: dict[str, Any], dropped: frozenset[str] = frozenset()) -> dict[str, Any]:
     """What a summary says of its candidate, without where and how fast it ran, nor how its
-    tasks were executed (its ``id``, ``run_dir``, times, peak memory, ``execution`` and logs), nor
-    the keys ``dropped``; the run directory in a path reads ``<run>``."""
-    gone = {"id", "run_dir", "elapsed_seconds", "peak_memory_bytes", "log", "execution", *dropped}
+    tasks were executed (its ``id``, ``run_dir``, times, peak memory, ``execution``, logs and the
+    attempts its tasks ran as), nor the keys ``dropped``; the run directory in a path reads
+    ``<run>``, an attempt's directory ``attempts/<attempt>``."""
+    gone = {
+        "id",
+        "run_dir",
+        "elapsed_seconds",
+        "peak_memory_bytes",
+        "log",
+        "execution",
+        "attempt",
+        *dropped,
+    }
 
     def strip(value: Any) -> Any:
         if isinstance(value, dict):
@@ -80,9 +101,8 @@ def scientific(summary: dict[str, Any], dropped: frozenset[str] = frozenset()) -
             return [strip(item) for item in value]
         return value
 
-    stripped: dict[str, Any] = strip(
-        json.loads(json.dumps(summary).replace(summary["run_dir"], "<run>"))
-    )
+    text = json.dumps(summary).replace(summary["run_dir"], "<run>")
+    stripped: dict[str, Any] = strip(json.loads(_ATTEMPT.sub("attempts/<attempt>", text)))
     return stripped
 
 

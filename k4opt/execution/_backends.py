@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from k4opt.execution._attempts import claim
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._work import execute_task
@@ -68,11 +69,22 @@ class Backend(Protocol):
     def close(self) -> None: ...
 
 
+def claimed(spec: TaskSpec, root: Path | None) -> None:
+    """Claim the attempt ``spec`` runs as, in the workspace ``root`` here, before anything of it
+    runs (:func:`~k4opt.execution._attempts.claim`): whatever executes a task claims it, so that
+    a second execution of the same attempt writes nothing. Raises
+    :class:`~k4opt.execution._attempts.ClaimedError`. A task that writes nothing has no attempt."""
+    directory = spec.task.directory
+    if spec.attempt is not None and root is not None and directory is not None:
+        claim(root, directory, spec.attempt)
+
+
 class InlineBackend:
     """Runs each task as it is submitted, in the caller's thread, one at a time, as k4opt has
     always evaluated a candidate: an evaluation creates its instance of the implementation
-    ``bound`` to it, as in a worker process. An exception of a task propagates from
-    :meth:`submit`."""
+    ``bound`` to it, as in a worker process. A task that raises ends with the exception, as a
+    worker's does: it is the task's completion, written as its attempt's outcome, and the
+    coordinator raises it again."""
 
     capacity = 1
 
@@ -91,11 +103,15 @@ class InlineBackend:
     def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
         task = spec.task.id
         bound = self._bound[task] if task.kind is Kind.EVALUATOR else None
-        outcome, observed = execute_task(
-            self._context, spec, self._roots[spec.workspace], seen, bound
-        )
+        root = self._roots[spec.workspace]
+        claimed(spec, root)
+        ended: TaskOutcome | Exception
+        try:
+            ended, observed = execute_task(self._context, spec, root, seen, bound)
+        except Exception as exc:  # it ended, raising, as a worker's task can: an outcome too
+            ended, observed = exc, Observations()
         handle = Handle(spec.workspace, task)
-        self._ended.append((handle, outcome, observed))
+        self._ended.append((handle, ended, observed))
         return handle
 
     def wait(self, timeout: float) -> list[Completion]:
