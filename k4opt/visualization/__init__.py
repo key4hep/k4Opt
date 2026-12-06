@@ -17,7 +17,7 @@ trials each diagnostic did not succeed in; samples alike but for their options a
 one box until expanded. :func:`pipeline_graph` writes it as Graphviz DOT text, and
 :func:`pipeline_figure` has Graphviz lay it out and draws it with Plotly. Every figure calls the
 parameters, samples, objectives and constraints by the titles the problem gives them, their names
-otherwise (:func:`names`). See ``docs/visualization.md``.
+otherwise (:func:`names`). See https://key4hep.github.io/k4Opt/reference/python-api/.
 
 Typical use::
 

@@ -11,7 +11,7 @@ not part of it;
 :func:`load_evaluator` only turns ``FILE.py:Class`` into an evaluator class, of which k4opt
 creates an instance for each candidate.
 An :class:`EvaluationRecord` pairs one request and result with what the framework observed.
-See ``docs/evaluation.md``.
+See https://key4hep.github.io/k4Opt/reference/evaluator-api/.
 
 Typical use::
 

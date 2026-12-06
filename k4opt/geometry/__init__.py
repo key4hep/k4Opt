@@ -2,7 +2,7 @@
 
 Discover every addressable XML attribute reachable from a compact file, override
 selected ones with literal values and materialize an isolated, modified copy of
-the geometry with a manifest. See ``docs/geometry.md``.
+the geometry with a manifest. See https://key4hep.github.io/k4Opt/guides/optimize-geometry/.
 
 Typical use (inside a Key4hep environment, where ``$K4GEO`` is set)::
 

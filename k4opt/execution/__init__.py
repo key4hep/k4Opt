@@ -12,7 +12,7 @@ objectives and constraints (:class:`RunOutcome`). It knows no optimizer: whateve
 candidates, a person, a study or an optimization library, calls it the same way, and gives each
 candidate the statistics it is evaluated with (:class:`~k4opt.problem.Statistics`: how many events
 of each sample, from which seed), which the session never holds itself. See
-``docs/execution.md``.
+https://key4hep.github.io/k4Opt/guides/large-studies/.
 
 Typical use::
 

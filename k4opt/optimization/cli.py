@@ -334,8 +334,7 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
     exported = action(
         "export",
         "the results of a study as CSV or JSON, for plotting and analysis",
-        "Write one CSV row per trial, or the whole study as JSON, every value as recorded "
-        "(docs/optimization.md describes both).",
+        "Write one CSV row per trial, or the whole study as JSON, every value as recorded.",
     )
     exported.add_argument("--format", required=True, choices=FORMATS, help="csv or json")
     exported.add_argument(

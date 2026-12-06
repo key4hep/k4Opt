@@ -323,7 +323,7 @@ class StudyResults:
         raise OptimizationError(f"the study has no trial {number}: it has {held}")
 
     def to_dict(self) -> dict[str, object]:
-        """The JSON form of the study (``docs/optimization.md``): plain JSON-compatible data
+        """The JSON form of the study: plain JSON-compatible data
         without any location, a fresh copy on every call. :meth:`from_dict` reads it back."""
         front = set(self.pareto)
         return {
@@ -344,8 +344,8 @@ class StudyResults:
     def from_dict(cls, data: object) -> StudyResults:
         """The study whose JSON form (:meth:`to_dict`) ``data`` is, checked.
 
-        What is checked is what the form holds, never more than a record is checked
-        (``docs/optimization.md``): the identity digest of its ``study.json`` (so its problem
+        What is checked is what the form holds, never more than a record is checked:
+        the identity digest of its ``study.json`` (so its problem
         definition and its evaluators' declarations are the study's); each trial's status,
         outcome, candidate and record; its tasks against the plan of its level (any order of
         their keys), each blocked exactly when a task it reads did not succeed, their
@@ -901,7 +901,7 @@ def _tasks(
     where: str,
 ) -> dict[str, RecordedTask]:
     """The tasks of a trial of the JSON form, in plan order, checked as far as the JSON form
-    allows (``docs/optimization.md``), never further than a record is: those of the level plan,
+    allows, never further than a record is: those of the level plan,
     whatever the order of their keys, each with a status its kind can end with, required as the
     plan says, blocked exactly when a task it reads did not succeed, its measurements well formed
     and, for an evaluation that was called, what its implementation declares and a valid one must

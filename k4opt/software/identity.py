@@ -80,8 +80,8 @@ IGNORED = (
     "K4GEO",
     "KEY4HEP_STACK",
 )
-"""The environment variables known to be irrelevant to what a program does, each justified in
-``docs/software.md``; a name that ends in ``*`` stands for every name it starts. Every other
+"""The environment variables known to be irrelevant to what a program does; a name that ends
+in ``*`` stands for every name it starts. Every other
 variable is compared, but one whose name names a credential. A wrongly compared variable costs a
 refusal that names it, a wrongly ignored one could cost correctness, so the list stays short."""
 

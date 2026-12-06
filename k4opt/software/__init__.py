@@ -4,7 +4,7 @@
 session runs on is identified by what is there: the build of the stack (an LCG view's manifests
 and when it was built), the system, and every environment variable not known to be
 irrelevant. Two sessions with equal :attr:`Software.id` run on the same software, wherever the
-stack is; :meth:`Software.differences` says what differs, by name. See ``docs/software.md``.
+stack is; :meth:`Software.differences` says what differs, by name. See https://key4hep.github.io/k4Opt/concepts/reproducibility/.
 
 Typical use::
 

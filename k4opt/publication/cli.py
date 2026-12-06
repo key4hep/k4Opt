@@ -206,8 +206,7 @@ def _used(piece: Piece) -> str:
 
 
 def _list(found: Offer, where: str, out: TextIO, style: Style) -> None:
-    """What would be published, unit by unit, and what would not, with why (see
-    ``docs/publication.md``)."""
+    """What would be published, unit by unit, and what would not, with why."""
     label = "code"
     code = _all(found, "code")  # what the question will be about, over the budget or not
     for part in _by_unit(code):
