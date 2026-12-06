@@ -214,7 +214,7 @@ def test_a_value_set_in_pandora_s_settings_reaches_pandora_from_the_job_s_copy(
             f"<ShouldDisplayAlgorithmInfo>{value}</ShouldDisplayAlgorithmInfo>" in copy.read_text()
         )
         _, _, opened = observe(
-            run.trace, run.observed, directory=workdir, own=[workdir], watched=[copy]
+            run.trace, run.observed, directory=workdir, own=[workdir], watched=[copy], cwd=run.cwd
         )
         assert opened == frozenset({str(copy)})  # observed: Pandora opened its copy
         said[value] = (workdir / "k4run.stdout.log").read_text()

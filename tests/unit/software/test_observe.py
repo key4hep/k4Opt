@@ -171,6 +171,52 @@ def test_a_relative_lookup_is_where_its_process_was(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        # ROOT looks for the vDSO by its name, from no directory strace says
+        'access("linux-vdso.so", R_OK) = -1 ENOENT (No such file or directory)',
+        'stat("linux-vdso.so", 0x7ffc) = -1 ENOENT (No such file or directory)',
+        'newfstatat(AT_FDCWD, "linux-vdso.so", 0x7ffc, 0) = -1 ENOENT (No such file)',
+        'openat(AT_FDCWD, "linux-vdso.so", O_RDONLY) = -1 ENOENT (No such file or directory)',
+    ],
+)
+def test_a_relative_lookup_strace_does_not_place_is_where_the_program_started(
+    tmp_path: Path, line: str
+) -> None:
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [], cwd=Path("/some/job"))
+    assert found.missing == ("/some/job/linux-vdso.so",) and found.complete
+
+
+def test_a_program_started_by_a_relative_path_is_where_the_program_started(
+    tmp_path: Path,
+) -> None:
+    lines = (
+        'execve("./job", ["job"], 0x7ffc /* 1 var */) = 0',
+        'execveat(AT_FDCWD</elsewhere>, "tool", ["tool"], 0x7ffc /* 1 var */, 0) = 0',
+    )
+    found = footprint(traces(tmp_path / "raw", *lines), "files", [], cwd=Path("/some/job"))
+    assert found.ran == ("/elsewhere/tool", "/some/job/job") and found.complete
+
+
+def test_a_relative_lookup_after_a_process_changed_directory_is_not_known(tmp_path: Path) -> None:
+    lookup = 'access("linux-vdso.so", R_OK) = -1 ENOENT (No such file or directory)'
+    raw = traces(tmp_path / "raw", STARTED, lookup)
+    traces(raw, 'chdir("/elsewhere") = 0', name="t.2")  # before or after: no one knows
+    found = footprint(raw, "files", [], cwd=Path("/some/job"))
+    assert found.unread == 1 and not found.complete
+    assert found.unreadable == (f"from a directory a process left: {lookup}",)
+    failed_move = 'chdir("/nowhere") = -1 ENOENT (No such file or directory)'
+    (raw / "t.2").write_text(f"{failed_move}\n")
+    assert footprint(raw, "files", [], cwd=Path("/some/job")).complete
+
+
+def test_a_lookup_from_a_descriptor_strace_does_not_place_is_not_known(tmp_path: Path) -> None:
+    line = 'newfstatat(5, "linux-vdso.so", 0x7ffc, 0) = -1 ENOENT (No such file or directory)'
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [], cwd=Path("/some/job"))
+    assert found.unread == 1 and not found.complete
+
+
 def test_a_lookup_through_a_link_and_up_is_where_the_system_looked(tmp_path: Path) -> None:
     # current -> data/release/bin: current/.. is data/release, not where current is
     (tmp_path / "data" / "release" / "bin").mkdir(parents=True)
