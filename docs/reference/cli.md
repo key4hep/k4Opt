@@ -8,11 +8,15 @@ status: 0 on success, 1 for an error k4opt reports (the message starts with `k4o
 
 ## `k4opt geometry`
 
+Read a DD4hep compact geometry and what it includes. Nothing runs.
+
 ```text
 k4opt geometry [-h] {inspect} ...
 ```
 
 ### `k4opt geometry inspect`
+
+List every attribute of a compact geometry and of the files it includes, each with its current value and the target a problem sets it by (constants.NAME, ...).
 
 ```text
 k4opt geometry inspect [-h] [--root DIR] [--filter TEXT] [--format {text,json}] geometry
@@ -23,7 +27,7 @@ k4opt geometry inspect [-h] [--root DIR] [--filter TEXT] [--format {text,json}] 
 | `GEOMETRY` | compact file, relative to $K4GEO (or --root), absolute, or $VAR/... |
 | `--root DIR` | tree the geometry is relative to, e.g. a k4geo checkout |
 | `--filter TEXT` | case-insensitive substring over target, file and value |
-| `--format FORMAT` | One of `text`, `json` |
+| `--format FORMAT` | a table for reading (default) or JSON for scripts (one of `text`, `json`) |
 
 ## `k4opt software`
 
@@ -72,12 +76,12 @@ k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--
 | Argument | Meaning |
 | --- | --- |
 | `STUDY` | a study file without optimization: its problem, the values it fixes, its events and seed; the paths inside it are relative to its workspace root |
-| `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no implementation: the binding's name, then a file and class (relative to the current directory) or package.module:Class (repeatable). The file is executed. A binding whose entry names its implementation is measured by that one alone |
+| `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding the problem names no implementation for; FILE is relative to the current directory (repeatable) |
 | `--param NAME=VALUE` | value of a parameter the study does not fix, e.g. ecal_cell_size=6.0 (repeatable); one the study fixes is refused, and one given neither takes the problem's default |
 | `--replicate N` | evaluate the candidate on other events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own); for samples that make their events from random numbers, without --input |
-| `--input SAMPLE/STAGE=FILE` | use FILE as the output of STAGE of SAMPLE instead of running it, e.g. gamma/simulation=events.root to try an evaluator on an existing file (repeatable). A simulation supplied this way was not made with this candidate's geometry, and the summary says so; it must hold as many events as the study evaluates of the sample, and no seed is claimed for it |
-| `--reuse DIR` | a run or a study whose stages a stage of this candidate reuses when it would be made from the same things (the same signature: definition, inputs, geometry, files, programs, environment and k4opt code) and its output is still there, unchanged; the summary says where it comes from (repeatable) |
-| `--workers N\|auto\|inline` | run the tasks (simulations of different samples, evaluators, the geometry) in N worker processes, at most N at once; a simulation with numberOfThreads holds as many. 'auto': as many as the processors this process may use. It bounds what k4opt starts, not the memory of each task. Default inline: one after another, in this process |
+| `--input SAMPLE/STAGE=FILE` | use FILE as the output of STAGE of SAMPLE instead of running it, e.g. gamma/simulation=events.root (repeatable) |
+| `--reuse DIR` | a run or a study whose identical stages this candidate reuses (repeatable) |
+| `--workers N\|auto\|inline` | run up to N tasks at once, in worker processes; 'auto': one per usable core (default inline: one after another, in this process) |
 | `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and the summary says how each stage was watched (one of `files`, `libraries`, `none`) |
 | `--output OUTPUT` | new directory for the geometry, simulation and summary |
 | `--dry-run` | check the candidate as an evaluation would before it simulates (its values, the options of its stages, every evaluator's settings and check()) and show what each parameter sets: in the geometry, the stages and the evaluators. Nothing is simulated and no output is written, so no --output is needed; it does not show that the simulation or the evaluation will succeed |
@@ -97,8 +101,8 @@ k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class
 | `--output DIR` | the study directory: new or empty for a new study, the study's own with --resume (required) |
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no implementation, as for k4opt evaluate (repeatable) |
 | `--resume` | continue the study in DIR: the same problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
-| `--reuse DIR` | a run or a study whose stages the trials reuse when a stage would be made from the same things (the same signature) and its output is still there, unchanged (repeatable); a study reuses its own trials' stages anyway. Not part of the study |
-| `--workers N\|auto\|inline` | run the tasks in N worker processes, at most N at once, of one trial and of several; a simulation with numberOfThreads holds as many. 'auto': as many as the processors this process may use; 'inline': one task after another in this process, to debug, where a crash of an evaluator ends the study. It bounds what k4opt starts, not the memory of each task, and is not part of the study. Default 1: one trial after another, in one worker |
+| `--reuse DIR` | a run or a study whose identical stages the trials reuse (repeatable) |
+| `--workers N\|auto\|inline` | run up to N tasks at once, of one trial or several; 'auto': one per usable core; 'inline': in this process, to debug (default 1) |
 | `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and is not part of the study (one of `files`, `libraries`, `none`) |
 
 ## `k4opt explain`
@@ -124,15 +128,16 @@ k4opt study [-h] ACTION ...
 
 ### `k4opt study show`
 
-Print the study's parameters, objectives and limits, how many trials ended how, and the trials on the Pareto front of the feasible valid ones, with their values.
+Print the study's parameters, objectives and limits, how many trials ended how, the trials on the Pareto front of the feasible valid ones, with their values, and what a rerun of the study needs.
 
 ```text
-k4opt study show [-h] DIR
+k4opt study show [-h] [--needs] DIR
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `DIR` | the study directory (--output of optimize) |
+| `--needs` | list every requirement of a rerun, not only how many of each kind |
 
 ### `k4opt study trial`
 

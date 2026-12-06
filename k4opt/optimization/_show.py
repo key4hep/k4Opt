@@ -11,6 +11,7 @@ or change colors: only the labels and colors are k4opt's own.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Mapping, Sized
 from pathlib import Path
 from typing import Any, TextIO, cast
@@ -149,8 +150,11 @@ def _level_strategy(record: object) -> str:
     return describe(record) + (", as the level above" if inherited else "")
 
 
-def render_results(results: StudyResults, out: TextIO, *, color: bool = False) -> None:
-    """Print what the study optimizes, how its trials ended and its Pareto front."""
+def render_results(
+    results: StudyResults, out: TextIO, *, color: bool = False, needs: bool = False
+) -> None:
+    """Print what the study optimizes, how its trials ended and its Pareto front, then what a
+    rerun needs: by kind, and those found gone or altered; every one with ``needs``."""
     style = Style(color)
     spec, units = results.problem, _units(results)
     name, created = printable(results.name), printable(results.created)
@@ -199,7 +203,7 @@ def render_results(results: StudyResults, out: TextIO, *, color: bool = False) -
         _print(out, style, "pareto", ["none yet" if not results.trials else "none feasible yet"])
     if results.scope.nested and results.trials:
         _print(out, style, "inner studies", [_inner_line(t, style) for t in results.trials])
-    _rerun(results, out, style)
+    _rerun(results, out, style, needs)
 
 
 def _checked(requirement: Requirement, style: Style) -> str:
@@ -231,9 +235,24 @@ def _need(requirement: Requirement, style: Style) -> list[str]:
     return [line, *(f"{' ' * _KIND}{style.yellow(printable(n))}" for n in requirement.notes)]
 
 
-def _rerun(results: StudyResults, out: TextIO, style: Style) -> None:
-    """What a rerun of the study needs, and what of it was available just now; nothing for a
-    study read from its JSON form, which has no directory."""
+def _summary(requirements: tuple[Requirement, ...], style: Style) -> list[str]:
+    """How many requirements of each kind a rerun has, then each found gone or altered in full:
+    the shared libraries a stage opened alone are hundreds."""
+    kinds = Counter(requirement.kind for requirement in requirements)
+    counted = ", ".join(f"{count} {kind}" for kind, count in kinds.items())
+    lost = [
+        line
+        for requirement in requirements
+        if any(check.state in ("gone", "altered") for check in requirement.checks)
+        for line in _need(requirement, style)
+    ]
+    return [f"{len(requirements)}: {counted} (each listed with --needs)", *lost]
+
+
+def _rerun(results: StudyResults, out: TextIO, style: Style, every: bool) -> None:
+    """What a rerun of the study needs, and what of it was available just now: by kind, or
+    ``every`` requirement; nothing for a study read from its JSON form, which has no
+    directory."""
     if results.directory is None:
         return
     # every record of the study, at every level of a nested optimization, read by the software
@@ -241,9 +260,11 @@ def _rerun(results: StudyResults, out: TextIO, style: Style) -> None:
     status = readiness.status
     painted = style.green(status) if status.startswith(ALL_AVAILABLE) else style.yellow(status)
     _print(out, style, "rerun", [f"{painted} (checked {printable(readiness.at)})"])
-    needs = [line for requirement in readiness.requirements for line in _need(requirement, style)]
-    if needs:
+    if every and readiness.requirements:
+        needs = [line for need in readiness.requirements for line in _need(need, style)]
         _print(out, style, "needs", needs)
+    elif readiness.requirements:
+        _print(out, style, "needs", _summary(readiness.requirements, style))
     if readiness.altered:
         _print(out, style, "altered", [printable(name) for name in readiness.altered])
     if readiness.gaps:

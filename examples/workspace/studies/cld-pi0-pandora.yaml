@@ -2,6 +2,11 @@
 #
 #   k4opt explain examples/workspace/studies/cld-pi0-pandora.yaml
 #   k4opt optimize examples/workspace/studies/cld-pi0-pandora.yaml --workers 8 --output runs/cld-pi0-pandora
+#
+# It shows how a setting in an XML file of the reconstruction is scanned. On this sample the
+# setting has no effect: all three values gave identical reconstructed particles in all 100 events
+# (Key4hep nightly of 2026-12-04). Before a long study of a setting of your own, evaluate two
+# extreme values on a few events and compare.
 
 schema_version: k4opt.study/v1alpha1
 problem: problems/cld-pi0-pandora.yaml

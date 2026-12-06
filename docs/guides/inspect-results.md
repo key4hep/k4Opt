@@ -10,8 +10,8 @@ k4opt study show runs/cell-size-scan        # what was optimized, how trials end
 k4opt study trial runs/cell-size-scan 3     # one trial: every value with uncertainty and unit, timing
 ```
 
-`study show` ends with what a rerun of the study needs (the software, local code and input
-files), which can be long.
+`study show` ends with what a rerun of the study needs: the software, local code and input files,
+counted by kind, with any that are gone or altered listed. `study show --needs` lists every one.
 
 ## As a table
 

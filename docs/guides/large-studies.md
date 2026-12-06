@@ -31,6 +31,8 @@ several trials. It limits processes, not memory: choose N so that N simulations 
 A CLD simulation needed about 3 GB; `k4opt evaluate` prints an estimate per task.
 `--workers auto` uses every core the process may use; on a shared machine such as lxplus, give a
 number. A simulation with `numberOfThreads: T` holds T workers.
+`--workers inline` runs every task in the k4opt process itself, one after another: for
+debugging, where a crash of an evaluator ends the study.
 
 With a grid, more workers change nothing but the time. With Optuna, the next candidate is chosen
 from the trials that have ended, so more workers make the search less informed at the start and
