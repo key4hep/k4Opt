@@ -176,6 +176,7 @@ def _run_reconstruction(
         run.trace,
         prepared,
         run.cwd,
+        run.infrastructure,
     )
 
 

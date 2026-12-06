@@ -123,6 +123,12 @@ class ProgramRun:
     the process got that far. ``peak_memory_bytes`` is the largest peak resident memory of the
     program and of the processes it started and waited for, each on its own (``None`` if it is
     not known: the program did not end by itself, or the system does not say).
+
+    ``infrastructure`` tells the errors of the machine from those of the program: it is true
+    when the program never ran (it was not found, could not be started, its logs could not be
+    opened) or when what it left could not be kept (its command could not be recorded). Such an
+    ``error`` says nothing about what the program was given. A program that ran and exited with
+    a status of its own, or ran out of its time, is the program's: ``infrastructure`` is false.
     """
 
     argv: tuple[str, ...]
@@ -135,6 +141,7 @@ class ProgramRun:
     peak_memory_bytes: int | None = None
     observed: Observation = "none"
     trace: Path | None = None
+    infrastructure: bool = False
 
     @property
     def files(self) -> dict[str, Path]:
@@ -435,12 +442,13 @@ def run(
     stdout, stderr, command = (workdir / logs[role] for role in LOG_ROLES)
     here = workdir if cwd is None else cwd
 
-    def made(argv: tuple[str, ...], returncode: int | None, error: str | None) -> ProgramRun:
-        return ProgramRun(argv, here, returncode, stdout, stderr, command, error)
+    def unstarted(argv: tuple[str, ...], error: str) -> ProgramRun:
+        """It never ran: the machine's doing, which says nothing about what it was given."""
+        return ProgramRun(argv, here, None, stdout, stderr, command, error, infrastructure=True)
 
     found = str(executable) if executable is not None else shutil.which(name)
     if found is None:
-        return made((), None, f"{name} not found on PATH (is the Key4hep environment set up?)")
+        return unstarted((), f"{name} not found on PATH (is the Key4hep environment set up?)")
     argv = (os.path.abspath(found), *arguments)
     trace: Path | None = None
     if observe != "none":
@@ -471,8 +479,8 @@ def run(
     except OSError as exc:
         if trace is not None:
             shutil.rmtree(trace, ignore_errors=True)
-        return made(argv, None, f"{name} could not be started: {exc}")
-    error = None
+        return unstarted(argv, f"{name} could not be started: {exc}")
+    error, unkept = None, False
     if returncode is None:
         error = f"{name} ran longer than {timeout:g} s and was killed (logs in {workdir}):\n"
         error += tail(stderr)
@@ -497,4 +505,7 @@ def run(
     except OSError as exc:
         failure = f"cannot record {name} command in {command}: {exc}"
         error = failure if error is None else f"{error}\n{failure}"
-    return ProgramRun(argv, here, returncode, stdout, stderr, command, error, peak, observed, trace)
+        unkept = True  # it ran, but what it left cannot be kept: the filesystem's doing
+    return ProgramRun(
+        argv, here, returncode, stdout, stderr, command, error, peak, observed, trace, unkept
+    )

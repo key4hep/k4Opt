@@ -184,6 +184,7 @@ def _run_simulation(
         run.observed,
         run.trace,
         cwd=run.cwd,
+        infrastructure=run.infrastructure,
     )
 
 
@@ -488,8 +489,12 @@ def make_stage(
                 {output: path}, provenance={"file": str(path)} | file_identity(path)
             )
         except OSError as exc:
+            # a file that is not there is the problem's; one that is, and cannot be read now,
+            # the filesystem's
             outcome = StageOutcome(
-                provenance={"file": str(path)}, error=f"cannot read {path}: {exc}"
+                provenance={"file": str(path)},
+                error=f"cannot read {path}: {exc}",
+                infrastructure=not isinstance(exc, FileNotFoundError),
             )
     elif (unfound := context.unfound(_program(context, stage))) is not None:
         outcome = StageOutcome(error=unfound)  # not looked for again: no record would name it

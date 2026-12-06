@@ -131,9 +131,17 @@ def claim(root: Path, directory: str, attempt: str) -> None:
             f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
             f"{exc.strerror or exc}"
         ) from None
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        json.dump(who, handle)
-        handle.write("\n")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(who, handle)
+            handle.write("\n")
+    except OSError as exc:  # created, not written (a full disk): no claim is left half made
+        with contextlib.suppress(OSError):
+            path.unlink()
+        raise UnfencedLossError(
+            f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
+            f"{exc.strerror or exc}"
+        ) from None
 
 
 def publish_outcome(root: Path, directory: str, attempt: str, outcome: Mapping[str, Any]) -> str:
@@ -305,9 +313,14 @@ class Owner:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(who)
-        except BaseException:
+        except BaseException as exc:
             # an owner file without its owner would refuse every later evaluation there
-            self.path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                self.path.unlink(missing_ok=True)
+            if isinstance(exc, OSError):  # created, not written: the filesystem's failure
+                raise UnfencedLossError(
+                    f"cannot write {self.path}: {exc.strerror or exc}"
+                ) from None
             raise
         self._held = who
 

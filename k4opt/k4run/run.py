@@ -66,6 +66,9 @@ class ReconstructionRun:
     are the stage's edits as they were made in the job's copy of its directory, and ``edited``
     holds, by file (relative to it), its identity before (``source``) and as prepared
     (``prepared``); both are empty unless the job was prepared with all of them.
+    ``infrastructure`` is true when ``error`` is the machine's, not k4run's: the job's directory
+    could not be copied, k4run never ran or what it left could not be kept or read
+    (:attr:`k4opt.program.ProgramRun.infrastructure`).
     """
 
     argv: tuple[str, ...]
@@ -79,6 +82,7 @@ class ReconstructionRun:
     trace: Path | None = None
     edits: tuple[Applied, ...] = ()
     edited: Mapping[str, Mapping[str, Json]] = field(default_factory=dict)
+    infrastructure: bool = False
 
 
 def job_files(directory: Path) -> dict[str, Path]:
@@ -356,6 +360,7 @@ def reconstruct(
         returncode: int | None,
         error: str | None,
         run: program.ProgramRun | None = None,
+        infrastructure: bool = False,
     ) -> ReconstructionRun:
         present = {role: path for role, path in paths.items() if path.is_file()}
         if output.is_file():
@@ -370,6 +375,7 @@ def reconstruct(
                 error,
                 edits=applied,
                 edited=edited,
+                infrastructure=infrastructure,
             )
         return ReconstructionRun(
             argv,
@@ -383,6 +389,7 @@ def reconstruct(
             run.trace,
             applied,
             edited,
+            infrastructure,
         )
 
     began = time.monotonic()
@@ -391,8 +398,9 @@ def reconstruct(
         job, applied, edited = _prepare(workdir, directory, text, edits, sources)
     except XmlError as exc:  # the copy stays, for a look at what could not be edited
         return made((), None, f"cannot prepare the reconstruction in {workdir}: {exc}")
-    except OSError as exc:
-        return made((), None, f"cannot prepare the reconstruction in {workdir}: {exc}")
+    except OSError as exc:  # the copy of its directory: the filesystem's failure, not the job's
+        failed = f"cannot prepare the reconstruction in {workdir}: {exc}"
+        return made((), None, failed, infrastructure=True)
     remaining = None if timeout is None else timeout - (time.monotonic() - began)
     if remaining is not None and remaining <= 0:
         return made((), None, f"copying the job's directory took longer than {timeout:g} s")
@@ -417,7 +425,7 @@ def reconstruct(
         executable=executable,
         observe=observe,
     )
-    error = run.error
+    error, infrastructure = run.error, run.infrastructure
     # its limit is what the copy left of the reconstruction's
     killed = run.returncode is None and remaining is not None and run.argv
     if killed and error is not None and error.startswith("k4run ran longer than"):
@@ -431,6 +439,7 @@ def reconstruct(
             dumped = paths["joboptions"].read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             error = f"k4run finished but its resolved options cannot be read: {exc}"
+            infrastructure = True  # it ran: what it left cannot be read
         else:
             error = verify(
                 dumped,
@@ -451,7 +460,7 @@ def reconstruct(
             "record cannot say which configuration it read"
         )
         error = note if error is None else f"{error}\n{note}"
-    return made(run.argv, run.returncode, error, run)
+    return made(run.argv, run.returncode, error, run, infrastructure)
 
 
 def dry_run(

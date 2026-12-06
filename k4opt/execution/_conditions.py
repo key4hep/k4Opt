@@ -222,7 +222,9 @@ class StageOutcome:
     ``cwd`` where it ran, for whoever runs the stage to read
     (:func:`k4opt.software.observe.observe`). ``prepared`` holds each file k4opt prepared for the
     program (an edited file of its copy of a directory), by its name in the provenance's
-    ``edited``: whoever reads the traces says whether the program opened it.
+    ``edited``: whoever reads the traces says whether the program opened it. ``infrastructure``
+    is true when ``error`` is the machine's or its filesystem's, not the stage's: its program
+    never ran, or what it left could not be kept or read. That says nothing about the candidate.
     """
 
     outputs: Mapping[str, Path] = field(default_factory=dict)
@@ -234,6 +236,7 @@ class StageOutcome:
     trace: Path | None = None
     prepared: Mapping[str, Path] = field(default_factory=dict)
     cwd: Path | None = None
+    infrastructure: bool = False
 
 
 def provided_provenance(path: Path) -> dict[str, Json]:

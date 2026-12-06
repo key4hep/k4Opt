@@ -32,6 +32,9 @@ class SimulationRun:
     ddsim and of the processes it started and waited for, each on its own (``None`` if it is not
     known: ddsim did not end by itself, or the system does not say). ``observed`` is how it was
     observed and ``trace`` where its raw traces are (:attr:`k4opt.program.ProgramRun.trace`).
+    ``infrastructure`` is true when ``error`` is the machine's, not ddsim's: its directory could
+    not be made, or ddsim never ran or what it left could not be kept
+    (:attr:`k4opt.program.ProgramRun.infrastructure`).
     """
 
     argv: tuple[str, ...]
@@ -45,6 +48,7 @@ class SimulationRun:
     peak_memory_bytes: int | None = None
     observed: program.Observation = "none"
     trace: Path | None = None
+    infrastructure: bool = False
 
     @property
     def files(self) -> dict[str, Path]:
@@ -118,7 +122,9 @@ def simulate(
         raise DdsimError(f"{workdir} already exists; use a new directory") from exc
     except OSError as exc:
         failed = f"cannot create simulation directory {workdir}: {exc}"
-        return SimulationRun((), workdir, None, output, stdout, stderr, command, failed)
+        return SimulationRun(
+            (), workdir, None, output, stdout, stderr, command, failed, infrastructure=True
+        )
     run = program.run(
         "ddsim",
         arguments,
@@ -145,4 +151,5 @@ def simulate(
         run.peak_memory_bytes,
         run.observed,
         run.trace,
+        run.infrastructure,
     )

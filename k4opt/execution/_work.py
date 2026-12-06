@@ -54,7 +54,12 @@ from k4opt.execution._tasks import (
     TaskOutcome,
     TaskSpec,
 )
-from k4opt.execution.errors import RunError, UnexplainedLossError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    RunError,
+    UnexplainedLossError,
+    UnfencedLossError,
+)
 from k4opt.frozen import Json, thaw
 from k4opt.geometry import GeometryError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat, stat_of
@@ -160,12 +165,22 @@ def _run_task(
     began: float,
 ) -> tuple[TaskOutcome, Observations]:
     kind = spec.task.id.kind
-    if kind is Kind.GEOMETRY:
-        return _geometry(context, spec, root, began)
-    if kind is Kind.STAGE:
+    if kind is Kind.EVALUATOR:
+        # an evaluator's own errors are its own, an OSError too: only k4opt's work around its
+        # call is told from it there
+        assert bound is not None
+        return _evaluation(context, spec, root, seen, bound, began, output)
+    try:
+        if kind is Kind.GEOMETRY:
+            return _geometry(context, spec, root, began)
         return _stage(context, spec, root, seen, began)
-    assert bound is not None
-    return _evaluation(context, spec, root, seen, bound, began, output)
+    except OSError as exc:
+        # k4opt's own work on files and processes (no code of the problem's runs here): where
+        # the machine or its filesystem fails it, that says nothing about the candidate
+        raise InfrastructureLossError(
+            f"{spec.task.id.label}: {exc.strerror or exc}"
+            + (f" ({exc.filename})" if exc.filename else "")
+        ) from exc
 
 
 def _since(started: float) -> float:
@@ -373,6 +388,10 @@ def _stage(
     outcome, main = make_stage(
         stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
     )
+    if outcome.infrastructure:
+        # its program never ran, or what it left could not be kept or read: the machine's or
+        # its filesystem's doing, no verdict on the candidate
+        raise InfrastructureLossError(f"{task.label}: {outcome.error}")
     returncode = outcome.provenance.get("returncode")
     if isinstance(returncode, int) and not crashed(returncode):
         # killed from outside (the kernel out of memory, a batch system): no verdict on the
@@ -413,8 +432,12 @@ def _stage(
         name = stage_output(task.name)  # made in its directory: hashed once, now
         try:
             file = Made.file(task, name, main, hashed=True)
-        except OSError as exc:
+        except FileNotFoundError as exc:  # it said it made it, and did not: the stage's
             error, main = f"cannot read its output: {exc}", None
+        except OSError as exc:  # there, and not read: the filesystem's, for now
+            raise InfrastructureLossError(
+                f"{task.label}: its output {main} cannot be read: {exc.strerror or exc}"
+            ) from None
         else:
             made[name] = portable_artifact(file.artifact, root)
             stats[file.artifact.ref] = file.stat
@@ -478,10 +501,10 @@ def _evaluation(
     if workdir is not None:
         try:
             workdir.mkdir(parents=True)
-        except OSError as exc:  # not called, so its request has no directory
-            return ended(
-                EvaluationResult.failed(f"cannot create evaluator directory {workdir}: {exc}")
-            )
+        except OSError as exc:  # never called: the run directory's failure, not its verdict
+            raise UnfencedLossError(
+                f"{task.label}: cannot create evaluator directory {workdir}: {exc.strerror or exc}"
+            ) from None
     request = replace(request, workdir=workdir)
     surrounding = contextlib.nullcontext() if output is None or workdir is None else output(workdir)
     started = None
