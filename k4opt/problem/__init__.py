@@ -16,7 +16,7 @@ and every relative path it names is relative to its workspace root (:mod:`k4opt.
 ``load_problem`` also resolves the geometry and every geometry destination in the active k4geo
 tree (``$K4GEO``); ``read_problem`` and ``parse_problem`` (of a decoded document) only validate,
 and need no geometry. Evaluators and
-metrics are not checked. See ``docs/problem.md``.
+metrics are not checked. See https://key4hep.github.io/k4Opt/reference/problem/.
 
 Typical use::
 

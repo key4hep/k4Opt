@@ -8,7 +8,7 @@ sets (``physics.list: FTFP_BERT``) into arguments, the way ddsim's command line 
 of option. Says which options a parameter of a problem can set, and how its value is written
 (:class:`Settable`). Protects the options that k4opt manages, runs the executable of the active
 Key4hep environment and keeps command, exit code and logs. It does not read the output; that is
-up to the caller. See ``docs/ddsim.md``.
+up to the caller. See https://key4hep.github.io/k4Opt/reference/executors/.
 
 Typical use::
 

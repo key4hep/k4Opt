@@ -1,0 +1,87 @@
+# Executors
+
+An executor runs one stage of a sample for every candidate. A stage that names no `executor` uses
+its default: `gun` for generation, `ddsim` for simulation, `k4run` for reconstruction. How many
+events and which seed are the study's, never the stage's.
+
+## `gun` (generation)
+
+A particle gun, fired inside ddsim: it has no events or seed of its own. One primary per event.
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `particle` | yes | The particle, as ddsim names it (`gamma`, `pi0`, `e-`). |
+| `energy` | yes | `{value, unit}`, the total energy; unit `MeV`, `GeV` or `TeV`. |
+| `direction` | yes | `{distribution, theta: [low, high], phi: [low, high], unit}`. `distribution` is `uniform` (flat in θ) or `cos(theta)` (flat in cos θ, isotropic); unit `deg` or `rad`. |
+| `vertex` | no | `{value: [x, y, z], unit}`, unit `mm`, `cm` or `m`. Default: the origin. |
+
+```yaml
+generation:
+  particle: gamma
+  energy: {value: 10, unit: GeV}
+  direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
+```
+
+A parameter can set `particle` (a categorical parameter) and `energy` (with an energy unit).
+
+## Event file (generation)
+
+```yaml
+generation: {file: events/zh.hepmc}
+```
+
+ddsim reads the file (any format ddsim reads) and simulates the first `events` of it. Its path is
+relative to the workspace root; its size and SHA-256 are recorded. A sample read from a file
+cannot have new events drawn, so it cannot be used in [nested studies](study.md#nested-levels) or
+with `--replicate`.
+
+## `ddsim` (simulation)
+
+Every key is a ddsim option, named as `ddsim --help` names it without the dashes, written flat:
+
+```yaml
+simulation: {physics.list: FTFP_BERT, physics.rangecut: 0.7*mm}
+```
+
+| YAML | Passed as |
+| --- | --- |
+| a text, number or boolean | `--physics.list=FTFP_BERT`, `--part.keepAllParticles=True` |
+| `true` for a flag (`enable*`, `force*` options) | `--geometry.enableDebugVolumes` (flags cannot be switched off: leave them out) |
+| a list, for `action.*` and `meta.*Parameters` | `--action.run=A --action.run=B` |
+
+ddsim validates names and values when it starts. Options that would change what k4opt controls
+are refused: the geometry, output, event count, seed, input, gun and steering files.
+`numberOfThreads` is allowed; such a simulation holds that many `--workers` slots.
+
+A parameter can set any single-valued option; a value with a unit is written as `0.5*mm`.
+
+## `k4run` (reconstruction)
+
+A Gaudi job such as CLD's reconstruction, run on the candidate's geometry and every simulated
+event.
+
+```yaml
+reconstruction:
+  directory: $CLDCONFIG/share/CLDConfig   # the job runs from a copy of this directory
+  options: CLDReconstruction.py           # relative to directory
+  geometry: compactFile                   # the job's argument for the compact file
+  cms: 240                                # --cms=240
+  truthTracking: true                     # --truthTracking
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `options` | yes | The options files, one or a list. |
+| `directory` | no | A directory the job runs from a writable copy of. Needed when the job reads files relative to where it runs (CLD's Pandora settings), and for [XML targets](problem.md#targets). |
+| `geometry` | no | The job's own argument for the compact file (CLD: `compactFile`). Without it, k4opt sets `GeoSvc.detectors`. |
+| `input` | no | The job's own argument for input files (CLD: `inputFiles`). Without it, k4opt sets `IOSvc.Input`. |
+| `data` | no | Argument → path of data the job reads (calibrations, models), identified by content. |
+| any other key | | An argument or Gaudi property: `cms: 91` → `--cms=91`, a list → `--key v1 v2`, `true` → `--key`. `false` is refused. |
+
+A key of a map property is set with `Component.Property[key]`, for example
+`MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]: 2.0`. The key must be one the job already
+sets.
+
+Before anything is simulated, k4opt runs `k4run --dry-run` with each reconstruction's arguments
+(at both ends of every searched domain), so a value the job refuses stops the study at once. Each
+reconstruction is given its own seed, derived from the study's.

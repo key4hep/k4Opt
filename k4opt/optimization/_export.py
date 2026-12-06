@@ -1,6 +1,6 @@
 """Internal: the results of a study as JSON or CSV, for plotting and analysis elsewhere.
 
-``k4opt study export`` writes one of them; ``docs/optimization.md`` describes both. JSON is the
+``k4opt study export`` writes one of them (both are in the documentation's Outputs). JSON is the
 typed form, :meth:`~k4opt.optimization.StudyResults.to_json`, with every value as recorded and no
 location, the same bytes a publication holds (:mod:`k4opt.publication`). CSV
 is one row per trial, by number, with columns that only the problem decides, so that the exports

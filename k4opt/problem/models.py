@@ -1,6 +1,6 @@
 """Immutable domain models of a parsed optimization problem.
 
-The models describe the draft ``k4opt.problem/v1alpha1`` format of ``docs/problem.md``.
+The models describe the draft ``k4opt.problem/v1alpha1`` problem file format.
 :class:`ProblemSpec` and its parts hold declarative data only: nothing here looks up an
 evaluator or metric or touches the Key4hep stack. A problem loaded from its file, with its
 geometry discovered and every geometry destination resolved, is a :class:`ResolvedProblem`

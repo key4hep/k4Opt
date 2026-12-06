@@ -21,7 +21,7 @@ everything it is made with in ``study.json``, its trials in its own ledger whate
 and can be resumed with exactly that. :func:`load_results` reads a study back, checked and
 without changing it, for inspection and export, and needs no strategy, problem file or code;
 :func:`trade_offs` asks it which feasible trials give up at most so much of some objectives
-against a reference trial for at least so much of others. See ``docs/optimization.md``.
+against a reference trial for at least so much of others. See https://key4hep.github.io/k4Opt/reference/study/.
 
 Typical use::
 
@@ -130,7 +130,7 @@ def optimize(
     leaves out is the recorded one). Trials an interrupted session left are finished
     first; every trial counts toward ``trials``, interrupted ones too, so a resume with as many as
     the study has only finishes those. Each trial of a study with levels below its top stands for
-    a study of the level below (``docs/optimization.md``), in ``output/inner``. ``workers`` says
+    a study of the level below, in ``output/inner``. ``workers`` says
     where the tasks run, as for :meth:`~k4opt.execution.EvaluationSession.open`: ``"inline"``,
     one after another in this process (an evaluator that crashes the process ends the study,
     which ``resume`` continues), or that many worker processes, of one trial and of several
@@ -139,7 +139,7 @@ def optimize(
     trial a stage or an evaluation of which runs longer than the problem's ``timeout`` for it
     fails, and the study goes on. A stage of a trial is not run again when a stage with its
     signature made its output already (the same definition, inputs, geometry, files, programs,
-    environment and k4opt code: see ``docs/evaluation.md``): in this session, in an earlier trial
+    environment and k4opt code): in this session, in an earlier trial
     of the study (on a resume), or in the runs and studies ``reuse`` names; its record says where
     the output comes from. Neither is part of the study, nor is ``observe``: how closely each
     stage's program is watched, as for :meth:`~k4opt.execution.EvaluationSession.open`; another

@@ -1,0 +1,89 @@
+# Outputs
+
+## Study directory
+
+`k4opt optimize STUDY --output DIR` writes:
+
+```text
+DIR/
+├── study.json       what the study was made with: problem, evaluators, software, strategy (written once)
+├── trials.jsonl     the ledger: every trial, in order, and how it ended
+├── software/        what a rerun on other machines needs to know about the software
+├── strategy/        the saved state of a custom strategy that checkpoints
+├── trial-000000/    one candidate, laid out as below
+├── trial-000001/
+└── inner/           the studies of nested levels, one per trial of the level above
+```
+
+Nothing in a study directory is rewritten or deleted. A study is read back with `k4opt study`,
+which needs neither the problem files nor the Key4hep stack.
+
+## Candidate directory
+
+`k4opt evaluate STUDY --output DIR`, and every `trial-NNNNNN/` of a study:
+
+```text
+DIR/
+├── summary.json                               the record (below)
+├── geometry/                                  the candidate's compact files
+├── samples/<sample>/
+│   ├── simulation/attempts/<id>/              events.edm4hep.root, ddsim logs
+│   ├── reconstruction/attempts/<id>/          the job's copy, output and logs
+│   └── evaluators/<evaluator>/attempts/<id>/  the evaluator's artifacts and log
+└── evaluators/<evaluator>/                    evaluators of the whole candidate
+```
+
+Each task runs in its own attempt directory; `accepted.json` beside `attempts/` names the attempt
+the record uses. Paths in `summary.json` are relative to the candidate directory, so a run can be
+moved or archived.
+
+## `summary.json`
+
+The record of one candidate (`"schema": "k4opt.run/1"`). The fields most often needed:
+
+| Field | Holds |
+| --- | --- |
+| `status` | `valid`, `invalid` or `failed`, and `message` saying why. |
+| `candidate` | The parameter values. |
+| `statistics` | The events of each sample and the seed. |
+| `metrics` | Every measurement: `label`, `value`, `unit`, `uncertainty`. |
+| `criteria`, `assessment` | The objectives and constraints it was judged by, and the verdict: values, margins, feasibility. |
+| `samples` | Each stage and evaluation of each sample: status, timing, peak memory, outputs with SHA-256, and the stage's signature (what it was made from). |
+| `geometry` | The geometry's fingerprint and what was changed in it. |
+| `implementations` | Each evaluator: name, version, class and source hash. |
+| `environment` | The software it ran on, the programs, and the files each stage was observed to read. |
+| `diagnostics`, `warnings` | Evaluations that did not succeed but do not decide the status, and warnings. |
+
+`k4opt.record.CheckedRecord.from_summary(path)` reads a record and checks that its assessment
+follows from its measurements.
+
+## Export
+
+```bash
+k4opt study export runs/cell-size-scan --format csv --output scan.csv
+k4opt study export runs/cell-size-scan --format json --output scan.json
+```
+
+**CSV**: one row per trial, columns `study`, `trial`, `status`, `feasible`, `pareto`,
+`parameter:<name>`, `objective:<label>` with `:unit` and `:uncertainty`,
+`limit:<label>:<bound>:value|margin|normalized|satisfied`, `elapsed_seconds`, per-stage times,
+the record's path and SHA-256, and `message`. A missing value is empty, never 0.
+
+**JSON** (`k4opt.study-results/1`): the study's definition without local paths, every trial with
+its tasks and measurements, the Pareto front, and whether the strategy was exhausted.
+`k4opt.optimization.StudyResults.from_dict` reads it back.
+
+## Publication
+
+`k4opt publish DIR --output PUBLICATION` writes a portable copy for sharing:
+
+```text
+PUBLICATION/
+├── catalog.json                       every published study
+└── studies/<id>/
+    ├── snapshots/<hash>.json          the study's JSON export
+    ├── software/<hash>.json           what it ran on
+    └── artifacts/<hash>               files it chose to include
+```
+
+See [Share and reproduce](../guides/share-and-reproduce.md).

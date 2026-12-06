@@ -1,0 +1,8 @@
+# One candidate (CLD's 5.1 mm cells unless --param says otherwise), 200 photons.
+#
+#   k4opt evaluate examples/workspace/studies/hottest-cell-check.yaml --output runs/hottest-cell-5mm
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-hottest-cell.yaml
+seed: 7
+events: {gamma_10gev: 200}

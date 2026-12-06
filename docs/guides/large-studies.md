@@ -1,0 +1,85 @@
+# Run large studies
+
+## Know the cost before you start
+
+```bash
+k4opt explain examples/workspace/studies/cld-pi0-grid.yaml
+```
+
+`explain` prints how many simulations, reconstructions and evaluations a study runs at most and
+how many events it simulates. Then run **one candidate** with the study's events to learn the
+time and memory of each stage:
+
+```bash
+k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/one-candidate
+```
+
+Its `summary.json` holds the elapsed time and peak memory of every stage; in a study,
+`k4opt study trial DIR N` prints the times.
+
+For scale: a CLD simulation of 1000 photons of 10 GeV took about 6.5 minutes on one core, of
+which about 3 minutes are Geant4 starting up (Key4hep nightly of 2026-12-04, lxplus).
+
+## Use several cores
+
+```bash
+k4opt optimize STUDY --workers 16 --output runs/my-study
+```
+
+`--workers N` runs up to N tasks at once: simulations, reconstructions and evaluations of one or
+several trials. It limits processes, not memory: choose N so that N simulations fit in memory.
+A CLD simulation needed about 3 GB; `k4opt evaluate` prints an estimate per task.
+`--workers auto` uses every core the process may use; on a shared machine such as lxplus, give a
+number. A simulation with `numberOfThreads: T` holds T workers.
+
+With a grid, more workers change nothing but the time. With Optuna, the next candidate is chosen
+from the trials that have ended, so more workers make the search less informed at the start and
+the proposals depend on the order in which trials end.
+
+## Simulate once
+
+k4opt never runs a stage twice if an identical one already ran: in the same study, a candidate
+that differs only in the reconstruction or in evaluator settings reuses the simulation.
+`--reuse DIR` extends this to earlier runs and studies:
+
+```bash
+k4opt optimize examples/workspace/studies/cld-pi0-focused.yaml --reuse runs/cld-pi0-explore --output runs/cld-pi0-focused
+```
+
+A stage is reused only if everything it was made from is identical: definition, inputs, geometry,
+events, seed, files, programs and software. See [Reuse](../concepts/reuse.md).
+
+## Resume
+
+A study that was interrupted (Ctrl-C, a closed session, a crash) continues where it stopped:
+
+```bash
+k4opt optimize STUDY --resume --output runs/my-study
+k4opt optimize STUDY --resume --trials 60 --output runs/my-study   # also: run to 60 trials in all
+```
+
+A study resumes only with exactly what it was made with: the same problem, study, evaluator code,
+input files and software. Otherwise it refuses and says what changed. Start a new study for a
+changed setup, and use `--reuse` to keep what still applies.
+
+The same holds while a study runs: if its software changes, it stops. Do not install packages
+into its Python environment, or run tools from that environment that write into it, until the
+study has ended.
+
+## Run in the background
+
+On lxplus, run long studies inside `tmux` or `screen` so that they survive a closed connection,
+and put the output on a disk with enough space: each trial of the
+[first study](../getting-started/first-study.md) (1000 photons of 10 GeV in CLD) takes about
+40 MB, and nothing in a study directory is deleted.
+
+## Time limits
+
+`timeout` (seconds) in a problem limits every stage and evaluation; a stage or evaluator can set
+its own. A candidate that exceeds it ends as `failed`, and the study goes on. Time limits need
+worker processes.
+
+!!! info "Planned"
+
+    Running studies on HTCondor and other batch systems is being developed; today all tasks run
+    on the machine where `k4opt optimize` runs. See the [Roadmap](../roadmap.md).

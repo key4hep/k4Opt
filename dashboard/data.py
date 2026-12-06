@@ -1,6 +1,6 @@
 """Where the dashboard reads its studies, and how what it read is kept.
 
-``K4OPT_DASHBOARD_DATA`` names the publication (``docs/publication.md``): a directory or the
+``K4OPT_DASHBOARD_DATA`` names the publication: a directory or the
 ``https://`` URL it is served at. Unset or empty, the dashboard starts with nothing to show and
 says how to set it.
 

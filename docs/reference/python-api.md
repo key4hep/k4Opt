@@ -1,0 +1,71 @@
+# Python API
+
+Everything the command line does is available from Python, for notebooks and for analysis of
+results. Import from the package of each area, never from modules starting with `_`.
+
+## Run a study
+
+```python
+from k4opt.optimization import load_study, optimize
+
+study = load_study("examples/workspace/studies/cld-ecal-cell-size-scan.yaml")
+results = optimize(study, "runs/cell-size-scan", workers=4)
+results.pareto  # trial numbers on the Pareto front
+```
+
+`optimize(study, output, *, trials=None, workers="inline", resume=False, reuse=(),
+implementations=(), warn=None, progress=None)`: `study` is a `StudySpec` or a path;
+`implementations` gives evaluator classes defined in a notebook (`{"calo.photon": CaloPhoton}`);
+`progress` is called with each `TrialResult` as it ends. `evaluate(study, output, *, values=None,
+replicate=0, workers="inline")` evaluates the single candidate of a study without `optimization`.
+
+## Read results
+
+```python
+from k4opt.optimization import load_results
+
+study = load_results("runs/cell-size-scan")
+study.pareto, study.outcomes
+for trial in study.trials:
+    trial.number, trial.status, trial.candidate
+    for objective in trial.assessment.objectives if trial.assessment else ():
+        objective.label, objective.value, objective.uncertainty, objective.unit
+    trial.measurement("gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells")  # or None
+```
+
+`load_results` checks every record against the study's ledger and needs neither the problem
+files nor the Key4hep stack. `StudyResults.to_dict()` is the JSON export.
+
+`trade_offs(study, reference, rules)` compares every trial with the trial numbered `reference`
+under rules you state (`Rule`), as the dashboard's trade-off view does.
+
+## Figures
+
+Plotly figures (`pip install plotly` in the environment), from results alone:
+
+```python
+from k4opt.optimization import load_results
+from k4opt.visualization import trials_figure
+
+figure = trials_figure(load_results("runs/cell-size-scan"))
+figure.write_html("trials.html")
+```
+
+| Function | Shows |
+| --- | --- |
+| `trials_figure` | Trials on two objectives or parameters: feasible, infeasible, Pareto front; uncertainties on hover. |
+| `history_figure` | Objective values in trial order, with the best so far. |
+| `parallel_figure` | Parameters and objectives of every trial as parallel coordinates. |
+| `slice_figure` | One objective against each parameter. |
+| `rank_figure`, `edf_figure` | Parameter importance by rank; the distribution of objective values. |
+| `pipeline_figure` | A problem's stages and evaluators as a graph (needs Graphviz). |
+
+## Problems and records
+
+| Function | Purpose |
+| --- | --- |
+| `k4opt.problem.read_problem(path)` | Read a problem without the Key4hep stack. |
+| `k4opt.problem.load_problem(path)` | Read a problem and resolve its geometry targets against `$K4GEO`. |
+| `k4opt.record.CheckedRecord.from_summary(path)` | Read one `summary.json`, checked. |
+| `k4opt.publication.open_publication(dir_or_url)` | Read a publication: its catalog and studies. |
+| `k4opt.evaluation.load_evaluator("FILE.py:Class")` | Load an evaluator class. |

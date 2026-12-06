@@ -1,0 +1,83 @@
+# Combine samples
+
+Some figures of merit need several samples at once: a rejection of background at a given signal
+efficiency, a resolution fitted over several energies, a significance from signal and background.
+A *combined evaluator* reads what other evaluators measured on each sample, after they ran, and
+measures the candidate as a whole.
+
+## The example
+
+Can the CLD ECAL tell a single 50 GeV photon from the two photons of a 50 GeV π⁰, and how does
+that depend on the cell size?
+[`problems/cld-ecal-pi0-rejection.yaml`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/problems/cld-ecal-pi0-rejection.yaml)
+simulates both samples, and:
+
+1. `calo.shower_shape` measures, on each sample, the fraction of every shower's energy more than
+   10 mm from its axis, and writes the distribution as a histogram file (an *artifact*);
+2. `pi0_rejection` takes the photon histogram as signal and the π⁰ histogram as background, and
+   reports the fraction of π⁰ rejected at 90 % photon efficiency.
+
+```yaml
+evaluators:
+  calo.shower_shape:
+    implementation: evaluators/shower_shape.py:ShowerShape
+    stage: simulation
+    samples: [gamma_50gev, pi0_50gev]
+    collections: {hits: ECalBarrelCollection}
+    settings:
+      threshold: {value: 70, unit: keV}
+      radius: {value: 10, unit: mm}
+      bins: {low: 0, high: 1, count: 1000}
+  pi0_rejection:
+    implementation: evaluators/separation.py:Separation
+    roles:
+      signal: {sample: gamma_50gev, evaluator: calo.shower_shape}
+      background: {sample: pi0_50gev, evaluator: calo.shower_shape}
+    settings: {signal_efficiency: 0.9}
+```
+
+`roles` wires each input of the combined evaluator to an evaluation of a sample. The combined
+evaluator has no `stage`: it runs once per candidate, after its inputs succeeded. If an input
+fails, it is not run (`blocked`).
+
+The study optimizes the rejection against the number of readout channels:
+
+```yaml title="examples/workspace/studies/cld-ecal-pi0-rejection.yaml"
+--8<-- "examples/workspace/studies/cld-ecal-pi0-rejection.yaml"
+```
+
+## Writing one
+
+A combined evaluator declares `roles` instead of a `stage`, and finds its inputs in
+`request.roles`:
+
+```python
+from k4opt.evaluation import Evaluator, Role
+
+
+class Separation(Evaluator):
+    name, version = "calo.separation", "1"
+    roles = {"signal": Role(artifacts=("histogram",)), "background": Role(artifacts=("histogram",))}
+    settings = {"signal_efficiency": float}
+    metrics = {("analysis", "background_rejection"): "1"}
+
+    def evaluate(self, request):
+        (signal,) = request.roles["signal"]
+        (background,) = request.roles["background"]
+        signal_histogram = signal.artifacts["histogram"].path
+        ...
+```
+
+Each input also carries its sample's `measurements`, `events`, `seed`, `settings` and the
+sample's `properties` (for example a cross section). `Role(many=True)` accepts any number of
+inputs, such as one per energy of a resolution fit. The complete code is in
+[`evaluators/separation.py`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/evaluators/separation.py).
+
+!!! note
+
+    This example is a simplified separation variable with a binned cut and no systematic
+    uncertainties. k4OptHub's `calo.energy_resolution` is a production-quality combined evaluator:
+    a per-layer calibration and a resolution fit over many photon energies, with bootstrap
+    uncertainties.
+
+Combined evaluators cannot yet read the results of other combined evaluators.

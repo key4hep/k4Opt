@@ -1,7 +1,7 @@
 # How fine should the CLD ECAL barrel cells be for photons of 10 and of 50 GeV? The same question
 # as cld-ecal-granularity.yaml, asked of two photon energies at once: the angular residual of
 # each, and the number of cells the harder photons fire. Both samples share their stages and say
-# only what differs, the energy (docs/problem.md, "stages"); how many events of each a candidate
+# only what differs, the energy; how many events of each a candidate
 # is evaluated on is the study's (studies/cld-ecal-photon-energies.yaml), each sample's seeds its
 # own, derived from the study's seed.
 #

@@ -38,7 +38,7 @@ It is composed as a problem file is (``!include``, ``!join``) in its workspace
 (:mod:`k4opt.workspace`). A problem it names by a relative path must be of the same workspace; one
 named by an absolute path is of its own, and means what it means loaded alone. The problem is
 read, not resolved (no geometry, no code): :func:`load_study` needs no Key4hep. Nothing here
-imports a strategy or an evaluator. See ``docs/optimization.md``.
+imports a strategy or an evaluator. See https://key4hep.github.io/k4Opt/reference/study/.
 """
 
 from __future__ import annotations

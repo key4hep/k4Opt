@@ -1,0 +1,166 @@
+# Problem file
+
+A problem file (`schema_version: k4opt.problem/v1alpha1`) describes what can be varied in a
+detector and how a candidate is measured. What to vary, on how many events, and by which criteria
+is a [study's](study.md). For an introduction, see
+[Problems and studies](../concepts/problems-and-studies.md).
+
+```yaml title="examples/workspace/problems/cld-ecal-granularity.yaml (excerpt)"
+--8<-- "examples/workspace/problems/cld-ecal-granularity.yaml:12:40"
+```
+
+`k4opt problem resolve PROBLEM` prints a problem as k4opt reads it, with every include resolved
+and every default filled in. `k4opt explain PROBLEM` says what each parameter changes.
+
+!!! note "Draft schema"
+
+    `v1alpha1` is a draft: incompatible changes are possible until `v1`.
+
+## Top level
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `schema_version` | yes | `k4opt.problem/v1alpha1` |
+| `name` | no | A label; the file name when omitted. |
+| `timeout` | no | Seconds every stage and evaluation may take, unless it sets its own. Needs worker processes (`--workers`). |
+| `geometry` | yes | The compact file, and optionally values written into it for every candidate ([below](#geometry)). |
+| `parameters` | yes | What varies between candidates ([below](#parameters)). |
+| `stages` | no | Stage settings shared by all samples ([below](#stages)). |
+| `samples` | no | The events a candidate is measured on ([below](#samples)). Not needed if no evaluator reads a stage. |
+| `evaluators` | yes | What measures a candidate ([below](#evaluators)). |
+
+A problem has no objectives, constraints, search ranges, event counts or seeds: those belong to
+the study, so that one problem serves many studies.
+
+Paths in a problem are relative to its [workspace root](workspaces.md), never to the current
+directory.
+
+## `geometry`
+
+Either the compact file as a string, relative to `$K4GEO`:
+
+```yaml
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+```
+
+or a mapping with the file and values written into the geometry of every candidate:
+
+| Key | Meaning |
+| --- | --- |
+| `file` | The compact file, relative to `$K4GEO`. |
+| `set` | Attribute reference → value. A reference is a constant's name or the reference `k4opt geometry inspect` prints. A value is written as text, so it may be a DD4hep expression of the constants (`2*EMBarrel_rmin*cos(InclinationAngle)`); fractional numbers need a unit (`2.5*mm`). `true`, `false` and integers are written as given. |
+
+Use `set` for what follows from a parameter elsewhere in the geometry, and for what every
+candidate needs but the geometry lacks, such as making passive material sensitive. An attribute
+is either in `set` or set by a parameter, not both. The
+[ALLEGRO absorber inclination](https://github.com/key4hep/k4OptHub/blob/main/problems/allegro/o1_v03/ecal_plate_inclination.yaml)
+problem in k4OptHub is a complete example.
+
+## `parameters`
+
+Name → parameter. A name has lowercase letters, digits and `_`, starts with a letter, and has at
+most 64 characters. It is what studies, records and `--param` use.
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `type` | yes | `continuous`, `integer` or `categorical`. |
+| `choices` | categorical only | The values: unique strings, booleans or numbers, not mixed. |
+| `unit` | no | The unit of the parameter's numbers (`mm`, `deg`, `GeV`). Not for categorical parameters. |
+| `default` | no | The reference value. `geometry` takes the value the geometry holds at the parameter's geometry target (continuous or integer parameters). Without a default, every candidate must give a value. |
+| `targets` | yes | Where the value goes: the [parameter bindings](#targets). |
+| `title` | no | What figures and the dashboard show instead of the name (one line, no unit). |
+
+A problem has no bounds: search ranges are the study's. Numeric values sent to the geometry or
+to a stage option must be exactly representable as doubles.
+
+### Targets
+
+`targets` maps a kind of target to one target, or a list of them:
+
+| Key | Target | Value written as |
+| --- | --- | --- |
+| `geometry` | A constant (`ECal_cell_size`) or any attribute, by the reference `k4opt geometry inspect` prints. | A DD4hep expression: `6.0*mm` if the parameter has a unit. |
+| `generation`, `simulation`, `reconstruction` | An option of that stage: `physics.rangecut`, or `{option: ..., samples: [...]}` when the problem has several samples. | As the stage's executor reads it ([executors](executors.md)). |
+| `reconstruction` | A value in an XML file of the job's directory: `{file: PATH, xpath: EXPRESSION, samples: [...]}`. | The value's text. |
+| `evaluators` | `{evaluator-name: setting}` or `{evaluator-name: [settings]}`. Only settings the evaluator declares. | `{value, unit}` if the parameter has a unit, else the value. |
+
+```yaml
+targets:
+  geometry: [ECal_cell_size, ECal_endcap_cell_size]
+  simulation: {option: physics.rangecut, samples: [gamma_10gev]}
+  evaluators: {calo.photon: threshold}
+```
+
+A target can be set by one parameter only. A parameter cannot set k4opt's own stage keys
+(`executor`, `file`, `events`, `seed`, `timeout`, `edits`), the gun's `direction` or `vertex`,
+`numberOfThreads`, a ddsim flag, list or file option, or a reconstruction's `options`,
+`directory`, `geometry` or `input`.
+
+An evaluator setting accepts a parameter whose values fit what the evaluator declares:
+
+| The evaluator declares | The parameter's values |
+| --- | --- |
+| `Quantity(unit)` | numbers with a unit of the same dimension (converted) |
+| `float` | numbers without a unit |
+| `int` | integers without a unit |
+| `str`, `bool` | strings, booleans |
+
+## `samples`
+
+Name → sample (same naming rules as parameters). Each sample has stage keys, and optionally:
+
+| Key | Meaning |
+| --- | --- |
+| `title` | What figures and the dashboard show. |
+| `properties` | Free-form data handed to evaluators as `request.properties` (a cross section, say). |
+
+| Stage | Reads | Default executor | Or given as `file:` |
+| --- | --- | --- | --- |
+| `generation` | nothing | `gun`, a particle gun fired inside ddsim | an event file ddsim reads (HepMC, ...) |
+| `simulation` | generation, candidate geometry | `ddsim` | an EDM4hep file |
+| `reconstruction` | simulation, candidate geometry | `k4run` | an EDM4hep file |
+
+A stage has an `executor` with its options, or a `file`, not both. Any stage may also set
+`timeout` (seconds) and `inherit: false` (ignore the shared `stages`). `events` and `seed` are
+refused here: they are the study's. Executor options are listed in [Executors](executors.md).
+
+## `stages`
+
+Stage → settings every sample starts from. A sample's own stage completes the shared one key by
+key; a nested value (an `energy`, a `direction`) replaces the shared one whole.
+
+```yaml
+stages:
+  generation: {particle: gamma, direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}}
+  simulation: {physics.list: FTFP_BERT}
+samples:
+  gamma_10gev: {generation: {energy: {value: 10, unit: GeV}}}
+  gamma_50gev: {generation: {energy: {value: 50, unit: GeV}}}
+```
+
+## `evaluators`
+
+Name → evaluator entry. The name (letters, digits, `.`, `_`, `-`) is how studies, parameter
+targets and records refer to this measurement. Names must differ ignoring case, and cannot be
+`geometry` or a stage name.
+
+| Key | Meaning |
+| --- | --- |
+| `implementation` | `FILE.py:Class` (relative to the workspace root) or `package.module:Class`. May be left out and given on the command line with `--evaluator NAME=FILE.py:Class`. |
+| `version` | The version the class must declare. |
+| `stage` | The stage it reads; must equal the class's `stage`. Omitted for an evaluator that reads no stage (a cost model, a geometry check). |
+| `samples` | The samples it measures, once each. A list, or sample → `{settings, collections}` overriding the entry's. May be omitted with one sample. |
+| `collections` | Role → EDM4hep collection, for the roles the class declares (`hits: ECalBarrelCollection`). |
+| `settings` | The evaluator's settings. A quantity is written `{value: 70, unit: keV}`. |
+| `roles` | For a [combined evaluator](../guides/combine-samples.md): role → `{sample or samples, evaluator or stage}`. Excludes `stage`, `samples` and `collections`. |
+| `required` | `true`: the candidate is invalid if this evaluation does not succeed, even though no objective reads it (a geometry check). |
+| `timeout` | Seconds each evaluation may take. |
+| `data` | Name → file or directory the evaluator reads besides its stage (a calibration, a model). Identified by content and handed over as `request.data`. |
+
+In a study, evaluations that no objective or constraint reads and that are not `required` are
+*diagnostics*: they run and are recorded, but cannot make a candidate invalid.
+
+## Composing files
+
+A problem may be split into fragments with `!include PATH` and `!join [...]`. See
+[Workspaces and includes](workspaces.md).

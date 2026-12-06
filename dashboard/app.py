@@ -1,6 +1,6 @@
 """The k4Opt dashboard: the detector optimization studies of a publication, read where it is.
 
-Run it on a publication directory or URL (``docs/dashboard.md``)::
+Run it on a publication directory or URL::
 
     K4OPT_DASHBOARD_DATA=published/ streamlit run dashboard/app.py
 
@@ -25,7 +25,7 @@ import data
 import labels
 
 GITHUB = "https://github.com/key4hep/k4Opt"
-DOCS = f"{GITHUB}/blob/main/docs/dashboard.md"
+DOCS = "https://key4hep.github.io/k4Opt/guides/inspect-results/#in-the-dashboard"
 STUDY = "study"  # the URL's parameter of the study shown
 # layout only, no theme: the page starts just below Streamlit's header (3.75rem, its menu), as
 # k4Bench's does, rather than below its much taller default margin; the dialog of the model shown

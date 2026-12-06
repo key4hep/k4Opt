@@ -1,0 +1,17 @@
+# How fine should the CLD ECAL barrel cells be? Four cell sizes around CLD's 5.1 mm, each
+# measured on the same 1000 simulated 10 GeV photons.
+#
+#   k4opt optimize examples/workspace/studies/cld-ecal-cell-size-scan.yaml --workers 4 --output runs/cell-size-scan
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+seed: 42
+events: {gamma_10gev: 1000}
+
+optimization:
+  parameters:
+    ecal_cell_size: {values: [2.5, 5.1, 10.0, 20.0]}
+  objectives:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}
+    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}
+  strategy: {name: grid}

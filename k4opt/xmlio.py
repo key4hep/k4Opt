@@ -9,7 +9,7 @@ tree back with the document's own encoding and declaration.
 
 An *edit* (:class:`Edit`) sets one value of an XML file a program reads, the text of an element or
 an attribute, chosen by an XPath expression: what a parameter's ``{file, xpath}`` target writes into
-the private copy of a job's directory (``docs/problem.md``). It changes only what exists: the
+the private copy of a job's directory. It changes only what exists: the
 expression must select exactly one element without child nodes, or one attribute
 (:func:`locate`); a value that is not there is not created. :func:`apply_edits` changes a copy:
 each edited file must be the one that was identified (its size and SHA-256), every edit is located

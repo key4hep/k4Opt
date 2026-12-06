@@ -12,7 +12,7 @@ and memory, what an evaluation measured).
 :func:`peak_memory` reads back the memory its tasks took, :func:`observed_stages` what its stages
 used, :func:`unused_local` the local builds none of them read and :func:`unverified_edits` the
 files of values set by parameters that no observation showed a stage read. See
-``docs/record.md``.
+https://key4hep.github.io/k4Opt/reference/outputs/.
 
 Typical use::
 

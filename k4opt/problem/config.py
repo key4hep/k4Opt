@@ -10,7 +10,7 @@ sends its value, the executors and options of each sample's stages (its own, or 
 ``stages`` it takes or completes) given the options parameters set, and whether the stages fit
 together and fit the evaluators that measure the sample. :func:`load_problem` adds the
 resolution of the geometry destinations; that an evaluator or metric is defined, or that the
-bounds are physically sensible, is deliberately not decided. See ``docs/problem.md``.
+bounds are physically sensible, is deliberately not decided. See https://key4hep.github.io/k4Opt/reference/problem/.
 """
 
 from __future__ import annotations

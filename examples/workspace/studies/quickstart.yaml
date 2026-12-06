@@ -1,0 +1,17 @@
+# The quickstart: two CLD ECAL cell sizes, 50 photons each. It runs the whole workflow in a few
+# minutes; with so few photons its numbers are not a measurement (cld-ecal-cell-size-scan.yaml is).
+#
+#   k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+seed: 1
+events: {gamma_10gev: 50}
+
+optimization:
+  parameters:
+    ecal_cell_size: {values: [5.1, 20.0]}
+  objectives:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}
+    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}
+  strategy: {name: grid}

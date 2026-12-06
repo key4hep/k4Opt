@@ -232,8 +232,8 @@ def test_two_evaluators_read_one_simulation(shared: dict[str, Any]) -> None:
 
 @pytest.fixture(scope="module")
 def judged(problem: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """One candidate evaluated as the granularity study judges it, with the limit on the angular
-    residual of docs/optimization.md."""
+    """One candidate evaluated as the granularity study judges it, with a limit on the angular
+    residual."""
     criteria = judging(load_problem(problem), OBJECTIVES, [RESIDUAL_LIMIT])
     with EvaluationSession.open(problem, judgings=[criteria]) as session:
         outcome = session.evaluate(

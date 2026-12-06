@@ -4,15 +4,23 @@ of a neutral pion as a photon of its own, and how many photons it finds.
 A complete, working evaluator that reads a reconstruction. It is not part of the k4opt package;
 a problem names it (``implementation: evaluators/pfo_pi0.py:PfoPi0``)::
 
-    k4opt evaluate examples/workspace/problems/cld-ecal-pi0-reco.yaml \\
-        --param ecal_cell_size=10.0 --output runs/cld-pi0-reco-10mm
+    k4opt optimize examples/workspace/studies/cld-pi0-grid.yaml --workers 12 \\
+        --output runs/cld-pi0-grid
 
-``stage = "reconstruction"`` makes k4opt run the problem's stages (the gun, ``ddsim`` and the
-reconstruction, ``k4run``) first, check that the reconstruction holds every simulated event and
-hand its EDM4hep file over. The particle flow (Pandora, in CLD's reconstruction) makes the
-reconstructed particles; the reconstruction keeps the generated particles in the same file, and
-links each reconstructed particle to the generated ones whose energy it holds. The measurements,
-``reconstruction`` / ``pi0.resolved`` and ``pi0.photons``, are defined in ``docs/evaluators.md``.
+``stage = "reconstruction"``: k4opt runs the gun, ``ddsim`` and the reconstruction (``k4run``)
+first. The evaluator reads the particle-flow objects (Pandora's), the generated particles and the
+links between them, and keeps the events whose pion decayed into two photons, neither converted
+in the tracker and each of at least ``min_energy``:
+
+- ``reconstruction`` / ``pi0.resolved`` [1]: the fraction of these events in which each generated
+  photon is the main origin of a reconstructed photon (PDG 22) of at least ``min_energy`` of its
+  own. The main origin of a reconstructed photon is the generated photon that deposited most of
+  its calorimeter energy, so split showers are not rewarded;
+- ``reconstruction`` / ``pi0.photons`` [1]: the mean number of reconstructed photons of at least
+  ``min_energy`` per event.
+
+It measures the reconstruction as configured, not the cells alone: Pandora's settings were tuned
+for CLD's cells. It is a demonstration, not a validated pi0 identification.
 """
 
 from k4opt.evaluation import Collection, Evaluator, Quantity

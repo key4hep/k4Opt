@@ -8,7 +8,7 @@ the directory's ``catalog.json``. What else its author approves of what the stud
 (:func:`offer`) is published beside them. The directory can be served as static
 files (WebEOS, any web server) or copied anywhere; :func:`open_publication` reads it from a
 directory or a URL alike, without Optuna, the study directory or the machine the study ran on.
-See ``docs/publication.md``.
+See https://key4hep.github.io/k4Opt/guides/share-and-reproduce/.
 
 Typical use::
 

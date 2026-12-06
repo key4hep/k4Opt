@@ -1,0 +1,107 @@
+# Evaluator API
+
+An evaluator is a Python class that measures a candidate. For a walk-through, see
+[Write a performance metric](../guides/write-an-evaluator.md). Everything below is imported from
+`k4opt.evaluation`.
+
+```python
+from k4opt.evaluation import Collection, Evaluator, Quantity
+
+
+class CellCount(Evaluator):
+    name = "demo.cell_count"
+    version = "1"
+    stage = "simulation"
+    collections = {"hits": Collection("SimCalorimeterHit")}
+    settings = {"threshold": Quantity("GeV")}
+    metrics = {"ecal.cells": "1"}
+
+    def evaluate(self, request):
+        threshold = request.settings["threshold"]  # a float, in GeV
+        cells = [
+            len({hit.getCellID() for hit in event.hits if hit.getEnergy() >= threshold})
+            for event in self.events(request)
+        ]
+        return {"ecal.cells": cells}  # per-event values: mean ± standard error
+```
+
+## Class attributes
+
+Only `name`, `version` and `evaluate` are required. Subclassing `Evaluator` is optional but gives
+the helpers below. Attributes must be plain data on the class.
+
+| Attribute | Meaning |
+| --- | --- |
+| `name` | The measurement's name, such as `calo.photon`. Recorded with every result. |
+| `version` | The version of what the metrics mean. Change it when their definition changes. |
+| `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
+| `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. |
+| `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. |
+| `metrics` | Metric → unit (`"1"` for dimensionless). A metric under another stage is written `("analysis", "rms")`. |
+| `artifacts` | Name → description of the files a valid result returns. |
+| `roles` | For combined evaluators: role → `Role(metrics=..., artifacts=..., many=False, stage=None)`. |
+
+A `Quantity` setting is written `{value: 70, unit: keV}` in the problem and arrives as a float in
+the declared unit. Units: energy `eV`, `keV`, `MeV`, `GeV`, `TeV`; length `um`, `mm`, `cm`, `m`. A bare number is refused.
+
+## Methods
+
+| Method | Meaning |
+| --- | --- |
+| `evaluate(self, request)` | Required. Returns a result (below). |
+| `check(cls, request)` | Optional classmethod, called before anything of a candidate runs. Call `cls.reject("why")` to reject a candidate it cannot measure; raise `EvaluationContractError` for a mistake in the problem. Must be cheap: no files, no physics. |
+| `metrics_for(cls, settings)` | Optional classmethod: more `{metric: unit}`, for metric names that depend on settings (a resolution at each listed energy). |
+
+Helpers of `Evaluator`:
+
+| Helper | Meaning |
+| --- | --- |
+| `self.events(request)` | Iterates over the events of the stage's file; each event has the declared collections as attributes (`event.hits`), all from that event. |
+| `self.invalid("why")` | Ends the evaluation as `invalid`: it ran, but the candidate gives no usable measurement. |
+| `self.fail("why")` | Ends the evaluation as `failed`: something went wrong (a bad file, an unexpected event). |
+
+## The request
+
+`EvaluationRequest` fields:
+
+| Field | Meaning |
+| --- | --- |
+| `settings` | The settings, with defaults filled in and quantities converted. Parameters reach an evaluator only through settings. |
+| `collections` | Role → collection name. |
+| `inputs` | Stage → path of its output (`inputs["simulation"]`), and `inputs["geometry"]`, the candidate's compact file. |
+| `workdir` | A directory to write artifacts in. |
+| `events`, `seed` | The events and seed of the stage it reads. |
+| `properties` | The sample's `properties`. |
+| `roles` | For combined evaluators: role → tuple of `RoleInput` (`sample`, `measurements`, `artifacts`, `events`, `seed`, `settings`). |
+| `data` | Name → path of the `data` files the problem gives it. |
+
+To read files directly: `read_events`, `read_collection`, `available_collections` and
+`count_events` (all in `k4opt.evaluation`).
+
+## The result
+
+Return either a mapping or an `EvaluationResult`:
+
+```python
+return {"ecal.cells": cells}  # list: mean ± standard error; number: itself
+```
+
+```python
+from k4opt.evaluation import EvaluationResult, Measurement
+
+return EvaluationResult.valid(
+    [Measurement("simulation", "ecal.response", 0.95, unit="1", uncertainty=0.01)],
+    artifacts={"histogram": request.workdir / "histogram.json"},
+)
+```
+
+| Status | Meaning |
+| --- | --- |
+| `valid` | The measurement is usable. |
+| `invalid` | It ran, but the candidate gives no usable measurement (`EvaluationResult.invalid("why")`, `self.invalid`). |
+| `failed` | Something went wrong (`EvaluationResult.failed("why")`, `self.fail`). |
+| `blocked` | Set by k4opt when something the evaluator reads did not succeed. |
+
+A list of per-event values becomes its unweighted mean with the standard error of the mean
+(`s/√N`); weighted events need the evaluator's own estimate. An uncertainty left out means *not
+provided*, not zero. A missing measurement is absent, never replaced by 0 or infinity.

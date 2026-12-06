@@ -8,7 +8,7 @@
 #   range_cut       targets the ddsim option physics.rangecut of both samples
 #   cell_threshold  targets the setting threshold of the evaluator calo.photon
 #
-# Search all three (docs/optimization.md), on the events the study says:
+# Search all three, on the events the study says:
 #
 #   k4opt optimize examples/workspace/studies/cld-ecal-bindings.yaml --output runs/cld-ecal-bindings
 #

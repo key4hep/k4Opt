@@ -1,0 +1,102 @@
+name: Documentation
+
+# Builds the site strictly on every pull request (broken links and anchors fail it) and publishes
+# it to GitHub Pages from main, with the catalog of k4OptHub generated from its main branch. Daily,
+# so that what is merged in k4OptHub appears within a day. Needs no Key4hep stack. Pages must be
+# enabled in the repository's settings with "GitHub Actions" as its source.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * *"  # daily: k4OptHub's catalog (and, in a job of its own, external links)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: key4hep/k4OptHub
+          path: k4OptHub
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          pip install -r docs/requirements.txt
+          pip install -e .
+
+      - name: The command-line reference is current
+        run: python scripts/cli_reference.py --check
+
+      - name: k4OptHub's catalog
+        run: python scripts/hub_catalog.py --hub k4OptHub
+
+      - name: Build (strict)
+        run: zensical build --strict
+
+      # k4OptHub's pages here are written for the k4opt k4OptHub pins, which may be older than
+      # this one: their commands and YAML are checked against it, as k4OptHub's own CI does
+      - name: k4OptHub's pages against k4OptHub's pinned k4opt
+        run: |
+          if [ ! -f k4OptHub/tests/test_readmes.py ]; then
+            echo "::warning::k4OptHub has no tests/test_readmes.py yet: the k4OptHub pages are not checked against its pinned k4opt"
+            exit 0
+          fi
+          python -m venv "${RUNNER_TEMP}/pinned"
+          "${RUNNER_TEMP}/pinned/bin/pip" install --quiet "$(grep '^k4opt @' k4OptHub/requirements.txt)" pytest
+          cd k4OptHub
+          K4OPTHUB_GUIDES=../docs/hub "${RUNNER_TEMP}/pinned/bin/python" -m pytest --noconftest tests/test_readmes.py
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: docs
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  # Links to other sites, from the built site, daily and by hand. A job of its own: an external
+  # site that does not answer reports here and never holds up publishing.
+  links:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: github-pages
+
+      - run: mkdir site && tar -xf artifact.tar -C site
+
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress --root-dir "${{ github.workspace }}/site" "site/**/*.html"
+          fail: true
