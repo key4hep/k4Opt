@@ -12,7 +12,11 @@ first, and its outcome is written beside its directory last
 workspace, takes it.
 
 An attempt claimed already is another execution's (a batch system that started the job again
-after an eviction): the job then writes nothing and ends with :data:`CLAIMED`. A job sent
+after an eviction): the job then writes nothing and ends with :data:`CLAIMED`. An attempt the
+coordinator gave up before the job could write its outcome has one already, which says so: the
+job's is not written, and it ends with :data:`FENCED`. A worker that refuses the session where the
+job runs (another software environment) is no error of the task: the outcome says ``refused``,
+and the coordinator runs the task again elsewhere. A job sent
 SIGTERM (a batch system that evicts, cancels or times it out) stops its worker and every process
 group its task started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays
 without an outcome, which the coordinator takes for infrastructure. A process the task started in
@@ -38,14 +42,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import k4opt
+from k4opt.errors import K4OptError
 from k4opt.execution._attempts import ClaimedError, encode, publish_outcome
+from k4opt.execution._backends import Left
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
-from k4opt.execution._worker import SessionSpec
+from k4opt.execution._worker import Session, SessionSpec
 from k4opt.jsonio import publish
 
 CLAIMED = 3
 """The exit status of a job whose attempt was claimed already: it wrote nothing."""
+
+FENCED = 4
+"""The exit status of a job whose attempt the coordinator gave up before the job ended: its
+outcome was not written."""
 
 TERMINATED = 128 + signal.SIGTERM
 """The exit status of a job sent SIGTERM: what its task started was stopped, and it wrote no
@@ -98,7 +108,8 @@ def job_command(path: Path, python: str | None = None) -> list[str]:
 def run_job(path: Path) -> int:
     """Run the job in ``path``: claim its attempt, run its task in a worker process and write its
     outcome. Returns 0 once the outcome is written, :data:`CLAIMED` if the attempt was another
-    execution's, which wrote nothing here, and :data:`TERMINATED` if SIGTERM stopped it."""
+    execution's, which wrote nothing here, :data:`FENCED` if the coordinator gave the attempt up
+    first, and :data:`TERMINATED` if SIGTERM stopped it."""
     job = pickle.loads(path.read_bytes())
     assert isinstance(job, Job)
     spec = job.spec
@@ -117,7 +128,9 @@ def run_job(path: Path) -> int:
             backend.submit(spec, job.seen)  # claims the attempt before a worker is taken for it
             while not (completions := backend.wait(_POLL)):
                 pass
-            ((_, ended, observed),) = completions
+            ((_, left, observed),) = completions
+            assert not isinstance(left, Left)  # a worker of this process sends what it left
+            ended = left
         except ClaimedError:
             return CLAIMED
         except _Terminated:
@@ -127,10 +140,47 @@ def run_job(path: Path) -> int:
         finally:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup itself runs to its end
             backend.close()
-        publish_outcome(job.root, directory, attempt, encode(spec, ended, observed))
+        try:
+            publish_outcome(job.root, directory, attempt, encode(spec, ended, observed))
+        except FileExistsError:  # given up by the coordinator, which wrote so first
+            return FENCED
         return 0
     finally:
         signal.signal(signal.SIGTERM, previous)
+
+
+_PROBE = (
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "from k4opt.execution._job import probe; sys.exit(probe(sys.argv[2]))"
+)
+
+
+def write_probe(path: Path, session: SessionSpec) -> None:
+    """Write what :func:`probe` checks, the ``session`` every job runs, to ``path``, readable by
+    its owner alone, never over another file."""
+    publish(path, pickle.dumps(session), private=True)
+
+
+def probe_command(path: Path, python: str | None = None) -> list[str]:
+    """The command that checks, with this k4opt, whether the session in ``path``
+    (:func:`write_probe`) could run where it runs: as :func:`job_command` would run a job there."""
+    return [python or sys.executable, "-P", "-c", _PROBE, str(_HOME), str(path)]
+
+
+def probe(path: str) -> int:
+    """Set up the session in the file ``path`` as a job's worker would, and say why it cannot run
+    here, if it cannot: 0 if it can, 1 (and why, on standard error) if not."""
+    session = pickle.loads(Path(path).read_bytes())
+    assert isinstance(session, SessionSpec)
+    try:
+        Session.of(session)
+    except Exception as exc:
+        print(
+            str(exc) if isinstance(exc, K4OptError) else f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 def main(argv: Sequence[str]) -> int:

@@ -8,7 +8,8 @@ run directory alone (a worker keeps the environment it started with): ``mark`` w
 first, ``await`` waits until each file of a list exists, ``allocate`` holds that many MiB for a
 moment, ``print`` prints that text to stdout and stderr, ``raise`` raises a
 ``ValueError`` with that text, ``contract`` an ``EvaluationContractError``, ``kill`` sends its
-own process SIGKILL, ``stall`` writes the start of an answer to the coordinator and never
+own process SIGKILL (only the first time if ``once`` names a file, which it then creates),
+``crash`` crashes it (SIGSEGV), ``stall`` writes the start of an answer to the coordinator and never
 the rest, ``sleep`` sleeps that many seconds, ``ignore_term`` ignores SIGTERM first (so that only
 SIGKILL ends it), ``child`` starts a ``sleep`` program that would outlive it, writing its pid to
 that file, ``setenv`` sets the variables it maps in its process. Under the key ``init``,
@@ -96,8 +97,15 @@ class WorkerProbe(Evaluator):
             raise ValueError(told["raise"])
         if "contract" in told:
             raise EvaluationContractError(told["contract"])
+        if "kill" in told and "once" in told:
+            try:
+                Path(told["once"]).touch(exist_ok=False)
+            except FileExistsError:
+                told = {key: value for key, value in told.items() if key != "kill"}
         if "kill" in told:
             os.kill(os.getpid(), signal.SIGKILL)
+        if "crash" in told:
+            os.kill(os.getpid(), signal.SIGSEGV)
         if "stall" in told:  # the header of an answer whose rest never comes, then nothing
             answers = int(sys.argv[2])  # the worker's end of its socket (``_worker.main``)
             os.write(answers, struct.pack("!i", 1000))

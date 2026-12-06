@@ -132,7 +132,7 @@ def test_an_outcome_is_plain_json_and_written_once(tmp_path: Path) -> None:
     encoded = encode(STAGE_SPEC, stage_outcome(), Observations())
     publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
     path = tmp_path / DIRECTORY / "attempts" / f"{attempt}.outcome.json"
-    assert json.loads(path.read_text())["schema"] == "k4opt.outcome/2"
+    assert json.loads(path.read_text())["schema"] == "k4opt.outcome/3"
     with pytest.raises(FileExistsError):
         publish_outcome(tmp_path, DIRECTORY, attempt, encoded)
 
@@ -208,7 +208,7 @@ def test_an_outcome_of_another_attempt_is_refused_before_it_is_read(other: TaskS
         held = encode(other, ended, Observations())
         with pytest.raises(RunError, match="an outcome of another attempt"):
             decode(held, STAGE_SPEC)
-    with pytest.raises(RunError, match=r"no k4opt\.outcome/2"):
+    with pytest.raises(RunError, match=r"no k4opt\.outcome/3"):
         decode({**encode(STAGE_SPEC, stage_outcome(), Observations()), "schema": "x"}, STAGE_SPEC)
 
 

@@ -48,6 +48,7 @@ from k4opt.execution import (
 from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
 from k4opt.execution._tasks import TaskOutcome, TaskSpec
+from k4opt.execution.errors import UnexplainedLossError
 from k4opt.frozen import FrozenMap
 from k4opt.problem import CandidateError, Criteria, Objective, Statistics, load_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
@@ -394,7 +395,7 @@ def test_an_output_that_overlaps_a_candidate_under_way_is_refused(
     def submitting(self: Any, spec: TaskSpec, seen: Any) -> Any:
         if spec.task.id == GEOMETRY and len(taken) < 2:
             held.append((spec, seen))
-            return _backends.Handle(spec.workspace, spec.task.id)
+            return _backends.Handle(spec.workspace, spec.task.id, spec.attempt)
         return submit(self, spec, seen)
 
     def waiting(self: Any, timeout: float) -> Any:
@@ -710,18 +711,73 @@ def test_an_exception_that_cannot_be_rebuilt_is_raised_as_a_task_error() -> None
     assert isinstance(error.__cause__, _worker.RemoteTraceback)
 
 
+_KILLS: dict[str, tuple[str, str]] = {
+    # what is killed: (who is told, and how), and what the loss says
+    "ddsim": ("ddsim", "its program was killed by SIGKILL"),
+    "the worker during ddsim": ("ddsim-parent", "died (killed by SIGKILL)"),
+    "the worker during an evaluation": ("probe", "died (killed by SIGKILL)"),
+}
+
+
+def _kill(monkeypatch: pytest.MonkeyPatch, marks: Path, killed: str, once: Path | None) -> None:
+    """Have ``killed`` killed like the kernel's OOM killer does, every time, or the first time
+    alone if ``once`` is a file not made yet."""
+    who, _ = _KILLS[killed]
+    first = {} if once is None else {"once": str(once)}
+    if who == "probe":
+        stack.install(monkeypatch, marks)
+        probe(monkeypatch, **{"a.p": {"kill": True, **first}})
+        return
+    kill = "self" if who == "ddsim" else "parent"
+    extra = {} if kill == "self" else {"sleep": 600}
+    stack.install(monkeypatch, marks, **{"a.gamma": {"kill": kill, **extra, **first}})
+    probe(monkeypatch)
+
+
 @pytest.mark.parametrize("observe", ["none", "files"])
 @pytest.mark.parametrize("workers", [1, 2])
-@pytest.mark.parametrize(
-    ("killed", "required", "status", "message"),
-    [
-        ("ddsim", True, "failed", "ddsim was killed by SIGKILL (out of memory?"),
-        ("the worker during ddsim", True, "failed", "died (killed by SIGKILL)"),
-        ("the worker during an evaluation", True, "failed", "died (killed by SIGKILL)"),
-        ("the worker during an evaluation", False, "valid", None),
-    ],
-)
-def test_a_process_killed_like_the_oom_killer_does_fails_its_task_and_leaves_nothing_behind(
+@pytest.mark.parametrize("killed", list(_KILLS))
+def test_a_process_killed_from_outside_once_runs_again_as_a_new_attempt(
+    tmp_path: Path,
+    doc: dict[str, Any],
+    marks: Path,
+    session_of: Opener,
+    monkeypatch: pytest.MonkeyPatch,
+    killed: str,
+    workers: int,
+    observe: Observation,
+) -> None:
+    # the kernel's OOM killer, or anyone, killing what ran the task says nothing about the
+    # candidate: the attempt is lost, and the task runs again as a new one, which the record
+    # names with the lost one beside it
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+    _kill(monkeypatch, marks, killed, tmp_path / "killed-once")
+    session = session_of(workers, problem, observe)
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    summary = verified(outcome)
+    task = (
+        summary["samples"]["gamma"]["evaluations"]["p"]
+        if "evaluation" in killed
+        else summary["samples"]["gamma"]["stages"]["simulation"]
+    )
+    (lost,) = task["lost"]
+    assert lost["cause"] == "unexplained" and _KILLS[killed][1] in lost["message"]
+    assert lost["attempt"] != task["attempt"]
+    assert task["ran"]["host"]
+    directory = (
+        "samples/gamma/evaluators/p" if "evaluation" in killed else "samples/gamma/simulation"
+    )
+    left = json.loads(
+        (outcome.run_dir / directory / "attempts" / f"{lost['attempt']}.outcome.json").read_text()
+    )
+    assert left["abandoned"]["cause"] == "unexplained"  # given up: nothing of it is ever taken
+    assert eventually(lambda: not any(alive(pid) for pid in stack.started(marks).values()))
+
+
+@pytest.mark.parametrize("required", [True, False])
+@pytest.mark.parametrize("killed", list(_KILLS))
+def test_a_process_always_killed_from_outside_stops_its_candidate_without_a_record(
     tmp_path: Path,
     doc: dict[str, Any],
     marks: Path,
@@ -729,46 +785,49 @@ def test_a_process_killed_like_the_oom_killer_does_fails_its_task_and_leaves_not
     monkeypatch: pytest.MonkeyPatch,
     killed: str,
     required: bool,
-    status: str,
-    message: str | None,
-    workers: int,
-    observe: Observation,
 ) -> None:
-    # with one worker as with several: the crash of an evaluator, or the kernel's OOM killer,
-    # fails its task, never the session that coordinates the candidates; observed or not
+    # no verdict without evidence: a task whose every attempt is killed from outside never
+    # fails, not even a diagnostic; its candidate stops without a record, for its caller to
+    # evaluate again, and the session goes on
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",), required=required)
-    told: dict[str, Any] = {
-        "ddsim": {"a.gamma": {"kill": "self"}},
-        "the worker during ddsim": {"a.gamma": {"kill": "parent", "sleep": 600}},
-    }.get(killed, {})
-    stack.install(monkeypatch, marks, **told)
-    probe(monkeypatch, **({"a.p": {"kill": True}} if "evaluation" in killed else {}))
-    session = session_of(workers, problem, observe)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert outcome.candidate.status == status
-    summary = verified(outcome)  # a complete record of what happened, on disk
-    failed = (
-        summary["samples"]["gamma"]["evaluations"]["p"]
-        if "evaluation" in killed
-        else summary["samples"]["gamma"]["stages"]["simulation"]
-    )
-    assert failed["status"] == "failed"
-    reason = (
-        "died (killed by SIGKILL)" if "worker" in killed else "killed by SIGKILL (out of memory?"
-    )
-    assert reason in failed["message"]
-    if "evaluation" not in killed:  # what ddsim wrote so far stays referenced
-        assert {"stdout", "stderr"} <= failed["logs"].keys()
-        assert all((outcome.run_dir / log).is_file() for log in failed["logs"].values())
-    if message is not None:
-        assert message in (outcome.candidate.message or "")
-    else:  # a diagnostic: recorded, without deciding the candidate
-        assert summary["diagnostics"][0]["task"] == "gamma/p"
+    _kill(monkeypatch, marks, killed, None)
+    session = session_of(2, problem)
+    with pytest.raises(UnexplainedLossError, match="attempt 3; the 2 before it lost too") as raised:
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert _KILLS[killed][1] in str(raised.value)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
     assert eventually(lambda: not any(alive(pid) for pid in stack.started(marks).values()))
-    # the next candidate runs as if nothing happened, in a new worker where one died
     again = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert again.candidate.status == "valid", again.candidate.message
-    verified(again)
+
+
+@pytest.mark.parametrize("crashed", ["ddsim", "the worker during an evaluation"])
+def test_a_process_that_crashes_on_its_own_fails_its_task(
+    tmp_path: Path,
+    doc: dict[str, Any],
+    session_of: Opener,
+    monkeypatch: pytest.MonkeyPatch,
+    crashed: str,
+) -> None:
+    # a crash signal is the code's own: its task fails, recorded, as an exit status would
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+    if crashed == "ddsim":
+        stack.install(monkeypatch, **{"a.gamma": {"crash": True}})
+        probe(monkeypatch)
+    else:
+        stack.install(monkeypatch)
+        probe(monkeypatch, **{"a.p": {"crash": True}})
+    session = session_of(2, problem)
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert outcome.candidate.status == "failed"
+    summary = verified(outcome)
+    task = (
+        summary["samples"]["gamma"]["stages"]["simulation"]
+        if crashed == "ddsim"
+        else summary["samples"]["gamma"]["evaluations"]["p"]
+    )
+    assert task["status"] == "failed" and "SIGSEGV" in task["message"]
+    assert "lost" not in task
 
 
 def test_a_worker_that_died_while_idle_is_replaced_without_failing_a_task(
@@ -781,65 +840,6 @@ def test_a_worker_that_died_while_idle_is_replaced_without_failing_a_task(
     assert eventually(lambda: not alive(idle))
     outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
-
-
-@pytest.mark.parametrize("workers", [1, 2])
-def test_workers_that_keep_dying_on_one_task_stop_its_candidates(
-    tmp_path: Path,
-    doc: dict[str, Any],
-    session_of: Opener,
-    monkeypatch: pytest.MonkeyPatch,
-    workers: int,
-) -> None:
-    # isolation fails a task whose worker died, workers times in a row; the next death stops
-    # its candidate: with the one worker of k4opt optimize, the second (and the study with it)
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    stack.install(monkeypatch)
-    probe(monkeypatch, p={"kill": True})
-    requests = [RunRequest({RADIUS: 450.0}, tmp_path / name, BOTH) for name in "abc"]
-    with session_of(workers, problem).evaluate_each(requests) as evaluations:
-        ended = [outcome for _, outcome in evaluations]
-    failed = [o for o in ended if isinstance(o, RunOutcome)]
-    stopped = [o for o in ended if isinstance(o, RunError)]
-    assert len(failed) == workers and all(o.candidate.status == "failed" for o in failed)
-    assert stopped and len(failed) + len(stopped) <= 3
-    assert f"{workers + 1} times in a row for p; fewer --workers?" in str(stopped[0])
-
-
-def test_the_deaths_of_one_binding_count_together_on_every_sample(
-    tmp_path: Path, doc: dict[str, Any], session_of: Opener, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # one implementation's code, and memory pressure, do not stop at a sample: deaths of p on
-    # gamma and on pion are one series, which stops a candidate after workers + 1 of them
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",), probed=("gamma", "pion"))
-    stack.install(monkeypatch)
-    probe(monkeypatch, p={"kill": True})
-    requests = [RunRequest({RADIUS: 450.0}, tmp_path / name, BOTH) for name in "ab"]
-    with session_of(2, problem).evaluate_each(requests) as evaluations:
-        ended = [outcome for _, outcome in evaluations]
-    stopped = [o for o in ended if isinstance(o, RunError)]
-    assert stopped and all("times in a row for p; fewer --workers?" in str(o) for o in stopped)
-    assert all(o.candidate.status == "failed" for o in ended if isinstance(o, RunOutcome))
-
-
-def test_a_binding_that_succeeds_on_one_sample_never_stops_candidates_dying_on_another(
-    tmp_path: Path, doc: dict[str, Any], session_of: Opener, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # every success of p ends a series of deaths, so p on gamma, which always dies, fails its
-    # task in each candidate (a diagnostic here) and never stops the session's candidates
-    problem = write_problem(
-        tmp_path / "probe.yaml", doc, ("p",), required=False, probed=("gamma", "pion")
-    )
-    stack.install(monkeypatch)
-    probe(monkeypatch, **{"gamma/p": {"kill": True}})
-    session = session_of(2, problem)
-    for name in "abcd":  # one after another: never three deaths of p without a success between
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / name, statistics(session.spec))
-        assert outcome.candidate.status == "valid", outcome.candidate.message
-        (diagnostic,) = verified(outcome)["diagnostics"]
-        assert (
-            diagnostic["task"] == "gamma/p" and "died (killed by SIGKILL)" in diagnostic["message"]
-        )
 
 
 # --- stopping ---------------------------------------------------------------------------------

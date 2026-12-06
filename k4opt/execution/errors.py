@@ -16,3 +16,41 @@ class ProvenanceError(RunError):
     code or an evaluator's, or a file a task made, changed since it was identified; or a
     candidate's geometry is not the one the session resolved. Nothing is recorded for the
     candidate, and an optimizer stops: no later record could be trusted either."""
+
+
+class OwnedError(RunError):
+    """Another coordinator works on the run directory, or one that ended without releasing it:
+    nothing is evaluated there, which says nothing about the candidate."""
+
+
+class LostError(RunError):
+    """An attempt of a task ended without telling anything about the candidate: the machinery
+    that ran it, not the candidate, stopped it. It is never a result: the coordinator runs the
+    task again as a new attempt, as often as its backend allows, and an optimizer evaluates the
+    candidate again; nothing is recorded for the attempt that was lost. ``cause`` says which
+    kind of loss it is, its type rebuilding it from its message alone wherever it is read."""
+
+    cause = "unexplained"
+
+
+class InfrastructureLossError(LostError):
+    """The infrastructure ended the attempt, or lost what it left: a batch system evicted,
+    held or removed its job, lost track of it, or never ran it; its outcome is missing or cannot
+    be read."""
+
+    cause = "infrastructure"
+
+
+class UnexplainedLossError(LostError):
+    """Something k4opt did not cause and cannot attribute ended the attempt: its worker process
+    or the program it ran was killed from outside (SIGKILL, often the kernel short of memory,
+    SIGTERM, SIGHUP), or stopped answering. No evidence against the candidate."""
+
+    cause = "unexplained"
+
+
+class EnvironmentLossError(LostError):
+    """The attempt never ran: where it was to run does not run the session's software (another
+    environment, a recipe that failed there), so its worker refused it."""
+
+    cause = "environment"

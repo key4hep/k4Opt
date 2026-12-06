@@ -158,6 +158,12 @@ class RemoteTraceback(Exception):  # noqa: N818 - not an error of its own: a cau
         return f"\n{self.args[0]}" if self.args else ""
 
 
+class RefusedError(RunError):
+    """A worker process refused the session: it would not run as the session does (other k4opt
+    code, another software environment, evaluators that changed). Where the coordinator runs, the
+    session cannot work; where a job runs, that place cannot."""
+
+
 class TaskError(Exception):
     """An exception a task raised in a worker process that cannot be rebuilt in the coordinator:
     its type and message."""

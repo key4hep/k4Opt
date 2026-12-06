@@ -80,8 +80,9 @@ _ATTEMPT = re.compile(r"attempts/[0-9a-f]{16}")
 
 def scientific(summary: dict[str, Any], dropped: frozenset[str] = frozenset()) -> dict[str, Any]:
     """What a summary says of its candidate, without where and how fast it ran, nor how its
-    tasks were executed (its ``id``, ``run_dir``, times, peak memory, ``execution``, logs and the
-    attempts its tasks ran as), nor the keys ``dropped``; the run directory in a path reads
+    tasks were executed (its ``id``, ``run_dir``, times, peak memory, ``execution``, logs, the
+    attempts its tasks ran as, where they ran and those lost before them), nor the keys
+    ``dropped``; the run directory in a path reads
     ``<run>``, an attempt's directory ``attempts/<attempt>``."""
     gone = {
         "id",
@@ -91,6 +92,8 @@ def scientific(summary: dict[str, Any], dropped: frozenset[str] = frozenset()) -
         "log",
         "execution",
         "attempt",
+        "ran",
+        "lost",
         *dropped,
     }
 

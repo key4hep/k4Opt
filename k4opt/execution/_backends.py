@@ -9,14 +9,21 @@ holds nothing of a candidate but the place of its workspace, from :meth:`Backend
 
 :class:`InlineBackend` runs each task at once, in the caller's thread, one at a time.
 :class:`~k4opt.execution._process.ProcessBackend` runs each task in a worker process of this
-machine, as many at once as it has workers. Later backends (a batch system) keep the same
-contract.
+machine, as many at once as it has workers. :class:`~k4opt.execution._batch.BatchBackend` runs
+each as a job of a batch system (:mod:`k4opt.execution.batch`).
+
+Every task handed to a backend runs as one attempt (:attr:`Handle.attempt`), and every completion
+names the attempt it is of, so that the coordinator tells the attempt it waits for from one it gave
+up. A backend may lose an attempt: it then ends with a :class:`~k4opt.execution.errors.LostError`,
+which says nothing about the candidate, and the coordinator runs the task again as a new attempt, at
+most :attr:`Backend.retries` times. Canceling an attempt gives it up: the coordinator never accepts
+it, whether or not it still runs somewhere.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -29,14 +36,36 @@ from k4opt.problem.plan import Kind, TaskId
 
 @dataclass(frozen=True, slots=True)
 class Handle:
-    """A task handed to a backend: the task of the candidate whose workspace is ``workspace``."""
+    """An attempt handed to a backend: ``attempt`` of the task ``task`` of the candidate whose
+    workspace is ``workspace`` (``None`` for a task that writes nothing, which runs as no
+    attempt). ``job`` is what the backend knows it by, if anything (a batch system's job id):
+    provenance, not part of what tells attempts apart."""
 
     workspace: str
     task: TaskId
+    attempt: str | None = None
+    job: str | None = field(default=None, compare=False)
 
 
-type Completion = tuple[Handle, TaskOutcome | Exception, Observations]
-"""A task that ended: what it left behind, or the exception that stops its candidate."""
+class Left:
+    """What a backend gives for an attempt that ended where it ran, having written its outcome
+    beside its directory: the coordinator takes it from that file (:data:`LEFT`)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "LEFT"
+
+
+LEFT = Left()
+"""The attempt ended where it ran: its outcome is its file
+(:func:`~k4opt.execution._attempts.read_outcome`), which the coordinator reads."""
+
+
+type Completion = tuple[Handle, TaskOutcome | Exception | Left, Observations]
+"""An attempt that ended: what it left behind, :data:`LEFT` if that is in its outcome file, or the
+exception that stops its candidate (a :class:`~k4opt.execution.errors.LostError` if the attempt was
+lost)."""
 
 
 class Backend(Protocol):
@@ -44,15 +73,21 @@ class Backend(Protocol):
 
     ``capacity`` is how many slots the scheduler may keep busy with this backend, and
     :meth:`cost` how many a task holds that keeps ``cpus`` processors busy (its
-    :attr:`~k4opt.execution._work.TaskSpec.cpus`). A task is submitted only once the workspace of
-    its candidate is open; ``seen`` are the stats of the files the task's reads made, taken where
-    they were made. :meth:`wait` returns the tasks that ended, with what each left behind and the
-    stats of what it made, or the exception that stops its candidate. :meth:`cancel` returns
-    once none of the tasks given runs any more.
+    :attr:`~k4opt.execution._work.TaskSpec.cpus`). ``retries`` is how many new attempts of a task
+    the coordinator makes after it lost one. A task is submitted only once the workspace of its
+    candidate is open; ``seen`` are the stats of the files the task's reads made, taken where
+    they were made. :meth:`wait` returns the attempts that ended, each named by the handle
+    :meth:`submit` returned, with what it left behind and the stats of what it made, or the
+    exception that stops its candidate. :meth:`cancel` gives the attempts up: none of them is
+    reported any more, and each is stopped, or asked to stop, before it returns; one that still
+    runs somewhere can only fill its own attempt's directory, which nobody reads.
     """
 
     @property
     def capacity(self) -> int: ...
+
+    @property
+    def retries(self) -> int: ...
 
     def cost(self, cpus: int) -> int: ...
 
@@ -84,9 +119,10 @@ class InlineBackend:
     always evaluated a candidate: an evaluation creates its instance of the implementation
     ``bound`` to it, as in a worker process. A task that raises ends with the exception, as a
     worker's does: it is the task's completion, written as its attempt's outcome, and the
-    coordinator raises it again."""
+    coordinator raises it again. Nothing it runs is lost unless the coordinator is."""
 
     capacity = 1
+    retries = 0
 
     def __init__(self, context: SessionContext, bound: Mapping[TaskId, _Bound]) -> None:
         self._context = context
@@ -110,7 +146,7 @@ class InlineBackend:
             ended, observed = execute_task(self._context, spec, root, seen, bound)
         except Exception as exc:  # it ended, raising, as a worker's task can: an outcome too
             ended, observed = exc, Observations()
-        handle = Handle(spec.workspace, task)
+        handle = Handle(spec.workspace, task, spec.attempt)
         self._ended.append((handle, ended, observed))
         return handle
 

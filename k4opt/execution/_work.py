@@ -54,13 +54,15 @@ from k4opt.execution._tasks import (
     TaskOutcome,
     TaskSpec,
 )
-from k4opt.execution.errors import RunError
+from k4opt.execution.errors import RunError, UnexplainedLossError
 from k4opt.frozen import Json, thaw
 from k4opt.geometry import GeometryError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat, stat_of
 from k4opt.problem.contract import check_result
 from k4opt.problem.plan import GEOMETRY, Kind, TaskId
 from k4opt.problem.stages import stage_output
+from k4opt.program import crashed
+from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.software.observe import observe
@@ -371,6 +373,14 @@ def _stage(
     outcome, main = make_stage(
         stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
     )
+    returncode = outcome.provenance.get("returncode")
+    if isinstance(returncode, int) and not crashed(returncode):
+        # killed from outside (the kernel out of memory, a batch system): no verdict on the
+        # candidate; its logs stay in the attempt's directory, which nobody accepts
+        raise UnexplainedLossError(
+            f"{task.label}: its program {how_ended(returncode)}, which k4opt did not do; its "
+            f"logs are in {own}"
+        )
     if "argv" in outcome.provenance and own is not None:  # it ran a program
         declared = [*inputs.values(), *_declared(outcome.provenance), *stages.files().values()]
         summary, footprint, opened = observe(

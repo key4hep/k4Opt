@@ -16,8 +16,7 @@ import pytest
 
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
-from k4opt.execution._attempts import decode, read_outcome
-from k4opt.execution._backends import Completion, Handle
+from k4opt.execution._backends import LEFT, Completion, Handle
 from k4opt.execution._job import CLAIMED, TERMINATED, Job, job_command, write_job
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
@@ -66,10 +65,8 @@ class Jobs:
         self.files.append(path)
         done = subprocess.run(job_command(path), capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
-        held, _ = read_outcome(root, directory, spec.attempt)  # what the job left, alone
-        ended, observed = decode(held, spec)
-        handle = Handle(spec.workspace, spec.task.id)
-        self.ended.append((handle, ended, observed))
+        handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+        self.ended.append((handle, LEFT, Observations()))  # what the job left, alone, in its file
         return handle
 
     def wait(self, timeout: float) -> list[Completion]:
@@ -220,13 +217,8 @@ class Delivers(Jobs):
         path = root / PROBED / "attempts" / f"{spec.attempt}.outcome.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({**self.outcome, **self.forge}))
-        held, _ = read_outcome(root, PROBED, spec.attempt)
-        handle = Handle(spec.workspace, spec.task.id)
-        try:
-            ended, observed = decode(held, spec)
-        except RunError as exc:  # what a backend that checks it would hand back
-            ended, observed = exc, Observations()
-        self.ended.append((handle, ended, observed))
+        handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+        self.ended.append((handle, LEFT, Observations()))
         return handle
 
 

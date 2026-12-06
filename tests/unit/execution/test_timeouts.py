@@ -151,8 +151,8 @@ def test_what_a_task_started_is_stopped_with_it(
 def test_tasks_that_run_out_of_time_one_after_another_never_stop_the_session(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # unlike workers that die, a time limit reached is the candidate's: none of these counts
-    # toward the deaths in a row that stop a session (workers + 1 = 2 here)
+    # unlike a worker killed from outside, a time limit reached is the candidate's: each fails
+    # its task, recorded, and is never run again
     probe(monkeypatch, p={"sleep": 600})
     opened = session(evaluator=0.5)
     for name in "abcd":

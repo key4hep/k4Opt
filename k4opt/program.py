@@ -216,6 +216,29 @@ def tail(path: Path) -> str:
     return "\n".join(line.rstrip("\r\n") for line in lines)
 
 
+CRASHES = frozenset(
+    {
+        signal.SIGSEGV,
+        signal.SIGABRT,
+        signal.SIGBUS,
+        signal.SIGFPE,
+        signal.SIGILL,
+        signal.SIGSYS,
+        signal.SIGTRAP,
+    }
+)
+"""The signals a process gets from its own fault: a crash of its code, which fails its task. Any
+other signal came from outside (the kernel out of memory, a batch system, a person), which says
+nothing about the candidate."""
+
+
+def crashed(status: int) -> bool:
+    """Whether a process that ended with ``status`` (as :class:`subprocess.Popen` gives it) ended
+    by itself: an exit status, or a crash signal (:data:`CRASHES`); not if a signal from outside
+    killed it."""
+    return status >= 0 or -status in CRASHES
+
+
 def ended(returncode: int) -> str:
     """How a program that did not succeed ended, for a person: ``exited with status 3``, or
     ``was killed by SIGKILL`` for a negative status (a signal); a SIGKILL that k4opt did not
