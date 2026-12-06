@@ -17,19 +17,30 @@ Only the coordinator decides which attempt is the task's: it writes ``accepted.j
 task's directory (:func:`accept`), naming the attempt and the SHA-256 of its outcome. Records,
 the tasks that read a task's files and the stages that reuse its output know of the accepted
 attempt alone, and nothing is ever moved or renamed, so an attempt nobody accepted (an orphan,
-an execution that went on after it was given up) can only fill a directory nobody reads.
+an execution that went on after it was given up) can only fill a directory nobody reads. One
+coordinator at a time works on a run directory: it owns it (:class:`Owner`, ``owner.json``) from
+before its first task is handed out until its candidate ended, and an evaluation of the candidate
+again in the same directory removes the ``accepted.json`` an earlier one left
+(:func:`forget_accepted`), so that each names an attempt of the evaluation under way.
 
 An outcome is plain JSON, never a pickle: it may lie on storage others can write to, and reading
-it executes nothing. It holds the :class:`~k4opt.execution._tasks.TaskOutcome`, its files named in
-the candidate's workspace, and the :class:`~k4opt.execution._tasks.Observations` taken of what
-it made; or, for a task whose work raised, the exception's type, message and traceback, which
-the coordinator raises again as the k4opt error it was (:func:`decode`).
+it executes nothing. It names the attempt it is of (its workspace, task and attempt id), which
+:func:`decode` checks against the attempt's description before it reads anything else, and holds
+the :class:`~k4opt.execution._tasks.TaskOutcome`, its files named in the candidate's workspace,
+each in the attempt's own directory, and the :class:`~k4opt.execution._tasks.Observations` taken
+of what it made; or, for a task whose work raised, the exception's type, message and traceback,
+which the coordinator raises again as the k4opt error it was, if it is one of k4opt's errors
+already loaded: an outcome names a type, it never imports one.
+
+The stats of :class:`~k4opt.execution._tasks.Observations` (size, times, inode) hold only on the
+filesystem that took them: the coordinator and whatever runs an attempt must see the run
+directory on the same filesystem (one machine, or a shared filesystem), as they do today.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import importlib
 import json
 import os
 import secrets
@@ -42,19 +53,23 @@ from typing import Any
 
 from k4opt.errors import K4OptError
 from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
-from k4opt.execution._tasks import Observations, TaskOutcome
+from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json, thaw
 from k4opt.jsonio import publish, replace
-from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, TaskId
+from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId
 from k4opt.record.results import PeakMemory
 
 ACCEPTED = "accepted.json"
 """The file of a task's directory that names its accepted attempt; the coordinator's alone."""
 
-OUTCOME_SCHEMA = "k4opt.outcome/1"
-"""What an outcome file holds (:func:`encode`)."""
+OUTCOME_SCHEMA = "k4opt.outcome/2"
+"""What an outcome file holds (:func:`encode`): an outcome of ``k4opt.outcome/1`` named no
+attempt, and is never taken."""
+
+OWNER = "owner.json"
+"""The file of a run directory that names the coordinator working on it (:class:`Owner`)."""
 
 
 def new_attempt() -> str:
@@ -118,12 +133,13 @@ def read_outcome(root: Path, directory: str, attempt: str) -> tuple[dict[str, An
     return outcome, hashlib.sha256(data).hexdigest()
 
 
-def accept(root: Path, directory: str, task: TaskId, attempt: str, sha256: str) -> None:
+def accept(
+    root: Path, directory: str, task: TaskId, attempt: str, sha256: str, workspace: str
+) -> None:
     """Name ``attempt`` the accepted one of ``task``, whose directory is ``directory``, with the
-    SHA-256 of its outcome. The coordinator alone writes it, and only one coordinator works on a
-    run directory at a time: a later evaluation of the same candidate in the same directory (one
-    an interruption left without a record) accepts its own attempts in its place."""
-    accepted = {"task": task.label, "attempt": attempt, "outcome": sha256}
+    SHA-256 of its outcome and the ``workspace`` (the evaluation) it ran for. The coordinator
+    alone writes it, while it owns the run directory (:class:`Owner`)."""
+    accepted = {"task": task.label, "attempt": attempt, "outcome": sha256, "workspace": workspace}
     (root / directory).mkdir(parents=True, exist_ok=True)
     replace(root / directory / ACCEPTED, _text(accepted))
 
@@ -141,6 +157,141 @@ def accepted(root: Path, directory: str) -> str | None:
     return attempt
 
 
+def forget_accepted(root: Path, plan: Plan) -> None:
+    """Remove the ``accepted.json`` of every task of ``plan`` in the run directory ``root``: what
+    an earlier, interrupted evaluation of the candidate there accepted. The attempts stay; a
+    task of the evaluation under way that ends names its own, and one that does not (blocked,
+    reused) names none."""
+    for task in plan.tasks:
+        if task.directory is not None:
+            (root / task.directory / ACCEPTED).unlink(missing_ok=True)
+
+
+class OwnedError(RunError):
+    """Another coordinator works on the run directory, or one that ended without releasing it."""
+
+
+class Owner:
+    """The coordinator of the run directory ``root`` for the evaluation ``workspace``, from before
+    its first task is handed out until its candidate ended: ``owner.json`` there, created
+    exclusively, with who owns it, and removed when it ends (:meth:`release`).
+
+    A new run directory is created exclusively too, so that of two coordinators given the same
+    new one, one alone evaluates. One that an interrupted evaluation left (``again``) is taken
+    only if no ``owner.json`` names a coordinator still at work: one left by a process of this
+    host that no longer runs is taken over (moved aside, so that of two coordinators that find it
+    one alone takes it); any other is never taken, and the error says which file to remove once
+    nothing works on the directory."""
+
+    def __init__(self, root: Path, workspace: str) -> None:
+        self.root, self.workspace = root, workspace
+        self._held = False
+        self._created = False
+
+    @property
+    def path(self) -> Path:
+        return self.root / OWNER
+
+    def acquire(self, again: bool) -> None:
+        """Own the run directory, a new one unless ``again``. Raises :class:`OwnedError`."""
+        if not again:
+            try:
+                self.root.mkdir(parents=True)
+            except FileExistsError:
+                raise OwnedError(
+                    f"output {self.root} already exists; choose a new directory"
+                ) from None
+            except OSError as exc:
+                raise RunError(f"cannot make {self.root}: {exc.strerror or exc}") from None
+            self._created = True
+        try:
+            self._create()
+        except FileExistsError:
+            self._take_over()
+
+    def _create(self) -> None:
+        who = {
+            "workspace": self.workspace,
+            "host": socket.gethostname(),
+            "pid": os.getpid(),
+            "at": time.time(),
+        }
+        try:
+            descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            raise
+        except OSError as exc:
+            raise RunError(f"cannot create {self.path}: {exc.strerror or exc}") from None
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(_text(who))
+        except BaseException:
+            # an owner file without its owner would refuse every later evaluation there
+            self.path.unlink(missing_ok=True)
+            raise
+        self._held = True
+
+    def _take_over(self) -> None:
+        """Take the directory from an owner that left ``owner.json`` behind and no longer runs on
+        this host; raise :class:`OwnedError` for any other."""
+        who, gone = _owner(self.path)
+        if not gone:
+            raise OwnedError(
+                f"output {self.root} is in use: {self.path} names {who}. Once nothing works on "
+                f"it any more, remove {self.path} and evaluate again"
+            )
+        aside = self.path.with_name(f"{OWNER}.{secrets.token_hex(4)}.stale")
+        # one coordinator alone moves it; if another did first, the one that creates it next
+        # owns the directory
+        with contextlib.suppress(FileNotFoundError):
+            os.rename(self.path, aside)
+        try:
+            self._create()
+        except FileExistsError:
+            raise OwnedError(
+                f"output {self.root} is in use: another coordinator took it over just now"
+            ) from None
+
+    def release(self) -> None:
+        """Give the run directory up; one this owner created and nothing was written in is
+        removed again."""
+        if not self._held:
+            return
+        self._held = False
+        self.path.unlink(missing_ok=True)
+        if self._created:  # removed only if empty: nothing of the candidate was made
+            with contextlib.suppress(OSError):
+                self.root.rmdir()
+
+
+def _owner(path: Path) -> tuple[str, bool]:
+    """Who ``owner.json`` at ``path`` names, and whether it is known to be gone: a process of
+    this host that no longer runs."""
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+        host, pid = held["host"], held["pid"]
+    except FileNotFoundError:  # removed meanwhile: whoever owned it is gone
+        return "nobody", True
+    except (OSError, ValueError, KeyError, TypeError):
+        return "an unknown coordinator (the file cannot be read)", False
+    who = f"process {pid} on {host}"
+    if host != socket.gethostname() or not isinstance(pid, int) or isinstance(pid, bool):
+        return who, False
+    if _running(pid):
+        return f"{who}, which is still running", False
+    return f"{who}, which no longer runs", True
+
+
+def _running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # it runs, as another user
+        return True
+    return True
+
+
 def _text(value: Mapping[str, Any]) -> str:
     return json.dumps(value, indent=1, sort_keys=True, allow_nan=False) + "\n"
 
@@ -149,11 +300,12 @@ def _text(value: Mapping[str, Any]) -> str:
 
 
 def encode(
-    task: TaskId, ended: TaskOutcome | BaseException, observed: Observations
+    spec: TaskSpec, ended: TaskOutcome | BaseException, observed: Observations
 ) -> dict[str, Any]:
-    """What an attempt of ``task`` left, as plain JSON: its outcome and what was observed of the
-    files it made, or the exception its work raised."""
-    head: dict[str, Any] = {"schema": OUTCOME_SCHEMA, "task": _task(task)}
+    """What the attempt ``spec`` describes left, as plain JSON: the attempt it is of (its
+    workspace, task and attempt id), and its outcome and what was observed of the files it made,
+    or the exception its work raised."""
+    head: dict[str, Any] = {"schema": OUTCOME_SCHEMA} | _identity(spec)
     if isinstance(ended, BaseException):
         kind = type(ended)
         return head | {
@@ -166,16 +318,69 @@ def encode(
     return head | {"outcome": _outcome(ended), "observed": _observed(observed)}
 
 
-def decode(data: Mapping[str, Any]) -> tuple[TaskOutcome | Exception, Observations]:
-    """What :func:`encode` wrote: the outcome and observations, or the exception the work raised,
-    rebuilt as the k4opt error it was (any other as a
-    :class:`~k4opt.execution._worker.TaskError`), with its traceback as its cause."""
-    if "error" in data:
-        error = data["error"]
-        return _exception(str(error["type"]), str(error["message"]), str(error["traceback"])), (
-            Observations()
-        )
-    return _from_outcome(data["outcome"]), _from_observed(data["observed"])
+def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Exception, Observations]:
+    """What :func:`encode` wrote of the attempt ``spec`` describes: the outcome and observations,
+    or the exception the work raised, rebuilt as the k4opt error it was (any other as a
+    :class:`~k4opt.execution._worker.TaskError`), with its traceback as its cause.
+
+    Raises :class:`~k4opt.execution.RunError`, before anything of it is read, for an outcome of
+    another attempt (another task, attempt or workspace: another candidate's, an earlier
+    evaluation's), and for one whose files are not all in the attempt's own directory."""
+    label = spec.task.id.label
+    if data.get("schema") != OUTCOME_SCHEMA:
+        raise RunError(f"{label}: an outcome that is no {OUTCOME_SCHEMA}")
+    expected = _identity(spec)
+    named = {key: data.get(key) for key in expected}
+    if named != expected:
+        raise RunError(f"{label}: an outcome of another attempt ({named}), not of {expected}")
+    try:
+        if "error" in data:
+            error = data["error"]
+            return _exception(
+                str(error["type"]), str(error["message"]), str(error["traceback"])
+            ), Observations()
+        outcome = _from_outcome(data["outcome"])
+        observed = _from_observed(data["observed"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RunError(f"{label}: an outcome that cannot be read: {exc!r}") from None
+    _check_own(outcome, spec)
+    return outcome, observed
+
+
+def _identity(spec: TaskSpec) -> dict[str, Any]:
+    """What names the attempt ``spec`` describes: its workspace, task and attempt id."""
+    return {"workspace": spec.workspace, "task": _task(spec.task.id), "attempt": spec.attempt}
+
+
+def _check_own(outcome: TaskOutcome, spec: TaskSpec) -> None:
+    """Raise :class:`~k4opt.execution.RunError` unless ``outcome`` is of the task ``spec``
+    describes and every file it names lies in the attempt's own directory: none is another
+    attempt's, nor outside the workspace, except the output the caller gave the task (a file
+    supplied for a stage, a geometry given ready)."""
+    label = spec.task.id.label
+    if outcome.task != spec.task.id:
+        raise RunError(f"{label}: an outcome of {outcome.task.label}")
+    own = spec.own
+    assert own is not None  # an attempt is of a task that writes
+    given = {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+    named: list[tuple[str, Path | None]] = [("output", outcome.output)]
+    named += [(f"artifacts.{role}", path) for role, path in outcome.artifacts.items()]
+    named += [(f"made.{name}", made.path) for name, made in outcome.made.items()]
+    if outcome.result is not None:
+        named += [(f"result.{name}", path) for name, path in outcome.result.artifacts.items()]
+    for what, path in named:
+        if path is None or (what == "output" and path.is_absolute() and path in given):
+            continue
+        if not _inside(path, own):
+            raise RunError(f"{label}: its {what} {path} is not in its attempt's directory {own}")
+    if outcome.workdir is not None and outcome.workdir.as_posix() != own:
+        raise RunError(f"{label}: its directory {outcome.workdir} is not its attempt's, {own}")
+
+
+def _inside(path: Path, own: str) -> bool:
+    """Whether ``path``, relative to the workspace, names a file below ``own``."""
+    parts = path.parts
+    return not path.is_absolute() and ".." not in parts and Path(own) in path.parents
 
 
 def _task(task: TaskId) -> dict[str, Any]:
@@ -313,20 +518,34 @@ def _frozen(value: Mapping[str, Json]) -> FrozenMap[str, Json]:
 
 
 def _exception(kind: str, message: str, text: str) -> Exception:
-    """The exception of type ``kind`` (``module.Name``) with ``message``, if it is a k4opt error
-    that can be made from its message alone, else a :class:`TaskError`; its traceback as its
-    cause. Only k4opt's own classes are imported: an outcome names a type, it does not choose
+    """The exception of type ``kind`` (``module.Name``) with ``message``, if it is one of k4opt's
+    errors (:func:`_errors`) that can be made from its message alone, else a :class:`TaskError`;
+    its traceback as its cause. Nothing is imported: an outcome names a type, it does not choose
     code to run."""
-    module, _, name = kind.rpartition(".")
     error: Exception | None = None
-    if module == "k4opt" or module.startswith("k4opt."):
+    cls = _errors().get(kind)
+    if cls is not None:
         try:
-            cls = getattr(importlib.import_module(module), name)
-            if isinstance(cls, type) and issubclass(cls, K4OptError):
-                error = cls(message)
-        except Exception:  # any class that cannot be made so is a TaskError
+            error = cls(message)
+        except Exception:  # one that cannot be made so is a TaskError
             error = None
     if error is None:
         error = TaskError(f"{kind}: {message}")
     error.__cause__ = RemoteTraceback(text)
     return error
+
+
+def _errors() -> dict[str, type[K4OptError]]:
+    """k4opt's own errors, by ``module.Name``: every subclass of
+    :class:`~k4opt.errors.K4OptError` that a module of k4opt defines and that is loaded already.
+    The coordinator loads every component a task runs, so the errors a task raises are here; any
+    other is a :class:`TaskError`."""
+    found: dict[str, type[K4OptError]] = {}
+    pending: list[type[K4OptError]] = [K4OptError]
+    while pending:
+        cls = pending.pop()
+        module = cls.__module__
+        if module == "k4opt" or module.startswith("k4opt."):
+            found[f"{module}.{cls.__qualname__}"] = cls
+        pending.extend(cls.__subclasses__())
+    return found

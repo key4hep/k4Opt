@@ -14,13 +14,14 @@ from typing import Any
 
 import pytest
 
-from k4opt.execution import EvaluationSession, RunOutcome
+from k4opt.evaluation import EvaluationContractError
+from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import decode, read_outcome
 from k4opt.execution._backends import Completion, Handle
 from k4opt.execution._job import CLAIMED, Job, job_command, write_job
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
-from k4opt.execution._worker import SessionSpec
+from k4opt.execution._worker import RemoteTraceback, SessionSpec
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import accepted, scientific, tree_digest
@@ -30,6 +31,7 @@ from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
     classes_of,
+    probe,
     verified,
     write_problem,
 )
@@ -65,7 +67,7 @@ class Jobs:
         done = subprocess.run(job_command(path), capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
         held, _ = read_outcome(root, directory, spec.attempt)  # what the job left, alone
-        ended, observed = decode(held)
+        ended, observed = decode(held, spec)
         handle = Handle(spec.workspace, spec.task.id)
         self.ended.append((handle, ended, observed))
         return handle
@@ -197,3 +199,82 @@ def test_an_attempt_nobody_accepted_changes_no_record_and_is_never_reused(
         reused["path"] == f"samples/gamma/simulation/attempts/{simulated.name}/events.edm4hep.root"
     )
     assert os.path.exists(tmp_path / "a" / reused["path"])
+
+
+PROBED = "samples/gamma/evaluators/p"
+
+
+class Delivers(Jobs):
+    """:class:`Jobs` that, for the evaluation ``p``, delivers ``outcome`` as what its job left
+    instead of running it (a batch system that hands back the wrong job's file), changed by
+    ``forge`` first."""
+
+    outcome: dict[str, Any] | None = None
+    forge: dict[str, Any] = {}
+
+    def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
+        root = self.roots[spec.workspace]
+        if spec.task.directory != PROBED or self.outcome is None or root is None:
+            return super().submit(spec, seen)
+        assert spec.attempt is not None
+        path = root / PROBED / "attempts" / f"{spec.attempt}.outcome.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**self.outcome, **self.forge}))
+        held, _ = read_outcome(root, PROBED, spec.attempt)
+        handle = Handle(spec.workspace, spec.task.id)
+        try:
+            ended, observed = decode(held, spec)
+        except RunError as exc:  # what a backend that checks it would hand back
+            ended, observed = exc, Observations()
+        self.ended.append((handle, ended, observed))
+        return handle
+
+
+@pytest.mark.parametrize("forged", [False, True])
+def test_the_outcome_of_another_candidate_s_attempt_is_never_taken(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+    forged: bool,
+) -> None:
+    stack.install(monkeypatch)
+    session = opened(problem, sessions)
+    jobs = as_jobs(session, tmp_path / "jobs")
+    jobs.__class__ = Delivers
+    assert isinstance(jobs, Delivers)
+    evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    left = accepted(tmp_path / "a", PROBED).with_suffix(".outcome.json")
+    jobs.outcome = json.loads(left.read_text())
+
+    def forge(spec: TaskSpec, seen: Observations) -> Handle:  # names b's attempt, a's files
+        if spec.task.directory == PROBED:
+            jobs.forge = {"workspace": spec.workspace, "attempt": spec.attempt}
+        return Delivers.submit(jobs, spec, seen)
+
+    if forged:
+        monkeypatch.setattr(jobs, "submit", forge)
+    with pytest.raises(RunError) as raised:
+        evaluated(session, {RADIUS: 500.0}, tmp_path / "b")
+    expected = "not in its attempt's directory" if forged else "an outcome of another attempt"
+    assert expected in str(raised.value)
+    assert not (tmp_path / "b" / SUMMARY_NAME).exists()
+    assert not (tmp_path / "b" / PROBED / "accepted.json").exists()
+
+
+def test_an_error_raised_where_a_job_ran_reaches_the_coordinator_as_itself(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch, p={"contract": "the probe breaks its contract"})
+    session = opened(problem, sessions)
+    as_jobs(session, tmp_path / "jobs")
+    with pytest.raises(EvaluationContractError, match="the probe breaks its contract") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    # with the traceback the job wrote, from where the evaluator raised it
+    cause = raised.value.__cause__
+    assert isinstance(cause, RemoteTraceback) and "worker_probe.py" in str(cause)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()

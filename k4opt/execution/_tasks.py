@@ -15,7 +15,10 @@ of the problem, a file the caller supplied, the geometry's source) keeps its abs
 which the session identified by its content. The ``stat`` of a file (its size, times and inode)
 tells a rewritten file apart only on the filesystem that took it: it is an
 :class:`Observations`, handed along with the description by an executor that shares the
-filesystem, never part of what a task returns (:class:`TaskOutcome`).
+filesystem, never part of what a task returns (:class:`TaskOutcome`). A job
+(:mod:`k4opt.execution._job`) therefore runs where it sees the run directory on the
+coordinator's filesystem; one whose files are staged in and out would need portable identities
+(content hashes and relative paths) in place of these.
 
 What a task returns is portable in the same way; the coordinator turns it into the
 :class:`~k4opt.record.TaskResult` its records are assembled from

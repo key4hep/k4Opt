@@ -373,7 +373,8 @@ def _drive(
                 root, directory = run.workspace.root, task.directory
                 assert root is not None
                 assert directory is not None
-                accept(root, directory, task.id, spec.attempt, run.outcomes.pop(task.id))
+                sha256 = run.outcomes.pop(task.id)
+                accept(root, directory, task.id, spec.attempt, sha256, run.workspace.id)
         except Exception as exc:
             stop(run, exc)  # which ends the stages it ran for others
             return
@@ -464,29 +465,37 @@ def _drive(
 def _left(
     run: _Run, task: Task, ended: TaskOutcome | Exception, observed: Observations
 ) -> tuple[TaskOutcome | Exception, Observations]:
-    """What the attempt of ``task`` of ``run`` left, as the coordinator takes it: its outcome is
-    written beside the attempt's directory (:func:`~k4opt.execution._attempts.publish_outcome`),
-    unless what ran it wrote it there (a job), and read back, so that every task's outcome is one
-    any coordinator could take from the file alone. Raises :class:`~k4opt.execution.RunError` if
-    the file does not say what the task returned. A task that writes nothing (no attempt) is
-    taken as it ended; an exception is raised as itself, with the traceback it has here."""
+    """What the attempt of ``task`` of ``run`` left, as the coordinator takes it.
+
+    If what ran it wrote its outcome beside the attempt's directory (a job), that file is what the
+    coordinator takes: it must be of this very attempt and agree with what came back (an outcome
+    the same, or an exception for an exception, raised as the file says, with the traceback
+    the job wrote). Otherwise the coordinator writes it there
+    (:func:`~k4opt.execution._attempts.publish_outcome`) and reads it back, so that every task's
+    outcome is one any coordinator could take from the file alone; an exception is then raised
+    as itself, with the traceback it has here. Either way, an outcome whose files are not in the
+    attempt's own directory is refused. Raises :class:`~k4opt.execution.RunError`. A task that
+    writes nothing (no attempt) is taken as it ended."""
     spec = run.specs[task.id]
     root, directory = run.workspace.root, task.directory
     if spec.attempt is None or root is None or directory is None:
         return ended, observed
-    encoded = encode(task.id, ended, observed)
+    encoded = encode(spec, ended, observed)
     try:
         run.outcomes[task.id] = publish_outcome(root, directory, spec.attempt, encoded)
-    except FileExistsError:  # written where it ran: it must say what came back
+    except FileExistsError:  # written where it ran: the file is the attempt's outcome
         held, run.outcomes[task.id] = read_outcome(root, directory, spec.attempt)
-        if not same_json(held, encoded):
+        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+        failed = isinstance(taken, Exception)
+        if failed != isinstance(ended, Exception) or (not failed and not same_json(held, encoded)):
             raise RunError(
                 f"{task.id.label}: the outcome its attempt wrote is not what came back"
             ) from None
+        return taken, seen
     if isinstance(ended, Exception):
         return ended, observed
-    taken, seen = decode(encoded)
-    if isinstance(taken, Exception) or not same_json(encode(task.id, taken, seen), encoded):
+    taken, seen = decode(encoded, spec)
+    if isinstance(taken, Exception) or not same_json(encode(spec, taken, seen), encoded):
         raise RunError(f"{task.id.label}: its outcome does not hold what the task returned")
     return taken, seen
 

@@ -247,13 +247,22 @@ def _is_within(root: Path, path: Path) -> bool:
 
 
 def check_output_location(source_root: Path, output: str | os.PathLike[str]) -> Path:
-    """Validate the requested output directory and return it as an absolute path."""
+    """Validate the requested output directory and return it as an absolute path: it does not
+    exist yet, and it is outside the source tree (:func:`check_outside_source`)."""
     out = Path(os.path.abspath(os.fspath(output)))
     if out.exists() or out.is_symlink():
         raise MaterializationError(f"output {out} already exists; choose a new directory") from None
+    return check_outside_source(source_root, out)
+
+
+def check_outside_source(source_root: Path, output: str | os.PathLike[str]) -> Path:
+    """Raise :class:`MaterializationError` if the output directory ``output``, which may exist
+    already, is or would be inside the source tree, where its symlinks lead included; return it
+    as an absolute path."""
+    out = Path(os.path.abspath(os.fspath(output)))
     if _is_within(source_root, out) or out == source_root:
         raise MaterializationError(f"output {out} lies inside the source tree {source_root}")
-    ancestor = out.parent
+    ancestor = out  # itself, where it exists, else its nearest ancestor that does
     while not ancestor.exists():
         if ancestor.parent == ancestor:  # pragma: no cover - filesystem root always exists
             break

@@ -35,6 +35,7 @@ from k4opt.evaluation import (
     Scalar,
 )
 from k4opt.evaluation import with_defaults as evaluator_settings
+from k4opt.execution._attempts import Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
 from k4opt.execution._baseline import (
     Baseline,
@@ -66,7 +67,7 @@ from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
-from k4opt.geometry.materialize import check_output_location
+from k4opt.geometry.materialize import check_output_location, check_outside_source
 from k4opt.hashing import readable_identity
 from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
@@ -923,6 +924,9 @@ class EvaluationSession:
         backend: Backend = self._backend or InlineBackend(
             self._context, dict(self._binding.evaluations)
         )
+        # the owner of the run directory of each candidate under way, until it was published or
+        # its error given: no other coordinator works there meanwhile
+        owners: dict[str, Owner] = {}
 
         def pull() -> _Run | Wait | None:
             request = next(requests, _END)
@@ -933,9 +937,17 @@ class EvaluationSession:
             if not isinstance(request, RunRequest):  # the caller's mistake, not a candidate's
                 raise RunError(f"expected a RunRequest, got {type(request).__name__}")
             try:
-                return self._start(request, {run.workspace.root for run in runs.values()})
+                run = self._start(request, {run.workspace.root for run in runs.values()})
+                if run.prepared is not None:  # owned before any of its tasks is handed out
+                    owners[run.workspace.id] = _own(run, request.again)
+                return run
             except Exception as exc:  # before anything was created
                 return _Run(Workspace("", None), None, error=exc, request=request)
+
+        def release(run: _Run) -> None:
+            owner = owners.pop(run.workspace.id, None)
+            if owner is not None:
+                owner.release()
 
         driven = _drive(
             Scheduler(backend.capacity),
@@ -952,6 +964,7 @@ class EvaluationSession:
                 request = run.request
                 assert isinstance(request, RunRequest)
                 if run.error is not None:
+                    release(run)
                     yield request, run.error
                     continue
                 if run.rejected is not None:
@@ -962,12 +975,17 @@ class EvaluationSession:
                     outcome = publish(run, self._baseline, self._execution)
                 except Exception as exc:
                     self._reuse.withdraw(run.workspace.id)  # no record says where they come from
+                    release(run)
                     yield request, exc
                     continue
+                release(run)
                 self._reuse.published(run.workspace.id)
                 yield request, outcome
         finally:
-            driven.close()
+            driven.close()  # which stops the tasks of the candidates still under way
+            for owner in owners.values():
+                owner.release()
+            owners.clear()
             if backend is not self._backend:  # the session's workers serve its next evaluation
                 backend.close()
 
@@ -1002,10 +1020,13 @@ class EvaluationSession:
         )
         run_dir = Path(os.path.abspath(request.output))
         _check_output(run_dir, [root for root in under_way if root is not None], request.again)
-        if (
-            not request.again
-        ):  # never inside the geometry it copies: refused before anything is made
-            check_output_location(self._baseline.problem.source.root, run_dir / GEOMETRY.name)
+        # never inside the geometry it copies: refused before anything is made, an interrupted
+        # evaluation's directory too
+        source = self._baseline.problem.source.root
+        if request.again:
+            check_outside_source(source, run_dir / GEOMETRY.name)
+        else:
+            check_output_location(source, run_dir / GEOMETRY.name)
         return _Run(
             Workspace(str(uuid.uuid4()), run_dir),
             prepared,
@@ -1185,6 +1206,27 @@ def _memory_warning(binding: _Binding, workers: int | None) -> list[str]:
         f"{memory / 1024**3:.1f} GiB this process may use: a program the kernel kills for "
         "memory fails its stage; fewer --workers?"
     ]
+
+
+def _own(run: _Run, again: bool) -> Owner:
+    """Own the run directory of ``run`` (:class:`~k4opt.execution._attempts.Owner`), created now
+    unless ``again``: then what an earlier evaluation there accepted is forgotten, and each task
+    names the attempt of this one it ends with, or none."""
+    root = run.workspace.root
+    assert root is not None
+    assert run.prepared is not None
+    owner = Owner(root, run.workspace.id)
+    owner.acquire(again)
+    if again:
+        try:
+            # checked again now that no other coordinator can publish one here
+            if (root / SUMMARY_NAME).exists():
+                raise RunError(f"output {root} holds a record already; choose a new directory")
+            forget_accepted(root, run.prepared.plan)
+        except BaseException:
+            owner.release()
+            raise
+    return owner
 
 
 def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False) -> None:

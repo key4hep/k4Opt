@@ -15,8 +15,11 @@ An attempt claimed already is another execution's (a batch system that started t
 after an eviction): the job then writes nothing and ends with :data:`CLAIMED`.
 
 Run it as ``python -P -c ...`` the way :func:`job_command` writes it, so that the k4opt that
-runs it is the one the session runs. The job file is a pickle the coordinator wrote, readable by
-its owner alone: it is never read from where another could have written it.
+runs it is the one the session runs. The job sees the run directory where the coordinator sees
+it, on the same filesystem: the stats it observes of the files it makes, and those it checks of
+the files its reads made, hold only there (:class:`~k4opt.execution._tasks.Observations`). The
+job file is a pickle the coordinator wrote, readable by its owner alone: it is never read from
+where another could have written it.
 """
 
 from __future__ import annotations
@@ -97,7 +100,7 @@ def run_job(path: Path) -> int:
         ended = exc
     finally:
         backend.close()
-    publish_outcome(job.root, directory, attempt, encode(spec.task.id, ended, observed))
+    publish_outcome(job.root, directory, attempt, encode(spec, ended, observed))
     return 0
 
 

@@ -588,20 +588,39 @@ in `attempts/`, the attempt leaves:
 
 - `<attempt>.claim`, made before anything of it runs: a second execution of the same attempt (a
   batch system that starts a job again) finds it and writes nothing;
-- `<attempt>.outcome.json`, what the task ended with, as plain JSON: its status and message, the
-  files it made with their sizes and SHA-256, an evaluation's measurements; written last, and
-  never over another.
+- `<attempt>.outcome.json`, what the task ended with, as plain JSON: the evaluation, task and
+  attempt it is of, its status and message, the files it made with their sizes and SHA-256, an
+  evaluation's measurements, or the error it raised; written last, and never over another.
 
 The session alone decides which attempt is the task's: it writes `accepted.json` in the task's
-directory, naming the attempt and the SHA-256 of its outcome, and the record names the same
-attempt (`attempt`) and only files inside it. The tasks that read a task's files, the stages
-that reuse its output and every reader of the record know of the accepted attempt alone. Nothing
-is moved, renamed or deleted: an attempt that was not accepted (that of a candidate an
-interruption stopped) stays where it is, and nothing reads it.
+directory, naming the attempt, the SHA-256 of its outcome and the evaluation it ran for, and the
+record names the same attempt (`attempt`) and only files inside it. It takes an outcome only if
+it is of the very attempt it handed out, and only if every file it names is inside that attempt's
+directory: the outcome of another candidate, or of another attempt of the same task, stops the
+candidate. The tasks that read a task's files, the stages that reuse its output and every reader
+of the record know of the accepted attempt alone. No attempt is moved, renamed or deleted: one
+that was not accepted (that of a candidate an interruption stopped) stays where it is, and
+nothing reads it.
 
-An outcome holds all the session takes of its task, so an attempt can run wherever the run
-directory is, in another process or on another machine, from the task's description alone, and
-leave the outcome a worker of the session would have left.
+One session at a time works on a run directory. It creates `<output>` itself, and holds
+`<output>/owner.json` (its host and process) from before the first task is handed out until the
+candidate's record is written or the candidate stopped; another session given the same directory
+meanwhile is refused. A study that resumes a trial an interruption left without a record
+evaluates it again in the same directory: the `accepted.json` the interrupted evaluation left are
+removed first, so that each names an attempt of the new evaluation, or none for a task that did
+not run. An `owner.json` left by a session that was killed is taken over by the next one on the
+same host if that process no longer runs; on another host the error says which file to remove
+once nothing works there any more. A directory inside the geometry's source tree is refused for
+a resumed evaluation as for a new one.
+
+An outcome holds all the session takes of its task, so an attempt can run in another process,
+from the task's description alone, and leave the outcome a worker of the session would have
+left. It must see the run directory on the same filesystem as the session, though, as it does on
+one machine or on a shared filesystem: what a task observed of the files it made (their size,
+times and inode, so that a later change is noticed without hashing them again) holds only on the
+filesystem that observed it, and a geometry copied elsewhere, though byte for byte the same,
+counts as changed. Running attempts where files are staged in and out needs portable identities
+(SHA-256 and relative paths) in their place.
 
 ### Values in files of a stage
 
