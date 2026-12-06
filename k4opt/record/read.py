@@ -58,6 +58,8 @@ from k4opt.problem.models import (
     essential,
 )
 from k4opt.problem.plan import (
+    ATTEMPT_ID,
+    ATTEMPTS,
     GEOMETRY,
     Judging,
     Kind,
@@ -339,7 +341,19 @@ def _in_run(value: object, directory: str | None, where: str) -> str:
         raise RecordError(f"{where}: {text!r} is not a plain path relative to the run directory")
     if directory is None or path == PurePosixPath(directory) or not path.is_relative_to(directory):
         raise RecordError(f"{where}: {text!r} is not in the task's own directory {directory!r}")
+    if not _is_attempt(directory) and path.relative_to(directory).parts[0] == ATTEMPTS:
+        # a task named without its attempt: a record from before tasks ran in attempts, whose
+        # files are never in one; one of an attempt must name it, and is checked against it
+        raise RecordError(
+            f"{where}: {text!r} is a file of an attempt, but the task names no attempt"
+        )
     return text
+
+
+def _is_attempt(directory: str) -> bool:
+    """Whether ``directory`` is an attempt's own (``<task directory>/attempts/<attempt>``)."""
+    parts = PurePosixPath(directory).parts
+    return len(parts) >= 3 and parts[-2] == ATTEMPTS and bool(ATTEMPT_ID.fullmatch(parts[-1]))
 
 
 def _own(directory: str | None, attempt: object, where: str) -> str | None:
@@ -347,6 +361,8 @@ def _own(directory: str | None, attempt: object, where: str) -> str | None:
     ``attempt`` it ran as (:func:`~k4opt.problem.plan.attempt_directory`), where its files must
     be; a record made before tasks ran in attempts names none, and the task's directory is its
     own."""
+    if attempt is not None and directory is None:
+        raise RecordError(f"{where}: attempt {attempt!r}, but the task has no directory to run in")
     if attempt is None or directory is None:
         return directory
     if not isinstance(attempt, str):
@@ -637,8 +653,6 @@ def _evaluations(
         ran_in = _own(directory, entry.get("attempt"), where)
         if workdir not in (None, ran_in):
             raise RecordError(f"{where}: workdir {workdir!r}, but its directory is {ran_in!r}")
-        if entry.get("log") is not None:  # what its worker printed, in the attempt it ran as
-            _in_run(entry.get("log"), ran_in, f"{where}: log")
         # a valid or invalid evaluation was called, in its directory, but for a diagnostic whose
         # check() rejected the candidate: invalid, and not run (a required one rejects it)
         called = fragment.status == Status.VALID or (
@@ -650,6 +664,8 @@ def _evaluations(
             )
         if workdir is None and fragment.status == Status.INVALID:
             _check_declined(entry, fragment, where)
+        if entry.get("log") is not None:  # what its worker printed, in the attempt it ran as
+            _in_run(entry.get("log"), ran_in, f"{where}: log")
         files = _files(entry.get("artifacts"), task, workdir, f"{where}: artifacts", hashed=True)
         if fragment.status == Status.BLOCKED and workdir is not None:
             raise RecordError(f"{where}: it is blocked, so it was never called, yet has a workdir")

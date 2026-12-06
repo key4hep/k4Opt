@@ -290,3 +290,31 @@ def test_a_record_whose_evaluation_log_is_another_attempt_s_is_refused(
     spec = load_problem(Path(summary["problem"]["path"]))
     with pytest.raises(RecordError, match=r"log: .* is not in the task's own directory"):
         CheckedRecord.from_summary(spec, summary)
+
+
+def test_a_record_that_names_files_of_an_attempt_without_naming_it_is_refused(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
+    summary = verified(ran)
+    spec = load_problem(Path(summary["problem"]["path"]))
+    # its attempt left out, and its output an attempt nobody accepted: the check against the
+    # attempt is not bypassed, since a task named without one has no file in any attempt
+    simulated = summary["samples"]["gamma"]["stages"]["simulation"]
+    del simulated["attempt"]
+    events = simulated["outputs"]["events"]
+    events["path"] = f"samples/gamma/simulation/attempts/{'f' * 16}/events.edm4hep.root"
+    with pytest.raises(RecordError, match="is a file of an attempt, but the task names no attempt"):
+        CheckedRecord.from_summary(spec, summary)
+
+
+def test_an_attempt_of_a_task_without_a_directory_is_refused() -> None:
+    from k4opt.record.read import _own
+
+    assert _own("samples/gamma/simulation", None, "x") == "samples/gamma/simulation"  # legacy
+    with pytest.raises(RecordError, match="has no directory to run in"):
+        _own(None, "a" * 16, "x")

@@ -221,7 +221,8 @@ def _geometry(
     if work.given is not None:
         # every simulation of every sample reads these files: watched like what a stage made
         tree = Tree.of(own) if own is not None and own.is_dir() else None
-        given = portable(work.given, root)
+        # an input the caller gave: named by its absolute path, even inside the workspace
+        given = Path(os.path.abspath(work.given))
         outcome = TaskOutcome(task, DONE, output=given, elapsed_seconds=_since(began))
         return outcome, Observations(tree=None if tree is None else tree.stats)
     source, catalog = context.source, context.catalog

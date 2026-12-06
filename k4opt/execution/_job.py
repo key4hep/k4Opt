@@ -14,8 +14,11 @@ workspace, takes it.
 An attempt claimed already is another execution's (a batch system that started the job again
 after an eviction): the job then writes nothing and ends with :data:`CLAIMED`. A job sent
 SIGTERM (a batch system that evicts, cancels or times it out) stops its worker and every process
-its task started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays without
-an outcome, which the coordinator takes for infrastructure.
+group its task started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays
+without an outcome, which the coordinator takes for infrastructure. A process the task started in
+a session of its own (``setsid``, ``start_new_session=True``) is in none of those groups and is
+not stopped: evaluators must not start one, and a batch backend contains a job's whole process
+tree itself.
 
 Run it as ``python -P -c ...`` the way :func:`job_command` writes it, so that the k4opt that
 runs it is the one the session runs. The job sees the run directory where the coordinator sees

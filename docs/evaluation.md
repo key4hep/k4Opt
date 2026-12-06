@@ -690,7 +690,11 @@ the problem's `timeout:` for every evaluation and stage without one of its own;
 [problem](problem.md#time-limits)). An evaluation that takes longer, its instance's creation
 included, is stopped with the worker process that runs it (SIGTERM, then SIGKILL, and every
 process it started), fails with what it printed kept in `evaluator.log`, and its candidate is
-`failed`; the worker is replaced. Only a worker process can be stopped so: a session that
+`failed`; the worker is replaced. "Every process it started" means every process in the worker's
+process groups: a program an evaluator starts keeps its group by default, and is stopped with it.
+One started in a session of its own (`start_new_session=True`, `setsid`, a daemon) is out of
+k4opt's reach and keeps running: an evaluator must not start one. The same holds when a job is
+cancelled ([execution](execution.md#attempts)). Only a worker process can be stopped so: a session that
 evaluates inline refuses to evaluate a problem that limits its evaluations (it still checks
 candidates, `k4opt evaluate --dry-run`). `check` has no time limit (it runs in the session's
 own process), which is why it must stay an inexpensive check of the request.

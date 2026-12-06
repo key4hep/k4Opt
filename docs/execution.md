@@ -622,7 +622,10 @@ one's home) works as any other.
 
 A job (`k4opt.execution._job`) sent SIGTERM, as a batch system evicts, cancels or times out a
 job, stops its worker and every process its task started before it ends, and writes no outcome:
-the session takes the attempt for one that never ended.
+the session takes the attempt for one that never ended. "Every process" is every process in the
+worker's process groups: a program a task starts in a session of its own (`setsid`,
+`start_new_session=True`, a daemon) is not stopped, and an evaluator must not start one. A batch
+backend will contain a job's whole process tree on its own.
 
 An outcome holds all the session takes of its task, so an attempt can run in another process,
 from the task's description alone, and leave the outcome a worker of the session would have

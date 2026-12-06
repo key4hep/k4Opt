@@ -1236,12 +1236,8 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
     a candidate ``under_way`` (which its geometry may not have made yet), nor inside or around
     one, and it is not inside the run directory of a recorded candidate. Each is compared where
     its symlinks lead (:func:`os.path.realpath`); ``run_dir`` itself is created as given."""
-    left = again and not run_dir.is_symlink() and run_dir.is_dir()
-    if left and (run_dir / SUMMARY_NAME).exists():
-        raise RunError(f"output {run_dir} holds a record already; choose a new directory")
-    if (run_dir.exists() or run_dir.is_symlink()) and not left:
-        raise RunError(f"output {run_dir} already exists; choose a new directory")
     real = Path(os.path.realpath(run_dir))
+    # first: a candidate under way owns its directory, and those above it, from its start
     for root in under_way:
         other = Path(os.path.realpath(root))
         if real == other:
@@ -1251,6 +1247,11 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
                 f"output {run_dir} overlaps {root}, the run directory of a candidate under way; "
                 "choose a separate directory"
             )
+    left = again and not run_dir.is_symlink() and run_dir.is_dir()
+    if left and (run_dir / SUMMARY_NAME).exists():
+        raise RunError(f"output {run_dir} holds a record already; choose a new directory")
+    if (run_dir.exists() or run_dir.is_symlink()) and not left:
+        raise RunError(f"output {run_dir} already exists; choose a new directory")
     for parent in real.parents:
         if is_run(parent / SUMMARY_NAME):
             raise RunError(
