@@ -25,44 +25,41 @@
   opacity: 0.6;
 }
 
-/* The footer bar is pinned to the bottom of the window. Its theme background is translucent, so
-   it is laid over the page background; content, sidebars and floating buttons keep clear of it. */
-:root {
-  --k4-footer-height: 3.1rem;
+/* The footer bar looks like the header: translucent and blurred, with a hairline edge. On
+   laptops and larger screens it is pinned to the bottom of the window, and content, sidebars and
+   the back-to-top button keep clear of it. */
+.md-footer-meta {
+  background-color: var(--md-default-bg-color--light);
+  -webkit-backdrop-filter: blur(.4rem);
+  backdrop-filter: blur(.4rem);
+  box-shadow: 0 -.05rem 0 var(--md-default-fg-color--lightest);
 }
-@media screen and (min-width: 60em) {
+@media screen and (min-width: 76.25em) {
   :root {
     --k4-footer-height: 2rem;
   }
-}
-.md-footer-meta {
-  position: fixed;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 3;
-  background-color: var(--md-default-bg-color);
-  background-image: linear-gradient(var(--md-default-fg-color--lightest), var(--md-default-fg-color--lightest));
-}
-.md-footer-meta__inner {
-  flex-wrap: nowrap;
-  align-items: center;
-  padding: 0 .2rem;
-}
-.md-footer-meta .md-social {
-  padding: .2rem 0;
-}
-.md-footer {
-  padding-bottom: var(--k4-footer-height);
-}
-.md-sidebar__scrollwrap {
-  padding-bottom: var(--k4-footer-height);
-}
-.md-top {
-  bottom: calc(1.6rem + var(--k4-footer-height));
-}
-@media screen and (max-width: 59.984375em) {
-  .md-sidebar--secondary {
+  .md-footer-meta__inner {
+    flex-wrap: nowrap;
+    align-items: center;
+    padding: 0 .2rem;
+  }
+  .md-footer-meta .md-social {
+    padding: .2rem 0;
+  }
+  .md-footer-meta {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+  }
+  .md-footer {
+    padding-bottom: var(--k4-footer-height);
+  }
+  .md-sidebar__scrollwrap {
+    padding-bottom: var(--k4-footer-height);
+  }
+  .md-top {
     bottom: calc(1.6rem + var(--k4-footer-height));
   }
 }
