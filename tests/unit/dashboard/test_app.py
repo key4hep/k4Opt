@@ -150,7 +150,7 @@ def test_the_latest_published_study_comes_first() -> None:
 
     def entry(study: str, published: str) -> CatalogEntry:
         outcomes = dict.fromkeys(
-            ("feasible", "infeasible", "invalid", "failed", "rejected", "interrupted", "error"),
+            ("feasible", "infeasible", "invalid", "failed", "rejected", "error"),
             0,
         )
         return CatalogEntry(

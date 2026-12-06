@@ -44,7 +44,7 @@ def proposals(output: Path) -> dict[int, dict[str, Any]]:
 
 def ended(output: Path) -> dict[int, int]:
     """Where in the ledger each trial ended (its ending's ``seq``), by number."""
-    endings = ("recorded", "rejected", "unscored", "interrupted", "error")
+    endings = ("recorded", "rejected", "unscored", "error")
     return {e["trial"]: e["seq"] for e in events(output) if e["event"] in endings}
 
 

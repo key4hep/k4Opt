@@ -300,14 +300,14 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     ),
     "tasks without a record": (
         lambda d: _valid(d).update(
-            status="interrupted",
-            outcome="interrupted",
+            status="rejected",
+            outcome="rejected",
             record=None,
             assessment=None,
             elapsed_seconds=None,
             pareto=False,
         ),
-        "are given, but the trial is interrupted",
+        "are given, but the trial is rejected",
     ),
 }
 

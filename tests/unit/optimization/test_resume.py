@@ -866,24 +866,28 @@ def test_another_revision_of_an_evaluators_checkout_only_warns(
 
 
 @pytest.mark.parametrize("directory", [False, True])
-def test_a_trial_left_running_without_a_record_is_closed_as_failed(
+def test_a_trial_left_running_without_a_record_is_evaluated_again_under_its_number(
     tmp_path: Path, write_problem: Callable[..., Path], directory: bool
 ) -> None:
+    # proposed, then its session was killed, with or without what it had begun: no trial is
+    # spent on it, and its strategy hears of it once, when it ends with its result
     problem, output = write_problem(), tmp_path / "s"
     run(problem, output, 2, seed=1)
     number = left_running(output, problem, directory)
-    left = tree_digest(output / f"trial-{number:06d}") if directory else None
+    own = output / f"trial-{number:06d}"
+    left = tree_digest(own) if directory else {}
     log = Log()
     report = run(problem, output, 1, resume=True, **log.kwargs())
-    assert len(report.trials) == 4  # the recovered trial does not count among the new ones
+    assert len(report.trials) == 4
     reported = [(t.number, t.status, t.recovered) for t in log.trials]
-    assert reported == [(number, "interrupted", True), (3, "valid", False)]  # recovered first
+    assert reported == [(number, "valid", True), (3, "valid", False)]  # the one left, first
     recovered = report.trials[number]
-    assert (recovered.status, recovered.recovered) == ("interrupted", True)
-    assert endings(output)[number] == "interrupted"
-    if directory:  # left as it is, and never reused
-        assert tree_digest(output / f"trial-{number:06d}") == left
-    assert report.trials[3].status == "valid"
+    assert (recovered.status, recovered.recovered) == ("valid", True)
+    assert endings(output)[number] == "recorded"
+    proposed = ledger(output).entries[number].values
+    assert {name: recovered.candidate[name] for name in proposed} == dict(proposed)
+    after = tree_digest(own)  # what it left stays as it was, beside the new attempts
+    assert {name: digest for name, digest in after.items() if name in left} == left
 
 
 class Crash(BaseException):
