@@ -52,8 +52,9 @@ more.
 The best of many candidates evaluated on the same events is partly best by chance. This matters
 whenever a study picks a winner:
 
-- Check the winner on new events: `k4opt evaluate STUDY --replicate N` evaluates it with another
-  set of seeds.
+- Check the winner on new events: write its values into a study without `optimization` and
+  evaluate that with `k4opt evaluate --replicate N`, another set of seeds
+  ([how](../guides/nested-optimization.md#check-a-chosen-configuration-on-new-events)).
 - In [nested studies](../guides/nested-optimization.md), k4opt does this automatically for the
   best candidate of every inner study.
 

@@ -50,6 +50,19 @@ jobs:
       - name: Build (strict)
         run: zensical build --strict
 
+      # k4OptHub's pages here are written for the k4opt k4OptHub pins, which may be older than
+      # this one: their commands and YAML are checked against it, as k4OptHub's own CI does
+      - name: k4OptHub's pages against k4OptHub's pinned k4opt
+        run: |
+          if [ ! -f k4OptHub/tests/test_readmes.py ]; then
+            echo "::warning::k4OptHub has no tests/test_readmes.py yet: the k4OptHub pages are not checked against its pinned k4opt"
+            exit 0
+          fi
+          python -m venv "${RUNNER_TEMP}/pinned"
+          "${RUNNER_TEMP}/pinned/bin/pip" install --quiet "$(grep '^k4opt @' k4OptHub/requirements.txt)" pytest
+          cd k4OptHub
+          K4OPTHUB_GUIDES=../docs/hub "${RUNNER_TEMP}/pinned/bin/python" -m pytest --noconftest tests/test_readmes.py
+
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:

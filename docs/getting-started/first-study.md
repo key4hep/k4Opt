@@ -53,11 +53,11 @@ front.</small>
 
 ## Reading it
 
-**There is no single best cell size.** In this scan, each larger cell size fires fewer cells and has
-a larger measured residual, so every candidate is on the *Pareto front*: no other candidate is
-better in both objectives. (The front is decided on the measured values; uncertainties do not
-enter it.) k4opt reports the front, not a winner; choosing a point
-on it is a physics decision.
+**There is no single best cell size.** In this scan, each larger cell size fires fewer cells and
+has a larger measured residual, so every candidate is on the *Pareto front*: no other candidate is
+at least as good in both objectives and better in one. (The front is decided on the measured
+values; uncertainties do not enter it.) k4opt reports the front, not a winner; choosing a point on
+it is a physics decision.
 
 **The front has a knee.** From 5.1 mm to 2.5 mm, the number of cells a photon fires grows by half
 while the angular residual does not change. From 5.1 mm to 20 mm, the residual grows by 50 %. Below a few

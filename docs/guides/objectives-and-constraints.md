@@ -13,8 +13,9 @@ objectives:
   - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
 ```
 
-The result is the **Pareto front**: the feasible candidates that no other candidate beats in every
-objective. `k4opt study show` lists it. Objectives are never weighted or combined, and their
+The result is the **Pareto front**: the feasible candidates that no other candidate dominates. One
+candidate dominates another if it is at least as good in every objective and strictly better in
+at least one. `k4opt study show` lists it. Objectives are never weighted or combined, and their
 order has no meaning. Choosing a point on the front is a physics decision k4opt leaves to you.
 
 The front is decided on the measured central values. Two candidates whose values differ by less

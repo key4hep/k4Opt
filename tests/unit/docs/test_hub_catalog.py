@@ -27,6 +27,8 @@ topics: ["calorimetry: noble liquid", 'say "hi"', geometry]
 How does the resolution change?
 
 See [the problem](../../../problems/p.yaml) and [elsewhere](../../../../outside.md).
+
+![Resolution](resolution.png)
 """
 
 EVALUATOR = '''"""``calo.thing``: a measurement.
@@ -82,6 +84,11 @@ def test_a_study_page_keeps_its_topics_as_tags(catalog: tuple[ModuleType, Path])
     assert tags == ["ALLEGRO o1_v03", "calorimetry: noble liquid", 'say "hi"', "geometry"]
     assert "https://github.com/key4hep/k4OptHub/blob/main/problems/p.yaml" in body
     assert "[elsewhere](../../../../outside.md)" in body  # outside the repository: left as written
+    # a figure of the study: the file itself, which an image needs, not its page on GitHub
+    assert (
+        "![Resolution](https://raw.githubusercontent.com/key4hep/k4OptHub/main/studies/det/s/resolution.png)"
+        in body
+    )
 
 
 def test_the_index_shows_the_question_and_the_pin(catalog: tuple[ModuleType, Path]) -> None:

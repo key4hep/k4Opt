@@ -14,8 +14,9 @@ What this means in practice:
 - **Several evaluators on one sample** read the same simulation.
 - **Candidates that differ only in the reconstruction or an evaluator setting** share one
   simulation. A grid of 4 cell sizes × 3 Pandora thresholds runs 4 simulations and 12
-  reconstructions; a nested study tuning the reconstruction for each geometry simulates each
-  geometry once.
+  reconstructions; a nested study tuning the reconstruction for each geometry shares one
+  simulation among the reconstruction settings of each geometry, plus one simulation of new events
+  per geometry to evaluate the selected setting again (`k4opt explain` shows the plan).
 - **Resuming** a study reuses every stage its trials completed.
 - **Earlier runs and studies** can be offered with `--reuse DIR`, for example to refine a
   search on the same events.

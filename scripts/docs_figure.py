@@ -2,10 +2,13 @@
 PNG images of a documentation page.
 
     pip install plotly playwright && playwright install chromium
-    python scripts/docs_figure.py runs/cell-size-scan docs/assets/figures/cell-size-scan
+    python scripts/docs_figure.py runs/cell-size-scan docs/assets/figures/cell-size-scan \
+        "Angular residual [mrad]" "Fired cells per photon"
 
 writes cell-size-scan-light.png and cell-size-scan-dark.png. Each point is labeled with its
-parameter values. Figures in the documentation come from real runs: say in the page which.
+parameter values; the axes are titled by the optional titles, or each objective's title and unit
+(never the metric's internal label). Figures in the documentation come from real runs: say in the
+page which.
 """
 
 from __future__ import annotations
@@ -21,10 +24,15 @@ from k4opt.visualization import trials_figure
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    if len(argv) not in (2, 4):
         print(__doc__, file=sys.stderr)
         return 2
     study, stem = load_results(argv[0]), Path(argv[1])
+    measured = next(t.assessment.objectives for t in study.trials if t.assessment)
+    titles = argv[2:] or [
+        (o.title or o.metric) + (f" [{m.unit}]" if m.unit not in (None, "1") else "")
+        for o, m in zip(study.study.objectives[:2], measured, strict=False)
+    ]
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as scratch:
         browser = playwright.chromium.launch()
         for dark in (False, True):
@@ -39,6 +47,8 @@ def main(argv: list[str]) -> int:
                 height=440,
                 margin={"l": 70, "r": 30, "t": 20, "b": 60},
             )
+            figure.update_xaxes(title_text=titles[0])
+            figure.update_yaxes(title_text=titles[1])
             for trial in study.trials:
                 if trial.assessment is None or not trial.assessment.objectives:
                     continue
