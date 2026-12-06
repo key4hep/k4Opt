@@ -313,13 +313,16 @@ def test_a_reopened_strategy_is_told_every_call_again_in_order_after_the_study_w
         strategy_settings=radii,
     )
     after = [json.loads(line) for line in log.read_text().splitlines()][len(live) :]
-    reopened = after[: after.index(["proposed", 4, {RADIUS: 350.0}])]
-    # made again from the ledger: every call it got live, in the same order; then the trials the
-    # killed session left without a result, evaluated again, each told once it ended, as valid
-    assert reopened[: len(live)] == live
-    again = reopened[len(live) :]
-    assert sorted((kind, number) for kind, number, _ in again) == [("told", 2), ("told", 3)]
-    assert all(feedback["status"] == "valid" for _, _, feedback in again)
+    # made again from the ledger: every call it got live, in the same order, and nothing else
+    # of the trials the killed session left without a result
+    assert after[: len(live)] == live
+    again = after[len(live) :]
+    # those two are evaluated again under their numbers: each told once, as it ended, with its
+    # result, never as interrupted, and never proposed again; then the study goes on
+    told = {number: feedback for kind, number, feedback in again if kind == "told"}
+    assert sorted(told) == [2, 3, 4, 5] and all(f["status"] == "valid" for f in told.values())
+    assert [kind for kind, number, _ in again if number in (2, 3)] == ["told", "told"]
+    assert [number for kind, number, _ in again if kind == "proposed"] == [4, 5]
     assert [(t.status, t.recovered) for t in report.trials] == [
         ("valid", False),
         ("valid", False),

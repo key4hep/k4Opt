@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from k4opt.execution import EvaluationSession, RunRequest
+from k4opt.execution.errors import UnexplainedLossError
 from k4opt.problem import load_problem
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
@@ -432,7 +433,7 @@ def test_stages_waiting_for_one_that_failed_run_once_more_and_the_rest_reuse_tha
     assert simulated(verified(outcomes[other]))["reused"]["record"] == made["id"]
 
 
-def test_a_stage_waiting_for_one_whose_worker_died_runs_itself(
+def test_a_stage_waiting_for_one_whose_worker_keeps_being_killed_runs_itself(
     tmp_path: Path, problem_file: Path, marks: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack.install(
@@ -445,7 +446,9 @@ def test_a_stage_waiting_for_one_whose_worker_died_runs_itself(
             for name in ("a", "b")
         ],
     )
-    assert outcomes["a"].candidate.status == "failed"
+    # killed from outside every time, a's simulation is lost, and a with it: no record, no
+    # verdict. What waited for it runs itself, and b is evaluated all the same
+    assert isinstance(outcomes["a"], UnexplainedLossError)
     assert sorted(stack.started(marks)) == ["a.gamma", "b.gamma"]
     assert "reused" not in simulated(verified(outcomes["b"]))
 

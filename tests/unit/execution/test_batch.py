@@ -13,7 +13,15 @@ from typing import Any
 
 import pytest
 
-from k4opt.execution import Activity, EvaluationSession, RunError, RunOutcome, RunRequest, _drive
+from k4opt.execution import (
+    Activity,
+    EvaluationSession,
+    RunError,
+    RunOutcome,
+    RunRequest,
+    _batch,
+    _drive,
+)
 from k4opt.execution._backends import LEFT, Handle, InlineBackend
 from k4opt.execution._job import FENCED, job_command
 from k4opt.execution._tasks import Observations
@@ -680,3 +688,26 @@ def test_an_attempt_interrupted_as_it_is_submitted_is_given_up_and_its_late_job_
     assert late.returncode == FENCED, late.stderr
     assert not (attempts / f"{interrupted.attempt}.claim").exists()
     assert not jobs.live()
+
+
+def test_a_job_that_cannot_be_written_asks_nothing_of_the_batch_system_and_fails_nothing(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the run directory fails as the job of an attempt is written: nothing is submitted, and the
+    # candidate stops without a record or a verdict, as one whose directory cannot be written
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+
+    def failing(path: Path, job: Any) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(_batch, "write_job", failing)
+    session = on_batch(problem, jobs, sessions)
+    refused = pytest.raises(UnfencedLossError, match="could not be written")
+    with session.owned(None, OWNER), refused:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert jobs.submitted == [] and not (tmp_path / "a" / SUMMARY_NAME).exists()

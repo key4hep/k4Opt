@@ -211,6 +211,14 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 CRASHING = """
 import os, signal, sys
 from pathlib import Path
+# this repository's k4opt and test support, whatever the interpreter was started with (-P,
+# PYTHONSAFEPATH) and whatever else is on its path: ``tests`` has no __init__.py, so another
+# package of that name anywhere on the path would take its place. Named here, it cannot
+import types
+sys.path.insert(0, sys.argv[6])
+tests = types.ModuleType("tests")
+tests.__path__ = [os.path.join(sys.argv[6], "tests")]
+sys.modules["tests"] = tests
 from k4opt.execution.batch import Batch, Timing
 from k4opt.optimization._ledger import LedgerWriter
 from tests.support.batch import FakeJobs, recipe_for_this_process
@@ -264,7 +272,10 @@ def test_a_coordinator_killed_anywhere_resumes_with_one_result_per_trial_and_no_
     problem, output = write_problem(), tmp_path / "s"
     script = CRASHING % GRID
     done = subprocess.run(
-        [sys.executable, "-c", script, str(problem), str(output), str(jobs.schedd), where, str(at)],
+        [
+            *(sys.executable, "-c", script, str(problem), str(output), str(jobs.schedd)),
+            *(where, str(at), str(REPOSITORY)),
+        ],
         cwd=REPOSITORY,
         env=dict(os.environ),
         capture_output=True,

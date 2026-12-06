@@ -31,7 +31,7 @@ LOSING = """
 import json, os
 from pathlib import Path
 from k4opt.evaluation import Evaluator
-from k4opt.execution.errors import UnexplainedLossError
+from k4opt.execution.errors import UnexplainedLossError, UnfencedLossError
 
 class Probe(Evaluator):
     name = "test.trade_off"
@@ -46,6 +46,8 @@ class Probe(Evaluator):
         done = int(count.read_text()) if count.exists() else 0
         if done < told["losses"].get(str(x), 0):
             count.write_text(str(done + 1))
+            if told.get("unwritable"):
+                raise UnfencedLossError(f"x = {x}: Input/output error")
             raise UnexplainedLossError(f"x = {x}: killed from outside ({done + 1})")
         return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
 """
@@ -54,15 +56,15 @@ GRID = [200.0, 300.0, 400.0]
 
 
 @pytest.fixture
-def losing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[float, int]], Any]:
+def losing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
     """The evaluator, made to lose the evaluations of each radius that many times, the first."""
     counts = tmp_path / "counts"
     counts.mkdir()
     probe = evaluator_from(tmp_path / "evaluators", "losing", LOSING)
 
-    def lose(losses: dict[float, int]) -> Any:
+    def lose(losses: dict[float, int], unwritable: bool = False) -> Any:
         told = {"dir": str(counts), "losses": {str(x): n for x, n in losses.items()}}
-        monkeypatch.setenv("PYTEST_K4OPT_LOSSES", json.dumps(told))
+        monkeypatch.setenv("PYTEST_K4OPT_LOSSES", json.dumps(told | {"unwritable": unwritable}))
         return probe
 
     return lose
@@ -75,7 +77,7 @@ def grid(problem: Path, output: Path, probe: Any, **more: Any) -> Any:
 def test_a_lost_evaluation_is_evaluated_again_under_its_number_and_told_once(
     tmp_path: Path,
     write_problem: Callable[..., Path],
-    losing: Callable[[dict[float, int]], Any],
+    losing: Callable[..., Any],
     told: Told,
 ) -> None:
     # the last point of the grid is lost twice after the grid said it was exhausted: evaluated
@@ -98,7 +100,7 @@ def test_a_lost_evaluation_is_evaluated_again_under_its_number_and_told_once(
 def test_a_trial_lost_three_times_stops_the_study_and_a_resume_evaluates_it_again(
     tmp_path: Path,
     write_problem: Callable[..., Path],
-    losing: Callable[[dict[float, int]], Any],
+    losing: Callable[..., Any],
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     probe = losing({300.0: 4})
@@ -111,10 +113,31 @@ def test_a_trial_lost_three_times_stops_the_study_and_a_resume_evaluates_it_agai
     assert len(ledger(output).entries[1].lost) == 4  # in two sessions, under one number
 
 
+def test_a_trial_whose_run_directory_cannot_be_written_stops_the_study_and_is_not_spent(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[..., Any],
+) -> None:
+    # lost, and nothing can be kept where it runs: evaluated again at once it could only fail
+    # as an error of its own, which would end it for good. The study stops instead, the trial
+    # still to be evaluated, and a resume evaluates it once the directory can be written
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({300.0: 1}, unwritable=True)
+    with pytest.raises(OptimizationError, match=r"run directory cannot be written.*--resume"):
+        grid(problem, output, probe)
+    assert endings(output) == ["recorded", None]  # the third point was never proposed
+    (lost,) = ledger(output).entries[1].lost
+    assert lost["cause"] == "infrastructure" and "Input/output error" in lost["message"]
+    assert (tmp_path / "counts" / "300.0.count").read_text() == "1"  # not evaluated again
+    report = grid(problem, output, losing({300.0: 1}), resume=True)
+    assert [(t.number, t.status) for t in report.trials] == [(n, "valid") for n in range(3)]
+    assert [t.candidate[RADIUS] for t in report.trials] == GRID
+
+
 def test_a_trial_a_stopped_session_left_is_evaluated_again_and_counts_once(
     tmp_path: Path,
     write_problem: Callable[..., Path],
-    losing: Callable[[dict[float, int]], Any],
+    losing: Callable[..., Any],
 ) -> None:
     # left running by a killed session, with and without what it began: no trial is spent on it
     problem, output = write_problem(), tmp_path / "s"
@@ -134,7 +157,7 @@ def test_a_trial_a_stopped_session_left_is_evaluated_again_and_counts_once(
 def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned(
     tmp_path: Path,
     write_problem: Callable[..., Path],
-    losing: Callable[[dict[float, int]], Any],
+    losing: Callable[..., Any],
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     probe = losing({})
@@ -151,7 +174,7 @@ def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned
 def test_a_resume_never_takes_over_a_trial_directory_owned_from_another_host(
     tmp_path: Path,
     write_problem: Callable[..., Path],
-    losing: Callable[[dict[float, int]], Any],
+    losing: Callable[..., Any],
 ) -> None:
     problem, output = write_problem(), tmp_path / "s"
     probe = losing({})

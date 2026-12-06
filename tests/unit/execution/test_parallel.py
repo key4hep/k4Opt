@@ -41,14 +41,16 @@ from k4opt.execution import (
     RunRequest,
     Wait,
     _backends,
+    _drive,
     _process,
+    _publish,
     _session,
     _worker,
 )
 from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
-from k4opt.execution._tasks import TaskOutcome, TaskSpec
-from k4opt.execution.errors import UnexplainedLossError
+from k4opt.execution._tasks import TaskSpec
+from k4opt.execution.errors import UnexplainedLossError, UnfencedLossError
 from k4opt.frozen import FrozenMap
 from k4opt.problem import CandidateError, Criteria, Objective, Statistics, load_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
@@ -837,6 +839,75 @@ def test_a_candidate_that_reused_a_stage_of_one_whose_evaluation_was_lost_is_los
             verified(outcome)
 
 
+def test_a_worker_that_cannot_be_started_loses_its_attempt_and_fails_nothing(
+    tmp_path: Path,
+    doc: dict[str, Any],
+    session_of: Opener,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # no process to be had for a moment (EAGAIN): the task never began, so it runs again
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    session = session_of(2, problem)
+    spawn, failed = _process.ProcessBackend._spawn, []
+
+    def spawning(self: Any) -> Any:
+        if not failed:
+            failed.append(1)
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        return spawn(self)
+
+    monkeypatch.setattr(_process.ProcessBackend, "_spawn", spawning)
+    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    (lost,) = _lost_in(verified(outcome))
+    assert lost["cause"] == "infrastructure"
+    assert "could not be started" in lost["message"]
+    assert "temporarily unavailable" in lost["message"]
+
+
+@pytest.mark.parametrize(
+    ("where", "name", "says"),
+    [
+        (_drive, "publish_outcome", "could not be written"),  # of a task that ended well
+        (_drive, "accept", "could not be accepted"),
+        (_publish, "write_json", "cannot write summary"),
+    ],
+)
+def test_a_run_directory_that_cannot_be_written_loses_the_candidate_and_fails_nothing(
+    tmp_path: Path,
+    doc: dict[str, Any],
+    session_of: Opener,
+    monkeypatch: pytest.MonkeyPatch,
+    where: Any,
+    name: str,
+    says: str,
+) -> None:
+    # its tasks ended, but what they left, the attempt accepted or the record cannot be written:
+    # the filesystem's failure, never the candidate's. It stops without a record, as one whose
+    # directory cannot be written (an optimizer stops its study, the trial still to evaluate)
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    session = session_of(1, problem)
+    real, failed = getattr(where, name), []
+
+    def failing(*args: Any, **more: Any) -> Any:
+        if not failed:
+            failed.append(1)
+            raise OSError(errno.EIO, "Input/output error")
+        return real(*args, **more)
+
+    monkeypatch.setattr(where, name, failing)
+    with pytest.raises(UnfencedLossError, match=says) as raised:
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    assert "Input/output error" in str(raised.value) and failed
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    again = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    assert again.candidate.status == "valid", again.candidate.message
+
+
 @pytest.mark.parametrize("crashed", ["ddsim", "the worker during an evaluation"])
 def test_a_process_that_crashes_on_its_own_fails_its_task(
     tmp_path: Path,
@@ -1204,8 +1275,9 @@ def test_a_worker_found_dead_as_its_setup_deadline_passes_is_ended_once(tmp_path
     backend._workers.append(worker)
     ((handle, outcome, _),) = backend.wait(0)  # died, read first; the deadline then skips it
     assert handle.task == task.id
-    assert isinstance(outcome, TaskOutcome) and outcome.status == "failed"
-    assert "died (exit status 0)" in (outcome.message or "")
+    # it died before it was set up: nothing of the task ran, so the attempt is lost, not failed
+    assert isinstance(outcome, UnexplainedLossError)
+    assert "died (exit status 0) while it was set up" in str(outcome)
     assert backend._workers == []
 
 

@@ -268,8 +268,11 @@ def test_a_killed_study_is_refused_until_its_lock_is_removed_and_then_recovered(
         ("valid", False),
     ]
     after = tree_digest(output / "trial-000000")
-    kept = {name: digest for name, digest in left.items() if name != "owner.json"}
-    assert {name: after.get(name) for name in kept} == kept  # what it left stays, never reused
+    # what it left stays, never reused; only what names the candidate's own state is new: who
+    # owns its directory, and which attempt of each task is the accepted one
+    own = ("owner.json", "accepted.json")
+    kept = {name: digest for name, digest in left.items() if not name.endswith(own)}
+    assert kept and {name: after.get(name) for name in kept} == kept
     assert "owner.json" not in after
 
 

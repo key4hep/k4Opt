@@ -6,9 +6,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pickle
 import stat
 import subprocess
 from collections.abc import Collection, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,7 @@ import pytest
 
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
+from k4opt.execution._attempts import new_attempt
 from k4opt.execution._backends import LEFT, Completion, Handle
 from k4opt.execution._job import FENCED, TERMINATED, Job, job_command, write_job
 from k4opt.execution._process import ProcessBackend
@@ -305,7 +308,15 @@ def test_a_job_sent_sigterm_stops_what_its_task_started_and_writes_no_outcome(
     with pytest.raises(RuntimeError, match="handed to the batch system"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert jobs.written is not None
-    job = subprocess.Popen(job_command(jobs.written), text=True, stderr=subprocess.PIPE)
+    # the attempt whose submission stopped the candidate was given up with it, so its own job
+    # would run nothing; a batch system runs the task as another attempt, which nobody gave up
+    given_up = pickle.loads(jobs.written.read_bytes())
+    attempt = new_attempt()
+    running = tmp_path / "jobs" / f"{attempt}.job"
+    write_job(running, replace(given_up, spec=replace(given_up.spec, attempt=attempt)))
+    refused = subprocess.run(job_command(jobs.written), capture_output=True, text=True)
+    assert refused.returncode == FENCED, refused.stderr
+    job = subprocess.Popen(job_command(running), text=True, stderr=subprocess.PIPE)
     try:
         assert stack.eventually(lambda: started.exists() and started.read_text().strip() != "")
         child = int(started.read_text())
@@ -318,5 +329,7 @@ def test_a_job_sent_sigterm_stops_what_its_task_started_and_writes_no_outcome(
     assert job.returncode == TERMINATED, stderr
     assert stack.eventually(lambda: not stack.alive(child), timeout=10)
     attempts = tmp_path / "a" / PROBED / "attempts"
-    assert len(list(attempts.glob("*.claim"))) == 1  # it ran
-    assert list(attempts.glob("*.outcome.json")) == []  # and left no outcome
+    assert [path.name for path in attempts.glob("*.claim")] == [f"{attempt}.claim"]  # it ran
+    assert not (attempts / f"{attempt}.outcome.json").exists()  # and left no outcome
+    left = json.loads((attempts / f"{given_up.spec.attempt}.outcome.json").read_text())
+    assert "abandoned" in left  # the one given up, which no job can run or write any more
