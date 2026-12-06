@@ -30,9 +30,19 @@ exists.
 
 ## Which software
 
-`setup.sh` uses the latest Key4hep nightly. It is rebuilt regularly, so the software can change
-from one week to the next. k4opt records the software of every run (`k4opt software show` prints
-what the current shell runs on), and a study only resumes on the software it was started with.
+`setup.sh` uses the latest Key4hep nightly (the LCG view `devkey-head`). It is rebuilt every
+night but Sunday, and each weekday's build is replaced a week later, so the software can change
+from one week to the next and cannot be pinned. k4opt records the software of every run
+(`k4opt software show` prints what the current shell runs on), and a study only resumes on the
+software it was started with.
+
+To use another build, source it in a new shell before `setup.sh`, for example the build of
+Friday (`Mon` to `Sat`; there is no Sunday build):
+
+```bash
+source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
+source setup.sh
+```
 
 ## Without CVMFS
 
