@@ -1,0 +1,26 @@
+/* The palette of the k4Opt and k4OptHub logos. This file is identical in both sites. */
+:root > * {
+  --md-primary-fg-color: #ffffff;
+  --md-primary-fg-color--light: #ffffff;
+  --md-primary-fg-color--dark: #f6f8fa;
+  --md-primary-bg-color: #1f2328;
+  --md-primary-bg-color--light: #656d76;
+  --md-accent-fg-color: #16b05f;
+  --md-accent-fg-color--transparent: rgba(22, 176, 95, 0.1);
+  --md-typeset-a-color: #0e7a42;
+}
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #0d1117;
+  --md-primary-fg-color--light: #161b22;
+  --md-primary-fg-color--dark: #010409;
+  --md-primary-bg-color: #e6edf3;
+  --md-primary-bg-color--light: #8b949e;
+  --md-default-bg-color: #0d1117;
+  --md-accent-fg-color--transparent: rgba(22, 176, 95, 0.15);
+  --md-typeset-a-color: #3fcf84;
+}
+
+/* The author line of the footer, as k4Bench shows it */
+.k4-affiliation {
+  opacity: 0.6;
+}
