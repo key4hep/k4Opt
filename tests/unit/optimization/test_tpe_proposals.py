@@ -50,9 +50,11 @@ def ended(output: Path) -> dict[int, int]:
 
 def driven(problem: Path, output: Path, seed: int) -> dict[int, dict[str, Any]]:
     """What a TPE sampler proposes for each trial of the study in ``output``, by number, driven by
-    its ledger: a session starts a sampler seeded from ``seed`` and the trials so far, holding each
-    as it ended (COMPLETE with its objective values and constraint values, FAIL without values);
-    then each proposal of the session is an ask, each ending a tell, in ledger order."""
+    its ledger: at its first proposal, a session starts a sampler seeded from ``seed`` and the
+    trials so far, holding each as it ended (COMPLETE with its objective values and constraint
+    values, FAIL without values) and those still without a result as running (an earlier session
+    left them, and this one evaluates them again); then each proposal of the session is an ask,
+    each ending a tell, in ledger order."""
     from optuna.samplers import TPESampler
     from optuna.trial import TrialState, create_trial
 
@@ -78,39 +80,53 @@ def driven(problem: Path, output: Path, seed: int) -> dict[int, dict[str, Any]]:
     proposed: dict[int, dict[str, Any]] = {}
     running: dict[int, Any] = {}
     study: Any = None
+    at = ended(output)
+    endings = ("recorded", "rejected", "unscored", "error")
+
+    def told(trial: Any, number: int) -> None:
+        values, limits = outcome(number)
+        if values is None:
+            study.tell(trial, state=TrialState.FAIL)
+        else:
+            for key, value in limits.items():
+                trial.set_constraint(key, value)
+            study.tell(trial, values)
+
     for event in events(output):
         kind = event["event"]
         if kind == "session":
-            sampler = TPESampler(
-                seed=session_seed(seed, len(proposed)),
-                n_startup_trials=STARTUP_TRIALS,
-                constant_liar=CONSTANT_LIAR,
-            )
-            study = optuna.create_study(directions=directions, sampler=sampler)
-            running = {}
-            for number, params in sorted(proposed.items()):
-                values, limits = outcome(number)
-                if values is None:
-                    frozen = create_trial(state=TrialState.FAIL, params=params, distributions=space)
-                else:
-                    frozen = create_trial(
-                        params=params, distributions=space, values=values, constraints=limits
-                    )
-                study.add_trial(frozen)
+            study, running = None, {}  # made at its first proposal, from what ended by then
         elif kind == "proposed":
+            if study is None:
+                # filled by a sampler that draws nothing of TPE's
+                filler = optuna.samplers.RandomSampler(seed=0)
+                study = optuna.create_study(directions=directions, sampler=filler)
+                for number, params in sorted(proposed.items()):
+                    if at.get(number, len(at) + event["seq"]) > event["seq"]:  # without a result
+                        study.enqueue_trial(params)
+                        running[number] = study.ask(fixed_distributions=space)
+                        continue
+                    values, limits = outcome(number)
+                    if values is None:
+                        frozen = create_trial(
+                            state=TrialState.FAIL, params=params, distributions=space
+                        )
+                    else:
+                        frozen = create_trial(
+                            params=params, distributions=space, values=values, constraints=limits
+                        )
+                    study.add_trial(frozen)
+                study.sampler = TPESampler(
+                    seed=session_seed(seed, len(proposed)),
+                    n_startup_trials=STARTUP_TRIALS,
+                    constant_liar=CONSTANT_LIAR,
+                )
             trial = study.ask(fixed_distributions=space)
             assert trial.number == event["trial"]
             proposed[trial.number] = trial.params
             running[trial.number] = trial
-        elif kind != "selected" and event.get("trial") in running:
-            trial = running.pop(event["trial"])
-            values, limits = outcome(trial.number)
-            if values is None:
-                study.tell(trial, state=TrialState.FAIL)
-            else:
-                for key, value in limits.items():
-                    trial.set_constraint(key, value)
-                study.tell(trial, values)
+        elif kind in endings and study is not None and event["trial"] in running:
+            told(running.pop(event["trial"]), event["trial"])
     return proposed
 
 
@@ -182,6 +198,7 @@ def test_tpe_proposes_as_its_ledger_drives_it_with_trials_ending_out_of_order_an
     assert at[1] < at[0]  # told in the order they ended, not by number
     statuses = {t.number: (t.status, t.recovered) for t in report.trials}
     assert statuses[4] == ("invalid", False)
-    assert statuses[12] == statuses[13] == ("interrupted", True)
+    # the two the killed session left without a result: evaluated again, under their numbers
+    assert all(statuses[n][0] in ("valid", "invalid") and statuses[n][1] for n in (12, 13))
     assert len(report.trials) == 18
     assert sum(t.outcome == "feasible" for t in report.trials) > 10  # TPE past its random start

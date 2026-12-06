@@ -132,7 +132,7 @@ def test_a_resumed_grid_goes_on_from_its_next_point_and_ends_when_exhausted(
     assert [(t.candidate[RADIUS], t.status, t.recovered) for t in second.trials] == [
         (150.0, "valid", False),
         (250.0, "valid", False),
-        (350.0, "interrupted", True),  # not proposed again: its point is spent
+        (350.0, "valid", True),  # evaluated again, as the trial of its point
         (450.0, "valid", False),
     ]
     third = optimize_problem(problem, [trade_off()], output, more=5, resume=True)
@@ -307,4 +307,6 @@ def test_a_grid_exhausted_by_a_session_that_was_killed_is_marked_so_on_resume(
     left_running(output, problem, values={RADIUS: 250.0}, note={"point": 1})
     assert not ledger(output).exhausted
     resumed = optimize_problem(problem, [trade_off()], output, more=1, resume=True)
-    assert resumed.exhausted and [t.status for t in resumed.trials] == ["valid", "interrupted"]
+    # its last point evaluated again, under its number: the grid is complete
+    assert resumed.exhausted and [t.status for t in resumed.trials] == ["valid", "valid"]
+    assert [t.candidate[RADIUS] for t in resumed.trials] == grid[RADIUS]

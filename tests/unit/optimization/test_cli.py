@@ -98,7 +98,8 @@ def test_a_resume_prints_the_trials_it_recovers_first(
     code, out, _ = optimize(study_file, "--trials", "3", "--resume", "--output", str(output))
     assert code == 0
     recovered, new, *_ = out.splitlines()
-    assert recovered == "trial 1:   interrupted  trial-000001  (recovered)"
+    # the trial the killed session left is evaluated again, under its number
+    assert recovered.startswith("trial 1:   valid ") and recovered.endswith("(recovered)")
     assert new.startswith("trial 2:   valid ") and not new.endswith("(recovered)")
 
 
