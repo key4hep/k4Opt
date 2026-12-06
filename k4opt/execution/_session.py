@@ -17,6 +17,7 @@ where it runs. Its record is then checked and published (:mod:`k4opt.execution._
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -35,7 +36,7 @@ from k4opt.evaluation import (
     Scalar,
 )
 from k4opt.evaluation import with_defaults as evaluator_settings
-from k4opt.execution._attempts import Owner, forget_accepted
+from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
 from k4opt.execution._baseline import (
     Baseline,
@@ -43,6 +44,7 @@ from k4opt.execution._baseline import (
     candidate_reads,
     recorded_footprint,
 )
+from k4opt.execution._batch import BatchBackend
 from k4opt.execution._binding import (
     Implementations,
     _bind_problem,
@@ -63,6 +65,7 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
+from k4opt.execution.batch import Batch
 from k4opt.execution.errors import ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
@@ -404,6 +407,7 @@ class EvaluationSession:
 
     __slots__ = (
         "__weakref__",
+        "_authority",
         "_backend",
         "_baseline",
         "_binding",
@@ -412,6 +416,7 @@ class EvaluationSession:
         "_execution",
         "_inputs",
         "_open",
+        "_owner",
         "_reuse",
         "_warnings",
     )
@@ -422,7 +427,7 @@ class EvaluationSession:
         binding: _Binding,
         inputs: Mapping[TaskId, Path],
         warnings: tuple[str, ...],
-        workers: int | None = None,
+        workers: int | Batch | None = None,
         dry_runs: DryRuns | None = None,
         observe: Observation = "none",
     ) -> None:
@@ -441,23 +446,42 @@ class EvaluationSession:
             local=baseline.software.local,
         )
         execution: dict[str, Json] = {"backend": "inline"}
-        if workers is not None:
+        if isinstance(workers, Batch):
+            execution = {
+                "backend": "batch",
+                "jobs": workers.jobs.name,
+                "capacity": workers.capacity,
+                "recipe": workers.recipe.sha256,
+            }
+        elif workers is not None:
             execution = {"backend": "process", "workers": workers}
         self._execution: Mapping[str, Json] = FrozenMap(execution)
         self._open: Evaluations | None = None
+        # who the session works for (:meth:`owned`), and over which run directories
+        self._authority: Authority | None = None
+        self._owner: str | None = None
         # observing files, a stage whose edits were not shown to be read is not reused either
         self._reuse = Reuse(verified=observe == "files")
-        self._backend: ProcessBackend | None = None
+        self._backend: ProcessBackend | BatchBackend | None = None
         if workers is not None:  # one worker started at once: one that cannot work refuses here
             environment = baseline.process["environment"]
             assert isinstance(environment, Mapping)
             described = session_spec(
                 self._context, binding.evaluations, environment, baseline.software
             )
-            backend = self._backend = ProcessBackend(described, workers)
+            backend: ProcessBackend | BatchBackend
+            if isinstance(workers, Batch):  # where its jobs run, as they will check it
+                bound = dict(binding.evaluations)
+                backend = BatchBackend(described, workers, self._context, bound)
+            else:
+                backend = ProcessBackend(described, workers)
+            self._backend = backend
             weakref.finalize(self, backend.close)  # a backstop: close() stops the workers
             try:
-                backend.start()
+                if isinstance(backend, BatchBackend):
+                    backend.probe()
+                else:
+                    backend.start()
             except BaseException:
                 backend.close()
                 raise
@@ -474,7 +498,7 @@ class EvaluationSession:
         domains: Mapping[str, Domain] | None = None,
         fixed: Mapping[str, Scalar] | None = None,
         inputs: Mapping[str, str | os.PathLike[str]] | None = None,
-        workers: int | Literal["auto", "inline"] = "inline",
+        workers: int | Literal["auto", "inline"] | Batch = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
         """Load the problem file ``problem_path`` to evaluate its candidates.
@@ -506,7 +530,10 @@ class EvaluationSession:
         kill of an evaluator fails its task, not the session. Workers load the implementations again
         by their references, so they must be loaded by :func:`~k4opt.evaluation.load_evaluator` (a
         :class:`~k4opt.execution.RunError` otherwise, never a fallback to ``"inline"``); one worker
-        is started and checked now. ``"auto"`` is as many workers as the processors this process may
+        is started and checked now. A :class:`~k4opt.execution.batch.Batch` runs each task that
+        writes files as a job of a batch system, in the environment its recipe makes, checked here
+        first; jobs are submitted only while the session is :meth:`owned`. ``"auto"`` is as many
+        workers as the processors this process may
         use (its affinity, at most its cgroup's quota). A simulation on several threads
         (``numberOfThreads``) holds as many workers while it runs. Each evaluator class's ``check``
         is still called in this process, without a time limit, before anything of its candidate is
@@ -528,7 +555,9 @@ class EvaluationSession:
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
         path = Path(problem_path).expanduser()  # expanded once: loaded and recorded alike
-        count, usable = _workers(workers), usable_cpus()
+        batch = workers if isinstance(workers, Batch) else None
+        count = None if isinstance(workers, Batch) else _workers(workers)
+        usable = usable_cpus()
         observed, unobserved = _observation(observe)
         problem = resolve_problem(path, root)
         spec = problem.spec
@@ -565,7 +594,7 @@ class EvaluationSession:
             raise
         crowded = []  # of how the session runs, or what it is given: no summary keeps these
         slots = 1 if count is None else count
-        for task in binding.plan.tasks:
+        for task in binding.plan.tasks if batch is None else ():  # a batch system places its jobs
             cpus = task_cpus(binding.contexts, task)
             beyond = f"more than the {usable} processors this process may use"
             if count is not None and cpus > count:
@@ -606,7 +635,7 @@ class EvaluationSession:
         if unobserved is not None:
             crowded.append(unobserved)
         warned = (*binding.warnings, *crowded)
-        return cls(baseline, binding, supplied, warned, count, runs, observed)
+        return cls(baseline, binding, supplied, warned, batch or count, runs, observed)
 
     @property
     def spec(self) -> ProblemSpec:
@@ -895,6 +924,36 @@ class EvaluationSession:
         self._open = evaluations
         return evaluations
 
+    @contextlib.contextmanager
+    def owned(self, authority: Authority | None, owner: str) -> Iterator[None]:
+        """Evaluate, while the context lasts, for ``owner`` (a study's id), under ``authority``
+        (the study's lock, held): the one coordinator of the run directories below
+        ``authority.directory``, which takes over one that a coordinator of this host that no
+        longer runs left owned (:class:`~k4opt.execution._attempts.Owner`). Nothing else gives a
+        session that right: a request ``again`` only evaluates into a directory an earlier
+        evaluation left. Raises :class:`RunError` for an authority not held, or a session owned
+        already."""
+        if authority is not None and not authority.held:
+            raise RunError(f"{authority.directory} is not held: the session cannot own it")
+        if self._owner is not None:
+            raise RunError("the session is owned already")
+        batch = self._backend if isinstance(self._backend, BatchBackend) else None
+        if batch is not None:  # the jobs a dead coordinator of the owner left: removed first
+            batch.own(owner)
+        self._authority, self._owner = authority, owner
+        try:
+            yield
+        except BaseException:
+            if batch is not None:
+                with contextlib.suppress(Exception):  # what stopped it is what is said
+                    batch.disown()
+            raise
+        else:
+            if batch is not None:  # every job of the owner removed before its lock is released
+                batch.disown()
+        finally:
+            self._authority = self._owner = None
+
     def close(self) -> None:
         """Stop whatever an open :meth:`evaluate_each` still runs, and the session's worker
         processes; a later evaluation starts new ones."""
@@ -939,7 +998,7 @@ class EvaluationSession:
             try:
                 run = self._start(request, {run.workspace.root for run in runs.values()})
                 if run.prepared is not None:  # owned before any of its tasks is handed out
-                    owners[run.workspace.id] = _own(run, request.again)
+                    owners[run.workspace.id] = _own(run, request.again, self._authority)
                 return run
             except Exception as exc:  # before anything was created
                 return _Run(Workspace("", None), None, error=exc, request=request)
@@ -1192,7 +1251,8 @@ def _memory_warning(binding: _Binding, workers: int | None) -> list[str]:
     """Why the session's workers may not fit in the memory this process may use, if they may
     not: as many programs of the stack (ddsim, k4run) at once as there are workers, each of
     :data:`PROGRAM_MEMORY`. k4opt reserves and limits no memory; a program the kernel kills for
-    want of it fails its stage."""
+    want of it is run again, and stops its candidate, without a verdict, if that keeps
+    happening."""
     runs = any(task.given is None for task in binding.plan.of(Kind.STAGE))
     memory = usable_memory()
     if workers is None or not runs or memory is None:
@@ -1204,19 +1264,20 @@ def _memory_warning(binding: _Binding, workers: int | None) -> list[str]:
         f"{workers} workers may run {workers} programs of the stack (ddsim, k4run) at once, about "
         f"{expected / 1024**3:.0f} GiB at {PROGRAM_MEMORY / 1024**3:.0f} GiB each, more than the "
         f"{memory / 1024**3:.1f} GiB this process may use: a program the kernel kills for "
-        "memory fails its stage; fewer --workers?"
+        "memory runs again, and stops its candidate if it keeps being killed; fewer --workers?"
     ]
 
 
-def _own(run: _Run, again: bool) -> Owner:
+def _own(run: _Run, again: bool, authority: Authority | None) -> Owner:
     """Own the run directory of ``run`` (:class:`~k4opt.execution._attempts.Owner`), created now
     unless ``again``: then what an earlier evaluation there accepted is forgotten, and each task
-    names the attempt of this one it ends with, or none."""
+    names the attempt of this one it ends with, or none; under ``authority``, one a coordinator of
+    this host that no longer runs left owned is taken over."""
     root = run.workspace.root
     assert root is not None
     assert run.prepared is not None
     owner = Owner(root, run.workspace.id)
-    owner.acquire(again)
+    owner.acquire(again, authority)
     if again:
         try:
             # checked again now that no other coordinator can publish one here

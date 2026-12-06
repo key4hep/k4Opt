@@ -1,0 +1,500 @@
+"""The batch backend: each attempt of a task runs as a job of a batch system, here the fake one of
+:mod:`tests.support.batch`, which runs the very job, recipe and worker a real one would, as
+processes of this machine, and injects the faults a real one has."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.execution import Activity, EvaluationSession, RunError, RunOutcome, RunRequest
+from k4opt.execution._backends import LEFT, Handle, InlineBackend
+from k4opt.execution._tasks import Observations
+from k4opt.execution.batch import Batch, JobRequest, JobState, JobTags, Timing
+from k4opt.execution.errors import LostError, UnexplainedLossError
+from k4opt.record import SUMMARY_NAME
+from k4opt.software.recipe import Recipe
+from tests.support import stack
+from tests.support.batch import SECRET, FakeJobs, recipe_for_this_process
+from tests.support.common import accepted, scientific
+from tests.support.geometry import MINI_GEO
+from tests.support.problems import evaluated, statistics
+from tests.unit.execution.test_parallel import (
+    GAMMA_CELLS,
+    RADIUS,
+    classes_of,
+    probe,
+    verified,
+    write_problem,
+)
+
+FAST = Timing(poll=0.05, patience=3.0, grace=0.5, overrun=60.0)
+"""The clocks of a batch backend, short enough for a test."""
+
+OWNER = "test-study"
+
+
+@pytest.fixture(autouse=True)
+def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("K4GEO", str(MINI_GEO))
+
+
+@pytest.fixture
+def problem(tmp_path: Path, doc: dict[str, Any]) -> Path:
+    return write_problem(tmp_path / "probe.yaml", doc, ("p",))
+
+
+@pytest.fixture
+def jobs(tmp_path: Path) -> Iterator[FakeJobs]:
+    fake = FakeJobs(tmp_path / "schedd")
+    yield fake
+    fake.shutdown()
+
+
+@pytest.fixture
+def sessions() -> Iterator[list[EvaluationSession]]:
+    opened: list[EvaluationSession] = []
+    yield opened
+    for session in opened:
+        session.close()
+
+
+def on_batch(
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    recipe: Recipe | None = None,
+    **batch: Any,
+) -> EvaluationSession:
+    """A session of ``problem`` whose tasks run as jobs of ``jobs``."""
+    given = Batch(
+        jobs,
+        recipe or recipe_for_this_process(),
+        batch.pop("capacity", 2),
+        jobs.schedd.parent / "batch",
+        timing=batch.pop("timing", FAST),
+        **batch,
+    )
+    session = EvaluationSession.open(
+        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="none"
+    )
+    sessions.append(session)
+    return session
+
+
+def local(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
+    session = EvaluationSession.open(
+        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=2, observe="none"
+    )
+    sessions.append(session)
+    return session
+
+
+def test_a_candidate_whose_tasks_ran_as_batch_jobs_has_the_record_of_one_a_worker_ran(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch, **{"gamma": {"hits": [[1, 2], [3], [4, 5, 6]]}})
+    probe(monkeypatch)
+    here = evaluated(local(problem, sessions), {RADIUS: 450.0}, tmp_path / "here")
+    session = on_batch(problem, jobs, sessions)
+    with session.owned(None, OWNER):
+        there = evaluated(session, {RADIUS: 450.0}, tmp_path / "there")
+    assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
+    assert there.candidate.status == "valid", there.candidate.message
+    # the same configuration, results and statuses: only how and where it ran differ
+    assert scientific(verified(here)) == scientific(verified(there))
+    summary = json.loads(there.summary_path.read_text())
+    assert summary["environment"]["observed"]["execution"]["backend"] == "batch"
+    # every task that writes ran as a job, from a file only its owner reads, as the one accepted
+    ran = [task for task in there.candidate.plan.tasks if task.directory is not None]
+    assert len(jobs.submitted) == len(ran) >= 4
+    assert all(request.tags.owner == OWNER for request in jobs.submitted)
+    for task in ran:
+        assert task.directory is not None
+        attempt = accepted(tmp_path / "there", task.directory)
+        assert (attempt.parent / f"{attempt.name}.job").stat().st_mode & 0o777 == 0o600
+    # the node's own variables reached nothing: no shell start-up file ran, and every job ended
+    assert not jobs.poisoned.exists()
+    assert {job.state for job in jobs.all()} == {JobState.ENDED}
+    assert not jobs.live()
+
+
+def _task(summary: dict[str, Any], label: str) -> dict[str, Any]:
+    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``,
+    ``gamma/p``)."""
+    if label == "geometry":
+        return summary["geometry"]  # type: ignore[no-any-return]
+    sample, name = label.split("/")
+    part = summary["samples"][sample]
+    found = part["stages"].get(name) or part["evaluations"][name]
+    return found  # type: ignore[no-any-return]
+
+
+def evaluate_with(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    name: str = "a",
+    **batch: Any,
+) -> RunOutcome:
+    session = on_batch(problem, jobs, sessions, **batch)
+    with session.owned(None, OWNER):
+        outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / name)
+    assert isinstance(outcome, RunOutcome)
+    return outcome
+
+
+@pytest.mark.parametrize(
+    ("label", "fault", "says"),
+    [
+        ("gamma/simulation", {"evict": 0.0, "restart": True}, "started again after an eviction"),
+        ("gamma/simulation", {"evict": 0.0}, "was removed (evicted)"),
+        ("gamma/p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
+        ("gamma/simulation", {"kill": True}, "without an outcome"),
+        ("gamma/p", {"lose": True}, "without an outcome"),
+        ("gamma/simulation", {"truncate": True}, "cannot be read"),
+        ("geometry", {"node": {"HOME": "/nowhere"}}, "HOME"),
+    ],
+)
+def test_an_attempt_the_infrastructure_lost_runs_again_and_its_record_names_it(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    fault: dict[str, Any],
+    says: str,
+) -> None:
+    # evicted, held, killed after its claim, an outcome lost or cut short, a node whose software
+    # differs: no verdict on the candidate, whose task runs again as a new attempt; the record is
+    # that of a clean run, and names the attempt lost
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    clean = evaluated(local(problem, sessions), {RADIUS: 450.0}, tmp_path / "clean")
+    jobs.faults = {label: [fault]}
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    summary = verified(outcome)
+    assert scientific(summary) == scientific(verified(clean))
+    (lost,) = _task(summary, label)["lost"]
+    assert says in lost["message"], lost
+    assert lost["cause"] == ("environment" if "node" in fault else "infrastructure")
+    run_dir = tmp_path / "a"
+    directory = next(t.directory for t in outcome.candidate.plan.tasks if t.id.label == label)
+    assert directory is not None
+    assert accepted(run_dir, directory).name != lost["attempt"]  # never the one given up
+    left = run_dir / directory / "attempts" / f"{lost['attempt']}.outcome.json"
+    if "truncate" not in fault:  # given up in its outcome file, which no job can write since
+        assert "abandoned" in json.loads(left.read_text()) or "refused" in left.read_text()
+    assert [r.tags.task for r in jobs.submitted].count(label) == 2
+    assert not jobs.live()
+
+
+def test_a_duplicate_execution_of_a_job_writes_nothing_and_loses_no_attempt(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.faults = {"gamma/simulation": [{"duplicate": True}]}
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid"
+    assert "lost" not in _task(verified(outcome), "gamma/simulation")
+    assert [r.tags.task for r in jobs.submitted].count("gamma/simulation") == 1
+
+
+@pytest.mark.parametrize("how", ["ambiguous", "hang"])
+def test_a_submission_without_an_answer_that_made_its_job_is_found_and_never_made_again(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    # the job exists, but its submission raised: found by its attempt's tag, it is the attempt's
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.calls = {"submit": ["ambiguous" if how == "ambiguous" else None]}
+    if how == "hang":  # the first submission blocks to its bound, after making the job
+        jobs.calls = {"submit": ["ambiguous"]}
+        jobs.call_timeout = 0.5
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid"
+    first = jobs.submitted[0]
+    assert len(jobs.find(OWNER, first.tags.attempt)) == 1  # one job, never submitted again
+    summary = verified(outcome)
+    assert all("lost" not in _task(summary, label) for label in ("geometry", "gamma/simulation"))
+
+
+@pytest.mark.parametrize("how", ["down", "late"])
+def test_a_submission_without_an_answer_that_made_no_job_runs_as_a_new_attempt(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    # not found by its tag, twice: a new attempt, never the same submitted again; a job that
+    # appears late for the old tag is removed, and nothing of it is ever taken
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.calls = {"submit": [how]}
+    timing = Timing(poll=0.05, patience=3.0, grace=0.1, overrun=60.0)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
+    assert outcome.candidate.status == "valid"
+    first = jobs.submitted[0]
+    assert first.tags.attempt != jobs.submitted[1].tags.attempt
+    summary = verified(outcome)
+    (lost,) = _task(summary, first.tags.task)["lost"]
+    assert lost["attempt"] == first.tags.attempt and "had no answer" in lost["message"]
+    assert not jobs.live()  # a late one was removed, at the latest once the owner was disowned
+
+
+def test_a_batch_system_unreachable_for_a_while_loses_nothing(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.calls = {"query": ["down"] * 6 + ["hang"] * 2}  # within patience: nothing is lost
+    jobs.call_timeout = 0.2
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid"
+    summary = verified(outcome)
+    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "gamma/p"))
+
+
+def test_a_batch_system_unreachable_past_patience_loses_the_attempts_under_way(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.faults = {"geometry": [{"delay": 1.0}]}  # under way while the batch system is down
+    jobs.calls = {"query": ["down"] * 8}  # just past patience
+    timing = Timing(poll=0.05, patience=0.3, grace=0.2, overrun=60.0)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
+    assert outcome.candidate.status == "valid"
+    lost = _task(verified(outcome), "geometry")["lost"]  # its retry, too, if the outage lasted
+    assert lost and all("could not be reached" in each["message"] for each in lost)
+
+
+def test_a_task_lost_every_time_stops_its_candidate_without_a_record(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.faults = {"gamma/p": [{"node": {"HOME": "/nowhere"}}] * 3}
+    session = on_batch(problem, jobs, sessions)
+    with session.owned(None, OWNER), pytest.raises(LostError) as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert raised.value.cause == "environment" and "the 2 before it lost too" in str(raised.value)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    assert not jobs.live()
+
+
+def test_a_recipe_that_does_not_make_the_session_s_software_is_refused_when_it_opens(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # every job would refuse: refused here, at once, naming the variable but never its value
+    stack.install(monkeypatch)
+    monkeypatch.setenv("MY_SCALE", "1.25-a-value-never-shown")
+    recipe = recipe_for_this_process()
+    lines = tuple(line for line in recipe.commands if not line.startswith("export MY_SCALE="))
+    with pytest.raises(RunError, match="MY_SCALE") as raised:
+        on_batch(problem, jobs, sessions, recipe=Recipe(lines))
+    assert "never-shown" not in str(raised.value)
+    with pytest.raises(RunError, match="recipe fails here"):
+        on_batch(problem, jobs, sessions, recipe=Recipe((*lines, "false")))
+    assert jobs.submitted == []
+
+
+def test_jobs_are_submitted_only_for_an_owner_whose_stray_jobs_go_first(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    session = on_batch(problem, jobs, sessions)
+    with pytest.raises(RunError, match="only for an owner"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    # a job a dead coordinator of the owner left, still queued: removed before anything is
+    # submitted; one of another owner is left alone
+
+    stray = jobs.submit(
+        JobRequest(JobTags(OWNER, "w", "t", "0" * 16), ("sleep", "600"), tmp_path / "x.log")
+    )
+    other = jobs.submit(
+        JobRequest(JobTags("other", "w", "t", "1" * 16), ("sleep", "600"), tmp_path / "y.log")
+    )
+    with session.owned(None, OWNER):
+        assert stray not in {job.id for job in jobs.live()}
+        outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+    assert outcome.candidate.status == "valid"
+    assert {job.id for job in jobs.live()} == {other}
+
+
+def test_no_credential_or_value_of_the_environment_is_written_anywhere(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the coordinator's credentials, and the node's, reach no file k4opt writes: records, job
+    # files (pickles, read as bytes), the recipe, logs, outcomes, nor a command a job was given
+    mine = "k4opt-coordinator-secret-77c2"
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:/tmp/krb5cc_{mine}")
+    monkeypatch.setenv("MY_API_TOKEN", mine)
+    monkeypatch.setenv("X509_USER_PROXY", f"/tmp/x509up_{mine}")
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid"
+    written = [
+        path
+        for where in (tmp_path / "a", tmp_path / "batch")
+        for path in where.rglob("*")
+        if path.is_file()
+    ]
+    assert written
+    for path in written:
+        data = path.read_bytes()
+        assert mine.encode() not in data and SECRET.encode() not in data, path
+    for request in jobs.submitted:
+        assert all(mine not in arg and SECRET not in arg for arg in request.command)
+    # the fake's own record of each job holds the node's environment: the batch system's, not
+    # k4opt's; what k4opt gave it holds neither
+    assert os.environ["MY_API_TOKEN"] == mine
+
+
+def test_a_cancelled_candidate_leaves_no_job_and_no_process(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Ctrl-C while a job runs: the candidate is given up, its jobs removed, and nothing of what
+    # they started survives
+    stack.install(monkeypatch, **{"gamma": {"sleep": 600}, "pion": {"sleep": 600}})
+    probe(monkeypatch)
+    session = on_batch(problem, jobs, sessions)
+    request = RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+
+    def interrupt(now: Activity) -> None:
+        running = lambda: any(j.state is JobState.RUNNING for j in jobs.all())  # noqa: E731
+        if now.busy and stack.eventually(running):
+            raise KeyboardInterrupt
+
+    with (
+        session.owned(None, OWNER),
+        pytest.raises(KeyboardInterrupt),
+        session.evaluate_each([request], activity=interrupt) as evaluations,
+    ):
+        list(evaluations)
+    assert not jobs.live()
+    runs = [json.loads(path.read_text()) for path in jobs.jobs.glob("*.run.json")]
+    pids = [pid for run in runs for pid in (run["pid"], *run.get("payloads", []))]
+    assert pids and stack.eventually(lambda: not any(stack.alive(pid) for pid in pids))
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+class Stale:
+    """A backend (around the session's own, in its process) that loses the first attempt of the
+    geometry, then, once the task ran again, hands back a completion of that first attempt as
+    well: a late one, of an attempt given up."""
+
+    capacity = 1
+    retries = 1
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.first: Any = None
+        self.late: list[Any] = []
+
+    def cost(self, cpus: int) -> int:
+        return 1
+
+    def open(self, workspace: Any) -> None:
+        self.inner.open(workspace)
+
+    def submit(self, spec: Any, seen: Any) -> Any:
+        if spec.task.id.label == "geometry" and self.first is None:
+            self.first = Handle(spec.workspace, spec.task.id, spec.attempt)
+            self.late.append(
+                (self.first, UnexplainedLossError("killed from outside"), Observations())
+            )
+            return self.first
+        handle = self.inner.submit(spec, seen)
+        if spec.task.id.label == "geometry":  # the late completion of the first, after the second
+            self.late.append((self.first, LEFT, Observations()))
+        return handle
+
+    def wait(self, timeout: float) -> list[Any]:
+        late, self.late = self.late, []
+        return late + self.inner.wait(timeout)
+
+    def cancel(self, handles: Any) -> None:
+        self.inner.cancel(handles)
+
+    def close_workspace(self, workspace: str) -> None:
+        self.inner.close_workspace(workspace)
+
+    def close(self) -> None:
+        self.inner.close()
+
+
+def test_a_completion_of_an_attempt_given_up_is_never_taken(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    session = EvaluationSession.open(problem, classes_of(problem), judgings=[GAMMA_CELLS])
+    sessions.append(session)
+    stale = Stale(InlineBackend(session._context, dict(session._binding.evaluations)))
+    session._backend = stale  # type: ignore[assignment]
+    outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    (lost,) = verified(outcome)["geometry"]["lost"]
+    assert lost["attempt"] == stale.first.attempt
+    assert accepted(tmp_path / "a", "geometry").name != stale.first.attempt
+    given_up = tmp_path / "a" / "geometry" / "attempts" / f"{stale.first.attempt}.outcome.json"
+    assert json.loads(given_up.read_text())["abandoned"]["cause"] == "unexplained"

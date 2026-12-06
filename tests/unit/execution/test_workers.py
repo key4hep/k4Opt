@@ -116,7 +116,8 @@ def test_workers_that_may_not_fit_in_memory_are_warned_about(
         assert [w for w in session.warnings if "memory" in w] == [
             "2 workers may run 2 programs of the stack (ddsim, k4run) at once, about 4 GiB at "
             "2 GiB each, more than the 3.0 GiB this process may use: a program the kernel kills "
-            "for memory fails its stage; fewer --workers?"
+            "for memory runs again, and stops its candidate if it keeps being killed; fewer "
+            "--workers?"
         ]
     with EvaluationSession.open(problem_file, [cell_count()], workers=1) as session:
         assert not [w for w in session.warnings if "memory" in w]
