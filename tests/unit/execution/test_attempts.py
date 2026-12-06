@@ -4,7 +4,6 @@ accepted by the coordinator alone."""
 from __future__ import annotations
 
 import json
-import os
 import socket
 import subprocess
 import sys
@@ -27,6 +26,7 @@ from k4opt.execution._attempts import (
     Owner,
     accept,
     accepted,
+    check_resolved,
     claim,
     decode,
     encode,
@@ -309,28 +309,89 @@ def test_one_coordinator_owns_a_new_run_directory(tmp_path: Path) -> None:
     assert run.is_dir() and not (run / "owner.json").exists()
 
 
-def test_a_run_directory_whose_owner_no_longer_runs_here_is_taken_over(tmp_path: Path) -> None:
-    # a process of this host that ended
+def test_a_run_directory_whose_owner_left_its_file_is_never_taken_over(tmp_path: Path) -> None:
+    # a coordinator of this host that was killed: its file stays until a person removes it
     gone = subprocess.run(
         [sys.executable, "-c", "import os; print(os.getpid())"],
         text=True,
         capture_output=True,
         check=True,
     )
-    (tmp_path / "owner.json").write_text(
-        json.dumps({"workspace": "w", "host": socket.gethostname(), "pid": int(gone.stdout)})
-    )
+    left = json.dumps({"workspace": "w", "host": socket.gethostname(), "pid": int(gone.stdout)})
+    (tmp_path / "owner.json").write_text(left)
+    for _ in range(2):  # two coordinators that find it: neither takes it
+        with pytest.raises(OwnedError, match=r"which no longer runs\. .*remove .*owner\.json"):
+            Owner(tmp_path, "later").acquire(again=True)
+    assert (tmp_path / "owner.json").read_text() == left
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["owner.json"]
+    (tmp_path / "owner.json").unlink()  # removed by a person: the next one owns it
     owner = Owner(tmp_path, "later")
     owner.acquire(again=True)
     assert json.loads((tmp_path / "owner.json").read_text())["workspace"] == "later"
-    assert len(list(tmp_path.glob("owner.json.*.stale"))) == 1  # kept, for inspection
     owner.release()
-    # one this host cannot tell is gone is never taken
-    (tmp_path / "owner.json").write_text(
-        json.dumps({"workspace": "w", "host": "elsewhere.cern.ch", "pid": os.getpid()})
+    assert not (tmp_path / "owner.json").exists()
+
+
+def test_an_owner_releases_its_own_file_alone(tmp_path: Path) -> None:
+    first = Owner(tmp_path, "first")
+    first.acquire(again=True)
+    # a person removed it while the first still ran, and a second coordinator made its own
+    (tmp_path / "owner.json").unlink()
+    second = Owner(tmp_path, "second")
+    second.acquire(again=True)
+    first.release()
+    assert json.loads((tmp_path / "owner.json").read_text())["workspace"] == "second"
+    second.release()
+    assert not (tmp_path / "owner.json").exists()
+
+
+GEOMETRY_SPEC = TaskSpec(WORKSPACE, Task(GEOMETRY, (), "geometry"), attempt="e" * 16)
+
+
+@pytest.mark.parametrize("key", ["compact", "manifest"])
+def test_a_geometry_whose_files_are_another_attempt_s_is_refused(key: str) -> None:
+    own = Path("geometry/attempts") / ("e" * 16)
+    made = TaskOutcome(
+        GEOMETRY,
+        "done",
+        output=own / "compact/det.xml",
+        provenance={
+            "compact": (own / "compact/det.xml").as_posix(),
+            "manifest": (own / "manifest.json").as_posix(),
+        },
     )
-    with pytest.raises(OwnedError, match=r"process \d+ on elsewhere\.cern\.ch.*remove"):
-        Owner(tmp_path, "later").acquire(again=True)
+    assert decode(encode(GEOMETRY_SPEC, made, Observations()), GEOMETRY_SPEC)
+    other = f"geometry/attempts/{'f' * 16}/elsewhere"
+    stale = replace(made, provenance={**made.provenance, key: other})
+    with pytest.raises(RunError, match=rf"provenance\.{key} .* not in its attempt's directory"):
+        decode(encode(GEOMETRY_SPEC, stale, Observations()), GEOMETRY_SPEC)
+
+
+def test_a_file_that_leads_into_another_attempt_is_refused(tmp_path: Path) -> None:
+    own = tmp_path / DIRECTORY / "attempts" / ("a" * 16)
+    other = tmp_path / DIRECTORY / "attempts" / ("c" * 16)
+    own.mkdir(parents=True)
+    other.mkdir()
+    (other / "events.edm4hep.root").write_bytes(b"another attempt's events")
+    for name in ("ddsim.out",):
+        (own / name).write_text("")
+    outcome = stage_outcome()
+    (own / "events.edm4hep.root").write_bytes(b"its events")
+    check_resolved(outcome, STAGE_SPEC, tmp_path)  # its own files, where they are
+    # a workspace below a symlinked directory is followed alike on both sides
+    (tmp_path.parent / f"{tmp_path.name}-alias").symlink_to(tmp_path)
+    check_resolved(outcome, STAGE_SPEC, tmp_path.parent / f"{tmp_path.name}-alias")
+    (own / "events.edm4hep.root").unlink()
+    (own / "events.edm4hep.root").symlink_to(other / "events.edm4hep.root")
+    with pytest.raises(RunError, match=r"leads to .* outside its attempt's directory"):
+        check_resolved(outcome, STAGE_SPEC, tmp_path)
+    # nor may the attempt's own directory be a link to another's
+    (own / "events.edm4hep.root").unlink()
+    (own / "ddsim.out").unlink()
+    own.rmdir()
+    own.symlink_to(other)
+    with pytest.raises(RunError, match=r"its attempt's directory .* leads to"):
+        check_resolved(outcome, STAGE_SPEC, tmp_path)
 
 
 def test_a_task_writes_in_its_attempt_s_own_directory() -> None:

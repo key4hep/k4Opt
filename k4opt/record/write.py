@@ -50,6 +50,13 @@ def _memory(result: TaskResult) -> dict[str, object]:
     return {"peak_memory_bytes": None if result.memory is None else result.memory.to_dict()}
 
 
+def _attempt(result: TaskResult) -> dict[str, object]:
+    """The attempt a task ran as, if it ran as one: a geometry that failed (it ran out of time,
+    its worker died) names it too, as the attempt the session accepted."""
+    attempt = result.provenance.get("attempt")
+    return {} if attempt is None else {"attempt": attempt}
+
+
 def _fragment(result: TaskResult) -> dict[str, object]:
     """What every task's part of the summary says first: how it ended, and why."""
     return {"status": result.status, "message": result.message}
@@ -288,7 +295,7 @@ def assemble(
         "elapsed_seconds": candidate.elapsed_seconds,
         # what a geometry that was made changed and reads; one that was not, why
         "geometry": {"status": geometry.status}
-        | (made if geometry.status == DONE else {"message": geometry.message})
+        | (made if geometry.status == DONE else {"message": geometry.message} | _attempt(geometry))
         | {"varies": list(plan[GEOMETRY].varies), "elapsed_seconds": geometry.elapsed_seconds}
         | _memory(geometry),
         "environment": {

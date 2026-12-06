@@ -193,10 +193,16 @@ def test_a_geometry_that_runs_too_long_is_a_recorded_failure(
     assert set(summary["geometry"]) == {
         "status",
         "message",
+        "attempt",
         "varies",
         "elapsed_seconds",
         "peak_memory_bytes",
     }
+    # the attempt it ran as, which the session accepted, with the outcome it left
+    held = json.loads((tmp_path / "a" / "geometry" / "accepted.json").read_text())
+    assert summary["geometry"]["attempt"] == held["attempt"]
+    outcome_file = tmp_path / "a" / "geometry" / "attempts" / f"{held['attempt']}.outcome.json"
+    assert json.loads(outcome_file.read_text())["outcome"]["status"] == "failed"
 
 
 def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(

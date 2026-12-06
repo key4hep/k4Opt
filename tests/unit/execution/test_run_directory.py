@@ -13,10 +13,12 @@ from typing import Any
 import pytest
 
 from k4opt.errors import K4OptError
+from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, RunRequest
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec
-from k4opt.record import SUMMARY_NAME
+from k4opt.problem import load_problem
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import stack
 from tests.support.common import tree_digest
 from tests.support.geometry import MINI_GEO
@@ -25,6 +27,7 @@ from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
     classes_of,
+    probe,
     verified,
     write_problem,
 )
@@ -236,3 +239,54 @@ def test_a_run_directory_with_a_record_is_never_evaluated_again(
     ran = again(session, {RADIUS: 450.0}, output)
     assert isinstance(ran, RunError) and "holds a record already" in str(ran)
     assert tree_digest(output) == before
+
+
+def test_a_run_directory_below_a_symlinked_directory_is_evaluated(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # /eos/user/... reached through a link in one's home, say
+    stack.install(monkeypatch)
+    (tmp_path / "real").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "real")
+    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "alias" / "run")
+    assert isinstance(ran, RunOutcome) and ran.candidate.status == "valid", ran.candidate.message
+    summary = verified(ran)
+    assert acceptances(tmp_path / "real" / "run") == attempts_of(summary)
+
+
+def test_an_error_an_inline_evaluation_raised_is_its_attempt_s_outcome(
+    tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch, p={"contract": "the probe breaks its contract"})
+    session = EvaluationSession.open(
+        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers="inline", observe="none"
+    )
+    with session, pytest.raises(EvaluationContractError, match="breaks its contract"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    # on disk as a worker's would be: claimed, and the outcome holds the error
+    attempts = tmp_path / "a" / "samples" / "gamma" / "evaluators" / "p" / "attempts"
+    (claimed,) = attempts.glob("*.claim")
+    held = json.loads(claimed.with_name(claimed.stem + ".outcome.json").read_text())
+    assert held["error"]["type"] == "k4opt.evaluation.errors.EvaluationContractError"
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_a_record_whose_evaluation_log_is_another_attempt_s_is_refused(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
+    summary = verified(ran)
+    entry = summary["samples"]["gamma"]["evaluations"]["p"]
+    assert entry["log"].startswith(f"samples/gamma/evaluators/p/attempts/{entry['attempt']}/")
+    entry["log"] = f"samples/gamma/evaluators/p/attempts/{'f' * 16}/evaluator.log"
+    spec = load_problem(Path(summary["problem"]["path"]))
+    with pytest.raises(RecordError, match=r"log: .* is not in the task's own directory"):
+        CheckedRecord.from_summary(spec, summary)

@@ -82,8 +82,9 @@ def claimed(spec: TaskSpec, root: Path | None) -> None:
 class InlineBackend:
     """Runs each task as it is submitted, in the caller's thread, one at a time, as k4opt has
     always evaluated a candidate: an evaluation creates its instance of the implementation
-    ``bound`` to it, as in a worker process. An exception of a task propagates from
-    :meth:`submit`."""
+    ``bound`` to it, as in a worker process. A task that raises ends with the exception, as a
+    worker's does: it is the task's completion, written as its attempt's outcome, and the
+    coordinator raises it again."""
 
     capacity = 1
 
@@ -104,9 +105,13 @@ class InlineBackend:
         bound = self._bound[task] if task.kind is Kind.EVALUATOR else None
         root = self._roots[spec.workspace]
         claimed(spec, root)
-        outcome, observed = execute_task(self._context, spec, root, seen, bound)
+        ended: TaskOutcome | Exception
+        try:
+            ended, observed = execute_task(self._context, spec, root, seen, bound)
+        except Exception as exc:  # it ended, raising, as a worker's task can: an outcome too
+            ended, observed = exc, Observations()
         handle = Handle(spec.workspace, task)
-        self._ended.append((handle, outcome, observed))
+        self._ended.append((handle, ended, observed))
         return handle
 
     def wait(self, timeout: float) -> list[Completion]:

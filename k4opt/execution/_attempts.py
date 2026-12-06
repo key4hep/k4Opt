@@ -178,14 +178,13 @@ class Owner:
 
     A new run directory is created exclusively too, so that of two coordinators given the same
     new one, one alone evaluates. One that an interrupted evaluation left (``again``) is taken
-    only if no ``owner.json`` names a coordinator still at work: one left by a process of this
-    host that no longer runs is taken over (moved aside, so that of two coordinators that find it
-    one alone takes it); any other is never taken, and the error says which file to remove once
-    nothing works on the directory."""
+    only if it holds no ``owner.json``. One is never taken over, as a study's lock is not: an
+    ``owner.json`` a killed coordinator left stays until a person removes it, and the error says
+    whose it is and which file to remove once nothing works on the directory."""
 
     def __init__(self, root: Path, workspace: str) -> None:
         self.root, self.workspace = root, workspace
-        self._held = False
+        self._held: str | None = None  # the text of the owner.json this owner wrote
         self._created = False
 
     @property
@@ -204,82 +203,62 @@ class Owner:
             except OSError as exc:
                 raise RunError(f"cannot make {self.root}: {exc.strerror or exc}") from None
             self._created = True
-        try:
-            self._create()
-        except FileExistsError:
-            self._take_over()
-
-    def _create(self) -> None:
-        who = {
-            "workspace": self.workspace,
-            "host": socket.gethostname(),
-            "pid": os.getpid(),
-            "at": time.time(),
-        }
+        who = _text(
+            {
+                "workspace": self.workspace,
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "at": time.time(),
+            }
+        )
         try:
             descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         except FileExistsError:
-            raise
+            raise OwnedError(
+                f"output {self.root} is in use: {self.path} names {_owner(self.path)}. Once "
+                f"nothing works on it any more, remove {self.path} and evaluate again"
+            ) from None
         except OSError as exc:
             raise RunError(f"cannot create {self.path}: {exc.strerror or exc}") from None
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(_text(who))
+                handle.write(who)
         except BaseException:
             # an owner file without its owner would refuse every later evaluation there
             self.path.unlink(missing_ok=True)
             raise
-        self._held = True
-
-    def _take_over(self) -> None:
-        """Take the directory from an owner that left ``owner.json`` behind and no longer runs on
-        this host; raise :class:`OwnedError` for any other."""
-        who, gone = _owner(self.path)
-        if not gone:
-            raise OwnedError(
-                f"output {self.root} is in use: {self.path} names {who}. Once nothing works on "
-                f"it any more, remove {self.path} and evaluate again"
-            )
-        aside = self.path.with_name(f"{OWNER}.{secrets.token_hex(4)}.stale")
-        # one coordinator alone moves it; if another did first, the one that creates it next
-        # owns the directory
-        with contextlib.suppress(FileNotFoundError):
-            os.rename(self.path, aside)
-        try:
-            self._create()
-        except FileExistsError:
-            raise OwnedError(
-                f"output {self.root} is in use: another coordinator took it over just now"
-            ) from None
+        self._held = who
 
     def release(self) -> None:
-        """Give the run directory up; one this owner created and nothing was written in is
-        removed again."""
-        if not self._held:
+        """Give the run directory up: remove ``owner.json`` if it is still the one this owner
+        wrote (a person may have removed it, and another coordinator made its own since). One
+        this owner created and nothing was written in is removed again."""
+        held, self._held = self._held, None
+        if held is None:
             return
-        self._held = False
-        self.path.unlink(missing_ok=True)
+        try:
+            mine = self.path.read_text(encoding="utf-8") == held
+        except OSError:
+            mine = False
+        if mine:
+            self.path.unlink(missing_ok=True)
         if self._created:  # removed only if empty: nothing of the candidate was made
             with contextlib.suppress(OSError):
                 self.root.rmdir()
 
 
-def _owner(path: Path) -> tuple[str, bool]:
-    """Who ``owner.json`` at ``path`` names, and whether it is known to be gone: a process of
-    this host that no longer runs."""
+def _owner(path: Path) -> str:
+    """Who ``owner.json`` at ``path`` names, and, for a process of this host, whether it still
+    runs."""
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
         host, pid = held["host"], held["pid"]
-    except FileNotFoundError:  # removed meanwhile: whoever owned it is gone
-        return "nobody", True
     except (OSError, ValueError, KeyError, TypeError):
-        return "an unknown coordinator (the file cannot be read)", False
+        return "an unknown coordinator (the file cannot be read)"
     who = f"process {pid} on {host}"
     if host != socket.gethostname() or not isinstance(pid, int) or isinstance(pid, bool):
-        return who, False
-    if _running(pid):
-        return f"{who}, which is still running", False
-    return f"{who}, which no longer runs", True
+        return who
+    return f"{who}, which {'is still running' if _running(pid) else 'no longer runs'}"
 
 
 def _running(pid: int) -> bool:
@@ -352,29 +331,66 @@ def _identity(spec: TaskSpec) -> dict[str, Any]:
     return {"workspace": spec.workspace, "task": _task(spec.task.id), "attempt": spec.attempt}
 
 
+def _named(outcome: TaskOutcome, spec: TaskSpec) -> list[tuple[str, Path]]:
+    """Every file the framework names of ``outcome``, by where it names it: its output, logs,
+    what it made, what an evaluation returned, and the compact file and manifest of a geometry it
+    made; never the input the caller gave the task (a file supplied for a stage, a geometry given
+    ready), which is outside the workspace by its absolute path."""
+    given = {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+    named: list[tuple[str, Path | None]] = []
+    output = outcome.output
+    if not (output is not None and output.is_absolute() and output in given):
+        named.append(("output", output))
+    named += [(f"artifacts.{role}", path) for role, path in outcome.artifacts.items()]
+    named += [(f"made.{name}", made.path) for name, made in outcome.made.items()]
+    if outcome.result is not None:
+        named += [(f"result.{name}", path) for name, path in outcome.result.artifacts.items()]
+    if spec.task.id.kind is Kind.GEOMETRY:
+        for key in ("compact", "manifest"):
+            value = outcome.provenance.get(key)
+            if value is not None:
+                named.append((f"provenance.{key}", Path(str(value))))
+    return [(what, path) for what, path in named if path is not None]
+
+
 def _check_own(outcome: TaskOutcome, spec: TaskSpec) -> None:
     """Raise :class:`~k4opt.execution.RunError` unless ``outcome`` is of the task ``spec``
-    describes and every file it names lies in the attempt's own directory: none is another
-    attempt's, nor outside the workspace, except the output the caller gave the task (a file
-    supplied for a stage, a geometry given ready)."""
+    describes and every file it names (:func:`_named`) lies in the attempt's own directory, as
+    written: none is another attempt's, nor outside the workspace. Where their links lead is
+    checked against the workspace itself (:func:`check_resolved`)."""
     label = spec.task.id.label
     if outcome.task != spec.task.id:
         raise RunError(f"{label}: an outcome of {outcome.task.label}")
     own = spec.own
     assert own is not None  # an attempt is of a task that writes
-    given = {spec.supplied, None if spec.geometry is None else spec.geometry.given}
-    named: list[tuple[str, Path | None]] = [("output", outcome.output)]
-    named += [(f"artifacts.{role}", path) for role, path in outcome.artifacts.items()]
-    named += [(f"made.{name}", made.path) for name, made in outcome.made.items()]
-    if outcome.result is not None:
-        named += [(f"result.{name}", path) for name, path in outcome.result.artifacts.items()]
-    for what, path in named:
-        if path is None or (what == "output" and path.is_absolute() and path in given):
-            continue
+    for what, path in _named(outcome, spec):
         if not _inside(path, own):
             raise RunError(f"{label}: its {what} {path} is not in its attempt's directory {own}")
     if outcome.workdir is not None and outcome.workdir.as_posix() != own:
         raise RunError(f"{label}: its directory {outcome.workdir} is not its attempt's, {own}")
+
+
+def check_resolved(outcome: TaskOutcome, spec: TaskSpec, root: Path) -> None:
+    """Raise :class:`~k4opt.execution.RunError` unless the attempt's own directory in the
+    workspace ``root`` is the attempt's, not a link to another, and every file ``outcome`` names
+    lies in it where its links lead: a link in the attempt's directory to a file of another
+    attempt is refused as a file named there would be. A workspace below a symlinked directory
+    is followed alike on both sides."""
+    label = spec.task.id.label
+    own, directory, attempt = spec.own, spec.task.directory, spec.attempt
+    assert own is not None
+    assert directory is not None
+    assert attempt is not None
+    real = Path(os.path.realpath(root / own))
+    if real != Path(os.path.realpath(root / directory / ATTEMPTS)) / attempt:
+        raise RunError(f"{label}: its attempt's directory {root / own} leads to {real}")
+    for what, path in _named(outcome, spec):
+        resolved = Path(os.path.realpath(root / path))
+        if resolved == real or not resolved.is_relative_to(real):
+            raise RunError(
+                f"{label}: its {what} {path} leads to {resolved}, outside its attempt's "
+                f"directory {real}"
+            )
 
 
 def _inside(path: Path, own: str) -> bool:

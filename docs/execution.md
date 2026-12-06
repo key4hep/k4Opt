@@ -608,10 +608,21 @@ candidate's record is written or the candidate stopped; another session given th
 meanwhile is refused. A study that resumes a trial an interruption left without a record
 evaluates it again in the same directory: the `accepted.json` the interrupted evaluation left are
 removed first, so that each names an attempt of the new evaluation, or none for a task that did
-not run. An `owner.json` left by a session that was killed is taken over by the next one on the
-same host if that process no longer runs; on another host the error says which file to remove
-once nothing works there any more. A directory inside the geometry's source tree is refused for
-a resumed evaluation as for a new one.
+not run. An `owner.json` is never taken over, as a study's `.lock` is not: one left by a session
+that was killed stays, and the error says whose it is (and, on the same host, whether that
+process still runs) and which file to remove once nothing works there any more. A session
+removes only the `owner.json` it wrote. A directory inside the geometry's source tree is refused
+for a resumed evaluation as for a new one.
+
+A task's attempt holds only the task's own files: the session refuses an outcome that names a file
+outside the attempt's directory, as written or where its links lead, and a record whose stage
+outputs and logs, evaluation artifacts, logs and directory, or geometry files are not in the
+attempt it names. A run directory below a symlinked directory (`/eos/user/...` through a link in
+one's home) works as any other.
+
+A job (`k4opt.execution._job`) sent SIGTERM, as a batch system evicts, cancels or times out a
+job, stops its worker and every process its task started before it ends, and writes no outcome:
+the session takes the attempt for one that never ended.
 
 An outcome holds all the session takes of its task, so an attempt can run in another process,
 from the task's description alone, and leave the outcome a worker of the session would have

@@ -18,7 +18,7 @@ from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import decode, read_outcome
 from k4opt.execution._backends import Completion, Handle
-from k4opt.execution._job import CLAIMED, Job, job_command, write_job
+from k4opt.execution._job import CLAIMED, TERMINATED, Job, job_command, write_job
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
 from k4opt.execution._worker import RemoteTraceback, SessionSpec
@@ -278,3 +278,51 @@ def test_an_error_raised_where_a_job_ran_reaches_the_coordinator_as_itself(
     cause = raised.value.__cause__
     assert isinstance(cause, RemoteTraceback) and "worker_probe.py" in str(cause)
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+class Written(Jobs):
+    """:class:`Jobs` that writes the job of the evaluation ``p`` (``written``) and stops its
+    candidate there, leaving the job for the test to run as a batch system would."""
+
+    written: Path | None = None
+
+    def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
+        root = self.roots[spec.workspace]
+        if spec.task.directory != PROBED or root is None:
+            return super().submit(spec, seen)
+        self.written = self.directory / f"{spec.attempt}.job"
+        write_job(self.written, Job(self.session, spec, root, seen))
+        raise RuntimeError("handed to the batch system")
+
+
+def test_a_job_sent_sigterm_stops_what_its_task_started_and_writes_no_outcome(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    started = tmp_path / "child.pid"
+    probe(monkeypatch, p={"child": str(started), "sleep": 600})
+    session = opened(problem, sessions)
+    jobs = as_jobs(session, tmp_path / "jobs")
+    jobs.__class__ = Written
+    assert isinstance(jobs, Written)
+    with pytest.raises(RuntimeError, match="handed to the batch system"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert jobs.written is not None
+    job = subprocess.Popen(job_command(jobs.written), text=True, stderr=subprocess.PIPE)
+    try:
+        assert stack.eventually(lambda: started.exists() and started.read_text().strip() != "")
+        child = int(started.read_text())
+        assert stack.alive(child)
+        job.terminate()  # an eviction, a cancellation, the batch system's time limit
+        _, stderr = job.communicate(timeout=60)
+    finally:
+        if job.poll() is None:
+            job.kill()
+    assert job.returncode == TERMINATED, stderr
+    assert stack.eventually(lambda: not stack.alive(child), timeout=10)
+    attempts = tmp_path / "a" / PROBED / "attempts"
+    assert len(list(attempts.glob("*.claim"))) == 1  # it ran
+    assert list(attempts.glob("*.outcome.json")) == []  # and left no outcome

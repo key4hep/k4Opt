@@ -12,7 +12,10 @@ first, and its outcome is written beside its directory last
 workspace, takes it.
 
 An attempt claimed already is another execution's (a batch system that started the job again
-after an eviction): the job then writes nothing and ends with :data:`CLAIMED`.
+after an eviction): the job then writes nothing and ends with :data:`CLAIMED`. A job sent
+SIGTERM (a batch system that evicts, cancels or times it out) stops its worker and every process
+its task started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays without
+an outcome, which the coordinator takes for infrastructure.
 
 Run it as ``python -P -c ...`` the way :func:`job_command` writes it, so that the k4opt that
 runs it is the one the session runs. The job sees the run directory where the coordinator sees
@@ -25,6 +28,7 @@ where another could have written it.
 from __future__ import annotations
 
 import pickle
+import signal
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -39,6 +43,19 @@ from k4opt.jsonio import publish
 
 CLAIMED = 3
 """The exit status of a job whose attempt was claimed already: it wrote nothing."""
+
+TERMINATED = 128 + signal.SIGTERM
+"""The exit status of a job sent SIGTERM: what its task started was stopped, and it wrote no
+outcome."""
+
+
+class _Terminated(BaseException):
+    """SIGTERM reached the job: what runs is stopped as the backend stops it, never left behind."""
+
+
+def _terminate(signum: int, frame: object) -> None:
+    raise _Terminated
+
 
 _HOME = Path(k4opt.__file__).resolve().parents[1]  # the directory this very k4opt comes from
 
@@ -78,30 +95,39 @@ def job_command(path: Path, python: str | None = None) -> list[str]:
 def run_job(path: Path) -> int:
     """Run the job in ``path``: claim its attempt, run its task in a worker process and write its
     outcome. Returns 0 once the outcome is written, :data:`CLAIMED` if the attempt was another
-    execution's, which wrote nothing here."""
+    execution's, which wrote nothing here, and :data:`TERMINATED` if SIGTERM stopped it."""
     job = pickle.loads(path.read_bytes())
     assert isinstance(job, Job)
     spec = job.spec
     directory, attempt = spec.task.directory, spec.attempt
     assert directory is not None
     assert attempt is not None
-    backend = ProcessBackend(job.session, 1)
-    ended: TaskOutcome | BaseException
-    observed = Observations()
+    # SIGTERM unwinds into the backend's cleanup, which stops the worker and the process groups
+    # its task started; without it, Python would end here and leave them running
+    previous = signal.signal(signal.SIGTERM, _terminate)
     try:
-        backend.open(Workspace(spec.workspace, job.root))
-        backend.submit(spec, job.seen)  # claims the attempt before a worker is taken for it
-        while not (completions := backend.wait(_POLL)):
-            pass
-        ((_, ended, observed),) = completions
-    except ClaimedError:
-        return CLAIMED
-    except Exception as exc:  # a worker that refused the session, one that could not be reached
-        ended = exc
+        backend = ProcessBackend(job.session, 1)
+        ended: TaskOutcome | BaseException
+        observed = Observations()
+        try:
+            backend.open(Workspace(spec.workspace, job.root))
+            backend.submit(spec, job.seen)  # claims the attempt before a worker is taken for it
+            while not (completions := backend.wait(_POLL)):
+                pass
+            ((_, ended, observed),) = completions
+        except ClaimedError:
+            return CLAIMED
+        except _Terminated:
+            return TERMINATED
+        except Exception as exc:  # a worker that refused the session, one that could not be reached
+            ended = exc
+        finally:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup itself runs to its end
+            backend.close()
+        publish_outcome(job.root, directory, attempt, encode(spec, ended, observed))
+        return 0
     finally:
-        backend.close()
-    publish_outcome(job.root, directory, attempt, encode(spec, ended, observed))
-    return 0
+        signal.signal(signal.SIGTERM, previous)
 
 
 def main(argv: Sequence[str]) -> int:

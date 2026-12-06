@@ -350,6 +350,24 @@ def test_a_record_stays_true_wherever_its_run_directory_is_moved(
     )
 
 
+def test_an_artifact_of_a_run_below_a_symlinked_directory_is_recorded_in_its_attempt(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # /eos/user/... reached through a link in one's home: the artifact is named by its resolved
+    # path, the workspace as given
+    (tmp_path / "real").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "real")
+    run_dir = tmp_path / "alias" / "a"
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], run_dir, evaluators=[plotting()])
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    summary = json.loads(outcome.summary_path.read_text())
+    (evaluation,) = summary["samples"]["gamma"]["evaluations"].values()
+    own = accepted(run_dir, "samples/gamma/evaluators/test.cell_count")
+    assert evaluation["artifacts"]["histogram"]["path"] == (
+        f"samples/gamma/evaluators/test.cell_count/attempts/{own.name}/histogram.json"
+    )
+
+
 def test_an_artifact_is_recorded_by_reference_path_size_and_hash(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:

@@ -637,6 +637,8 @@ def _evaluations(
         ran_in = _own(directory, entry.get("attempt"), where)
         if workdir not in (None, ran_in):
             raise RecordError(f"{where}: workdir {workdir!r}, but its directory is {ran_in!r}")
+        if entry.get("log") is not None:  # what its worker printed, in the attempt it ran as
+            _in_run(entry.get("log"), ran_in, f"{where}: log")
         # a valid or invalid evaluation was called, in its directory, but for a diagnostic whose
         # check() rejected the candidate: invalid, and not run (a required one rejects it)
         called = fragment.status == Status.VALID or (
@@ -840,6 +842,7 @@ def _results(
                 f"geometry: failed, but it names {', '.join(named)}, which only a geometry that "
                 "was made has"
             )
+        _own(GEOMETRY.name, geometry.get("attempt"), "geometry")  # the attempt it ran as, if any
         geometry_result = TaskResult(GEOMETRY, Status.FAILED, message)
     else:
         raise RecordError(f"geometry: status {status!r}, but a geometry is done or failed")

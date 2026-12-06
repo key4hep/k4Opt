@@ -39,6 +39,7 @@ from k4opt.evaluation import (
 )
 from k4opt.execution._attempts import (
     accept,
+    check_resolved,
     decode,
     encode,
     new_attempt,
@@ -474,8 +475,9 @@ def _left(
     (:func:`~k4opt.execution._attempts.publish_outcome`) and reads it back, so that every task's
     outcome is one any coordinator could take from the file alone; an exception is then raised
     as itself, with the traceback it has here. Either way, an outcome whose files are not in the
-    attempt's own directory is refused. Raises :class:`~k4opt.execution.RunError`. A task that
-    writes nothing (no attempt) is taken as it ended."""
+    attempt's own directory, as named or where their links lead, is refused. Raises
+    :class:`~k4opt.execution.RunError`. A task that writes nothing (no attempt) is taken as it
+    ended."""
     spec = run.specs[task.id]
     root, directory = run.workspace.root, task.directory
     if spec.attempt is None or root is None or directory is None:
@@ -491,12 +493,15 @@ def _left(
             raise RunError(
                 f"{task.id.label}: the outcome its attempt wrote is not what came back"
             ) from None
+        if isinstance(taken, TaskOutcome):
+            check_resolved(taken, spec, root)
         return taken, seen
     if isinstance(ended, Exception):
         return ended, observed
     taken, seen = decode(encoded, spec)
     if isinstance(taken, Exception) or not same_json(encode(spec, taken, seen), encoded):
         raise RunError(f"{task.id.label}: its outcome does not hold what the task returned")
+    check_resolved(taken, spec, root)
     return taken, seen
 
 
