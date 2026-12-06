@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from k4opt.evaluation.errors import EvaluationFailed
+from k4opt.evaluation.errors import EvaluationFailed, ReaderUnavailable
 
 
 def _frames(path: Path) -> Any:
@@ -25,7 +25,7 @@ def _frames(path: Path) -> Any:
     try:
         from podio.reading import get_reader
     except ImportError as exc:
-        raise EvaluationFailed(
+        raise ReaderUnavailable(
             f"podio is not available (is the Key4hep environment set up?): {exc}"
         ) from exc
     reader = get_reader(str(path))
@@ -40,6 +40,8 @@ def _unreadable(path: Path) -> Iterator[None]:
         yield
     except EvaluationFailed:
         raise
+    except ImportError as exc:  # what podio needs, loaded as a file is opened (a ROOT library)
+        raise ReaderUnavailable(f"cannot read {path.name}: {type(exc).__name__}: {exc}") from exc
     except Exception as exc:
         # The Key4hep reader raises C++ exceptions (std::runtime_error, ROOT's RException)
         # that are not subclasses of Python's RuntimeError, so no narrower type is enough. They

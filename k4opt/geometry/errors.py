@@ -5,12 +5,12 @@ All derive from :class:`GeometryError`, itself a :class:`~k4opt.errors.K4OptErro
 
 from __future__ import annotations
 
-import errno
-import shutil
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_io_failure
+
+__all__ = ["is_io_failure"]  # kept here too: the geometry reads files by it
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.geometry.discovery import Parameter
@@ -31,15 +31,6 @@ class GeometryIOError(GeometryError):
     it was given: whoever evaluates a candidate takes it for the machine's failure, never the
     candidate's. Raised as one of its two kinds, which are also what the same step raises for a
     geometry that is wrong: :class:`IncludeIOError` and :class:`MaterializationIOError`."""
-
-
-def is_io_failure(error: OSError) -> bool:
-    """Whether ``error`` is the filesystem failing, not the geometry naming what is no file: a
-    path that is not there, leads through a file or a link loop, or names a directory is what
-    the geometry (or whoever placed its output) wrote, and so is what :mod:`shutil` refuses of
-    its own accord (copying a file onto itself)."""
-    named = (FileNotFoundError, NotADirectoryError, IsADirectoryError, shutil.Error)
-    return not isinstance(error, named) and error.errno != errno.ELOOP
 
 
 class IncludeError(GeometryError):

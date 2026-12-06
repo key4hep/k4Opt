@@ -63,9 +63,15 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
-from k4opt.execution.errors import LostError, ProvenanceError, RunError, UnfencedLossError
+from k4opt.execution.errors import (
+    LostError,
+    ProvenanceError,
+    RunError,
+    UnfencedLossError,
+    as_loss,
+)
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
-from k4opt.geometry import Override
+from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
 from k4opt.hashing import readable_identity
@@ -991,7 +997,11 @@ class EvaluationSession:
                 try:
                     self._check_relied(run, lost)
                     outcome = publish(run, self._baseline, self._execution)
-                except Exception as exc:
+                except Exception as raised:
+                    # k4opt's own work, all of it: a machine or a filesystem that fails it (the
+                    # geometry's files read again, the record written) is a loss, never an error
+                    # that would end the candidate's trial
+                    exc = as_loss(raised, f"the record of the candidate in {run.workspace.root}")
                     if isinstance(exc, LostError):
                         lost[run.workspace.id] = exc
                     self._reuse.withdraw(run.workspace.id)  # no record says where they come from
@@ -1178,7 +1188,10 @@ class EvaluationSession:
         _same_metrics(self._binding, configuration)
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses
-        self._baseline.verify(local=False)
+        try:
+            self._baseline.verify(local=False)
+        except (OSError, GeometryIOError) as exc:  # nothing could be checked: no verdict
+            raise as_loss(exc, "what the session evaluates with") from exc
         prepared = _preflight(self._binding, configuration, self._dry_runs, judging)
         if isinstance(prepared, Rejected):
             return values, key, prepared, []

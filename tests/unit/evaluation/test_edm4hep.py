@@ -11,6 +11,7 @@ import pytest
 
 from k4opt.evaluation import (
     EvaluationFailed,
+    ReaderUnavailable,
     available_collections,
     collection_types,
     count_events,
@@ -184,9 +185,12 @@ def test_a_podio_type_name_may_be_a_string_view() -> None:
 
 
 def test_without_podio_reading_fails_with_a_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    # of a kind of its own, which k4opt takes for the environment's failure: an evaluator that
+    # catches EvaluationFailed still catches it
     monkeypatch.setitem(__import__("sys").modules, "podio", None)
-    with pytest.raises(EvaluationFailed, match="podio is not available"):
+    with pytest.raises(ReaderUnavailable, match="podio is not available") as raised:
         count_events(PATH)
+    assert isinstance(raised.value, EvaluationFailed)
 
 
 def test_the_collections_of_an_event_come_from_that_one_event(

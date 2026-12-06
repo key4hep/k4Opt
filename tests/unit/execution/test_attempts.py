@@ -306,6 +306,36 @@ def test_an_outcome_with_a_part_of_another_kind_is_a_loss(part: str, value: obje
         decode(malformed, STAGE_SPEC)
 
 
+def test_an_outcome_that_breaks_the_contract_of_its_task_is_a_loss() -> None:
+    # what ran checked it before it wrote it: a coordinator that reads what no task could have
+    # returned reads a file that is not what was written, which says nothing of the candidate.
+    # A measurement the contract refuses used to stop the candidate as its error, and an
+    # evaluation without a result passed, to fail later
+    evaluated = encode(EVALUATION_SPEC, evaluation_outcome(), observed_of(evaluation_outcome()))
+    made = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
+    result = evaluated["outcome"]["result"]
+    negative = dict(result, measurements=[dict(result["measurements"][1], uncertainty=-1.0)])
+    for broken, spec in (
+        (evaluated["outcome"] | {"result": negative}, EVALUATION_SPEC),
+        (evaluated["outcome"] | {"result": None}, EVALUATION_SPEC),
+        (evaluated["outcome"] | {"status": "valid"}, EVALUATION_SPEC),  # its result is invalid
+        (
+            evaluated["outcome"] | {"status": "blocked", "result": result | {"status": "blocked"}},
+            EVALUATION_SPEC,
+        ),
+        (made["outcome"] | {"result": result}, STAGE_SPEC),
+        (made["outcome"] | {"status": "valid"}, STAGE_SPEC),
+        (made["outcome"] | {"status": "failed", "message": None}, STAGE_SPEC),
+    ):
+        held = (evaluated if spec is EVALUATION_SPEC else made) | {"outcome": broken}
+        with pytest.raises(InfrastructureLossError, match="is incomplete"):
+            decode(held, spec)
+    taken, _ = decode(
+        made | {"outcome": made["outcome"] | {"status": "failed", "message": "x"}}, STAGE_SPEC
+    )
+    assert isinstance(taken, TaskOutcome) and taken.status == "failed"
+
+
 def test_an_outcome_the_filesystem_fails_to_read_is_a_loss_and_none_is_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

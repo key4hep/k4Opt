@@ -87,7 +87,7 @@ from k4opt.execution.errors import (
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
 from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId
-from k4opt.record.results import PeakMemory
+from k4opt.record.results import DONE, PeakMemory
 
 ACCEPTED = "accepted.json"
 """The file of a task's directory that names its accepted attempt; the coordinator's alone."""
@@ -473,6 +473,7 @@ def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Excep
             ), Observations()
         outcome = _from_outcome(data["outcome"])
         observed = _from_observed(data["observed"])
+        _consistent(outcome, spec)
         unobserved = sorted(
             made.ref for made in outcome.made.values() if made.ref not in observed.made
         )
@@ -482,10 +483,44 @@ def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Excep
             observed.hashes is None or set(observed.hashes) != set(observed.tree)
         ):
             raise ValueError("the files of its geometry are not all hashed")
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+    except Exception as exc:
+        # whatever keeps it from being rebuilt as an outcome (a part missing or of another kind,
+        # a measurement the evaluation contract refuses, a result where none can be or none
+        # where one must): what ran checked it before it wrote it, so the file is not what it
+        # wrote, which says nothing of the candidate
         raise incomplete(exc) from None
     _check_own(outcome, spec)
     return outcome, observed
+
+
+_ENDED = frozenset({DONE, Status.FAILED.value})
+"""How a geometry or a stage ends: made, or failed."""
+
+_EVALUATED = frozenset({Status.VALID.value, Status.INVALID.value, Status.FAILED.value})
+"""How an evaluation that ran ends; ``blocked`` is the coordinator's, for one never run."""
+
+
+def _consistent(outcome: TaskOutcome, spec: TaskSpec) -> None:
+    """Raise :class:`ValueError` unless ``outcome`` holds what an outcome of the task ``spec``
+    describes holds, as its kind of task makes them: an evaluation its result, with the status of
+    that result, and a geometry or a stage none, made or failed; a failure with a message, a
+    success without an error's."""
+    kind = spec.task.id.kind
+    result = outcome.result
+    if kind is Kind.EVALUATOR:
+        if result is None:
+            raise ValueError("an evaluation's outcome without its result")
+        if outcome.status not in _EVALUATED or outcome.status != result.status.value:
+            raise ValueError(
+                f"an evaluation that ended {outcome.status!r} with a {result.status.value!r} result"
+            )
+    else:
+        if result is not None:
+            raise ValueError(f"a result in the outcome of a {kind.value}")
+        if outcome.status not in _ENDED:
+            raise ValueError(f"a {kind.value} that ended {outcome.status!r}")
+    if outcome.status == Status.FAILED.value and not outcome.message:
+        raise ValueError("a failure without its message")
 
 
 def _named_attempt(data: Mapping[str, Any]) -> dict[str, Any]:

@@ -31,11 +31,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 
 from k4opt import __version__
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_io_failure
 from k4opt.execution._binding import _Binding, _implementations
 from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import ProvenanceError, RunError, as_loss
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.hashing import readable_identity, sha256_of
 from k4opt.problem.candidate import Configuration
@@ -354,7 +354,8 @@ class Baseline:
                     "problem with the same files"
                 )
         for label, (file, opened) in self.files.items():
-            now = readable_identity(file)
+            # readable when the session opened: one the filesystem cannot read now is no change
+            now = readable_identity(file) if opened is None else _identity_now(file, label)
             if now != opened:
                 raise ProvenanceError(
                     f"{label}: {file} changed after the session opened ({_described(opened)} "
@@ -502,7 +503,10 @@ class Baseline:
         for name, opened in programs.items():
             if not isinstance(opened, Mapping):
                 continue  # it was not found: its stages fail (StageContext.unfound)
-            now = identify(Path(str(opened["path"])))
+            path = Path(str(opened["path"]))
+            now = identify(path)
+            if now is None:  # it could not be read: gone, or the filesystem failing to say
+                _identity_now(path, name)
             if now != thaw(opened):
                 raise ProvenanceError(
                     f"{name}: {opened['path']} changed after the session opened; the candidates "
@@ -583,3 +587,18 @@ def _described(identity: Mapping[str, Json] | None) -> str:
     if identity is None:
         return "unreadable"
     return f"{identity['bytes']} bytes, SHA-256 {str(identity['sha256'])[:12]}"
+
+
+def _identity_now(file: Path, label: str) -> dict[str, Json] | None:
+    """The size and SHA-256 of ``file`` now, ``None`` if it is not there (or is no file): what
+    changed. Raises :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem
+    fails to say (an I/O error, a stale handle, a permission that went with a token), which says
+    nothing about the file, nor about the candidate being evaluated."""
+    try:
+        status = os.stat(file)
+        stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+        return {"bytes": status.st_size, "sha256": sha256_of(file, stat)}
+    except OSError as exc:
+        if not is_io_failure(exc):
+            return None
+        raise as_loss(exc, f"{label}: {file} cannot be read") from None

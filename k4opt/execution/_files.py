@@ -27,13 +27,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from k4opt.errors import is_io_failure
 from k4opt.evaluation import (
     Artifact,
     EvaluationContractError,
     EvaluationFailed,
     EvaluationResult,
+    ReaderUnavailable,
 )
-from k4opt.execution.errors import InfrastructureLossError
+from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, read_sha256, sha256_of
 
@@ -280,18 +282,21 @@ def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = Non
     its collections listed), before any evaluator is called.
 
     A reader that fails (:class:`~k4opt.evaluation.EvaluationFailed`) says the file is unusable
-    only if the filesystem gives its bytes: the file is then read whole, as bytes, and looked
-    into once more, and what fails again is the file's. Where it cannot be read, or holds other
-    bytes than ``sha256`` (those its task made), the filesystem failed, which says nothing
-    about the candidate: an :class:`~k4opt.execution.errors.InfrastructureLossError`. A file
-    that is not there is its stage's, as ever."""
+    only if neither the machine nor its software failed: a reader that cannot be loaded here
+    (:class:`~k4opt.evaluation.ReaderUnavailable`) is an
+    :class:`~k4opt.execution.errors.EnvironmentLossError`, and one the filesystem failed (what it
+    raised from is an :class:`OSError` of the filesystem's) an
+    :class:`~k4opt.execution.errors.InfrastructureLossError`, at either look. A reader that fails
+    otherwise (a C++ exception, which says no more) has the file read whole, as bytes: where the
+    filesystem cannot give them, or gives other bytes than ``sha256`` (those its task made), the
+    filesystem failed; where it does, the file is looked into once more, classified alike, and a
+    reader that fails again says the file is unusable. A file that is not there is its stage's,
+    as ever."""
     try:
         return read(path)
     except EvaluationFailed as failed:
-        cause = failed.__cause__
+        _unless_lost(path, failed)
         try:
-            if isinstance(cause, OSError) and not isinstance(cause, _NOT_THERE):
-                raise cause
             held = read_sha256(path)
         except _NOT_THERE:
             raise failed from None
@@ -302,4 +307,18 @@ def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = Non
                 f"{path} reads as other bytes than its task made (SHA-256 {held[:12]}…, not "
                 f"{sha256[:12]}…)"
             ) from None
-    return read(path)
+    try:
+        return read(path)
+    except EvaluationFailed as failed:
+        _unless_lost(path, failed)
+        raise
+
+
+def _unless_lost(path: Path, failed: EvaluationFailed) -> None:
+    """Raise the loss that ``failed``, raised by a reader of ``path``, stands for, if it stands
+    for one: the reader cannot be loaded here, or the filesystem failed it."""
+    if isinstance(failed, ReaderUnavailable):
+        raise EnvironmentLossError(f"{path.name} cannot be looked into here: {failed}") from None
+    cause = failed.__cause__
+    if isinstance(cause, OSError) and is_io_failure(cause):
+        raise InfrastructureLossError(f"{path} cannot be read: {cause.strerror or cause}") from None

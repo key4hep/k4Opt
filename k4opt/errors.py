@@ -8,6 +8,19 @@ their code (see :mod:`k4opt.geometry.errors`).
 
 from __future__ import annotations
 
+import errno
+import shutil
+
+
+def is_io_failure(error: OSError) -> bool:
+    """Whether ``error`` is the filesystem (or the machine) failing, not a path naming what is
+    no file: a path that is not there, leads through a file or a link loop, or names a directory
+    says what is there, and so does what :mod:`shutil` refuses of its own accord (copying a file
+    onto itself). Anything else (an I/O error, a full disk, a quota, a permission that went with a
+    token, a stale handle) says nothing about what the file holds."""
+    named = (FileNotFoundError, NotADirectoryError, IsADirectoryError, shutil.Error)
+    return not isinstance(error, named) and error.errno != errno.ELOOP
+
 
 class K4OptError(Exception):
     """Base class for all k4opt errors."""

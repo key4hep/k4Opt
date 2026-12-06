@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from k4opt.errors import K4OptError
+from k4opt.evaluation.errors import ReaderUnavailable
+from k4opt.geometry.errors import GeometryIOError
 
 
 class RunError(K4OptError):
@@ -65,3 +67,28 @@ class UnfencedLossError(InfrastructureLossError):
     write where nothing can be written: its candidate stops, without a record, and whoever
     evaluates candidates stops asking for more until a person looked (an optimizer stops its
     study, the trial still to be evaluated)."""
+
+
+def as_loss(error: Exception, where: str) -> Exception:
+    """What ``error``, raised by k4opt's own work around a candidate (never by the problem's
+    code: an evaluator's ``evaluate()``, its ``check``), is: the loss it stands for, or itself.
+
+    The one rule every boundary of the execution applies, so that no failure of the machine is
+    ever taken for a verdict on the candidate: a loss stays one; the filesystem or the machine
+    failing k4opt's work (an :class:`OSError`, a
+    :class:`~k4opt.geometry.GeometryIOError`) is an :class:`InfrastructureLossError`; the
+    EDM4hep reader that cannot be loaded here (:class:`~k4opt.evaluation.ReaderUnavailable`) an
+    :class:`EnvironmentLossError`. Anything else is what it is. ``where`` says whose work it was
+    (a task's label, the record of a candidate)."""
+    if isinstance(error, LostError):
+        return error
+    if isinstance(error, ReaderUnavailable):
+        return EnvironmentLossError(f"{where}: {error}")
+    if isinstance(error, GeometryIOError):
+        return InfrastructureLossError(f"{where}: {error}")
+    if isinstance(error, OSError):
+        said = error.strerror or str(error)
+        return InfrastructureLossError(
+            f"{where}: {said}" + (f" ({error.filename})" if error.filename else "")
+        )
+    return error

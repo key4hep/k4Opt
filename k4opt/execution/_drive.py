@@ -78,6 +78,7 @@ from k4opt.execution.errors import (
     LostError,
     RunError,
     UnfencedLossError,
+    as_loss,
 )
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
@@ -322,7 +323,7 @@ def _drive(
             run.handles[task.id] = Handle(spec.workspace, task.id, spec.attempt)
             run.handles[task.id] = backend.submit(spec, seen(task, run.observed))
         except Exception as exc:
-            stop(run, exc)
+            stop(run, as_loss(exc, task.id.label))
 
     def share(run: _Run, task: Task) -> None:
         """Sign the started ``task`` of ``run``, then reuse what a stage of its signature made,
@@ -330,8 +331,10 @@ def _drive(
         key = run.workspace.id
         try:
             signature = None if sign is None else sign(run, task, scheduler.results(key))
-        except Exception as exc:
-            stop(run, exc)
+        except (
+            Exception
+        ) as exc:  # what it is made from, read: a filesystem that fails is no verdict
+            stop(run, as_loss(exc, task.id.label))
             return
         if signature is None or reuse is None:
             if signature is not None:
@@ -357,7 +360,7 @@ def _drive(
             assert root is not None  # a candidate whose stage writes a file has a directory
             result, run.observed[task.id] = reused(task, source, stat, root)
         except Exception as exc:
-            stop(run, exc)
+            stop(run, as_loss(exc, task.id.label))
             return
         if source.record != run.workspace.id and reuse.pending(source.record):
             run.relies.add(source.record)
@@ -423,8 +426,8 @@ def _drive(
                         f"{task.id.label}: attempt {spec.attempt} could not be accepted in "
                         f"{root / directory}: {exc.strerror or exc}"
                     ) from None
-        except Exception as exc:
-            stop(run, exc)  # which ends the stages it ran for others
+        except Exception as exc:  # the coordinator's checks of it, and its acceptance
+            stop(run, as_loss(exc, task.id.label))  # which ends the stages it ran for others
             return
         if signature is not None and reuse is not None and REUSED not in result.provenance:
             # taken from a candidate under way: its output stands in for others until it stops

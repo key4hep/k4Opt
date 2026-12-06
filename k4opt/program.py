@@ -374,6 +374,12 @@ _LAUNCHER = Path(__file__).with_name("_launch.py")
 
 _READY = b"+"  # what the launcher reports before it becomes the program (k4opt._launch.READY)
 
+LAUNCH_LIMIT = 20.0
+"""How many seconds the launcher of a program that dies with its parent may take to become it
+(:func:`execute`): it starts a Python and calls ``exec``, which takes milliseconds. One that takes
+longer did not start the program, which is the machine's failure; the program's own time limit
+counts from when it runs, and a worker's backstop (30 s beyond it) leaves room for this."""
+
 
 def _launched(argv: list[str], report: int) -> list[str]:
     """``argv``, started so that it dies with the calling thread (Linux), through a launcher that
@@ -454,10 +460,10 @@ def execute(
 
     Raises :class:`OSError` if the program never ran: it could not be started, or its launcher
     could not become it (the system refuses to tie it to this thread, its executable is gone or
-    cannot be run, the launcher itself did not get that far), which the launcher reports apart
-    from its exit status, so that it is never taken for the program's own.
+    cannot be run, the launcher itself did not get that far, or not within
+    :data:`LAUNCH_LIMIT`), which the launcher reports apart from its exit status, so that it is
+    never taken for the program's own. ``timeout`` counts from when the program runs.
     """
-    deadline = None if timeout is None else time.monotonic() + timeout
     report = theirs = None
     if die_with_parent and sys.platform.startswith("linux"):
         report, theirs = os.pipe()
@@ -482,12 +488,16 @@ def execute(
                 if started is not None:
                     started(process.pid)  # the leader of its own group: the group's id
                 if report is not None:
-                    said = _reported(report, deadline)
-                    if said is None:  # its time ran out as it started: as while it runs
-                        raise subprocess.TimeoutExpired(argv, timeout or 0)
+                    # the program's time starts once it runs: a launcher that stalls before (a
+                    # Python that a slow filesystem keeps from starting) is no program that ran
+                    # out of its time, and says nothing about what it was given
+                    said = _reported(report, time.monotonic() + LAUNCH_LIMIT)
+                    if said is None:
+                        raise OSError(
+                            f"its launcher did not get to start it within {LAUNCH_LIMIT:g} s"
+                        )
                     _check_launched(said)
-                left = None if deadline is None else max(deadline - time.monotonic(), 0.0)
-                returncode, peak = _reap(process, left)
+                returncode, peak = _reap(process, timeout)
                 if measured is not None and peak is not None:
                     measured(peak)
                 return returncode

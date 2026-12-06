@@ -14,9 +14,14 @@ from typing import Any
 import pytest
 
 from k4opt import program
-from k4opt.evaluation import EvaluationFailed
+from k4opt.evaluation import EvaluationFailed, ReaderUnavailable
 from k4opt.execution import EvaluationSession, RunOutcome, _files, _stages, _work, _worker
-from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
+from k4opt.execution.errors import (
+    EnvironmentLossError,
+    InfrastructureLossError,
+    LostError,
+    UnfencedLossError,
+)
 from k4opt.geometry import materialize
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
@@ -491,3 +496,188 @@ def test_an_evaluator_log_that_cannot_be_opened_is_the_machine_s_and_an_error_in
     with _worker._logged(tmp_path):
         os.write(1, b"printed\n")
     assert (tmp_path / _worker.LOG_NAME).read_text() == "printed\n"
+
+
+def failing_twice(
+    monkeypatch: pytest.MonkeyPatch, where: Any, name: str, *errors: Exception
+) -> list[int]:
+    """Have ``where.name`` raise each of ``errors`` in turn, then do what it does."""
+    real, raised = getattr(where, name), []
+
+    def failing(*args: Any, **more: Any) -> Any:
+        if len(raised) < len(errors):
+            raised.append(1)
+            raise errors[len(raised) - 1]
+        return real(*args, **more)
+
+    monkeypatch.setattr(where, name, failing)
+    return raised
+
+
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [(_stages, "count_events"), (_work, "available_collections"), (_work, "collection_types")],
+)
+def test_the_second_look_into_an_edm4hep_file_is_classified_as_the_first(
+    tmp_path: Path,
+    session: EvaluationSession,
+    monkeypatch: pytest.MonkeyPatch,
+    where: Any,
+    name: str,
+) -> None:
+    # a C++ exception first, the bytes there, then the filesystem failing the second look: that
+    # is the filesystem's, never a file found unusable (it used to escape as EvaluationFailed)
+    eio = OSError(errno.EIO, "Input/output error")
+    failed = failing_twice(monkeypatch, where, name, unread(), unread(eio))
+    with pytest.raises(InfrastructureLossError, match="Input/output error") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert len(failed) == 2 and isinstance(raised.value, LostError)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [(_stages, "count_events"), (_work, "available_collections"), (_work, "collection_types")],
+)
+@pytest.mark.parametrize("look", [1, 2])
+def test_an_edm4hep_reader_that_cannot_be_loaded_is_the_environment_s_never_a_failure(
+    tmp_path: Path,
+    session: EvaluationSession,
+    monkeypatch: pytest.MonkeyPatch,
+    where: Any,
+    name: str,
+    look: int,
+) -> None:
+    # a worker without a working podio, at either look: the file says nothing, nor its candidate
+    missing = ReaderUnavailable("podio is not available (is the Key4hep environment set up?)")
+    failed = failing_twice(monkeypatch, where, name, *([unread()] * (look - 1)), missing)
+    with pytest.raises(EnvironmentLossError, match="podio is not available") as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert len(failed) == look and raised.value.cause == "environment"
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
+    tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # k4opt's reader, which the evaluator reads with, cannot be loaded where it runs: the
+    # environment's failure, never the evaluator's verdict
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+
+    def unavailable(path: Path) -> Any:
+        raise ReaderUnavailable("podio is not available (is the Key4hep environment set up?)")
+
+    from k4opt.evaluation import edm4hep
+
+    with EvaluationSession.open(
+        problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
+    ) as opened:
+        # k4opt's own looks pass (the stage's count, the collections listed): only the
+        # evaluator's read, inside its evaluate(), finds no reader
+        monkeypatch.setattr(edm4hep, "_frames", unavailable)
+        monkeypatch.setattr(_stages, "count_events", lambda path: 3)
+        monkeypatch.setattr(_work, "available_collections", lambda path: ("ECalBarrelCollection",))
+        monkeypatch.setattr(
+            _work,
+            "collection_types",
+            lambda path, names: dict.fromkeys(names, "edm4hep::SimCalorimeterHit"),
+        )
+        with pytest.raises(EnvironmentLossError, match="podio is not available"):
+            evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_a_launcher_that_stalls_before_the_program_runs_is_no_program_out_of_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the program would succeed at once; its launcher never gets to it within its limit: that
+    # was a "ran longer than" its timeout, a verdict on what it was given
+    stalled = script(tmp_path / "launcher.py", "import time\ntime.sleep(30)\n")
+    monkeypatch.setattr(program, "_LAUNCHER", stalled)
+    monkeypatch.setattr(program, "LAUNCH_LIMIT", 0.5)
+    fine = script(tmp_path / "fine", "#!/bin/sh\nexit 0\n")
+    unstarted = started(tmp_path, fine, die_with_parent=True, timeout=0.3)
+    assert unstarted.returncode is None and unstarted.infrastructure
+    assert "did not get to start it within 0.5 s" in (unstarted.error or "")
+    assert "ran longer than" not in (unstarted.error or "")
+
+
+def test_a_program_s_time_limit_counts_from_when_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a slow launcher takes none of the program's time; a program that runs out of it is its own
+    slow = script(
+        tmp_path / "launcher.py",
+        "import sys, time\ntime.sleep(0.6)\n"
+        f"sys.path.insert(0, {str(Path(program.__file__).parent)!r})\n"
+        "import _launch\nsys.exit(_launch.main(sys.argv[1:]))\n",
+    )
+    monkeypatch.setattr(program, "_LAUNCHER", slow)
+    quick = script(tmp_path / "quick", "#!/bin/sh\nsleep 0.2\nexit 0\n")
+    ran = started(tmp_path, quick, die_with_parent=True, timeout=0.5)
+    assert ran.returncode == 0 and ran.error is None
+    slept = script(tmp_path / "slept", "#!/bin/sh\nsleep 30\n")
+    late = started(tmp_path, slept, die_with_parent=True, timeout=0.3)
+    assert late.returncode is None and not late.infrastructure
+    assert "ran longer than 0.3 s" in (late.error or "")
+
+
+@pytest.mark.parametrize(
+    ("where", "name", "error"),
+    [
+        ("_publish", "candidate_externals", "include"),
+        ("_publish", "looked_for", "oserror"),
+        ("_session", "publish", "materialization"),
+    ],
+)
+def test_a_record_the_machine_failed_to_check_or_write_is_lost_never_an_error(
+    tmp_path: Path,
+    session: EvaluationSession,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    name: str,
+    error: str,
+) -> None:
+    # every task ran; what the record is checked with (the geometry's references read again,
+    # the files its stages looked for) fails for the filesystem's reasons: the candidate has no
+    # record and no verdict, and is evaluated again
+    from k4opt.execution import _publish, _session
+    from k4opt.geometry import IncludeIOError, MaterializationIOError
+
+    raised = {
+        "include": IncludeIOError("compact/x.xml: cannot read file: Input/output error"),
+        "materialization": MaterializationIOError("materialization failed: Input/output error"),
+        "oserror": OSError(errno.EIO, "Input/output error"),
+    }[error]
+    once(monkeypatch, {"_publish": _publish, "_session": _session}[where], name, raised)
+    with pytest.raises(InfrastructureLossError, match="Input/output error") as lost:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert isinstance(lost.value, LostError)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    again = evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+    assert isinstance(again, RunOutcome) and again.candidate.status == "valid"
+
+
+def test_an_input_the_filesystem_cannot_read_when_it_is_checked_is_no_change_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution._baseline import _identity_now
+
+    path = tmp_path / "steering.py"
+    path.write_text("x = 1\n")
+    assert _identity_now(path, "steering") is not None
+    stat = os.stat
+
+    def failing(file: Any, *args: Any, **more: Any) -> Any:
+        if str(file) == str(path):
+            raise OSError(errno.ESTALE, "Stale file handle", str(file))
+        return stat(file, *args, **more)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        with pytest.raises(InfrastructureLossError, match="Stale file handle"):
+            _identity_now(path, "steering")
+    path.unlink()
+    assert _identity_now(path, "steering") is None  # gone: that is a change, the file's own

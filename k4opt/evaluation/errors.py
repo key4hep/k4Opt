@@ -29,6 +29,14 @@ class EvaluationFailed(K4OptError):  # noqa: N818 - names the status ``failed``
     """
 
 
+class ReaderUnavailable(EvaluationFailed):
+    """The software that reads EDM4hep files (the Key4hep ``podio``) cannot be loaded where the
+    evaluation runs. It says nothing about a file, nor about the candidate whose file it is:
+    ``k4opt`` takes it for the environment's failure, its attempt lost and run again, never for a
+    ``failed`` result. An evaluator that reads with :mod:`k4opt.evaluation.edm4hep` gets it as
+    the :class:`EvaluationFailed` it is."""
+
+
 class EvaluationInvalid(K4OptError):  # noqa: N818 - names the status ``invalid``
     """Raised by an evaluator when the evaluation ran but its result is not usable.
 

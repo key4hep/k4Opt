@@ -108,3 +108,24 @@ def test_a_recipe_is_named_by_its_hash_and_holds_no_secret(tmp_path: Path) -> No
         Recipe(("true", " "))
     with pytest.raises(SoftwareError, match="looks like a secret"):
         Recipe(("export GITHUB_TOKEN=ghp_" + "a1B2" * 9,))
+
+
+def test_a_sourced_script_sees_no_argument_of_the_launcher(tmp_path: Path) -> None:
+    # a setup script that parses its options (the Key4hep one reads -r RELEASE from "$@") must
+    # see what it sees when a person sources it: nothing. It used to see the recipe's file, the
+    # working directory and the job's command
+    strict = script(
+        tmp_path,
+        "options.sh",
+        'if [ "$#" -ne 0 ]; then echo "unexpected arguments: $*" >&2; return 1; fi\n'
+        "export EXAMPLE=ok\n",
+    )
+    done = run(tmp_path, f"source {strict}", '[ "$#" -eq 0 ]')
+    assert done.returncode == 7, done.stderr
+    assert "ran EXAMPLE=ok" in done.stdout and done.stderr == ""
+    # and the job still gets its own command and arguments, in its own directory
+    echoed = launcher(
+        Recipe(("true",)).write(tmp_path / "batch"), tmp_path, ("/bin/echo", "a b", "c")
+    )
+    shown = subprocess.run(echoed, capture_output=True, text=True, check=False)
+    assert shown.returncode == 0 and shown.stdout == "a b c\n"

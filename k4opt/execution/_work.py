@@ -27,6 +27,7 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     EvaluationRequest,
     EvaluationResult,
+    ReaderUnavailable,
     RoleInput,
     Status,
     available_collections,
@@ -57,9 +58,11 @@ from k4opt.execution._tasks import (
 )
 from k4opt.execution.errors import (
     InfrastructureLossError,
+    LostError,
     RunError,
     UnexplainedLossError,
     UnfencedLossError,
+    as_loss,
 )
 from k4opt.frozen import Json, thaw
 from k4opt.geometry import GeometryError, GeometryIOError, GeometrySource, ResolvedOverride
@@ -178,17 +181,12 @@ def _run_task(
         if kind is Kind.GEOMETRY:
             return _geometry(context, spec, root, began)
         return _stage(context, spec, root, seen, began)
-    except GeometryIOError as exc:
-        # the geometry component says so itself: the filesystem failed it (a full disk, a file
-        # that is there and cannot be read), which a geometry that is wrong never raises
-        raise InfrastructureLossError(f"{spec.task.id.label}: {exc}") from exc
-    except OSError as exc:
+    except (OSError, GeometryIOError, ReaderUnavailable) as exc:
         # k4opt's own work on files and processes (no code of the problem's runs here): where
-        # the machine or its filesystem fails it, that says nothing about the candidate
-        raise InfrastructureLossError(
-            f"{spec.task.id.label}: {exc.strerror or exc}"
-            + (f" ({exc.filename})" if exc.filename else "")
-        ) from exc
+        # the machine, its filesystem or its software fails it, that says nothing about the
+        # candidate (the geometry component says so itself: a geometry that is wrong never
+        # raises a GeometryIOError)
+        raise as_loss(exc, spec.task.id.label) from exc
 
 
 def _since(started: float) -> float:
@@ -404,8 +402,8 @@ def _stage(
         outcome, main = make_stage(
             stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
         )
-    except InfrastructureLossError as exc:  # its file cannot be looked into, for now
-        raise InfrastructureLossError(f"{task.label}: {exc}") from None
+    except LostError as exc:  # its file cannot be looked into here, for now
+        raise type(exc)(f"{task.label}: {exc}") from None
     if outcome.infrastructure:
         # its program never ran, or what it left could not be kept or read: the machine's or
         # its filesystem's doing, no verdict on the candidate
@@ -526,8 +524,8 @@ def _evaluation(
     made_as = {local_artifact(a, root).path: a.sha256 for a in spec.watched}
     try:
         error = collection_error(bound.implementation, request, context.listed, made_as)
-    except InfrastructureLossError as exc:  # its stage's file cannot be read here, for now
-        raise InfrastructureLossError(f"{task.label}: {exc}") from None
+    except LostError as exc:  # its stage's file cannot be looked into here, for now
+        raise type(exc)(f"{task.label}: {exc}") from None
     if error is not None:
         return ended(EvaluationResult.failed(error))
     workdir = _own(spec, root)
@@ -546,6 +544,10 @@ def _evaluation(
             evaluator = _instance(bound)
             started = time.perf_counter()
             result = result_from(evaluator, evaluator.evaluate(request), measuring.declaration)
+    except ReaderUnavailable as exc:
+        # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here: the
+        # environment's failure, never the evaluator's verdict on the candidate
+        raise as_loss(exc, task.label) from exc
     except EvaluationFailed as exc:
         result = EvaluationResult.failed(str(exc))
     except EvaluationInvalid as exc:

@@ -118,6 +118,7 @@ def test_a_tree_whose_stats_are_others_is_unchanged_if_its_bytes_are_the_same(
     assert tree.changed() == []
     assert Tree(tree.root, tree.stats).changed() == ["b.xml", "compact/a.xml"]  # not hashed
     a.write_text("<A/>")  # the same size, other bytes
+    os.utime(a, ns=(3, 3))  # a stat of its own, whatever the clock's tick
     assert tree.changed() == ["compact/a.xml"]
 
 

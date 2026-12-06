@@ -30,6 +30,9 @@ part of a ``||`` or an ``if``, where bash ignores ``set -e``. A script a line so
 instead of going on half set up; whatever ends the shell before the recipe's last line (that, an
 ``exit`` in a sourced script, a ``return`` at the top of a line) ends the job with
 :data:`RECIPE_FAILED`, through a trap on the shell's exit that the recipe's last line removes.
+The recipe and what it sources see no positional parameters (``"$@"`` is empty, as in a new
+login shell): a setup script that parses its own options (the Key4hep one does) never takes the
+launcher's arguments for them.
 
 The recipe is the person's: it is kept in a private file, never in the command line, a log or
 anything a batch system shows, and records name it by its SHA-256 alone. A recipe that holds what
@@ -74,12 +77,15 @@ _DONE = "done"  # what it holds once every line succeeded
 # sources is obeyed), under a trap that turns whatever ends the shell before the recipe's last
 # line into RECIPE_FAILED, naming the line; then the working directory, and the command
 _SCRIPT = (
+    # the launcher's own arguments, kept apart: a script the recipe sources sees no "$@" (one
+    # that parses its options, as the Key4hep setup does, would take them for its own)
+    'k4opt_recipe_file=$1 k4opt_recipe_cwd=$2; shift 2; k4opt_recipe_argv=("$@"); set --; '
     f"{_LINE}=0; "
     f"trap 'echo \"k4opt: line ${_LINE} of the recipe failed\" >&2; exit {RECIPE_FAILED}' EXIT; "
-    f'source "$1"; '
+    'source "$k4opt_recipe_file"; '
     f'[ "${{{_LINE}-}}" = {_DONE} ] || exit {RECIPE_FAILED}; '
-    f"trap - EXIT; unset {_LINE}; "
-    f'cd -- "$2" || exit {RECIPE_FAILED}; shift 2; exec "$@"'
+    "trap - EXIT; "
+    f'cd -- "$k4opt_recipe_cwd" || exit {RECIPE_FAILED}; exec "${{k4opt_recipe_argv[@]}}"'
 )
 
 # the launcher, run by the system's Python (3.6 or later), with nothing of k4opt; static: only
