@@ -24,7 +24,7 @@ optimization:
 
   # The angular residual of each sample. The number of fired cells is not an objective here: with
   # the threshold varied, raising the threshold alone would lower it, and the optimizer would
-  # find that rather than a better detector (docs/problem.md, "What a target changes").
+  # find that rather than a better detector.
   objectives:
     - sample: gamma_10gev
       stage: simulation

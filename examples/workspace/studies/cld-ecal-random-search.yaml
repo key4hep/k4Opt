@@ -1,0 +1,17 @@
+# The CLD ECAL cell size searched by the strategy of the guide "Write a search strategy".
+#
+#   k4opt optimize examples/workspace/studies/cld-ecal-random-search.yaml --workers 4 --output runs/cld-ecal-random-search
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+seed: 42
+events: {gamma_10gev: 1000}
+
+optimization:
+  parameters:
+    ecal_cell_size: {range: [2.5, 20.0]}
+  objectives:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, title: Angular residual, direction: minimize}
+    - {stage: simulation, metric: ecal_barrel.fired_cells, title: Fired cells, direction: minimize}
+  strategy: {implementation: "strategies/random_search.py:RandomSearch", seed: 3}
+  trials: 8

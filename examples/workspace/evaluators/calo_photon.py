@@ -2,15 +2,22 @@
 many cells it fires doing so.
 
 A complete, working evaluator to copy from. It is not part of the k4opt package; a problem names
-it (``implementation: evaluators/calo_photon.py:CaloPhoton``)::
+it (``implementation: evaluators/calo_photon.py:CaloPhoton``), and the quickstart runs it::
 
-    k4opt evaluate examples/workspace/problems/cld-ecal-granularity.yaml \\
-        --param ecal_cell_size=10.0 --output runs/cld-ecal-10mm
+    k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
 
-It only reads: ``stage = "simulation"`` makes k4opt run the problem's stages (the gun and
-``ddsim``) first, check that the EDM4hep file holds the requested events and hand it over. The
-two measurements, ``simulation`` / ``ecal_barrel.angular_residual`` and
-``ecal_barrel.fired_cells``, are defined in ``docs/evaluators.md``.
+``stage = "simulation"``: k4opt runs the problem's stages (the gun and ``ddsim``) first and hands
+over the EDM4hep file. In each event the photon is the one generated particle (generator status
+1); a photon that converted in the tracker reaches the calorimeter as an electron pair, and its
+event is left out. A cell *fires* when it holds at least ``threshold``.
+
+- ``simulation`` / ``ecal_barrel.fired_cells`` [1]: the number of fired cells per photon;
+- ``simulation`` / ``ecal_barrel.angular_residual`` [mrad]: the angle between the photon's true
+  direction and the line from its vertex to the energy-weighted center of the fired cells, each
+  cell at its center, which is how the cell size enters.
+
+Both are means over the photons with the standard error of the mean, statistical only. There is
+no noise, digitization or reconstruction, which would change both.
 """
 
 import numpy as np

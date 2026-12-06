@@ -3,8 +3,7 @@
 # apart. CLD's reconstruction (CLDConfig, run by k4run) clusters the cells with Pandora: with fine
 # cells it finds two photons, with coarse ones it merges them into one. The example evaluator
 # pfo.pi0 measures how often each generated photon is reconstructed as a photon of its own (truth
-# matched, so split showers do not count); ecal.channels the approximate readout cost
-# (docs/evaluators.md).
+# matched, so split showers do not count); ecal.channels the approximate readout cost.
 #
 # The optimizer searches the cell size, as studies/cld-ecal-pi0-reco.yaml says, on as many
 # events and from the seed that study gives:

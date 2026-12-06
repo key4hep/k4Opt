@@ -7,7 +7,7 @@
 #
 # The geometry and the simulation are the same for every candidate, so one simulation serves
 # them all: only the reconstruction runs again. pfo.pi0 measures how often each generated photon
-# is reconstructed as a photon of its own (docs/evaluators.md).
+# is reconstructed as a photon of its own.
 #
 #   k4opt optimize examples/workspace/studies/cld-pi0-pandora.yaml --output runs/cld-pi0-pandora
 #

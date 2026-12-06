@@ -1,7 +1,7 @@
 # How fine must the CLD ECAL barrel cells be to tell a photon from a pi0? A 50 GeV pi0 decays
 # into two photons that reach the ECAL at least about 12 mm apart: cells finer than that see
 # two showers where coarser cells see one wide photon. Finer cells reject more pi0s, but every
-# cell is a readout channel. The example evaluators measure both (docs/evaluators.md): the
+# cell is a readout channel. The example evaluators measure both: the
 # rejection from simulated showers, without reconstruction, and an approximate channel count.
 #
 # The optimizer searches the cell size, as studies/cld-ecal-pi0-rejection.yaml says, on as many

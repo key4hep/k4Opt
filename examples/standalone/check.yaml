@@ -1,9 +1,0 @@
-# One candidate of problem.yaml on ten times the events study.yaml searches with: CLD's cell size
-# (the problem's default), unless --param gives another.
-
-schema_version: k4opt.study/v1alpha1
-problem: problem.yaml
-
-seed: 7
-events:
-  gamma_10gev: 1000
