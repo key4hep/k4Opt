@@ -3,12 +3,15 @@ accepted by the coordinator alone."""
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import socket
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -37,7 +40,7 @@ from k4opt.execution._attempts import (
 )
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
-from k4opt.execution.errors import InfrastructureLossError, LostError
+from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
 from k4opt.frozen import FrozenMap, same_json
 from k4opt.problem.plan import (
     ATTEMPT_ID,
@@ -304,6 +307,45 @@ def test_an_attempt_is_claimed_once(tmp_path: Path) -> None:
     holder = json.loads((tmp_path / DIRECTORY / "attempts" / f"{attempt}.claim").read_text())
     assert holder["attempt"] == attempt and isinstance(holder["pid"], int)
     claim(tmp_path, DIRECTORY, new_attempt())  # another attempt of the same task
+
+
+def test_a_claim_or_an_owner_file_that_cannot_be_written_is_the_filesystems_and_left_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # created, but the disk is full as it is written: no verdict on the candidate, and no file
+    # left half made, which would claim the attempt or own the directory for nobody
+    from k4opt.execution import _attempts
+
+    def full(*args: Any, **more: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_attempts.json, "dump", full)
+        with pytest.raises(UnfencedLossError, match=r"cannot be claimed.*No space left"):
+            claim(tmp_path, DIRECTORY, "a" * 16)
+    assert not (tmp_path / DIRECTORY / "attempts" / f"{'a' * 16}.claim").exists()
+    claim(tmp_path, DIRECTORY, "a" * 16)  # nothing kept it: claimed once the disk has room
+
+    class Full:
+        def write(self, text: str) -> int:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    def opening(descriptor: int, *args: Any, **more: Any) -> Full:
+        os.close(descriptor)
+        return Full()
+
+    owner = Owner(tmp_path / "run", WORKSPACE)
+    with monkeypatch.context() as patched:
+        patched.setattr(_attempts.os, "fdopen", opening)
+        with pytest.raises(UnfencedLossError, match=r"cannot write.*No space left"):
+            owner.acquire(again=False)
+    assert not (tmp_path / "run" / "owner.json").exists()
 
 
 def test_the_coordinator_names_the_accepted_attempt(tmp_path: Path) -> None:

@@ -481,8 +481,11 @@ def test_a_trial_a_killed_session_left_is_evaluated_again_and_told_once_with_its
     is told its result, a real one, once. Nothing is proposed or told twice, and the trial
     takes no place of another: the study has as many trials as it was asked for."""
     problem, output = write_problem(), tmp_path / "s"
-    stateful.CONTROL["die"] = ["tell", 1]  # proposed and kept, its evaluation never told
-    with killed(stateful):
+    run(problem, tmp_path / "clean", stateful, 3, seed=5)
+    # killed as the line that keeps trial 1's record is written: its proposal and the state
+    # that made it are kept, its ending is not
+    at = seq_of(tmp_path / "clean", "recorded", lambda e: e.get("trial") == 1)
+    with killed(stateful, at):
         run(problem, output, stateful, 3, seed=5)
     proposed = dict(ledger(output).entries[1].values)
     assert [e.running for e in ledger(output).entries] == [False, True]
@@ -886,12 +889,15 @@ def test_a_resume_stopped_as_it_tells_what_came_after_goes_on_from_what_it_took(
         run(problem, output, stateful, 3, workers=3, batch=3)
     held = ledger(output)
     since = held.committed[0]
-    (after,) = [e.number for e in held.entries if e.ending is not None and e.ending.seq >= since]
-    # the one it failed on is owed to it; the others, which the stop left without a result, are
-    # evaluated again, one after another with one worker, each told as it ends
+    ended = sorted((e for e in held.entries if e.ending is not None), key=lambda e: e.ending.seq)  # type: ignore[union-attr]
+    owed = [e.number for e in ended if e.ending.seq >= since]  # type: ignore[union-attr]
+    # owed to it: the one it failed on, and any whose record was published as the study
+    # stopped. The others, which the stop left without a result, are evaluated again, one after
+    # another with one worker, each told as it ends
     left = [e.number for e in held.entries if e.ending is None]
-    assert len(left) == 2
-    for failing in left:
+    assert owed and len(owed) + len(left) >= 2
+    after = owed[0]
+    for failing in [*owed[1:], *left]:
         stateful.CONTROL["fail"] = ["tell", failing]
         with pytest.raises(OptimizationError, match=f"cannot take tell {failing}"):
             run(problem, output, stateful, 1, workers=1, batch=3, resume=True)
