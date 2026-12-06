@@ -15,9 +15,11 @@ from k4opt.execution import Activity
 from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.optimization._render import BAR_WIDTH, Progress, trial_line
-from k4opt.optimization._show import render_results, render_trial
+from k4opt.optimization._show import _summary, render_results, render_trial
 from k4opt.problem.plan import Kind, TaskId
 from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
+from k4opt.software.readiness import Check, Requirement
+from k4opt.terminal import Style
 from tests.support.evaluators import TRADE_OFF
 from tests.support.studies import recorded_parts, write_study
 from tests.unit.optimization.conftest import RADIUS, problem_document
@@ -348,3 +350,17 @@ def test_a_study_read_back_cannot_send_the_terminal_a_control_sequence() -> None
     shown = out.getvalue()
     assert "\x1b" not in shown
     assert shown.count("\\x1b[2J") >= 12  # each shown escaped instead
+
+
+def test_what_a_rerun_needs_is_counted_by_kind_and_what_is_lost_listed() -> None:
+    def need(kind: Any, label: str, state: Any) -> Requirement:
+        return Requirement(
+            f"{kind}:{label}", kind, label, "sha256 0", checks=(Check("now", state, "a stat"),)
+        )
+
+    lost = need("input", "libgone.so", "gone")
+    needs = (need("base", "Key4hep", "available"), need("input", "libGL.so.1", "available"), lost)
+    lines = _summary(needs, Style(False))
+    assert lines[0] == "3: 1 base, 2 input (each listed with --needs)"
+    assert lines[1].startswith("input       libgone.so: sha256 0; gone: a stat")
+    assert not any("libGL" in line for line in lines)

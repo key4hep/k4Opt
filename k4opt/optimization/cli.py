@@ -7,7 +7,7 @@
     k4opt optimize STUDY --output DIR [--trials N] [--evaluator BINDING=FILE.py:Class ...]
         [--resume] [--reuse DIR] [--workers N|auto|inline] [--observe files|libraries|none]
     k4opt explain STUDY|PROBLEM [--trials N]
-    k4opt study show DIR
+    k4opt study show DIR [--needs]
     k4opt study trial DIR NUMBER
     k4opt study export DIR --format {csv,json} [--output FILE]
 
@@ -103,10 +103,8 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         metavar="BINDING=FILE.py:Class",
         type=evaluator_class,
         help=(
-            "the class of an evaluator binding whose entry in the problem names no "
-            "implementation: the binding's name, then a file and class (relative to the current "
-            "directory) or package.module:Class (repeatable). The file is executed. A binding "
-            "whose entry names its implementation is measured by that one alone"
+            "the class of an evaluator binding the problem names no implementation for; FILE is "
+            "relative to the current directory (repeatable)"
         ),
     )
     evaluate.add_argument(
@@ -138,10 +136,7 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         metavar="SAMPLE/STAGE=FILE",
         help=(
             "use FILE as the output of STAGE of SAMPLE instead of running it, e.g. "
-            "gamma/simulation=events.root to try an evaluator on an existing file (repeatable). "
-            "A simulation supplied this way was not made with this candidate's geometry, and the "
-            "summary says so; it must hold as many events as the study evaluates of the sample, "
-            "and no seed is claimed for it"
+            "gamma/simulation=events.root (repeatable)"
         ),
     )
     evaluate.add_argument(
@@ -149,23 +144,15 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         action="append",
         default=[],
         metavar="DIR",
-        help=(
-            "a run or a study whose stages a stage of this candidate reuses when it would be "
-            "made from the same things (the same signature: definition, inputs, geometry, files, "
-            "programs, environment and k4opt code) and its output is still there, unchanged; "
-            "the summary says where it comes from (repeatable)"
-        ),
+        help="a run or a study whose identical stages this candidate reuses (repeatable)",
     )
     evaluate.add_argument(
         "--workers",
         type=workers,
         metavar="N|auto|inline",
         help=(
-            "run the tasks (simulations of different samples, evaluators, the geometry) in N "
-            "worker processes, at most N at once; a simulation with numberOfThreads holds as "
-            "many. 'auto': as many as the processors this process may use. It bounds what k4opt "
-            "starts, not the memory of each task. Default inline: one after another, in this "
-            "process"
+            "run up to N tasks at once, in worker processes; 'auto': one per usable core "
+            "(default inline: one after another, in this process)"
         ),
     )
     evaluate.add_argument(
@@ -246,11 +233,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         action="append",
         default=[],
         metavar="DIR",
-        help=(
-            "a run or a study whose stages the trials reuse when a stage would be made from the "
-            "same things (the same signature) and its output is still there, unchanged "
-            "(repeatable); a study reuses its own trials' stages anyway. Not part of the study"
-        ),
+        help="a run or a study whose identical stages the trials reuse (repeatable)",
     )
     parser.add_argument(
         "--workers",
@@ -258,12 +241,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         default=1,
         metavar="N|auto|inline",
         help=(
-            "run the tasks in N worker processes, at most N at once, of one trial and of several; "
-            "a simulation with numberOfThreads holds as many. 'auto': as many as the processors "
-            "this process may use; 'inline': one task after another in this process, to debug, "
-            "where a crash of an evaluator ends the study. It bounds what k4opt starts, not the "
-            "memory of each task, and is not part of the study. Default 1: one trial after "
-            "another, in one worker"
+            "run up to N tasks at once, of one trial or several; 'auto': one per usable core; "
+            "'inline': in this process, to debug (default 1)"
         ),
     )
     parser.add_argument(
@@ -319,8 +298,14 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
     show = action(
         "show",
         "what a study optimizes, how its trials ended and its Pareto front",
-        "Print the study's parameters, objectives and limits, how many trials ended how, and "
-        "the trials on the Pareto front of the feasible valid ones, with their values.",
+        "Print the study's parameters, objectives and limits, how many trials ended how, the "
+        "trials on the Pareto front of the feasible valid ones, with their values, and what a "
+        "rerun of the study needs.",
+    )
+    show.add_argument(
+        "--needs",
+        action="store_true",
+        help="list every requirement of a rerun, not only how many of each kind",
     )
     show.set_defaults(func=cmd_show)
     trial = action(
@@ -446,7 +431,7 @@ def _load(args: argparse.Namespace, err: TextIO) -> StudyResults:
 
 
 def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    render_results(_load(args, err), out, color=color(out))
+    render_results(_load(args, err), out, color=color(out), needs=args.needs)
     return 0
 
 

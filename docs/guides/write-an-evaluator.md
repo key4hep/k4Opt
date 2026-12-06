@@ -68,7 +68,9 @@ candidate.</small>
 
 Use `--dry-run` instead of `--output` to check the evaluator's settings and collections without
 simulating anything. To try an evaluator on events you already have, give them as the
-simulation's output: `--input gamma_10gev/simulation=events.edm4hep.root`.
+simulation's output: `--input gamma_10gev/simulation=events.edm4hep.root`. The file must hold
+as many events as the study evaluates of the sample; the summary records that it was not made
+with the candidate's geometry, and claims no seed for it.
 
 ## Use it in a study
 

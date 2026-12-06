@@ -21,10 +21,21 @@ INSPECT_SCHEMA = "k4opt.geometry.inspect/1"
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the ``geometry`` command and its actions to the top-level parser."""
-    geometry = commands.add_parser("geometry", help="inspect a detector geometry (DD4hep XML)")
+    geometry = commands.add_parser(
+        "geometry",
+        help="inspect a detector geometry (DD4hep XML)",
+        description="Read a DD4hep compact geometry and what it includes. Nothing runs.",
+    )
     actions = geometry.add_subparsers(dest="action", required=True)
 
-    inspect = actions.add_parser("inspect", help="list the addressable parameters of a geometry")
+    inspect = actions.add_parser(
+        "inspect",
+        help="list the addressable parameters of a geometry",
+        description=(
+            "List every attribute of a compact geometry and of the files it includes, each with "
+            "its current value and the target a problem sets it by (constants.NAME, ...)."
+        ),
+    )
     inspect.add_argument(
         "geometry",
         help="compact file, relative to $K4GEO (or --root), absolute, or $VAR/...",
@@ -41,7 +52,12 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         default=None,
         help="case-insensitive substring over target, file and value",
     )
-    inspect.add_argument("--format", choices=("text", "json"), default="text")
+    inspect.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="a table for reading (default) or JSON for scripts",
+    )
     inspect.set_defaults(func=cmd_inspect)
 
 

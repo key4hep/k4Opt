@@ -146,7 +146,7 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 
 | Key | Meaning |
 | --- | --- |
-| `implementation` | `FILE.py:Class` (relative to the workspace root) or `package.module:Class`. May be left out and given on the command line with `--evaluator NAME=FILE.py:Class`. |
+| `implementation` | `FILE.py:Class` (relative to the workspace root) or `package.module:Class`. May be left out and given on the command line with `--evaluator NAME=FILE.py:Class`, where `FILE` is relative to the current directory and is executed. An entry that names its implementation cannot be given one with `--evaluator`. |
 | `version` | The version the class must declare. |
 | `stage` | The stage it reads; must equal the class's `stage`. Omitted for an evaluator that reads no stage (a cost model, a geometry check). |
 | `samples` | The samples it measures, once each. A list, or sample → `{settings, collections}` overriding the entry's. May be omitted with one sample. |

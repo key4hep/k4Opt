@@ -319,11 +319,19 @@ def test_study_show_trial_and_export_read_a_study_and_change_nothing(
     assert lines[9].startswith("pareto:     ")
     rerun = next(i for i, line in enumerate(lines) if line.startswith("rerun:"))
     assert all(line.startswith("            trial ") for line in lines[10:rerun])
-    # what a rerun needs, checked just now: the test stack's build, k4opt, the evaluator
+    # what a rerun needs, checked just now: the test stack's build, k4opt, the evaluator; counted
+    # by kind, as the shared libraries a stage opened are hundreds
     assert lines[rerun].startswith("rerun:      Not rerun · ")
-    needs = "\n".join(lines[rerun + 1 :])
-    assert "base        Key4hep LCG devkey-head" in needs and "evaluator   test.trade_off" in needs
+    assert lines[rerun + 1].startswith("needs:      ") and "1 base" in lines[rerun + 1]
+    assert lines[rerun + 1].endswith(" (each listed with --needs)")
+    assert "Key4hep LCG devkey-head" not in out
     assert "\x1b" not in out  # not a terminal: no color
+
+    code, every, err = study("show", str(output), "--needs")
+    assert (code, err) == (0, "")
+    assert every.startswith(out[: out.index("needs:")])
+    needs = every[every.index("needs:") :]
+    assert "base        Key4hep LCG devkey-head" in needs and "evaluator   test.trade_off" in needs
 
     code, out, err = study("trial", str(output), "0")
     assert (code, err) == (0, "")
