@@ -11,18 +11,17 @@ first, and its outcome is written beside its directory last
 (:mod:`k4opt.execution._attempts`), where the coordinator, or any process that reads the
 workspace, takes it.
 
-An attempt claimed already is another execution's (a batch system that started the job again
-after an eviction): the job then writes nothing and ends with :data:`CLAIMED`. An attempt the
-coordinator gave up before the job could write its outcome has one already, which says so: the
-job's is not written, and it ends with :data:`FENCED`. A worker that refuses the session where the
-job runs (another software environment) is no error of the task: the outcome says ``refused``,
-and the coordinator runs the task again elsewhere. A job sent
-SIGTERM (a batch system that evicts, cancels or times it out) stops its worker and every process
-group its task started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays
-without an outcome, which the coordinator takes for infrastructure. A process the task started in
-a session of its own (``setsid``, ``start_new_session=True``) is in none of those groups and is
-not stopped: evaluators must not start one, and a batch backend contains a job's whole process
-tree itself.
+An attempt claimed already is another execution's (a batch system that started the job again after
+an eviction): the job then writes nothing and ends with :data:`CLAIMED`. An attempt the coordinator
+gave up has an outcome already, which says so: a job that starts after that runs nothing, and one
+that ends after it does not write its own; either ends with :data:`FENCED`. A worker that refuses
+the session where the job runs (another software environment) is no error of the task: the outcome
+says ``refused``, and the coordinator runs the task again elsewhere. A job sent SIGTERM (a batch
+system that evicts, cancels or times it out) stops its worker and every process group its task
+started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays without an outcome,
+which the coordinator takes for infrastructure. A process the task started in a session of its own
+(``setsid``, ``start_new_session=True``) is in none of those groups and is not stopped: evaluators
+must not start one, and a batch backend contains a job's whole process tree itself.
 
 Run it as ``python -P -c ...`` the way :func:`job_command` writes it, so that the k4opt that
 runs it is the one the session runs. The job sees the run directory where the coordinator sees
@@ -43,7 +42,7 @@ from pathlib import Path
 
 import k4opt
 from k4opt.errors import K4OptError
-from k4opt.execution._attempts import ClaimedError, encode, publish_outcome
+from k4opt.execution._attempts import ClaimedError, encode, has_outcome, publish_outcome
 from k4opt.execution._backends import Left
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
@@ -54,8 +53,8 @@ CLAIMED = 3
 """The exit status of a job whose attempt was claimed already: it wrote nothing."""
 
 FENCED = 4
-"""The exit status of a job whose attempt the coordinator gave up before the job ended: its
-outcome was not written."""
+"""The exit status of a job whose attempt the coordinator gave up: before it started (nothing of
+it ran), or before it ended (its outcome was not written)."""
 
 TERMINATED = 128 + signal.SIGTERM
 """The exit status of a job sent SIGTERM: what its task started was stopped, and it wrote no
@@ -116,6 +115,10 @@ def run_job(path: Path) -> int:
     directory, attempt = spec.task.directory, spec.attempt
     assert directory is not None
     assert attempt is not None
+    if has_outcome(job.root, directory, attempt):
+        # given up (or ended) before this execution began: a job that starts late, after the
+        # coordinator abandoned its attempt, claims nothing and runs nothing
+        return FENCED
     # SIGTERM unwinds into the backend's cleanup, which stops the worker and the process groups
     # its task started; without it, Python would end here and leave them running
     previous = signal.signal(signal.SIGTERM, _terminate)

@@ -160,5 +160,10 @@ if faults.get("truncate") and outcome.exists():
     data = outcome.read_bytes()
     outcome.chmod(0o644)
     outcome.write_bytes(data[: len(data) // 2])
+if faults.get("incomplete") and outcome.exists():  # its JSON and identity, not all it holds
+    held = json.loads(outcome.read_text())
+    held.get("outcome", {}).pop("status", None)
+    outcome.chmod(0o644)
+    outcome.write_text(json.dumps(held))
 code = codes[0]
 say(state="ended", exit_code=None if code < 0 else code, signal=-code if code < 0 else None)

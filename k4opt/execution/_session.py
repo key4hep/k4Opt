@@ -27,7 +27,6 @@ from collections.abc import Callable, Collection, Generator, Iterable, Iterator,
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
-from typing import Literal
 
 from k4opt.evaluation import (
     CandidateKey,
@@ -36,6 +35,7 @@ from k4opt.evaluation import (
     Scalar,
 )
 from k4opt.evaluation import with_defaults as evaluator_settings
+from k4opt.execution import _where
 from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
 from k4opt.execution._baseline import (
@@ -51,9 +51,7 @@ from k4opt.execution._binding import (
     _Binding,
     _context,
     implementations_of,
-    task_cpus,
 )
-from k4opt.execution._cpus import AUTO, INLINE, usable_cpus, usable_memory
 from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
@@ -65,8 +63,7 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
-from k4opt.execution.batch import Batch
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import LostError, ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Override
 from k4opt.geometry import Parameter as GeometryParameter
@@ -427,7 +424,7 @@ class EvaluationSession:
         binding: _Binding,
         inputs: Mapping[TaskId, Path],
         warnings: tuple[str, ...],
-        workers: int | Batch | None = None,
+        workers: _where.Where = None,
         dry_runs: DryRuns | None = None,
         observe: Observation = "none",
     ) -> None:
@@ -445,17 +442,7 @@ class EvaluationSession:
             observe=observe,
             local=baseline.software.local,
         )
-        execution: dict[str, Json] = {"backend": "inline"}
-        if isinstance(workers, Batch):
-            execution = {
-                "backend": "batch",
-                "jobs": workers.jobs.name,
-                "capacity": workers.capacity,
-                "recipe": workers.recipe.sha256,
-            }
-        elif workers is not None:
-            execution = {"backend": "process", "workers": workers}
-        self._execution: Mapping[str, Json] = FrozenMap(execution)
+        self._execution = _where.recorded(workers)
         self._open: Evaluations | None = None
         # who the session works for (:meth:`owned`), and over which run directories
         self._authority: Authority | None = None
@@ -469,22 +456,8 @@ class EvaluationSession:
             described = session_spec(
                 self._context, binding.evaluations, environment, baseline.software
             )
-            backend: ProcessBackend | BatchBackend
-            if isinstance(workers, Batch):  # where its jobs run, as they will check it
-                bound = dict(binding.evaluations)
-                backend = BatchBackend(described, workers, self._context, bound)
-            else:
-                backend = ProcessBackend(described, workers)
-            self._backend = backend
+            backend = self._backend = _where.started(workers, described, self._context, binding)
             weakref.finalize(self, backend.close)  # a backstop: close() stops the workers
-            try:
-                if isinstance(backend, BatchBackend):
-                    backend.probe()
-                else:
-                    backend.start()
-            except BaseException:
-                backend.close()
-                raise
 
     @classmethod
     def open(
@@ -498,7 +471,7 @@ class EvaluationSession:
         domains: Mapping[str, Domain] | None = None,
         fixed: Mapping[str, Scalar] | None = None,
         inputs: Mapping[str, str | os.PathLike[str]] | None = None,
-        workers: int | Literal["auto", "inline"] | Batch = "inline",
+        workers: _where.Workers = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
         """Load the problem file ``problem_path`` to evaluate its candidates.
@@ -555,9 +528,7 @@ class EvaluationSession:
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
         path = Path(problem_path).expanduser()  # expanded once: loaded and recorded alike
-        batch = workers if isinstance(workers, Batch) else None
-        count = None if isinstance(workers, Batch) else _workers(workers)
-        usable = usable_cpus()
+        where = _where.settled(workers)
         observed, unobserved = _observation(observe)
         problem = resolve_problem(path, root)
         spec = problem.spec
@@ -592,25 +563,8 @@ class EvaluationSession:
         except BaseException:
             runs.close()
             raise
-        crowded = []  # of how the session runs, or what it is given: no summary keeps these
-        slots = 1 if count is None else count
-        for task in binding.plan.tasks if batch is None else ():  # a batch system places its jobs
-            cpus = task_cpus(binding.contexts, task)
-            beyond = f"more than the {usable} processors this process may use"
-            if count is not None and cpus > count:
-                crowded.append(
-                    f"{task.id.label} simulates with {cpus} threads, more than the {count} "
-                    f"worker(s) of the session: it runs alone, on {cpus} processors"
-                    + ("" if cpus <= usable else f", {beyond}")
-                )
-            elif cpus > usable:  # within the workers, which are then too many themselves
-                crowded.append(f"{task.id.label} simulates with {cpus} threads, {beyond}")
-        if slots > usable:
-            crowded.append(
-                f"{slots} workers, more than the {usable} processors this process may use: tasks "
-                "will share processors"
-            )
-        crowded += _memory_warning(binding, count)
+        # of how the session runs, or what it is given: no summary keeps these
+        crowded = _where.crowding(binding, where)
         if supplied:
             crowded.append(
                 f"supplied {', '.join(sorted(task.label for task in supplied))}: each file is "
@@ -635,7 +589,7 @@ class EvaluationSession:
         if unobserved is not None:
             crowded.append(unobserved)
         warned = (*binding.warnings, *crowded)
-        return cls(baseline, binding, supplied, warned, batch or count, runs, observed)
+        return cls(baseline, binding, supplied, warned, where, runs, observed)
 
     @property
     def spec(self) -> ProblemSpec:
@@ -1018,11 +972,16 @@ class EvaluationSession:
             sign=self._sign,
             reuse=self._reuse,
         )
+        # the candidates whose evaluation was lost, by workspace: one that reused a stage of
+        # theirs is lost with them, not refused
+        lost: dict[str, LostError] = {}
         try:
             for run in driven:
                 request = run.request
                 assert isinstance(request, RunRequest)
                 if run.error is not None:
+                    if isinstance(run.error, LostError):
+                        lost[run.workspace.id] = run.error
                     release(run)
                     yield request, run.error
                     continue
@@ -1030,9 +989,11 @@ class EvaluationSession:
                     yield request, run.rejected
                     continue
                 try:
-                    self._check_relied(run)
+                    self._check_relied(run, lost)
                     outcome = publish(run, self._baseline, self._execution)
                 except Exception as exc:
+                    if isinstance(exc, LostError):
+                        lost[run.workspace.id] = exc
                     self._reuse.withdraw(run.workspace.id)  # no record says where they come from
                     release(run)
                     yield request, exc
@@ -1048,10 +1009,21 @@ class EvaluationSession:
             if backend is not self._backend:  # the session's workers serve its next evaluation
                 backend.close()
 
-    def _check_relied(self, run: _Run) -> None:
+    def _check_relied(self, run: _Run, lost: Mapping[str, LostError]) -> None:
         """Raise :class:`ProvenanceError` if ``run`` reused the output of another candidate of
-        this session that was not published: its record would name one that does not exist."""
+        this session that was not published: its record would name one that does not exist. If
+        that candidate's evaluation was ``lost``, so is this one's, in the same way
+        (:class:`~k4opt.execution.errors.LostError`): what stopped the other says nothing about
+        either, and whoever asked for this one evaluates it again."""
         missing = sorted(record for record in run.relies if not self._reuse.is_published(record))
+        gone = [record for record in missing if record in lost]
+        if gone:
+            first = lost[gone[0]]
+            raise type(first)(
+                f"a stage reused the output of the candidate(s) {', '.join(gone)}, whose "
+                f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (in "
+                f"{run.workspace.root}, which has no {SUMMARY_NAME})"
+            )
         if missing:
             raise ProvenanceError(
                 f"a stage reused the output of the candidate(s) {', '.join(missing)}, which were "
@@ -1241,32 +1213,6 @@ def _same_metrics(binding: _Binding, configuration: Configuration) -> None:
 
 _END = object()  # what the requests give once there are none left; no request is it
 
-PROGRAM_MEMORY = 2 * 1024**3
-"""What k4opt expects one task that runs a program of the stack (ddsim, k4run) to take at its
-peak, in bytes, for :func:`_memory_warning`: CLD's simulation and reconstruction peak at
-1.3 to 1.6 GiB."""
-
-
-def _memory_warning(binding: _Binding, workers: int | None) -> list[str]:
-    """Why the session's workers may not fit in the memory this process may use, if they may
-    not: as many programs of the stack (ddsim, k4run) at once as there are workers, each of
-    :data:`PROGRAM_MEMORY`. k4opt reserves and limits no memory; a program the kernel kills for
-    want of it is run again, and stops its candidate, without a verdict, if that keeps
-    happening."""
-    runs = any(task.given is None for task in binding.plan.of(Kind.STAGE))
-    memory = usable_memory()
-    if workers is None or not runs or memory is None:
-        return []
-    expected = workers * PROGRAM_MEMORY
-    if expected <= memory:
-        return []
-    return [
-        f"{workers} workers may run {workers} programs of the stack (ddsim, k4run) at once, about "
-        f"{expected / 1024**3:.0f} GiB at {PROGRAM_MEMORY / 1024**3:.0f} GiB each, more than the "
-        f"{memory / 1024**3:.1f} GiB this process may use: a program the kernel kills for "
-        "memory runs again, and stops its candidate if it keeps being killed; fewer --workers?"
-    ]
-
 
 def _own(run: _Run, again: bool, authority: Authority | None) -> Owner:
     """Own the run directory of ``run`` (:class:`~k4opt.execution._attempts.Owner`), created now
@@ -1319,16 +1265,3 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
                 f"output {run_dir} is inside {parent}, the run directory of a recorded "
                 "candidate; choose a directory outside it"
             )
-
-
-def _workers(value: int | Literal["auto", "inline"]) -> int | None:
-    """The number of worker processes ``value`` says, ``None`` for none (``"inline"``): itself,
-    or for ``"auto"`` the processors this process may use. :class:`RunError` unless it is a
-    positive integer, ``"auto"`` or ``"inline"``."""
-    if value == INLINE:
-        return None
-    if value == AUTO:
-        return usable_cpus()
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise RunError(f"workers must be a positive integer, 'auto' or 'inline', got {value!r}")
-    return value

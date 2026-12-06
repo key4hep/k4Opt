@@ -7,7 +7,8 @@ socket pair to the coordinator, and the coordinator's process id. The worker die
 coordinator (SIGKILL when it ends, on Linux; otherwise when the socket closes), and ends at
 SIGTERM, which reaches it as an
 exception wherever it is: a ddsim it runs is then killed with its process group, as Ctrl-C does
-in the coordinator's own process.
+in the coordinator's own process, and the worker then ends by that signal, so that its status
+is the signal's.
 
 The two talk by request and response, each message a tuple whose first item says what it is:
 
@@ -406,4 +407,10 @@ def main(argv: Sequence[str]) -> int:
         with Connection(fd) as connection:
             return serve(connection, refused)
     except Cancelled:
-        return 128 + signal.SIGTERM
+        # unwound: what its task started is stopped. It now ends as the signal ends a process,
+        # so that its status says a signal ended it, never an exit status of its own: whoever
+        # waits for it tells a worker stopped from outside from one whose code exited
+        _flush()
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return 128 + signal.SIGTERM  # pragma: no cover - ended by the signal above

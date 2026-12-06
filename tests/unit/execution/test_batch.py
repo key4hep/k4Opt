@@ -14,6 +14,7 @@ import pytest
 
 from k4opt.execution import Activity, EvaluationSession, RunError, RunOutcome, RunRequest
 from k4opt.execution._backends import LEFT, Handle, InlineBackend
+from k4opt.execution._job import FENCED
 from k4opt.execution._tasks import Observations
 from k4opt.execution.batch import Batch, JobRequest, JobState, JobTags, Timing
 from k4opt.execution.errors import LostError, UnexplainedLossError
@@ -498,3 +499,92 @@ def test_a_completion_of_an_attempt_given_up_is_never_taken(
     assert accepted(tmp_path / "a", "geometry").name != stale.first.attempt
     given_up = tmp_path / "a" / "geometry" / "attempts" / f"{stale.first.attempt}.outcome.json"
     assert json.loads(given_up.read_text())["abandoned"]["cause"] == "unexplained"
+
+
+def test_a_job_the_batch_system_cannot_say_anything_of_is_lost_after_its_patience(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # its id is known, but the queue no longer holds it and the search by its tag keeps failing:
+    # nothing is known of it, for patience at most; then it is lost and its task runs again
+    stack.install(monkeypatch, **{"gamma": {"sleep": 3}})
+    probe(monkeypatch)
+    jobs.faults = {"gamma/simulation": [{"hide": True}]}
+    jobs.calls = {"find": [None] + ["down"] * 25}  # the owner's sweep answers; then none does
+    timing = Timing(poll=0.05, patience=0.5, grace=0.2, overrun=60.0)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    (lost,) = _task(verified(outcome), "gamma/simulation")["lost"]
+    assert "could not say what became of its job" in lost["message"]
+    assert lost["cause"] == "infrastructure"
+    assert not jobs.live()
+
+
+@pytest.mark.parametrize("damage", ["incomplete", "unreadable"])
+def test_an_outcome_that_is_incomplete_or_cannot_be_read_loses_its_attempt(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    # its JSON and its identity hold, but not all an outcome holds; or the filesystem fails as
+    # it is read: neither says anything of the candidate, whose task runs again
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    if damage == "incomplete":
+        jobs.faults = {"geometry": [{"incomplete": True}]}
+    else:
+        real, failed = Path.read_bytes, []
+
+        def read_bytes(self: Path) -> bytes:
+            if self.name.endswith(".outcome.json") and "geometry" in self.parts and not failed:
+                failed.append(self)
+                raise OSError(5, "Input/output error")  # a shared filesystem, for a moment
+            return real(self)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid", outcome.candidate.message
+    (lost,) = verified(outcome)["geometry"]["lost"]
+    assert lost["cause"] == "infrastructure"
+    assert ("is incomplete" if damage == "incomplete" else "Input/output error") in lost["message"]
+    assert accepted(tmp_path / "a", "geometry").name != lost["attempt"]
+
+
+def test_a_job_that_starts_after_its_attempt_was_given_up_runs_nothing(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a submission whose answer never came makes its job long after: after the attempt was
+    # given up, the task ran again, the candidate ended and the owner's jobs were removed. The
+    # late job claims nothing and runs nothing
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.calls = {"submit": ["late"]}
+    jobs.late_after = 12.0
+    timing = Timing(poll=0.05, patience=3.0, grace=0.1, overrun=60.0)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
+    assert outcome.candidate.status == "valid"
+    first = jobs.submitted[0].tags
+    assert jobs.find(OWNER, first.attempt) == []  # not yet: the session ended without it
+
+    def ended() -> bool:
+        found = jobs.find(OWNER, first.attempt)
+        return len(found) == 1 and found[0].state is JobState.ENDED
+
+    assert stack.eventually(ended, timeout=60)
+    (late,) = jobs.find(OWNER, first.attempt)
+    assert late.exit_code == FENCED
+    directory = next(t.directory for t in outcome.candidate.plan.tasks if t.id.label == first.task)
+    assert directory is not None
+    attempts = tmp_path / "a" / directory / "attempts"
+    assert not (attempts / f"{first.attempt}.claim").exists()
+    assert not (attempts / first.attempt).exists()

@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.execution import EvaluationSession, RunError, _cpus, _session
+from k4opt.execution import EvaluationSession, RunError, _cpus, _where
 from k4opt.execution._cpus import cgroup_quota, usable_cpus, usable_memory
 from tests.support.evaluators import cell_count
 from tests.support.geometry import MINI_GEO
@@ -111,7 +111,7 @@ def test_usable_memory_is_the_machines_at_most_the_smallest_memory_max(tmp_path:
 def test_workers_that_may_not_fit_in_memory_are_warned_about(
     problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_session, "usable_memory", lambda: 3 * 1024**3)
+    monkeypatch.setattr(_where, "usable_memory", lambda: 3 * 1024**3)
     with EvaluationSession.open(problem_file, [cell_count()], workers=2) as session:
         assert [w for w in session.warnings if "memory" in w] == [
             "2 workers may run 2 programs of the stack (ddsim, k4run) at once, about 4 GiB at "
@@ -143,7 +143,7 @@ def test_this_machine_resolves_to_a_positive_number_of_processors() -> None:
 def test_auto_takes_as_many_workers_as_usable_processors(
     problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_session, "usable_cpus", lambda: 3)
+    monkeypatch.setattr(_where, "usable_cpus", lambda: 3)
     with EvaluationSession.open(problem_file, [cell_count()], workers="auto") as session:
         assert session._execution == {"backend": "process", "workers": 3}
         assert not [warning for warning in session.warnings if "processors" in warning]
@@ -152,7 +152,7 @@ def test_auto_takes_as_many_workers_as_usable_processors(
 def test_more_workers_than_processors_are_warned_about(
     problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_session, "usable_cpus", lambda: 1)
+    monkeypatch.setattr(_where, "usable_cpus", lambda: 1)
     with EvaluationSession.open(problem_file, [cell_count()], workers=2) as session:
         assert [w for w in session.warnings if "processors" in w] == [
             "2 workers, more than the 1 processors this process may use: tasks will share "
@@ -195,7 +195,7 @@ def test_a_simulation_on_more_threads_than_workers_or_processors_is_warned_about
     document = yaml.safe_load(problem_file.read_text())
     document["samples"]["gamma"]["simulation"]["numberOfThreads"] = 4
     problem_file.write_text(yaml.safe_dump(document))
-    monkeypatch.setattr(_session, "usable_cpus", lambda: usable)
+    monkeypatch.setattr(_where, "usable_cpus", lambda: usable)
     with EvaluationSession.open(problem_file, [cell_count()], workers=workers) as session:  # type: ignore[arg-type]
         assert [w for w in session.warnings if "processors" in w] == warned
 

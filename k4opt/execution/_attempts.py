@@ -42,7 +42,8 @@ it executes nothing. It names the attempt it is of (its workspace, task and atte
 * ``abandoned``: the coordinator gave the attempt up, and why, read as the
   :class:`~k4opt.execution.errors.LostError` it was.
 
-An outcome that cannot be read (no JSON, another schema: cut short, or never complete) is an
+An outcome that cannot be read (the filesystem fails, no JSON, another schema, or not all an
+outcome holds: cut short, or never complete) is an
 :class:`~k4opt.execution.errors.InfrastructureLossError`: nothing of it is taken, and its file keeps
 any other outcome of the attempt from being written. One that names another attempt, or files
 outside its attempt's directory, is a :class:`~k4opt.execution.RunError`: that is no loss, but
@@ -141,13 +142,26 @@ def publish_outcome(root: Path, directory: str, attempt: str, outcome: Mapping[s
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def has_outcome(root: Path, directory: str, attempt: str) -> bool:
+    """Whether ``attempt`` has an outcome already: it ended, or the coordinator gave it up."""
+    return _entry(root, directory, attempt, ".outcome.json").exists()
+
+
 def read_outcome(root: Path, directory: str, attempt: str) -> tuple[dict[str, Any], str]:
     """The outcome of ``attempt`` as its file holds it, and the file's SHA-256. Raises
     :class:`FileNotFoundError` if it has none, and
-    :class:`~k4opt.execution.errors.InfrastructureLossError` if it cannot be read: cut short, or of
-    another schema."""
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if it cannot be read: the filesystem
+    fails, or it is cut short, or of another schema."""
     path = _entry(root, directory, attempt, ".outcome.json")
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        raise
+    except OSError as exc:  # there, but not read: a filesystem's failure, not the candidate's
+        raise InfrastructureLossError(
+            f"the outcome of attempt {attempt} of {directory} cannot be read ({path}: "
+            f"{exc.strerror or exc})"
+        ) from None
     try:
         outcome = json.loads(data)
     except ValueError as exc:
@@ -400,7 +414,10 @@ def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Excep
 
     Raises :class:`~k4opt.execution.RunError`, before anything of it is read, for an outcome of
     another attempt (another task, attempt or workspace: another candidate's, an earlier
-    evaluation's), and for one whose files are not all in the attempt's own directory."""
+    evaluation's), and for one whose files are not all in the attempt's own directory: what must
+    never happen. One of this attempt that does not hold all an outcome holds (cut short where it
+    was written, though it reads as JSON) is an
+    :class:`~k4opt.execution.errors.InfrastructureLossError`: it says nothing of the candidate."""
     label = spec.task.id.label
     if data.get("schema") != OUTCOME_SCHEMA:
         raise RunError(f"{label}: an outcome that is no {OUTCOME_SCHEMA}")
@@ -421,8 +438,10 @@ def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Excep
             ), Observations()
         outcome = _from_outcome(data["outcome"])
         observed = _from_observed(data["observed"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise RunError(f"{label}: an outcome that cannot be read: {exc!r}") from None
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise InfrastructureLossError(
+            f"{label}: the outcome of attempt {spec.attempt} is incomplete: {exc!r}"
+        ) from None
     _check_own(outcome, spec)
     return outcome, observed
 

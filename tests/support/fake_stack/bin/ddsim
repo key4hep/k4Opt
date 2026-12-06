@@ -73,8 +73,8 @@ if "connect" in told:
 if "once" in told and told.get("kill"):  # killed the first time alone
     try:
         Path(told["once"]).touch(exist_ok=False)
-    except FileExistsError:
-        told = {key: value for key, value in told.items() if key != "kill"}
+    except FileExistsError:  # nor the sleep that kept it there to be killed
+        told = {key: value for key, value in told.items() if key not in ("kill", "sleep")}
 if told.get("crash"):
     os.kill(os.getpid(), signal.SIGSEGV)
 if told.get("kill") == "parent":  # the worker: above the strace that may observe this

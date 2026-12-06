@@ -8,7 +8,8 @@ run directory alone (a worker keeps the environment it started with): ``mark`` w
 first, ``await`` waits until each file of a list exists, ``allocate`` holds that many MiB for a
 moment, ``print`` prints that text to stdout and stderr, ``raise`` raises a
 ``ValueError`` with that text, ``contract`` an ``EvaluationContractError``, ``kill`` sends its
-own process SIGKILL (only the first time if ``once`` names a file, which it then creates),
+own process SIGKILL, or the signal it names (only the first time if ``once`` names a file, which
+it then creates),
 ``crash`` crashes it (SIGSEGV), ``stall`` writes the start of an answer to the coordinator and never
 the rest, ``sleep`` sleeps that many seconds, ``ignore_term`` ignores SIGTERM first (so that only
 SIGKILL ends it), ``child`` starts a ``sleep`` program that would outlive it, writing its pid to
@@ -103,7 +104,10 @@ class WorkerProbe(Evaluator):
             except FileExistsError:
                 told = {key: value for key, value in told.items() if key != "kill"}
         if "kill" in told:
-            os.kill(os.getpid(), signal.SIGKILL)
+            # SIGKILL, or the signal ``kill`` names (SIGTERM: stopped as a batch system stops)
+            named = told["kill"] if isinstance(told["kill"], str) else "SIGKILL"
+            os.kill(os.getpid(), signal.Signals[named])
+            time.sleep(60)  # a signal the worker handles reaches it here
         if "crash" in told:
             os.kill(os.getpid(), signal.SIGSEGV)
         if "stall" in told:  # the header of an answer whose rest never comes, then nothing

@@ -13,7 +13,9 @@ Faults are injected deterministically:
 * of a job (:attr:`FakeJobs.faults`): by its task's label, a list of fault dicts for its first,
   second, ... submission (``"*"`` for any task), as :mod:`tests.support.fake_batch_job` reads them
   (``delay``, ``evict`` and ``restart``, ``hold``, ``kill``, ``duplicate``, ``lose``,
-  ``truncate``), plus ``node``: variables of the node's environment, over :data:`NODE`;
+  ``truncate``, ``incomplete``), plus ``node``: variables of the node's environment, over
+  :data:`NODE`, and ``hide``: :meth:`FakeJobs.query` no longer knows the job by its id, only
+  :meth:`FakeJobs.find` by its tags;
 * of the batch system (:attr:`FakeJobs.calls`): by call (``submit``, ``query``, ``find``,
   ``remove``), a list of what its first, second, ... call does: ``None`` (answers), ``"down"``
   (raises :class:`~k4opt.execution.batch.SchedulerError` at once), ``"hang"`` (raises after
@@ -73,6 +75,7 @@ class FakeJobs:
         self.jobs = schedd / "jobs"
         self.jobs.mkdir(parents=True, exist_ok=True)
         self.call_timeout = call_timeout
+        self.late_after = 0.3  # seconds until a ``late`` submission makes its job
         self.faults: dict[str, list[dict[str, Any]]] = {}
         self.calls: dict[str, list[str | None]] = {}
         self.before: Callable[[JobRequest], None] | None = None
@@ -93,7 +96,7 @@ class FakeJobs:
         self.submitted.append(request)
         how = self._call("submit")
         if how == "late":
-            timer = threading.Timer(0.3, self._create, (request,))
+            timer = threading.Timer(self.late_after, self._create, (request,))
             timer.daemon = True
             timer.start()
             raise SchedulerError("the batch system did not answer in time (late)")
@@ -106,8 +109,18 @@ class FakeJobs:
 
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
         self._call("query")
-        known = {job.id: job for job in self._all()}
+        known = {job.id: job for job in self._all() if job.id not in self._hidden()}
         return {job: known[job] for job in ids if job in known}
+
+    def _hidden(self) -> set[str]:
+        """The jobs :meth:`query` no longer knows by their id (``hide``): gone from the queue,
+        to be found by their tag alone."""
+        hidden = set()
+        for path in self.jobs.glob("*.job.json"):
+            record = json.loads(path.read_text())
+            if record.get("hide"):
+                hidden.add(record["id"])
+        return hidden
 
     def find(self, owner: str, attempt: str | None = None) -> list[JobInfo]:
         self._call("find")
@@ -196,6 +209,7 @@ class FakeJobs:
             "log": str(request.log),
             "cpus": request.cpus,
             "env": env,
+            "hide": bool(faults.pop("hide", False)),
             "faults": faults,
         }
         with os.fdopen(descriptor, "w") as handle:

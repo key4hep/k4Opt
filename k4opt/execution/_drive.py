@@ -30,9 +30,10 @@ representing the candidate.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections import deque
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -283,7 +284,7 @@ def _drive(
         run.error = error
         key = run.workspace.id
         running = scheduler.drop(key)  # its parked stages too, which were never handed out
-        backend.cancel([run.handles[task] for task in running if task in run.handles])
+        _give_up(run, running, backend)
         backend.close_workspace(key)
         runs.pop(key, None)
         ended.append(run)
@@ -494,14 +495,29 @@ def _drive(
     finally:
         for run in list(runs.values()):
             key = run.workspace.id
-            dropped = scheduler.drop(key)
-            backend.cancel([run.handles[task] for task in dropped if task in run.handles])
+            _give_up(run, scheduler.drop(key), backend)
             backend.close_workspace(key)
         if reuse is not None:  # none of these is published now: a later evaluation waits for
             # none of their stages, and reuses none of their outputs
             for run in (*runs.values(), *held, *ended):
                 reuse.forget(run.workspace.id)
         runs.clear()
+
+
+def _give_up(run: _Run, tasks: Collection[TaskId], backend: Backend) -> None:
+    """Give up the attempts of ``tasks`` of ``run`` that are under way: cancelled in ``backend``,
+    and each abandoned in its outcome file unless it ended first, so that an execution of it that
+    starts late (a job a batch system creates after its submission seemed to fail) runs nothing,
+    and one that still runs can write no outcome."""
+    handles = [run.handles.pop(task) for task in tasks if task in run.handles]
+    backend.cancel(handles)
+    root = run.workspace.root
+    for handle in handles:
+        spec = run.specs[handle.task]
+        if root is None or spec.attempt is None or spec.task.directory is None:
+            continue
+        with contextlib.suppress(FileExistsError, OSError):  # ended first, or cannot be said
+            abandon(root, spec, LostError(f"{handle.task.label}: given up with its candidate"))
 
 
 def _retried(run: _Run, task: TaskId, lost: LostError, backend: Backend) -> LostError | None:
@@ -560,9 +576,9 @@ def _left(
     except FileExistsError:  # written where it ran: the file is the attempt's outcome
         try:
             held, sha256 = read_outcome(root, directory, spec.attempt)
-        except InfrastructureLossError as exc:
+            taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+        except InfrastructureLossError as exc:  # unreadable or incomplete: never taken
             return exc, Observations()
-        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
         failed = isinstance(taken, Exception)
         if failed != isinstance(ended, Exception) or (
             not failed and not same_outcome(held, encoded)
@@ -594,9 +610,9 @@ def _taken(
     assert spec.attempt is not None
     try:
         held, sha256 = read_outcome(root, directory, spec.attempt)
-    except (
-        InfrastructureLossError
-    ) as exc:  # never taken; its file keeps any other from being written
+        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+    except InfrastructureLossError as exc:
+        # unreadable or incomplete: never taken, and its file keeps any other from being written
         return exc, Observations()
     except FileNotFoundError:
         lost = InfrastructureLossError(
@@ -607,7 +623,6 @@ def _taken(
         except FileExistsError:  # written just now
             return _taken(run, task, spec, root, directory)
         return lost, Observations()
-    taken, seen = decode(held, spec)  # of this attempt, its files in its directory
     run.ran[task.id] = _where(held)
     if isinstance(taken, TaskOutcome):
         check_resolved(taken, spec, root)

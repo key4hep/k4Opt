@@ -194,6 +194,7 @@ def test_a_geometry_that_runs_too_long_is_a_recorded_failure(
         "status",
         "message",
         "attempt",
+        "ran",
         "varies",
         "elapsed_seconds",
         "peak_memory_bytes",

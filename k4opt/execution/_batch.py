@@ -24,14 +24,19 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   after :attr:`~k4opt.execution.batch.Timing.grace`, lost, saying how the job ended. The
   coordinator gives a lost attempt up by writing that it was, unless the job's outcome came first
   (:func:`~k4opt.execution._attempts.abandon`);
-* while the batch system cannot be reached, nothing changes, for
-  :attr:`~k4opt.execution.batch.Timing.patience` at most: then the attempts under way are lost.
+* while the batch system cannot be reached, or cannot say what became of one job (gone from
+  the queue, and the search by its tag fails), nothing changes, for
+  :attr:`~k4opt.execution.batch.Timing.patience` at most: then the attempts under way, or that
+  one, are lost.
 
-A cancelled attempt is forgotten at once and its job removed, now or, if the batch system cannot
-be reached, at a later look; an attempt given up can never be accepted, whether or not its job
-still runs. Jobs are only submitted for an owner (:meth:`BatchBackend.own`, under the study's
-lock): every job of that owner the backend did not submit is removed first, and every job of it
-when it is disowned.
+A cancelled attempt is forgotten at once and its job removed, now or, if the batch system cannot be
+reached, at a later look; an attempt given up can never be accepted, whether or not its job still
+runs. A submission whose answer never came may still create its job after the owner was disowned and
+its last jobs removed: no journal outlives the session to remove it then (a later session of the
+owner does, before it submits). Such a job costs a start and nothing more: its attempt was given up
+in its outcome file, so the job runs nothing (:data:`~k4opt.execution._job.FENCED`). Jobs are only
+submitted for an owner (:meth:`BatchBackend.own`, under the study's lock): every job of that owner
+the backend did not submit is removed first, and every job of it when it is disowned.
 """
 
 from __future__ import annotations
@@ -91,6 +96,7 @@ class _Attempt:
     submitted: float
     since: float | None = None
     looked: int = 0  # how many times an uncertain submission was looked for, and not found
+    unknown: float | None = None  # since when the batch system could not say what became of it
 
 
 class BatchBackend:
@@ -275,12 +281,16 @@ class BatchBackend:
         for attempt in list(self._attempts.values()):
             try:
                 completion = self._look(attempt, known, now)
-            except SchedulerError:
-                completion = None  # looked at again next time, within patience
-                if now - attempt.submitted > timing.patience and attempt.job is None:
-                    completion = self._lost(
-                        attempt, InfrastructureLossError(_uncertain(attempt, "could not be found"))
-                    )
+                attempt.unknown = None
+            except SchedulerError as exc:
+                # what became of it is not known: looked at again next time, for patience at
+                # most, whether its job is known (gone from the queue, and not found by its tag)
+                # or not (its submission had no answer)
+                completion = None
+                if attempt.unknown is None:
+                    attempt.unknown = now
+                if now - attempt.unknown >= timing.patience:
+                    completion = self._lost(attempt, _unresolved(attempt, timing.patience, exc))
             if completion is not None:
                 ended.append(completion)
         return ended
@@ -434,6 +444,17 @@ def _uncertain(attempt: _Attempt, what: str) -> str:
     return (
         f"{spec.task.id.label}: the submission of attempt {spec.attempt} had no answer, and its "
         f"job {what}"
+    )
+
+
+def _unresolved(attempt: _Attempt, patience: float, error: SchedulerError) -> LostError:
+    """Why ``attempt`` is lost, of which the batch system could say nothing for ``patience``
+    seconds."""
+    if attempt.job is None:
+        return InfrastructureLossError(_uncertain(attempt, f"could not be looked for ({error})"))
+    return InfrastructureLossError(
+        f"{attempt.spec.task.id.label}: the batch system could not say what became of its job "
+        f"{attempt.job} for {patience:g} s: {error}"
     )
 
 

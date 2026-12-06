@@ -37,6 +37,7 @@ from k4opt.execution._attempts import (
 )
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
+from k4opt.execution.errors import InfrastructureLossError, LostError
 from k4opt.frozen import FrozenMap, same_json
 from k4opt.problem.plan import (
     ATTEMPT_ID,
@@ -210,6 +211,42 @@ def test_an_outcome_of_another_attempt_is_refused_before_it_is_read(other: TaskS
             decode(held, STAGE_SPEC)
     with pytest.raises(RunError, match=r"no k4opt\.outcome/3"):
         decode({**encode(STAGE_SPEC, stage_outcome(), Observations()), "schema": "x"}, STAGE_SPEC)
+
+
+def test_an_outcome_of_another_attempt_is_an_error_and_an_incomplete_one_a_loss() -> None:
+    # what must never happen is never retried over; an outcome of the attempt itself that does
+    # not hold all an outcome holds says nothing of the candidate, and is
+    held = encode(STAGE_SPEC, stage_outcome(), Observations())
+    with pytest.raises(RunError, match="an outcome of another attempt") as refused:
+        decode(held | {"attempt": "f" * 16}, STAGE_SPEC)
+    assert not isinstance(refused.value, LostError)
+    for missing in ("observed", "outcome"):
+        incomplete = {key: value for key, value in held.items() if key != missing}
+        with pytest.raises(InfrastructureLossError, match="is incomplete"):
+            decode(incomplete, STAGE_SPEC)
+    cut = held | {"outcome": {k: v for k, v in held["outcome"].items() if k != "status"}}
+    with pytest.raises(InfrastructureLossError, match="is incomplete"):
+        decode(cut, STAGE_SPEC)
+
+
+def test_an_outcome_the_filesystem_fails_to_read_is_a_loss_and_none_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = encode(STAGE_SPEC, stage_outcome(), Observations())
+    publish_outcome(tmp_path, DIRECTORY, "a" * 16, held)
+    real = Path.read_bytes
+
+    def failing(self: Path) -> bytes:
+        if self.name.endswith(".outcome.json"):
+            raise OSError(5, "Input/output error")
+        return real(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", failing)
+        with pytest.raises(InfrastructureLossError, match="Input/output error"):
+            read_outcome(tmp_path, DIRECTORY, "a" * 16)
+    with pytest.raises(FileNotFoundError):  # one that is not there is not there: no loss yet
+        read_outcome(tmp_path, DIRECTORY, "c" * 16)
 
 
 @pytest.mark.parametrize(

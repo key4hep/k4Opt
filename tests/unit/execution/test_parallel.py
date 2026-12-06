@@ -716,6 +716,9 @@ _KILLS: dict[str, tuple[str, str]] = {
     "ddsim": ("ddsim", "its program was killed by SIGKILL"),
     "the worker during ddsim": ("ddsim-parent", "died (killed by SIGKILL)"),
     "the worker during an evaluation": ("probe", "died (killed by SIGKILL)"),
+    # stopped as a batch system, or a person, stops a process: the worker unwinds, and ends by
+    # the signal, not with an exit status of its own that would read as its code's
+    "the worker during an evaluation, by SIGTERM": ("probe", "died (killed by SIGTERM)"),
 }
 
 
@@ -726,7 +729,8 @@ def _kill(monkeypatch: pytest.MonkeyPatch, marks: Path, killed: str, once: Path 
     first = {} if once is None else {"once": str(once)}
     if who == "probe":
         stack.install(monkeypatch, marks)
-        probe(monkeypatch, **{"a.p": {"kill": True, **first}})
+        how = "SIGTERM" if "SIGTERM" in killed else True
+        probe(monkeypatch, **{"a.p": {"kill": how, **first}})
         return
     kill = "self" if who == "ddsim" else "parent"
     extra = {} if kill == "self" else {"sleep": 600}
@@ -799,6 +803,38 @@ def test_a_process_always_killed_from_outside_stops_its_candidate_without_a_reco
     assert eventually(lambda: not any(alive(pid) for pid in stack.started(marks).values()))
     again = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert again.candidate.status == "valid", again.candidate.message
+
+
+def test_a_candidate_that_reused_a_stage_of_one_whose_evaluation_was_lost_is_lost_with_it(
+    tmp_path: Path,
+    doc: dict[str, Any],
+    marks: Path,
+    session_of: Opener,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # b reuses the simulation a made, then every attempt of a's evaluation is killed: a is lost,
+    # without a record that b's could name. That says nothing about b either: it is lost the
+    # same way, never refused as an error of its own, and both evaluate again
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+    stack.install(monkeypatch, marks, **{"*": {"sleep": 1}})
+    probe(monkeypatch, **{"a.p": {"kill": True}})
+    session = session_of(2, problem)
+    requests = [RunRequest({RADIUS: 450.0}, tmp_path / name, BOTH) for name in "ab"]
+    with session.evaluate_each(requests) as evaluations:
+        outcomes = {Path(request.output).name: outcome for request, outcome in evaluations}
+    assert sorted(stack.started(marks)) == ["a.gamma", "a.pion"]  # b reused both simulations
+    assert isinstance(outcomes["a"], UnexplainedLossError)
+    lost = outcomes["b"]
+    assert isinstance(lost, UnexplainedLossError), lost
+    assert "whose evaluation was lost" in str(lost)
+    assert not (tmp_path / "b" / SUMMARY_NAME).exists()
+    probe(monkeypatch)  # no longer killed
+    again = [RunRequest({RADIUS: 450.0}, tmp_path / name, BOTH, again=True) for name in "ab"]
+    with session.evaluate_each(again) as evaluations:  # each where it was, in new attempts
+        for _, outcome in evaluations:
+            assert isinstance(outcome, RunOutcome), outcome
+            assert outcome.candidate.status == "valid", outcome.candidate.message
+            verified(outcome)
 
 
 @pytest.mark.parametrize("crashed", ["ddsim", "the worker during an evaluation"])
