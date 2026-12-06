@@ -3,23 +3,24 @@
 #
 #   source setup.sh
 #
-# Mirrors key4hep/k4Bench: source the Key4hep stack (unless one is already
-# active), create a CVMFS-aware virtual environment on top of it, install the
-# development tools, install k4opt itself in editable mode and the pre-commit
-# hooks. KEY4HEP_VERSION selects a stable release (or, failing that, a dated
-# Spack nightly); unset, the latest nightly is used (as in k4Bench).
+# Sources the Key4hep stack (unless one is already active), creates a CVMFS-aware virtual
+# environment on top of it, installs the development tools, k4opt itself in editable mode and the
+# pre-commit hooks.
+#
+# The stack is Key4hep's current build: the LCG nightly view (devkey-head) on AlmaLinux 9 and 10.
+# Its weekday slot holds a new build every week, so it cannot be pinned; k4opt records the build
+# every run ran on. To use another stack, source it before this script: a weekday's nightly, or a
+# tagged release, which never changes and so can be pinned:
+#
+#   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri          # or
+#   source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08
+#   source setup.sh
 
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export K4OPT_REPO
 
 if [ -z "$KEY4HEP_STACK" ]; then
-    if [ -n "${KEY4HEP_VERSION:-}" ] && [ -d "/cvmfs/sw.hsf.org/key4hep/releases/${KEY4HEP_VERSION}" ]; then
-        source /cvmfs/sw.hsf.org/key4hep/setup.sh -r "${KEY4HEP_VERSION}"
-    elif [ -n "${KEY4HEP_VERSION:-}" ]; then
-        source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh --spack -r "${KEY4HEP_VERSION}"
-    else
-        source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
-    fi
+    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
     if [ -z "$KEY4HEP_STACK" ]; then
         echo "❌ Sourcing the Key4hep stack failed."
         return 1
@@ -80,6 +81,7 @@ fi
 
 if [ -z "${K4GEO:-}" ] || [ ! -d "${K4GEO}" ]; then
     echo "⚠️  \$K4GEO='${K4GEO:-}' does not exist in this stack (incomplete nightly?)."
-    echo "   Relative geometry paths will not resolve; try a dated nightly, e.g. KEY4HEP_VERSION=2026-10-20 source setup.sh"
+    echo "   Relative geometry paths will not resolve; in a new shell, try another weekday's build:"
+    echo "   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri && source setup.sh"
 fi
 echo "✅ k4opt environment ready (K4GEO=${K4GEO:-unset})."

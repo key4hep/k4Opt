@@ -30,9 +30,29 @@ exists.
 
 ## Which software
 
-`setup.sh` uses the latest Key4hep nightly. It is rebuilt regularly, so the software can change
+`setup.sh` uses the latest Key4hep nightly (the LCG view `devkey-head`). It is rebuilt every
+night but Sunday, and each weekday's build is replaced a week later, so the software can change
 from one week to the next. k4opt records the software of every run (`k4opt software show` prints
 what the current shell runs on), and a study only resumes on the software it was started with.
+
+To use another build, source it in a new shell before `setup.sh`. A weekday's nightly (`Mon` to
+`Sat`):
+
+```bash
+source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
+source setup.sh
+```
+
+A tagged Key4hep release never changes, so a study can be set up again on it later
+(`ls /cvmfs/sw.hsf.org/key4hep/releases` lists them):
+
+```bash
+source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08
+source setup.sh
+```
+
+A release holds the software of its date: 2026-04-08 has CLD up to `CLD_o2_v08`, not the
+`CLD_o2_v09` of the examples, and no Optuna (a grid or a strategy of your own still runs).
 
 ## Without CVMFS
 
