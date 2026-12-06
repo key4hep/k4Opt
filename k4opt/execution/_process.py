@@ -37,7 +37,7 @@ from k4opt.execution._files import portable
 from k4opt.execution._stages import stage_logs
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._worker import LOG_NAME, Failure, RefusedError, SessionSpec
-from k4opt.execution.errors import UnexplainedLossError
+from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
 from k4opt.problem.plan import Kind
 from k4opt.program import crashed
 
@@ -198,8 +198,18 @@ class ProcessBackend:
 
     def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
         claimed(spec, self._roots[spec.workspace])  # before a worker is taken for it
-        worker = self._idle() or self._spawn()
         handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+        try:
+            worker = self._idle() or self._spawn()
+        except OSError as exc:
+            # no process, no memory, no descriptor to start a worker with: the task never
+            # began, which says nothing about its candidate. Lost, it ends at the next wait
+            lost = InfrastructureLossError(
+                f"a worker process could not be started for {spec.task.id.label}: "
+                f"{exc.strerror or exc}"
+            )
+            self._unsent.append((handle, lost, Observations()))
+            return handle
         worker.running = (handle, spec)
         self._send(worker, (spec, self._roots[spec.workspace], seen))
         if worker.lost is not None:  # it ends at the next wait, as every task does

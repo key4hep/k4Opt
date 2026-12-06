@@ -57,7 +57,11 @@ class EnvironmentLossError(LostError):
 
 
 class UnfencedLossError(InfrastructureLossError):
-    """An attempt was lost, and could not be given up in its outcome file either (the filesystem
-    of the run directory fails): nothing more of its candidate is run until that works again.
-    The task is not tried again as a new attempt, which would write where nothing can be
-    written; its candidate stops, without a record, to be evaluated again."""
+    """The run directory cannot be written (its filesystem fails), so what the coordinator keeps
+    of an attempt there could not be kept: an attempt that was lost could not be given up in its
+    outcome file, or one could not be claimed or its job written, or the outcome of one that
+    ended, the attempt accepted or the candidate's record could not be written. None of it says
+    anything about the candidate. The task is not tried again as a new attempt, which would
+    write where nothing can be written: its candidate stops, without a record, and whoever
+    evaluates candidates stops asking for more until a person looked (an optimizer stops its
+    study, the trial still to be evaluated)."""

@@ -79,6 +79,7 @@ from k4opt.execution.errors import (
     OwnedError,
     RunError,
     UnexplainedLossError,
+    UnfencedLossError,
 )
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
@@ -126,7 +127,10 @@ def claim(root: Path, directory: str, attempt: str) -> None:
             f"attempt {attempt} of {directory} was claimed already ({path})"
         ) from None
     except OSError as exc:  # where the run directory cannot be: none of the attempt is made
-        raise RunError(f"cannot make {path.parent}: {exc.strerror or exc}") from None
+        raise UnfencedLossError(
+            f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
+            f"{exc.strerror or exc}"
+        ) from None
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         json.dump(who, handle)
         handle.write("\n")
@@ -276,8 +280,8 @@ class Owner:
                 raise OwnedError(
                     f"output {self.root} already exists; choose a new directory"
                 ) from None
-            except OSError as exc:
-                raise RunError(f"cannot make {self.root}: {exc.strerror or exc}") from None
+            except OSError as exc:  # the filesystem's failure: no verdict on the candidate
+                raise UnfencedLossError(f"cannot make {self.root}: {exc.strerror or exc}") from None
             self._created = True
         who = _text(
             {
@@ -297,7 +301,7 @@ class Owner:
                 f"nothing works on it any more, remove {self.path} and evaluate again"
             ) from None
         except OSError as exc:
-            raise RunError(f"cannot create {self.path}: {exc.strerror or exc}") from None
+            raise UnfencedLossError(f"cannot create {self.path}: {exc.strerror or exc}") from None
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(who)

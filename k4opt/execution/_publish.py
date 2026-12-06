@@ -28,7 +28,7 @@ from k4opt.execution._drive import _finish_plan, _Run
 from k4opt.execution._files import changed_files, local
 from k4opt.execution._reuse import REUSED, resolved
 from k4opt.execution._work import candidate_externals
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import ProvenanceError, RunError, UnfencedLossError
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
 from k4opt.problem.plan import GEOMETRY, Kind
@@ -205,8 +205,8 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     try:
         run_dir.mkdir(parents=True, exist_ok=True)  # a geometry that was not made made none
         write_json(run_dir / SUMMARY_NAME, summary)
-    except OSError as exc:
-        raise RunError(f"cannot write summary in {run_dir}: {exc}") from exc
+    except OSError as exc:  # the filesystem's failure: the candidate has no record, no verdict
+        raise UnfencedLossError(f"cannot write summary in {run_dir}: {exc}") from exc
     baseline.remember(externals, added)
     baseline.remember_observed(inputs)
     baseline.remember_looked(looked, made)

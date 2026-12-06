@@ -38,16 +38,18 @@ was:
   parent's trial directory; what an interruption left there stays, beside the new attempts;
 - the parent gets that record, as any trial gets its own.
 
-No trial is ever ended by what stopped its evaluation without a verdict: Ctrl-C, SIGTERM, a crash
-or a loss (:class:`~k4opt.execution.errors.LostError`: the infrastructure, a process killed from
-outside, another software environment where it ran). It stays running, and is evaluated again
-under its number, with its values and statistics: a lost one at once, in new attempts beside what
-the lost evaluation left (the ledger keeps each loss), one a session left by the next session
-(``pending``). Its strategy is told nothing until it ends with a result, so no trial is spent
-on what is no evidence, and no strategy needs to know. A trial lost :data:`MAX_LOSSES` times in
-one session stops the study, still running, for a resume. A parent trial goes on with its study,
-and its selected candidate is evaluated again as above. The root's lock covers the tree, and a
-study of a level below is run through its root alone.
+No trial is ever ended by what stopped its evaluation without a verdict: Ctrl-C, SIGTERM, a crash or
+a loss (:class:`~k4opt.execution.errors.LostError`: the infrastructure, a process killed from
+outside, another software environment where it ran). It stays running, and is evaluated again under
+its number, with its values and statistics: a lost one at once, in new attempts beside what the lost
+evaluation left (the ledger keeps each loss), one a session left by the next session (``pending``).
+Its strategy is told nothing until it ends with a result, so no trial is spent on what is no
+evidence, and no strategy needs to know. A trial lost :data:`MAX_LOSSES` times in one session stops
+the study, still running, for a resume; so does one whose run directory cannot be written
+(:class:`~k4opt.execution.errors.UnfencedLossError`), at once: evaluated again where nothing can be
+written, it could only fail as an error of its own. A parent trial goes on with its study, and its
+selected candidate is evaluated again as above. The root's lock covers the tree, and a study of a
+level below is run through its root alone.
 """
 
 from __future__ import annotations
@@ -61,7 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from k4opt.execution import WAIT, EvaluationSession, Rejected, RunOutcome, RunRequest, Wait
-from k4opt.execution.errors import LostError, OwnedError
+from k4opt.execution.errors import LostError, OwnedError, UnfencedLossError
 from k4opt.frozen import same_json
 from k4opt.optimization._checkpoint import StateFiles, capable, restored
 from k4opt.optimization._custom import Custom
@@ -761,6 +763,14 @@ class Tree:
         lose(study, number, lost.cause, str(lost))
         losses = node.losses[number] = node.losses.get(number, 0) + 1
         name = f"{study.document['name']}: trial {number}"
+        if isinstance(lost, UnfencedLossError):
+            # where its candidate is evaluated cannot be written: evaluating it again now would
+            # fail the same way, perhaps as an error that would end the trial for good
+            raise OptimizationError(
+                f"{name}: its evaluation was lost, and its run directory cannot be written: "
+                f"{lost}; it is still to be evaluated: once the directory can be written again, "
+                "k4opt optimize --resume evaluates it"
+            )
         if losses >= MAX_LOSSES:
             raise OptimizationError(
                 f"{name}: its evaluation was lost {losses} times ({lost.cause}): {lost}; it is "

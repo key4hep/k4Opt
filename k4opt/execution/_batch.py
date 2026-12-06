@@ -75,6 +75,7 @@ from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     RunError,
+    UnfencedLossError,
 )
 from k4opt.problem.plan import ATTEMPTS, TaskId
 from k4opt.software.recipe import RECIPE_FAILED, launcher
@@ -229,9 +230,20 @@ class BatchBackend:
         if self._owner is None:
             raise RunError("a batch backend submits only for an owner (EvaluationSession.owned)")
         attempts = root / directory / ATTEMPTS
-        attempts.mkdir(parents=True, exist_ok=True)
         path = attempts / f"{spec.attempt}.job"
-        write_job(path, Job(self._spec, spec, root, seen))  # kept before it may run
+        try:
+            attempts.mkdir(parents=True, exist_ok=True)
+            write_job(path, Job(self._spec, spec, root, seen))  # kept before it may run
+        except OSError as exc:
+            # the run directory cannot be written: nothing was asked of the batch system, and
+            # nothing says anything about the candidate. Lost, it ends at the next wait
+            handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+            lost = UnfencedLossError(
+                f"{spec.task.id.label}: the job of attempt {spec.attempt} could not be written "
+                f"in {attempts}: {exc.strerror or exc}"
+            )
+            self._ended.append((handle, lost, Observations()))
+            return handle
         request = JobRequest(
             JobTags(self._owner, spec.workspace, spec.task.id.label, spec.attempt),
             tuple(launcher(self._recipe, self._cwd, job_command(path))),

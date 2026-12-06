@@ -416,7 +416,13 @@ def _drive(
                 assert root is not None
                 assert directory is not None
                 sha256 = run.outcomes.pop(task.id)
-                accept(root, directory, task.id, spec.attempt, sha256, run.workspace.id)
+                try:
+                    accept(root, directory, task.id, spec.attempt, sha256, run.workspace.id)
+                except OSError as exc:  # no record could name it: the filesystem's failure
+                    raise UnfencedLossError(
+                        f"{task.id.label}: attempt {spec.attempt} could not be accepted in "
+                        f"{root / directory}: {exc.strerror or exc}"
+                    ) from None
         except Exception as exc:
             stop(run, exc)  # which ends the stages it ran for others
             return
@@ -581,17 +587,28 @@ def _left(
         except FileExistsError:  # it ended first: what it wrote is its outcome
             return _taken(run, task, spec, root, directory)
         except OSError as exc:  # lost, and not given up either: the loss stays a loss
+            if isinstance(ended, UnfencedLossError):
+                return ended, observed  # the directory that could not be written, still
             return _unfenced(task, spec, ended, exc), Observations()
         return ended, observed
     encoded = encode(spec, ended, observed, here())
     try:
         run.outcomes[task.id] = publish_outcome(root, directory, spec.attempt, encoded)
-    except FileExistsError:  # written where it ran: the file is the attempt's outcome
+    except OSError as exc:
+        if not isinstance(exc, FileExistsError):
+            # it ended, but what it left cannot be kept: nothing is accepted that no file
+            # holds, and a filesystem that fails is no verdict on the candidate
+            unkept = UnfencedLossError(
+                f"{task.id.label}: the outcome of attempt {spec.attempt} could not be written "
+                f"in {root / directory}: {exc.strerror or exc}"
+            )
+            return unkept, Observations()
+        # written where it ran: the file is the attempt's outcome
         try:
             held, sha256 = read_outcome(root, directory, spec.attempt)
             taken, seen = decode(held, spec)  # of this attempt, its files in its directory
-        except InfrastructureLossError as exc:  # unreadable or incomplete: never taken
-            return exc, Observations()
+        except InfrastructureLossError as spoiled:  # unreadable or incomplete: never taken
+            return spoiled, Observations()
         failed = isinstance(taken, Exception)
         if failed != isinstance(ended, Exception) or (
             not failed and not same_outcome(held, encoded)
