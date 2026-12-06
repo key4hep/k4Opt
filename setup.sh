@@ -9,10 +9,11 @@
 #
 # The stack is Key4hep's current build: the LCG nightly view (devkey-head) on AlmaLinux 9 and 10.
 # Its weekday slot holds a new build every week, so it cannot be pinned; k4opt records the build
-# every run ran on. To use another stack (a weekday's build, a Spack release), source it before
-# this script, e.g.
+# every run ran on. To use another stack, source it before this script: a weekday's nightly, or a
+# tagged release, which never changes and so can be pinned:
 #
-#   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
+#   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri          # or
+#   source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08
 #   source setup.sh
 
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
