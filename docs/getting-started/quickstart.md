@@ -10,8 +10,8 @@ Run everything from the `k4Opt` directory, after `source setup.sh`
 ## The question
 
 CLD's electromagnetic calorimeter has 5.1 mm × 5.1 mm silicon cells. Finer cells measure a
-photon's direction better, but every photon fires more cells, and each cell is a readout channel.
-How does the cell size trade one against the other?
+photon's direction better, but every photon fires more cells, and the detector needs more readout
+channels. How does the cell size trade one against the other?
 
 ## The study
 

@@ -38,8 +38,8 @@ samples: !include samples/pi0.yaml
 Nothing is merged deeper or overridden, and YAML merge keys (`<<:`) are refused. Errors name the
 file and line, and the chain of includes. To see the composed result:
 
-```console
-$ k4opt problem resolve examples/workspace/problems/cld-pi0.yaml
+```bash
+k4opt problem resolve examples/workspace/problems/cld-pi0.yaml
 ```
 
 Strategy settings can come from a file too: `settings: !include strategies/compass.yaml`.

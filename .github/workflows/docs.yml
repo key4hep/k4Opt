@@ -10,7 +10,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * *"  # daily: k4OptHub's catalog, and the links to other sites
+    - cron: "0 6 * * *"  # daily: k4OptHub's catalog (and, in a job of its own, external links)
   workflow_dispatch:
 
 permissions:
@@ -50,13 +50,6 @@ jobs:
       - name: Build (strict)
         run: zensical build --strict
 
-      - name: Links to other sites
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: lycheeverse/lychee-action@v2
-        with:
-          args: --no-progress --root-dir "${{ github.workspace }}/site" "site/**/*.html"
-          fail: true
-
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
@@ -75,3 +68,22 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  # Links to other sites, from the built site, daily and by hand. A job of its own: an external
+  # site that does not answer reports here and never holds up publishing.
+  links:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: github-pages
+
+      - run: mkdir site && tar -xf artifact.tar -C site
+
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress --root-dir "${{ github.workspace }}/site" "site/**/*.html"
+          fail: true

@@ -11,7 +11,9 @@ source setup.sh
 ```
 
 `setup.sh` sets up the Key4hep stack and the k4opt version the studies were validated with, both
-pinned in the repository. Source it in every new shell.
+pinned in the repository. Source it in every new shell. That k4opt version is shown at the bottom
+of [Explore](explore/index.md); it may be older than the one the rest of this documentation
+describes.
 
 ## Choose a study
 

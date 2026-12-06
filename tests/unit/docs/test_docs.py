@@ -61,12 +61,14 @@ def test_every_yaml_block_parses(page: Path, body: str) -> None:
 
 
 def command_lines() -> list[tuple[Path, str]]:
+    """Every k4opt command: a line of a bash block, or a "$ " line of a console block."""
     lines = []
-    for page, body in blocks("bash"):
-        for line in body.splitlines():
-            line = line.split("  #")[0].strip()
-            if line.startswith("k4opt "):
-                lines.append((page, line))
+    for language, prompt in (("bash", ""), ("console", "$ ")):
+        for page, body in blocks(language):
+            for line in body.splitlines():
+                line = line.split("  #")[0].strip()
+                if line.startswith(f"{prompt}k4opt "):
+                    lines.append((page, line.removeprefix(prompt)))
     return lines
 
 

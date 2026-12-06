@@ -11,26 +11,34 @@ evaluation `seed`. The seed of each stage is derived from it and from the sample
 on every machine and whatever the order in which trials run. Every candidate of a study is
 therefore evaluated with the same random seeds.
 
-## Same seeds, same showers?
+## Same seeds, correlated candidates
 
-Whether the same seed gives the same events depends on the parameter.
+Sharing seeds does not by itself make two candidates see the same events, and different events
+are not necessarily independent measurements. How strongly two candidates are correlated depends
+on what the parameter changes, and is best measured rather than assumed.
 
 - **A parameter that changes only the readout** (a cell size defined by the readout segmentation,
-  an evaluator threshold, a reconstruction setting): Geant4 tracks exactly the same particles
-  through the same material. In the CLD ECAL cell-size study, every one of 50 events checked had
-  identical generated and secondary particles, and the same deposited energy to 10⁻⁸, between
-  5.1 mm and 20 mm cells. Differences between candidates are then far more precise than each
-  value: in the [first study](../getting-started/first-study.md), each residual is ±0.035 mrad,
-  but the difference between 10 mm and 5.1 mm cells is +0.039 ± 0.006 mrad.
+  an evaluator threshold, a reconstruction setting): Geant4 can track the same particles through
+  the same material. For the CLD ECAL cell size this was checked: in all 50 events compared, 5.1 mm
+  and 20 mm cells had identical generated and secondary particles and the same deposited energy to
+  10⁻⁸. The candidates are then strongly correlated, and their difference is far more precise than
+  each value: in the [first study](../getting-started/first-study.md), each residual is
+  ±0.035 mrad, but the difference between 10 mm and 5.1 mm cells is +0.039 ± 0.006 mrad.
 - **A parameter that changes material or volumes** (an absorber angle, a layer thickness, the
-  number of plates): particles can take other steps, so Geant4 draws its random numbers in
-  another order and the events differ. In the ALLEGRO absorber study of k4OptHub, merely
-  splitting a volume in two changed the events one by one. Unless you have checked otherwise,
-  treat such candidates as statistically independent: their difference has the combined
-  uncertainty of both.
+  number of plates): particles can take other steps, Geant4 draws its random numbers in another
+  order, and the showers differ. In the ALLEGRO absorber study of k4OptHub, splitting a volume in
+  two changed the events one by one. The candidates can still be correlated, for example through
+  the generated particles they share, so do not assume independence either.
 
-k4Opt reports each candidate's own uncertainty. A per-event comparison between candidates needs
-per-event values, which an evaluator can write as an artifact.
+For a difference between two candidates A and B,
+
+<p align="center">σ²(A − B) = σ²(A) + σ²(B) − 2 Cov(A, B).</p>
+
+Ignoring a positive covariance overestimates the uncertainty of the difference; assuming one
+that is not there underestimates it. To estimate a difference with its proper uncertainty,
+compare the candidates event by event (the mean and standard error of the per-event
+differences), or estimate the covariance. k4Opt reports each candidate's own uncertainty; per-event
+values for such a comparison can be written by an evaluator as an artifact.
 
 ## Choosing the number of events
 

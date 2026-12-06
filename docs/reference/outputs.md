@@ -59,9 +59,9 @@ follows from its measurements.
 
 ## Export
 
-```console
-$ k4opt study export runs/cell-size-scan --format csv --output scan.csv
-$ k4opt study export runs/cell-size-scan --format json --output scan.json
+```bash
+k4opt study export runs/cell-size-scan --format csv --output scan.csv
+k4opt study export runs/cell-size-scan --format json --output scan.json
 ```
 
 **CSV**: one row per trial, columns `study`, `trial`, `status`, `feasible`, `pareto`,

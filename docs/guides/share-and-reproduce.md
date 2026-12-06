@@ -50,7 +50,7 @@ there, publish it into the shared publication; ask the k4Opt maintainers for acc
 ## Reproduce a study
 
 - **The same study again** on the same software: run the same study file with a new output
-  directory. The same seed gives the same events.
+  directory. Every stage runs with the same seeds.
 - **On other events**: `k4opt evaluate STUDY --replicate N` evaluates a candidate with other
   seeds, an independent check of a result.
 - **Elsewhere**: `k4opt software show` prints the software of the current shell and the id a

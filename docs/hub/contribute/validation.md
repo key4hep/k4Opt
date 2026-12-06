@@ -19,6 +19,7 @@ evaluators' docstrings.
 | When | What |
 | --- | --- |
 | every pull request | formatting and spelling; every problem and study; the evaluator tests; every study README has what the catalog shows (topics, title, status, question) |
+| every pull request | the catalog generated from your branch, and the documentation site built with it; the commands of the k4OptHub pages checked against the pinned k4opt |
 | every night, and by hand | also the slow statistical checks, and the tests that build geometries and simulate (`stack`) |
 
 Run the nightly checks on your branch with `gh workflow run ci.yml --ref <branch>`.

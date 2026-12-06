@@ -110,8 +110,8 @@ more or different events:
 --8<-- "examples/workspace/studies/cld-pi0-check.yaml"
 ```
 
-```console
-$ k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm
+```bash
+k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm
 ```
 
 ## Composing files

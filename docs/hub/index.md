@@ -13,6 +13,13 @@ measure physics performance, particle samples and detector problems. Each study 
 question, such as how the energy resolution of a calorimeter changes with its absorber geometry,
 and holds everything needed to answer it again, with its assumptions, validation and results.
 
+!!! note "Which k4opt"
+
+    k4OptHub runs with the k4opt version its `setup.sh` installs, pinned in its `requirements.txt`
+    and shown at the bottom of [Explore](explore/index.md). This documentation describes the latest
+    k4opt. The commands on the k4OptHub pages are checked against the pinned version; where the
+    reference pages describe something newer, the pinned version is what a study runs with.
+
 ## Find something
 
 - [Explore the studies](explore/index.md), by scientific question, detector and topic.

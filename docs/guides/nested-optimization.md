@@ -32,15 +32,36 @@ its fluctuations. k4opt therefore evaluates the selected inner candidate once mo
 events**, and reports that to the outer level. Every sample must make its own events for this,
 so a sample read from an event file is refused in nested studies.
 
-The outer level still picks its best among its candidates, which is optimistic in turn. Check the
-final choice on independent events:
+The outer level still picks its best among its candidates, which is optimistic in turn. Check
+the configuration you choose on independent events.
+
+First read its values: `k4opt study show runs/nested` lists, for every trial, the values its
+inner study selected, and `k4opt study trial runs/nested 5` prints the full candidate of trial 5,
+every parameter included:
 
 ```bash
-k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --replicate 3 --output runs/check
+k4opt study trial runs/nested 5
 ```
 
-`--replicate N` uses another set of seeds, derived from the study's seed and `N`; choose `N`
-larger than the number of inner levels so that it differs from every set the study used.
+Write those values into a study without `optimization`, with the same problem and events:
+
+```yaml title="studies/check-trial-5.yaml"
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-pi0.yaml
+fixed: {ecal_cell_size: 4.2, ecal_mip_threshold: 2.0}   # the values study trial printed
+seed: 42                                                 # the study's seed
+events: {pi0_50gev: 2000}
+```
+
+and evaluate it on events the study never used:
+
+```bash
+k4opt evaluate studies/check-trial-5.yaml --replicate 3 --output runs/check-trial-5
+```
+
+`--replicate N` derives other seeds from the study's seed and `N`. With the study's own seed,
+choose `N` larger than the number of inner levels: replicates up to that number are the ones the
+study itself used for its re-evaluations.
 
 ## The directory
 

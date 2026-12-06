@@ -39,8 +39,9 @@ Configurations shown in the docs are included from the example files, not pasted
 --8<-- "examples/workspace/studies/quickstart.yaml"
 ```
 
-Short inline fragments are fine when they illustrate one key. Numbers, timings and outputs shown
-in the docs come from real runs; say which stack and how many events they came from.
+Short inline fragments are fine when they illustrate one key. Numbers, timings, outputs and
+figures shown in the docs come from real runs; say which stack and how many events they came from.
+`scripts/docs_figure.py` draws a study's trials into the light and dark images of a page.
 
 ## Generated pages
 

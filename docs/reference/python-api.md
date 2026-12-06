@@ -53,7 +53,7 @@ figure.write_html("trials.html")
 
 | Function | Shows |
 | --- | --- |
-| `trials_figure` | Trials on two objectives or parameters: feasible, infeasible, Pareto front, with uncertainties. |
+| `trials_figure` | Trials on two objectives or parameters: feasible, infeasible, Pareto front; uncertainties on hover. |
 | `history_figure` | Objective values in trial order, with the best so far. |
 | `parallel_figure` | Parameters and objectives of every trial as parallel coordinates. |
 | `slice_figure` | One objective against each parameter. |

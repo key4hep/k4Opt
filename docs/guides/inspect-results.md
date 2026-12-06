@@ -37,7 +37,7 @@ trials_figure(study).write_html("trials.html")
 ```
 
 `trials_figure` draws the trials on two objectives (or parameters), marking feasible, infeasible
-and Pareto-optimal trials, with error bars. `history_figure`, `parallel_figure`,
+and Pareto-optimal trials; hovering over a trial shows its values with their uncertainties. `history_figure`, `parallel_figure`,
 `slice_figure`, `rank_figure` and `edf_figure` give other views
 ([Python API](../reference/python-api.md#figures)).
 
@@ -70,7 +70,8 @@ recomputed. See [Python API](../reference/python-api.md).
 
 ## Comparing studies
 
-Two studies of the same problem with the same `seed` and `events` evaluate candidates on the same
-events, so their results compare directly. With other events or seeds, compare them within their
-uncertainties. Results from different software versions or geometry versions are comparable only
-after checking that nothing relevant changed: their records say what each ran on.
+Two studies of the same problem with the same `seed` and `events` evaluate their candidates with
+the same seeds. Whether that makes their results correlated, and how strongly, depends on what the
+candidates differ in ([Statistical precision](../concepts/statistical-precision.md)). Results from
+different software versions or geometry versions are comparable only after checking that nothing
+relevant changed: their records say what each ran on.

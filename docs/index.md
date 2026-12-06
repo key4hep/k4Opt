@@ -46,9 +46,9 @@ pareto:   0, 1, 2, 3
 
 Trials are printed as they end; the metric labels are shortened here.
 
-Four CLD calorimeter cell sizes, 1000 simulated photons each, in seven minutes: halving CLD's
-5.1 mm cells adds half again as many readout channels without improving the measured photon
-direction. [Run it yourself](getting-started/first-study.md).
+Four CLD calorimeter cell sizes, 1000 simulated photons each, in seven minutes: with cells half
+the size of CLD's 5.1 mm, each photon fires half again as many cells, and the measured photon
+direction does not improve. [Run it yourself](getting-started/first-study.md).
 
 ## Get started
 
