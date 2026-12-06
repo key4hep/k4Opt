@@ -1,0 +1,63 @@
+# Development
+
+## Set up
+
+```bash
+git clone https://github.com/key4hep/k4Opt.git
+cd k4Opt
+source setup.sh
+```
+
+`setup.sh` installs k4opt in editable mode, the development tools, and the pre-commit hooks, which
+run on every `git commit`. Without CVMFS, `pip install -e ".[dev]"` in a Python 3.13+ environment
+is enough for the unit tests.
+
+## Test
+
+```bash
+python -m pytest -p xdist -n auto tests/unit          # no Key4hep stack needed
+python -m pytest -p xdist -n auto tests/integration   # needs the stack ($K4GEO); runs ddsim and k4run
+pre-commit run --all-files                            # ruff, mypy (strict), codespell, shellcheck, actionlint, ...
+```
+
+| Directory | Holds |
+| --- | --- |
+| `tests/unit/<component>/` | fast tests without the Key4hep stack |
+| `tests/integration/<component>/` | tests that simulate and reconstruct; skipped without `$K4GEO` |
+| `tests/fixtures/` | small realistic inputs, such as a mini geometry |
+| `tests/support/` | shared helpers, including fake `ddsim` and `k4run` |
+
+The visualization and dashboard tests need Plotly and Streamlit, which the stack lacks:
+
+```bash
+pip install -r dashboard/requirements.txt && pip install --no-deps -e .
+python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization tests/unit/dashboard
+```
+
+## Continuous integration
+
+| Job | When | What |
+| --- | --- | --- |
+| `lint` | every pull request (required) | pre-commit |
+| `unit` | every pull request (required) | unit tests in the Key4hep container |
+| `dashboard` | every pull request (required) | dashboard tests, type checks, container build |
+| `docs` | every pull request | builds this site strictly and checks the generated pages |
+| `integration` | nightly, and by hand | integration tests in 6 shards |
+
+Run the integration tests on a branch with `gh workflow run ci.yml --ref <branch>`. When the
+shards drift apart, measure their durations again:
+
+```bash
+python -m pytest -p xdist -p pytest_split.plugin -n 2 tests/integration \
+  --store-durations --durations-path=tests/integration/durations.json
+```
+
+Dependency updates are proposed weekly by Dependabot and merge once the required checks pass.
+
+## Conventions
+
+- US English (codespell), line length 100, `mypy --strict`.
+- The command line is a thin layer over the library; it holds no logic.
+- Keep the configuration a physicist writes as small as possible: before adding a key, ask whether
+  someone describing a detector question needs it.
+- A change that affects users changes the documentation in the same pull request.

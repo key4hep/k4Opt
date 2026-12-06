@@ -1,0 +1,54 @@
+# Run a study
+
+## Set up
+
+On a machine with CVMFS, such as lxplus:
+
+```bash
+git clone https://github.com/key4hep/k4OptHub.git
+cd k4OptHub
+source setup.sh
+```
+
+`setup.sh` sets up the Key4hep stack and the k4opt version the studies were validated with, both
+pinned in the repository. Source it in every new shell.
+
+## Choose a study
+
+Each study in [Explore](explore/index.md) has a page with its question, what it varies and what
+it measures, its validation, how long it takes, and its results. Read it first: it says what the
+study's numbers do and do not mean.
+
+## Check what it will do
+
+```bash
+k4opt explain studies/allegro/o1_v03/ecal_plate_inclination/scan.yaml
+```
+
+`explain` lists the candidates and how many simulations it runs at most, without running
+anything. Studies may also provide a single-candidate check with few events, such as the ALLEGRO
+study's `smoke.yaml`, which runs the whole chain quickly:
+
+```bash
+k4opt evaluate studies/allegro/o1_v03/ecal_plate_inclination/smoke.yaml --workers 8 --output runs/smoke
+```
+
+## Run it
+
+```bash
+k4opt optimize studies/allegro/o1_v03/ecal_plate_inclination/scan.yaml --workers 48 --output runs/scan
+```
+
+Choose `--workers` by the memory of each simulation and the machine you run on; the study page
+gives the cost. An interrupted study continues with `--resume`. See
+[Run large studies](../guides/large-studies.md).
+
+## Read the results
+
+```bash
+k4opt study show runs/scan
+k4opt study export runs/scan --format csv --output scan.csv
+```
+
+See [Inspect and compare results](../guides/inspect-results.md).
+Compare your numbers with the study's results only if you ran it with the same events and seed.

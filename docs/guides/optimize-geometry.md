@@ -1,0 +1,81 @@
+# Optimize a detector geometry
+
+This guide varies a value of a k4geo geometry and lets an optimizer search it.
+
+## Find the value
+
+Geometries are DD4hep compact XML files. `k4opt geometry inspect` lists every value k4opt can
+change, with the reference to use:
+
+```bash
+k4opt geometry inspect FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml --filter ECal_cell_size
+```
+
+```text
+FCCee/CLD/compact/CLD_o2_v09/ECalBarrel_o2_v01_03.xml  (4)
+     ECal_cell_size.name                            ECal_cell_size
+     constants.ECal_cell_size                       5.1*mm
+     ECalBarrelCollection.segmentation.grid_size_x  ECal_cell_size
+```
+
+A constant is named by its name (`ECal_cell_size`). Any other attribute is named by the
+reference in the first column, such as `InnerTrackerBarrel.layer[id=1].rphi_layout.nphi`.
+Geometry paths are relative to `$K4GEO`, the k4geo of the active stack.
+
+## Bind a parameter to it
+
+```yaml
+parameters:
+  ecal_cell_size:
+    type: continuous
+    unit: mm
+    default: geometry          # CLD's value, read from the geometry: 5.1 mm
+    targets: {geometry: ECal_cell_size}
+```
+
+k4opt writes each candidate's value into a private copy of the geometry as `<value>*mm`. The
+original is never modified. A parameter can set several values at once
+(`geometry: [ECal_cell_size, ECal_endcap_cell_size]`).
+
+## Search it
+
+```yaml title="examples/workspace/studies/cld-ecal-granularity.yaml"
+--8<-- "examples/workspace/studies/cld-ecal-granularity.yaml:6:"
+```
+
+Optuna's TPE sampler starts with 10 random candidates, then proposes where the results so far
+look most promising. With two objectives it spreads the trials along the Pareto front. Set the
+strategy's `seed` to make the proposals reproducible with one worker; with several workers they
+also depend on the order in which trials end.
+
+```bash
+k4opt optimize examples/workspace/studies/cld-ecal-granularity.yaml --workers 8 --output runs/cld-ecal-granularity
+```
+
+## When one value implies others
+
+Often a parameter cannot change alone: in the ALLEGRO ECAL, changing the absorber inclination
+changes how many plates fit and how long each readout layer is. `geometry.set` writes such rules
+into the geometry of every candidate, as DD4hep expressions of the parameters' constants:
+
+```yaml
+geometry:
+  file: FCCee/ALLEGRO/compact/ALLEGRO_o1_v03/ALLEGRO_o1_v03.xml
+  set:
+    ECalBarrelNumPlanes: 2*round(pi/asin((Pb_thickness + 0.1*mm + 0.1*mm + Sensitive_thickness + 1.2*mm)/(2*EMBarrel_rmin*cos(InclinationAngle)))/2)
+    EM_barrel.layers.layer[1].thickness: planeLength*2.33596/57.39372
+parameters:
+  ecal_plate_inclination: {type: continuous, unit: deg, default: 50.18, targets: {geometry: InclinationAngle}}
+```
+
+The study then measures a *family* of designs defined by these rules, and its result is only as
+meaningful as they are: state them in the study's documentation. The complete example is the
+[ALLEGRO absorber inclination study](../hub/index.md) in k4OptHub.
+
+## Reject geometries that do not work
+
+A candidate whose geometry cannot be built, or that Geant4 refuses, ends as `failed`, and the
+study continues. To catch problems that do not stop the simulation, such as overlaps, add an
+evaluator that checks the geometry and mark it `required: true`: the candidate is then `invalid`
+when the check fails. k4OptHub provides one, `geometry.check`, for any DD4hep geometry
+([Reuse k4OptHub components](../hub/reuse-components.md#geometry-checks)).

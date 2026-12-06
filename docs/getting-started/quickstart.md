@@ -1,0 +1,93 @@
+# Quickstart
+
+This page runs a complete k4Opt study in about three minutes: two ECAL cell sizes of the CLD
+detector, each simulated with 50 photons and measured. It shows the workflow; with so few photons
+the numbers are not yet a measurement. The [next page](first-study.md) makes one.
+
+Run everything from the `k4Opt` directory, after `source setup.sh`
+([Installation](installation.md)).
+
+## The question
+
+CLD's electromagnetic calorimeter has 5.1 mm × 5.1 mm silicon cells. Finer cells measure a
+photon's direction better, but every photon fires more cells, and each cell is a readout channel.
+How does the cell size trade one against the other?
+
+## The study
+
+A study says what to vary and on which events:
+
+```yaml title="examples/workspace/studies/quickstart.yaml"
+--8<-- "examples/workspace/studies/quickstart.yaml:6:"
+```
+
+It refers to a *problem*,
+[`problems/cld-ecal-granularity.yaml`](https://github.com/key4hep/k4Opt/blob/main/examples/workspace/problems/cld-ecal-granularity.yaml),
+which says what can be varied and how a candidate is measured: the CLD geometry, the parameter
+`ecal_cell_size` and the geometry constant it sets, 10 GeV photons fired into the barrel, and the
+evaluator `calo.photon`, which measures two things per photon:
+
+- `ecal_barrel.angular_residual`: the angle between the photon's true direction and the direction
+  from the vertex to the energy-weighted center of the fired cells, in mrad;
+- `ecal_barrel.fired_cells`: the number of cells above 70 keV.
+
+## Check what it will do
+
+```bash
+k4opt explain examples/workspace/studies/quickstart.yaml
+```
+
+```text
+grid: 2 points: ecal_cell_size 5.1, 20.0
+Search ECAL cell size (grid of 2 points) by Angular residual (minimize) and Fired cells (minimize)
+each candidate evaluated on 50 events of 10 GeV γ, evaluation seed 1
+at most, if every stage succeeds: simulation 2 · calo.photon 2
+  (100 events simulated)
+```
+
+Nothing has run yet. `explain` is free: use it before every study.
+
+## Run it
+
+```bash
+k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
+```
+
+For each cell size, k4opt writes the modified geometry, simulates the photons with ddsim and runs
+the evaluator. `--workers 2` runs both candidates at once.
+
+```text
+trial 0:   valid    feasible    ecal_cell_size=5.1  .../ecal_barrel.angular_residual=1.88527  .../ecal_barrel.fired_cells=342.043
+trial 1:   valid    feasible    ecal_cell_size=20  .../ecal_barrel.angular_residual=2.35625  .../ecal_barrel.fired_cells=158.413
+study:    quickstart-d22227b0, 2 objective(s), 0 limit(s), runs/quickstart/study.json
+trials:   2: 2 valid (2 feasible, 0 infeasible)
+pareto:   0, 1
+```
+
+The metric labels are shortened here. Most of the three minutes is Geant4 starting up.
+
+## Look at one result
+
+```bash
+k4opt study trial runs/quickstart 0
+```
+
+```text
+trial:      0: valid, feasible, on the Pareto front
+candidate:  ecal_cell_size = 5.1 mm
+objectives: gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual = 1.8852658133381242 ± 0.9579654760581633 mrad, minimize
+            gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells = 342.04347826086956 ± 2.6450129031290124 1, minimize
+...
+```
+
+Every value comes with its statistical uncertainty, here the standard error of the mean over the
+photons. An angular residual of 1.9 ± 1.0 mrad says little: a few photons with large residuals
+dominate the mean of 50. That is what the next page fixes.
+
+Everything a trial did is in `runs/quickstart/trial-000000/`: the geometry, the simulated events
+and `summary.json`, the record of what was run, on which software, and what it measured.
+
+## Next steps
+
+- [Your first scientific study](first-study.md): the same question, with enough photons to
+  answer it.

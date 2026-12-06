@@ -1,0 +1,31 @@
+# Validation
+
+## Before you push
+
+```bash
+source setup.sh
+pre-commit run --all-files
+python -m pytest tests
+```
+
+The tests read every problem and study as k4opt would run them: the schema, the composed files,
+the evaluators they name, and that every objective and constraint names a metric its evaluator
+declares. They need no simulation. Once merged, a study appears in the
+[catalog](../explore/index.md) within a day: it is built from the study's README and the
+evaluators' docstrings.
+
+## What CI checks
+
+| When | What |
+| --- | --- |
+| every pull request | formatting and spelling; every problem and study; the evaluator tests; every study README has what the catalog shows (topics, title, status, question) |
+| every night, and by hand | also the slow statistical checks, and the tests that build geometries and simulate (`stack`) |
+
+Run the nightly checks on your branch with `gh workflow run ci.yml --ref <branch>`.
+
+## Before asking for review
+
+- The study runs end to end at low statistics on the pinned stack.
+- Every geometry it builds is checked: overlaps, IDs within the readout, what the rules of
+  `geometry.set` produce at the extremes of the scanned range.
+- The README states the validation done, with the numbers.
