@@ -56,8 +56,23 @@ files each actually read. That is what lets a record say what a rerun needs, and
 of another study be reused safely.
 
 **Isolated attempts.** Each task runs in its own attempt directory, and `accepted.json` names the
-attempt a record uses. This keeps retries and future batch execution from overwriting each other's
-files.
+attempt a record uses. The first outcome file written for an attempt is its outcome: the job's, or
+the coordinator's note that it gave the attempt up. A late or duplicate execution can only fill a
+directory nobody reads.
+
+**A lost evaluation is no result.** A task killed from outside, a job a batch system evicted or
+lost, a node with other software: none of these says anything about the candidate. The coordinator
+retries the task as a new attempt (`Backend.retries`), and if that is not enough the trial stays
+running and is evaluated again under its number. Strategies and budgets only ever see results;
+see `k4opt/execution/_drive.py` and `k4opt/optimization/_tree.py`.
+
+**One scheduler, any batch system.** k4opt decides what runs when. A batch system is a
+`JobManager` with four bounded calls (submit, query, find by tag, remove,
+`k4opt/execution/batch.py`); `BatchBackend` (`_batch.py`) does the rest: intent kept before
+submission, ambiguous submissions found by their attempt's tag and never resubmitted, stray jobs
+removed under the study's lock. Jobs run in an environment made from a recipe and checked against
+the study's software, with no value of the coordinator's environment sent (`k4opt/software/recipe.py`).
+The fake batch system in `tests/support/batch.py` runs the real jobs with injected faults.
 
 **Optional dependencies stay optional.** Only one module imports Optuna; reading, publishing and
 plotting studies work without it, and without the Key4hep stack.

@@ -60,7 +60,7 @@ recorded trial. A strategy that decides in `propose` and updates its state only 
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `valid`, `invalid`, `failed`, `rejected`, `malformed`, `interrupted`, `error` or `unscored` ([statuses](statuses.md)). |
+| `status` | `valid`, `invalid`, `failed`, `rejected`, `malformed`, `error` or `unscored` ([statuses](statuses.md)). A trial whose evaluation stopped without a verdict (Ctrl-C, a crash, a killed process) is evaluated again, never told. |
 | `values` | The objective values of a valid trial; `None` otherwise. |
 | `constraints`, `feasible` | Each limit's normalized margin (≤ 0 when satisfied) and whether all are satisfied. |
 | `result` | The trial as read back: `result.measurements` holds every metric of every valid evaluation, named by the study or not; `result.measurement(label)` looks one up (`None` if not measured). |
