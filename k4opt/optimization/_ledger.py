@@ -24,9 +24,15 @@ The events, each with exactly these keys besides ``seq`` and ``event``:
   no candidate of the study, with the values it gave (plain JSON, as given), ended as it is made;
 - ``selected`` (``trial``, ``selected``): the best trial of the study of the level below that a
   running trial stands for (``study``, ``trial``, the ``values`` it adds), once;
+- ``lost`` (``trial``, ``cause``, ``message``): an evaluation of a running trial was lost (its
+  candidate's evaluation stopped without a verdict: the infrastructure, a process killed from
+  outside, another software environment where it ran); the trial runs on, and is evaluated
+  again. No ending: it says why a trial took more than one evaluation;
 - one ending of a running trial: ``recorded`` (``trial``, ``status`` of its record, ``record``:
   its ``id`` and ``sha256``), ``rejected`` (``trial``, ``by``, ``message``), ``unscored``
-  (``trial``, ``message``), ``interrupted`` (``trial``) or ``error`` (``trial``, ``message``);
+  (``trial``, ``message``) or ``error`` (``trial``, ``message``). A trial ends only with what its
+  strategy can learn from, or with the error that stopped the study: one a session left without
+  an ending (Ctrl-C, a crash, a loss) is evaluated again by the next, as the trial it is;
 - ``exhausted`` (``state``): the strategy has nothing more to propose; no trial is proposed after
   it;
 - ``state`` (``state``, ``observed``): the state of a strategy that keeps one, once it took every
@@ -67,7 +73,7 @@ LEDGER_NAME = "trials.jsonl"
 RECORDED = ("valid", "invalid", "failed")
 """The statuses of a record."""
 
-ENDINGS = ("recorded", "rejected", "unscored", "interrupted", "error")
+ENDINGS = ("recorded", "rejected", "unscored", "error")
 """How a running trial ends, as an event."""
 
 _KEYS: Mapping[str, tuple[str, ...]] = {
@@ -79,8 +85,8 @@ _KEYS: Mapping[str, tuple[str, ...]] = {
     "recorded": ("trial", "status", "record"),
     "rejected": ("trial", "by", "message"),
     "unscored": ("trial", "message"),
-    "interrupted": ("trial",),
     "error": ("trial", "message"),
+    "lost": ("trial", "cause", "message"),
     "exhausted": ("state",),
     "state": ("state", "observed"),
 }
@@ -116,7 +122,9 @@ class Entry:
     proposal, the values it gave, which are no candidate) and what the strategy noted of it
     (``proposal``); the trial of the study below it ``selected``, and its ``ending``, ``None``
     while it runs. The ``seq`` of its proposal and of its ending say in which order a study's
-    trials were proposed and ended, which their numbers do not when several run at once."""
+    trials were proposed and ended, which their numbers do not when several run at once.
+    ``lost`` holds each evaluation of it that was lost (``cause``, ``message``, ``session``), in
+    order: none of them is a result."""
 
     number: int
     session: int
@@ -125,6 +133,7 @@ class Entry:
     seq: int
     selected: Mapping[str, Json] | None = None
     ending: Ending | None = None
+    lost: tuple[Mapping[str, Json], ...] = ()
 
     @property
     def running(self) -> bool:
@@ -241,6 +250,11 @@ class _State:
         entry = self.entries[number]
         if not entry.running:
             raise OptimizationError(f"{where}: trial {number} has ended already")
+        if kind == "lost":
+            cause, message = _text(event["cause"], where), _text(event["message"], where)
+            lost = _object({"cause": cause, "message": message, "session": session}, where)
+            self.entries[number] = replace(entry, lost=(*entry.lost, lost))
+            return
         if kind == "selected":
             if entry.selected is not None:
                 raise OptimizationError(f"{where}: trial {number} selected already")
@@ -543,8 +557,8 @@ class LedgerWriter:
     def unscored(self, number: int, message: str) -> None:
         self._append({"event": "unscored", "trial": number, "message": message})
 
-    def interrupted(self, number: int) -> None:
-        self._append({"event": "interrupted", "trial": number})
+    def lost(self, number: int, cause: str, message: str) -> None:
+        self._append({"event": "lost", "trial": number, "cause": cause, "message": message})
 
     def error(self, number: int, message: str) -> None:
         self._append({"event": "error", "trial": number, "message": message})

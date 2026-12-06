@@ -7,7 +7,9 @@ against the study (:mod:`._trials`), before the strategy is told: what is kept, 
 strategy learns, is always what the record holds. An invalid or failed candidate, one an
 evaluator rejects and a proposal that is no candidate end their trial, and the study goes on; a
 trial that breaks the evaluation contract, or whose record does not hold up, stops it, and the
-trials still running are ended as interrupted. With more than one worker the session runs
+trials still running stay running, without a result, for a resume to evaluate again; so does a
+trial whose evaluation was lost (:class:`~k4opt.execution.errors.LostError`), at once, in this
+session (:mod:`._tree`). With more than one worker the session runs
 several trials at once: the strategy is asked for the next candidate only when a slot would be
 idle, and told each trial as it ends (:mod:`._tree`).
 """
@@ -25,6 +27,7 @@ from typing import Any, Literal
 
 from k4opt.errors import ConfigError
 from k4opt.execution import Activity, EvaluationSession, Implementations
+from k4opt.execution.batch import Batch
 from k4opt.frozen import same_json
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
@@ -85,8 +88,8 @@ def _run_trials(tree: Tree, session: EvaluationSession, activity: Watch | None =
     The strategy is asked for a candidate only when a slot would otherwise be idle, and after
     every trial that ended was kept and told. Whatever stops the study first stops the
     evaluations still running; the caller then closes the tree (:meth:`~._tree.Tree.close`),
-    which ends their trials as interrupted, in number order, and leaves one that cannot be
-    running for a resume to settle.
+    which keeps those that published their record and leaves the others running, for a resume to
+    evaluate again.
     """
     with session.evaluate_each(tree.requests(), activity=activity) as evaluations:
         for request, result in evaluations:
@@ -168,7 +171,7 @@ def optimize(
     *,
     trials: int | None,
     resume: bool,
-    workers: int | Literal["auto", "inline"],
+    workers: int | Literal["auto", "inline"] | Batch,
     warn: Warn,
     progress: Progress,
     activity: Watch | None = None,
@@ -311,7 +314,8 @@ def _run_study(
     def check(document: Mapping[str, Any], identity: Mapping[str, Any], scope: StudyScope) -> None:
         check_resume(document, identity, scope, _silent, customs)  # warned of at the top
 
-    with _terminate_as_interrupt(), Lock(directory):
+    # the lock first: the session owns the study's run directories and batch jobs under it
+    with _terminate_as_interrupt(), Lock(directory) as lock, session.owned(lock, document["id"]):
         if resume:
             check_resume(document, identity, scope, warn, customs)
             recorded_scope(document)  # it holds together, and names its study and strategy
@@ -339,7 +343,7 @@ def _run_study(
             if resume and had >= total:
                 warn(
                     f"the study has {had} trials, as many as the {total} asked for or more: only "
-                    "the trials an interrupted session left are finished"
+                    "the trials a stopped session left without a result are evaluated"
                 )
             _run_trials(tree, session, activity)
             # read back as load_results reads it: with the problem study.json records, whose

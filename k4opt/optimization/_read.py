@@ -59,9 +59,10 @@ def trial_result(
     record.
 
     A running trial is ``running``, unchecked and without a record, even if one is already on
-    disk: the study has not kept it. A ``recorded`` trial shows the record the ledger names,
-    which must have that status. A trial without a record is ``rejected``, ``malformed``,
-    ``unscored``, ``interrupted`` or ``error`` as the ledger says, and must be one such a trial
+    disk: the study has not kept it; its message says why its last evaluation was lost, if one
+    was. A ``recorded`` trial shows the record the ledger names, which must have that status. A
+    trial without a record is ``rejected``, ``malformed``, ``unscored`` or ``error`` as the ledger
+    says, and must be one such a trial
     can be: a rejection by a task that can reject, nothing created of a rejected or malformed
     candidate, ``unscored`` only of a trial that stands for a study of the level below. The
     proposed values must be of the parameters the study searches, each in its domain. A resume
@@ -78,7 +79,11 @@ def trial_result(
     candidate = scope.candidate({**entry.values, **added})  # type: ignore[dict-item]
     recovered = entry.recovered
     if ending is None:
-        return TrialResult(number, "running", candidate, selected=selected), []
+        message = None
+        if entry.lost:
+            last = entry.lost[-1]
+            message = f"lost {len(entry.lost)} time(s), last: {last['cause']}: {last['message']}"
+        return TrialResult(number, "running", candidate, message=message, selected=selected), []
     own = directory / trial_directory(number)
     if kind == "recorded":
         if scope.nested and selected is None:
@@ -123,7 +128,7 @@ def trial_result(
                 f"{where} its study has no level below, or it selected a trial of it"
             )
         message = ending.message
-    else:  # interrupted, error
+    else:  # error
         message = ending.message
     return TrialResult(
         number, str(kind), candidate, message=message, recovered=recovered, selected=selected

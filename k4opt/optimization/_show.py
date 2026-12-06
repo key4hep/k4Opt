@@ -274,10 +274,9 @@ def _rerun(results: StudyResults, out: TextIO, style: Style, every: bool) -> Non
 
 
 _NO_RECORD = {
-    "running": "none yet: the study has not kept the trial's result",
+    "running": "none yet: the trial is under way, or is evaluated again by a resume",
     "malformed": "none: the strategy's proposal is no candidate of the study",
     "unscored": "none: the study of the level below it stands for has no feasible trial",
-    "interrupted": "none: the trial ended before its record was written",
     "error": "none: the trial stopped the study before its record was written",
 }
 

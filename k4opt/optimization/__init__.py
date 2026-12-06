@@ -45,6 +45,7 @@ from typing import Literal
 
 from k4opt.evaluation import Scalar
 from k4opt.execution import Activity, Implementations, Rejected, RunOutcome
+from k4opt.execution.batch import Batch
 from k4opt.optimization import _evaluate, _run
 from k4opt.optimization._config import SCHEMA_VERSION, load_study, parse_study
 from k4opt.optimization._custom import load_strategy
@@ -107,7 +108,7 @@ def optimize(
     trials: int | None = None,
     implementations: Implementations = (),
     resume: bool = False,
-    workers: int | Literal["auto", "inline"] = "inline",
+    workers: int | Literal["auto", "inline"] | Batch = "inline",
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     warn: Callable[[str], None] | None = None,
@@ -127,9 +128,13 @@ def optimize(
     evaluators, geometry, Key4hep stack and k4opt code (and Optuna version, for its strategy), the
     same optimization (values held, levels, their budgets and objectives below the top) and the
     same strategy, and is refused otherwise; the study must state the recorded strategy (a seed it
-    leaves out is the recorded one). Trials an interrupted session left are finished
-    first; every trial counts toward ``trials``, interrupted ones too, so a resume with as many as
-    the study has only finishes those. Each trial of a study with levels below its top stands for
+    leaves out is the recorded one). Trials a stopped session left without a result are
+    evaluated again first, under their numbers; ``trials`` counts every trial, and each ends with
+    a result, so a resume with as many as the study has only finishes those. An evaluation lost
+    to what is no evidence against the candidate (the infrastructure, a process killed from
+    outside, another software environment) is no result: its trial is evaluated again, and its
+    strategy never hears of it; a trial lost three times in a session stops the study, still
+    running, for a resume. Each trial of a study with levels below its top stands for
     a study of the level below, in ``output/inner``. ``workers`` says
     where the tasks run, as for :meth:`~k4opt.execution.EvaluationSession.open`: ``"inline"``,
     one after another in this process (an evaluator that crashes the process ends the study,
@@ -153,9 +158,9 @@ def optimize(
     trial, and the study goes on. Raises :class:`OptimizationError` for a study that cannot start
     or resume, and when a trial stops it (a broken evaluation contract, a record that does not
     hold up); a :class:`~k4opt.errors.K4OptError` for an invalid study, problem or evaluator,
-    before anything is created. Ctrl-C and SIGTERM end the running trials (interrupted, or kept
-    with their records), remove the lock and raise :class:`KeyboardInterrupt`; a trial that stops
-    the study ends the others the same way.
+    before anything is created. Ctrl-C and SIGTERM stop the running trials (kept with their
+    records if published, left running otherwise, for a resume), remove the lock and raise
+    :class:`KeyboardInterrupt`; a trial that stops the study stops the others the same way.
     """
     if not isinstance(study, StudySpec):
         study = load_study(study)

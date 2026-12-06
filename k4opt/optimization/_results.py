@@ -74,7 +74,6 @@ OUTCOMES = (
     "rejected",
     "malformed",
     "unscored",
-    "interrupted",
     "error",
     "running",
 )
@@ -90,10 +89,10 @@ class TrialResult:
     was created (no record, no directory; ``message`` names the evaluation and says why),
     ``malformed`` for a proposal of the strategy that is no candidate of the study (nothing of it
     was evaluated; ``message`` says why, and ``candidate`` holds the values the study fixes),
-    ``interrupted`` for a trial that ended without a record, ``error`` for one that stopped the
-    study (``message`` says why), and ``running`` for one the study's ledger holds as running:
-    being evaluated, or left by a session that was killed, until a resume closes it. A running
-    trial is not checked and has no measurements.
+    ``error`` for one that stopped the study (``message`` says why), and ``running`` for one the
+    study's ledger holds as running: being evaluated, or left without a result by a session that
+    stopped (Ctrl-C, a crash, evaluations lost, which ``message`` names), until a resume
+    evaluates it again. A running trial is not checked and has no measurements.
 
     ``assessment`` (objectives with value, unit and uncertainty; limits with margin and whether
     each is satisfied; feasibility) is that of the record, ``None`` without one. ``record`` and
@@ -620,7 +619,7 @@ def check_inner(document: Mapping[str, Any], scope: StudyScope, trial: TrialResu
             )
     best = best_trial(inner.trials, below.criteria)
     if trial.status == "unscored" or trial.selected is not None:
-        ran = sum(t.status not in ("interrupted", "running") for t in inner.trials)
+        ran = sum(t.status != "running" for t in inner.trials)
         running = [t.number for t in inner.trials if t.status == "running"]
         if running or (ran != scope.child_trials and not inner.exhausted):
             raise OptimizationError(
@@ -710,7 +709,7 @@ _TRIAL = (
     "pareto",
 )
 _RECORDED = ("valid", "invalid", "failed")  # with a record, always; an error trial may have one
-_UNRECORDED = ("rejected", "malformed", "unscored", "interrupted", "running")  # never
+_UNRECORDED = ("rejected", "malformed", "unscored", "running")  # never
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _TASK = (
     "status",
@@ -1026,7 +1025,7 @@ def _record(value: object, where: str) -> tuple[str | None, str | None]:
 
 def _candidate(value: object, scope: StudyScope, held: bool, where: str) -> dict[str, Scalar]:
     """The candidate of a trial, in the problem's order whatever the order of its keys: with a
-    record, a value of every parameter; without one (running, rejected, interrupted, an error),
+    record, a value of every parameter; without one (running, rejected, an error),
     the values the study fixes and what the strategy proposed; always with the study's
     fixed values, type and value."""
     spec = scope.spec

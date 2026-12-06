@@ -176,8 +176,7 @@ class StudyScope:
         """The candidate of a trial whose proposed values are ``params``: with the values the
         study fixes, in problem order. It is complete for a study of the last level (or an
         ordinary one); a study whose trials stand for studies of the level below lacks the
-        values those choose. Of a trial interrupted before it was proposed everything, what it
-        has."""
+        values those choose. Of a trial whose candidate is not complete yet, what it has."""
         values = {**self.fixed, **params}
         return {p.name: values[p.name] for p in self.spec.parameters if p.name in values}
 

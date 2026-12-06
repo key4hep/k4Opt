@@ -1,0 +1,173 @@
+"""A trial ends only with a result: an evaluation lost to what is no evidence against the
+candidate (a process killed from outside, a batch system that lost its job, a node with other
+software) is evaluated again under the same number, with the same values and events, and no
+strategy hears of it; nor does a session that stops (Ctrl-C, a crash) end a trial."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.optimization import OptimizationError
+from tests.support.studies import optimize_problem
+from tests.unit.optimization.conftest import (
+    RADIUS,
+    Log,
+    Told,
+    endings,
+    evaluator_from,
+    ledger,
+    left_running,
+    summary,
+)
+
+LOSING = """
+import json, os
+from pathlib import Path
+from k4opt.evaluation import Evaluator
+from k4opt.execution.errors import UnexplainedLossError
+
+class Probe(Evaluator):
+    name = "test.trade_off"
+    version = "1"
+    settings = {"x": float, "invalid_below": 0.0, "failed_below": 0.0}
+    metrics = {("analysis", "a"): "mm", ("analysis", "b"): "1/mm"}
+
+    def evaluate(self, request):
+        x = request.settings["x"]
+        told = json.loads(os.environ["PYTEST_K4OPT_LOSSES"])
+        count = Path(told["dir"]) / f"{x}.count"
+        done = int(count.read_text()) if count.exists() else 0
+        if done < told["losses"].get(str(x), 0):
+            count.write_text(str(done + 1))
+            raise UnexplainedLossError(f"x = {x}: killed from outside ({done + 1})")
+        return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
+"""
+
+GRID = [200.0, 300.0, 400.0]
+
+
+@pytest.fixture
+def losing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[float, int]], Any]:
+    """The evaluator, made to lose the evaluations of each radius that many times, the first."""
+    counts = tmp_path / "counts"
+    counts.mkdir()
+    probe = evaluator_from(tmp_path / "evaluators", "losing", LOSING)
+
+    def lose(losses: dict[float, int]) -> Any:
+        told = {"dir": str(counts), "losses": {str(x): n for x, n in losses.items()}}
+        monkeypatch.setenv("PYTEST_K4OPT_LOSSES", json.dumps(told))
+        return probe
+
+    return lose
+
+
+def grid(problem: Path, output: Path, probe: Any, **more: Any) -> Any:
+    return optimize_problem(problem, [probe], output, grid={RADIUS: GRID}, **more)
+
+
+def test_a_lost_evaluation_is_evaluated_again_under_its_number_and_told_once(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[[dict[float, int]], Any],
+    told: Told,
+) -> None:
+    # the last point of the grid is lost twice after the grid said it was exhausted: evaluated
+    # again, it completes the grid, which proposes nothing more and hears nothing of the losses
+    problem, output = write_problem(), tmp_path / "s"
+    log = Log()
+    report = grid(problem, output, losing({400.0: 2}), **log.kwargs())
+    assert [(t.number, t.status) for t in report.trials] == [(n, "valid") for n in range(3)]
+    assert [t.candidate[RADIUS] for t in report.trials] == GRID
+    entries = ledger(output).entries
+    assert [len(e.lost) for e in entries] == [0, 0, 2]
+    assert all(e["cause"] == "unexplained" for e in entries[2].lost)
+    assert ledger(output).exhausted
+    assert [number for _, _, number, _ in told.told] == [0, 1, 2]  # each once, as it ended
+    assert [number for _, _, number, _ in told.proposed if number is not None] == [0, 1, 2]
+    assert sum("its evaluation was lost" in warning for warning in log.warnings) == 2
+    assert summary(output, 2)["candidate"][RADIUS] == 400.0
+
+
+def test_a_trial_lost_three_times_stops_the_study_and_a_resume_evaluates_it_again(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[[dict[float, int]], Any],
+) -> None:
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({300.0: 4})
+    with pytest.raises(OptimizationError, match=r"lost 3 times \(unexplained\).*--resume"):
+        grid(problem, output, probe)
+    assert endings(output)[1] is None  # still running, without a result
+    assert len(ledger(output).entries[1].lost) == 3
+    report = grid(problem, output, probe, resume=True)  # the fourth loss, then a result
+    assert [(t.number, t.status) for t in report.trials] == [(n, "valid") for n in range(3)]
+    assert len(ledger(output).entries[1].lost) == 4  # in two sessions, under one number
+
+
+def test_a_trial_a_stopped_session_left_is_evaluated_again_and_counts_once(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[[dict[float, int]], Any],
+) -> None:
+    # left running by a killed session, with and without what it began: no trial is spent on it
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    optimize_problem(problem, [probe], output, trials=2, seed=1)
+    number = left_running(output, problem, directory=True)
+    left = output / f"trial-{number:06d}"
+    before = {path.relative_to(left) for path in left.rglob("*")}
+    report = optimize_problem(problem, [probe], output, trials=4, seed=1, resume=True)
+    assert [t.status for t in report.trials] == ["valid"] * 4  # 3 trials before, and one new
+    recovered = report.trials[number]
+    assert recovered.recovered and recovered.status == "valid"
+    after = {path.relative_to(left) for path in left.rglob("*")}
+    assert before <= after  # what it left stays beside the new attempts, which alone count
+
+
+def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[[dict[float, int]], Any],
+) -> None:
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    optimize_problem(problem, [probe], output, trials=1, seed=1)
+    number = left_running(output, problem, directory=True)
+    owned = output / f"trial-{number:06d}" / "owner.json"
+    dead = {"workspace": "w", "host": socket.gethostname(), "pid": _dead_pid(), "at": 0}
+    owned.write_text(json.dumps(dead))
+    report = optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
+    assert report.trials[number].status == "valid"
+    assert not owned.exists()  # released by the evaluation that took it over
+
+
+def test_a_resume_never_takes_over_a_trial_directory_owned_from_another_host(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[[dict[float, int]], Any],
+) -> None:
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    optimize_problem(problem, [probe], output, trials=1, seed=1)
+    number = left_running(output, problem, directory=True)
+    owned = output / f"trial-{number:06d}" / "owner.json"
+    owned.write_text(json.dumps({"workspace": "w", "host": "elsewhere", "pid": 1, "at": 0}))
+    with pytest.raises(OptimizationError, match="is in use"):
+        optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
+    assert endings(output)[number] is None  # still to be evaluated
+
+
+def _dead_pid() -> int:
+    """The pid of a process of this host that no longer runs."""
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0)
+    os.waitpid(pid, 0)
+    return pid
