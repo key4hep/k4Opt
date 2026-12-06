@@ -6,18 +6,19 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from k4opt.execution import Activity, EvaluationSession, RunError, RunOutcome, RunRequest
+from k4opt.execution import Activity, EvaluationSession, RunError, RunOutcome, RunRequest, _drive
 from k4opt.execution._backends import LEFT, Handle, InlineBackend
-from k4opt.execution._job import FENCED
+from k4opt.execution._job import FENCED, job_command
 from k4opt.execution._tasks import Observations
 from k4opt.execution.batch import Batch, JobRequest, JobState, JobTags, Timing
-from k4opt.execution.errors import LostError, UnexplainedLossError
+from k4opt.execution.errors import LostError, UnexplainedLossError, UnfencedLossError
 from k4opt.record import SUMMARY_NAME
 from k4opt.software.recipe import Recipe
 from tests.support import stack
@@ -588,3 +589,94 @@ def test_a_job_that_starts_after_its_attempt_was_given_up_runs_nothing(
     attempts = tmp_path / "a" / directory / "attempts"
     assert not (attempts / f"{first.attempt}.claim").exists()
     assert not (attempts / first.attempt).exists()
+
+
+def test_a_loss_that_cannot_be_given_up_in_its_outcome_file_stays_a_loss(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the job's outcome is lost, and the run directory then fails as the attempt is given up:
+    # still a loss (its candidate is evaluated again), never the filesystem's error in its
+    # place, which would end the candidate's trial for good; and no new attempt is written there
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.faults = {"geometry": [{"lose": True}]}
+
+    def failing(root: Path, spec: Any, lost: LostError) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(_drive, "abandon", failing)
+    session = on_batch(problem, jobs, sessions)
+    with session.owned(None, OWNER), pytest.raises(UnfencedLossError) as raised:
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert isinstance(raised.value, LostError) and raised.value.cause == "infrastructure"
+    assert "without an outcome" in str(raised.value)  # what was lost, first
+    assert "could not be given up" in str(raised.value) and "Input/output" in str(raised.value)
+    assert [request.tags.task for request in jobs.submitted] == ["geometry"]  # not tried again
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_an_outcome_file_the_filesystem_cannot_say_is_there_is_looked_for_again(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    real, failed = Path.exists, []
+
+    def exists(self: Path, **more: Any) -> bool:
+        if self.name.endswith(".outcome.json") and len(failed) < 3:
+            failed.append(self)
+            raise OSError(5, "Input/output error")
+        return real(self, **more)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    assert outcome.candidate.status == "valid" and len(failed) == 3
+    assert "lost" not in verified(outcome)["geometry"]
+
+
+def test_an_attempt_interrupted_as_it_is_submitted_is_given_up_and_its_late_job_runs_nothing(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Ctrl-C while the batch system is asked to run an attempt: its job file is written, the
+    # backend never came to know its job. It is given up in its outcome file all the same, so
+    # that a job the batch system makes of it later runs nothing
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    asked: list[JobRequest] = []
+
+    def interrupt(request: JobRequest) -> None:
+        asked.append(request)
+        if len(asked) == 2:
+            raise KeyboardInterrupt
+
+    jobs.before = interrupt
+    session = on_batch(problem, jobs, sessions)
+    with session.owned(None, OWNER), pytest.raises(KeyboardInterrupt):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    interrupted = asked[1].tags
+    directory = "geometry" if interrupted.task == "geometry" else None
+    if directory is None:
+        sample, name = interrupted.task.split("/")
+        directory = f"samples/{sample}/{name}"
+    attempts = tmp_path / "a" / directory / "attempts"
+    held = json.loads((attempts / f"{interrupted.attempt}.outcome.json").read_text())
+    assert "abandoned" in held and held["attempt"] == interrupted.attempt
+    # its job, made late by a batch system that had taken the submission after all
+    late = subprocess.run(
+        job_command(attempts / f"{interrupted.attempt}.job"), capture_output=True, text=True
+    )
+    assert late.returncode == FENCED, late.stderr
+    assert not (attempts / f"{interrupted.attempt}.claim").exists()
+    assert not jobs.live()

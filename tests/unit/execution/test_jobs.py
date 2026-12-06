@@ -17,7 +17,7 @@ import pytest
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._backends import LEFT, Completion, Handle
-from k4opt.execution._job import CLAIMED, TERMINATED, Job, job_command, write_job
+from k4opt.execution._job import FENCED, TERMINATED, Job, job_command, write_job
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
 from k4opt.execution._worker import RemoteTraceback, SessionSpec
@@ -164,7 +164,9 @@ def test_a_second_execution_of_a_job_writes_nothing(
     before = tree_digest(tmp_path / "a")
     for path in jobs.files:  # a batch system that starts each job again, under its id
         again = subprocess.run(job_command(path), capture_output=True, text=True)
-        assert again.returncode == CLAIMED, again.stderr
+        # its attempt ended: it has its outcome, so the job runs nothing (one started again
+        # while the attempt has none yet, after an eviction, finds its claim: CLAIMED)
+        assert again.returncode == FENCED, again.stderr
     assert tree_digest(tmp_path / "a") == before
 
 

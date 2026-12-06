@@ -54,3 +54,10 @@ class EnvironmentLossError(LostError):
     environment, a recipe that failed there), so its worker refused it."""
 
     cause = "environment"
+
+
+class UnfencedLossError(InfrastructureLossError):
+    """An attempt was lost, and could not be given up in its outcome file either (the filesystem
+    of the run directory fails): nothing more of its candidate is run until that works again.
+    The task is not tried again as a new attempt, which would write where nothing can be
+    written; its candidate stops, without a record, to be evaluated again."""

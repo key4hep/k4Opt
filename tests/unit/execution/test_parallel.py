@@ -1069,6 +1069,39 @@ if os.getppid() == {parent} and Path({marker!r}).exists():
 """
 
 
+CRASHING = """\
+import os, signal
+from pathlib import Path
+
+if os.getppid() == {parent} and Path({marker!r}).exists():
+    Path({marker!r}).unlink()  # once: the next worker sets up
+    os.kill(os.getpid(), signal.SIGSEGV)
+"""
+
+
+def test_a_worker_that_crashes_while_it_sets_up_loses_its_attempt_and_fails_nothing(
+    tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a library that crashes as a worker loads the session (on this node, this time) crashed
+    # before anything of the task ran: a crash signal then says nothing about the candidate,
+    # as one during the task would. The attempt is lost and the task runs again
+    stack.install(monkeypatch)
+    marker = tmp_path / "crash"
+    crashing = tmp_path / "crashing_count.py"
+    source = (REPO / "tests" / "support" / "cell_count.py").read_text()
+    crashing.write_text(CRASHING.format(parent=os.getpid(), marker=str(marker)) + source)
+    implementation = load_evaluator(f"{crashing}:CellCount")
+    with EvaluationSession.open(problem, [implementation], workers=2) as session:
+        marker.touch()  # the second worker starts once both simulations are ready, and crashes
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        assert outcome.candidate.status == "valid", outcome.candidate.message
+        assert not marker.exists()  # a worker did crash as it was set up
+        (lost,) = _lost_in(verified(outcome))
+        assert lost["cause"] == "unexplained"
+        assert "SIGSEGV" in lost["message"] and "while it was set up" in lost["message"]
+    assert stack.workers() == []
+
+
 @pytest.mark.parametrize("hangs", ["the first worker", "a later worker"])
 def test_a_worker_that_hangs_while_it_sets_up_is_stopped(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch, hangs: str
@@ -1090,11 +1123,24 @@ def test_a_worker_that_hangs_while_it_sets_up_is_stopped(
     with EvaluationSession.open(problem, [implementation], workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready
         monkeypatch.setattr(_process, "_SETUP", 2.0)
-        with pytest.raises(RunError, match=message):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        # a worker that never sets up says nothing about the candidate: it is stopped, the
+        # attempt it was to run is lost, and its task runs again, on the worker that works
+        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        assert outcome.candidate.status == "valid", outcome.candidate.message
+        lost = [each for each in _lost_in(verified(outcome)) if re.search(message, each["message"])]
+        assert lost and all(each["cause"] == "unexplained" for each in lost)
         assert len(stack.workers()) == 1  # the one that set up; the hung one was stopped
-        assert not (tmp_path / "a" / SUMMARY_NAME).exists()
     assert stack.workers() == []
+
+
+def _lost_in(value: Any) -> list[dict[str, Any]]:
+    """Every lost attempt a summary names, of whichever task."""
+    if isinstance(value, dict):
+        own = value.get("lost", []) if isinstance(value.get("lost"), list) else []
+        return [*own, *(each for item in value.values() for each in _lost_in(item))]
+    if isinstance(value, list):
+        return [each for item in value for each in _lost_in(item)]
+    return []
 
 
 def test_a_task_that_cannot_be_sent_whole_stops_its_candidate_and_its_worker(
@@ -1197,8 +1243,10 @@ def test_a_worker_that_would_not_run_what_the_session_runs_refuses_to_start(
     differs: str,
 ) -> None:
     source = REPO / "tests" / "support" / "cell_count.py"
-    edited = tmp_path / "edited_count.py"
-    helper = tmp_path / f"count_helper_{differs.replace(' ', '_')}.py"  # one name per helper file
+    # one name per file: a module is imported once per path, and a test's directory may be
+    # another's again once that one passed
+    edited = tmp_path / f"edited_count_{differs.replace(' ', '_')}.py"
+    helper = tmp_path / f"count_helper_{differs.replace(' ', '_')}.py"
     helper.write_text("value = 1\n")
     edited.write_text(f"import {helper.stem}\n" + source.read_text())
     request.addfinalizer(lambda: sys.modules.pop(helper.stem, None))

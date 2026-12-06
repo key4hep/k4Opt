@@ -7,8 +7,9 @@ at once, sends each task to an idle one, reads back what it left behind, and can
 at any time. A worker that dies ends only the attempt it ran and is replaced: killed from outside
 (SIGKILL, often the kernel short of memory, SIGTERM, SIGHUP) or no longer answering, the attempt
 is lost (:class:`~k4opt.execution.errors.UnexplainedLossError`), which says nothing about the
-candidate, and the coordinator runs the task again; crashed on its own (SIGSEGV, SIGABRT, ...),
-its task fails. One whose task runs longer than its time limit
+candidate, and the coordinator runs the task again; so is one that dies while it sets up the
+session, before its task began, however it dies. Crashed on its own (SIGSEGV, SIGABRT, ...)
+while it ran its task, the task fails. One whose task runs longer than its time limit
 (:attr:`~k4opt.execution._tasks.TaskSpec.timeout`) is stopped, and its task fails: that limit is
 the problem's.
 """
@@ -319,8 +320,9 @@ class ProcessBackend:
                 return handle, message[1], message[2]
 
     def _died(self, worker: _Worker) -> Completion:
-        """The end of the task of ``worker``, which died: lost if it was killed from outside or
-        ended unexplained, failed if it crashed (:func:`crashed`)."""
+        """The end of the task of ``worker``, which died: lost if it died before it was set up
+        (the task never began), or was killed from outside or ended unexplained; failed if it
+        crashed (:func:`crashed`) while it ran the task."""
         assert worker.running is not None
         handle, spec = worker.running
         began = worker.began
@@ -328,6 +330,12 @@ class ProcessBackend:
         task = spec.task.id
         how = f"the worker process that ran {task.label} died ({_ended(status)})"
         root = self._roots.get(spec.workspace)
+        if began is None:
+            # it died as it set up the session (importing, loading the evaluators: a library
+            # that crashes where this worker runs), before anything of the task ran: whatever
+            # ended it, a crash signal too, says nothing about the candidate
+            lost = f"{how} while it was set up, before the task began"
+            return handle, UnexplainedLossError(lost), Observations()
         if not crashed(status):
             hint = "; fewer --workers?" if status == -signal.SIGKILL else ""
             own = None if root is None or spec.own is None else root / spec.own

@@ -73,7 +73,12 @@ from k4opt.execution._tasks import (
     Workspace,
 )
 from k4opt.execution._work import asked
-from k4opt.execution.errors import InfrastructureLossError, LostError, RunError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    LostError,
+    RunError,
+    UnfencedLossError,
+)
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
 from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
@@ -310,7 +315,11 @@ def _drive(
                 attempt=attempt,
             )
             run.specs[task.id] = spec
-            run.handles.pop(task.id, None)  # whatever comes of an earlier attempt is not taken
+            # the attempt is the task's from before it is handed out: whatever comes of an
+            # earlier one is not taken, and one interrupted as it is handed out (Ctrl-C while
+            # a batch system is asked to run it) is given up like any other, whether or not
+            # the backend came to know it
+            run.handles[task.id] = Handle(spec.workspace, task.id, spec.attempt)
             run.handles[task.id] = backend.submit(spec, seen(task, run.observed))
         except Exception as exc:
             stop(run, exc)
@@ -437,6 +446,8 @@ def _drive(
                 del run.handles[task.id]  # ended: what else comes of it is not taken
                 try:
                     outcome, observed = _left(run, task, left, observed)
+                    if isinstance(outcome, UnfencedLossError):
+                        raise outcome  # no new attempt where nothing can be written
                     if isinstance(outcome, LostError):
                         stopping = _retried(run, task.id, outcome, backend)
                         if stopping is None:
@@ -569,6 +580,8 @@ def _left(
             abandon(root, spec, ended)
         except FileExistsError:  # it ended first: what it wrote is its outcome
             return _taken(run, task, spec, root, directory)
+        except OSError as exc:  # lost, and not given up either: the loss stays a loss
+            return _unfenced(task, spec, ended, exc), Observations()
         return ended, observed
     encoded = encode(spec, ended, observed, here())
     try:
@@ -622,12 +635,24 @@ def _taken(
             abandon(root, spec, lost)
         except FileExistsError:  # written just now
             return _taken(run, task, spec, root, directory)
+        except OSError as exc:
+            return _unfenced(task, spec, lost, exc), Observations()
         return lost, Observations()
     run.ran[task.id] = _where(held)
     if isinstance(taken, TaskOutcome):
         check_resolved(taken, spec, root)
         run.outcomes[task.id] = sha256
     return taken, seen
+
+
+def _unfenced(task: Task, spec: TaskSpec, lost: LostError, error: OSError) -> UnfencedLossError:
+    """The loss of the attempt ``spec`` of ``task``, ``lost``, which could not be given up in its
+    outcome file (``error``): still a loss, never the error of a failing filesystem in its
+    place, which would end its candidate's trial for good."""
+    return UnfencedLossError(
+        f"{lost}; and attempt {spec.attempt} of {task.id.label} could not be given up in its "
+        f"outcome file ({error.strerror or error}): the run directory cannot be written"
+    )
 
 
 def _where(outcome: Mapping[str, object]) -> dict[str, Json]:

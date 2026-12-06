@@ -348,7 +348,7 @@ class BatchBackend:
                 ),
             )
         # ended, removed, or unknown to the batch system: what it left is its outcome file
-        if self._outcome(attempt).exists():
+        if self._has_outcome(attempt):
             return self._done(attempt, LEFT)
         if attempt.since is None:
             attempt.since = now
@@ -362,6 +362,14 @@ class BatchBackend:
         assert self._owner is not None
         found = self._batch.jobs.find(self._owner, attempt.spec.attempt)
         return next((job for job in found if job.id == attempt.job), None)
+
+    def _has_outcome(self, attempt: _Attempt) -> bool:
+        """Whether the outcome file of ``attempt`` is there; not if the filesystem cannot say
+        (it is then looked for again, for the grace an outcome has to be seen)."""
+        try:
+            return self._outcome(attempt).exists()
+        except OSError:
+            return False
 
     def _outcome(self, attempt: _Attempt) -> Path:
         spec = attempt.spec
