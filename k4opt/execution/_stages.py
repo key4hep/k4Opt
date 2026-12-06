@@ -176,7 +176,14 @@ def _run_simulation(
     logs = {role: path for role, path in run.files.items() if role != "edm4hep"}
     outputs = {} if error is not None else {"events": run.output}
     return StageOutcome(
-        outputs, logs, provenance, error, run.peak_memory_bytes, run.observed, run.trace
+        outputs,
+        logs,
+        provenance,
+        error,
+        run.peak_memory_bytes,
+        run.observed,
+        run.trace,
+        cwd=run.cwd,
     )
 
 

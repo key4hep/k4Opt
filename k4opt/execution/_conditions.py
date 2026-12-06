@@ -218,11 +218,11 @@ class StageOutcome:
     files (logs, the command), never an output. ``error`` is ``None`` only if the stage did what
     it should; otherwise it says what failed. ``peak_memory_bytes`` is that of the program it ran
     (:attr:`~k4opt.ddsim.SimulationRun.peak_memory_bytes`), ``None`` if it ran none or it is not
-    known. ``observed`` is how the program was observed and ``trace`` where its raw traces are,
-    for whoever runs the stage to read (:func:`k4opt.software.observe.observe`). ``prepared``
-    holds each file k4opt prepared for the program (an edited file of its copy of a directory), by
-    its name in the provenance's ``edited``: whoever reads the traces says whether the program
-    opened it.
+    known. ``observed`` is how the program was observed, ``trace`` where its raw traces are and
+    ``cwd`` where it ran, for whoever runs the stage to read
+    (:func:`k4opt.software.observe.observe`). ``prepared`` holds each file k4opt prepared for the
+    program (an edited file of its copy of a directory), by its name in the provenance's
+    ``edited``: whoever reads the traces says whether the program opened it.
     """
 
     outputs: Mapping[str, Path] = field(default_factory=dict)
@@ -233,6 +233,7 @@ class StageOutcome:
     observed: Observation = "none"
     trace: Path | None = None
     prepared: Mapping[str, Path] = field(default_factory=dict)
+    cwd: Path | None = None
 
 
 def provided_provenance(path: Path) -> dict[str, Json]:

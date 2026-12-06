@@ -381,6 +381,7 @@ def _stage(
             local=context.local,
             since=since,
             watched=list(outcome.prepared.values()),
+            cwd=outcome.cwd,
         )
         artifacts = dict(outcome.artifacts)
         if footprint is not None:

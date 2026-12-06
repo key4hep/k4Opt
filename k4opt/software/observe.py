@@ -19,8 +19,11 @@ files goes, the stage would find what it found. A file that could not be identif
 changed while the stage ran, never holds: what is not known is taken to differ.
 
 A footprint is *complete* when its traces could be read to the end: every file the run opened or
-looked for is in it. Whether a path is there, looked at without opening it (``stat``,
-``access``), is: one found must still be there, one not found must still not be, each as the call
+looked for is in it. A path a process named relative to its working directory, where the trace
+does not say that directory (``access("name")``), is from the directory the program started in,
+so long as no process changed its own (``chdir``): after one did, such a path is not known.
+Whether a path is there, looked at without opening it (``stat``, ``access``), is: one found must
+still be there, one not found must still not be, each as the call
 looked (a link followed, or the link itself: one that leads nowhere is not there, but is there as
 named), and what an ``access`` was granted or refused must still be. A file a process read before
 it emptied it or made it anew was there before the run, which changed it: it never holds. That is
@@ -117,7 +120,10 @@ _LOOKS = frozenset(
 )
 """The calls by which a program looks whether a path is there (and what it may do with it)
 without opening it: ``os.path.exists``, ``access(path, R_OK)``."""
-_CALLS = _MAKES | _SENDS | _LOOKS
+_MOVES = frozenset((b"chdir", b"fchdir"))
+"""The calls by which a process changes its working directory, from which a path the trace does
+not place is relative (``access("name")``)."""
+_CALLS = _MAKES | _SENDS | _LOOKS | _MOVES
 _CALLS |= {b"open", b"openat", b"openat2", b"execve", b"execveat", b"socket"}
 _RESULT = re.compile(
     rb"^(?P<ret>-?\d+|\?)(?:<(?P<fd>[^>\\]*(?:\\.[^>\\]*)*)>)?(?: (?P<errno>E[A-Z0-9]+)\b.*)?$"
@@ -504,6 +510,13 @@ class _Seen:
     unresolved: list[str] = field(default_factory=list)
     unread: int = 0
     unreadable: list[str] = field(default_factory=list)
+    # the directory the program started in, which every process is in while none leaves it; how
+    # many calls a path relative to it was taken from there, the first few of them, and whether
+    # a process changed its directory (chdir), after which none is known to be there
+    cwd: str | None = None
+    assumed: int = 0
+    assumptions: list[str] = field(default_factory=list)
+    moved: bool = False
 
 
 def _named(given: str, base: str | None) -> str | None:
@@ -517,6 +530,24 @@ def _named(given: str, base: str | None) -> str | None:
     return given if ".." in given.split("/") else os.path.normpath(given)
 
 
+def _resolved(seen: _Seen, given: str, base: str | None, here: bool) -> str | None:
+    """:func:`_named`, but a relative path from the working directory of the process (``here``:
+    a call that takes no directory, ``access``, or ``AT_FDCWD`` that strace did not follow) is
+    taken from the directory the program started in, if it is known (:attr:`_Seen.cwd`): the
+    process's while no process changed its directory, which :func:`_traced` checks after."""
+    if base is None and here and seen.cwd is not None and not os.path.isabs(given):
+        seen.assumed += 1
+        base = seen.cwd
+    return _named(given, base)
+
+
+def _here(found: re.Match[bytes]) -> bool:
+    """Whether the path a call names (:data:`_DIRFD`, :data:`_NAMED`) is relative to the working
+    directory of its process: named without a directory, or from ``AT_FDCWD``, not from a
+    descriptor."""
+    return found.group(0).startswith((b'"', b"AT_FDCWD"))
+
+
 def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> None:
     found = _DIRFD.match(args) if call != b"open" else _PATH.match(args)
     if found is None:
@@ -528,13 +559,14 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
         base = None if found.group(1) is None else _unescape(found.group(1))
         given = _unescape(found.group(2))
     flags = args[found.end() :]
+    # where the system looked: a .. after a link is not undone
+    named = _resolved(seen, given, base, _here(found))
     if match["ret"] != b"?" and int(match["ret"]) >= 0:
         fd = match["fd"]
         if fd is None:
             seen.unread += 1
             return
         path = _unescape(fd).removesuffix(_DELETED)
-        named = _named(given, base)
         if named is None:  # what it was opened by, and whether by a link: unknown, if it matters
             seen.unresolved.append(path)
         if _WRITES.search(flags) or all(flag.search(flags) for flag in _CREATES):
@@ -552,11 +584,10 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
             if named is not None and named != path:
                 seen.aliases[named] = path
         return
-    found_at = _named(given, base)  # where the system looked: a .. after a link is not undone
-    if found_at is None:  # relative to a directory no one knows
+    if named is None:  # relative to a directory no one knows
         seen.unread += 1
         return
-    path = found_at
+    path = named
     if match["errno"] in _MISSING:
         seen.missing[path] = None
     elif match["errno"] in _DENIED:  # what the open asked decides what would let it through
@@ -567,16 +598,20 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
 
 
 def _started(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
-    named = _PATH.match(args) if not args.startswith(b"AT_FDCWD") else None
-    if named is None:
-        named = _DIRFD.match(args)
-        given = None if named is None else _unescape(named.group(2))
+    plain = _PATH.match(args)  # execve; execveat names a directory first
+    found = plain or _DIRFD.match(args)
+    if found is None:
+        seen.unread += 1
+        return
+    if plain is not None:
+        base, given = None, _unescape(found.group(1))
     else:
-        given = _unescape(named.group(1))
-    if given is None or not os.path.isabs(given):
+        base = None if found.group(1) is None else _unescape(found.group(1))
+        given = _unescape(found.group(2))
+    path = _resolved(seen, given, base, _here(found))
+    if path is None:
         seen.unread += 1  # started from a relative path: its directory is not said
         return
-    path = _named(given, None) or given
     if match["ret"] == b"0" or match["ret"] == b"?":
         seen.ran[path] = None
         seen.read[path] = None
@@ -597,8 +632,10 @@ def _connected(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
             return
         if match["errno"] not in _MISSING:  # connected, connecting or refused: it decides
             seen.connected[f"unix:{path}"] = None
-        elif os.path.isabs(path):  # no one there: one that comes would be another input
-            seen.sockets[path] = None  # missing wherever it is, under /run as anywhere
+            return
+        at = path if os.path.isabs(path) else _resolved(seen, path, None, True)
+        if at is not None:  # no one there: one that comes would be another input
+            seen.sockets[at] = None  # missing wherever it is, under /run as anywhere
         else:  # relative to a directory the trace does not say
             seen.unread += 1
         return
@@ -622,7 +659,7 @@ def _made(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
         return
     named = names[-1]
     base = None if named.group(1) is None else _unescape(named.group(1))
-    path = _named(_unescape(named.group(2)), base)
+    path = _resolved(seen, _unescape(named.group(2)), base, _here(named))
     if path is not None:
         for each in (path, os.path.normpath(path)):
             seen.written.add(each)
@@ -644,7 +681,7 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
         given = _unescape(found.group(2))
     if not given:
         return
-    path = _named(given, base)
+    path = _resolved(seen, given, base, _here(found))
     if path is None:  # relative to a directory no one knows
         seen.unread += 1
         return
@@ -684,10 +721,14 @@ def _lines(trace: Path, prefix: str) -> Iterator[bytes]:
             yield from handle
 
 
-def _traced(trace: Path) -> _Seen:
+def _traced(trace: Path, cwd: Path | None = None) -> _Seen:
     """What the strace traces in ``trace`` say: each file is one process (``-ff``), whose calls
-    are in the order it made them; those of two processes are in no known order."""
-    seen = _Seen()
+    are in the order it made them; those of two processes are in no known order. A path relative
+    to the working directory of a process, where the trace does not say it, is taken from ``cwd``,
+    where the program started (:func:`_resolved`): every process is there while none changes its
+    directory. If one did, none is known to be there, and each such path is a line that could not
+    be read."""
+    seen = _Seen(cwd=None if cwd is None else os.path.abspath(cwd))
     for path in sorted(trace.glob("t.*")):
         seen.mine = set()  # what this process wrote: what another did may have come later
         with path.open("rb") as handle:
@@ -695,10 +736,18 @@ def _traced(trace: Path) -> _Seen:
                 line = line.rstrip(b"\n")
                 if not line or line.startswith((b"+++", b"---")):
                     continue
-                before = seen.unread
+                before, assumed = seen.unread, seen.assumed
                 _line(seen, line)
                 if seen.unread > before and len(seen.unreadable) < _UNREADABLE:
                     seen.unreadable.append(line[:500].decode(errors="replace"))
+                if seen.assumed > assumed and len(seen.assumptions) < _UNREADABLE:
+                    seen.assumptions.append(line[:500].decode(errors="replace"))
+    if seen.moved and seen.assumed:  # where those paths were from is not known
+        seen.unread += seen.assumed
+        room = max(0, _UNREADABLE - len(seen.unreadable))
+        seen.unreadable.extend(
+            f"from a directory a process left: {each}" for each in seen.assumptions[:room]
+        )
     return seen
 
 
@@ -724,6 +773,8 @@ def _line(seen: _Seen, line: bytes) -> None:
         _made(seen, args, match)
     elif call in _LOOKS:
         _looked(seen, call, args, match)
+    elif call in _MOVES:
+        seen.moved |= match["errno"] is None  # moved, or killed while it may have
     else:  # a connection, or a datagram that says where it goes
         _connected(seen, args, match)
 
@@ -739,7 +790,11 @@ def _loaded(trace: Path) -> _Seen:
 
 
 def footprint(
-    trace: Path, level: Observation, own: Sequence[Path], since: int | None = None
+    trace: Path,
+    level: Observation,
+    own: Sequence[Path],
+    since: int | None = None,
+    cwd: Path | None = None,
 ) -> Footprint:
     """The footprint of the run whose raw traces are in ``trace``, observed at ``level``
     (``files`` or ``libraries``): what it read, found missing and started outside ``own`` (the
@@ -754,15 +809,18 @@ def footprint(
     it ran. Only ``__pycache__`` is never missing: Python
     checks what it finds there against the source, whoever wrote it.
     Traces in which no program started are incomplete, whatever they say: every run starts one,
-    so they are what a tracer that died or a full disk left."""
-    return _footprint(trace, level, own, since)[0]
+    so they are what a tracer that died or a full disk left. A path relative to the working
+    directory of a process, which the trace does not place (``access("name")``), is taken from
+    ``cwd``, where the program started, while no process changed its directory; otherwise it is
+    a line that could not be read."""
+    return _footprint(trace, level, own, since, cwd)[0]
 
 
 def _footprint(
-    trace: Path, level: Observation, own: Sequence[Path], since: int | None
+    trace: Path, level: Observation, own: Sequence[Path], since: int | None, cwd: Path | None
 ) -> tuple[Footprint, _Seen]:
     """The :func:`footprint`, and everything its traces said, the stage's own files included."""
-    seen = _traced(trace) if level == "files" else _loaded(trace)
+    seen = _traced(trace, cwd) if level == "files" else _loaded(trace)
     if level == "files" and not seen.ran:
         seen.unread += 1
         seen.unreadable.append("no program started")
@@ -857,20 +915,21 @@ def observe(
     local: Sequence[Local] = (),
     since: int | None = None,
     watched: Sequence[Path] = (),
+    cwd: Path | None = None,
 ) -> tuple[dict[str, Json], Path | None, frozenset[str] | None]:
     """What a stage's record says of how the run whose raw traces are in ``run_trace`` was
     observed (:meth:`Footprint.summary`, of the ``local`` entries, with the size and SHA-256 of
     its ``footprint``), its footprint file: written into ``directory`` as :data:`FOOTPRINT`,
-    the traces removed; ``since`` is when the run began (:func:`footprint`), and which of the
-    files ``watched`` (the stage's own, which no footprint holds: a file k4opt prepared for it) a
-    process opened to read, ``None`` unless its footprint is complete: then it is not known.
-    Unobserved (``run_trace`` ``None``), the record says only its ``level``, ``none``; traces that
-    cannot be read make no footprint, and the record says why (``problem``). Never raises for the
-    traces: a stage runs whether or not it can be observed."""
+    the traces removed; ``since`` is when the run began and ``cwd`` where (:func:`footprint`),
+    and which of the files ``watched`` (the stage's own, which no footprint holds: a file k4opt
+    prepared for it) a process opened to read, ``None`` unless its footprint is complete: then it
+    is not known. Unobserved (``run_trace`` ``None``), the record says only its ``level``,
+    ``none``; traces that cannot be read make no footprint, and the record says why
+    (``problem``). Never raises for the traces: a stage runs whether or not it can be observed."""
     if run_trace is None or level == "none":
         return {"level": "none", "complete": False}, None, None
     try:
-        found, seen = _footprint(run_trace, level, own, since)
+        found, seen = _footprint(run_trace, level, own, since, cwd)
     except OSError as exc:
         problem = f"traces unreadable: {exc}"
         return {"level": level, "complete": False, "problem": problem}, None, None

@@ -167,7 +167,15 @@ def _run_reconstruction(
     logs = {role: path for role, path in run.files.items() if role != "edm4hep"}
     outputs = {} if error is not None else {"events": run.output}
     return StageOutcome(
-        outputs, logs, provenance, error, run.peak_memory_bytes, run.observed, run.trace, prepared
+        outputs,
+        logs,
+        provenance,
+        error,
+        run.peak_memory_bytes,
+        run.observed,
+        run.trace,
+        prepared,
+        run.cwd,
     )
 
 
