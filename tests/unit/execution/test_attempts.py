@@ -34,6 +34,7 @@ from k4opt.execution._attempts import (
     decode,
     encode,
     forget_accepted,
+    has_outcome,
     new_attempt,
     publish_outcome,
     read_outcome,
@@ -586,3 +587,24 @@ def test_a_task_writes_in_its_attempt_s_own_directory() -> None:
         attempt_directory(DIRECTORY, "../../elsewhere")
     with pytest.raises(RunError, match="no attempt id"):
         claim(Path("/nonexistent"), DIRECTORY, "../x")
+
+
+def test_whether_an_attempt_has_an_outcome_is_not_answered_by_a_filesystem_that_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a job that starts late asks before it runs anything: told "none" by a filesystem that
+    # failed the look, it would claim and run a task the coordinator gave up
+    attempt = "a" * 16
+    assert not has_outcome(tmp_path, DIRECTORY, attempt)
+    publish_outcome(tmp_path, DIRECTORY, attempt, {"schema": "test"})
+    assert has_outcome(tmp_path, DIRECTORY, attempt)
+    stat = os.stat
+
+    def failing(path: Any, *args: Any, **more: Any) -> Any:
+        if os.fspath(path).endswith(".outcome.json"):
+            raise OSError(errno.ESTALE, "Stale file handle", os.fspath(path))
+        return stat(path, *args, **more)
+
+    monkeypatch.setattr(os, "stat", failing)
+    with pytest.raises(OSError, match="Stale file handle"):
+        has_outcome(tmp_path, DIRECTORY, attempt)

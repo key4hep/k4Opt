@@ -62,9 +62,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from k4opt.errors import make_dirs
+from k4opt.errors import exists, make_dirs
 from k4opt.execution import WAIT, EvaluationSession, Rejected, RunOutcome, RunRequest, Wait
-from k4opt.execution.errors import LostError, OwnedError, UnfencedLossError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    LostError,
+    OwnedError,
+    UnfencedLossError,
+)
 from k4opt.frozen import same_json
 from k4opt.optimization._checkpoint import StateFiles, capable, restored
 from k4opt.optimization._custom import Custom
@@ -569,8 +574,11 @@ class Tree:
         level below that evaluate nothing), the stack is only as deep as the levels."""
         while True:
             if node.pending:  # a trial without a result, evaluated again before any new one
-                return self._request(node, node.pending.popleft())
-            waiting = False
+                requested = self._request(node, node.pending.popleft())
+                if requested is not None:
+                    return requested
+                continue  # lost as it was requested: pending again, or its study stopped
+            waiting = lost = False
             for number, below in list(node.open.items()):
                 if number in node.in_flight:
                     waiting = True  # the selected candidate is evaluated on new events
@@ -584,6 +592,10 @@ class Tree:
                     request = self._score(node, number, below)
                     if request is not None:
                         return request
+                    # still open: its selected candidate was lost as it was requested
+                    lost = lost or number in node.open
+            if lost:
+                continue  # scored again, before anything new; or its study stopped
             asked: RunRequest | Wait | _Opened | None = None
             while node.budget > 0 and not node.exhausted:
                 if node.held and bool(node.in_flight or node.open) and not eager:
@@ -593,6 +605,10 @@ class Tree:
                     break
                 if asked is not None:
                     return asked
+                if node.pending:  # its proposal was lost as it was requested: evaluated first
+                    break
+            if node.pending:
+                continue
             if not isinstance(asked, _Opened):
                 return WAIT if waiting or asked is WAIT or node.in_flight else None
             eager = False  # a study opened below it: looked at again, as when it was first asked
@@ -654,12 +670,16 @@ class Tree:
             return _OPENED
         return self._request(node, number)
 
-    def _request(self, node: _Node, number: int) -> RunRequest:
+    def _request(self, node: _Node, number: int) -> RunRequest | None:
         """The evaluation of trial ``number`` of ``node``, into its trial directory: a new one, or
         one where an evaluation of it that ended without a result left what it made (``again``:
-        its tasks run in new attempts beside that, and its record names those alone)."""
+        its tasks run in new attempts beside that, and its record names those alone); ``None``
+        if the filesystem cannot say which (the trial is lost, and pending again)."""
         study = node.study
         output = study.directory / trial_directory(number)
+        again = self._left(node, number, output, selected=False)
+        if again is None:
+            return None
         node.in_flight[number] = output
         # the complete candidate: what the strategy proposed, with the values the study fixes
         candidate = study.scope.candidate(study.ledger.entry(number).values)
@@ -671,8 +691,24 @@ class Tree:
             made_for,
             study.scope.replicate,
             study.scope.judging,
-            output.exists(),
+            again,
         )
+
+    def _left(self, node: _Node, number: int, output: Path, selected: bool) -> bool | None:
+        """Whether an evaluation of trial ``number`` of ``node`` left anything in ``output``, its
+        trial directory (it is then evaluated ``again``, beside that); ``None`` if the filesystem
+        cannot say: the trial is lost (:meth:`_lost`, ``selected`` as its candidate is), to be
+        evaluated again once it can. Taken for a directory that is not there, as pathlib would
+        have it, the evaluation would have found one and ended the trial with an error, for
+        good."""
+        try:
+            return exists(output)
+        except OSError as exc:
+            lost = InfrastructureLossError(
+                f"its trial directory cannot be looked at: {exc.strerror or exc} ({output})"
+            )
+            self._lost(node, number, lost, selected)
+            return None
 
     def _score(self, node: _Node, number: int, below: _Node) -> RunRequest | None:
         """The study ``below`` that trial ``number`` of ``node`` stands for ended: its best trial,
@@ -713,7 +749,9 @@ class Tree:
         output = parent.directory / trial_directory(number)
         # what an interrupted evaluation left there stays, without a record; this one runs its
         # tasks in new attempts beside it, and its record names those alone
-        again = output.exists()
+        again = self._left(node, number, output, selected=True)
+        if again is None:
+            return None
         node.in_flight[number] = output
         made_for = {
             "study": parent.document["id"],

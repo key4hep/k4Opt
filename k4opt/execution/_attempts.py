@@ -71,7 +71,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from k4opt.errors import K4OptError, make_dirs
+from k4opt.errors import K4OptError, exists, make_dirs
 from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RefusedError, RemoteTraceback, TaskError
@@ -158,8 +158,10 @@ def publish_outcome(root: Path, directory: str, attempt: str, outcome: Mapping[s
 
 
 def has_outcome(root: Path, directory: str, attempt: str) -> bool:
-    """Whether ``attempt`` has an outcome already: it ended, or the coordinator gave it up."""
-    return _entry(root, directory, attempt, ".outcome.json").exists()
+    """Whether ``attempt`` has an outcome already: it ended, or the coordinator gave it up.
+    Raises the :class:`OSError` of a filesystem that cannot say (:func:`k4opt.errors.exists`),
+    which :meth:`pathlib.Path.exists` would take for none."""
+    return exists(_entry(root, directory, attempt, ".outcome.json"))
 
 
 def read_outcome(root: Path, directory: str, attempt: str) -> tuple[dict[str, Any], str]:

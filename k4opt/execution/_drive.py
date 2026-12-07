@@ -460,7 +460,11 @@ def _drive(
                     if isinstance(outcome, UnfencedLossError):
                         raise outcome  # no new attempt where nothing can be written
                     if isinstance(outcome, LostError):
-                        stopping = _retried(run, task.id, outcome, backend)
+                        # a worker of this machine that refused the session would refuse the
+                        # next attempt too: the candidate stops at once, lost
+                        stopping = _retried(
+                            run, task.id, outcome, backend, again=not isinstance(left, RefusedError)
+                        )
                         if stopping is None:
                             submit(run, task)  # a new attempt, in the slot the lost one held
                             continue
@@ -542,13 +546,17 @@ def _give_up(run: _Run, tasks: Collection[TaskId], backend: Backend) -> None:
             abandon(root, spec, LostError(f"{handle.task.label}: given up with its candidate"))
 
 
-def _retried(run: _Run, task: TaskId, lost: LostError, backend: Backend) -> LostError | None:
+def _retried(
+    run: _Run, task: TaskId, lost: LostError, backend: Backend, again: bool = True
+) -> LostError | None:
     """``None`` if ``task`` of ``run``, whose attempt was ``lost``, runs again as a new attempt,
     as often as ``backend`` allows (the lost one kept in ``run.lost``, which its record names);
-    otherwise the loss that stops its candidate, which says how many attempts were lost."""
+    otherwise the loss that stops its candidate, which says how many attempts were lost. Not
+    ``again``: a new attempt would be lost the same way (a worker of this machine refused the
+    session: so would the next), and the candidate stops now, however many retries remain."""
     spec = run.specs[task]
     tried = run.lost.setdefault(task, [])
-    if len(tried) < backend.retries:
+    if again and len(tried) < backend.retries:
         tried.append({"attempt": spec.attempt, "cause": lost.cause, "message": str(lost)})
         return None
     if not tried:

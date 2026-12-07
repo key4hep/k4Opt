@@ -60,6 +60,11 @@ TERMINATED = 128 + signal.SIGTERM
 """The exit status of a job sent SIGTERM: what its task started was stopped, and it wrote no
 outcome."""
 
+UNSEEN = 5
+"""The exit status of a job that could not see whether the coordinator gave its attempt up (the
+filesystem failed the look): nothing of it ran, and it wrote no outcome, so that the coordinator
+gives the attempt up and runs the task again."""
+
 
 class _Terminated(BaseException):
     """SIGTERM reached the job: what runs is stopped as the backend stops it, never left behind."""
@@ -115,7 +120,16 @@ def run_job(path: Path) -> int:
     directory, attempt = spec.task.directory, spec.attempt
     assert directory is not None
     assert attempt is not None
-    if has_outcome(job.root, directory, attempt):
+    try:
+        fenced = has_outcome(job.root, directory, attempt)
+    except OSError as exc:
+        # whether it was given up cannot be seen: a job that ran its task now might be one that
+        # starts late, after the coordinator abandoned its attempt, and would run it for nothing
+        print(
+            f"attempt {attempt} of {directory}: cannot look for its outcome: {exc}", file=sys.stderr
+        )
+        return UNSEEN
+    if fenced:
         # given up (or ended) before this execution began: a job that starts late, after the
         # coordinator abandoned its attempt, claims nothing and runs nothing
         return FENCED

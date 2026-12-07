@@ -124,7 +124,8 @@ class Timing:
     * ``patience``: how long the batch system may be unreachable before the jobs under way are
       given up (lost, and run again);
     * ``grace``: how long an ended job's outcome may take to be seen, and a submission whose answer
-      never came to be found by its tag, before the attempt is given up;
+      never came to be found by its tag, before the attempt is given up; and how long the batch
+      system may take to reflect the removal of the owner's jobs, as a session starts or ends;
     * ``overrun``: how long a job may run beyond its task's own time limit (which it enforces
       itself) before it is removed, as one that hangs outside its task (a stalled filesystem).
 

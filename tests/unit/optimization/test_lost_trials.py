@@ -310,42 +310,47 @@ def test_a_worker_of_this_machine_that_refuses_the_session_loses_its_task_never_
     assert len(spawned) > 1
     assert all("(environment)" in said for said in stopped)
     assert "error" not in endings(output)
-    # lost as an attempt of its task, which ran again as another (its record says so), or as
-    # often as the trial may be (its ledger says so)
+    # lost as often as the trial may be (its ledger says so); never as an attempt of its task
+    # that ran again as another: this machine would refuse the next attempt as it did the last
     lost = [loss for entry in ledger(output).entries for loss in entry.lost]
-    lost += [
+    assert lost and all(loss["cause"] == "environment" for loss in lost)
+    assert not [
         loss
         for record in output.glob("trial-*/summary.json")
         for loss in _losses(json.loads(record.read_text()))
     ]
-    assert lost and all(loss["cause"] == "environment" for loss in lost)
     report = grid(problem, output, probe, resume=True)
     assert [t.status for t in report.trials] == ["valid"] * len(GRID)
 
 
+@pytest.mark.parametrize("look", ["stat", "lstat"])
 def test_a_trial_directory_the_filesystem_cannot_look_at_is_lost_and_evaluated_again(
     tmp_path: Path,
     write_problem: Callable[..., Path],
     losing: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
+    look: str,
 ) -> None:
-    # before anything of the candidate is made, its directory is looked at; an I/O error there
-    # ended the trial with an error, for good. Lost, it is evaluated again: at once, if the
-    # filesystem is back, and by a resume if it never was in that session
+    # before anything of the candidate is made, its directory is looked at: as the trial is
+    # requested (stat: is it evaluated again, beside what an evaluation left?), and as the
+    # session checks it (lstat); an I/O error at either ended the trial with an error, for good
+    # (the request took it for a new directory, which the check then found there). Lost, it is
+    # evaluated again: at once, if the filesystem is back, and by a resume if it never was in
+    # that session
     problem, output = write_problem(), tmp_path / "s"
     probe = losing({})
     trial = output / "trial-000000"
-    lstat, failed = os.lstat, []
+    looked, failed = getattr(os, look), []
 
     def failing(path: Any, *args: Any, **more: Any) -> Any:
         if os.fspath(path) == str(trial) and len(failed) < limit:
             failed.append(1)
             raise OSError(errno.EIO, "Input/output error", os.fspath(path))
-        return lstat(path, *args, **more)
+        return looked(path, *args, **more)
 
     limit = 1  # once: evaluated again in the same session
     with monkeypatch.context() as patched:
-        patched.setattr(os, "lstat", failing)
+        patched.setattr(os, look, failing)
         report = optimize_problem(problem, [probe], output, trials=1, seed=1)
     assert failed and [t.status for t in report.trials] == ["valid"]
     (lost,) = ledger(output).entries[0].lost
@@ -353,7 +358,7 @@ def test_a_trial_directory_the_filesystem_cannot_look_at_is_lost_and_evaluated_a
 
     output, trial, limit = tmp_path / "t", tmp_path / "t" / "trial-000000", 99
     with monkeypatch.context() as patched:  # for good, in this session: it stops, the trial left
-        patched.setattr(os, "lstat", failing)
+        patched.setattr(os, look, failing)
         with pytest.raises(OptimizationError, match="Input/output error"):
             optimize_problem(problem, [probe], output, trials=1, seed=1)
     assert endings(output) == [None]

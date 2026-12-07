@@ -4,10 +4,12 @@ processes of this machine, and injects the faults a real one has."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -636,15 +638,15 @@ def test_an_outcome_file_the_filesystem_cannot_say_is_there_is_looked_for_again(
 ) -> None:
     stack.install(monkeypatch)
     probe(monkeypatch)
-    real, failed = Path.exists, []
+    real, failed = _batch.exists, []
 
-    def exists(self: Path, **more: Any) -> bool:
-        if self.name.endswith(".outcome.json") and len(failed) < 3:
-            failed.append(self)
+    def exists(path: Any, **more: Any) -> bool:
+        if os.fspath(path).endswith(".outcome.json") and len(failed) < 3:
+            failed.append(path)
             raise OSError(5, "Input/output error")
-        return real(self, **more)
+        return real(path, **more)
 
-    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(_batch, "exists", exists)
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid" and len(failed) == 3
     assert "lost" not in verified(outcome)["geometry"]
@@ -878,3 +880,103 @@ def test_the_jobs_of_attempts_given_up_are_looked_for_with_one_search_however_ma
     backend.cancel([])
     backend.cancel([])
     assert system.count("find") == 0
+
+
+def test_the_removal_of_the_owner_s_jobs_is_waited_for_while_the_batch_system_reflects_it(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a job a dead coordinator of the owner left is removed as the session starts, and every
+    # job of the owner as it ends; a batch system takes a while to show a removal in what it
+    # finds (and may not answer for a while): waited for, within the grace (20 s here), not
+    # three looks a second apart
+    backend, system, clock = scripted
+    left = JobTags(OWNER, "v", "gamma/simulation", f"{5:016x}")
+    system.known["left"] = _batch.JobInfo("left", left, JobState.QUEUED)
+    reflected: list[float] = []
+    remove, find = system.remove, system.find
+
+    def slowly(ids: Any) -> None:
+        remove(ids)
+        reflected.append(clock.now + 5.0)  # shown as removed 5 s after it was asked
+
+    def later(owner: str, attempt: str | None = None) -> list[_batch.JobInfo]:
+        found = find(owner, attempt)
+        if reflected and clock.now >= reflected[0]:
+            found = [
+                replace(job, state=JobState.REMOVED) if job.id == "left" else job for job in found
+            ]
+        return found
+
+    system.remove, system.find = slowly, later  # type: ignore[method-assign]
+    started = clock.now
+    backend.disown()
+    assert "left" in system.removed and 5.0 <= clock.now - started < 20.0
+    # never reflected: an error once the grace passed, not before
+    reflected.clear()
+    system.remove = remove  # type: ignore[method-assign]
+    system.known["left"] = _batch.JobInfo("left", left, JobState.QUEUED)
+    system.asked.clear()
+    started = clock.now
+    with pytest.raises(RunError, match="cannot be removed"):
+        backend.own(OWNER)
+    assert clock.now - started >= 20.0 and system.count("find") >= 3
+    # unreachable for a while as it is asked: asked again, within the grace
+    reflected.clear()
+    system.asked.clear()
+    system.down = True
+    at = clock.now
+
+    def back(ids: Any) -> None:
+        system.down = False
+        slowly(ids)
+
+    def answers(owner: str, attempt: str | None = None) -> list[_batch.JobInfo]:
+        if clock.now - at >= 3.0:
+            system.down = False
+        return later(owner, attempt)
+
+    system.remove, system.find = back, answers  # type: ignore[method-assign]
+    backend.own(OWNER)
+    assert system.count("find") >= 4
+
+
+def test_an_outcome_the_filesystem_cannot_look_for_waits_for_patience_not_grace(
+    scripted: tuple[Any, Scripted, Clock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the job ended, and whether it left an outcome cannot be seen (a stale handle): nothing is
+    # lost for the grace an outcome has to be seen, as it would be if the look said "none";
+    # the attempt waits for the filesystem, for its patience, and the grace runs once it answers
+    backend, system, clock = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    system.known["1"] = replace(system.known["1"], state=JobState.ENDED, exit_code=0)
+    stat = os.stat
+
+    def failing(path: Any, *args: Any, **more: Any) -> Any:
+        if os.fspath(path).endswith(".outcome.json"):
+            raise OSError(errno.ESTALE, "Stale file handle", os.fspath(path))
+        return stat(path, *args, **more)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        assert backend._poll() == []
+        clock.now += 50.0  # well past the grace: nothing is lost while nothing can be seen
+        assert backend._poll() == []
+    assert backend._poll() == []  # seen: no outcome, and the grace runs from here
+    clock.now += 19.0
+    assert backend._poll() == []
+    clock.now += 1.0
+    ((ended, lost, _),) = backend._poll()
+    assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
+    assert "ended without an outcome (exit status 0)" in str(lost)
+    # and a filesystem that never answers loses the attempt once its patience ran out
+    other = backend.submit(_attempt(2), Observations())
+    system.known["2"] = replace(system.known["2"], state=JobState.ENDED, exit_code=0)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        assert backend._poll() == []
+        clock.now += 99.0
+        assert backend._poll() == []
+        clock.now += 1.0
+        ((ended, lost, _),) = backend._poll()
+    assert ended == other and "could not be seen for 100 s" in str(lost)
+    assert "Stale file handle" in str(lost)

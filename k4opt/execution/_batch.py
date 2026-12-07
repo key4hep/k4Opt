@@ -52,13 +52,14 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from k4opt.errors import make_dirs
+from k4opt.errors import exists, make_dirs
 from k4opt.execution._backends import LEFT, Completion, Handle, InlineBackend, Left
 from k4opt.execution._instances import _Bound
 from k4opt.execution._job import (
     CLAIMED,
     FENCED,
     TERMINATED,
+    UNSEEN,
     Job,
     job_command,
     probe_command,
@@ -217,16 +218,32 @@ class BatchBackend:
 
     def _removed(self, owner: str, keep: Collection[str | None]) -> None:
         """Remove every job of ``owner`` but those of ``keep`` still queued, running or held, and
-        confirm that none is any more."""
-        jobs = self._batch.jobs
-        for _ in range(3):
-            live = [job.id for job in jobs.find(owner) if job.id not in keep and job.state in _LIVE]
-            if not live:
-                self._remove.clear()
-                return
-            jobs.remove(live)
-            time.sleep(min(self._batch.timing.poll, 1.0))
-        raise SchedulerError(f"jobs of {owner} are still there after they were removed")
+        confirm that none is any more: looked for again, at least three times, and for
+        :attr:`~k4opt.execution.batch.Timing.grace` at least, since a batch system reflects a
+        removal (and answers at all) only after a while. Raises :class:`SchedulerError` if one is
+        still there after that, or the batch system could not be asked."""
+        jobs, timing = self._batch.jobs, self._batch.timing
+        deadline, looked = time.monotonic() + timing.grace, 0
+        while True:
+            try:
+                live = [
+                    job.id for job in jobs.find(owner) if job.id not in keep and job.state in _LIVE
+                ]
+                if not live:
+                    self._remove.clear()
+                    return
+                jobs.remove(live)
+                asked: SchedulerError | None = None
+            except SchedulerError as exc:
+                asked = exc
+            looked += 1
+            if looked >= 3 and time.monotonic() >= deadline:
+                if asked is not None:
+                    raise asked
+                raise SchedulerError(
+                    f"jobs of {owner} are still there {timing.grace:g} s after they were removed"
+                )
+            time.sleep(min(timing.poll, 1.0))
 
     def open(self, workspace: Workspace) -> None:
         self._roots[workspace.id] = workspace.root
@@ -301,10 +318,11 @@ class BatchBackend:
             try:
                 completion = self._look(attempt, known, now)
                 attempt.unknown = None
-            except SchedulerError as exc:
+            except (SchedulerError, OSError) as exc:
                 # what became of it is not known: looked at again next time, for patience at
                 # most, whether its job is known (gone from the queue, and not found by its tag)
-                # or not (its submission had no answer)
+                # or not (its submission had no answer), or whether the filesystem cannot say
+                # if its job left an outcome
                 completion = None
                 if self._out_of_patience(attempt, now):
                     completion = self._lost(attempt, _unresolved(attempt, timing.patience, exc))
@@ -390,12 +408,11 @@ class BatchBackend:
         return next((job for job in found if job.id == attempt.job), None)
 
     def _has_outcome(self, attempt: _Attempt) -> bool:
-        """Whether the outcome file of ``attempt`` is there; not if the filesystem cannot say
-        (it is then looked for again, for the grace an outcome has to be seen)."""
-        try:
-            return self._outcome(attempt).exists()
-        except OSError:
-            return False
+        """Whether the outcome file of ``attempt`` is there; raises the :class:`OSError` of a
+        filesystem that cannot say (:func:`k4opt.errors.exists`): the attempt is then looked at
+        again, for patience at most (:meth:`_poll`), and the grace an outcome has to be seen
+        does not run meanwhile."""
+        return exists(self._outcome(attempt))
 
     def _outcome(self, attempt: _Attempt) -> Path:
         spec = attempt.spec
@@ -486,14 +503,21 @@ def _uncertain(attempt: _Attempt, what: str) -> str:
     )
 
 
-def _unresolved(attempt: _Attempt, patience: float, error: SchedulerError) -> LostError:
+def _unresolved(attempt: _Attempt, patience: float, error: Exception) -> LostError:
     """Why ``attempt`` is lost, of which the batch system could say nothing for ``patience``
-    seconds."""
+    seconds (``error``: a :class:`SchedulerError`), or whose outcome the filesystem could not look
+    for that long (an :class:`OSError`)."""
+    label = attempt.spec.task.id.label
+    if isinstance(error, OSError):
+        return InfrastructureLossError(
+            f"{label}: whether its job {attempt.job} left an outcome could not be seen for "
+            f"{patience:g} s: {error.strerror or error}"
+        )
     if attempt.job is None:
         return InfrastructureLossError(_uncertain(attempt, f"could not be looked for ({error})"))
     return InfrastructureLossError(
-        f"{attempt.spec.task.id.label}: the batch system could not say what became of its job "
-        f"{attempt.job} for {patience:g} s: {error}"
+        f"{label}: the batch system could not say what became of its job {attempt.job} for "
+        f"{patience:g} s: {error}"
     )
 
 
@@ -517,5 +541,6 @@ def _ended(attempt: _Attempt, info: JobInfo | None) -> LostError:
         CLAIMED: "started again after an eviction, its attempt claimed already",
         TERMINATED: "stopped by SIGTERM (evicted, or removed)",
         FENCED: "ended after its attempt was given up",
+        UNSEEN: "could not see whether its attempt was given up, and ran nothing",
     }.get(code if code is not None else -1, f"exit status {code}" if code is not None else "killed")
     return InfrastructureLossError(f"{label}: its job {job} ended without an outcome ({how})")
