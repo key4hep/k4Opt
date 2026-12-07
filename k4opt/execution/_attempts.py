@@ -117,30 +117,20 @@ class ClaimedError(RunError):
 
 def claim(root: Path, directory: str, attempt: str) -> None:
     """Claim ``attempt`` of the task whose directory is ``directory`` in the run directory
-    ``root``, before anything of it is written: its claim is created exclusively, with who
-    claimed it. Raises :class:`ClaimedError` if it exists: the attempt is another execution's, and
-    this one must write nothing."""
+    ``root``, before anything of it is written: its claim is published exclusively
+    (:func:`k4opt.jsonio.publish`, exclusive across machines), with who claimed it. Raises
+    :class:`ClaimedError` if it exists: the attempt is another execution's, and this one must
+    write nothing."""
     path = _entry(root, directory, attempt, ".claim")
     who = {"attempt": attempt, "host": socket.gethostname(), "pid": os.getpid(), "at": time.time()}
     try:
         make_dirs(path.parent)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        publish(path, json.dumps(who) + "\n")
     except FileExistsError:
         raise ClaimedError(
             f"attempt {attempt} of {directory} was claimed already ({path})"
         ) from None
     except OSError as exc:  # where the run directory cannot be: none of the attempt is made
-        raise UnfencedLossError(
-            f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
-            f"{exc.strerror or exc}"
-        ) from None
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(who, handle)
-            handle.write("\n")
-    except OSError as exc:  # created, not written (a full disk): no claim is left half made
-        with contextlib.suppress(OSError):
-            path.unlink()
         raise UnfencedLossError(
             f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
             f"{exc.strerror or exc}"

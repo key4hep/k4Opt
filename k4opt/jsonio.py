@@ -57,12 +57,41 @@ def publish(path: Path, text: str | bytes, private: bool = False) -> None:
     destination's directory, since AFS and EOS refuse hard links between directories, and gets
     the permissions of an ordinary new file, or only its owner's if ``private``. Filesystem errors
     propagate to the caller.
+
+    It is the one way k4opt creates a file that only one process may create, from whichever
+    machine (a claim, a lock, an outcome): the link is exclusive across machines on AFS and EOS
+    alike, where ``O_EXCL`` is not on AFS (measured on CERN's batch nodes: every one of seven
+    machines created the same file). EOS may answer the link that loses with ``EIO`` instead of
+    ``EEXIST``: an ``EIO`` is then decided by what is there (:func:`_linked`).
     """
     staged = _staged(path, text, private)
     try:
-        os.link(staged, path)
+        try:
+            os.link(staged, path)
+        except OSError as exc:
+            if exc.errno != errno.EIO or not _linked(staged, path, exc):
+                raise
     finally:
         staged.unlink(missing_ok=True)
+
+
+def _linked(staged: Path, path: Path, error: OSError) -> bool:
+    """Whether a link of ``staged`` to ``path`` that answered ``error`` (``EIO``) made it after
+    all: ``path`` is ``staged`` (the same file, or the same bytes). :class:`FileExistsError` if
+    ``path`` is another's: the link lost. ``error`` again if nothing can be said (``path`` is not
+    there, or cannot be looked at)."""
+    try:
+        made, ours = os.stat(path), os.stat(staged)
+    except OSError:
+        raise error from None
+    if (made.st_dev, made.st_ino) == (ours.st_dev, ours.st_ino):
+        return True
+    try:
+        if made.st_size == ours.st_size and path.read_bytes() == staged.read_bytes():
+            return True
+    except OSError:
+        raise error from None
+    raise FileExistsError(errno.EEXIST, "published by another", str(path)) from error
 
 
 def replace(path: Path, text: str | bytes, private: bool = False) -> None:

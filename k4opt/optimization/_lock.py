@@ -8,6 +8,7 @@ import socket
 from pathlib import Path
 from types import TracebackType
 
+from k4opt.jsonio import publish
 from k4opt.optimization._study import LOCK_NAME, now
 from k4opt.optimization.errors import OptimizationError
 
@@ -40,21 +41,12 @@ class Lock:
     def acquire(self) -> None:
         owner = {"host": socket.gethostname(), "pid": os.getpid(), "started": now()}
         try:
-            descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            # whole, and exclusive across machines (O_EXCL is not, on AFS)
+            publish(self.path, json.dumps(owner) + "\n")
         except FileExistsError:
             raise OptimizationError(_in_use(self.path)) from None
         except OSError as exc:
             raise OptimizationError(f"cannot create {self.path}: {exc}") from exc
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(owner, handle)
-                handle.write("\n")
-        except BaseException as exc:
-            # a lock without its owner would refuse every later start, as an unknown process's
-            self.path.unlink(missing_ok=True)
-            if isinstance(exc, OSError):
-                raise OptimizationError(f"cannot write {self.path}: {exc}") from exc
-            raise
         self._held = True
 
     def release(self) -> None:

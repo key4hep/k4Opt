@@ -160,3 +160,34 @@ def test_a_directory_sync_fails_only_for_what_may_not_be_durable(
         jsonio.sync_directory(tmp_path)
     with pytest.raises(FileNotFoundError):  # a directory that cannot be opened is no sync
         jsonio.sync_directory(tmp_path / "missing")
+
+
+def test_a_link_that_answers_eio_is_decided_by_what_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # EOS may answer the link that loses a race with EIO instead of EEXIST (measured on CERN's
+    # batch nodes), and might answer one that made it the same way: what is there decides
+    import errno
+    import os
+
+    link = os.link
+
+    def made_then_eio(source: Any, destination: Any) -> None:
+        link(source, destination)
+        raise OSError(errno.EIO, "Input/output error")
+
+    def eio(source: Any, destination: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "link", made_then_eio)
+    jsonio.publish(tmp_path / "ours", "mine\n")  # it made it: published
+    assert (tmp_path / "ours").read_text() == "mine\n"
+    (tmp_path / "theirs").write_text("another's\n")
+    monkeypatch.setattr(os, "link", eio)
+    with pytest.raises(FileExistsError):  # another's is there: the link lost
+        jsonio.publish(tmp_path / "theirs", "mine\n")
+    assert (tmp_path / "theirs").read_text() == "another's\n"
+    with pytest.raises(OSError, match="Input/output error") as raised:  # nothing is there
+        jsonio.publish(tmp_path / "none", "mine\n")
+    assert raised.value.errno == errno.EIO and not isinstance(raised.value, FileExistsError)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["ours", "theirs"]

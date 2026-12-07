@@ -424,11 +424,14 @@ def test_a_claim_or_an_owner_file_that_cannot_be_written_is_the_filesystems_and_
     def full(*args: Any, **more: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
 
+    from k4opt import jsonio
+
     with monkeypatch.context() as patched:
-        patched.setattr(_attempts.json, "dump", full)
+        patched.setattr(jsonio.os, "fsync", full)
         with pytest.raises(UnfencedLossError, match=r"cannot be claimed.*No space left"):
             claim(tmp_path, DIRECTORY, "a" * 16)
     assert not (tmp_path / DIRECTORY / "attempts" / f"{'a' * 16}.claim").exists()
+    assert os.listdir(tmp_path / DIRECTORY / "attempts") == []  # nor its staged file
     claim(tmp_path, DIRECTORY, "a" * 16)  # nothing kept it: claimed once the disk has room
 
     class Full:
