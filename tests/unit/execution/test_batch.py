@@ -1442,7 +1442,7 @@ def test_a_submission_without_an_answer_is_given_up_in_its_run_directory_or_said
     # its job may appear after the owner's jobs were removed: what stops it then is its
     # attempt given up in its run directory. The backend writes that itself, and a cleanup
     # that could not says so; it used to end as if nothing could still run
-    backend, system, _ = scripted
+    backend, system, clock = scripted
 
     def unanswered(request: JobRequest) -> str:
         raise _batch.SchedulerError("no answer")
@@ -1455,7 +1455,9 @@ def test_a_submission_without_an_answer_is_given_up_in_its_run_directory_or_said
     assert "abandoned" in fence
     backend.disown()  # given up: nothing of it can run
     backend.own(OWNER)
+    clock.now += 10.0  # a look later: asked of the batch system, not deferred
     other = backend.submit(_attempt(2), Observations())
+    assert backend._attempts[other].request is None  # asked, without an answer
 
     def failing(*args: Any, **more: Any) -> None:
         raise OSError(errno.EIO, "Input/output error")

@@ -219,7 +219,7 @@ def test_one_look_tells_a_file_that_is_gone_from_one_that_changed(
     with monkeypatch.context() as patched:
         patched.setattr(_files, "sha256_of", went)
         assert made.look() == "gone" and made.changed()
-    path.write_bytes(b"others")
+    path.write_bytes(b"other bytes, of another size")
     assert made.look() == "changed"
     path.unlink()
     assert made.look() == "gone"
