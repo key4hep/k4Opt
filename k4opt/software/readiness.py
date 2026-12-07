@@ -940,19 +940,35 @@ def _geometry(entry: Mapping[str, Any], store: Store, at: str, base: Requirement
 
 
 def _listings(listed: Mapping[str, str], at: str) -> list[Requirement]:
-    """Each directory a stage listed whose names changed since; only those, and never as gone: a
-    listing is what any Python program makes of its own search path."""
-    return [
-        Requirement(
-            f"listing:{path}",
-            "input",
-            os.path.basename(path),
-            "a directory a stage listed",
-            checks=(Check(at, "not-checked", f"the names in {path} changed since"),),
+    """Each directory a stage listed whose names changed since, or that cannot be listed now;
+    only those, and never as gone: a listing is what any Python program makes of its own search
+    path."""
+    found = []
+    for path, then in sorted(listed.items()):
+        now, unknown = _identity_now(path)
+        if now == then:
+            continue
+        said = unknown or f"the names in {path} changed since"
+        found.append(
+            Requirement(
+                f"listing:{path}",
+                "input",
+                os.path.basename(path),
+                "a directory a stage listed",
+                checks=(Check(at, "not-checked", said),),
+            )
         )
-        for path, then in sorted(listed.items())
-        if identity(path) != then
-    ]
+    return found
+
+
+def _identity_now(path: str) -> tuple[str | None, str | None]:
+    """The :func:`~k4opt.software.observe.identity` of ``path`` now, and why it is not known
+    where the filesystem cannot say (an I/O error, a stale handle): then neither the same file nor
+    another, nor gone."""
+    try:
+        return identity(path), None
+    except OSError as exc:
+        return None, f"{path} cannot be read now ({exc.strerror or exc})"
 
 
 def _stable(entry: Mapping[str, Any]) -> str:
@@ -978,7 +994,9 @@ def _input(index: int, entry: Mapping[str, Any], store: Store, at: str) -> Requi
         check = Check(
             at, "not-checked", f"not kept ({entry.get('why')}); what it gave is not known"
         )
-    elif identity(path) == then:
+    elif (now := _identity_now(path))[1] is not None:
+        check = Check(at, "not-checked", f"not kept ({entry.get('why')}); {now[1]}")
+    elif now[0] == then:
         check = Check(at, "available", f"not kept ({entry.get('why')}); {path} is unchanged")
     else:
         check = Check(at, "gone", f"not kept ({entry.get('why')}); {path} changed or went")

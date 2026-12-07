@@ -143,7 +143,8 @@ class Baseline:
         program a stage runs was found but cannot be identified (:func:`k4opt.program.identify`)."""
         listed = named if callable(named) else None
         named = named() if callable(named) else named
-        # an unreadable file has no identity: its stage reports it, and a record still names it
+        # a file that is not there has no identity: its stage reports it, and a record still
+        # names it; one the filesystem cannot give raises, and the session does not open
         files = {label: (file, readable_identity(file)) for label, file in named.items()}
         externals = freeze(problem.source.external_files(problem.catalog), "geometry", RunError)
         assert isinstance(externals, Mapping)
@@ -336,11 +337,17 @@ class Baseline:
         session opened: other bytes, or now readable or unreadable, or if the directories the
         problem names (a reconstruction's job and data) no longer hold the files they held, a
         file added as much as one removed. A file is hashed again only when its size, times or
-        inode changed."""
+        inode changed. A filesystem that cannot say (:func:`k4opt.errors.is_io_failure`) raises
+        its :class:`OSError`, or the :class:`~k4opt.execution.errors.InfrastructureLossError` it
+        stands for: nothing is known to have changed."""
         if self._listed is not None:
             try:
                 now_listed = self._listed()
-            except (K4OptError, OSError) as exc:  # a directory gone, a link loop made since
+            except OSError as exc:
+                if is_io_failure(exc):  # the filesystem cannot list them: no file came or went
+                    raise
+                raise ProvenanceError(f"the files the stages read cannot be listed: {exc}") from exc
+            except K4OptError as exc:  # a directory gone, a link loop made since
                 raise ProvenanceError(f"the files the stages read cannot be listed: {exc}") from exc
             added = sorted(now_listed.keys() - self.files.keys())
             gone = sorted(self.files.keys() - now_listed.keys())
@@ -354,7 +361,8 @@ class Baseline:
                     "problem with the same files"
                 )
         for label, (file, opened) in self.files.items():
-            # readable when the session opened: one the filesystem cannot read now is no change
+            # not there when the session opened: one there now changed (a filesystem that
+            # cannot say raises, which is no change)
             now = readable_identity(file) if opened is None else _identity_now(file, label)
             if now != opened:
                 raise ProvenanceError(
@@ -543,8 +551,10 @@ class Baseline:
 
 def recorded_footprint(path: Path | None, sha256: object, stage: str, advice: str) -> Footprint:
     """The footprint a record names for ``stage``, the file it is at with the SHA-256 the record
-    holds. Raises :class:`ProvenanceError` if it is not there, cannot be read or is another file:
-    what the stage looked for could not be checked, which ``advice`` says what to do of."""
+    holds. Raises :class:`ProvenanceError` if it is not there or is another file: what the stage
+    looked for could not be checked, which ``advice`` says what to do of. A filesystem that
+    cannot give it (:func:`k4opt.errors.is_io_failure`) raises its :class:`OSError`: that says
+    nothing of the footprint, and the caller's boundary takes it for the machine's failure."""
     why = "its record names none where one may be"
     if path is not None:
         try:
@@ -553,6 +563,8 @@ def recorded_footprint(path: Path | None, sha256: object, stage: str, advice: st
             else:
                 return load(path)
         except OSError as exc:
+            if is_io_failure(exc):
+                raise
             why = f"{path} cannot be read ({exc.strerror or exc})"
         except SoftwareError as exc:
             why = str(exc)

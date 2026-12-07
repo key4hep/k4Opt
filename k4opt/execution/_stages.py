@@ -47,7 +47,7 @@ from k4opt.ddsim import (
     simulate,
     threads,
 )
-from k4opt.errors import XmlError
+from k4opt.errors import XmlError, is_io_failure
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
 from k4opt.execution._files import inspected
@@ -324,6 +324,8 @@ def resolve_edits(
                 data = listed[file].read_bytes()
                 read[file] = (data, parse(data, file))
             except OSError as exc:
+                if is_io_failure(exc):  # there, and the filesystem cannot give it: no contract
+                    raise
                 raise EvaluationContractError(f"{at}: {file} cannot be read: {exc}") from None
             except XmlError as exc:
                 raise EvaluationContractError(f"{at}: {exc}") from None
@@ -495,7 +497,7 @@ def make_stage(
             outcome = StageOutcome(
                 provenance={"file": str(path)},
                 error=f"cannot read {path}: {exc}",
-                infrastructure=not isinstance(exc, FileNotFoundError),
+                infrastructure=is_io_failure(exc),
             )
     elif (unfound := context.unfound(_program(context, stage))) is not None:
         outcome = StageOutcome(error=unfound)  # not looked for again: no record would name it

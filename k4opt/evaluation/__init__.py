@@ -52,6 +52,7 @@ from k4opt.evaluation.errors import (
     EvaluationFailed,
     EvaluationInvalid,
     EvaluatorLoadError,
+    FileUnread,
     ReaderUnavailable,
 )
 from k4opt.evaluation.loader import load_evaluator
@@ -87,6 +88,7 @@ __all__ = [
     "EvaluatorLoadError",
     "EvaluatorProtocol",
     "Event",
+    "FileUnread",
     "Measurement",
     "Quantity",
     "ReaderUnavailable",

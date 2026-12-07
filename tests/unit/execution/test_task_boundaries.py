@@ -6,6 +6,7 @@ never recorded as failed. What the program or an evaluator did itself stays its 
 from __future__ import annotations
 
 import errno
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -589,6 +590,147 @@ def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
+class _Unreadable:
+    """The events of an EDM4hep file whose reader raises ``error`` as soon as one is read: the
+    file counts its events, as the stage's own look found them."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def __len__(self) -> int:
+        return 3
+
+    def __iter__(self) -> Iterator[Any]:
+        raise self.error
+
+
+class _CppException(Exception):  # noqa: N818 - stands for cppyy's std::runtime_error
+    """Like a C++ exception seen from Python: an Exception, but no OSError."""
+
+
+@pytest.fixture
+def reading(
+    tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[EvaluationSession, Any]]:
+    """A session whose stages and k4opt's own looks into their files pass, and a function that
+    has the EDM4hep reader fail the evaluator's own read, inside its ``evaluate()``, with what
+    it is given."""
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
+    from k4opt.evaluation import edm4hep
+
+    with EvaluationSession.open(
+        problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
+    ) as opened:
+        monkeypatch.setattr(_stages, "count_events", lambda path: 3)
+        monkeypatch.setattr(_work, "available_collections", lambda path: ("ECalBarrelCollection",))
+        monkeypatch.setattr(
+            _work,
+            "collection_types",
+            lambda path, names: dict.fromkeys(names, "edm4hep::SimCalorimeterHit"),
+        )
+
+        def failing(error: BaseException) -> None:
+            monkeypatch.setattr(edm4hep, "_frames", lambda path: _Unreadable(error))
+
+        yield opened, failing
+
+
+def test_an_evaluator_whose_read_the_filesystem_failed_is_lost_never_failed(
+    tmp_path: Path, reading: tuple[EvaluationSession, Any]
+) -> None:
+    # the stage made its file, k4opt looked into it, and the evaluator's own read of its events
+    # meets an I/O error: the filesystem's failure, never a verdict on the candidate
+    opened, failing = reading
+    failing(OSError(errno.EIO, "Input/output error"))
+    with pytest.raises(InfrastructureLossError, match="Input/output error") as raised:
+        evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
+    assert isinstance(raised.value, LostError)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_an_evaluator_whose_reader_failed_on_bytes_the_filesystem_cannot_give_is_lost(
+    tmp_path: Path, reading: tuple[EvaluationSession, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a C++ exception says no more: the file is read whole, as bytes, and the filesystem cannot
+    # give them, or gives others than its task made: the filesystem failed the reader
+    opened, failing = reading
+    failing(_CppException("cannot read basket"))
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            _files,
+            "read_sha256",
+            lambda path: (_ for _ in ()).throw(OSError(errno.ESTALE, "Stale file handle")),
+        )
+        with pytest.raises(InfrastructureLossError, match="Stale file handle"):
+            evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
+    with monkeypatch.context() as patched:
+        patched.setattr(_files, "read_sha256", lambda path: "0" * 64)
+        with pytest.raises(InfrastructureLossError, match="other bytes than its task made"):
+            evaluated(opened, {RADIUS: 450.0}, tmp_path / "b")
+    assert not any((tmp_path / run / SUMMARY_NAME).exists() for run in "ab")
+
+
+def test_an_evaluator_whose_reader_failed_on_the_bytes_its_task_made_fails(
+    tmp_path: Path, reading: tuple[EvaluationSession, Any]
+) -> None:
+    # the filesystem gives the file as its task made it, and the reader cannot read it: the
+    # file is unusable, which its stage made, and the evaluation is recorded as failed
+    opened, failing = reading
+    failing(_CppException("cannot read basket"))
+    outcome = evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
+    assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "failed"
+    assert "cannot read basket" in json.dumps(verified(outcome))
+
+
+def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_failed_is_lost(
+    tmp_path: Path,
+) -> None:
+    # caught and raised again as the evaluator's own failure (or invalid result), from or while
+    # handling the reader's: the filesystem failed it all the same. Without the reader in its
+    # chain, a verdict is the evaluator's own
+    from k4opt.evaluation import EvaluationInvalid, FileUnread
+
+    path = tmp_path / "events.edm4hep.root"
+    path.write_bytes(b"made")
+    made_as = {path: _files.read_sha256(path)}
+
+    def reader(error: BaseException) -> FileUnread:
+        unread = FileUnread(f"cannot read {path.name}: {error}", path)
+        unread.__cause__ = error
+        return unread
+
+    eio = OSError(errno.EIO, "Input/output error")
+    for verdict in (EvaluationFailed, EvaluationInvalid):
+        own = verdict("no usable events")
+        own.__cause__ = reader(eio)  # raise ... from exc
+        with pytest.raises(InfrastructureLossError, match="Input/output error"):
+            _files.unless_read_lost(own, "p", made_as)
+        own = verdict("no usable events")
+        own.__context__ = reader(eio)  # raised in its except clause
+        with pytest.raises(InfrastructureLossError, match="Input/output error"):
+            _files.unless_read_lost(own, "p", made_as)
+    _files.unless_read_lost(EvaluationFailed("resolution out of range"), "p", made_as)
+    _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)  # the file's
+    own = EvaluationFailed("no usable events")
+    own.__context__ = ReaderUnavailable("podio is not available")
+    with pytest.raises(EnvironmentLossError, match="podio is not available"):
+        _files.unless_read_lost(own, "p", made_as)
+    path.unlink()  # went while it was read: what changed is checked as for any read file
+    _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)
+
+
+def test_a_file_unread_keeps_its_path_where_it_is_sent() -> None:
+    import pickle
+
+    from k4opt.evaluation import FileUnread
+
+    sent = pickle.loads(pickle.dumps(FileUnread("cannot read x", Path("/data/x.root"))))
+    assert isinstance(sent, EvaluationFailed) and sent.path == Path("/data/x.root")
+    assert str(sent) == "cannot read x"
+
+
 def test_a_launcher_that_stalls_before_the_program_runs_is_no_program_out_of_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -681,3 +823,179 @@ def test_an_input_the_filesystem_cannot_read_when_it_is_checked_is_no_change_of_
             _identity_now(path, "steering")
     path.unlink()
     assert _identity_now(path, "steering") is None  # gone: that is a change, the file's own
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [OSError(errno.ESTALE, "Stale file handle"), OSError(errno.EIO, "Input/output error")],
+)
+def test_inputs_that_cannot_be_listed_before_a_candidate_are_lost_never_changed(
+    tmp_path: Path, session: EvaluationSession, raised: OSError
+) -> None:
+    from k4opt.errors import ConfigError
+    from k4opt.execution.errors import ProvenanceError
+
+    baseline = session._baseline
+
+    def unlisted() -> dict[str, Any]:
+        raise raised
+
+    baseline._listed = unlisted
+    with pytest.raises(InfrastructureLossError, match=str(raised.strerror)):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    for gone in (FileNotFoundError(errno.ENOENT, "No such file"), ConfigError("no directory")):
+
+        def went(error: Exception = gone) -> dict[str, Any]:
+            raise error
+
+        baseline._listed = went
+        with pytest.raises(ProvenanceError, match="cannot be listed"):
+            evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+
+
+def test_a_footprint_the_filesystem_cannot_give_is_no_footprint_that_is_wrong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _baseline
+    from k4opt.execution.errors import ProvenanceError
+
+    path = tmp_path / "footprint.json.gz"
+    path.write_bytes(b"not gzip")
+    sha256 = _files.read_sha256(path)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            _baseline,
+            "sha256_of",
+            lambda path: (_ for _ in ()).throw(OSError(errno.ESTALE, "Stale file handle")),
+        )
+        with pytest.raises(OSError, match="Stale file handle"):
+            _baseline.recorded_footprint(path, sha256, "s/simulation", "resume")
+    with pytest.raises(ProvenanceError, match="no footprint"):  # there, and none
+        _baseline.recorded_footprint(path, sha256, "s/simulation", "resume")
+    with pytest.raises(ProvenanceError, match="not the file its record names"):
+        _baseline.recorded_footprint(path, "0" * 64, "s/simulation", "resume")
+    path.unlink()
+    with pytest.raises(ProvenanceError, match="cannot be read"):  # gone
+        _baseline.recorded_footprint(path, sha256, "s/simulation", "resume")
+
+
+def test_a_footprint_read_through_a_failing_filesystem_raises_its_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.software import SoftwareError
+    from k4opt.software.observe import load
+
+    path = tmp_path / "footprint.json.gz"
+    path.write_bytes(b"not gzip")
+    with pytest.raises(SoftwareError, match="no footprint"):
+        load(path)
+    read_bytes = Path.read_bytes
+
+    def failing(self: Path) -> bytes:
+        if self == path:
+            raise OSError(errno.EIO, "Input/output error")
+        return read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", failing)
+    with pytest.raises(OSError, match="Input/output error"):
+        load(path)
+
+
+def _failing_at(monkeypatch: Any, path: Path, error: OSError, *names: str) -> None:
+    """Have the ``os`` functions ``names`` raise ``error`` for ``path``, alone."""
+    for name in names:
+        real = getattr(os, name)
+
+        def failing(file: Any, *args: Any, real: Any = real, **more: Any) -> Any:
+            if os.fspath(file) == os.fspath(path):
+                raise error
+            return real(file, *args, **more)
+
+        monkeypatch.setattr(os, name, failing)
+
+
+@pytest.mark.parametrize("errno_", [errno.EIO, errno.ESTALE, errno.EACCES])
+def test_an_input_identified_through_a_failing_filesystem_is_no_input_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errno_: int
+) -> None:
+    # an observed input k4opt cannot identify now is neither one that changed nor one that went:
+    # what identifies it raises, and the task's boundary takes it for the machine's failure
+    from k4opt.hashing import readable_identity
+    from k4opt.software.observe import changed_inputs, identity
+
+    path = tmp_path / "calibration.root"
+    path.write_bytes(b"constants")
+    then = identity(str(path))
+    assert then is not None and changed_inputs({str(path): then}) == []
+    assert readable_identity(path) is not None
+    error = OSError(errno_, os.strerror(errno_), str(path))
+    with monkeypatch.context() as patched:
+        _failing_at(patched, path, error, "stat")
+        with pytest.raises(OSError, match=os.strerror(errno_)):
+            identity(str(path))
+        with pytest.raises(OSError, match=os.strerror(errno_)):
+            changed_inputs({str(path): then})
+        with pytest.raises(OSError, match=os.strerror(errno_)):
+            readable_identity(path)
+    since = os.stat(path).st_mtime_ns  # changed as a run that began then ran: not known
+    assert identity(str(path), since) is None
+    path.unlink()  # gone: what the file did, which is a change
+    assert identity(str(path)) is None and changed_inputs({str(path): then}) == [str(path)]
+    assert readable_identity(path) is None
+    assert readable_identity(tmp_path) is None  # a directory: no file to read
+
+
+def test_where_a_stage_looked_is_checked_again_with_a_refusal_an_answer_and_an_error_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a footprint records a refusal as the answer a call got (the directories of others that a
+    # loader looks through); an I/O error or a stale handle answers nothing
+    from k4opt.software.observe import ABSENT, MISSING, NAMED, THERE, differing
+
+    there, absent = tmp_path / "found.so", tmp_path / "absent.so"
+    there.write_bytes(b"")
+    looked = [
+        (str(there), THERE),
+        (str(there), NAMED),
+        (str(absent), MISSING),
+        (str(absent), ABSENT),
+    ]
+    assert differing(looked) == []
+    for path, how in looked:
+        with monkeypatch.context() as patched:
+            _failing_at(
+                patched, Path(path), OSError(errno.ESTALE, "Stale file handle"), "stat", "lstat"
+            )
+            with pytest.raises(OSError, match="Stale file handle"):
+                differing([(path, how)])
+    with monkeypatch.context() as patched:
+        _failing_at(patched, there, OSError(errno.EACCES, "Permission denied"), "stat", "lstat")
+        assert differing([(str(there), THERE)]) == [str(there)]  # refused now: found otherwise
+        assert differing([(str(absent), MISSING)]) == []
+
+
+def test_external_references_read_through_a_failing_filesystem_are_not_known_never_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.geometry import IncludeIOError, includes
+    from k4opt.geometry.includes import ExternalInclude, external_files
+
+    root, outside = tmp_path / "compact", tmp_path / "shared"
+    root.mkdir()
+    outside.mkdir()
+    data = outside / "fieldmap.dat"
+    data.write_bytes(b"1 2 3")
+    (root / "main.xml").write_text("<lccdd/>")
+    external = ExternalInclude(file="main.xml", line=1, ref=str(data), reason="absolute")
+    assert external_files(root, [external])[external.ref]["sha256"] is not None
+    eio = OSError(errno.EIO, "Input/output error")
+    with monkeypatch.context() as patched:  # whether it is there cannot be said
+        _failing_at(patched, data, eio, "stat")
+        with pytest.raises(IncludeIOError, match="Input/output error"):
+            external_files(root, [external])
+    with monkeypatch.context() as patched:  # there, and its bytes cannot be read
+        patched.setattr(includes, "sha256_file", lambda path: (_ for _ in ()).throw(eio))
+        with pytest.raises(IncludeIOError, match="Input/output error"):
+            external_files(root, [external])
+    data.unlink()  # gone: what the reference reads changed
+    assert external_files(root, [external])[external.ref] == {"path": None, "sha256": None}

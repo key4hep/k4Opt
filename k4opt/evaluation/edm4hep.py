@@ -3,7 +3,10 @@
 ``podio`` comes from the Key4hep stack and is imported only when a file is opened, so this
 module imports without it. Every problem with a file (``podio`` missing, a file that cannot be
 opened, a missing category or collection, an unexpected element type, an exception of the C++
-reader) is an :class:`EvaluationFailed`, which ``k4opt`` reports as a ``failed`` result.
+reader) is an :class:`EvaluationFailed`, which ``k4opt`` reports as a ``failed`` result: a file
+the reader could not read is a :class:`FileUnread`, which ``k4opt`` reports so only where the
+filesystem gives the file's bytes as its task made them (otherwise the attempt is lost and run
+again), and ``podio`` that cannot be loaded a :class:`ReaderUnavailable`, never a verdict.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from k4opt.evaluation.errors import EvaluationFailed, ReaderUnavailable
+from k4opt.evaluation.errors import EvaluationFailed, FileUnread, ReaderUnavailable
 
 
 def _frames(path: Path) -> Any:
@@ -45,8 +48,9 @@ def _unreadable(path: Path) -> Iterator[None]:
     except Exception as exc:
         # The Key4hep reader raises C++ exceptions (std::runtime_error, ROOT's RException)
         # that are not subclasses of Python's RuntimeError, so no narrower type is enough. They
-        # mean an unusable file, not a bug in the caller.
-        raise EvaluationFailed(f"cannot read {path.name}: {type(exc).__name__}: {exc}") from exc
+        # mean an unusable file, or a filesystem that failed the reader (an OSError, or a C++
+        # exception that does not say), not a bug in the caller: k4opt asks the filesystem which
+        raise FileUnread(f"cannot read {path.name}: {type(exc).__name__}: {exc}", path) from exc
 
 
 def _type_name(name: Any) -> str:
@@ -136,8 +140,8 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
             yield Event(found)
         # the event count checked by k4opt is the number of entries the file records; a damaged
         # file can stop earlier without raising
-        if read != entries:
-            raise EvaluationFailed(f"{path.name} records {entries} events, but {read} were read")
+        if read != entries:  # as the reader stops where the filesystem fails it, too
+            raise FileUnread(f"{path.name} records {entries} events, but {read} were read", path)
 
 
 def read_collection(path: Path, collection: str, value_type: str) -> Iterator[Any]:

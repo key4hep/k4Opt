@@ -3,6 +3,7 @@ worker can take what its coordinator read."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import time
@@ -83,8 +84,24 @@ def test_what_one_process_read_another_takes_without_reading(
     assert file_identity(library) != taken and len(reads) == 2
 
 
-def test_a_file_that_cannot_be_read_has_no_stat_and_no_identity(tmp_path: Path) -> None:
+def test_a_file_that_is_not_there_has_no_stat_and_no_identity(tmp_path: Path) -> None:
     assert stat_of(tmp_path / "gone") is None
     assert hashing.readable_identity(tmp_path / "gone") is None
-    with pytest.raises(OSError, match="cannot be read"):
+    assert hashing.readable_identity(tmp_path) is None  # a directory: no file to read
+    with pytest.raises(FileNotFoundError):
         file_identity(tmp_path / "gone")
+
+
+def test_a_file_the_filesystem_cannot_give_has_its_error_not_no_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "no identity" says the file is not there; an I/O error says nothing of it
+    path = tmp_path / "steering.py"
+    path.write_text("x = 1\n")
+
+    def failing(file: object, *args: object, **more: object) -> object:
+        raise OSError(errno.EIO, "Input/output error", str(file))
+
+    monkeypatch.setattr(hashing.os, "stat", failing)
+    with pytest.raises(OSError, match="Input/output error"):
+        hashing.readable_identity(path)

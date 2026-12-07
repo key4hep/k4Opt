@@ -148,8 +148,8 @@ def _run_reconstruction(
     for label, path in _job_files(context, stage).items():
         identity = read.get(label)
         recorded[label] = {"path": str(path), **(identity or {})}
-        if identity is None:
-            changed.append(f"{label}: {path} cannot be read")
+        if identity is None:  # none there to read before it ran (the filesystem's failure raises)
+            changed.append(f"{label}: {path} was no file")
         elif readable_identity(path) != identity:
             changed.append(f"{label}: {path}")
     changed.extend(f"{label}: gone" for label in sorted(read.keys() - recorded.keys()))

@@ -33,6 +33,7 @@ from k4opt.evaluation import (
     EvaluationContractError,
     EvaluationFailed,
     EvaluationResult,
+    FileUnread,
     ReaderUnavailable,
 )
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
@@ -312,6 +313,66 @@ def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = Non
     except EvaluationFailed as failed:
         _unless_lost(path, failed)
         raise
+
+
+def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, str | None]) -> None:
+    """Raise the loss that ``error``, a verdict an evaluator's ``evaluate()`` ended with (an
+    :class:`~k4opt.evaluation.EvaluationFailed` or an
+    :class:`~k4opt.evaluation.EvaluationInvalid`), stands for where k4opt's EDM4hep reader, which
+    the evaluator read with, failed it: the verdict itself, or what it was raised from or while
+    handling (an evaluator that caught the reader's error and raised its own).
+
+    A reader that cannot be loaded here (:class:`~k4opt.evaluation.ReaderUnavailable`) is an
+    :class:`~k4opt.execution.errors.EnvironmentLossError`. A file the reader could not read
+    (:class:`~k4opt.evaluation.FileUnread`) is asked of the filesystem, as k4opt's own look
+    (:func:`inspected`) is: where what the reader raised from is the filesystem's
+    :class:`OSError`, the file's bytes cannot be read now, or they are other bytes than its task
+    made (``made_as``: the SHA-256 of each file a task made, by its path), the filesystem failed
+    the reader, an :class:`~k4opt.execution.errors.InfrastructureLossError`. Where the bytes are
+    those its task made, the reader's failure is the file's, and the verdict stands: so does one
+    an evaluator reached otherwise. ``where`` says whose evaluation it was."""
+    for link in _chain(error):
+        if isinstance(link, ReaderUnavailable):
+            raise EnvironmentLossError(f"{where}: {link}") from None
+        if not isinstance(link, FileUnread) or link.path is None:
+            continue
+        path = link.path
+        cause = link.__cause__
+        if isinstance(cause, OSError) and is_io_failure(cause):
+            raise InfrastructureLossError(
+                f"{where}: {path} cannot be read: {cause.strerror or cause}"
+            ) from None
+        try:
+            held = read_sha256(path)
+        except _NOT_THERE:
+            return  # went as it was read: what the evaluation read changed, which is checked
+        except OSError as exc:
+            raise InfrastructureLossError(
+                f"{where}: {path} cannot be read: {exc.strerror or exc}"
+            ) from None
+        sha256 = made_as.get(path)
+        if sha256 is not None and held != sha256:
+            raise InfrastructureLossError(
+                f"{where}: {path} reads as other bytes than its task made (SHA-256 "
+                f"{held[:12]}…, not {sha256[:12]}…)"
+            ) from None
+        return
+
+
+def _chain(error: BaseException) -> list[BaseException]:
+    """``error`` and what it was raised from or while handling, in turn, each once."""
+    found: list[BaseException] = []
+    pending: list[BaseException | None] = [error]
+    while pending:
+        link = pending.pop(0)
+        if link is None or any(link is seen for seen in found) or len(found) >= _CHAIN:
+            continue
+        found.append(link)
+        pending += [link.__cause__, link.__context__]
+    return found
+
+
+_CHAIN = 32  # links of an exception's chain looked at: far more than any evaluator makes
 
 
 def _unless_lost(path: Path, failed: EvaluationFailed) -> None:

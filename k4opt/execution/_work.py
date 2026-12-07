@@ -45,6 +45,7 @@ from k4opt.execution._files import (
     local_artifact,
     portable,
     portable_artifact,
+    unless_read_lost,
 )
 from k4opt.execution._instances import _Bound, _instance
 from k4opt.execution._stages import make_stage
@@ -544,14 +545,15 @@ def _evaluation(
             evaluator = _instance(bound)
             started = time.perf_counter()
             result = result_from(evaluator, evaluator.evaluate(request), measuring.declaration)
-    except ReaderUnavailable as exc:
-        # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here: the
-        # environment's failure, never the evaluator's verdict on the candidate
-        raise as_loss(exc, task.label) from exc
-    except EvaluationFailed as exc:
-        result = EvaluationResult.failed(str(exc))
-    except EvaluationInvalid as exc:
-        result = EvaluationResult.invalid(str(exc))
+    except (EvaluationFailed, EvaluationInvalid) as exc:
+        # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
+        # failed by the filesystem: the machine's failure, never the evaluator's verdict on the
+        # candidate. Any other verdict is the evaluator's own
+        unless_read_lost(exc, task.label, made_as)
+        if isinstance(exc, EvaluationFailed):
+            result = EvaluationResult.failed(str(exc))
+        else:
+            result = EvaluationResult.invalid(str(exc))
     except CandidateRejected as exc:
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: evaluate() rejected the candidate ({exc}); a "

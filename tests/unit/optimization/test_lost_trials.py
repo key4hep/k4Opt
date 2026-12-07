@@ -206,6 +206,48 @@ def test_a_filesystem_that_fails_as_a_trial_is_taken_up_again_does_not_end_the_t
     assert len(ledger(output).entries[number].lost) == 1  # the loss stays in its ledger
 
 
+@pytest.mark.parametrize(
+    ("raised", "ends"),
+    [
+        (OSError(errno.ESTALE, "Stale file handle"), None),  # cannot say: still to be evaluated
+        (FileNotFoundError(errno.ENOENT, "No such file or directory"), "error"),  # went: changed
+    ],
+)
+def test_inputs_that_cannot_be_listed_end_a_trial_only_where_they_went(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    raised: OSError,
+    ends: str | None,
+) -> None:
+    # the files the stages read are listed again before each candidate. A filesystem that
+    # cannot list them says nothing of them: the trial stays to be evaluated, and is once the
+    # filesystem is back. A directory that went is a change of what the session evaluates with
+    from k4opt.execution._baseline import Baseline
+
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    verify_inputs = Baseline.verify_inputs
+
+    def unlisted() -> dict[str, Any]:
+        raise raised
+
+    def failing(self: Baseline) -> None:
+        self._listed = unlisted
+        verify_inputs(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Baseline, "verify_inputs", failing)
+        with pytest.raises(OptimizationError, match=raised.strerror):
+            optimize_problem(problem, [probe], output, trials=1, seed=1)
+    assert endings(output) == [ends]
+    if ends is None:
+        report = optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
+        assert [t.status for t in report.trials] == ["valid"]
+        assert endings(output) == ["recorded"]
+
+
 def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned(
     tmp_path: Path,
     write_problem: Callable[..., Path],

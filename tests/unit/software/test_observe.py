@@ -3,6 +3,7 @@ out, and when it no longer holds."""
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -752,6 +753,47 @@ def test_the_same_run_makes_the_same_footprint_file(tmp_path: Path) -> None:
         )
         made.append(summary["footprint"])
     assert made[0] == made[1]
+
+
+def test_an_input_the_filesystem_cannot_identify_when_the_run_ended_is_no_input_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the stage ran, and read a calibration file that k4opt cannot identify now (an I/O error):
+    # not "could not be identified", which a stage's record takes for an input that changed
+    # while it ran, a failed stage. The filesystem's error is raised, which the task's boundary
+    # takes for the machine's failure
+    file = tmp_path / "calibration.root"
+    file.write_text("x")
+    stat = os.stat
+
+    def failing(path: object, *args: object, **more: object) -> os.stat_result:
+        if os.fspath(path) == str(file):  # type: ignore[call-overload]
+            raise OSError(errno.EIO, "Input/output error", str(file))
+        return stat(path, *args, **more)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        raw = traces(tmp_path / "raw", opened(file))
+        with pytest.raises(OSError, match="Input/output error"):
+            observe(raw, "files", directory=tmp_path, own=[])
+    file.unlink()  # went: the stage's own doing, recorded as not identified
+    summary, _, _ = observe(
+        traces(tmp_path / "raw", opened(file)), "files", directory=tmp_path, own=[]
+    )
+    assert summary["undeclared"] == {str(file): None}
+
+
+def test_a_footprint_the_filesystem_cannot_write_is_the_machine_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = traces(tmp_path / "raw", opened("/usr/bin/true"))
+
+    def full(self: Path, data: bytes) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    with pytest.raises(OSError, match="No space left on device"):
+        observe(raw, "files", directory=tmp_path, own=[])
 
 
 def test_a_run_not_observed_says_so_and_keeps_nothing(tmp_path: Path) -> None:
