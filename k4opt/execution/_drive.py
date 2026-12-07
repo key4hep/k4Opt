@@ -13,6 +13,14 @@ must be a file in the evaluation's own directory, and is hashed once, when the e
 returns. A task whose input files changed since they were made fails. Once all its tasks ended,
 :func:`_finish_plan` makes the candidate's :class:`~k4opt.record.CandidateRecord`.
 
+Each time a task is handed out it runs as a new attempt, and the coordinator follows the attempt
+it handed out last, alone: a completion of any other is dropped before anything is taken from it.
+An attempt the backend lost (:class:`~k4opt.execution.errors.LostError`) is given up, its outcome
+file saying so unless it wrote one first (:func:`~k4opt.execution._attempts.abandon`), and the task
+runs again as a new attempt, as many times as the backend's ``retries``; then the loss stops the
+candidate, without a record, and whoever asked for it evaluates it again or not. A loss is never
+a result: the record of a task names the attempts lost before it (``lost``).
+
 Only the required tasks decide the candidate's status: the evaluations its objectives and
 constraints name, those of bindings marked ``required: true``, and what they read. Every other
 evaluation is a diagnostic: it runs, and its record is kept, but it neither fails the candidate
@@ -22,9 +30,10 @@ representing the candidate.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections import deque
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Hashable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -38,15 +47,18 @@ from k4opt.evaluation import (
     Status,
 )
 from k4opt.execution._attempts import (
+    abandon,
     accept,
     check_resolved,
     decode,
     encode,
+    here,
     new_attempt,
     publish_outcome,
     read_outcome,
+    same_outcome,
 )
-from k4opt.execution._backends import Backend, Handle
+from k4opt.execution._backends import Backend, Handle, Left
 from k4opt.execution._binding import task_cpus
 from k4opt.execution._describe import describe, seen
 from k4opt.execution._files import Made, Observed, Tree, local, local_artifact
@@ -61,8 +73,16 @@ from k4opt.execution._tasks import (
     Workspace,
 )
 from k4opt.execution._work import asked
-from k4opt.execution.errors import RunError
-from k4opt.frozen import FrozenMap, Json, same_json
+from k4opt.execution._worker import RefusedError
+from k4opt.execution.errors import (
+    EnvironmentLossError,
+    InfrastructureLossError,
+    LostError,
+    RunError,
+    UnfencedLossError,
+    as_loss,
+)
+from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
 from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
 from k4opt.problem.statistics import Statistics
@@ -86,7 +106,10 @@ class _Run:
     carries. ``relies`` holds the records of the other candidates of the session whose outputs
     it reused before they were published: it is published only if they were. ``outcomes`` holds
     the SHA-256 of the outcome file of each attempt that ended (:mod:`k4opt.execution._attempts`),
-    until the coordinator accepts it."""
+    until the coordinator accepts it. ``handles`` holds the handle of the attempt of each task
+    handed out last, the only one the coordinator takes a completion of; ``lost`` the attempts of
+    each task that were lost before it (their id, cause and message), and ``ran`` where the
+    attempt it took of each ran (its host, and its job if a batch system ran it)."""
 
     workspace: Workspace
     prepared: _Prepared | None
@@ -111,10 +134,20 @@ class _Run:
     relies: set[str] = field(default_factory=set)
     # the SHA-256 of the outcome of the attempt of each task that ended, until it is accepted
     outcomes: dict[TaskId, str] = field(default_factory=dict)
+    handles: dict[TaskId, Handle] = field(default_factory=dict)
+    lost: dict[TaskId, list[dict[str, Json]]] = field(default_factory=dict)
+    ran: dict[TaskId, dict[str, Json]] = field(default_factory=dict)
 
 
 ATTEMPT = "attempt"
 """The key of a task's provenance that names the attempt it ran as."""
+
+RAN = "ran"
+"""The key of a task's provenance that says where its attempt ran: its host, and the job of a
+batch system that ran it."""
+
+LOST = "lost"
+"""The key of a task's provenance that lists the attempts of it that were lost before it."""
 
 
 def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations) -> TaskResult:
@@ -125,8 +158,14 @@ def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations)
     root = run.workspace.root
     spec = run.specs[task.id]
     result, run.observed[task.id] = to_result(task, outcome, observed, root, spec.own)
+    provenance = dict(result.provenance)
     if spec.attempt is not None:  # which attempt the record names, of the task's directory
-        result = replace(result, provenance=FrozenMap({**result.provenance, ATTEMPT: spec.attempt}))
+        provenance[ATTEMPT] = spec.attempt
+    if task.id in run.ran:
+        provenance[RAN] = FrozenMap(run.ran[task.id])
+    if run.lost.get(task.id):
+        provenance[LOST] = tuple(FrozenMap(each) for each in run.lost[task.id])
+    result = replace(result, provenance=FrozenMap(provenance))
     if task.id.kind is not Kind.EVALUATOR:
         return result
     declaration = _declaration(run.prepared, task.id)
@@ -216,10 +255,13 @@ def _drive(
     own) is parked by the scheduler, holding no slot, until that one ended: it then reuses its
     output, or, if there is none, is ready to run again (:mod:`k4opt.execution._reuse`). A
     candidate that reused the output of another that was not published yet is yielded only after
-    that one, so that the caller publishes it first, or not. Candidates never rely on each other:
-    one is added only when no task is ready, and ready tasks start in the order of their
-    candidates, so a stage of a later candidate never runs before the same stage of an earlier
-    one, which it reuses. Each task may run as long as its description says
+    that one, so that the caller publishes it first, or not. A candidate waits for, and reuses
+    before it is published, only what a candidate added before it makes: a stage whose twin runs
+    for a later one, or was made by a later one not yet published, runs itself. So no two
+    candidates ever rely on each other, whatever order their tasks end in (the geometry of a
+    later candidate made first, its stages started before those of an earlier one alike, which
+    would otherwise wait for them while the later waits for another of the earlier's). Each task
+    may run as long as its description says
     (:attr:`~k4opt.execution._tasks.TaskSpec.timeout`), which the backend enforces.
     """
     pulling = True
@@ -229,6 +271,18 @@ def _drive(
     held: list[_Run] = []  # ended, but relying on a candidate not yet yielded
     # the signatures whose stage ended or stopped, with stages perhaps parked on them
     settling: deque[str] = deque()
+    order: dict[str, int] = {}  # the candidates added, by workspace, in the order they were
+
+    def before(other: Hashable, key: str) -> bool:
+        """Whether the candidate ``other`` is ``key`` or was added before it, or is none of this
+        loop's (an earlier evaluation's, published)."""
+        return other == key or order.get(str(other), -1) < order[key]
+
+    def usable(key: str) -> Callable[[Source], bool]:
+        """Which outputs the candidate ``key`` may reuse: one published, or made by itself or a
+        candidate added before it, never one a later candidate made and has yet to publish."""
+        assert reuse is not None
+        return lambda source: not reuse.pending(source.record) or before(source.record, key)
 
     def release() -> None:
         """Yield, after them, the candidates held for others that are no longer under way."""
@@ -252,8 +306,8 @@ def _drive(
     def stop(run: _Run, error: Exception) -> None:
         run.error = error
         key = run.workspace.id
-        running = scheduler.drop(key)  # its parked stages too
-        backend.cancel([Handle(key, task) for task in running])
+        running = scheduler.drop(key)  # its parked stages too, which were never handed out
+        _give_up(run, running, backend)
         backend.close_workspace(key)
         runs.pop(key, None)
         ended.append(run)
@@ -279,9 +333,14 @@ def _drive(
                 attempt=attempt,
             )
             run.specs[task.id] = spec
-            backend.submit(spec, seen(task, run.observed))
+            # the attempt is the task's from before it is handed out: whatever comes of an
+            # earlier one is not taken, and one interrupted as it is handed out (Ctrl-C while
+            # a batch system is asked to run it) is given up like any other, whether or not
+            # the backend came to know it
+            run.handles[task.id] = Handle(spec.workspace, task.id, spec.attempt)
+            run.handles[task.id] = backend.submit(spec, seen(task, run.observed))
         except Exception as exc:
-            stop(run, exc)
+            stop(run, as_loss(exc, task.id.label))
 
     def share(run: _Run, task: Task) -> None:
         """Sign the started ``task`` of ``run``, then reuse what a stage of its signature made,
@@ -289,8 +348,10 @@ def _drive(
         key = run.workspace.id
         try:
             signature = None if sign is None else sign(run, task, scheduler.results(key))
-        except Exception as exc:
-            stop(run, exc)
+        except (
+            Exception
+        ) as exc:  # what it is made from, read: a filesystem that fails is no verdict
+            stop(run, as_loss(exc, task.id.label))
             return
         if signature is None or reuse is None:
             if signature is not None:
@@ -299,11 +360,11 @@ def _drive(
             return
         run.signatures[task.id] = signature
         digest = str(signature["sha256"])
-        if (found := reuse.find(digest)) is not None:
+        if (found := reuse.find(digest, usable(key))) is not None:
             take(run, task, found)
-        elif reuse.running(digest):
+        elif any(before(runner, key) for runner in reuse.runners(digest)):
             scheduler.park(key, task.id, digest)
-        else:
+        else:  # none runs it, or only later candidates, which may come to wait for this one
             reuse.start(digest, key)
             submit(run, task)
 
@@ -316,7 +377,7 @@ def _drive(
             assert root is not None  # a candidate whose stage writes a file has a directory
             result, run.observed[task.id] = reused(task, source, stat, root)
         except Exception as exc:
-            stop(run, exc)
+            stop(run, as_loss(exc, task.id.label))
             return
         if source.record != run.workspace.id and reuse.pending(source.record):
             run.relies.add(source.record)
@@ -325,16 +386,16 @@ def _drive(
     def settle(digest: str) -> None:
         """The stage with signature ``digest`` ran no more: each stage parked on it reuses what
         it made or, without an output, is ready to run itself (the first to start then runs it,
-        and those after it park again), unless a stage with it started meanwhile: they wait for
-        that one, which settles them when it ends."""
+        and those after it park again), unless a stage with it still runs for its candidate or
+        one added before it: it waits for that one, which settles it when it ends."""
         assert reuse is not None
         for key, task in scheduler.parked(digest):  # once, in their order
             if str(key) not in runs:  # stopped meanwhile, its parked stages with it
                 continue
-            found = reuse.find(digest)
+            found = reuse.find(digest, usable(str(key)))
             if found is not None:
                 take(runs[str(key)], task, found)
-            elif not reuse.running(digest):
+            elif not any(before(runner, str(key)) for runner in reuse.runners(digest)):
                 scheduler.unpark(key, task.id)
 
     def advance() -> None:
@@ -375,14 +436,20 @@ def _drive(
                 assert root is not None
                 assert directory is not None
                 sha256 = run.outcomes.pop(task.id)
-                accept(root, directory, task.id, spec.attempt, sha256, run.workspace.id)
-        except Exception as exc:
-            stop(run, exc)  # which ends the stages it ran for others
+                try:
+                    accept(root, directory, task.id, spec.attempt, sha256, run.workspace.id)
+                except OSError as exc:  # no record could name it: the filesystem's failure
+                    raise UnfencedLossError(
+                        f"{task.id.label}: attempt {spec.attempt} could not be accepted in "
+                        f"{root / directory}: {exc.strerror or exc}"
+                    ) from None
+        except Exception as exc:  # the coordinator's checks of it, and its acceptance
+            stop(run, as_loss(exc, task.id.label))  # which ends the stages it ran for others
             return
         if signature is not None and reuse is not None and REUSED not in result.provenance:
             # taken from a candidate under way: its output stands in for others until it stops
             digest = str(signature["sha256"])
-            reuse.ended(digest, made(task, result, key, run.workspace.root))
+            reuse.ended(digest, key, made(task, result, key, run.workspace.root))
             settling.append(digest)
         if scheduler.done(key):
             run.results = scheduler.remove(key)
@@ -395,17 +462,32 @@ def _drive(
         while True:
             advance()
             tell()
-            for handle, outcome, observed in backend.wait(_WAIT) if scheduler.running else []:
+            for handle, left, observed in backend.wait(_WAIT) if scheduler.running else []:
                 found = runs.get(handle.workspace)
-                if found is None:  # stopped meanwhile
-                    continue
+                if found is None or found.handles.get(handle.task) != handle:
+                    continue  # stopped meanwhile, or an attempt given up: nothing is taken of it
                 run = found
                 assert run.prepared is not None
                 task = run.prepared.plan[handle.task]
+                del run.handles[task.id]  # ended: what else comes of it is not taken
                 try:
-                    outcome, observed = _left(run, task, outcome, observed)
+                    outcome, observed = _left(run, task, left, observed)
+                    if isinstance(outcome, UnfencedLossError):
+                        raise outcome  # no new attempt where nothing can be written
+                    if isinstance(outcome, LostError):
+                        # a worker of this machine that refused the session would refuse the
+                        # next attempt too: the candidate stops at once, lost
+                        stopping = _retried(
+                            run, task.id, outcome, backend, again=not isinstance(left, RefusedError)
+                        )
+                        if stopping is None:
+                            submit(run, task)  # a new attempt, in the slot the lost one held
+                            continue
+                        raise stopping
                     if isinstance(outcome, Exception):  # raised where the task ran
                         raise outcome
+                    if handle.job is not None:
+                        run.ran.setdefault(task.id, {})["job"] = handle.job
                     result = _result(run, task, outcome, observed)
                 except Exception as exc:
                     stop(run, exc)
@@ -436,6 +518,7 @@ def _drive(
                     yield pulled
                 else:
                     runs[pulled.workspace.id] = pulled
+                    order[pulled.workspace.id] = len(order)
                     backend.open(pulled.workspace)
                     plan, contexts = pulled.prepared.plan, pulled.prepared.contexts
                     costs = {t.id: backend.cost(task_cpus(contexts, t)) for t in plan.tasks}
@@ -454,7 +537,7 @@ def _drive(
     finally:
         for run in list(runs.values()):
             key = run.workspace.id
-            backend.cancel([Handle(key, task) for task in scheduler.drop(key)])
+            _give_up(run, scheduler.drop(key), backend)
             backend.close_workspace(key)
         if reuse is not None:  # none of these is published now: a later evaluation waits for
             # none of their stages, and reuses none of their outputs
@@ -463,46 +546,203 @@ def _drive(
         runs.clear()
 
 
+def _give_up(run: _Run, tasks: Collection[TaskId], backend: Backend) -> None:
+    """Give up the attempts of ``tasks`` of ``run`` that are under way: cancelled in ``backend``,
+    and each abandoned in its outcome file unless it ended first, so that an execution of it that
+    starts late (a job a batch system creates after its submission seemed to fail) runs nothing,
+    and one that still runs can write no outcome."""
+    handles = [run.handles.pop(task) for task in tasks if task in run.handles]
+    backend.cancel(handles)
+    root = run.workspace.root
+    for handle in handles:
+        spec = run.specs[handle.task]
+        if root is None or spec.attempt is None or spec.task.directory is None:
+            continue
+        with contextlib.suppress(FileExistsError, OSError):  # ended first, or cannot be said
+            abandon(root, spec, LostError(f"{handle.task.label}: given up with its candidate"))
+
+
+def _retried(
+    run: _Run, task: TaskId, lost: LostError, backend: Backend, again: bool = True
+) -> LostError | None:
+    """``None`` if ``task`` of ``run``, whose attempt was ``lost``, runs again as a new attempt,
+    as often as ``backend`` allows (the lost one kept in ``run.lost``, which its record names);
+    otherwise the loss that stops its candidate, which says how many attempts were lost. Not
+    ``again``: a new attempt would be lost the same way (a worker of this machine refused the
+    session: so would the next), and the candidate stops now, however many retries remain."""
+    spec = run.specs[task]
+    tried = run.lost.setdefault(task, [])
+    if again and len(tried) < backend.retries:
+        tried.append({"attempt": spec.attempt, "cause": lost.cause, "message": str(lost)})
+        return None
+    if not tried:
+        return lost
+    return type(lost)(f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)")
+
+
+def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:
+    """``ended`` as the coordinator takes it: a worker of this machine that refused the session
+    (:class:`~k4opt.execution._worker.RefusedError`: other k4opt code, another software
+    environment) never ran the task, an :class:`~k4opt.execution.errors.EnvironmentLossError`,
+    as the outcome file it wrote says, and as a job's refusal is read (:func:`decode`)."""
+    if isinstance(ended, RefusedError):
+        return EnvironmentLossError(str(ended))
+    return ended
+
+
 def _left(
-    run: _Run, task: Task, ended: TaskOutcome | Exception, observed: Observations
+    run: _Run, task: Task, ended: TaskOutcome | Exception | Left, observed: Observations
 ) -> tuple[TaskOutcome | Exception, Observations]:
     """What the attempt of ``task`` of ``run`` left, as the coordinator takes it.
 
-    If what ran it wrote its outcome beside the attempt's directory (a job), that file is what the
-    coordinator takes: it must be of this very attempt and agree with what came back (an outcome
-    the same, or an exception for an exception, raised as the file says, with the traceback
-    the job wrote). Otherwise the coordinator writes it there
-    (:func:`~k4opt.execution._attempts.publish_outcome`) and reads it back, so that every task's
-    outcome is one any coordinator could take from the file alone; an exception is then raised
-    as itself, with the traceback it has here. Either way, an outcome whose files are not in the
-    attempt's own directory, as named or where their links lead, is refused. Raises
-    :class:`~k4opt.execution.RunError`. A task that writes nothing (no attempt) is taken as it
-    ended."""
+    The attempt's outcome file is what the coordinator takes, the first written of it
+    (:mod:`k4opt.execution._attempts`):
+
+    * :data:`~k4opt.execution._backends.LEFT`: what ran it wrote it there (a job), and that file is
+      read;
+    * a :class:`~k4opt.execution.errors.LostError` attempt is given up (:func:`abandon`), unless it
+      wrote its outcome first (late: that is taken instead);
+    * any other outcome is written there by the coordinator and read back, so that every task's
+      outcome is one any coordinator could take from the file alone; if what ran it wrote one
+      first, it must agree with what came back (an outcome the same, or an exception for an
+      exception, raised as the file says, with the traceback the job wrote).
+
+    An outcome that cannot be read is an :class:`~k4opt.execution.errors.InfrastructureLossError`:
+    it is never taken, and its file gives the attempt up as well as an ``abandoned`` one would. An
+    outcome of another attempt, or whose files are not in the attempt's own directory, as named or
+    where their links lead, is refused: :class:`~k4opt.execution.RunError`. A task that writes
+    nothing (no attempt) is taken as it ended."""
     spec = run.specs[task.id]
     root, directory = run.workspace.root, task.directory
     if spec.attempt is None or root is None or directory is None:
+        if isinstance(ended, Left):
+            raise RunError(f"{task.id.label}: ran as no attempt, but its outcome is in a file")
+        return _refusal_lost(ended), observed
+    if isinstance(ended, Left):
+        return _taken(run, task, spec, root, directory)
+    if isinstance(ended, LostError):
+        try:
+            abandon(root, spec, ended)
+        except FileExistsError:  # it ended first: what it wrote is its outcome
+            return _taken(run, task, spec, root, directory)
+        except OSError as exc:  # lost, and not given up either: the loss stays a loss
+            if isinstance(ended, UnfencedLossError):
+                return ended, observed  # the directory that could not be written, still
+            return _unfenced(task, spec, ended, exc), Observations()
         return ended, observed
-    encoded = encode(spec, ended, observed)
+    encoded = encode(spec, ended, observed, here())
     try:
         run.outcomes[task.id] = publish_outcome(root, directory, spec.attempt, encoded)
-    except FileExistsError:  # written where it ran: the file is the attempt's outcome
-        held, run.outcomes[task.id] = read_outcome(root, directory, spec.attempt)
-        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+    except OSError as exc:
+        if not isinstance(exc, FileExistsError):
+            # it ended, but what it left cannot be kept: nothing is accepted that no file
+            # holds, and a filesystem that fails is no verdict on the candidate
+            unkept = UnfencedLossError(
+                f"{task.id.label}: the outcome of attempt {spec.attempt} could not be written "
+                f"in {root / directory}: {exc.strerror or exc}"
+            )
+            return unkept, Observations()
+        # written where it ran: the file is the attempt's outcome
+        try:
+            held, sha256 = read_outcome(root, directory, spec.attempt)
+            taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+        except InfrastructureLossError as spoiled:  # unreadable or incomplete: never taken
+            return spoiled, Observations()
+        except FileNotFoundError as exc:  # there as it was written, gone as it is read
+            lost = InfrastructureLossError(
+                f"{task.id.label}: the outcome of attempt {spec.attempt} was there, and cannot "
+                f"be found now in {root / directory}: {exc.strerror or exc}"
+            )
+            return lost, Observations()
         failed = isinstance(taken, Exception)
-        if failed != isinstance(ended, Exception) or (not failed and not same_json(held, encoded)):
+        if failed != isinstance(ended, Exception) or (
+            not failed and not same_outcome(held, encoded)
+        ):
             raise RunError(
                 f"{task.id.label}: the outcome its attempt wrote is not what came back"
             ) from None
+        if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
+            return unresolved, Observations()
+        run.ran[task.id] = _where(held)
         if isinstance(taken, TaskOutcome):
-            check_resolved(taken, spec, root)
+            run.outcomes[task.id] = sha256
         return taken, seen
     if isinstance(ended, Exception):
-        return ended, observed
+        run.ran[task.id] = _where(encoded)
+        return _refusal_lost(ended), observed
     taken, seen = decode(encoded, spec)
-    if isinstance(taken, Exception) or not same_json(encode(spec, taken, seen), encoded):
+    if isinstance(taken, Exception) or not same_outcome(encode(spec, taken, seen, here()), encoded):
         raise RunError(f"{task.id.label}: its outcome does not hold what the task returned")
-    check_resolved(taken, spec, root)
+    unresolved = _unresolved(taken, spec, root)
+    if unresolved is not None:
+        del run.outcomes[task.id]  # an outcome never taken, as one that cannot be read
+        return unresolved, Observations()
+    run.ran[task.id] = _where(encoded)
     return taken, seen
+
+
+def _taken(
+    run: _Run, task: Task, spec: TaskSpec, root: Path, directory: str
+) -> tuple[TaskOutcome | Exception, Observations]:
+    """The outcome the attempt of ``task`` of ``run`` wrote, read from its file: an
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if it cannot be read, or if there is
+    none (the attempt is then given up, unless it wrote one meanwhile)."""
+    assert spec.attempt is not None
+    try:
+        held, sha256 = read_outcome(root, directory, spec.attempt)
+        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+    except InfrastructureLossError as exc:
+        # unreadable or incomplete: never taken, and its file keeps any other from being written
+        return exc, Observations()
+    except FileNotFoundError:
+        lost = InfrastructureLossError(
+            f"{task.id.label}: its attempt {spec.attempt} left no outcome"
+        )
+        try:
+            abandon(root, spec, lost)
+        except FileExistsError:  # written just now
+            return _taken(run, task, spec, root, directory)
+        except OSError as exc:
+            return _unfenced(task, spec, lost, exc), Observations()
+        return lost, Observations()
+    if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
+        return unresolved, Observations()
+    run.ran[task.id] = _where(held)
+    if isinstance(taken, TaskOutcome):
+        run.outcomes[task.id] = sha256
+    return taken, seen
+
+
+def _unresolved(outcome: TaskOutcome, spec: TaskSpec, root: Path) -> InfrastructureLossError | None:
+    """The loss of the attempt ``spec`` whose ``outcome`` names files the filesystem cannot say
+    where they lead now (:func:`~k4opt.execution._attempts.check_resolved`): never taken, and
+    run again as a lost attempt is, not the end of its candidate. ``None`` once each leads into
+    the attempt's own directory; one that leads out of it raises
+    :class:`~k4opt.execution.RunError`."""
+    try:
+        check_resolved(outcome, spec, root)
+    except InfrastructureLossError as exc:
+        return exc
+    return None
+
+
+def _unfenced(task: Task, spec: TaskSpec, lost: LostError, error: OSError) -> UnfencedLossError:
+    """The loss of the attempt ``spec`` of ``task``, ``lost``, which could not be given up in its
+    outcome file (``error``): still a loss, never the error of a failing filesystem in its
+    place, which would end its candidate's trial for good."""
+    return UnfencedLossError(
+        f"{lost}; and attempt {spec.attempt} of {task.id.label} could not be given up in its "
+        f"outcome file ({error.strerror or error}): the run directory cannot be written"
+    )
+
+
+def _where(outcome: Mapping[str, object]) -> dict[str, Json]:
+    """Where the attempt whose ``outcome`` this is ran, as it says (its host)."""
+    ran = outcome.get("ran")
+    if not isinstance(ran, Mapping):
+        return {}
+    host = ran.get("host")
+    return {} if not isinstance(host, str) else {"host": host}
 
 
 def _finish_plan(run: _Run) -> CandidateRecord:
@@ -554,7 +794,8 @@ def to_result(
         assert root is not None
         own = own or task.directory
         assert own is not None
-        tree = Tree(root / own, FrozenMap(dict(observed.tree)))
+        hashes = None if observed.hashes is None else FrozenMap(dict(observed.hashes))
+        tree = Tree(root / own, FrozenMap(dict(observed.tree)), hashes)
     watched = Observed(
         FrozenMap({name: Made(made[name], observed.made[made[name].ref]) for name in made}), tree
     )

@@ -162,11 +162,21 @@ def test_a_coordinator_that_stopped_gives_its_run_directory_up(
     on_first_submit(session, monkeypatch, interrupt)
     with pytest.raises(KeyboardInterrupt):
         evaluated(session, {RADIUS: 450.0}, output)
-    assert not output.exists()  # nothing of it was made: the directory it created is gone
+    # stopped as its first attempt was handed out: the directory is given back, nothing of the
+    # candidate was published or accepted, and the attempt it gave up says so in its outcome
+    # file, so that nothing that starts late could run it, and nobody accept it
+    assert not (output / "owner.json").exists()
+    assert not (output / SUMMARY_NAME).exists() and acceptances(output) == {}
+    (given_up,) = output.rglob("*.outcome.json")
+    assert "abandoned" in json.loads(given_up.read_text())
+    assert not list(output.rglob("*.claim"))  # it never ran
     monkeypatch.undo()
     stack.install(monkeypatch)
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
-    assert isinstance(evaluated(opened(problem, sessions), {RADIUS: 450.0}, output), RunOutcome)
+    # the candidate is evaluated again there, each task in a new attempt
+    outcome = again(opened(problem, sessions), {RADIUS: 450.0}, output)
+    assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
+    assert given_up.name.split(".")[0] not in acceptances(output).values()
 
 
 def test_an_evaluation_again_names_none_of_what_an_interrupted_one_accepted(

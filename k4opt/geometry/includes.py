@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -23,8 +24,9 @@ from pathlib import Path, PurePosixPath
 
 from lxml import etree
 
+from k4opt.errors import is_file, realpath
 from k4opt.frozen import Json
-from k4opt.geometry.errors import IncludeError
+from k4opt.geometry.errors import IncludeError, IncludeIOError, is_io_failure
 from k4opt.geometry.xmlio import (
     element_locator,
     iter_elements,
@@ -131,15 +133,24 @@ def resolve_local_path(
             f"{label}: include {ref!r} escapes the geometry root {root}; "
             "set 'root' to a directory containing every included file"
         )
-    if not lexical.exists():
-        raise IncludeError(f"{label}: local include {ref!r} not found (expected {lexical})")
-    real = Path(os.path.realpath(lexical))
+    try:
+        status = os.stat(lexical)
+    except OSError as exc:
+        if is_io_failure(exc):  # there or not, the filesystem cannot say: not the include's
+            raise IncludeIOError(
+                f"{label}: local include {ref!r} cannot be looked for ({lexical}: "
+                f"{exc.strerror or exc})"
+            ) from exc
+        raise IncludeError(
+            f"{label}: local include {ref!r} not found (expected {lexical})"
+        ) from None
+    real = Path(realpath(lexical))
     if not _is_within(root_real, real):
         raise IncludeError(
             f"{label}: include {ref!r} resolves through a symlink to {real}, "
             "outside the geometry root"
         )
-    if not lexical.is_file():
+    if not stat.S_ISREG(status.st_mode):
         raise IncludeError(f"{label}: local include {ref!r} is not a regular file ({lexical})")
     return lexical
 
@@ -170,9 +181,9 @@ def find_resource(root: Path, root_real: Path, base_dir: Path, ref: str) -> tupl
     lexical = Path(os.path.normpath(base_dir / ref))
     if not _is_within(root, lexical):
         return None, True
-    if not lexical.is_file():
+    if not is_file(lexical):
         return None, False
-    if not _is_within(root_real, Path(os.path.realpath(lexical))):  # through a symlink
+    if not _is_within(root_real, Path(realpath(lexical))):  # through a symlink
         return None, True
     return to_root_relative(root, lexical), False
 
@@ -199,9 +210,9 @@ def walk_includes(
     appended there, its error as the reason, and the walk goes on with the others; without it,
     that raises :class:`IncludeError`. ``compact`` itself must always be readable.
     """
-    root_real = Path(os.path.realpath(root))
+    root_real = Path(realpath(root))
     lookup = root if resources_at is None else resources_at
-    lookup_real = Path(os.path.realpath(lookup))
+    lookup_real = Path(realpath(lookup))
     entry = resolve_local_path(root, root_real, root, compact, label="geometry")
 
     files: list[str] = []
@@ -233,7 +244,7 @@ def walk_includes(
             resources.setdefault(found)
 
     def visit(lexical: Path, chain: tuple[str, ...]) -> str:
-        real = os.path.realpath(lexical)
+        real = realpath(lexical)
         rel = to_root_relative(root, lexical)
         if real in visited_real:
             canonical = visited_real[real]
@@ -260,7 +271,7 @@ def walk_includes(
         scanned.add((real, base_dir))
         # a directory symlink that loops back (``loop -> .``) yields ever longer lexical
         # directories for one physical (file, directory); stop when it is already being scanned
-        physical = (real, os.path.realpath(base_dir))
+        physical = (real, realpath(base_dir))
         if physical in active:
             return
         if len(chain) >= MAX_INCLUDE_DEPTH:
@@ -297,6 +308,8 @@ def walk_includes(
             try:
                 target = resolve_local_path(root, root_real, base_dir, ref, label=label)
                 target_rel = visit(target, (*chain, here))
+            except IncludeIOError:
+                raise  # one that cannot be read now is no include that cannot be followed
             except IncludeError as exc:
                 if unresolved is None:
                     raise
@@ -322,32 +335,74 @@ def resolve_external(root: Path, external: ExternalInclude) -> Path | None:
     """The file ``external`` names now: its environment variables expanded, a relative result
     taken from the directory of the file that holds it (below ``root``, under the name it was
     read as: ``alias``). ``None`` if it names no existing file: a variable that is not set, a
-    URL, a file that is not there, a symbolic name."""
+    URL, a file that is not there, a symbolic name. Raises :class:`IncludeIOError` where the
+    filesystem cannot say whether a file is there (:func:`is_io_failure`): no file that went."""
     ref = os.path.expandvars(external.ref)
     if "$" in ref or not ref.strip() or (_URL_RE.match(ref) and not os.path.isabs(ref)):
         return None
     path = Path(os.path.normpath((root / (external.alias or external.file)).parent / ref))
-    return path if path.is_file() else None
+    try:
+        status = os.stat(path)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise _unread(external, path, exc) from exc
+        return None
+    except ValueError:  # a NUL byte: no path a file could be at
+        return None
+    return path if stat.S_ISREG(status.st_mode) else None
+
+
+def _unread(external: ExternalInclude, path: Path, error: OSError) -> IncludeIOError:
+    """What a filesystem that cannot give ``path``, which ``external`` (or a file it reaches)
+    names, raises: the machine's failure, no reference that changed."""
+    where = external.alias or external.file
+    return IncludeIOError(
+        f"{where}: external reference {external.ref!r} cannot be read ({path}: "
+        f"{error.strerror or error})"
+    )
+
+
+def _digest(external: ExternalInclude, path: Path) -> str | None:
+    """The SHA-256 of the file ``path`` that ``external`` resolves to, ``None`` if it went since
+    it was found; raises :class:`IncludeIOError` where it is there and the filesystem cannot give
+    it (:func:`is_io_failure`): not known, so not changed."""
+    try:
+        return sha256_file(path)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise _unread(external, path, exc) from exc
+        return None
 
 
 type _Reached = tuple[dict[str, str | None] | None, dict[str, str], tuple[ExternalInclude, ...]]
 
 
-def _walk_external(path: Path) -> _Reached:
-    """What the external include ``path`` reaches: its files and the resources they reference,
-    by path relative to its directory, with their SHA-256 (``None`` if it cannot be parsed); the
-    includes it cannot follow, by ``file:line``; and the external references of all of them."""
+def _walk_external(path: Path, external: ExternalInclude) -> _Reached:
+    """What the external include ``path`` (which ``external`` names) reaches: its files and the
+    resources they reference, by path relative to its directory, with their SHA-256 (``None`` if
+    it cannot be parsed, for a resource that is not there); the includes it cannot follow, by
+    ``file:line``; and the external references of all of them. Raises :class:`IncludeIOError`
+    where the filesystem cannot give one of them (:func:`is_io_failure`): what it reaches is then
+    not known, which is no include that changed."""
     top = Path(path.anchor)  # an external file may include from anywhere
     missing: list[ExternalInclude] = []
     try:
         graph = walk_includes(top, path.relative_to(top).as_posix(), unresolved=missing)
-    except (IncludeError, OSError):
+    except IncludeIOError:
+        raise
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise _unread(external, path, exc) from exc
+        return None, {}, ()
+    except IncludeError:
         return None, {}, ()
     reached: dict[str, str | None] = {rel: graph.file_hashes[rel] for rel in graph.files[1:]}
     for rel in graph.resources:
         try:
             reached[rel] = sha256_file(top / rel)
-        except OSError:
+        except OSError as exc:
+            if is_io_failure(exc):
+                raise _unread(external, top / rel, exc) from exc
             reached[rel] = None
     files = {os.path.relpath(top / rel, path.parent): sha for rel, sha in sorted(reached.items())}
     unresolved = {
@@ -361,10 +416,12 @@ def external_files(root: Path, externals: Iterable[ExternalInclude]) -> dict[str
     """What the ``externals`` of the files below ``root`` read now, by reference as written.
 
     Each entry holds the ``path`` the reference resolves to (:func:`resolve_external`) and the
-    ``sha256`` of that file, ``None`` where there is no file or it cannot be read. An include
-    also holds the ``files`` it reaches in turn (its local includes and the resources they
-    reference) by path relative to its directory, each with its SHA-256 (``None`` for one that
-    cannot be read), or ``None`` if the include itself cannot be parsed. The includes among them
+    ``sha256`` of that file, ``None`` where there is no file. An include also holds the ``files``
+    it reaches in turn (its local includes and the resources they reference) by path relative to
+    its directory, each with its SHA-256 (``None`` for one that is not there), or ``None`` if the
+    include itself cannot be parsed. Raises :class:`IncludeIOError` where the filesystem cannot
+    give one of these files (:func:`is_io_failure`): what they read is not known, which is no
+    reference that changed. The includes among them
     that cannot be followed are listed as ``unresolved``, their reference by ``file:line``; the
     others are still followed. The external references of those files are entries of their own;
     one an include cycle leads back to is not followed again.
@@ -391,10 +448,7 @@ def external_files(root: Path, externals: Iterable[ExternalInclude]) -> dict[str
                 key += "'"
             keys[held] = key
             path = resolve_external(base, external)
-            try:
-                digest = None if path is None else sha256_file(path)
-            except OSError:
-                digest = None
+            digest = None if path is None else _digest(external, path)
             found[key] = {"path": None if path is None else str(path), "sha256": digest}
         entry = found[key]
         named = entry["path"]
@@ -405,7 +459,7 @@ def external_files(root: Path, externals: Iterable[ExternalInclude]) -> dict[str
             continue  # this reference, held by this file, was followed already
         path = Path(named)
         if named not in walks:
-            walks[named] = _walk_external(path)
+            walks[named] = _walk_external(path, external)
         files, unresolved, nested = walks[named]
         entry["files"] = None if files is None else dict(files)
         if unresolved:

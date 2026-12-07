@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from k4opt.errors import is_dir, is_file, realpath
 from k4opt.frozen import Json
 from k4opt.geometry.discovery import Catalog, discover
 from k4opt.geometry.errors import SourceError
@@ -47,7 +48,7 @@ def _below(root_real: Path, path: Path) -> Path | None:
     ``real/main.xml``) reads ``alias/child.xml``, however the path is spelled.
     """
     for parent in reversed(path.parents):  # from the top: as much as possible as spelled
-        if Path(os.path.realpath(parent)) == root_real:
+        if Path(realpath(parent)) == root_real:
             return path.relative_to(parent)
     return None
 
@@ -55,14 +56,14 @@ def _below(root_real: Path, path: Path) -> Path | None:
 def _detect_root(compact: Path) -> Path:
     """Root of an absolute path: $K4GEO if inside it, else its git checkout, else its directory."""
     k4geo = os.environ.get(K4GEO_ENV)
-    if k4geo and Path(k4geo).is_dir():
-        k4geo_real = Path(os.path.realpath(k4geo))
+    if k4geo and is_dir(Path(k4geo)):
+        k4geo_real = Path(realpath(k4geo))
         if _below(k4geo_real, compact) is not None:
             return k4geo_real
     top = git_toplevel(compact.parent)
     if top is not None and _below(top, compact) is not None:
         return top
-    return Path(os.path.realpath(compact.parent))
+    return Path(realpath(compact.parent))
 
 
 def resolve_geometry(
@@ -85,9 +86,9 @@ def resolve_geometry(
 
     if root is not None:
         root_path = Path(_expand(os.fspath(root)))
-        if not root_path.is_dir():
+        if not is_dir(root_path):
             raise SourceError(f"geometry root {os.fspath(root)!r} is not an existing directory")
-        root_real = Path(os.path.realpath(root_path))
+        root_real = Path(realpath(root_path))
     elif not absolute:
         k4geo = os.environ.get(K4GEO_ENV)
         if not k4geo:
@@ -95,11 +96,11 @@ def resolve_geometry(
                 f"geometry {compact_text!r} is relative but ${K4GEO_ENV} is not set; "
                 "source the Key4hep stack (setup.sh), give an absolute path, or give a root"
             )
-        if not Path(k4geo).is_dir():
+        if not is_dir(Path(k4geo)):
             raise SourceError(f"${K4GEO_ENV}={k4geo!r} is not an existing directory")
-        root_real = Path(os.path.realpath(k4geo))
+        root_real = Path(realpath(k4geo))
     else:
-        if not Path(compact_text).is_file():
+        if not is_file(Path(compact_text)):
             raise SourceError(f"geometry {compact_text!r} not found")
         root_real = _detect_root(Path(os.path.normpath(compact_text)))
 
@@ -117,7 +118,7 @@ def resolve_geometry(
         if relative.parts and relative.parts[0] == "..":
             raise SourceError(f"geometry {compact_text!r} escapes the root {root_real}")
     compact_rel = PurePosixPath(relative).as_posix()
-    if not (root_real / compact_rel).is_file():
+    if not is_file(root_real / compact_rel):
         raise SourceError(f"geometry {compact_rel!r} not found below {root_real}")
     return root_real, compact_rel
 

@@ -7,7 +7,8 @@ socket pair to the coordinator, and the coordinator's process id. The worker die
 coordinator (SIGKILL when it ends, on Linux; otherwise when the socket closes), and ends at
 SIGTERM, which reaches it as an
 exception wherever it is: a ddsim it runs is then killed with its process group, as Ctrl-C does
-in the coordinator's own process.
+in the coordinator's own process, and the worker then ends by that signal, so that its status
+is the signal's.
 
 The two talk by request and response, each message a tuple whose first item says what it is:
 
@@ -45,7 +46,7 @@ from k4opt.evaluation import load_evaluator
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec
 from k4opt.execution._work import execute_task
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import InfrastructureLossError, ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Known, known, learn
 from k4opt.problem.plan import Kind, TaskId
@@ -80,7 +81,9 @@ class SessionSpec:
     session took them; ``implementations`` are loaded first, then ``payload`` is read: the
     :class:`~k4opt.execution._work.SessionContext` and what each evaluation is bound to, whose
     classes it names by their module and name; ``hashes`` what the coordinator hashed
-    (:func:`k4opt.hashing.known`), which the worker takes as its own: it runs on this machine.
+    (:func:`k4opt.hashing.known`), which the worker takes as its own: a file at the same path with
+    the same stat (size, times of change, inode) is the same version of it, here and where a batch
+    job runs, on a shared filesystem.
     """
 
     path: tuple[str, ...]
@@ -156,6 +159,12 @@ class RemoteTraceback(Exception):  # noqa: N818 - not an error of its own: a cau
 
     def __str__(self) -> str:
         return f"\n{self.args[0]}" if self.args else ""
+
+
+class RefusedError(RunError):
+    """A worker process refused the session: it would not run as the session does (other k4opt
+    code, another software environment, evaluators that changed). Where the coordinator runs, the
+    session cannot work; where a job runs, that place cannot."""
 
 
 class TaskError(Exception):
@@ -284,31 +293,67 @@ class Session:
         return ("done", outcome, observed)
 
 
-def _flush() -> None:
-    """Write out what Python and C (ROOT's ``printf``) still buffer for standard output."""
+def _flush() -> OSError | None:
+    """Write out what Python and C (ROOT's ``printf``) still buffer for standard output: the
+    first :class:`OSError` of doing so (a full disk, a quota), if any, returned, not raised."""
+    failed: OSError | None = None
     for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(Exception):
+        try:
             stream.flush()
+        except OSError as exc:
+            failed = failed or exc
+        except Exception:  # a stream replaced by one that cannot flush: nothing to write out
+            pass
     with contextlib.suppress(Exception):
-        ctypes.CDLL(None).fflush(None)
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.fflush(None) != 0:
+            code = ctypes.get_errno()
+            failed = failed or OSError(code, os.strerror(code))
+    return failed
 
 
 @contextlib.contextmanager
 def _logged(workdir: Path) -> Iterator[None]:
     """Standard output and error of this process, Python's and every library's, in
-    ``workdir/evaluator.log`` while the context lasts."""
+    ``workdir/evaluator.log`` while the context lasts.
+
+    The log is k4opt's, not the evaluator's: where it cannot be opened (the evaluator is then
+    never called) or what was printed cannot be kept in it, the filesystem failed, which says
+    nothing about the candidate: an :class:`~k4opt.execution.errors.InfrastructureLossError`.
+    What the evaluator raises while the context lasts passes through as it is."""
+    path = workdir / LOG_NAME
+
+    def unkept(what: str, error: OSError) -> InfrastructureLossError:
+        return InfrastructureLossError(f"{path} {what}: {error.strerror or error}")
+
     _flush()
-    saved = os.dup(1), os.dup(2)
     try:
-        with (workdir / LOG_NAME).open("ab") as log:
+        saved = os.dup(1), os.dup(2)
+    except OSError as exc:
+        raise unkept("cannot be written to", exc) from None
+    try:
+        try:
+            log = path.open("ab")
+        except OSError as exc:
+            raise unkept("cannot be opened", exc) from None
+        returned = False
+        try:
             os.dup2(log.fileno(), 1)
             os.dup2(log.fileno(), 2)
+            yield
+            returned = True
+        finally:
+            unflushed = _flush()
+            os.dup2(saved[0], 1)
+            os.dup2(saved[1], 2)
             try:
-                yield
-            finally:
-                _flush()
-                os.dup2(saved[0], 1)
-                os.dup2(saved[1], 2)
+                log.close()
+            except OSError as exc:
+                unflushed = unflushed or exc
+            # what it printed is not all there (a full disk, a quota); unless it returned, what
+            # the evaluator raised is what is said
+            if returned and unflushed is not None:
+                raise unkept("could not be written", unflushed) from None
     finally:
         os.close(saved[0])
         os.close(saved[1])
@@ -400,4 +445,10 @@ def main(argv: Sequence[str]) -> int:
         with Connection(fd) as connection:
             return serve(connection, refused)
     except Cancelled:
-        return 128 + signal.SIGTERM
+        # unwound: what its task started is stopped. It now ends as the signal ends a process,
+        # so that its status says a signal ended it, never an exit status of its own: whoever
+        # waits for it tells a worker stopped from outside from one whose code exited
+        _flush()
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return 128 + signal.SIGTERM  # pragma: no cover - ended by the signal above

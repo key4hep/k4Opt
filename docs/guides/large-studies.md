@@ -53,7 +53,9 @@ events, seed, files, programs and software. See [Reuse](../concepts/reuse.md).
 
 ## Resume
 
-A study that was interrupted (Ctrl-C, a closed session, a crash) continues where it stopped:
+A study that was interrupted (Ctrl-C, a closed session, a crash) continues where it stopped. The
+trials that had no result yet are evaluated again, with the same values and events, before any new
+one:
 
 ```bash
 k4opt optimize STUDY --resume --output runs/my-study
@@ -63,6 +65,9 @@ k4opt optimize STUDY --resume --trials 60 --output runs/my-study   # also: run t
 A study resumes only with exactly what it was made with: the same problem, study, evaluator code,
 input files and software. Otherwise it refuses and says what changed. Start a new study for a
 changed setup, and use `--reuse` to keep what still applies.
+
+A candidate that may hang needs a `timeout` in the problem: otherwise it is evaluated again after
+every resume, since stopping it is no verdict on it.
 
 The same holds while a study runs: if its software changes, it stops. Do not install packages
 into its Python environment, or run tools from that environment that write into it, until the

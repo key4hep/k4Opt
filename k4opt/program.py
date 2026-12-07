@@ -26,10 +26,12 @@ does nor how it ends: its exit status, its signal and its peak memory are its ow
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import math
 import os
 import resource
+import select
 import shutil
 import signal
 import subprocess
@@ -42,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_file, is_io_failure
 from k4opt.jsonio import write_json
 
 LOG_TAIL = 15
@@ -123,6 +125,12 @@ class ProgramRun:
     the process got that far. ``peak_memory_bytes`` is the largest peak resident memory of the
     program and of the processes it started and waited for, each on its own (``None`` if it is
     not known: the program did not end by itself, or the system does not say).
+
+    ``infrastructure`` tells the errors of the machine from those of the program: it is true
+    when the program never ran (it was not found, could not be started, its logs could not be
+    opened) or when what it left could not be kept (its command could not be recorded). Such an
+    ``error`` says nothing about what the program was given. A program that ran and exited with
+    a status of its own, or ran out of its time, is the program's: ``infrastructure`` is false.
     """
 
     argv: tuple[str, ...]
@@ -135,12 +143,13 @@ class ProgramRun:
     peak_memory_bytes: int | None = None
     observed: Observation = "none"
     trace: Path | None = None
+    infrastructure: bool = False
 
     @property
     def files(self) -> dict[str, Path]:
         """The existing files of the run, by role: ``stdout``, ``stderr`` and ``command``."""
         roles = {"stdout": self.stdout, "stderr": self.stderr, "command": self.command}
-        return {role: path for role, path in roles.items() if path.is_file()}
+        return {role: path for role, path in roles.items() if is_file(path)}
 
 
 def locate(name: str) -> Path | None:
@@ -153,8 +162,10 @@ def locate(name: str) -> Path | None:
 def identify(executable: Path) -> dict[str, object] | None:
     """What identifies ``executable``: its ``path``, ``bytes`` and ``sha256``, and the
     ``interpreter`` that runs it, identified alike (``None`` for a program that is no script);
-    ``None`` if it cannot be read, or its interpreter cannot be found or read: what would run
-    is then not known.
+    ``None`` if it is not there to read, or its interpreter cannot be found or is not there: what
+    would run is then not known; so does one its mode refuses to read. Raises the :class:`OSError`
+    of a filesystem that cannot give one of them now (an I/O error, a stale handle,
+    :func:`~k4opt.errors.is_io_failure`): that is no program that changed.
 
     ddsim and k4run are scripts that ``#!/usr/bin/env python3`` runs in the first interpreter on
     ``PATH``: that interpreter, not ``PATH`` itself, is what ``PATH`` decides for them. It keeps
@@ -165,7 +176,9 @@ def identify(executable: Path) -> dict[str, object] | None:
         return None
     try:
         interpreter = _interpreter(executable)
-    except OSError:
+    except OSError as exc:
+        if _unreadable_now(exc):
+            raise  # not read now: no #! line that names nothing
         return None
     if interpreter is None:
         return {**found, "interpreter": None}
@@ -181,9 +194,23 @@ def _file_identity(path: Path) -> dict[str, object] | None:
             for block in iter(lambda: handle.read(1 << 20), b""):
                 digest.update(block)
                 size += len(block)
-    except OSError:
+    except OSError as exc:
+        if _unreadable_now(exc):  # there, and not given now: no program that went
+            raise
         return None
     return {"path": str(path), "bytes": size, "sha256": digest.hexdigest()}
+
+
+def _unreadable_now(error: OSError) -> bool:
+    """Whether ``error``, raised reading a program, is the filesystem failing to give it now (an
+    I/O error, a stale handle), not what the file is: gone, or one its mode refuses to read (a
+    program may be run and not read), which identifies nothing, and is no failure of the
+    machine's. A refusal that a token's end makes shows when the file is looked at too."""
+    return (
+        error.errno is not None
+        and is_io_failure(error)
+        and error.errno not in (errno.EACCES, errno.EPERM)
+    )
 
 
 def _interpreter(script: Path) -> Path | None:
@@ -214,6 +241,29 @@ def tail(path: Path) -> str:
     except OSError:
         return ""
     return "\n".join(line.rstrip("\r\n") for line in lines)
+
+
+CRASHES = frozenset(
+    {
+        signal.SIGSEGV,
+        signal.SIGABRT,
+        signal.SIGBUS,
+        signal.SIGFPE,
+        signal.SIGILL,
+        signal.SIGSYS,
+        signal.SIGTRAP,
+    }
+)
+"""The signals a process gets from its own fault: a crash of its code, which fails its task. Any
+other signal came from outside (the kernel out of memory, a batch system, a person), which says
+nothing about the candidate."""
+
+
+def crashed(status: int) -> bool:
+    """Whether a process that ended with ``status`` (as :class:`subprocess.Popen` gives it) ended
+    by itself: an exit status, or a crash signal (:data:`CRASHES`); not if a signal from outside
+    killed it."""
+    return status >= 0 or -status in CRASHES
 
 
 def ended(returncode: int) -> str:
@@ -287,15 +337,87 @@ def _observed(
     return [strace, *STRACE_OPTIONS, "-o", str(trace / "t"), "--", *argv], {}, "files"
 
 
+_NOT_RUN = (126, 127)
+"""The exit statuses of ``env`` (and of a shell) for a command it found but could not run, and
+for one it did not find: what a script started by ``#!/usr/bin/env NAME`` ends with when ``PATH``
+no longer finds its interpreter."""
+
+
+def _never_ran(
+    argv: Sequence[str], returncode: int, observed: Observation, trace: Path | None, stderr: Path
+) -> str | None:
+    """Why the program ``argv`` never ran although something ended with ``returncode`` in its
+    place, ``None`` if it ran, as far as can be told: ``strace`` that could not start it (it
+    says so first on ``stderr``, and its traces hold no program started), or ``env`` that finds
+    no interpreter for it now, or one that cannot be run. Then the status is the wrapper's, and
+    says nothing about what the program was given."""
+    if observed == "files" and trace is not None and not _traced_start(trace):
+        said = _first_line(stderr)
+        if os.path.basename(said.partition(":")[0]) == "strace":  # as it names itself
+            return f"it was not started under strace (exit status {returncode}): {said}"
+    if returncode in _NOT_RUN:
+        try:
+            interpreter = _interpreter(Path(argv[0]))
+        except OSError as exc:
+            return str(exc)
+        if interpreter is not None and not os.access(interpreter, os.X_OK):
+            return f"its interpreter {interpreter} cannot be run"
+    return None
+
+
+def _first_line(path: Path) -> str:
+    """The first line of the text file ``path``; empty if it cannot be read."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return handle.readline(4096).strip()
+    except OSError:
+        return ""
+
+
+def _traced_start(trace: Path) -> bool:
+    """Whether the traces ``strace`` left in ``trace`` hold a program that started: the first
+    call of the first process traced is the ``execve`` that made it the program. True if they
+    cannot be read: nothing then says it did not start."""
+    try:
+        for path in trace.iterdir():
+            with path.open("rb") as handle:
+                first = handle.readline(1 << 16).rstrip()
+            if first.startswith(b"execve(") and first.endswith(b"= 0"):
+                return True
+    except OSError:
+        return True
+    return False
+
+
 _LAUNCHER = Path(__file__).with_name("_launch.py")
 
+_READY = b"+"  # what the launcher reports before it becomes the program (k4opt._launch.READY)
 
-def _launched(argv: list[str], die_with_parent: bool) -> list[str]:
-    """``argv``, started so that it dies with the calling thread if ``die_with_parent`` (where
-    the system can do that: Linux)."""
-    if not die_with_parent or not sys.platform.startswith("linux"):
-        return argv
-    return [sys.executable, "-I", str(_LAUNCHER), str(os.getpid()), *argv]
+LAUNCH_LIMIT = 20.0
+"""How many seconds the launcher of a program that dies with its parent may take to become it
+(:func:`execute`): it starts a Python and calls ``exec``, which takes milliseconds. One that takes
+longer did not start the program, which is the machine's failure; the program's own time limit
+counts from when it runs, and a worker's backstop (30 s beyond it) leaves room for this."""
+
+
+def _launched(argv: list[str], report: int) -> list[str]:
+    """``argv``, started so that it dies with the calling thread (Linux), through a launcher that
+    says on the descriptor ``report`` whether it became the program."""
+    return [sys.executable, "-I", str(_LAUNCHER), str(os.getpid()), str(report), *argv]
+
+
+def _reported(report: int, deadline: float | None) -> bytes | None:
+    """What the launcher wrote on the pipe ``report`` until it closed its end (it became the
+    program, or ended); ``None`` if it did neither by ``deadline``."""
+    said = b""
+    while True:
+        left = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+        if not select.select([report], [], [], left)[0]:
+            return None
+        block = os.read(report, 4096)
+        if not block:
+            return said
+        said += block
 
 
 def _peak(usage: resource.struct_rusage | None) -> int | None:
@@ -352,32 +474,72 @@ def execute(
     ``started`` is told the id of that group as soon as it exists, and ``measured`` the peak
     resident memory in bytes of the program, and of the processes it started and waited for, once
     it ended by itself (where the system says). With ``die_with_parent`` the
-    program is killed when this thread ends, even by SIGKILL (on Linux; through a launcher that
-    fails the run, with the reason in ``stderr``, if the system refuses that).
+    program is killed when this thread ends, even by SIGKILL (on Linux, through a launcher:
+    :mod:`k4opt._launch`).
+
+    Raises :class:`OSError` if the program never ran: it could not be started, or its launcher
+    could not become it (the system refuses to tie it to this thread, its executable is gone or
+    cannot be run, the launcher itself did not get that far, or not within
+    :data:`LAUNCH_LIMIT`), which the launcher reports apart from its exit status, so that it is
+    never taken for the program's own. ``timeout`` counts from when the program runs.
     """
-    with subprocess.Popen(
-        _launched(argv, die_with_parent),
-        cwd=cwd,
-        env={**os.environ, **(added or {})},
-        stdin=subprocess.DEVNULL,
-        stdout=stdout,
-        stderr=stderr,
-        process_group=0,
-    ) as process:
+    report = theirs = None
+    if die_with_parent and sys.platform.startswith("linux"):
+        report, theirs = os.pipe()
+        argv = _launched(argv, theirs)
+    try:
         try:
-            if started is not None:
-                started(process.pid)  # the leader of its own group: the group's id
-            returncode, peak = _reap(process, timeout)
-            if measured is not None and peak is not None:
-                measured(peak)
-            return returncode
-        except BaseException as exc:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            if isinstance(exc, subprocess.TimeoutExpired):
-                return None
-            raise
+            process = subprocess.Popen(
+                argv,
+                cwd=cwd,
+                env={**os.environ, **(added or {})},
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                process_group=0,
+                pass_fds=() if theirs is None else (theirs,),
+            )
+        finally:
+            if theirs is not None:
+                os.close(theirs)  # the launcher's end: the report ends once it closed its own
+        with process:
+            try:
+                if started is not None:
+                    started(process.pid)  # the leader of its own group: the group's id
+                if report is not None:
+                    # the program's time starts once it runs: a launcher that stalls before (a
+                    # Python that a slow filesystem keeps from starting) is no program that ran
+                    # out of its time, and says nothing about what it was given
+                    said = _reported(report, time.monotonic() + LAUNCH_LIMIT)
+                    if said is None:
+                        raise OSError(
+                            f"its launcher did not get to start it within {LAUNCH_LIMIT:g} s"
+                        )
+                    _check_launched(said)
+                returncode, peak = _reap(process, timeout)
+                if measured is not None and peak is not None:
+                    measured(peak)
+                return returncode
+            except BaseException as exc:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    return None
+                raise
+    finally:
+        if report is not None:
+            os.close(report)
+
+
+def _check_launched(said: bytes) -> None:
+    """Raise :class:`OSError` unless the launcher's report ``said`` that it became the program
+    (:func:`_reported`): the program never ran, which its exit status could not tell."""
+    if said == _READY:
+        return
+    if not said:
+        raise OSError("its launcher ended before it started it")
+    raise OSError(said.removeprefix(_READY).decode(errors="replace"))
 
 
 def run(
@@ -412,12 +574,13 @@ def run(
     stdout, stderr, command = (workdir / logs[role] for role in LOG_ROLES)
     here = workdir if cwd is None else cwd
 
-    def made(argv: tuple[str, ...], returncode: int | None, error: str | None) -> ProgramRun:
-        return ProgramRun(argv, here, returncode, stdout, stderr, command, error)
+    def unstarted(argv: tuple[str, ...], error: str) -> ProgramRun:
+        """It never ran: the machine's doing, which says nothing about what it was given."""
+        return ProgramRun(argv, here, None, stdout, stderr, command, error, infrastructure=True)
 
     found = str(executable) if executable is not None else shutil.which(name)
     if found is None:
-        return made((), None, f"{name} not found on PATH (is the Key4hep environment set up?)")
+        return unstarted((), f"{name} not found on PATH (is the Key4hep environment set up?)")
     argv = (os.path.abspath(found), *arguments)
     trace: Path | None = None
     if observe != "none":
@@ -448,8 +611,15 @@ def run(
     except OSError as exc:
         if trace is not None:
             shutil.rmtree(trace, ignore_errors=True)
-        return made(argv, None, f"{name} could not be started: {exc}")
-    error = None
+        return unstarted(argv, f"{name} could not be started: {exc}")
+    hidden = None
+    if returncode is not None and returncode != 0:
+        hidden = _never_ran(argv, returncode, observed, trace, stderr)
+    if hidden is not None:
+        if trace is not None:
+            shutil.rmtree(trace, ignore_errors=True)
+        return unstarted(argv, f"{name} could not be started: {hidden}")
+    error, unkept = None, False
     if returncode is None:
         error = f"{name} ran longer than {timeout:g} s and was killed (logs in {workdir}):\n"
         error += tail(stderr)
@@ -474,4 +644,7 @@ def run(
     except OSError as exc:
         failure = f"cannot record {name} command in {command}: {exc}"
         error = failure if error is None else f"{error}\n{failure}"
-    return ProgramRun(argv, here, returncode, stdout, stderr, command, error, peak, observed, trace)
+        unkept = True  # it ran, but what it left cannot be kept: the filesystem's doing
+    return ProgramRun(
+        argv, here, returncode, stdout, stderr, command, error, peak, observed, trace, unkept
+    )

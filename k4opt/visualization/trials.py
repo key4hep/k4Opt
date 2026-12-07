@@ -8,7 +8,8 @@ or ``parameter:<name>``. A trial is drawn when it has a value on both axes, as o
   objective and limit, whichever two axes are shown;
 * **feasible**, dominated by a trial on the front;
 * **infeasible**: valid, but a limit is violated (the hover says which, and by how much);
-* **no result**: invalid, failed, rejected, interrupted, an error or running; such a trial has
+* **no result**: invalid, failed, rejected, malformed, unscored, an error or running; such a trial
+  has
   no objective value, so it appears only where both axes are parameters.
 
 Every other trial is counted below the plot, by outcome. When the axes are exactly the two

@@ -14,3 +14,9 @@ Environment variables can be used in data paths of a problem (`$CLDCONFIG/share/
 k4opt records the software of every run: the stack's build, the system, and a hash of every
 environment variable that can affect a result. `k4opt software show` prints what it sees in the
 current shell, and the id a study made there would record.
+
+Credentials are never part of it, nor recorded anywhere: `KRB5CCNAME`, `X509_USER_PROXY`,
+`X509_USER_CERT`, `X509_USER_KEY`, `BEARER_TOKEN`, `BEARER_TOKEN_FILE`, and any variable whose name
+ends in a word like `TOKEN`, `PASSWORD`, `SECRET` or `API_KEY`. Every other variable counts,
+including thread settings such as `OMP_NUM_THREADS`: two shells that differ in one run different
+software.

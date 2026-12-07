@@ -3,6 +3,7 @@ out, and when it no longer holds."""
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -752,6 +753,77 @@ def test_the_same_run_makes_the_same_footprint_file(tmp_path: Path) -> None:
         )
         made.append(summary["footprint"])
     assert made[0] == made[1]
+
+
+def test_an_input_the_filesystem_cannot_identify_when_the_run_ended_is_no_input_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the stage ran, and read a calibration file that k4opt cannot identify now (an I/O error):
+    # not "could not be identified", which a stage's record takes for an input that changed
+    # while it ran, a failed stage. The filesystem's error is raised, which the task's boundary
+    # takes for the machine's failure
+    file = tmp_path / "calibration.root"
+    file.write_text("x")
+    stat = os.stat
+
+    def failing(path: object, *args: object, **more: object) -> os.stat_result:
+        if os.fspath(path) == str(file):  # type: ignore[call-overload]
+            raise OSError(errno.EIO, "Input/output error", str(file))
+        return stat(path, *args, **more)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        raw = traces(tmp_path / "raw", opened(file))
+        with pytest.raises(OSError, match="Input/output error"):
+            observe(raw, "files", directory=tmp_path, own=[])
+    file.unlink()  # went: the stage's own doing, recorded as not identified
+    summary, _, _ = observe(
+        traces(tmp_path / "raw", opened(file)), "files", directory=tmp_path, own=[]
+    )
+    assert summary["undeclared"] == {str(file): None}
+
+
+def test_a_footprint_the_filesystem_cannot_write_is_the_machine_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = traces(tmp_path / "raw", opened("/usr/bin/true"))
+
+    def full(self: Path, data: bytes) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    with pytest.raises(OSError, match="No space left on device"):
+        observe(raw, "files", directory=tmp_path, own=[])
+
+
+def test_a_file_on_cvmfs_is_its_content_key_and_one_cvmfs_cannot_give_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # an unchanged file on CVMFS took another identity (its bytes) where CVMFS failed to give
+    # its key, which read as an input that changed. Only a file without the key falls back
+    from k4opt.software import observe as observing
+
+    monkeypatch.setattr(observing, "_CVMFS", f"{tmp_path}/")
+    file = tmp_path / "libDD4hep.so"
+    file.write_bytes(b"ELF")
+    keys: dict[str, Exception | bytes] = {"user.hash": b"a1b2"}
+
+    def getxattr(path: object, key: str) -> bytes:
+        value = keys.get(key, OSError(errno.ENODATA, "No data available"))
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(observing.os, "getxattr", getxattr)
+    then = identity(str(file))
+    assert then is not None and then.startswith("cvmfs:")
+    keys["user.hash"] = OSError(errno.EIO, "Input/output error")
+    with pytest.raises(OSError, match="Input/output error"):
+        identity(str(file))
+    with pytest.raises(OSError, match="Input/output error"):
+        changed_inputs({str(file): then})
+    keys.clear()  # a mount that keeps no keys: the file is read
+    assert str(identity(str(file))).startswith("sha256:")
 
 
 def test_a_run_not_observed_says_so_and_keeps_nothing(tmp_path: Path) -> None:

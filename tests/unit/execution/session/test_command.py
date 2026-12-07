@@ -21,6 +21,7 @@ from k4opt.evaluation import (
     result_from,
 )
 from k4opt.execution import RunError
+from k4opt.execution.errors import UnfencedLossError
 from k4opt.geometry import GeometrySource
 from k4opt.optimization import load_study
 from k4opt.optimization._evaluate import preview
@@ -599,7 +600,7 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
     assert outcome.summary["geometry"]["elapsed_seconds"] == 100.0  # type: ignore[index]
 
 
-def test_an_unwritable_evaluator_directory_is_a_recorded_failure(
+def test_an_unwritable_evaluator_directory_is_no_failure_of_the_candidate(
     tmp_path: Path,
     problem_file: Path,
     fake: simulation.FakeDdsim,
@@ -614,12 +615,11 @@ def test_an_unwritable_evaluator_directory_is_a_recorded_failure(
         mkdir(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "mkdir", denied)
-    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
-    assert outcome.candidate.status == "failed"
-    assert "cannot create evaluator directory" in outcome.candidate.message
-    assert outcome.summary_path.is_file()
-    (evaluation,) = outcome.summary["samples"]["gamma"]["evaluations"].values()  # type: ignore[index]
-    assert evaluation["workdir"] is None  # it was not called
+    # the evaluator was never called: where it was to write cannot be written, which is the run
+    # directory's failure. No record says the candidate failed
+    with pytest.raises(UnfencedLossError, match="cannot create evaluator directory"):
+        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    assert not (tmp_path / "a" / "summary.json").exists()
 
 
 def test_the_command_observes_as_it_is_told(

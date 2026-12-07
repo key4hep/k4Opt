@@ -17,8 +17,11 @@ where it runs. Its record is then checked and published (:mod:`k4opt.execution._
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
+import stat
 import time
 import uuid
 import weakref
@@ -26,8 +29,9 @@ from collections.abc import Callable, Collection, Generator, Iterable, Iterator,
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
-from typing import Literal
+from typing import Any
 
+from k4opt.errors import is_dir, is_file, is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
@@ -35,7 +39,8 @@ from k4opt.evaluation import (
     Scalar,
 )
 from k4opt.evaluation import with_defaults as evaluator_settings
-from k4opt.execution._attempts import Owner, forget_accepted
+from k4opt.execution import _where
+from k4opt.execution._attempts import Authority, Owner, forget_accepted
 from k4opt.execution._backends import Backend, InlineBackend
 from k4opt.execution._baseline import (
     Baseline,
@@ -43,15 +48,14 @@ from k4opt.execution._baseline import (
     candidate_reads,
     recorded_footprint,
 )
+from k4opt.execution._batch import BatchBackend
 from k4opt.execution._binding import (
     Implementations,
     _bind_problem,
     _Binding,
     _context,
     implementations_of,
-    task_cpus,
 )
-from k4opt.execution._cpus import AUTO, INLINE, usable_cpus, usable_memory
 from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
@@ -63,9 +67,16 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    LostError,
+    ProvenanceError,
+    RunError,
+    UnfencedLossError,
+    as_loss,
+)
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
-from k4opt.geometry import Override
+from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
 from k4opt.hashing import readable_identity
@@ -119,7 +130,14 @@ def _supplied(
         if stage not in STAGE_TYPES:
             raise RunError(f"input {label!r}: unknown stage; use {', '.join(STAGE_TYPES)}")
         path = Path(os.path.abspath(Path(given).expanduser()))
-        if not path.is_file():
+        try:
+            there = is_file(path)
+        except OSError as exc:  # the filesystem cannot say: no verdict on the file
+            raise RunError(
+                f"input {label}={os.fspath(given)}: {path} cannot be looked at now "
+                f"({exc.strerror or exc}); evaluate once it can"
+            ) from exc
+        if not there:
             raise RunError(f"input {label}={os.fspath(given)}: {path} is not a file")
         supplied[stage_task(stage, sample)] = path
     return supplied
@@ -138,7 +156,7 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path
     for evaluator, data in binding.data.items():  # what evaluators read beyond the stages
         for name, path in data.items():
             label = f"evaluators.{evaluator}.data.{name}"
-            if path.is_dir():
+            if is_dir(path):  # a filesystem that cannot say raises: nothing came or went
                 named |= {f"{label}/{inner}": file for inner, file in job_files(path).items()}
             else:
                 named[label] = path
@@ -249,6 +267,23 @@ class Evaluations:
         self.close()
 
 
+def _kept_record(run: Path) -> Mapping[str, Any]:
+    """The record of ``run``, a trial the resumed study kept (:meth:`EvaluationSession.reuse`).
+    Raises :class:`~k4opt.execution.RunError` if it cannot be read now, or holds no record: a
+    trial left out would leave what it read unchecked, and unwatched from now on."""
+    try:
+        summary = json.loads((run / SUMMARY_NAME).read_bytes())
+    except OSError as exc:
+        raise RunError(
+            f"the record in {run} cannot be read now ({exc.strerror or exc}); resume once it can"
+        ) from exc
+    except ValueError:
+        summary = None
+    if not isinstance(summary, Mapping):
+        raise RunError(f"{run / SUMMARY_NAME} holds no record of a trial of the study it resumes")
+    return summary
+
+
 def _study_inputs(
     runs: Iterable[Path], local: Sequence[Local]
 ) -> tuple[dict[str, Json], set[tuple[str, str]], set[str]]:
@@ -265,12 +300,7 @@ def _study_inputs(
     made: set[str] = set()
     checked: set[Path] = set()  # a footprint many trials reused is read once
     for run in runs:
-        try:
-            summary = json.loads((run / SUMMARY_NAME).read_bytes())
-        except (OSError, ValueError):
-            continue  # a record that cannot be read reuses nothing either
-        if not isinstance(summary, Mapping):
-            continue
+        summary = _kept_record(run)
         for stage, (file, sha256) in recorded_footprints(summary).items():
             # relative to the run: its own, or that of a trial of the study whose output it
             # reused; an absolute file is the one another study made
@@ -321,11 +351,8 @@ def _study_geometry(
     externals: dict[str, tuple[Mapping[str, Json], str]] = {}
     added: dict[str, tuple[str, str]] = {}
     for run in runs:
-        try:  # read and checked as the study opened
-            summary = json.loads((run / SUMMARY_NAME).read_bytes())
-        except (OSError, ValueError):
-            continue
-        geometry = summary.get("geometry") if isinstance(summary, Mapping) else None
+        summary = _kept_record(run)
+        geometry = summary.get("geometry")
         if not isinstance(geometry, Mapping) or geometry.get("status") != DONE:
             continue  # a geometry that was not made read nothing
         reads, files = geometry.get("candidate_externals"), geometry.get("candidate_files")
@@ -404,6 +431,7 @@ class EvaluationSession:
 
     __slots__ = (
         "__weakref__",
+        "_authority",
         "_backend",
         "_baseline",
         "_binding",
@@ -412,6 +440,7 @@ class EvaluationSession:
         "_execution",
         "_inputs",
         "_open",
+        "_owner",
         "_reuse",
         "_warnings",
     )
@@ -422,7 +451,7 @@ class EvaluationSession:
         binding: _Binding,
         inputs: Mapping[TaskId, Path],
         warnings: tuple[str, ...],
-        workers: int | None = None,
+        workers: _where.Where = None,
         dry_runs: DryRuns | None = None,
         observe: Observation = "none",
     ) -> None:
@@ -440,27 +469,22 @@ class EvaluationSession:
             observe=observe,
             local=baseline.software.local,
         )
-        execution: dict[str, Json] = {"backend": "inline"}
-        if workers is not None:
-            execution = {"backend": "process", "workers": workers}
-        self._execution: Mapping[str, Json] = FrozenMap(execution)
+        self._execution = _where.recorded(workers)
         self._open: Evaluations | None = None
+        # who the session works for (:meth:`owned`), and over which run directories
+        self._authority: Authority | None = None
+        self._owner: str | None = None
         # observing files, a stage whose edits were not shown to be read is not reused either
         self._reuse = Reuse(verified=observe == "files")
-        self._backend: ProcessBackend | None = None
+        self._backend: ProcessBackend | BatchBackend | None = None
         if workers is not None:  # one worker started at once: one that cannot work refuses here
             environment = baseline.process["environment"]
             assert isinstance(environment, Mapping)
             described = session_spec(
                 self._context, binding.evaluations, environment, baseline.software
             )
-            backend = self._backend = ProcessBackend(described, workers)
+            backend = self._backend = _where.started(workers, described, self._context, binding)
             weakref.finalize(self, backend.close)  # a backstop: close() stops the workers
-            try:
-                backend.start()
-            except BaseException:
-                backend.close()
-                raise
 
     @classmethod
     def open(
@@ -474,7 +498,7 @@ class EvaluationSession:
         domains: Mapping[str, Domain] | None = None,
         fixed: Mapping[str, Scalar] | None = None,
         inputs: Mapping[str, str | os.PathLike[str]] | None = None,
-        workers: int | Literal["auto", "inline"] = "inline",
+        workers: _where.Workers = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
         """Load the problem file ``problem_path`` to evaluate its candidates.
@@ -506,7 +530,10 @@ class EvaluationSession:
         kill of an evaluator fails its task, not the session. Workers load the implementations again
         by their references, so they must be loaded by :func:`~k4opt.evaluation.load_evaluator` (a
         :class:`~k4opt.execution.RunError` otherwise, never a fallback to ``"inline"``); one worker
-        is started and checked now. ``"auto"`` is as many workers as the processors this process may
+        is started and checked now. A :class:`~k4opt.execution.batch.Batch` runs each task that
+        writes files as a job of a batch system, in the environment its recipe makes, checked here
+        first; jobs are submitted only while the session is :meth:`owned`. ``"auto"`` is as many
+        workers as the processors this process may
         use (its affinity, at most its cgroup's quota). A simulation on several threads
         (``numberOfThreads``) holds as many workers while it runs. Each evaluator class's ``check``
         is still called in this process, without a time limit, before anything of its candidate is
@@ -528,7 +555,7 @@ class EvaluationSession:
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
         path = Path(problem_path).expanduser()  # expanded once: loaded and recorded alike
-        count, usable = _workers(workers), usable_cpus()
+        where = _where.settled(workers)
         observed, unobserved = _observation(observe)
         problem = resolve_problem(path, root)
         spec = problem.spec
@@ -563,25 +590,8 @@ class EvaluationSession:
         except BaseException:
             runs.close()
             raise
-        crowded = []  # of how the session runs, or what it is given: no summary keeps these
-        slots = 1 if count is None else count
-        for task in binding.plan.tasks:
-            cpus = task_cpus(binding.contexts, task)
-            beyond = f"more than the {usable} processors this process may use"
-            if count is not None and cpus > count:
-                crowded.append(
-                    f"{task.id.label} simulates with {cpus} threads, more than the {count} "
-                    f"worker(s) of the session: it runs alone, on {cpus} processors"
-                    + ("" if cpus <= usable else f", {beyond}")
-                )
-            elif cpus > usable:  # within the workers, which are then too many themselves
-                crowded.append(f"{task.id.label} simulates with {cpus} threads, {beyond}")
-        if slots > usable:
-            crowded.append(
-                f"{slots} workers, more than the {usable} processors this process may use: tasks "
-                "will share processors"
-            )
-        crowded += _memory_warning(binding, count)
+        # of how the session runs, or what it is given: no summary keeps these
+        crowded = _where.crowding(binding, where)
         if supplied:
             crowded.append(
                 f"supplied {', '.join(sorted(task.label for task in supplied))}: each file is "
@@ -606,7 +616,7 @@ class EvaluationSession:
         if unobserved is not None:
             crowded.append(unobserved)
         warned = (*binding.warnings, *crowded)
-        return cls(baseline, binding, supplied, warned, count, runs, observed)
+        return cls(baseline, binding, supplied, warned, where, runs, observed)
 
     @property
     def spec(self) -> ProblemSpec:
@@ -751,14 +761,28 @@ class EvaluationSession:
         runs: list[Path] = []
         for given in directories:
             path = Path(os.path.abspath(Path(given).expanduser()))
-            if not path.is_dir():
+            try:
+                there = is_dir(path)
+            except OSError as exc:  # the filesystem cannot say: no verdict on the directory
+                raise RunError(
+                    f"reuse {os.fspath(given)}: {path} cannot be looked at now "
+                    f"({exc.strerror or exc}); try again once it can"
+                ) from exc
+            if not there:
                 raise RunError(f"reuse {os.fspath(given)}: {path} is no directory")
             if not resumed:
                 runs += run_directories(path)
-            elif is_run(path / SUMMARY_NAME):
-                runs.append(path)
             else:
-                raise RunError(f"{path} holds no record of a trial of the study it resumes")
+                try:  # a trial the study kept with its record: no "none" from a failing look
+                    held = is_run(path / SUMMARY_NAME, strict=True)
+                except OSError as exc:
+                    raise RunError(
+                        f"the record in {path} cannot be looked at now ({exc.strerror or exc}); "
+                        "resume once it can"
+                    ) from exc
+                if not held:
+                    raise RunError(f"{path} holds no record of a trial of the study it resumes")
+                runs.append(path)
         if resumed:
             local = self._baseline.software.local
             inputs, looked, made = _study_inputs(runs, local)
@@ -895,6 +919,36 @@ class EvaluationSession:
         self._open = evaluations
         return evaluations
 
+    @contextlib.contextmanager
+    def owned(self, authority: Authority | None, owner: str) -> Iterator[None]:
+        """Evaluate, while the context lasts, for ``owner`` (a study's id), under ``authority``
+        (the study's lock, held): the one coordinator of the run directories below
+        ``authority.directory``, which takes over one that a coordinator of this host that no
+        longer runs left owned (:class:`~k4opt.execution._attempts.Owner`). Nothing else gives a
+        session that right: a request ``again`` only evaluates into a directory an earlier
+        evaluation left. Raises :class:`RunError` for an authority not held, or a session owned
+        already."""
+        if authority is not None and not authority.held:
+            raise RunError(f"{authority.directory} is not held: the session cannot own it")
+        if self._owner is not None:
+            raise RunError("the session is owned already")
+        batch = self._backend if isinstance(self._backend, BatchBackend) else None
+        if batch is not None:  # the jobs a dead coordinator of the owner left: removed first
+            batch.own(owner)
+        self._authority, self._owner = authority, owner
+        try:
+            yield
+        except BaseException:
+            if batch is not None:
+                with contextlib.suppress(Exception):  # what stopped it is what is said
+                    batch.disown()
+            raise
+        else:
+            if batch is not None:  # every job of the owner removed before its lock is released
+                batch.disown()
+        finally:
+            self._authority = self._owner = None
+
     def close(self) -> None:
         """Stop whatever an open :meth:`evaluate_each` still runs, and the session's worker
         processes; a later evaluation starts new ones."""
@@ -939,7 +993,7 @@ class EvaluationSession:
             try:
                 run = self._start(request, {run.workspace.root for run in runs.values()})
                 if run.prepared is not None:  # owned before any of its tasks is handed out
-                    owners[run.workspace.id] = _own(run, request.again)
+                    owners[run.workspace.id] = _own(run, request.again, self._authority)
                 return run
             except Exception as exc:  # before anything was created
                 return _Run(Workspace("", None), None, error=exc, request=request)
@@ -959,11 +1013,16 @@ class EvaluationSession:
             sign=self._sign,
             reuse=self._reuse,
         )
+        # the candidates whose evaluation was lost, by workspace: one that reused a stage of
+        # theirs is lost with them, not refused
+        lost: dict[str, LostError] = {}
         try:
             for run in driven:
                 request = run.request
                 assert isinstance(request, RunRequest)
                 if run.error is not None:
+                    if isinstance(run.error, LostError):
+                        lost[run.workspace.id] = run.error
                     release(run)
                     yield request, run.error
                     continue
@@ -971,9 +1030,15 @@ class EvaluationSession:
                     yield request, run.rejected
                     continue
                 try:
-                    self._check_relied(run)
+                    self._check_relied(run, lost)
                     outcome = publish(run, self._baseline, self._execution)
-                except Exception as exc:
+                except Exception as raised:
+                    # k4opt's own work, all of it: a machine or a filesystem that fails it (the
+                    # geometry's files read again, the record written) is a loss, never an error
+                    # that would end the candidate's trial
+                    exc = as_loss(raised, f"the record of the candidate in {run.workspace.root}")
+                    if isinstance(exc, LostError):
+                        lost[run.workspace.id] = exc
                     self._reuse.withdraw(run.workspace.id)  # no record says where they come from
                     release(run)
                     yield request, exc
@@ -989,10 +1054,21 @@ class EvaluationSession:
             if backend is not self._backend:  # the session's workers serve its next evaluation
                 backend.close()
 
-    def _check_relied(self, run: _Run) -> None:
+    def _check_relied(self, run: _Run, lost: Mapping[str, LostError]) -> None:
         """Raise :class:`ProvenanceError` if ``run`` reused the output of another candidate of
-        this session that was not published: its record would name one that does not exist."""
+        this session that was not published: its record would name one that does not exist. If
+        that candidate's evaluation was ``lost``, so is this one's, in the same way
+        (:class:`~k4opt.execution.errors.LostError`): what stopped the other says nothing about
+        either, and whoever asked for this one evaluates it again."""
         missing = sorted(record for record in run.relies if not self._reuse.is_published(record))
+        gone = [record for record in missing if record in lost]
+        if gone:
+            first = lost[gone[0]]
+            raise type(first)(
+                f"a stage reused the output of the candidate(s) {', '.join(gone)}, whose "
+                f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (in "
+                f"{run.workspace.root}, which has no {SUMMARY_NAME})"
+            )
         if missing:
             raise ProvenanceError(
                 f"a stage reused the output of the candidate(s) {', '.join(missing)}, which were "
@@ -1023,10 +1099,13 @@ class EvaluationSession:
         # never inside the geometry it copies: refused before anything is made, an interrupted
         # evaluation's directory too
         source = self._baseline.problem.source.root
-        if request.again:
-            check_outside_source(source, run_dir / GEOMETRY.name)
-        else:
-            check_output_location(source, run_dir / GEOMETRY.name)
+        try:
+            if request.again:
+                check_outside_source(source, run_dir / GEOMETRY.name)
+            else:
+                check_output_location(source, run_dir / GEOMETRY.name)
+        except OSError as exc:  # whether it is there, or where it leads, cannot be said now
+            raise as_loss(exc, f"output {run_dir / GEOMETRY.name} cannot be looked at") from exc
         return _Run(
             Workspace(str(uuid.uuid4()), run_dir),
             prepared,
@@ -1147,7 +1226,10 @@ class EvaluationSession:
         _same_metrics(self._binding, configuration)
         # first: a file that is gone changed, more than it is missing; a local build's files are
         # looked at before the record, which a change refuses
-        self._baseline.verify(local=False)
+        try:
+            self._baseline.verify(local=False)
+        except (OSError, GeometryIOError) as exc:  # nothing could be checked: no verdict
+            raise as_loss(exc, "what the session evaluates with") from exc
         prepared = _preflight(self._binding, configuration, self._dry_runs, judging)
         if isinstance(prepared, Rejected):
             return values, key, prepared, []
@@ -1182,51 +1264,78 @@ def _same_metrics(binding: _Binding, configuration: Configuration) -> None:
 
 _END = object()  # what the requests give once there are none left; no request is it
 
-PROGRAM_MEMORY = 2 * 1024**3
-"""What k4opt expects one task that runs a program of the stack (ddsim, k4run) to take at its
-peak, in bytes, for :func:`_memory_warning`: CLD's simulation and reconstruction peak at
-1.3 to 1.6 GiB."""
 
-
-def _memory_warning(binding: _Binding, workers: int | None) -> list[str]:
-    """Why the session's workers may not fit in the memory this process may use, if they may
-    not: as many programs of the stack (ddsim, k4run) at once as there are workers, each of
-    :data:`PROGRAM_MEMORY`. k4opt reserves and limits no memory; a program the kernel kills for
-    want of it fails its stage."""
-    runs = any(task.given is None for task in binding.plan.of(Kind.STAGE))
-    memory = usable_memory()
-    if workers is None or not runs or memory is None:
-        return []
-    expected = workers * PROGRAM_MEMORY
-    if expected <= memory:
-        return []
-    return [
-        f"{workers} workers may run {workers} programs of the stack (ddsim, k4run) at once, about "
-        f"{expected / 1024**3:.0f} GiB at {PROGRAM_MEMORY / 1024**3:.0f} GiB each, more than the "
-        f"{memory / 1024**3:.1f} GiB this process may use: a program the kernel kills for "
-        "memory fails its stage; fewer --workers?"
-    ]
-
-
-def _own(run: _Run, again: bool) -> Owner:
+def _own(run: _Run, again: bool, authority: Authority | None) -> Owner:
     """Own the run directory of ``run`` (:class:`~k4opt.execution._attempts.Owner`), created now
     unless ``again``: then what an earlier evaluation there accepted is forgotten, and each task
-    names the attempt of this one it ends with, or none."""
+    names the attempt of this one it ends with, or none; under ``authority``, one a coordinator of
+    this host that no longer runs left owned is taken over.
+
+    Where the filesystem fails any of it, nothing of the candidate ran: an
+    :class:`~k4opt.execution.errors.UnfencedLossError`, never an error of the candidate's, so that
+    whoever asked for it evaluates it again, under its number, once the directory can be written."""
     root = run.workspace.root
     assert root is not None
     assert run.prepared is not None
     owner = Owner(root, run.workspace.id)
-    owner.acquire(again)
-    if again:
-        try:
+    try:
+        owner.acquire(again, authority)
+        if again:
             # checked again now that no other coordinator can publish one here
-            if (root / SUMMARY_NAME).exists():
+            if _there(root / SUMMARY_NAME):
                 raise RunError(f"output {root} holds a record already; choose a new directory")
             forget_accepted(root, run.prepared.plan)
-        except BaseException:
-            owner.release()
-            raise
+    except OSError as exc:
+        owner.release()
+        raise UnfencedLossError(
+            f"what an earlier evaluation left in {root} could not be taken over: "
+            f"{exc.strerror or exc}" + (f" ({exc.filename})" if exc.filename else "")
+        ) from None
+    except BaseException:
+        owner.release()
+        raise
     return owner
+
+
+def _there(path: Path) -> bool:
+    """Whether ``path`` exists; raises :class:`OSError` if the filesystem cannot say
+    (:meth:`~pathlib.Path.exists` would answer that it does not)."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _status(path: Path, *, follow: bool = False, refused: bool = False) -> os.stat_result | None:
+    """What is at ``path`` (``follow``: where a link there leads), ``None`` if nothing is (or,
+    with ``refused``, if looking is not allowed: a directory of someone else's). Raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem cannot say (an
+    I/O error, a stale handle, :func:`k4opt.errors.is_io_failure`): nothing was created or run,
+    and nothing is known of the directory, so nothing ends the candidate's trial."""
+    try:
+        return os.stat(path) if follow else os.lstat(path)
+    except OSError as exc:
+        if refused and exc.errno in (errno.EACCES, errno.EPERM):
+            return None
+        if is_io_failure(exc):
+            raise InfrastructureLossError(
+                f"output {path} cannot be looked at: {exc.strerror or exc}"
+            ) from None
+        return None
+
+
+def _real(path: Path) -> Path:
+    """Where ``path`` leads, its links followed, as far as they lead
+    (:func:`k4opt.errors.realpath`). Raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem cannot say,
+    which :func:`os.path.realpath` takes for a path that leads nowhere."""
+    try:
+        return Path(realpath(path))
+    except OSError as exc:
+        raise InfrastructureLossError(
+            f"output {path} cannot be looked at: {exc.strerror or exc}"
+        ) from None
 
 
 def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False) -> None:
@@ -1235,11 +1344,13 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
     a directory an interrupted evaluation left without a record; it is neither the directory of
     a candidate ``under_way`` (which its geometry may not have made yet), nor inside or around
     one, and it is not inside the run directory of a recorded candidate. Each is compared where
-    its symlinks lead (:func:`os.path.realpath`); ``run_dir`` itself is created as given."""
-    real = Path(os.path.realpath(run_dir))
+    its symlinks lead (:func:`os.path.realpath`); ``run_dir`` itself is created as given. A
+    filesystem that cannot say raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` (:func:`_status`)."""
+    real = _real(run_dir)
     # first: a candidate under way owns its directory, and those above it, from its start
     for root in under_way:
-        other = Path(os.path.realpath(root))
+        other = _real(root)
         if real == other:
             raise RunError(f"output {run_dir} already exists; choose a new directory")
         if other in real.parents or real in other.parents:
@@ -1247,27 +1358,22 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
                 f"output {run_dir} overlaps {root}, the run directory of a candidate under way; "
                 "choose a separate directory"
             )
-    left = again and not run_dir.is_symlink() and run_dir.is_dir()
-    if left and (run_dir / SUMMARY_NAME).exists():
+    here = _status(run_dir)
+    left = again and here is not None and stat.S_ISDIR(here.st_mode)
+    if left and _status(run_dir / SUMMARY_NAME, follow=True) is not None:
         raise RunError(f"output {run_dir} holds a record already; choose a new directory")
-    if (run_dir.exists() or run_dir.is_symlink()) and not left:
+    if here is not None and not left:
         raise RunError(f"output {run_dir} already exists; choose a new directory")
     for parent in real.parents:
-        if is_run(parent / SUMMARY_NAME):
+        held = parent / SUMMARY_NAME
+        try:  # where others' directories refuse a look, none is there
+            recorded = is_run(held, strict=True)
+        except OSError as exc:
+            raise InfrastructureLossError(
+                f"output {held} cannot be looked at: {exc.strerror or exc}"
+            ) from None
+        if recorded:
             raise RunError(
                 f"output {run_dir} is inside {parent}, the run directory of a recorded "
                 "candidate; choose a directory outside it"
             )
-
-
-def _workers(value: int | Literal["auto", "inline"]) -> int | None:
-    """The number of worker processes ``value`` says, ``None`` for none (``"inline"``): itself,
-    or for ``"auto"`` the processors this process may use. :class:`RunError` unless it is a
-    positive integer, ``"auto"`` or ``"inline"``."""
-    if value == INLINE:
-        return None
-    if value == AUTO:
-        return usable_cpus()
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise RunError(f"workers must be a positive integer, 'auto' or 'inline', got {value!r}")
-    return value

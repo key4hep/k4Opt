@@ -17,8 +17,10 @@ tells a rewritten file apart only on the filesystem that took it: it is an
 :class:`Observations`, handed along with the description by an executor that shares the
 filesystem, never part of what a task returns (:class:`TaskOutcome`). A job
 (:mod:`k4opt.execution._job`) therefore runs where it sees the run directory on the
-coordinator's filesystem; one whose files are staged in and out would need portable identities
-(content hashes and relative paths) in place of these.
+coordinator's filesystem. Its machine may still see it with other times or inodes (another
+client of a shared filesystem): a stat that differs decides nothing by itself, the bytes do,
+by the SHA-256 kept with each file a task made and each file of the geometry. A job whose files
+are staged in and out would need relative paths in place of these.
 
 What a task returns is portable in the same way; the coordinator turns it into the
 :class:`~k4opt.record.TaskResult` its records are assembled from
@@ -109,7 +111,7 @@ class SessionContext:
     # the collection names of each stage file, by path and stat, so that a file several
     # evaluations read is listed once; a cache of this process, never part of a description,
     # which keeps the files of the last few candidates only
-    listed: dict[tuple[Path, Stat | None], tuple[str, ...] | str] = field(
+    listed: dict[tuple[Path, Stat], tuple[str, ...] | str] = field(
         default_factory=dict, compare=False
     )
     observe: Observation = "none"
@@ -178,10 +180,13 @@ class TaskSpec:
 class Observations:
     """The ``stat`` of files, valid only on the filesystem that took them: of what a task made, by
     the reference of each file (``made``), and of every file of the geometry it made, by its path
-    below the geometry's directory (``tree``)."""
+    below the geometry's directory (``tree``). ``hashes`` holds the SHA-256 of each file of that
+    geometry, which holds everywhere: where a stat is another (another machine's view of the
+    filesystem), the bytes decide whether the file changed, as the hash of an artifact does."""
 
     made: Mapping[str, Stat] = field(default_factory=lambda: FrozenMap({}))
     tree: Mapping[str, Stat] | None = None
+    hashes: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from k4opt.errors import exists, is_dir
 from k4opt.frozen import freeze
 from k4opt.optimization._ledger import LEDGER_NAME, Entry, Ledger, NotSetUpError, read_ledger
 from k4opt.optimization._results import (
@@ -30,6 +31,7 @@ from k4opt.optimization._study import (
     INNER_NAME,
     STUDY_NAME,
     inner_directory,
+    looked,
     read_study,
     strategy_digest,
     trial_directories,
@@ -59,9 +61,10 @@ def trial_result(
     record.
 
     A running trial is ``running``, unchecked and without a record, even if one is already on
-    disk: the study has not kept it. A ``recorded`` trial shows the record the ledger names,
-    which must have that status. A trial without a record is ``rejected``, ``malformed``,
-    ``unscored``, ``interrupted`` or ``error`` as the ledger says, and must be one such a trial
+    disk: the study has not kept it; its message says why its last evaluation was lost, if one
+    was. A ``recorded`` trial shows the record the ledger names, which must have that status. A
+    trial without a record is ``rejected``, ``malformed``, ``unscored`` or ``error`` as the ledger
+    says, and must be one such a trial
     can be: a rejection by a task that can reject, nothing created of a rejected or malformed
     candidate, ``unscored`` only of a trial that stands for a study of the level below. The
     proposed values must be of the parameters the study searches, each in its domain. A resume
@@ -78,7 +81,11 @@ def trial_result(
     candidate = scope.candidate({**entry.values, **added})  # type: ignore[dict-item]
     recovered = entry.recovered
     if ending is None:
-        return TrialResult(number, "running", candidate, selected=selected), []
+        message = None
+        if entry.lost:
+            last = entry.lost[-1]
+            message = f"lost {len(entry.lost)} time(s), last: {last['cause']}: {last['message']}"
+        return TrialResult(number, "running", candidate, message=message, selected=selected), []
     own = directory / trial_directory(number)
     if kind == "recorded":
         if scope.nested and selected is None:
@@ -98,7 +105,7 @@ def trial_result(
             )
         return replace(result, recovered=recovered), warnings
     where = f"trial {number} is {kind}, but"
-    if kind in ("rejected", "malformed") and (own.exists() or own.is_symlink()):
+    if kind in ("rejected", "malformed") and looked(own, lambda path: exists(path, follow=False)):
         raise OptimizationError(
             f"{where} {own.name} exists, though nothing of its candidate is created"
         )
@@ -123,7 +130,7 @@ def trial_result(
                 f"{where} its study has no level below, or it selected a trial of it"
             )
         message = ending.message
-    else:  # interrupted, error
+    else:  # error
         message = ending.message
     return TrialResult(
         number, str(kind), candidate, message=message, recovered=recovered, selected=selected
@@ -189,7 +196,9 @@ def results_of(
 
 def _ran(path: Path) -> bool:
     """Whether anything ran in the study directory ``path``, which may not exist."""
-    return path.is_dir() and bool(trial_directories(path) or (path / INNER_NAME).exists())
+    return looked(path, is_dir) and bool(
+        trial_directories(path) or looked(path / INNER_NAME, exists)
+    )
 
 
 def _with_inner(
@@ -207,7 +216,7 @@ def _with_inner(
     if result.status in ("malformed",):
         return result  # nothing was made of it
     path = inner_directory(directory, entry.number)
-    if (path / STUDY_NAME).is_file():
+    if looked(path / STUDY_NAME):
         try:
             inner = load(path)
         except NotSetUpError:
@@ -221,7 +230,7 @@ def _with_inner(
                 f"{inner.id!r}"
             )
         result = replace(result, inner=inner)
-    elif _ran(path) or (path / LEDGER_NAME).exists():
+    elif _ran(path) or looked(path / LEDGER_NAME, exists):
         raise OptimizationError(f"{path} holds a study's files, but no {STUDY_NAME}")
     held = result.inner is not None or result.record is not None or result.selected is not None
     if held or result.status == "unscored":
@@ -233,7 +242,7 @@ def load(directory: str | os.PathLike[str]) -> StudyResults:
     """The study in ``directory`` as its ledger and records hold it, read without changing
     anything; see :func:`k4opt.optimization.load_results`."""
     path = Path(os.path.abspath(Path(directory).expanduser()))
-    if not (path / STUDY_NAME).is_file():
+    if not looked(path / STUDY_NAME):
         raise OptimizationError(f"{path} is not a study directory: it holds no {STUDY_NAME}")
     document = read_study(path)
     scope = recorded_scope(document)
@@ -246,7 +255,7 @@ def trials_of(directory: str | os.PathLike[str]) -> int:
     directory with no study yet), read without checking its records: what a resume counts
     toward its total."""
     path = Path(os.path.abspath(Path(directory).expanduser()))
-    if not (path / STUDY_NAME).is_file():
+    if not looked(path / STUDY_NAME):
         return 0
     document = read_study(path)
     try:

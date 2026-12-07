@@ -15,9 +15,10 @@ from typing import Any
 import pytest
 
 from k4opt.execution import EvaluationSession, RunError, RunRequest
-from k4opt.execution._files import Tree, stat_of
+from k4opt.execution._files import Tree
 from k4opt.execution._tasks import TaskSpec
-from k4opt.execution._work import asked
+from k4opt.execution._work import asked, changed_reads
+from k4opt.hashing import stat_of
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.common import accepted
@@ -121,6 +122,50 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
     # peak memory of this process, which depends on what it held before
     assert dataclasses.replace(again, **untimed) == dataclasses.replace(made, **untimed)
     assert observed_again.made.keys() == observed.made.keys()
+
+
+def test_files_another_machine_sees_with_other_stats_are_the_same_files_by_their_bytes(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # two clients of a shared filesystem need not give a file the same inode or times: what a
+    # job checks of the files its reads made, with the stats taken where they were made, must
+    # then go by their bytes, for the geometry as for a stage's output
+    from k4opt.execution import _backends
+
+    seen_by: dict[str, tuple[TaskSpec, Any]] = {}
+    submit = _backends.InlineBackend.submit
+
+    def watched(self: Any, spec: TaskSpec, seen: Any) -> Any:
+        seen_by[spec.task.id.label] = (spec, seen)
+        return submit(self, spec, seen)
+
+    monkeypatch.setattr(_backends.InlineBackend, "submit", watched)
+    combined(problem_file)
+    session = EvaluationSession.open(problem_file, combined_classes(), judgings=[SIGNIFICANT])
+    session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    copy_dir = tmp_path / "copy"  # the same bytes, every inode and change time another
+    shutil.copytree(tmp_path / "a", copy_dir)
+    simulation_spec, simulation_seen = seen_by["zz/simulation"]
+    yields_spec, yields_seen = seen_by["zz/test.yields"]
+    assert simulation_spec.tree is not None and simulation_seen.hashes  # it reads the geometry
+    assert yields_spec.watched  # and the evaluation, the simulation's output
+    for spec, seen in ((simulation_spec, simulation_seen), (yields_spec, yields_seen)):
+        assert changed_reads(spec, tmp_path / "a", seen) == []
+        assert changed_reads(spec, copy_dir, seen) == []
+    # the stats alone would have called every file of the geometry changed there
+    by_stat = dataclasses.replace(simulation_seen, hashes=None)
+    assert len(changed_reads(simulation_spec, copy_dir, by_stat)) == len(simulation_seen.tree)
+    # and other bytes are still seen, whatever the stats
+    name = sorted(simulation_seen.tree)[0]
+    edited = copy_dir / simulation_spec.tree / name
+    edited.write_bytes(edited.read_bytes() + b"<!-- edited -->")
+    assert changed_reads(simulation_spec, copy_dir, simulation_seen) == [f"geometry/{name}"]
+    (copy_dir / simulation_spec.tree / "added.xml").write_text("<added/>")
+    edited.unlink()
+    assert changed_reads(simulation_spec, copy_dir, simulation_seen) == [
+        f"geometry/{name}",
+        "geometry/added.xml",
+    ]
 
 
 def test_a_record_reads_back_without_any_optimizer(

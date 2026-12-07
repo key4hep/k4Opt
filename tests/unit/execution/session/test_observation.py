@@ -7,6 +7,7 @@ import gzip
 import json
 import os
 import shutil
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -362,6 +363,27 @@ def test_a_resumed_study_whose_input_changed_is_refused(
         pytest.raises(ProvenanceError, match=f"{calibration}, read by the study's trials"),
     ):
         session.reuse(run_directories(tmp_path / "a"), resumed=True)
+
+
+def test_a_resumed_study_whose_record_cannot_be_read_now_is_refused(
+    tmp_path: Path, problem_file: Path, calibration: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the filesystem fails as a trial's record is read for what it read: the trial was left
+    # out, and what it read was neither checked nor watched from then on
+    evaluated(problem_file, tmp_path / "a")
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        # read whole as the trial is found, then not as what it read is: for a moment
+        if self.name == SUMMARY_NAME and sys._getframe(1).f_code.co_name == "_kept_record":
+            raise OSError(5, "Input/output error")
+        return real(self)
+
+    runs = run_directories(tmp_path / "a")
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+        with pytest.raises(RunError, match=r"cannot be read now.*Input/output error"):
+            session.reuse(runs, resumed=True)
 
 
 def test_a_resumed_study_watches_what_its_trials_read(

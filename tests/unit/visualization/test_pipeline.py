@@ -275,7 +275,7 @@ def test_a_study_holds_the_times_of_each_stage_and_the_trials_a_diagnostic_faile
         trial(0, stage_seconds={"gamma_50gev/simulation": 30.0}, diagnostics=failed),
         trial(1, stage_seconds={"gamma_50gev/simulation": 90.0}),
         trial(2, stage_seconds={"gamma_50gev/simulation": 600.0}, diagnostics=failed),
-        TrialResult(3, "interrupted", {}),  # no record: says nothing of its diagnostics
+        TrialResult(3, "running", {}),  # no record: says nothing of its diagnostics
     ]
     graph = task_graph(without_constraint(trials))
     simulation = graph.node("gamma_50gev/simulation")

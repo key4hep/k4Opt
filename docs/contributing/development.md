@@ -9,7 +9,7 @@ source setup.sh
 ```
 
 `setup.sh` installs k4opt in editable mode, the development tools, and the pre-commit hooks, which
-run on every `git commit`. Without CVMFS, `pip install -e ".[dev]"` in a Python 3.13+ environment
+run on every `git commit`. Without CVMFS, `pip install -e ".[dev]"` in a Python 3.13.4+ environment
 is enough for the unit tests.
 
 ## Test

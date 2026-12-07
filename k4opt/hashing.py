@@ -16,6 +16,7 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from k4opt.errors import is_io_failure
 from k4opt.frozen import Json
 
 type Stat = tuple[int, int, int, int]
@@ -30,11 +31,15 @@ session checks every file it identified before each candidate, so a bound smalle
 would hash each of them every time; an entry is a few hundred bytes per version of a file."""
 
 
-def stat_of(path: str | os.PathLike[str]) -> Stat | None:
-    """The :data:`Stat` of the file at ``path`` (links followed); ``None`` if there is none."""
+def stat_of(path: str | os.PathLike[str], strict: bool = False) -> Stat | None:
+    """The :data:`Stat` of the file at ``path`` (links followed); ``None`` if there is none. With
+    ``strict``, raises the :class:`OSError` of a filesystem that cannot say
+    (:func:`k4opt.errors.is_io_failure`), which is otherwise taken for no file."""
     try:
         status = os.stat(path)
-    except OSError:
+    except OSError as exc:
+        if strict and is_io_failure(exc):
+            raise
         return None
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 
@@ -72,19 +77,26 @@ def _read(name: str) -> str:
 
 
 def file_identity(path: Path) -> dict[str, Json]:
-    """``bytes`` and ``sha256`` of the file at ``path``; raises :class:`OSError`."""
-    stat = stat_of(path)
-    if stat is None:
-        raise OSError(f"{path} cannot be read")
+    """``bytes`` and ``sha256`` of the file at ``path``; raises :class:`OSError`: a
+    :class:`FileNotFoundError` (or :class:`NotADirectoryError`, :class:`IsADirectoryError`) where
+    there is no file, the filesystem's own where it cannot say (:func:`k4opt.errors.is_io_failure`).
+    """
+    status = os.stat(path)
+    stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
     return {"bytes": stat[0], "sha256": sha256_of(path, stat)}
 
 
 def readable_identity(path: Path) -> dict[str, Json] | None:
-    """:func:`file_identity`, or ``None`` for a file that cannot be read: whatever reads it
-    reports that."""
+    """:func:`file_identity`, or ``None`` where there is no file to read (none there, a directory,
+    a link loop): whatever reads it reports that. Raises the :class:`OSError` of a filesystem that
+    cannot say what is there (an I/O error, a stale handle, a permission that went with a token,
+    :func:`k4opt.errors.is_io_failure`): that is no file that changed or went, and the caller's
+    boundary takes it for the machine's failure."""
     try:
         return file_identity(path)
-    except OSError:
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
         return None
 
 

@@ -37,6 +37,7 @@ say which packages ran, not what else was read, so such a footprint never holds 
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -50,6 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from k4opt.errors import is_io_failure
 from k4opt.frozen import Json
 from k4opt.hashing import read_sha256, sha256_of
 from k4opt.program import Observation
@@ -185,6 +187,13 @@ _RDWR = re.compile(rb"\bO_RDWR\b")
 _WRONLY = re.compile(rb"\bO_WRONLY\b")
 _MISSING = (b"ENOENT", b"ENOTDIR")
 _DENIED = (b"EACCES", b"EPERM")
+_CVMFS = "/cvmfs/"
+"""Where CVMFS is mounted: its files are identified by the content key it keeps of each."""
+_NO_ATTRIBUTE = frozenset(
+    {getattr(errno, "ENOATTR", errno.ENODATA), errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP}
+)
+"""What :func:`os.getxattr` raises for an extended attribute a file does not have, or that its
+filesystem does not keep: none to identify it by, unlike a filesystem that fails to give one."""
 _SPECIAL = "special"
 """The identity of a device, a pipe or a socket: none that says what it gives."""
 _LISTED = "names:"
@@ -214,11 +223,15 @@ def _under(path: str, roots: Iterable[str]) -> bool:
 
 
 def identity(path: str, since: int | None = None) -> str | None:
-    """What identifies ``path`` now, ``None`` if it cannot be read or changed at or after the time
-    ``since`` (in nanoseconds): then what it is now need not be what a run that began at that time
-    read. ``names:`` and the SHA-256 of the names in a directory (but ``__pycache__``, which Python
-    makes as it imports, whoever runs it), ``cvmfs:`` and the content key
-    CVMFS keeps of a file on it (read without the file), ``sha256:`` and the SHA-256 of any other
+    """What identifies ``path`` now, ``None`` if nothing is there to read (it went, or a link on
+    its way leads nowhere) or it changed at or after the time ``since`` (in nanoseconds): then what
+    it is now need not be what a run that began at that time read. Raises the :class:`OSError` of
+    a filesystem that cannot say what is there (an I/O error, a stale handle, a permission that
+    went with a token, :func:`k4opt.errors.is_io_failure`): that is neither a file that changed nor
+    one that went, and whoever asked takes it for the machine's failure. ``names:`` and the
+    SHA-256 of the names in a directory (but ``__pycache__``, which Python makes as it imports,
+    whoever runs it), ``cvmfs:`` and the content key CVMFS keeps of a file on it (read without
+    the file), ``sha256:`` and the SHA-256 of any other
     file, read once per version of it (:func:`k4opt.hashing.sha256_of`), or each time while it
     changed just now, and ``special`` for a device, a pipe or a socket, which may give other data
     every time it is read and so never vouches for what was read (:meth:`Footprint.changes`)."""
@@ -231,18 +244,24 @@ def identity(path: str, since: int | None = None) -> str | None:
             return _LISTED + hashlib.sha256(os.fsencode(names)).hexdigest()
         if not stat.S_ISREG(status.st_mode):
             return _SPECIAL
-        if path.startswith("/cvmfs/"):
+        if path.startswith(_CVMFS):
             for key in ("user.hash", "user.chunk_list"):
                 try:
                     value = os.getxattr(path, key)
-                except OSError:
-                    continue
+                except OSError as exc:
+                    # an attribute it does not have, or a mount without them, is read by its
+                    # bytes instead; one CVMFS cannot give now raises: no other identity of it
+                    if exc.errno in _NO_ATTRIBUTE:
+                        continue
+                    raise
                 return "cvmfs:" + hashlib.sha256(value).hexdigest()
         stamp = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
         if _recent(stamp, time.time_ns()):  # its stat cannot tell it from a rewrite in that tick
             return "sha256:" + read_sha256(path)
         return "sha256:" + sha256_of(path, stamp)
-    except OSError:
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
         return None
 
 
@@ -358,7 +377,7 @@ class Footprint:
             if then is None or then == _SPECIAL:  # a pipe gives what it is sent, each time
                 found.append(f"{path} could not be identified")
             elif identity(path) != then:
-                found.append(f"{path} changed" if os.path.lexists(path) else f"{path} went")
+                found.append(f"{path} changed" if _there(path, follow=False) else f"{path} went")
             if len(found) >= at_most:
                 return found
         for path in self.missing:
@@ -367,7 +386,7 @@ class Footprint:
                 if len(found) >= at_most:
                     return found
         for path, asked in self.found.items():
-            gone = not os.path.exists(path) and any(how in _ACCESS for how in asked)
+            gone = not _there(path) and any(how in _ACCESS for how in asked)
             if gone or any(_differs(path, how) for how in asked if how in _FOUND):
                 found.append(f"{path} went")
             elif ABSENT in asked and _differs(path, ABSENT):
@@ -384,7 +403,7 @@ class Footprint:
             if len(found) >= at_most:
                 return found
         for path, asked in self.denied.items():
-            granted = [_ACCESS[how][1] for how in asked if os.access(path, _ACCESS[how][0])]
+            granted = [_ACCESS[how][1] for how in asked if _allows(path, _ACCESS[how][0])]
             if granted:
                 found.append(f"{path} can be {granted[0]} now")
                 if len(found) >= at_most:
@@ -899,7 +918,9 @@ def _steady(name: str, reached: str | None, since: int | None) -> bool:
         prefix += f"/{part}"
         try:
             status = os.lstat(prefix)
-        except OSError:
+        except OSError as exc:
+            if is_io_failure(exc):  # the filesystem cannot say: no link that changed
+                raise
             return False
         if stat.S_ISLNK(status.st_mode) and max(status.st_mtime_ns, status.st_ctime_ns) >= since:
             return False
@@ -925,12 +946,17 @@ def observe(
     prepared for it) a process opened to read, ``None`` unless its footprint is complete: then it
     is not known. Unobserved (``run_trace`` ``None``), the record says only its ``level``,
     ``none``; traces that cannot be read make no footprint, and the record says why
-    (``problem``). Never raises for the traces: a stage runs whether or not it can be observed."""
+    (``problem``): a stage runs whether or not it can be observed. Raises the :class:`OSError` of a
+    filesystem that fails to give the traces, what they name or the stage's directory
+    (:func:`k4opt.errors.is_io_failure`): what the stage read is then not known for the machine's
+    reasons, never for the stage's."""
     if run_trace is None or level == "none":
         return {"level": "none", "complete": False}, None, None
     try:
         found, seen = _footprint(run_trace, level, own, since, cwd)
     except OSError as exc:
+        if exc.errno is not None and is_io_failure(exc):  # the filesystem's, not the traces'
+            raise
         problem = f"traces unreadable: {exc}"
         return {"level": level, "complete": False, "problem": problem}, None, None
     finally:
@@ -944,6 +970,8 @@ def observe(
     try:
         path.write_bytes(compressed)
     except OSError as exc:
+        if is_io_failure(exc):  # the stage's own directory cannot be written: the machine's
+            raise
         problem = f"footprint not kept: {exc}"
         return {**summary, "complete": False, "problem": problem}, None, opened
     sha256 = hashlib.sha256(compressed).hexdigest()
@@ -952,10 +980,17 @@ def observe(
 
 def load(path: Path) -> Footprint:
     """The footprint in the file ``path`` (:data:`FOOTPRINT`); raises :class:`SoftwareError` if it
-    cannot be read or is none."""
+    is not there or is none, and the :class:`OSError` of a filesystem that cannot give it
+    (:func:`k4opt.errors.is_io_failure`): that says nothing of the footprint."""
     try:
-        data = json.loads(gzip.decompress(path.read_bytes()))
-    except (OSError, ValueError, EOFError) as exc:
+        held = path.read_bytes()
+    except OSError as exc:
+        if is_io_failure(exc):  # there or not, the filesystem cannot say: no wrong footprint
+            raise
+        raise SoftwareError(f"{path}: no footprint ({exc})") from exc
+    try:
+        data = json.loads(gzip.decompress(held))
+    except (OSError, ValueError, EOFError) as exc:  # gzip's BadGzipFile is an OSError
         raise SoftwareError(f"{path}: no footprint ({exc})") from exc
     return Footprint.from_dict(data)
 
@@ -984,16 +1019,51 @@ def _differs(path: str, how: str) -> bool:
     """Whether a call that looked for ``path`` as ``how`` says (:meth:`Footprint.looked`) would
     have another answer now."""
     if how == MISSING:  # an open, or a stat, follows a link: one that leads nowhere is not there
-        return os.path.exists(path)
+        return _there(path)
     if how == THERE:
-        return not os.path.exists(path)
+        return not _there(path)
     if how == NAMED:
-        return not os.path.lexists(path)
+        return not _there(path, follow=False)
     if how == ABSENT:
-        return os.path.lexists(path)
+        return _there(path, follow=False)
     if how.startswith(_GRANTED):
-        return not os.access(path, _ACCESS[how.removeprefix(_GRANTED)][0])
-    return os.access(path, _ACCESS[how][0])
+        return not _allows(path, _ACCESS[how.removeprefix(_GRANTED)][0])
+    return _allows(path, _ACCESS[how][0])
+
+
+def _unanswered(error: OSError) -> bool:
+    """Whether ``error``, raised looking for a path, leaves unsaid what a stage looking for it
+    would find. Not a path that is not there, nor one refused: a trace records a refusal
+    (``EACCES``, ``EPERM``) as the answer a call got, which a stage gets again where it is still
+    refused (the directories of other people that a loader or Python looks through). Anything
+    else (an I/O error, a stale handle) is the filesystem failing to say
+    (:func:`k4opt.errors.is_io_failure`)."""
+    return is_io_failure(error) and error.errno not in (errno.EACCES, errno.EPERM)
+
+
+def _there(path: str, *, follow: bool = True) -> bool:
+    """Whether something is at ``path`` (``follow``: what a link there leads to), as
+    :func:`os.path.exists` (:func:`os.path.lexists`) says; raises the :class:`OSError` of a
+    filesystem that cannot say (:func:`_unanswered`), which those take for nothing there."""
+    try:
+        os.stat(path) if follow else os.lstat(path)
+    except OSError as exc:
+        if _unanswered(exc):
+            raise
+        return False
+    except ValueError:  # a path with a NUL byte: none a call could name
+        return False
+    return True
+
+
+def _allows(path: str, mode: int) -> bool:
+    """Whether :func:`os.access` grants ``mode`` on ``path``; raises the :class:`OSError` of a
+    filesystem that cannot say (:func:`_unanswered`), which :func:`os.access` takes for a
+    refusal."""
+    if os.access(path, mode):
+        return True
+    _there(path)  # refused, not there, or the filesystem failing to say: which raises
+    return False
 
 
 def changed_inputs(undeclared: Mapping[str, Json]) -> list[str]:

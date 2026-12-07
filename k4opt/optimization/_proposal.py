@@ -91,7 +91,8 @@ class Feedback:
     """How a trial ended, as the study holds it.
 
     ``status`` is the trial's (``valid``, ``invalid``, ``failed``, ``rejected``, ``unscored``,
-    ``interrupted``, ``error`` or ``malformed``), and ``result`` the trial as
+    ``error`` or ``malformed``): a trial is told once it ended with a result, never of an
+    evaluation that stopped without one, which is evaluated again; and ``result`` the trial as
     :func:`~k4opt.optimization.load_results` reads it back (without the study of the level below a
     trial may stand for): its candidate, the assessment of its record (objectives with value,
     unit and uncertainty; limits with their bound, value, margin and normalized margin), and each

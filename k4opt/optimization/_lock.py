@@ -17,12 +17,25 @@ class Lock:
 
     It is created exclusively, holds the host, process and start time of its owner and is
     removed when the owner ends. A lock that a killed process left behind is never taken over:
-    the error says whose it is and which file to remove once nothing works on the study.
+    the error says whose it is and which file to remove once nothing works on the study; removing
+    it is a person's word that nothing does. Held, it is the authority over the study's trial
+    directories (:class:`~k4opt.execution._attempts.Authority`): a run directory there that a
+    process of this host that no longer runs left owned is taken over, and the study's batch jobs
+    that such a process left are removed before anything is submitted.
     """
 
     def __init__(self, directory: Path) -> None:
         self.path = directory / LOCK_NAME
+        self._directory = directory
         self._held = False
+
+    @property
+    def directory(self) -> Path:
+        return self._directory
+
+    @property
+    def held(self) -> bool:
+        return self._held
 
     def acquire(self) -> None:
         owner = {"host": socket.gethostname(), "pid": os.getpid(), "started": now()}
@@ -84,5 +97,6 @@ def _in_use(path: Path) -> str:
             state = ", which is still running" if _running(pid) else ", which no longer runs"
     return (
         f"the study is in use: {path} names {who}{state}. Once nothing works on the study any "
-        f"more, remove {path} and start again"
+        f"more, remove {path} and start again (a resume removes the batch jobs the study still "
+        "has before it submits any)"
     )

@@ -47,11 +47,11 @@ IGNORED = (
     "LINES",
     "DISPLAY",
     "MOTD_SHOWN",
-    # session, login, credentials
+    # session, login
     "USER",
+    "LOGNAME",
     "HOSTNAME",
     "TMPDIR",
-    "KRB5CCNAME",
     "SSH_*",
     "XDG_RUNTIME_DIR",
     "XDG_SESSION_*",
@@ -82,8 +82,23 @@ IGNORED = (
 )
 """The environment variables known to be irrelevant to what a program does; a name that ends
 in ``*`` stands for every name it starts. Every other
-variable is compared, but one whose name names a credential. A wrongly compared variable costs a
-refusal that names it, a wrongly ignored one could cost correctness, so the list stays short."""
+variable is compared, but a credential (:func:`is_credential`). A wrongly compared variable costs
+a refusal that names it, a wrongly ignored one could cost correctness, so the list stays short.
+Nothing a batch system sets is here: what runs a job never sees it (:mod:`k4opt.software.recipe`),
+and a variable that is not here is compared."""
+
+CREDENTIALS = (
+    "KRB5CCNAME",
+    "X509_USER_PROXY",
+    "X509_USER_CERT",
+    "X509_USER_KEY",
+    "BEARER_TOKEN",
+    "BEARER_TOKEN_FILE",
+)
+"""The environment variables that hold a credential, or say where one is (a Kerberos cache, a
+grid proxy, a token), besides those whose name names one
+(:func:`~k4opt.credentials.names_credential`): each machine has its own, which says nothing of
+what a program computes. Never compared, digested, recorded or written anywhere."""
 
 _KINDS = ("lcg", "unrecognized")
 _NAMES = frozenset(name for name in IGNORED if not name.endswith("*"))
@@ -92,8 +107,14 @@ _GENERATED = re.compile(rb"^#\s*Generated:[ \t]*(.+?)[ \t\r]*$", re.MULTILINE)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+def is_credential(name: str) -> bool:
+    """Whether the environment variable ``name`` holds a credential, or says where one is
+    (:data:`CREDENTIALS`, or a name that names one): never compared, recorded or written."""
+    return name in CREDENTIALS or names_credential(name)
+
+
 def _compared(name: str) -> bool:
-    return name not in _NAMES and not name.startswith(_PREFIXES) and not names_credential(name)
+    return name not in _NAMES and not name.startswith(_PREFIXES) and not is_credential(name)
 
 
 def compared_variables(environment: Mapping[str, str] | None = None) -> dict[str, str]:

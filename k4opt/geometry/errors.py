@@ -8,7 +8,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_io_failure
+
+__all__ = ["is_io_failure"]  # kept here too: the geometry reads files by it
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.geometry.discovery import Parameter
@@ -22,8 +24,21 @@ class SourceError(GeometryError):
     """The geometry root or compact entry point is invalid."""
 
 
+class GeometryIOError(GeometryError):
+    """The filesystem failed the geometry component: a file that is there could not be read, or
+    the snapshot could not be written (an I/O error, a full disk, a permission that went with a
+    token, a stale handle). It says nothing about what the geometry holds, nor about the values
+    it was given: whoever evaluates a candidate takes it for the machine's failure, never the
+    candidate's. Raised as one of its two kinds, which are also what the same step raises for a
+    geometry that is wrong: :class:`IncludeIOError` and :class:`MaterializationIOError`."""
+
+
 class IncludeError(GeometryError):
     """A local XML include cannot be resolved safely (missing, escaping, unreadable)."""
+
+
+class IncludeIOError(IncludeError, GeometryIOError):
+    """A file of the geometry is there and cannot be read now: the filesystem's failure."""
 
 
 class TargetError(GeometryError):
@@ -60,3 +75,8 @@ class DuplicateTargetError(TargetError):
 
 class MaterializationError(GeometryError):
     """Creating the modified geometry snapshot failed; nothing was written."""
+
+
+class MaterializationIOError(MaterializationError, GeometryIOError):
+    """The snapshot could not be made because the filesystem failed: a file could not be copied,
+    read back or written, or the snapshot put in place; nothing was written."""

@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from k4opt import jsonio
+from k4opt.errors import make_dirs, realpath
 from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
 from k4opt.publication.catalog import (
@@ -37,7 +38,7 @@ from k4opt.publication.catalog import (
     sheet_path,
     snapshot_path,
 )
-from k4opt.publication.errors import PublicationError
+from k4opt.publication.errors import PublicationError, PublicationUnavailableError
 from k4opt.publication.exposure import exposed, public_snapshot, said_of_path, said_of_withheld
 from k4opt.publication.sheet import PublishedArtifact, SoftwareSheet
 
@@ -73,9 +74,13 @@ def publish(
     """
     directory = Path(os.path.abspath(Path(root).expanduser()))
     study = results.directory
-    if study is not None and Path(os.path.realpath(directory)).is_relative_to(
-        os.path.realpath(study)
-    ):
+    try:  # where both lead: a link that cannot be read now would leave one unresolved
+        inside = study is not None and Path(realpath(directory)).is_relative_to(realpath(study))
+    except OSError as exc:
+        raise PublicationUnavailableError(
+            f"cannot say where {directory} leads: {exc.strerror or exc}"
+        ) from exc
+    if inside:
         raise PublicationError(
             f"{directory} is in the study directory {study}; publishing adds nothing to a study, "
             "so publish somewhere else"
@@ -112,7 +117,7 @@ def publish(
         for withheld in public.withheld:
             (warn or (lambda message: None))(said_of_withheld(withheld))
     try:
-        directory.mkdir(parents=True, exist_ok=True)
+        make_dirs(directory)
     except OSError as exc:
         raise PublicationError(f"cannot make {directory}: {exc}") from exc
     with _locked(directory):
@@ -312,7 +317,7 @@ def _write_once(path: Path, data: bytes, written: list[Path] | None = None) -> N
     """``data`` at ``path``, written whole, and noted in ``written`` if it is new; a file there
     already must hold exactly ``data``."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(path.parent)
         jsonio.publish(path, data)
     except FileExistsError:
         pass

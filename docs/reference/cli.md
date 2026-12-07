@@ -97,7 +97,7 @@ k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class
 | Argument | Meaning |
 | --- | --- |
 | `STUDY` | a study file: its problem, what to optimize and how; the paths inside it are relative to its workspace root, never to the current directory |
-| `--trials N` | how many trials the study has in all once the run ends (a resume finishes the trials an interrupted session left, and adds new ones up to N); default: the study file's trials, or a grid's every point |
+| `--trials N` | how many trials the study has in all once the run ends (a resume evaluates again the trials a stopped session left without a result, and adds new ones up to N); default: the study file's trials, or a grid's every point |
 | `--output DIR` | the study directory: new or empty for a new study, the study's own with --resume (required) |
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no implementation, as for k4opt evaluate (repeatable) |
 | `--resume` | continue the study in DIR: the same problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
@@ -116,7 +116,7 @@ k4opt explain [-h] [--trials N] STUDY|PROBLEM
 | Argument | Meaning |
 | --- | --- |
 | `STUDY\|PROBLEM` | a study or a problem file |
-| `--trials N` | how many trials the study has in all once the run ends (a resume finishes the trials an interrupted session left, and adds new ones up to N); default: the study file's trials, or a grid's every point |
+| `--trials N` | how many trials the study has in all once the run ends (a resume evaluates again the trials a stopped session left without a result, and adds new ones up to N); default: the study file's trials, or a grid's every point |
 
 ## `k4opt study`
 

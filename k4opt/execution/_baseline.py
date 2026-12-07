@@ -31,11 +31,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 
 from k4opt import __version__
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_io_failure
 from k4opt.execution._binding import _Binding, _implementations
 from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
-from k4opt.execution.errors import ProvenanceError, RunError
+from k4opt.execution.errors import ProvenanceError, RunError, as_loss
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.hashing import readable_identity, sha256_of
 from k4opt.problem.candidate import Configuration
@@ -143,7 +143,8 @@ class Baseline:
         program a stage runs was found but cannot be identified (:func:`k4opt.program.identify`)."""
         listed = named if callable(named) else None
         named = named() if callable(named) else named
-        # an unreadable file has no identity: its stage reports it, and a record still names it
+        # a file that is not there has no identity: its stage reports it, and a record still
+        # names it; one the filesystem cannot give raises, and the session does not open
         files = {label: (file, readable_identity(file)) for label, file in named.items()}
         externals = freeze(problem.source.external_files(problem.catalog), "geometry", RunError)
         assert isinstance(externals, Mapping)
@@ -336,11 +337,17 @@ class Baseline:
         session opened: other bytes, or now readable or unreadable, or if the directories the
         problem names (a reconstruction's job and data) no longer hold the files they held, a
         file added as much as one removed. A file is hashed again only when its size, times or
-        inode changed."""
+        inode changed. A filesystem that cannot say (:func:`k4opt.errors.is_io_failure`) raises
+        its :class:`OSError`, or the :class:`~k4opt.execution.errors.InfrastructureLossError` it
+        stands for: nothing is known to have changed."""
         if self._listed is not None:
             try:
                 now_listed = self._listed()
-            except (K4OptError, OSError) as exc:  # a directory gone, a link loop made since
+            except OSError as exc:
+                if is_io_failure(exc):  # the filesystem cannot list them: no file came or went
+                    raise
+                raise ProvenanceError(f"the files the stages read cannot be listed: {exc}") from exc
+            except K4OptError as exc:  # a directory gone, a link loop made since
                 raise ProvenanceError(f"the files the stages read cannot be listed: {exc}") from exc
             added = sorted(now_listed.keys() - self.files.keys())
             gone = sorted(self.files.keys() - now_listed.keys())
@@ -354,7 +361,9 @@ class Baseline:
                     "problem with the same files"
                 )
         for label, (file, opened) in self.files.items():
-            now = readable_identity(file)
+            # not there when the session opened: one there now changed (a filesystem that
+            # cannot say raises, which is no change)
+            now = readable_identity(file) if opened is None else _identity_now(file, label)
             if now != opened:
                 raise ProvenanceError(
                     f"{label}: {file} changed after the session opened ({_described(opened)} "
@@ -502,7 +511,10 @@ class Baseline:
         for name, opened in programs.items():
             if not isinstance(opened, Mapping):
                 continue  # it was not found: its stages fail (StageContext.unfound)
-            now = identify(Path(str(opened["path"])))
+            path = Path(str(opened["path"]))
+            now = identify(path)
+            if now is None:  # it could not be read: gone, or the filesystem failing to say
+                _identity_now(path, name)
             if now != thaw(opened):
                 raise ProvenanceError(
                     f"{name}: {opened['path']} changed after the session opened; the candidates "
@@ -539,8 +551,10 @@ class Baseline:
 
 def recorded_footprint(path: Path | None, sha256: object, stage: str, advice: str) -> Footprint:
     """The footprint a record names for ``stage``, the file it is at with the SHA-256 the record
-    holds. Raises :class:`ProvenanceError` if it is not there, cannot be read or is another file:
-    what the stage looked for could not be checked, which ``advice`` says what to do of."""
+    holds. Raises :class:`ProvenanceError` if it is not there or is another file: what the stage
+    looked for could not be checked, which ``advice`` says what to do of. A filesystem that
+    cannot give it (:func:`k4opt.errors.is_io_failure`) raises its :class:`OSError`: that says
+    nothing of the footprint, and the caller's boundary takes it for the machine's failure."""
     why = "its record names none where one may be"
     if path is not None:
         try:
@@ -549,6 +563,8 @@ def recorded_footprint(path: Path | None, sha256: object, stage: str, advice: st
             else:
                 return load(path)
         except OSError as exc:
+            if is_io_failure(exc):
+                raise
             why = f"{path} cannot be read ({exc.strerror or exc})"
         except SoftwareError as exc:
             why = str(exc)
@@ -583,3 +599,18 @@ def _described(identity: Mapping[str, Json] | None) -> str:
     if identity is None:
         return "unreadable"
     return f"{identity['bytes']} bytes, SHA-256 {str(identity['sha256'])[:12]}"
+
+
+def _identity_now(file: Path, label: str) -> dict[str, Json] | None:
+    """The size and SHA-256 of ``file`` now, ``None`` if it is not there (or is no file): what
+    changed. Raises :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem
+    fails to say (an I/O error, a stale handle, a permission that went with a token), which says
+    nothing about the file, nor about the candidate being evaluated."""
+    try:
+        status = os.stat(file)
+        stat = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+        return {"bytes": status.st_size, "sha256": sha256_of(file, stat)}
+    except OSError as exc:
+        if not is_io_failure(exc):
+            return None
+        raise as_loss(exc, f"{label}: {file} cannot be read") from None

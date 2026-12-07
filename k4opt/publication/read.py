@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from k4opt import __version__
+from k4opt.errors import is_dir, realpath
 from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.catalog import (
     CATALOG_NAME,
@@ -162,9 +163,16 @@ class _Local:
 
     def read(self, relative: str, limit: int) -> bytes:
         path = self.root / relative
-        if not self.root.is_dir():
+        try:  # a directory that cannot be looked at now is no publication's absence
+            published = is_dir(self.root)
+            inside = published and Path(realpath(path)).is_relative_to(realpath(self.root))
+        except OSError as exc:
+            raise PublicationUnavailableError(
+                f"cannot look at {path}: {exc.strerror or exc}"
+            ) from exc
+        if not published:
             raise NothingPublishedError(f"nothing is published at {self.root}: it is no directory")
-        if not path.resolve().is_relative_to(self.root.resolve()):
+        if not inside:
             raise PublicationError(f"{path} leads out of the publication {self.root}")
         try:
             with path.open("rb") as handle:

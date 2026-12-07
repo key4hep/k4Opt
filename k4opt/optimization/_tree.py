@@ -31,29 +31,45 @@ was:
 
 - proposed, then the study of the level below created, with the id the trial decides
   (:func:`~k4opt.optimization._read.inner_id`), so that creating it again is making the same one;
-- that study runs until ``trials`` of its trials ended (those an interruption stopped not
-  counted), or its strategy is exhausted;
+- that study runs until ``trials`` of its trials ended, or its strategy is exhausted;
 - its best feasible trial is selected from the records (``selected`` in the ledger), or, without
   one, the parent is ``unscored``. Selected once: a selection that later differs stops the run;
 - the selected candidate is evaluated once more, on new events (the scope's replicate), into the
   parent's trial directory; what an interruption left there stays, beside the new attempts;
 - the parent gets that record, as any trial gets its own.
 
-A parent trial is never ended by an interruption: it stays running, and a resume goes on with its
-study. The root's lock covers the tree, and a study of a level below is run through its root
-alone.
+No trial is ever ended by what stopped its evaluation without a verdict: Ctrl-C, SIGTERM, a crash or
+a loss (:class:`~k4opt.execution.errors.LostError`: the infrastructure, a process killed from
+outside, another software environment where it ran). It stays running, and is evaluated again under
+its number, with its values and statistics: a lost one at once, in new attempts beside what the lost
+evaluation left (the ledger keeps each loss), one a session left by the next session (``pending``).
+Its strategy is told nothing until it ends with a result, so no trial is spent on what is no
+evidence, and no strategy needs to know. A trial lost :data:`MAX_LOSSES` times in one session stops
+the study, still running, for a resume; so does one whose run directory cannot be written
+(:class:`~k4opt.execution.errors.UnfencedLossError`), at once: evaluated again where nothing can be
+written, it could only fail as an error of its own. A parent trial goes on with its study, and its
+selected candidate is evaluated again as above. The root's lock covers the tree, and a study of a
+level below is run through its root alone.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
+from k4opt.errors import exists, make_dirs
 from k4opt.execution import WAIT, EvaluationSession, Rejected, RunOutcome, RunRequest, Wait
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    LostError,
+    OwnedError,
+    UnfencedLossError,
+)
 from k4opt.frozen import same_json
 from k4opt.optimization._checkpoint import StateFiles, capable, restored
 from k4opt.optimization._custom import Custom
@@ -82,6 +98,7 @@ from k4opt.optimization._study import (
     INNER_NAME,
     STUDY_NAME,
     inner_directory,
+    looked,
     new_document,
     now,
     read_study,
@@ -96,7 +113,8 @@ from k4opt.optimization._trials import (
     Warn,
     check_trials,
     checked_record,
-    close_interrupted,
+    close_unfinished,
+    lose,
     malform,
     recover,
     replay,
@@ -104,7 +122,7 @@ from k4opt.optimization._trials import (
     told_proposed,
     unscore,
 )
-from k4opt.optimization.errors import OptimizationError
+from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.problem.plan import Kind, judged_plan
 from k4opt.record import SUMMARY_NAME, unverified_edits
 
@@ -123,12 +141,16 @@ _OPENED = _Opened()
 @dataclass(slots=True)
 class _Node:
     """One study of the tree: its ``budget`` of trials still to ask for, its trials being
-    evaluated (``in_flight``: their directories, by number) and those that stand for an open
+    evaluated (``in_flight``: their directories, by number), those to evaluate again before any
+    new one (``pending``: running, without a result, as a session left them or a loss), the
+    evaluations of each lost in this session (``losses``) and the trials that stand for an open
     study of the level below (``open``: that study, by number)."""
 
     study: OpenStudy
     budget: int
     in_flight: dict[int, Path] = field(default_factory=dict)
+    pending: deque[int] = field(default_factory=deque)
+    losses: dict[int, int] = field(default_factory=dict)
     open: dict[int, _Node] = field(default_factory=dict)
     # asks for no more while something of it is under way, until something it started ended
     held: bool = False
@@ -170,7 +192,7 @@ def open_ledger(
     try:
         return LedgerWriter.open(directory, study, strategy)
     except NotSetUpError:
-        if trial_directories(directory) or (directory / INNER_NAME).exists():
+        if trial_directories(directory) or looked(directory / INNER_NAME, exists):
             raise OptimizationError(
                 f"{directory} has trials, but no ledger that holds them; the study cannot go on "
                 "without it"
@@ -213,7 +235,7 @@ def read_study_ledger(directory: Path, document: Mapping[str, Any]) -> Ledger | 
     try:
         return read_ledger(directory, document["id"], strategy_digest(document["strategy"]))
     except NotSetUpError:
-        if trial_directories(directory) or (directory / INNER_NAME).exists():
+        if trial_directories(directory) or looked(directory / INNER_NAME, exists):
             raise OptimizationError(
                 f"{directory} has trials, but no ledger that holds them; the study cannot go on "
                 "without it"
@@ -381,7 +403,10 @@ class Tree:
         for entry in [] if ledger is None else ledger.entries:
             if not entry.running:
                 continue
-            if (directory / trial_directory(entry.number) / SUMMARY_NAME).is_file():
+            record = directory / trial_directory(entry.number) / SUMMARY_NAME
+            # one that cannot be looked at now is neither kept nor evaluated again: no resume
+            # until it can (evaluated again, it would find its record and end as an error)
+            if looked(record, error=RecordUnavailable):
                 # kept with its record once the session began (recover): checked as it will be,
                 # in number order, each against the others too
                 checked_record(directory, document, scope, entry, recovered)
@@ -427,7 +452,7 @@ class Tree:
         study_id = inner_id(document["id"], number)
         optimization = document["optimization"]
         directory = inner_directory(directory, number)
-        if (directory / STUDY_NAME).is_file():
+        if looked(directory / STUDY_NAME):
             document = read_study(directory)
             if document["id"] != study_id:
                 raise OptimizationError(
@@ -450,28 +475,27 @@ class Tree:
         validated: _Validated,
         budget: int,
         progress: Progress,
-        counting: Literal["outcomes", "numbers"] = "numbers",
         keeper: Keeper | None = None,
         keeps: Mapping[int, Mapping[str, Any]] | None = None,
     ) -> _Node:
         """The node of the study ``validated`` holds, opened to run: created if it is still to
         create, its ledger opened (as a resume opens one, for a study that goes on), with
-        ``budget`` the total of trials it runs to, counted as ``counting`` says: by ``numbers``,
-        every trial the study has, however it ended, interrupted ones too (a run of the top level
-        goes to so many trials); by ``outcomes``, those that ran or go on, not those an
-        interruption stopped (a study of a level below runs its budget of trials, as its level's
-        method says). Of the top study (``keeps`` given: the strategies of one's own, by level),
-        ``keeper`` keeps what the session runs with before anything is recovered. The session
-        begins in its ledger, the trials it left running are recovered (``progress``), its
-        strategy (made and restored already) is told every proposal and ending the ledger holds
-        after the state it committed, in order (:func:`~._trials.replay`; for one that keeps a
-        state, each committed as it took it, and then the states it no longer needs removed),
+        ``budget`` the total of trials it runs to: every trial the study has, ended with a result
+        or running (no trial ends without one), so that a study runs as many trials as its
+        budget, each with a result. Of the top study (``keeps`` given: the strategies of one's
+        own, by level), ``keeper`` keeps what the session runs with before anything is
+        recovered. The session begins in its ledger, the trials it left running are recovered
+        (``progress``) or, without a record and standing for no study below, queued to be
+        evaluated again (``pending``), its strategy (made and restored already) is told every
+        proposal and ending the ledger holds after the state it committed, in order
+        (:func:`~._trials.replay`; for one that keeps a state, each committed as it took it, and
+        then the states it no longer needs removed),
         and the studies its running trials stand for are opened so, each in turn."""
         assert self._opened is not None  # within _opening
         directory, document = validated.directory, validated.document
         if validated.created:
             try:
-                directory.mkdir(parents=True, exist_ok=True)
+                make_dirs(directory)
             except OSError as exc:
                 raise OptimizationError(f"cannot create {directory}: {exc}") from exc
             write_study(directory, document)
@@ -511,13 +535,9 @@ class Tree:
         self._nodes[study.document["id"]] = node
         for number, child in validated.children.items():
             self._attach(node, number, child)
-        if counting == "outcomes":
-            node.budget -= sum(
-                result.status not in ("interrupted", "running") for result in results
-            )
-            node.budget = max(node.budget - len(node.open), 0)
-        else:  # every trial number counts, also one that goes on (a study of the level below)
-            node.budget = max(node.budget - len(results), 0)
+        node.budget = max(node.budget - len(results), 0)  # every trial, also one that goes on
+        if not study.scope.nested:  # its own candidates, evaluated again before any new one
+            node.pending.extend(r.number for r in results if r.status == "running")
         return node
 
     def _attach(self, node: _Node, number: int, validated: _Validated) -> None:
@@ -528,7 +548,6 @@ class Tree:
             validated,
             parent.scope.child_trials,
             _quiet,
-            counting="outcomes",
             keeper=parent.keeper,
         )
         opened.parent = node
@@ -558,7 +577,12 @@ class Tree:
         level below adds a call, so that however many of its trials end at once (studies of the
         level below that evaluate nothing), the stack is only as deep as the levels."""
         while True:
-            waiting = False
+            if node.pending:  # a trial without a result, evaluated again before any new one
+                requested = self._request(node, node.pending.popleft())
+                if requested is not None:
+                    return requested
+                continue  # lost as it was requested: pending again, or its study stopped
+            waiting = lost = False
             for number, below in list(node.open.items()):
                 if number in node.in_flight:
                     waiting = True  # the selected candidate is evaluated on new events
@@ -572,6 +596,10 @@ class Tree:
                     request = self._score(node, number, below)
                     if request is not None:
                         return request
+                    # still open: its selected candidate was lost as it was requested
+                    lost = lost or number in node.open
+            if lost:
+                continue  # scored again, before anything new; or its study stopped
             asked: RunRequest | Wait | _Opened | None = None
             while node.budget > 0 and not node.exhausted:
                 if node.held and bool(node.in_flight or node.open) and not eager:
@@ -581,6 +609,10 @@ class Tree:
                     break
                 if asked is not None:
                     return asked
+                if node.pending:  # its proposal was lost as it was requested: evaluated first
+                    break
+            if node.pending:
+                continue
             if not isinstance(asked, _Opened):
                 return WAIT if waiting or asked is WAIT or node.in_flight else None
             eager = False  # a study opened below it: looked at again, as when it was first asked
@@ -640,10 +672,21 @@ class Tree:
         if study.scope.nested:
             self._open(node, number)
             return _OPENED
+        return self._request(node, number)
+
+    def _request(self, node: _Node, number: int) -> RunRequest | None:
+        """The evaluation of trial ``number`` of ``node``, into its trial directory: a new one, or
+        one where an evaluation of it that ended without a result left what it made (``again``:
+        its tasks run in new attempts beside that, and its record names those alone); ``None``
+        if the filesystem cannot say which (the trial is lost, and pending again)."""
+        study = node.study
         output = study.directory / trial_directory(number)
+        again = self._left(node, number, output, selected=False)
+        if again is None:
+            return None
         node.in_flight[number] = output
         # the complete candidate: what the strategy proposed, with the values the study fixes
-        candidate = study.scope.candidate(values)
+        candidate = study.scope.candidate(study.ledger.entry(number).values)
         made_for = {"study": study.document["id"], "trial": number}
         return RunRequest(
             candidate,
@@ -652,7 +695,24 @@ class Tree:
             made_for,
             study.scope.replicate,
             study.scope.judging,
+            again,
         )
+
+    def _left(self, node: _Node, number: int, output: Path, selected: bool) -> bool | None:
+        """Whether an evaluation of trial ``number`` of ``node`` left anything in ``output``, its
+        trial directory (it is then evaluated ``again``, beside that); ``None`` if the filesystem
+        cannot say: the trial is lost (:meth:`_lost`, ``selected`` as its candidate is), to be
+        evaluated again once it can. Taken for a directory that is not there, as pathlib would
+        have it, the evaluation would have found one and ended the trial with an error, for
+        good."""
+        try:
+            return exists(output)
+        except OSError as exc:
+            lost = InfrastructureLossError(
+                f"its trial directory cannot be looked at: {exc.strerror or exc} ({output})"
+            )
+            self._lost(node, number, lost, selected)
+            return None
 
     def _score(self, node: _Node, number: int, below: _Node) -> RunRequest | None:
         """The study ``below`` that trial ``number`` of ``node`` stands for ended: its best trial,
@@ -693,7 +753,9 @@ class Tree:
         output = parent.directory / trial_directory(number)
         # what an interrupted evaluation left there stays, without a record; this one runs its
         # tasks in new attempts beside it, and its record names those alone
-        again = output.exists()
+        again = self._left(node, number, output, selected=True)
+        if again is None:
+            return None
         node.in_flight[number] = output
         made_for = {
             "study": parent.document["id"],
@@ -721,11 +783,45 @@ class Tree:
         above: _Node | None = node
         while above is not None:  # what it shares with the others of each study above it ended
             above.held, above = False, above.parent
+        if isinstance(result, LostError):
+            self._lost(node, number, result, "selected" in request.run)
+            return
+        if isinstance(result, OwnedError):  # no verdict: the trial waits for its directory
+            raise OptimizationError(
+                f"{node.study.document['name']}: trial {number} cannot be evaluated again: "
+                f"{result}; it is still to be evaluated"
+            )
         told = settle(node.study, number, output, result)
         self._release(node, number)
         self._exhausted(node)  # what it was told may end its search: kept, asked again or not
         if node is self._root:
             self._progress(told)
+
+    def _lost(self, node: _Node, number: int, lost: LostError, selected: bool) -> None:
+        """The evaluation of trial ``number`` of ``node`` was ``lost``: kept in its ledger, and
+        evaluated again (a parent's ``selected`` candidate, by :meth:`_score`, once its study is
+        looked at again), unless it was lost :data:`MAX_LOSSES` times in this session, which stops
+        the study, the trial still running for a resume."""
+        study = node.study
+        lose(study, number, lost.cause, str(lost))
+        losses = node.losses[number] = node.losses.get(number, 0) + 1
+        name = f"{study.document['name']}: trial {number}"
+        if isinstance(lost, UnfencedLossError):
+            # where its candidate is evaluated cannot be written: evaluating it again now would
+            # fail the same way, perhaps as an error that would end the trial for good
+            raise OptimizationError(
+                f"{name}: its evaluation was lost, and its run directory cannot be written: "
+                f"{lost}; it is still to be evaluated: once the directory can be written again, "
+                "k4opt optimize --resume evaluates it"
+            )
+        if losses >= MAX_LOSSES:
+            raise OptimizationError(
+                f"{name}: its evaluation was lost {losses} times ({lost.cause}): {lost}; it is "
+                "still to be evaluated: k4opt optimize --resume evaluates it again"
+            )
+        study.warn(f"{name}: its evaluation was lost ({lost.cause}), and runs again: {lost}")
+        if not selected:
+            node.pending.append(number)
 
     def _release(self, node: _Node, number: int) -> None:
         """Trial ``number`` of ``node`` ended: the study it stood for ended, and what is kept of
@@ -759,9 +855,9 @@ class Tree:
         node.exhausted = True
 
     def close(self) -> None:
-        """Nothing runs any more: end the trials still under way as interrupted, or kept with
-        the record each published, in number order (one that cannot be is left running for a
-        resume, as a parent trial is), and close the ledgers of the studies below.
+        """Nothing runs any more: keep the trials still under way that published their record,
+        in number order, and leave the others running, for a resume to evaluate again; close the
+        ledgers of the studies below.
 
         Trials are under way here only when something stopped the run, which may be a strategy
         that failed halfway through a call, or was interrupted in one: no strategy is told
@@ -772,11 +868,17 @@ class Tree:
             node.study.detach()
         for node in self._nodes.values():
             for number in sorted(node.in_flight):
-                with contextlib.suppress(Exception):  # one that cannot be ended: --resume
-                    close_interrupted(node.study, number, node.in_flight[number])
+                with contextlib.suppress(Exception):  # one that cannot be kept: --resume
+                    close_unfinished(node.study, number, node.in_flight[number])
         for node in self._nodes.values():
             if node is not self._root:
                 node.study.ledger.close()
+
+
+MAX_LOSSES = 3
+"""How many evaluations of one trial a session may lose before it stops: each was retried by
+the session already (:attr:`~k4opt.execution._backends.Backend.retries`), so the cause lasts, and
+a person should look at it; the trial stays running, and a resume evaluates it again."""
 
 
 def _quiet(result: TrialResult) -> None:

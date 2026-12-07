@@ -459,7 +459,8 @@ def test_a_callback_whose_commit_was_lost_is_called_again_and_only_that_one(
     assert [e.running for e in ledger(output).entries] == [False, True]
     run(problem, output, stateful, 1, seed=2, resume=True)
     # made from the state trial 1 was decided with, told it was kept (again: its commit was
-    # lost), then that the resume found it interrupted; then it goes on
+    # lost); the trial, left without a result, is evaluated again under its number, and the
+    # strategy told how it ended, once; then it goes on. It is never proposed again
     assert since_restore(stateful)[:4] == [
         ("restore", None),
         ("proposed", 1),
@@ -467,7 +468,43 @@ def test_a_callback_whose_commit_was_lost_is_called_again_and_only_that_one(
         ("propose", 2),
     ]
     assert restored(stateful)["proposals"] == 2 and restored(stateful)["open"] == []
-    assert [t.status for t in load_results(output).trials] == ["valid", "interrupted", "valid"]
+    results = load_results(output)
+    assert [(t.number, t.status) for t in results.trials] == [(n, "valid") for n in range(3)]
+    assert results.trials[1].recovered and results.trials[1].record is not None
+
+
+def test_a_trial_a_killed_session_left_is_evaluated_again_and_told_once_with_its_result(
+    tmp_path: Path, write_problem: Callable[..., Path], stateful: Any
+) -> None:
+    """A study killed while trial 1 ran: resumed, the strategy is restored as it committed,
+    trial 1 is evaluated again under its number with the values it proposed, and the strategy
+    is told its result, a real one, once. Nothing is proposed or told twice, and the trial
+    takes no place of another: the study has as many trials as it was asked for."""
+    problem, output = write_problem(), tmp_path / "s"
+    run(problem, tmp_path / "clean", stateful, 3, seed=5)
+    # killed as the line that keeps trial 1's record is written: its proposal and the state
+    # that made it are kept, its ending is not
+    at = seq_of(tmp_path / "clean", "recorded", lambda e: e.get("trial") == 1)
+    with killed(stateful, at):
+        run(problem, output, stateful, 3, seed=5)
+    proposed = dict(ledger(output).entries[1].values)
+    assert [e.running for e in ledger(output).entries] == [False, True]
+    (output / "trial-000001" / "summary.json").unlink()  # killed before its record was there
+    stateful.CONTROL.clear()
+    stateful.CALLS.clear()
+    report = run(problem, output, stateful, 1, seed=5, resume=True)
+    # three trials, as asked: the two it had and one more, each with a result
+    assert [(t.number, t.status) for t in report.trials] == [(n, "valid") for n in range(3)]
+    again = report.trials[1]
+    assert again.recovered and {k: again.candidate[k] for k in proposed} == proposed
+    calls = since_restore(stateful)
+    assert ("propose", 1) not in calls and ("proposed", 1) not in calls  # its state had both
+    assert calls.count(("tell", 1)) == 1 and calls.count(("tell", 0)) == 0
+    assert [call for call in calls if call[0] == "propose"] == [("propose", 2)]
+    assert restored(stateful)["open"] == [1] and restored(stateful)["told"] == [0]
+    final = cursor_consistent(output)
+    assert final["told"] == [0, 1, 2] and final["open"] == [] and final["proposals"] == 3
+    assert [e["event"] for e in events(output)].count("proposed") == 3  # never proposed again
 
 
 def test_a_tell_killed_before_its_commit_is_told_again_from_the_state_before_it(
@@ -513,8 +550,10 @@ def test_what_a_strategy_does_as_it_waits_is_committed_before_anything_else_happ
         run(problem, output, stateful, 2, workers=2)
     run(problem, output, stateful, 1, workers=2, resume=True)
     assert restored(stateful)["waits"] == 0
-    # what it was told of trial 0's proposal was committed: it is told only how trial 0 ended
-    assert since_restore(stateful)[1] == ("tell", 0)
+    # what it was told of trial 0's proposal was committed: it is not told that again, only how
+    # trial 0, evaluated again, ended (it may be asked, and wait, while that runs)
+    again = [call for call in since_restore(stateful) if call[1] == 0]
+    assert again == [("tell", 0)]
 
 
 def test_a_study_killed_before_its_first_decision_resumes_with_the_strategy_made_fresh(
@@ -623,13 +662,13 @@ def test_a_strategy_that_fails_as_it_is_told_on_a_resume_leaves_what_the_session
     stateful.CONTROL["die"] = ["proposed", 1]
     with killed(stateful):  # trial 1 left running
         run(problem, output, stateful, 3)
-    stateful.CONTROL["fail"] = ["tell", 1]  # as the resume tells it trial 1 was interrupted
+    stateful.CONTROL["fail"] = ["tell", 1]  # as it is told how trial 1, evaluated again, ended
     with pytest.raises(OptimizationError, match="cannot take tell 1"):
         run(problem, output, stateful, 1, resume=True)
     assert since_restore(stateful)[:3] == [("restore", None), ("proposed", 1), ("tell", 1)]
-    # the session and the trial it recovered are kept, true whatever the strategy does, and
-    # what it took before it failed is committed: proposed(1), not tell(1)
-    assert [e["event"] for e in events(output)][-3:] == ["session", "interrupted", "state"]
+    # the session, what the strategy took before it failed (proposed(1), committed) and the
+    # record of the trial are kept, true whatever the strategy does: not tell(1)
+    assert [e["event"] for e in events(output)][-3:] == ["session", "state", "recorded"]
     assert cursor_consistent(output)["open"] == [1]
     stateful.CONTROL.clear()
     run(problem, output, stateful, 1, resume=True)
@@ -850,22 +889,26 @@ def test_a_resume_stopped_as_it_tells_what_came_after_goes_on_from_what_it_took(
         run(problem, output, stateful, 3, workers=3, batch=3)
     held = ledger(output)
     since = held.committed[0]
-    owed = [
-        e.number
-        for e in sorted(held.entries, key=lambda e: e.ending.seq)  # type: ignore[union-attr]
-        if e.ending is not None and e.ending.seq >= since
-    ]
-    # the one it failed on, and those the stop ended (as many as had started), none told
-    assert len(owed) >= 2
-    for failing, after in zip(owed[1:], owed[:-1], strict=True):
+    ended = sorted((e for e in held.entries if e.ending is not None), key=lambda e: e.ending.seq)  # type: ignore[union-attr]
+    owed = [e.number for e in ended if e.ending.seq >= since]  # type: ignore[union-attr]
+    # owed to it: the one it failed on, and any whose record was published as the study
+    # stopped. The others, which the stop left without a result, are evaluated again, one after
+    # another with one worker, each told as it ends
+    left = [e.number for e in held.entries if e.ending is None]
+    assert owed and len(owed) + len(left) >= 2
+    after = owed[0]
+    for failing in [*owed[1:], *left]:
         stateful.CONTROL["fail"] = ["tell", failing]
         with pytest.raises(OptimizationError, match=f"cannot take tell {failing}"):
-            run(problem, output, stateful, 1, workers=3, batch=3, resume=True)
+            run(problem, output, stateful, 1, workers=1, batch=3, resume=True)
         assert cursor_consistent(output)["told"][-1] == after
         assert since_restore(stateful)[1] == ("tell", after)  # not what an earlier one took
+        after = failing  # kept in the ledger, and owed to the strategy from now on
     stateful.CONTROL.clear()
-    run(problem, output, stateful, 1, workers=3, batch=3, resume=True)
-    assert since_restore(stateful)[1] == ("tell", owed[-1])  # told only what it had not taken
+    run(problem, output, stateful, 1, workers=1, batch=3, resume=True)
+    assert since_restore(stateful)[1] == ("tell", after)  # told only what it had not taken
+    told = [trial for kind, trial in since_restore(stateful) if kind == "tell"]
+    assert len(told) == len(set(told))  # each ending once, however often it was stopped
     _complete(output)
 
 

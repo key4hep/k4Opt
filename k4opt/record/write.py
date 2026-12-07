@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from k4opt import __version__
+from k4opt.errors import realpath
 from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
@@ -29,8 +30,10 @@ from k4opt.software import Software
 
 
 def _relative(path: Path, run_dir: Path) -> str:
-    """How the record names ``path``, a file in the run directory ``run_dir``: relative to it."""
-    return path.resolve().relative_to(run_dir.resolve()).as_posix()
+    """How the record names ``path``, a file in the run directory ``run_dir``: relative to it.
+    Raises the :class:`OSError` of a link that cannot be read now, which would leave the path
+    unresolved."""
+    return Path(realpath(path)).relative_to(realpath(run_dir)).as_posix()
 
 
 def _artifact(artifact: Artifact, run_dir: Path) -> dict[str, object]:
@@ -51,10 +54,12 @@ def _memory(result: TaskResult) -> dict[str, object]:
 
 
 def _attempt(result: TaskResult) -> dict[str, object]:
-    """The attempt a task ran as, if it ran as one: a geometry that failed (it ran out of time,
-    its worker died) names it too, as the attempt the session accepted."""
-    attempt = result.provenance.get("attempt")
-    return {} if attempt is None else {"attempt": attempt}
+    """The attempt a task ran as, if it ran as one (a geometry that failed, which ran out of
+    time, names it too, as the attempt the session accepted), where it ran (``ran``: its host,
+    and the job of a batch system that ran it) and the attempts of it that were lost before it
+    (``lost``): how it ran, never what was evaluated."""
+    named = {key: thaw(result.provenance.get(key)) for key in ("attempt", "ran", "lost")}
+    return {key: value for key, value in named.items() if value is not None}
 
 
 def _fragment(result: TaskResult) -> dict[str, object]:
@@ -159,8 +164,9 @@ def _evaluation(
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
         # the attempt it ran as, and its own directory there, made just before it was called;
-        # none if it was not
+        # none if it was not; where it ran, and the attempts lost before it
         "attempt": attempt,
+        **{key: value for key, value in _attempt(result).items() if key != "attempt"},
         "workdir": None if request.workdir is None else own,
         # what it printed while it was called in a worker process; none in the caller's process
         "log": _relative(log, run_dir) if (log := result.artifacts.get("log")) else None,

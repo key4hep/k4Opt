@@ -27,9 +27,15 @@ from typing import Any
 
 from lxml import etree
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, exists, make_dirs, realpath
 from k4opt.geometry.discovery import Catalog
-from k4opt.geometry.errors import IncludeError, MaterializationError
+from k4opt.geometry.errors import (
+    GeometryIOError,
+    IncludeError,
+    MaterializationError,
+    MaterializationIOError,
+    is_io_failure,
+)
 from k4opt.geometry.includes import (
     INCLUDE_TAGS,
     OUTSIDE_ROOT,
@@ -114,18 +120,18 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
     include, everything it includes) part of the geometry, so it must be copied and
     covered by the fingerprint too.
     """
-    root_real = Path(os.path.realpath(catalog.root))
+    root_real = Path(realpath(catalog.root))
     known = {*catalog.file_hashes, *catalog.resource_hashes}
     files: dict[str, str] = {}
     resources: dict[str, str] = {}
     aliases: dict[str, str] = {}
 
-    real_files = {os.path.realpath(catalog.root / f): f for f in catalog.files}
+    real_files = {realpath(catalog.root / f): f for f in catalog.files}
 
     def add(into: dict[str, str], rel: str) -> None:
         if rel in known or rel in files or rel in resources:
             return
-        real = os.path.realpath(catalog.root / rel)
+        real = realpath(catalog.root / rel)
         if into is files and real in real_files:  # another name of a file already reachable
             aliases[rel] = real_files[real]
             return
@@ -134,7 +140,7 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
         try:
             into[rel] = sha256_file(catalog.root / rel)
         except OSError as exc:
-            raise MaterializationError(f"cannot read {rel}: {exc}") from exc
+            raise _failed(f"cannot read {rel}: {exc}", exc) from exc
 
     # a redirected include can reach a file under a new name (symlink), from which the other
     # edits of that file resolve as well, so redirects go first
@@ -145,9 +151,9 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
     for item in edits:
         # relative references resolve against the directory of the name a file is reached by,
         # so an edit has to be resolved from every name (symlink) the edited file has
-        real = os.path.realpath(catalog.root / item.file)
+        real = realpath(catalog.root / item.file)
         others = [*catalog.file_aliases, *aliases]
-        names = [item.file, *(a for a in others if os.path.realpath(catalog.root / a) == real)]
+        names = [item.file, *(a for a in others if realpath(catalog.root / a) == real)]
         for base_dir in dict.fromkeys((catalog.root / n).parent for n in names):
             if item.parameter.tag in INCLUDE_TAGS:
                 if classify_ref(item.new_value) is not None:
@@ -157,6 +163,8 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
                         catalog.root, root_real, base_dir, item.new_value, label=item.file
                     )
                     graph = walk_includes(catalog.root, to_root_relative(catalog.root, target))
+                except GeometryIOError:
+                    raise  # the file it switches to cannot be read now: no include that is wrong
                 except IncludeError as exc:
                     raise MaterializationError(f"{item.target}: {exc}") from exc
                 for rel in graph.files:
@@ -248,9 +256,11 @@ def _is_within(root: Path, path: Path) -> bool:
 
 def check_output_location(source_root: Path, output: str | os.PathLike[str]) -> Path:
     """Validate the requested output directory and return it as an absolute path: it does not
-    exist yet, and it is outside the source tree (:func:`check_outside_source`)."""
+    exist yet, and it is outside the source tree (:func:`check_outside_source`). Raises the
+    :class:`OSError` of a filesystem that cannot say (:func:`~k4opt.errors.is_io_failure`):
+    neither a directory that is there nor one inside the source."""
     out = Path(os.path.abspath(os.fspath(output)))
-    if out.exists() or out.is_symlink():
+    if exists(out, follow=False):  # a link to nothing too; one the filesystem cannot say raises
         raise MaterializationError(f"output {out} already exists; choose a new directory") from None
     return check_outside_source(source_root, out)
 
@@ -258,21 +268,39 @@ def check_output_location(source_root: Path, output: str | os.PathLike[str]) -> 
 def check_outside_source(source_root: Path, output: str | os.PathLike[str]) -> Path:
     """Raise :class:`MaterializationError` if the output directory ``output``, which may exist
     already, is or would be inside the source tree, where its symlinks lead included; return it
-    as an absolute path."""
+    as an absolute path. Raises the :class:`OSError` of a filesystem that cannot say."""
     out = Path(os.path.abspath(os.fspath(output)))
     if _is_within(source_root, out) or out == source_root:
         raise MaterializationError(f"output {out} lies inside the source tree {source_root}")
     ancestor = out  # itself, where it exists, else its nearest ancestor that does
-    while not ancestor.exists():
+    while not exists(ancestor):
         if ancestor.parent == ancestor:  # pragma: no cover - filesystem root always exists
             break
         ancestor = ancestor.parent
-    ancestor_real = Path(os.path.realpath(ancestor))
+    ancestor_real = Path(realpath(ancestor))
     if _is_within(source_root, ancestor_real):
         raise MaterializationError(
             f"output {out} resolves to a location inside the source tree {source_root}"
         )
     return out
+
+
+def _failed(message: str, error: OSError) -> MaterializationError:
+    """The :class:`MaterializationError` with ``message`` for what ``error`` stopped: a
+    :class:`~k4opt.geometry.errors.MaterializationIOError` if the filesystem failed, which says
+    nothing about the geometry or the values it was given."""
+    return (MaterializationIOError if is_io_failure(error) else MaterializationError)(message)
+
+
+def _is_file(path: Path) -> bool:
+    """Whether ``path`` is a file; raises :class:`OSError` if the filesystem cannot say
+    (:meth:`~pathlib.Path.is_file` would answer that it is none)."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return False
 
 
 def materialize(
@@ -281,7 +309,12 @@ def materialize(
     resolved: Sequence[ResolvedOverride],
     output: str | os.PathLike[str],
 ) -> MaterializationResult:
-    """Copy the reachable files of ``source`` to ``output`` with ``resolved`` applied."""
+    """Copy the reachable files of ``source`` to ``output`` with ``resolved`` applied.
+
+    Raises :class:`MaterializationError` for a geometry or an output location that cannot be
+    materialized, and its kind :class:`~k4opt.geometry.errors.MaterializationIOError` (or an
+    :class:`~k4opt.geometry.errors.IncludeIOError`) where the filesystem failed instead: a full
+    disk, an I/O error, a file that is there and cannot be read."""
     out = check_output_location(source.root, output)
     extra = new_files(catalog, resolved)
     if MANIFEST_NAME in {*catalog.files, *catalog.resources, *extra.hashes}:
@@ -290,12 +323,12 @@ def materialize(
         )
 
     try:
-        out.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(out.parent)
         staging = Path(
             tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".k4opt-tmp", dir=out.parent)
         )
     except OSError as exc:
-        raise MaterializationError(f"materialization failed: {exc}") from exc
+        raise _failed(f"materialization failed: {exc}", exc) from exc
     try:
         snapshot = staging / "snapshot"
         aliases = _aliases(source.root, catalog, extra)
@@ -309,7 +342,7 @@ def materialize(
         changed = _apply_edits(source.root, snapshot, [r for r in resolved if r.changed])
         graph = _verify_snapshot(source.root, snapshot, source.compact)
         for rel in graph.resources:
-            if not (snapshot / rel).is_file():
+            if not _is_file(snapshot / rel):
                 raise MaterializationError(
                     f"generated snapshot is not self-consistent: the edited geometry references "
                     f"{rel}, which was not copied"
@@ -333,7 +366,7 @@ def materialize(
         raise
     except (OSError, shutil.Error) as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        raise MaterializationError(f"materialization failed: {exc}") from exc
+        raise _failed(f"materialization failed: {exc}", exc) from exc
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -371,7 +404,7 @@ def _publish(snapshot: Path, out: Path) -> None:
             raise MaterializationError(f"output {out} already exists; choose a new directory")
         if code not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
             raise OSError(code, os.strerror(code), str(out))
-    if os.path.lexists(out):
+    if exists(out, follow=False):
         raise MaterializationError(f"output {out} already exists; choose a new directory")
     os.rename(snapshot, out)
 
@@ -389,7 +422,7 @@ def _verify_copies(snapshot: Path, expected: Mapping[str, str]) -> None:
 def _verify_aliases(source_root: Path, aliases: Mapping[str, str]) -> None:
     """Every symlinked include name must still point at the file it did at discovery."""
     for alias, target in aliases.items():
-        if os.path.realpath(source_root / alias) != os.path.realpath(source_root / target):
+        if realpath(source_root / alias) != realpath(source_root / target):
             raise MaterializationError(
                 f"{alias} no longer resolves to {target} (symlink changed since discovery); "
                 "rerun discovery before materializing"
@@ -400,7 +433,7 @@ def _copy_closure(source_root: Path, snapshot: Path, files: Sequence[str]) -> No
     """Copy root-relative ``files`` into ``snapshot`` keeping the layout; symlinks are followed."""
     for rel in files:
         destination = snapshot / rel
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(destination.parent)
         shutil.copy2(source_root / rel, destination)
         # installed geometries are often read-only; the snapshot must stay editable
         destination.chmod(destination.stat().st_mode | stat.S_IWUSR)
@@ -413,9 +446,9 @@ def _aliases(root: Path, catalog: Catalog, extra: Additions) -> dict[str, str]:
     each such name stays a symlink in the snapshot, or an edit would reach only one copy.
     """
     aliases = {**catalog.file_aliases, **extra.aliases}
-    parsed = {os.path.realpath(root / f): f for f in (*catalog.files, *extra.files)}
+    parsed = {realpath(root / f): f for f in (*catalog.files, *extra.files)}
     for rel in (*catalog.resources, *extra.resources):
-        target = parsed.get(os.path.realpath(root / rel))
+        target = parsed.get(realpath(root / rel))
         if target is not None and target != rel:
             aliases[rel] = target
     return aliases
@@ -428,7 +461,7 @@ def _link_aliases(snapshot: Path, aliases: Mapping[str, str]) -> None:
     """
     for alias, target in aliases.items():
         link = snapshot / alias
-        link.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(link.parent)
         os.symlink(os.path.relpath(snapshot / target, link.parent), link)
 
 
@@ -440,6 +473,8 @@ def _verify_snapshot(source_root: Path, snapshot: Path, compact: str) -> Include
     """
     try:
         return walk_includes(snapshot, compact, resources_at=source_root)
+    except GeometryIOError:
+        raise  # a file of it that cannot be read: not a snapshot that is wrong
     except IncludeError as exc:
         raise MaterializationError(f"generated snapshot is not self-consistent: {exc}") from exc
 
@@ -451,11 +486,11 @@ def _apply_edits(
     for item in resolved:
         by_file.setdefault(item.file, []).append(item)
 
-    snapshot_real = Path(os.path.realpath(snapshot))
+    snapshot_real = Path(realpath(snapshot))
     changed: list[ChangedFile] = []
     for rel, items in by_file.items():
         target_path = snapshot / rel
-        if not _is_within(snapshot_real, Path(os.path.realpath(target_path))):
+        if not _is_within(snapshot_real, Path(realpath(target_path))):
             raise MaterializationError(f"{rel} resolves outside the snapshot; refusing to edit")
         original = target_path.read_bytes()
         tree = parse_xml_bytes(original, label=rel)

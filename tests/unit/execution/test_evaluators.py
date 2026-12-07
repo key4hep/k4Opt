@@ -447,7 +447,7 @@ def test_a_supplied_simulation_does_not_depend_on_the_generation_another_evaluat
 
         def unreadable(self: Path, *args: Any, **kwargs: Any) -> Any:
             if self == hepmc:
-                raise PermissionError("denied")
+                raise FileNotFoundError("gone")  # the problem's file, gone: its stage fails
             return real_open(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "open", unreadable)
@@ -471,7 +471,7 @@ def test_a_supplied_simulation_does_not_depend_on_the_generation_another_evaluat
     else:
         assert sized.result.status is Status.BLOCKED
         assert sized.result.message == "not run: gamma/generation failed"
-        assert f"gamma/generation failed: cannot read {hepmc}: denied" in (candidate.message or "")
+        assert f"gamma/generation failed: cannot read {hepmc}: gone" in (candidate.message or "")
 
 
 # --- the candidate's status: incomplete is never reported as scientifically invalid ---

@@ -10,6 +10,7 @@ from pathlib import Path
 from k4opt import program
 from k4opt.ddsim.command import ddsim_arguments
 from k4opt.ddsim.errors import DdsimError
+from k4opt.errors import is_file
 from k4opt.frozen import Json
 
 LOG_FILES: Mapping[str, str] = {
@@ -32,6 +33,9 @@ class SimulationRun:
     ddsim and of the processes it started and waited for, each on its own (``None`` if it is not
     known: ddsim did not end by itself, or the system does not say). ``observed`` is how it was
     observed and ``trace`` where its raw traces are (:attr:`k4opt.program.ProgramRun.trace`).
+    ``infrastructure`` is true when ``error`` is the machine's, not ddsim's: its directory could
+    not be made, or ddsim never ran or what it left could not be kept
+    (:attr:`k4opt.program.ProgramRun.infrastructure`).
     """
 
     argv: tuple[str, ...]
@@ -45,6 +49,7 @@ class SimulationRun:
     peak_memory_bytes: int | None = None
     observed: program.Observation = "none"
     trace: Path | None = None
+    infrastructure: bool = False
 
     @property
     def files(self) -> dict[str, Path]:
@@ -55,7 +60,7 @@ class SimulationRun:
             "command": self.command,
             "edm4hep": self.output,
         }
-        return {role: path for role, path in roles.items() if path.is_file()}
+        return {role: path for role, path in roles.items() if is_file(path)}
 
 
 def simulate(
@@ -118,7 +123,9 @@ def simulate(
         raise DdsimError(f"{workdir} already exists; use a new directory") from exc
     except OSError as exc:
         failed = f"cannot create simulation directory {workdir}: {exc}"
-        return SimulationRun((), workdir, None, output, stdout, stderr, command, failed)
+        return SimulationRun(
+            (), workdir, None, output, stdout, stderr, command, failed, infrastructure=True
+        )
     run = program.run(
         "ddsim",
         arguments,
@@ -130,9 +137,15 @@ def simulate(
         executable=executable,
         observe=observe,
     )
-    error = run.error
-    if error is None and not output.is_file():
-        error = f"ddsim finished but wrote no {output.name} (logs in {workdir})"
+    error, infrastructure = run.error, run.infrastructure
+    try:
+        written = is_file(output)
+    except OSError as exc:  # whether it wrote it cannot be said now: no verdict
+        if error is None:
+            error, infrastructure = f"ddsim finished, and {output} cannot be looked at: {exc}", True
+    else:
+        if error is None and not written:
+            error = f"ddsim finished but wrote no {output.name} (logs in {workdir})"
     return SimulationRun(
         run.argv,
         workdir,
@@ -145,4 +158,5 @@ def simulate(
         run.peak_memory_bytes,
         run.observed,
         run.trace,
+        infrastructure,
     )

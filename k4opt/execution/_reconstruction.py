@@ -19,8 +19,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from k4opt import k4run
+from k4opt.errors import exists, is_dir, is_file
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
+from k4opt.execution._files import inspected
+from k4opt.execution.errors import RunError
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
@@ -74,7 +77,7 @@ def _job_files(context: StageContext, stage: Stage) -> dict[str, Path]:
         found = {f"options[{index}]": path for index, path in enumerate(files)}
     for name, value in _data(context, stage).items():
         path = Path(value)
-        if path.is_dir():
+        if is_dir(path):
             found |= {f"data.{name}/{inner}": file for inner, file in k4run.job_files(path).items()}
         else:
             found[f"data.{name}"] = path
@@ -88,18 +91,19 @@ def _check_reconstruction(context: StageContext, provided: Collection[str]) -> N
         raise EvaluationContractError(f"{where}: the sample has no reconstruction to run")
     k4run.check_options(stage.options, context.pending.get("reconstruction", ()))
     files, directory = _job(context, stage)
-    if directory is not None and not directory.is_dir():
+    # a filesystem that cannot say raises, here and below: no file or directory that is not there
+    if directory is not None and not is_dir(directory):
         raw = str(stage.options[k4run.DIRECTORY])
         raise EvaluationContractError(
             f"{where}.directory: {directory} is not a directory{_variable_hint(context, raw)}"
         )
     for name, path in zip(k4run.options_files(stage.options), files, strict=True):
-        if not path.is_file():
+        if not is_file(path):
             within = f" in {directory}" if directory is not None else _variable_hint(context, name)
             raise EvaluationContractError(f"{where}.options: {path} is not a file{within}")
     written = k4run.data_arguments(stage.options)
     for name, value in _data(context, stage).items():
-        if not Path(value).exists():
+        if not exists(value):
             hint = _variable_hint(context, written[name])
             raise EvaluationContractError(
                 f"{where}.data.{name}: {value.rstrip('/')} is no file or directory{hint}"
@@ -146,8 +150,8 @@ def _run_reconstruction(
     for label, path in _job_files(context, stage).items():
         identity = read.get(label)
         recorded[label] = {"path": str(path), **(identity or {})}
-        if identity is None:
-            changed.append(f"{label}: {path} cannot be read")
+        if identity is None:  # none there to read before it ran (the filesystem's failure raises)
+            changed.append(f"{label}: {path} was no file")
         elif readable_identity(path) != identity:
             changed.append(f"{label}: {path}")
     changed.extend(f"{label}: gone" for label in sorted(read.keys() - recorded.keys()))
@@ -176,6 +180,7 @@ def _run_reconstruction(
         run.trace,
         prepared,
         run.cwd,
+        run.infrastructure,
     )
 
 
@@ -187,8 +192,9 @@ def _inspect_reconstruction(
     supplies holds as many events as the study evaluates of the sample, if it says (a
     simulation the problem runs: never sliced, every event of it is read)."""
     try:
-        count = count_events(path)
-        read = None if "simulation" not in inputs else count_events(inputs["simulation"])
+        count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
+        simulated = inputs.get("simulation")
+        read = None if simulated is None else inspected(simulated, count_events)
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
@@ -283,10 +289,13 @@ class DryRuns:
         self.untried: set[str] = set()
         self._said: dict[str, str | None] = {}
         self._scratch: Path | None = None
+        self._tried = 0
 
     def said(self, context: StageContext, stage: Stage) -> str | None:
         """Why the job of the reconstruction ``stage`` of ``context``'s sample (its options and
-        the values it sets in its files) does not take its arguments; ``None`` if it does."""
+        the values it sets in its files) does not take its arguments; ``None`` if it does.
+        Raises :class:`OSError` where the machine failed the dry run (:func:`k4opt.k4run.
+        dry_run`): the job gave no answer, and none is kept for it."""
         files, directory = _job(context, stage)
         # any seed is taken alike (k4opt's options file gives it, whatever its value): another
         # candidate's, study's or replicate's asks nothing new; a job is asked seeded, as it runs
@@ -301,7 +310,9 @@ class DryRuns:
         if key not in self._said:
             if self._scratch is None:
                 self._scratch = Path(tempfile.mkdtemp(prefix="k4opt-dry-run-"))
-            workdir = self._scratch / f"dry-run-{len(self._said)}"
+            # a new directory for each try: one that failed leaves no answer, and is tried again
+            self._tried += 1
+            workdir = self._scratch / f"dry-run-{self._tried}"
             self._said[key] = k4run.dry_run(
                 files=files,
                 directory=directory,
@@ -343,7 +354,12 @@ def try_reconstruction(
         assert context.sample is not None
         runs.untried.add(context.sample)
     for written, variant in variants:
-        reason = runs.said(context, variant)
+        try:
+            reason = runs.said(context, variant)
+        except OSError as exc:  # the machine's failure: the session cannot say, and does not open
+            raise RunError(
+                f"{context.where('reconstruction')}: the job could not be tried: {exc}"
+            ) from exc
         if reason is not None:
             raise EvaluationContractError(
                 f"{context.where('reconstruction')}: {reason}"
@@ -359,7 +375,8 @@ def try_candidate(context: StageContext, pending: Collection[str], runs: DryRuns
     sets only values in files is not asked: preflight runs in the session's one process, a dry
     run per candidate would hold up every worker, and a value between the ends that the job
     refuses fails its reconstruction instead. A sample the session could not try when it opened
-    (``runs.untried``) is tried for every candidate."""
+    (``runs.untried``) is tried for every candidate. Raises :class:`OSError` where the machine
+    failed the dry run: the job said nothing of the candidate."""
     if not pending and context.sample not in runs.untried:
         return None
     reason = runs.said(context, context.stages["reconstruction"])

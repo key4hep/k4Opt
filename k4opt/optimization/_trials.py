@@ -6,9 +6,16 @@ read back from disk, checked against the study and the earlier trials, and its a
 recomputed from its measurements, before anything is kept. A candidate an evaluator rejected
 has no record (:func:`reject`); a trial whose study of the level below has no feasible trial is
 ``unscored`` (:func:`unscore`); a proposal that is no candidate ``malformed``
-(:func:`malform`). :func:`settle` ends a trial as its evaluation ended,
-:func:`close_interrupted` one an interruption ended, and :func:`recover` the trials a session
-left running, before a resume asks for any.
+(:func:`malform`). :func:`settle` ends a trial as its evaluation ended, :func:`lose` keeps that
+an evaluation of a trial was lost (the trial runs on, to be evaluated again),
+:func:`close_unfinished` keeps a trial a stopped session published the record of, and
+:func:`recover` the trials a session left running, before a resume asks for any.
+
+A trial ends only with a result its strategy can learn from (a record, a rejection, no feasible
+trial below it, a malformed proposal) or with the error that stops the study. One whose
+evaluation stopped without a verdict (Ctrl-C, SIGTERM, a crash, a loss) stays running, whatever
+stopped it, and is evaluated again under its number, with its values and statistics: no trial
+is ever spent without a result, and no strategy is ever told of what stopped it.
 
 Each ending is written to the study's ledger first, once checked as a reader checks it, and only
 then is the strategy told (:func:`feedback`): a trial the ledger holds ended is never lost or
@@ -41,8 +48,8 @@ from k4opt.optimization._proposal import Feedback, Proposal, Strategy
 from k4opt.optimization._read import trial_result
 from k4opt.optimization._results import TrialResult, record_of
 from k4opt.optimization._scope import StudyScope
-from k4opt.optimization._study import trial_directories, trial_directory
-from k4opt.optimization.errors import OptimizationError
+from k4opt.optimization._study import looked, trial_directories, trial_directory
+from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.record import SUMMARY_NAME, Assessment
 
 type Warn = Callable[[str], None]
@@ -77,7 +84,7 @@ class OpenStudy:
         the session: something stopped it, perhaps the strategy itself halfway through a call,
         so its state may hold part of a call, and no state it has now may claim to have taken
         what the ledger holds. The trials still to be ended are kept in the ledger all the same
-        (:func:`close_interrupted`); the next session tells them to the strategy it makes from
+        (:func:`close_unfinished`); the next session tells them to the strategy it makes from
         the state committed before."""
         self.strategy = None
 
@@ -404,8 +411,16 @@ def settle(
     except KeyboardInterrupt:  # perhaps as the strategy was told: it is told nothing more
         study.detach()
         with contextlib.suppress(Exception):  # one that cannot be kept is left to --resume
-            close_interrupted(study, number, output)
+            close_unfinished(study, number, output)
         raise
+    except RecordUnavailable as exc:
+        # its record was published and cannot be read back now: no verdict on it, nor on its
+        # candidate. The trial stays running; a resume keeps it with its record, once it can be
+        # read, without evaluating it again
+        raise OptimizationError(
+            f"trial {number} stops the study ({trial_directory(number)} was left running: once "
+            f"its record can be read, k4opt optimize --resume keeps it): {exc}"
+        ) from exc
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         raise OptimizationError(
@@ -430,23 +445,25 @@ def _failed(study: OpenStudy, number: int, error: str) -> str:
     return f"{name} is an error"
 
 
-def close_interrupted(study: OpenStudy, number: int, output: Path) -> None:
-    """A trial that Ctrl-C, SIGTERM or another trial's error ended: kept with its record if that
-    was published just before, ``interrupted`` otherwise, its directory left as it is; nothing
-    if the ledger holds it ended already, or can be written no more (a resume settles it). A
-    trial that stands for a study of the level below stays running: a resume goes on with it."""
+def lose(study: OpenStudy, number: int, cause: str, message: str) -> None:
+    """An evaluation of trial ``number`` was lost (``cause``, ``message``): the ledger keeps that
+    it was, and the trial runs on, to be evaluated again. Its strategy is told nothing."""
+    study.ledger.lost(number, cause, message)
+
+
+def close_unfinished(study: OpenStudy, number: int, output: Path) -> None:
+    """A trial that Ctrl-C, SIGTERM or another trial's error stopped: kept with its record if
+    that was published just before; otherwise left running, its directory as it is, for the next
+    session to evaluate again. Nothing if the ledger holds it ended already, or can be written no
+    more (a resume settles it)."""
     if not study.ledger.writable or not study.ledger.entry(number).running:
         return
     if (output / SUMMARY_NAME).is_file():
         try:
             report(study, number)
-            return
         except K4OptError as exc:  # a record that does not hold up is no result
-            if not study.ledger.writable:
-                return
-            study.warn(f"trial {number}: its record does not hold up ({exc}); interrupted")
-    if not study.scope.nested:
-        _end(study, number, "interrupted")
+            if study.ledger.writable:
+                study.warn(f"trial {number}: its record does not hold up ({exc}); left running")
 
 
 def check_trials(
@@ -485,22 +502,16 @@ def check_trials(
 
 
 def recover(study: OpenStudy, results: list[TrialResult], progress: Progress) -> list[TrialResult]:
-    """End the trials an earlier session left running, as :func:`check_trials` read them
-    (``results``), once a new session of the study began; the trials, by number, as they read
-    back then. A trial left running with a record is kept with it, after the same checks as a
-    live one, and one without is ``interrupted``, its directory left as it is; ``progress`` is
-    called with each. A trial that stands for a study of the level below stays running,
-    without a record: the run goes on with that study."""
+    """Keep the trials an earlier session left running that published their record, as
+    :func:`check_trials` read them (``results``), once a new session of the study began; the
+    trials, by number, as they read back then. A trial left running with a record is kept with
+    it, after the same checks as a live one, and ``progress`` is called with it. One without
+    stays running, to be evaluated again (its directory as it is, its tasks in new attempts
+    beside what it left); one that stands for a study of the level below goes on with that
+    study."""
     results = list(results)
     for entry in study.ledger.ledger.entries:
-        if not entry.running:
-            continue
-        number = entry.number
-        if study.record(number).is_file():
-            results[number] = report(study, number)
-        elif study.scope.nested:
-            continue  # it stands for a study of the level below: the run goes on with that
-        else:
-            results[number] = _end(study, number, "interrupted")
-        progress(results[number])
+        if entry.running and looked(study.record(entry.number), error=RecordUnavailable):
+            results[entry.number] = report(study, entry.number)
+            progress(results[entry.number])
     return results

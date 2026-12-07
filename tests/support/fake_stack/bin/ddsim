@@ -13,7 +13,8 @@ relative to ``dir``, or absolute); ``write`` then writes the text of each file i
 reads each file of a list, if it is there; ``look`` looks whether each path of a list is there and
 may be read, without opening it (``stat``, ``access``); ``append`` opens each file of a list to
 append to it, if it may; ``connect`` tries to connect to that port of this host;
-``kill`` sends SIGKILL to ``"self"`` or to its ``"parent"`` (the worker that started it);
+``kill`` sends SIGKILL to ``"self"`` or to its ``"parent"`` (the worker that started it), only
+the first time if ``once`` names a file, which it then creates; ``crash`` crashes it (SIGSEGV);
 ``sleep`` sleeps that many seconds; ``burn`` keeps a processor busy that many seconds of its
 time; ``allocate`` holds that many MiB for a moment; ``hits``
 gives the cells of each event; ``exit`` is its exit status.
@@ -69,6 +70,13 @@ for name in told.get("append", ()):
 if "connect" in told:
     with socket.socket() as connection:
         connection.connect_ex(("127.0.0.1", told["connect"]))
+if "once" in told and told.get("kill"):  # killed the first time alone
+    try:
+        Path(told["once"]).touch(exist_ok=False)
+    except FileExistsError:  # nor the sleep that kept it there to be killed
+        told = {key: value for key, value in told.items() if key not in ("kill", "sleep")}
+if told.get("crash"):
+    os.kill(os.getpid(), signal.SIGSEGV)
 if told.get("kill") == "parent":  # the worker: above the strace that may observe this
     parent = os.getppid()
     if Path(f"/proc/{parent}/comm").read_text().strip() == "strace":

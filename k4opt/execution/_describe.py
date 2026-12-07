@@ -198,5 +198,7 @@ def seen(task: Task, observed: Mapping[TaskId, Observed]) -> Observations:
     """The stats taken of the files the tasks ``task`` reads made, where they were made."""
     watching = _watching(task, observed)
     made = {m.artifact.ref: m.stat for each in watching for m in each.made.values()}
-    trees = [each.tree.stats for each in watching if each.tree is not None]
-    return Observations(FrozenMap(made), trees[0] if trees else None)
+    trees = [each.tree for each in watching if each.tree is not None]
+    if not trees:
+        return Observations(FrozenMap(made))
+    return Observations(FrozenMap(made), trees[0].stats, trees[0].hashes)

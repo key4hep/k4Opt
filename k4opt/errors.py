@@ -8,6 +8,77 @@ their code (see :mod:`k4opt.geometry.errors`).
 
 from __future__ import annotations
 
+import errno
+import os
+import shutil
+import stat
+
+
+def is_io_failure(error: OSError) -> bool:
+    """Whether ``error`` is the filesystem (or the machine) failing, not a path naming what is
+    no file: a path that is not there, leads through a file or a link loop, or names a directory
+    says what is there, and so does what :mod:`shutil` refuses of its own accord (copying a file
+    onto itself). Anything else (an I/O error, a full disk, a quota, a permission that went with a
+    token, a stale handle) says nothing about what the file holds."""
+    named = (FileNotFoundError, NotADirectoryError, IsADirectoryError, shutil.Error)
+    return not isinstance(error, named) and error.errno != errno.ELOOP
+
+
+def _status(path: str | os.PathLike[str], follow: bool) -> os.stat_result | None:
+    try:
+        return os.stat(path) if follow else os.lstat(path)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return None
+    except ValueError:  # a NUL byte: no path anything could be at
+        return None
+
+
+def is_file(path: str | os.PathLike[str]) -> bool:
+    """Whether ``path`` is a file (links followed), as :meth:`pathlib.Path.is_file` says for a
+    path that is no file; raises the :class:`OSError` of a filesystem that cannot say
+    (:func:`is_io_failure`), which :meth:`~pathlib.Path.is_file` takes for one that is none."""
+    status = _status(path, follow=True)
+    return status is not None and stat.S_ISREG(status.st_mode)
+
+
+def is_dir(path: str | os.PathLike[str]) -> bool:
+    """Whether ``path`` is a directory (links followed); raises as :func:`is_file` does."""
+    status = _status(path, follow=True)
+    return status is not None and stat.S_ISDIR(status.st_mode)
+
+
+def exists(path: str | os.PathLike[str], *, follow: bool = True) -> bool:
+    """Whether something is at ``path``: where its links lead (``follow``), or the link itself;
+    raises as :func:`is_file` does."""
+    return _status(path, follow=follow) is not None
+
+
+def make_dirs(path: str | os.PathLike[str]) -> None:
+    """Make the directory ``path`` and those above it, as ``Path.mkdir(parents=True,
+    exist_ok=True)`` does; raises the :class:`OSError` of a filesystem that cannot say whether
+    one is there, which that takes for a file in the way (:class:`FileExistsError`, which a
+    caller may read as something else that was there first)."""
+    try:
+        os.makedirs(path)
+    except FileExistsError:
+        if not is_dir(path):  # a file in the way, or the filesystem's failure: which raises
+            raise
+
+
+def realpath(path: str | os.PathLike[str]) -> str:
+    """Where ``path`` leads, its links followed as far as they lead (:func:`os.path.realpath`);
+    raises the :class:`OSError` of a filesystem that cannot say, which
+    :func:`os.path.realpath` takes for a path that leads nowhere (it tells them apart with
+    ``ALLOW_MISSING``, which k4opt's least Python, 3.13.4, has)."""
+    try:
+        return os.path.realpath(path, strict=os.path.ALLOW_MISSING)
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
+        return os.path.realpath(path)  # a link loop: as far as it leads
+
 
 class K4OptError(Exception):
     """Base class for all k4opt errors."""

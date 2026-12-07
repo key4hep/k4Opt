@@ -548,7 +548,7 @@ def test_a_selection_that_later_differs_stops_the_run(
         run(nested, output, 0, resume=True)
 
 
-def test_an_interrupted_inner_trial_takes_no_part_of_its_studys_budget(
+def test_an_inner_trial_left_without_a_result_is_evaluated_again_within_its_studys_budget(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, strategy: str
 ) -> None:
     simulation.install(monkeypatch)
@@ -561,12 +561,15 @@ def test_an_interrupted_inner_trial_takes_no_part_of_its_studys_budget(
     (output / "inner" / "trial-000000" / "trial-000001" / "summary.json").unlink()
     study = run(nested, output, 0, strategy, resume=True)
     inner = study.trials[0].inner
-    if strategy == "grid":  # an interrupted point is not proposed again: the grid ends earlier
-        assert [t.status for t in inner.trials] == ["valid", "interrupted", "valid"]
-        assert inner.exhausted
-    else:  # three trials that ran, and the one an interruption stopped
-        assert [t.status for t in inner.trials] == ["valid", "interrupted", "valid", "valid"]
-        assert not inner.exhausted
+    # its three trials, each with a result: the one a stopped session left is evaluated again
+    # under its number, so the grid loses no point and no strategy a trial
+    assert [(t.status, t.recovered) for t in inner.trials] == [
+        ("valid", False),
+        ("valid", True),
+        ("valid", False),
+    ]
+    if strategy == "grid":
+        assert [t.candidate["x"] for t in inner.trials] == GRID["x"] and inner.exhausted
     assert study.trials[0].status == "valid"
     assert load_results(output).to_dict() == study.to_dict()
 

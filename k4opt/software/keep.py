@@ -787,7 +787,7 @@ def keep_used(
             continue
         try:
             footprint = load(run / file if not os.path.isabs(file) else Path(file))
-        except SoftwareError:
+        except (SoftwareError, OSError):  # kept for a rerun only: never a verdict on anything
             continue
         files = {
             name: identity

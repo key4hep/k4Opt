@@ -6,9 +6,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pickle
 import stat
 import subprocess
 from collections.abc import Collection, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +18,16 @@ import pytest
 
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
-from k4opt.execution._attempts import decode, read_outcome
-from k4opt.execution._backends import Completion, Handle
-from k4opt.execution._job import CLAIMED, TERMINATED, Job, job_command, write_job
+from k4opt.execution._attempts import new_attempt
+from k4opt.execution._backends import LEFT, Completion, Handle
+from k4opt.execution._job import (
+    FENCED,
+    TERMINATED,
+    Job,
+    job_command,
+    write_job,
+    write_session,
+)
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
 from k4opt.execution._worker import RemoteTraceback, SessionSpec
@@ -50,6 +59,11 @@ class Jobs:
         self.ended: list[Completion] = []
         self.files: list[Path] = []
 
+    def job(self, spec: TaskSpec, root: Path, seen: Observations) -> Job:
+        """The job of the attempt ``spec`` of a task, naming the session's file."""
+        session, sha256 = write_session(self.directory, self.session)
+        return Job(session, sha256, spec, root, seen)
+
     def cost(self, cpus: int) -> int:
         return 1
 
@@ -62,14 +76,12 @@ class Jobs:
         if spec.attempt is None or root is None or directory is None:
             return self.local.submit(spec, seen)
         path = self.directory / f"{spec.attempt}.job"
-        write_job(path, Job(self.session, spec, root, seen))
+        write_job(path, self.job(spec, root, seen))
         self.files.append(path)
         done = subprocess.run(job_command(path), capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
-        held, _ = read_outcome(root, directory, spec.attempt)  # what the job left, alone
-        ended, observed = decode(held, spec)
-        handle = Handle(spec.workspace, spec.task.id)
-        self.ended.append((handle, ended, observed))
+        handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+        self.ended.append((handle, LEFT, Observations()))  # what the job left, alone, in its file
         return handle
 
     def wait(self, timeout: float) -> list[Completion]:
@@ -167,7 +179,9 @@ def test_a_second_execution_of_a_job_writes_nothing(
     before = tree_digest(tmp_path / "a")
     for path in jobs.files:  # a batch system that starts each job again, under its id
         again = subprocess.run(job_command(path), capture_output=True, text=True)
-        assert again.returncode == CLAIMED, again.stderr
+        # its attempt ended: it has its outcome, so the job runs nothing (one started again
+        # while the attempt has none yet, after an eviction, finds its claim: CLAIMED)
+        assert again.returncode == FENCED, again.stderr
     assert tree_digest(tmp_path / "a") == before
 
 
@@ -220,13 +234,8 @@ class Delivers(Jobs):
         path = root / PROBED / "attempts" / f"{spec.attempt}.outcome.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({**self.outcome, **self.forge}))
-        held, _ = read_outcome(root, PROBED, spec.attempt)
-        handle = Handle(spec.workspace, spec.task.id)
-        try:
-            ended, observed = decode(held, spec)
-        except RunError as exc:  # what a backend that checks it would hand back
-            ended, observed = exc, Observations()
-        self.ended.append((handle, ended, observed))
+        handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+        self.ended.append((handle, LEFT, Observations()))
         return handle
 
 
@@ -291,7 +300,7 @@ class Written(Jobs):
         if spec.task.directory != PROBED or root is None:
             return super().submit(spec, seen)
         self.written = self.directory / f"{spec.attempt}.job"
-        write_job(self.written, Job(self.session, spec, root, seen))
+        write_job(self.written, self.job(spec, root, seen))
         raise RuntimeError("handed to the batch system")
 
 
@@ -311,7 +320,15 @@ def test_a_job_sent_sigterm_stops_what_its_task_started_and_writes_no_outcome(
     with pytest.raises(RuntimeError, match="handed to the batch system"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert jobs.written is not None
-    job = subprocess.Popen(job_command(jobs.written), text=True, stderr=subprocess.PIPE)
+    # the attempt whose submission stopped the candidate was given up with it, so its own job
+    # would run nothing; a batch system runs the task as another attempt, which nobody gave up
+    given_up = pickle.loads(jobs.written.read_bytes())
+    attempt = new_attempt()
+    running = tmp_path / "jobs" / f"{attempt}.job"
+    write_job(running, replace(given_up, spec=replace(given_up.spec, attempt=attempt)))
+    refused = subprocess.run(job_command(jobs.written), capture_output=True, text=True)
+    assert refused.returncode == FENCED, refused.stderr
+    job = subprocess.Popen(job_command(running), text=True, stderr=subprocess.PIPE)
     try:
         assert stack.eventually(lambda: started.exists() and started.read_text().strip() != "")
         child = int(started.read_text())
@@ -324,5 +341,7 @@ def test_a_job_sent_sigterm_stops_what_its_task_started_and_writes_no_outcome(
     assert job.returncode == TERMINATED, stderr
     assert stack.eventually(lambda: not stack.alive(child), timeout=10)
     attempts = tmp_path / "a" / PROBED / "attempts"
-    assert len(list(attempts.glob("*.claim"))) == 1  # it ran
-    assert list(attempts.glob("*.outcome.json")) == []  # and left no outcome
+    assert [path.name for path in attempts.glob("*.claim")] == [f"{attempt}.claim"]  # it ran
+    assert not (attempts / f"{attempt}.outcome.json").exists()  # and left no outcome
+    left = json.loads((attempts / f"{given_up.spec.attempt}.outcome.json").read_text())
+    assert "abandoned" in left  # the one given up, which no job can run or write any more

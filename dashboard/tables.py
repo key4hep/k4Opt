@@ -27,7 +27,7 @@ import labels
 
 type Row = dict[str, object]
 
-WITHOUT_RESULT = ("invalid", "failed", "rejected", "malformed", "unscored", "interrupted", "error")
+WITHOUT_RESULT = ("invalid", "failed", "rejected", "malformed", "unscored", "error")
 """The outcomes of trials without objective values, but for the running ones."""
 
 

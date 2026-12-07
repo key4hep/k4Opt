@@ -68,9 +68,9 @@ def _trials(parser: argparse.ArgumentParser) -> None:
         type=int,
         metavar="N",
         help=(
-            "how many trials the study has in all once the run ends (a resume finishes the trials "
-            "an interrupted session left, and adds new ones up to N); default: the study file's "
-            "trials, or a grid's every point"
+            "how many trials the study has in all once the run ends (a resume evaluates again the "
+            "trials a stopped session left without a result, and adds new ones up to N); "
+            "default: the study file's trials, or a grid's every point"
         ),
     )
 

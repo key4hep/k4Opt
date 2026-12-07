@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from k4opt.errors import is_dir
 from k4opt.evaluation import (
     Artifact,
     CandidateRejected,
@@ -27,6 +28,7 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     EvaluationRequest,
     EvaluationResult,
+    ReaderUnavailable,
     RoleInput,
     Status,
     available_collections,
@@ -39,10 +41,12 @@ from k4opt.execution._files import (
     Made,
     Tree,
     artifacts,
+    inspected,
     local,
     local_artifact,
     portable,
     portable_artifact,
+    unless_read_lost,
 )
 from k4opt.execution._instances import _Bound, _instance
 from k4opt.execution._stages import make_stage
@@ -54,13 +58,23 @@ from k4opt.execution._tasks import (
     TaskOutcome,
     TaskSpec,
 )
-from k4opt.execution.errors import RunError
+from k4opt.execution.errors import (
+    EnvironmentLossError,
+    InfrastructureLossError,
+    LostError,
+    RunError,
+    UnexplainedLossError,
+    UnfencedLossError,
+    as_loss,
+)
 from k4opt.frozen import Json, thaw
-from k4opt.geometry import GeometryError, GeometrySource, ResolvedOverride
+from k4opt.geometry import GeometryError, GeometryIOError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat, stat_of
 from k4opt.problem.contract import check_result
 from k4opt.problem.plan import GEOMETRY, Kind, TaskId
 from k4opt.problem.stages import stage_output
+from k4opt.program import crashed
+from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.software.observe import observe
@@ -76,6 +90,8 @@ def candidate_externals(
         return {}
     try:
         now = GeometrySource(compact, root=output_root).external_files()
+    except GeometryIOError:
+        raise  # a file that cannot be read now: the filesystem's, not the geometry's
     except GeometryError as exc:
         raise RunError(f"geometry: {exc}") from exc
     opened = thaw(externals)
@@ -158,12 +174,22 @@ def _run_task(
     began: float,
 ) -> tuple[TaskOutcome, Observations]:
     kind = spec.task.id.kind
-    if kind is Kind.GEOMETRY:
-        return _geometry(context, spec, root, began)
-    if kind is Kind.STAGE:
+    if kind is Kind.EVALUATOR:
+        # an evaluator's own errors are its own, an OSError too: only k4opt's work around its
+        # call (the files it reads checked and looked into, its directory and its log, what it
+        # returned hashed) is told from it there, each where it is done
+        assert bound is not None
+        return _evaluation(context, spec, root, seen, bound, began, output)
+    try:
+        if kind is Kind.GEOMETRY:
+            return _geometry(context, spec, root, began)
         return _stage(context, spec, root, seen, began)
-    assert bound is not None
-    return _evaluation(context, spec, root, seen, bound, began, output)
+    except (OSError, GeometryIOError, ReaderUnavailable) as exc:
+        # k4opt's own work on files and processes (no code of the problem's runs here): where
+        # the machine, its filesystem or its software fails it, that says nothing about the
+        # candidate (the geometry component says so itself: a geometry that is wrong never
+        # raises a GeometryIOError)
+        raise as_loss(exc, spec.task.id.label) from exc
 
 
 def _since(started: float) -> float:
@@ -176,7 +202,7 @@ def _own(spec: TaskSpec, root: Path | None) -> Path | None:
     return None if root is None or own is None else root / own
 
 
-def _unknown_inputs(summary: Mapping[str, Json]) -> list[str]:
+def _whatinputs(summary: Mapping[str, Json]) -> list[str]:
     """The undeclared files a stage read that could not be identified when it ended: changed
     while it ran (or gone since), so no record could say what it read, and no later candidate
     could be compared with it. A directory listed while it changed is not one: another stage's
@@ -184,7 +210,7 @@ def _unknown_inputs(summary: Mapping[str, Json]) -> list[str]:
     reused (:meth:`k4opt.software.Footprint.changes`)."""
     undeclared = summary.get("undeclared")
     entries = undeclared.items() if isinstance(undeclared, Mapping) else ()
-    return [path for path, then in entries if then is None and not os.path.isdir(path)]
+    return [path for path, then in entries if then is None and not is_dir(path)]
 
 
 def _declared(provenance: Mapping[str, Json]) -> list[Path]:
@@ -220,11 +246,11 @@ def _geometry(
         return TaskOutcome(task, DONE), Observations()
     if work.given is not None:
         # every simulation of every sample reads these files: watched like what a stage made
-        tree = Tree.of(own) if own is not None and own.is_dir() else None
+        tree = Tree.of(own) if own is not None and is_dir(own) else None
         # an input the caller gave: named by its absolute path, even inside the workspace
         given = Path(os.path.abspath(work.given))
         outcome = TaskOutcome(task, DONE, output=given, elapsed_seconds=_since(began))
-        return outcome, Observations(tree=None if tree is None else tree.stats)
+        return outcome, _tree_observed(tree)
     source, catalog = context.source, context.catalog
     assert source is not None
     assert root is not None
@@ -271,7 +297,7 @@ def _geometry(
         "candidate_externals": externals,
         "candidate_files": snapshot.manifest["added"],
     }
-    tree = Tree.of(own) if own.is_dir() else None
+    tree = Tree.of(own) if is_dir(own) else None
     outcome = TaskOutcome(
         task,
         DONE,
@@ -280,15 +306,22 @@ def _geometry(
         elapsed_seconds=_since(began),
         own_refs=refs,
     )
-    return outcome, Observations(tree=None if tree is None else tree.stats)
+    return outcome, _tree_observed(tree)
+
+
+def _tree_observed(tree: Tree | None) -> Observations:
+    """What is observed of the geometry a task made: the stat and the SHA-256 of each file."""
+    return Observations() if tree is None else Observations(tree=tree.stats, hashes=tree.hashes)
 
 
 def changed_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
     """The files the task's reads made that changed since: the reference of each, or for the
-    geometry its path below the task (``geometry/compact/ECalBarrel.xml``)."""
+    geometry its path below the task (``geometry/compact/ECalBarrel.xml``). A file whose stat
+    is another here than where it was made is unchanged if it holds the same bytes. Raises
+    :class:`OSError` if the filesystem cannot say: that is no change of any file."""
     changed = []
     if spec.tree is not None and seen.tree is not None:
-        tree = Tree(local(spec.tree, root), seen.tree)
+        tree = Tree(local(spec.tree, root), seen.tree, seen.hashes)
         changed += [f"{GEOMETRY.label}/{name}" for name in tree.changed()]
     for artifact in spec.watched:
         made = Made(local_artifact(artifact, root), seen.made[artifact.ref])
@@ -301,13 +334,19 @@ def _changed_before(refs: Sequence[str]) -> str:
     return f"not run: {', '.join(refs)} changed after it was made"
 
 
-def _opened(outcome: StageOutcome, opened: frozenset[str] | None, required: bool) -> StageOutcome:
+def _opened(
+    outcome: StageOutcome, opened: frozenset[str] | None, required: bool, label: str
+) -> StageOutcome:
     """``outcome`` with whether its program opened each file k4opt prepared for it (``opened``:
     the paths it opened, ``None`` if that is not known): ``edited.<file>.opened``, ``True``,
-    ``False`` or ``None``. A file it never opened fails the stage: the values set in it reached
-    nothing, so every candidate that differs only in them would measure the same. So does one of
-    which that is not known, if it is ``required`` (the session observes files, but this trace
-    could not say): only a session told to observe less leaves it unknown, and says so."""
+    ``False`` or ``None``. A file a complete trace says it never opened fails the stage: the
+    values set in it reached nothing, so every candidate that differs only in them would measure
+    the same. One of which that is not known, if it is ``required`` (the session observes files),
+    says nothing of the candidate: where the stage ran could not trace its program (no ``strace``
+    there), an :class:`~k4opt.execution.errors.EnvironmentLossError`, or its trace is incomplete,
+    an :class:`~k4opt.execution.errors.InfrastructureLossError` (``label`` names the task); the
+    attempt is lost, and runs again. Only a session told to observe less leaves it unknown, and
+    says so."""
     edited = outcome.provenance.get("edited")
     assert isinstance(edited, Mapping)
     said = {
@@ -334,13 +373,19 @@ def _opened(outcome: StageOutcome, opened: frozenset[str] | None, required: bool
         )
     elif unknown and error is None:
         paths = ", ".join(str(outcome.prepared[file]) for file in unknown)
+        what = (
+            f"{label}: whether its program opened {paths}, in which k4opt set the values the "
+            "parameters give it, is not known"
+        )
+        if outcome.observed != "files":  # the session's level, not this machine's
+            raise EnvironmentLossError(
+                f"{what}: where it ran, its program could not be traced (no strace on PATH, "
+                "one that may not trace there, or no directory for its traces); the session "
+                "observes files"
+            )
         observed = outcome.provenance.get("observed")
         why = observed.get("problem") if isinstance(observed, Mapping) else None
-        error = (
-            f"whether the program opened {paths}, in which k4opt set the values the parameters "
-            f"give it, is not known: its trace is incomplete ({why or 'no footprint'}), so the "
-            "values may have had no effect"
-        )
+        raise InfrastructureLossError(f"{what}: its trace is incomplete ({why or 'no footprint'})")
     return replace(outcome, provenance=provenance, error=error)
 
 
@@ -368,9 +413,24 @@ def _stage(
     )
     inputs = _inputs(spec, root)
     since = time.time_ns()  # what changed from now on need not be what it read
-    outcome, main = make_stage(
-        stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
-    )
+    try:
+        outcome, main = make_stage(
+            stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
+        )
+    except LostError as exc:  # its file cannot be looked into here, for now
+        raise type(exc)(f"{task.label}: {exc}") from None
+    if outcome.infrastructure:
+        # its program never ran, or what it left could not be kept or read: the machine's or
+        # its filesystem's doing, no verdict on the candidate
+        raise InfrastructureLossError(f"{task.label}: {outcome.error}")
+    returncode = outcome.provenance.get("returncode")
+    if isinstance(returncode, int) and not crashed(returncode):
+        # killed from outside (the kernel out of memory, a batch system): no verdict on the
+        # candidate; its logs stay in the attempt's directory, which nobody accepts
+        raise UnexplainedLossError(
+            f"{task.label}: its program {how_ended(returncode)}, which k4opt did not do; its "
+            f"logs are in {own}"
+        )
     if "argv" in outcome.provenance and own is not None:  # it ran a program
         declared = [*inputs.values(), *_declared(outcome.provenance), *stages.files().values()]
         summary, footprint, opened = observe(
@@ -392,8 +452,8 @@ def _stage(
             provenance={**outcome.provenance, "observed": summary},
         )
         if outcome.prepared:
-            outcome = _opened(outcome, opened, required=context.observe == "files")
-        unknown = _unknown_inputs(summary)
+            outcome = _opened(outcome, opened, context.observe == "files", task.label)
+        unknown = _whatinputs(summary)
         if unknown and outcome.error is None:  # as for a file of the problem that changed
             outcome = replace(outcome, error=_changed_during(unknown))
     error = outcome.error
@@ -403,8 +463,12 @@ def _stage(
         name = stage_output(task.name)  # made in its directory: hashed once, now
         try:
             file = Made.file(task, name, main, hashed=True)
-        except OSError as exc:
+        except FileNotFoundError as exc:  # it said it made it, and did not: the stage's
             error, main = f"cannot read its output: {exc}", None
+        except OSError as exc:  # there, and not read: the filesystem's, for now
+            raise InfrastructureLossError(
+                f"{task.label}: its output {main} cannot be read: {exc.strerror or exc}"
+            ) from None
         else:
             made[name] = portable_artifact(file.artifact, root)
             stats[file.artifact.ref] = file.stat
@@ -456,22 +520,37 @@ def _evaluation(
             task, result.status, result.message, elapsed_seconds=_since(began), result=result
         ), Observations()
 
+    def watched() -> list[str]:
+        """The files it reads that changed (:func:`changed_reads`); a filesystem that cannot
+        say is no change of them, and no failure of an evaluator that is not running."""
+        try:
+            return changed_reads(spec, root, seen)
+        except OSError as exc:
+            raise InfrastructureLossError(
+                f"{task.label}: the files it reads cannot be checked: {exc.strerror or exc}"
+                + (f" ({exc.filename})" if exc.filename else "")
+            ) from None
+
     if spec.declined is not None:  # a diagnostic whose check() rejected the candidate
         return ended(EvaluationResult.invalid(declined(spec.declined)))
-    changed = changed_reads(spec, root, seen)
+    changed = watched()
     if changed:
         return ended(EvaluationResult.failed(_changed_before(changed)))
-    error = collection_error(bound.implementation, request, context.listed)
+    made_as = {local_artifact(a, root).path: a.sha256 for a in spec.watched}
+    try:
+        error = collection_error(bound.implementation, request, context.listed, made_as)
+    except LostError as exc:  # its stage's file cannot be looked into here, for now
+        raise type(exc)(f"{task.label}: {exc}") from None
     if error is not None:
         return ended(EvaluationResult.failed(error))
     workdir = _own(spec, root)
     if workdir is not None:
         try:
             workdir.mkdir(parents=True)
-        except OSError as exc:  # not called, so its request has no directory
-            return ended(
-                EvaluationResult.failed(f"cannot create evaluator directory {workdir}: {exc}")
-            )
+        except OSError as exc:  # never called: the run directory's failure, not its verdict
+            raise UnfencedLossError(
+                f"{task.label}: cannot create evaluator directory {workdir}: {exc.strerror or exc}"
+            ) from None
     request = replace(request, workdir=workdir)
     surrounding = contextlib.nullcontext() if output is None or workdir is None else output(workdir)
     started = None
@@ -480,10 +559,15 @@ def _evaluation(
             evaluator = _instance(bound)
             started = time.perf_counter()
             result = result_from(evaluator, evaluator.evaluate(request), measuring.declaration)
-    except EvaluationFailed as exc:
-        result = EvaluationResult.failed(str(exc))
-    except EvaluationInvalid as exc:
-        result = EvaluationResult.invalid(str(exc))
+    except (EvaluationFailed, EvaluationInvalid) as exc:
+        # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
+        # failed by the filesystem: the machine's failure, never the evaluator's verdict on the
+        # candidate. Any other verdict is the evaluator's own
+        unless_read_lost(exc, task.label, made_as)
+        if isinstance(exc, EvaluationFailed):
+            result = EvaluationResult.failed(str(exc))
+        else:
+            result = EvaluationResult.invalid(str(exc))
     except CandidateRejected as exc:
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: evaluate() rejected the candidate ({exc}); a "
@@ -494,7 +578,7 @@ def _evaluation(
     elapsed = time.perf_counter() - started
     _check_result(context, task, measuring, result)
     made = artifacts(task, result, workdir)
-    changed = changed_reads(spec, root, seen)
+    changed = watched()
     if changed:  # what it returned stays, as diagnostics of a failed result
         result = EvaluationResult.failed(
             _changed_during(changed),
@@ -561,26 +645,42 @@ def _roles(spec: TaskSpec, root: Path | None) -> dict[str, tuple[RoleInput, ...]
 def collection_error(
     evaluator: object,
     request: EvaluationRequest,
-    listed: dict[tuple[Path, Stat | None], tuple[str, ...] | str],
+    listed: dict[tuple[Path, Stat], tuple[str, ...] | str],
+    made_as: Mapping[Path, str | None] | None = None,
 ) -> str | None:
     """Why the file of the evaluator's stage lacks a collection it declares, or holds it with
     another type; ``None`` if every one is there. Only the declared collections are read, so one
     the evaluator does not read cannot fail it. ``listed`` keeps the collection names of each file
-    (or why they cannot be listed), so a file read by several evaluators is listed once."""
+    (or why they cannot be listed), so a file read by several evaluators is listed once.
+
+    This is k4opt's own look into the file, before the evaluator is called: a file the
+    filesystem cannot give now, or gives with other bytes than its task made (``made_as``: the
+    SHA-256 of each file a task made, by its path), raises an
+    :class:`~k4opt.execution.errors.InfrastructureLossError` and is never a reason
+    (:func:`~k4opt.execution._files.inspected`)."""
     declared = declared_collections(evaluator)
     stage: str | None = getattr(evaluator, "stage", None)
     if not declared or stage is None or stage not in request.inputs:
         return None
     path = request.inputs[stage]
-    key = (path, stat_of(path))
-    if key not in listed:
-        if len(listed) >= _LISTED:  # those of earlier candidates' files, named nowhere any more
-            del listed[next(iter(listed))]
+    sha256 = (made_as or {}).get(path)
+    try:
+        status = stat_of(path, strict=True)
+    except OSError as exc:  # the filesystem cannot say which file is there: nothing is listed
+        raise InfrastructureLossError(
+            f"{path} cannot be looked at now: {exc.strerror or exc}"
+        ) from None
+    # a file not there is listed again each time: it is no version of one
+    available = None if status is None else listed.get((path, status))
+    if available is None:
         try:
-            listed[key] = available_collections(path)
+            available = inspected(path, available_collections, sha256)
         except EvaluationFailed as exc:
-            listed[key] = str(exc)
-    available = listed[key]
+            available = str(exc)
+        if status is not None:
+            if len(listed) >= _LISTED:  # earlier candidates' files, named nowhere any more
+                del listed[next(iter(listed))]
+            listed[(path, status)] = available
     if isinstance(available, str):
         return available
     names = {role: request.collections[role] for role in declared}
@@ -589,7 +689,7 @@ def collection_error(
             listing = ", ".join(available) or "no collections"
             return f"collection {name!r} ({role}) is not in {path.name}, which holds: {listing}"
     try:
-        types = collection_types(path, names.values())
+        types = inspected(path, lambda file: collection_types(file, names.values()), sha256)
     except EvaluationFailed as exc:
         return str(exc)
     for role, collection in declared.items():

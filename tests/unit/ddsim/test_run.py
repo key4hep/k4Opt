@@ -323,11 +323,17 @@ def test_a_launch_that_cannot_tie_ddsim_to_its_parent_says_why_and_starts_nothin
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(_launch, "PR_SET_PDEATHSIG", 0x7FFF)  # no option of prctl(2)
-    reason = _launch.main([str(os.getppid()), "/no/such/ddsim"])  # it would raise if exec'd
-    assert reason == (
-        "k4opt: /no/such/ddsim cannot be made to end with its worker process "
-        "(prctl: Invalid argument)"
-    )
+    ours, theirs = os.pipe()
+    try:
+        # it would raise if exec'd
+        reason = _launch.main([str(os.getppid()), str(theirs), "/no/such/ddsim"])
+    finally:
+        os.close(theirs)
+    with os.fdopen(ours, "rb") as report:
+        said = report.read().decode()
+    why = "it cannot be made to end with its worker process (prctl: Invalid argument)"
+    assert reason == f"k4opt: /no/such/ddsim was not started: {why}"
+    assert said == f"/no/such/ddsim: {why}"  # no READY first: it never got to the program
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux's")

@@ -160,7 +160,7 @@ def test_trials_run_at_once_and_the_strategy_is_asked_only_for_an_idle_job(
     stopped(output, marks)
 
 
-def test_a_trial_that_stops_the_study_closes_the_trials_still_running_as_interrupted(
+def test_a_trial_that_stops_the_study_leaves_the_trials_still_running_for_a_resume(
     tmp_path: Path,
     write_problem: Callable[..., Path],
     marks: Path,
@@ -173,11 +173,11 @@ def test_a_trial_that_stops_the_study_closes_the_trials_still_running_as_interru
     match = r"trial 1 stops the study \(trial-000001 is an error"
     with pytest.raises(OptimizationError, match=match):
         optimize_problem(write_problem(), [gated], output, trials=5, workers=3, **GRID)
-    assert states(output) == {0: "interrupted", 1: "error", 2: "interrupted"}
+    assert states(output) == {0: None, 1: "error", 2: None}
     read = load_results(output)
     assert "trial-000001 is broken" in (read.trial(1).message or "")
-    for number in (0, 2):  # interrupted: no error of their own, their directories kept
-        assert read.trial(number).message is None
+    for number in (0, 2):  # without a result, nor an error of their own: their directories kept
+        assert (read.trial(number).status, read.trial(number).message) == ("running", None)
         assert (output / f"trial-{number:06d}").is_dir()
         assert not (output / f"trial-{number:06d}" / "summary.json").exists()
     stopped(output, marks)
@@ -273,8 +273,7 @@ def test_a_trial_that_cannot_be_kept_settles_with_the_trials_still_running(
         head = f"trial-000000 {became}" if became else "the ledger could not be written; "
         assert str(info.value).startswith(f"trial 0 stops the study ({head}")
         assert error in str(info.value)
-    others = "interrupted" if how != "ledger" else None
-    assert states(output) == {0: ended, 1: others, 2: others}
+    assert states(output) == {0: ended, 1: None, 2: None}  # the others: for a resume
     stopped(output, marks)
 
 
@@ -336,26 +335,18 @@ def test_a_strategy_that_fails_once_it_is_told_is_not_told_again(
         "trial 0 stops the study (trial-000000 is recorded): OptimizationError: trial 0: the "
         "strategy could not take how it ended: RuntimeError: the strategy lost its answer"
     )
-    assert calls.count(0) == 1  # the others were told as they were interrupted
-    assert states(output) == {0: "recorded", 1: "interrupted", 2: "interrupted"}
+    assert calls.count(0) == 1  # of the others, which have no result, it is told nothing
+    assert states(output) == {0: "recorded", 1: None, 2: None}
     stopped(output, marks)
     gate(monkeypatch, marks)
     report = optimize_problem(problem, [gated], output, more=1, resume=True, workers=2)
-    # the resumed strategy was made from the ledger, told the trial as the live one was, once
-    assert (
-        calls.count(0) == 2
-        and calls[-1] == 3
-        and [t.status for t in report.trials]
-        == [
-            "valid",
-            "interrupted",
-            "interrupted",
-            "valid",
-        ]
-    )
+    # the resumed strategy was made from the ledger, told the trial as the live one was, once;
+    # the two left without a result were evaluated again, and told as they ended
+    assert calls.count(0) == 2 and sorted(calls[2:]) == [1, 2, 3]
+    assert [t.status for t in report.trials] == ["valid"] * 4
     (_, _, replayed) = told.opened[-1]
     endings = [feedback.status for kind, _, feedback in replayed if kind == "told"]
-    assert endings == ["valid", "interrupted", "interrupted"]
+    assert endings == ["valid"]
 
 
 def test_a_ledger_that_cannot_be_written_leaves_the_trials_to_the_resume(
@@ -379,8 +370,8 @@ def test_a_ledger_that_cannot_be_written_leaves_the_trials_to_the_resume(
     report = optimize_problem(problem, [gated], output, more=1, resume=True, workers=2)
     assert [(t.number, t.status, t.recovered) for t in report.trials] == [
         (0, "valid", True),  # its record was published before the ledger could not be written
-        (1, "interrupted", True),
-        (2, "interrupted", True),
+        (1, "valid", True),  # left without a result: evaluated again
+        (2, "valid", True),
         (3, "valid", False),
     ]
 
@@ -394,7 +385,7 @@ def test_an_interrupt_as_a_record_is_synced_leaves_the_trials_still_running_to_t
 ) -> None:
     """SIGTERM comes as the line that keeps trial 0's record is synced, while trials 1 and 2
     run: the line is on disk, but the ledger is written no more, so the other two are not ended
-    in it twice or out of turn; the resume ends them."""
+    in it twice or out of turn; the resume evaluates them again."""
     from k4opt.optimization import _ledger
 
     gate(monkeypatch, marks, gate=3, **{"await": held(marks, "trial-000001", "trial-000002")})
@@ -425,8 +416,8 @@ def test_an_interrupt_as_a_record_is_synced_leaves_the_trials_still_running_to_t
     report = optimize_problem(problem, [gated], output, more=1, resume=True, workers=2)
     assert [(t.number, t.status, t.recovered) for t in report.trials] == [
         (0, "valid", False),
-        (1, "interrupted", True),
-        (2, "interrupted", True),
+        (1, "valid", True),
+        (2, "valid", True),
         (3, "valid", False),
     ]
 
@@ -481,16 +472,14 @@ def test_an_interrupted_parallel_study_stops_everything_and_resumes_with_other_j
     if how == "sigterm":
         assert process.returncode == 1, err
         assert b"interrupted; continue the study with --resume" in err
-        assert states(output) == {0: "interrupted", 1: "interrupted"}
     else:
-        assert states(output) == {0: None, 1: None}
         (output / ".lock").unlink()  # nothing works on the study any more
+    assert states(output) == {0: None, 1: None}  # stopped or killed: without a result
     gate(monkeypatch, marks)
     report = optimize_problem(problem, [gated], output, more=2, resume=True, workers=3)
-    recovered = how == "sigkill"
     assert [(t.status, t.recovered) for t in report.trials] == [
-        ("interrupted", recovered),
-        ("interrupted", recovered),
+        ("valid", True),  # evaluated again, under their numbers
+        ("valid", True),
         ("valid", False),
         ("valid", False),
     ]

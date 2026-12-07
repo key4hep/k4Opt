@@ -274,17 +274,18 @@ def test_a_resumed_study_reads_back_with_every_session_and_its_recovered_trial(
     assert [(t.number, t.status, t.recovered) for t in study.trials] == [
         (0, "valid", False),
         (1, "valid", False),
-        (2, "interrupted", True),
+        (2, "valid", True),  # left without a result: evaluated again, under its number
         (3, "valid", False),
         (4, "valid", False),
     ]
-    interrupted = study.trial(2)
-    assert (interrupted.assessment, interrupted.record, interrupted.message) == (None, None, None)
-    assert dict(interrupted.candidate) == ledger(output).entries[2].values
+    recovered = study.trial(2)
+    assert recovered.record == summary(output, 2)["id"]
+    proposed = ledger(output).entries[2].values
+    assert {name: recovered.candidate[name] for name in proposed} == dict(proposed)
     assert [t.record for t in study.trials if t.record] == [
-        summary(output, n)["id"] for n in (0, 1, 3, 4)
+        summary(output, n)["id"] for n in range(5)
     ]
-    assert (study.outcomes["interrupted"], sum(study.outcomes.values())) == (1, 5)
+    assert "interrupted" not in study.outcomes and sum(study.outcomes.values()) == 5
     assert study.pareto == report.pareto
 
 

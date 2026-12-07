@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from k4opt.errors import K4OptError
 
 
@@ -27,6 +29,32 @@ class EvaluationFailed(K4OptError):  # noqa: N818 - names the status ``failed``
     ``k4opt`` turns it into a ``failed`` result whose message is the text of the exception, so
     an evaluator can stop at the first problem instead of building the result by hand.
     """
+
+
+class ReaderUnavailable(EvaluationFailed):
+    """The software that reads EDM4hep files (the Key4hep ``podio``) cannot be loaded where the
+    evaluation runs. It says nothing about a file, nor about the candidate whose file it is:
+    ``k4opt`` takes it for the environment's failure, its attempt lost and run again, never for a
+    ``failed`` result. An evaluator that reads with :mod:`k4opt.evaluation.edm4hep` gets it as
+    the :class:`EvaluationFailed` it is."""
+
+
+class FileUnread(EvaluationFailed):
+    """k4opt's EDM4hep reader could not read the file ``path``: the Key4hep reader raised, or the
+    file ended before the events it records. An evaluator that reads with
+    :mod:`k4opt.evaluation.edm4hep` gets it as the :class:`EvaluationFailed` it is, and may let it
+    end the evaluation as ``failed``. Before ``k4opt`` records that, it asks the filesystem: where
+    the file's bytes cannot be read, or are other bytes than its task made, the filesystem failed
+    the reader, and the attempt is lost and run again, never ``failed``. An evaluator that raises
+    its own :class:`EvaluationFailed` (or :class:`EvaluationInvalid`) from it, or while handling
+    it, is asked about alike: only an evaluator's own verdicts are its own."""
+
+    def __init__(self, message: str, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.path = path
+
+    def __reduce__(self) -> tuple[type[FileUnread], tuple[str, Path | None]]:
+        return type(self), (str(self), self.path)
 
 
 class EvaluationInvalid(K4OptError):  # noqa: N818 - names the status ``invalid``

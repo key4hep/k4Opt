@@ -165,7 +165,7 @@ def test_of_processes_starting_one_study_at_once_exactly_one_runs_it(
 
 
 @pytest.mark.parametrize("how", ["sigterm", "ctrl-c"])
-def test_an_interrupted_trial_is_closed_and_the_lock_removed(
+def test_an_interrupted_trial_stays_running_and_the_lock_is_removed(
     tmp_path: Path, write_problem: Callable[..., Path], how: str
 ) -> None:
     problem = write_problem(
@@ -179,8 +179,9 @@ def test_an_interrupted_trial_is_closed_and_the_lock_removed(
         )
     assert signal.getsignal(signal.SIGTERM) is handler  # put back
     assert not (tmp_path / "s" / ".lock").exists()
-    assert endings(tmp_path / "s") == ["interrupted"]
+    assert endings(tmp_path / "s") == [None]  # without a result: a resume evaluates it again
     assert (tmp_path / "s" / "trial-000000").is_dir()  # what it had made, kept as it is
+    assert not (tmp_path / "s" / "trial-000000" / "owner.json").exists()  # given back
 
 
 def test_an_interruption_while_the_strategy_is_told_keeps_the_record(
@@ -257,13 +258,22 @@ def test_a_killed_study_is_refused_until_its_lock_is_removed_and_then_recovered(
     with pytest.raises(OptimizationError, match="which no longer runs"):
         optimize_problem(problem, [study.evaluator], output, more=1, resume=True)
     left = tree_digest(output / "trial-000000")
+    assert "owner.json" in left  # the killed process still owns its trial's directory
     (output / ".lock").unlink()  # the person confirmed that nothing runs
     report = optimize_problem(problem, [study.evaluator], output, more=1, resume=True)
+    # under the study's lock, the directory a process of this host that no longer runs owned is
+    # taken over, and the trial evaluated again under its number, in new attempts
     assert [(t.status, t.recovered) for t in report.trials] == [
-        ("interrupted", True),
+        ("valid", True),
         ("valid", False),
     ]
-    assert tree_digest(output / "trial-000000") == left  # never rerun or reused
+    after = tree_digest(output / "trial-000000")
+    # what it left stays, never reused; only what names the candidate's own state is new: who
+    # owns its directory, and which attempt of each task is the accepted one
+    own = ("owner.json", "accepted.json")
+    kept = {name: digest for name, digest in left.items() if not name.endswith(own)}
+    assert kept and {name: after.get(name) for name in kept} == kept
+    assert "owner.json" not in after
 
 
 def test_a_terminated_study_removes_its_lock_and_resumes_at_once(
@@ -279,6 +289,6 @@ def test_a_terminated_study_removes_its_lock_and_resumes_at_once(
     problem = tmp_path / "problem.yaml"
     report = optimize_problem(problem, [study.evaluator], output, more=1, resume=True)
     assert [(t.status, t.recovered) for t in report.trials] == [
-        ("interrupted", False),  # closed by the process itself, not by the resume
+        ("valid", True),  # left without a result by the process: evaluated again
         ("valid", False),
     ]

@@ -39,7 +39,7 @@ from pathlib import Path, PurePosixPath
 
 from lxml import etree
 
-from k4opt.errors import XmlError
+from k4opt.errors import XmlError, is_io_failure, realpath
 from k4opt.frozen import Json
 from k4opt.jsonio import replace
 
@@ -461,10 +461,12 @@ def _inside(root: Path, file: str) -> Path:
     try:
         status = os.lstat(path)
     except OSError as exc:
+        if is_io_failure(exc):  # there or not, the filesystem cannot say: no file that is missing
+            raise
         raise XmlError(f"{file}: not in {root}: {exc.strerror}") from None
     if not stat.S_ISREG(status.st_mode):
         raise XmlError(f"{file}: {path} is no regular file (a link is not edited)")
-    real, top = os.path.realpath(path), os.path.realpath(root)
+    real, top = realpath(path), realpath(root)
     if os.path.commonpath([real, top]) != top:
         raise XmlError(f"{file}: {path} leads out of {root}")
     return path
@@ -481,7 +483,8 @@ def apply_edits(
     Returns each edit as made, in the order of ``edits``, and by file its identity before
     (``source``) and after (``prepared``). Raises :class:`XmlError` before anything is written if a
     file is missing, no regular file, not the one identified, or an edit does not land on one
-    value of its own, and :class:`OSError` if one cannot be written."""
+    value of its own, and :class:`OSError` if one cannot be read or written for the filesystem's
+    reasons (:func:`~k4opt.errors.is_io_failure`), which say nothing of the files or the edits."""
     files = list(dict.fromkeys(edit.file for edit in edits))
     trees: dict[str, tuple[Path, bytes, etree._ElementTree]] = {}
     for file in files:
@@ -489,6 +492,8 @@ def apply_edits(
         try:
             data = path.read_bytes()
         except OSError as exc:
+            if is_io_failure(exc):  # there, and the filesystem cannot give it: no edit refused
+                raise
             raise XmlError(f"{file}: cannot be read: {exc.strerror}") from None
         expected = (sources or {}).get(file)
         held = identity(data)

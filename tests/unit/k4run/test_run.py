@@ -133,6 +133,7 @@ def test_a_job_that_fails_says_why(
     install_k4run(monkeypatch, **told)
     done = run(job, sim, tmp_path / "reco")
     assert done.error is not None and message in done.error
+    assert not done.infrastructure  # the job's, as it would be again: never evaluated again
     if "stderr" in told:
         assert "Pandora: cannot open settings" in done.error
     assert "stdout" in done.files and "command" in done.files
@@ -191,6 +192,41 @@ def test_a_dry_run_says_which_argument_the_job_does_not_take(
     install_k4run(monkeypatch, refuse="unrecognized arguments: --IOSvc.Output=/x")
     said = dry_run(workdir=tmp_path / "c", **common)
     assert said is not None and "the job does not use k4FWCore's IOSvc" in said
+
+
+@pytest.mark.parametrize(
+    ("ending", "answer"),
+    [
+        ("kill -KILL $$", None),  # killed from outside (the kernel, out of memory): no answer
+        ("kill -TERM $$", None),
+        ("exec sleep 30", None),  # out of its time: no answer either
+        ("kill -SEGV $$", "fail to run"),  # it crashed on what it was given: its own
+        ("exit 1", "fail to run"),
+    ],
+)
+def test_a_dry_run_ended_from_outside_is_no_answer_of_the_job(
+    job: Path, tmp_path: Path, ending: str, answer: str | None
+) -> None:
+    # a job's options that fail reject the candidate, and are kept for every candidate that sets
+    # the same: a dry run the machine ended said nothing, and is raised, kept nowhere
+    k4run = tmp_path / "k4run"
+    k4run.write_text(f"#!/bin/sh\n{ending}\n")
+    k4run.chmod(0o755)
+    options = {"options": "CLDReconstruction.py", "directory": str(job)}
+    common = {
+        "files": [job / "CLDReconstruction.py"],
+        "directory": job,
+        "compact": Path("/g.xml"),
+        "options": options,
+        "executable": k4run,
+        "timeout": 2,
+    }
+    if answer is None:
+        with pytest.raises(OSError, match=r"SIG|longer than"):
+            dry_run(workdir=tmp_path / "a", **common)
+    else:
+        said = dry_run(workdir=tmp_path / "a", **common)
+        assert said is not None and answer in said
 
 
 def test_dry_runs_that_share_a_placeholder_write_it_once(tmp_path: Path, job: Path) -> None:

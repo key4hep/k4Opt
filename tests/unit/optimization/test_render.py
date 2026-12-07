@@ -77,12 +77,12 @@ def test_a_trial_is_one_line_and_its_values_are_shown_to_6_significant_digits() 
     assert trial_line(failed) == (
         "trial 12:  failed   ddsim exited with status 1  trial-000012/summary.json"
     )
-    recovered = trial(4, "interrupted", recovered=True)
-    assert trial_line(recovered) == "trial 4:   interrupted  trial-000004  (recovered)"
+    recovered = trial(4, "rejected", recovered=True)
+    assert trial_line(recovered) == "trial 4:   rejected   trial-000004  (recovered)"
     assert trial_line(trial(5, recovered=True)).endswith(
         "test.trade_off/analysis/a=0.333333  (recovered)"
     )
-    for line in (trial(0), trial(1, feasible=False), failed, trial(3, "interrupted"), recovered):
+    for line in (trial(0), trial(1, feasible=False), failed, trial(3, "rejected"), recovered):
         colored = trial_line(line, color=True)
         assert colored != trial_line(line) and ANSI.sub("", colored) == trial_line(line)
 
@@ -174,18 +174,18 @@ def test_recovered_trials_are_printed_but_do_not_advance_the_bar() -> None:
     clock, out = Clock(), Terminal()
     with progress(3, clock, out) as shown:
         clock.now = 5.0
-        shown.trial(trial(7, "interrupted", recovered=True))
+        shown.trial(trial(7, "rejected", recovered=True))
         clock.now = 65.0
         shown.trial(trial(8))
     assert shown.ended == 1 and shown.per_trial == 65.0 and "1/3 trials" in shown.line(140)
-    assert screen(out.getvalue())[0] == "trial 7:   interrupted  trial-000007  (recovered)"
+    assert screen(out.getvalue())[0] == "trial 7:   rejected   trial-000007  (recovered)"
 
 
 def test_the_bar_fits_the_terminal_and_keeps_its_width_as_parts_come_and_go() -> None:
     clock = Clock()
     shown = progress(30, clock, color=True)
     widths = set()
-    for status in ("valid", "valid", "invalid", "failed", "interrupted", "error"):
+    for status in ("valid", "valid", "invalid", "failed", "rejected", "error"):
         clock.now += 299.0
         shown.trial(trial(0, status, feasible=status == "valid" and clock.now < 500))
         for columns in range(10, 200):
@@ -231,14 +231,14 @@ def test_a_study_that_stops_before_a_trial_ended_leaves_no_bar() -> None:
     def stopped(recovered: bool) -> None:
         with progress(30, clock, out) as shown:
             if recovered:
-                shown.trial(trial(3, "interrupted", recovered=True))
+                shown.trial(trial(3, "rejected", recovered=True))
             raise KeyboardInterrupt
 
     for recovered in (False, True):
         with pytest.raises(KeyboardInterrupt):
             stopped(recovered)
     assert "0/30 trials" in out.getvalue()  # drawn while it ran
-    assert screen(out.getvalue()) == ["trial 3:   interrupted  trial-000003  (recovered)", ""]
+    assert screen(out.getvalue()) == ["trial 3:   rejected   trial-000003  (recovered)", ""]
 
 
 def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
@@ -296,7 +296,7 @@ def test_a_running_study_cannot_send_the_terminal_a_control_sequence() -> None:
             TrialResult(0, "valid", candidate, assessment=assessed(True, **{f"a{esc}": 1.0}))
         )
         shown.trial(trial(1, "failed", record="r", message=f"ddsim{esc}"))
-        shown.trial(TrialResult(2, "interrupted", {}, message=f"stopped{esc}"))
+        shown.trial(TrialResult(2, "rejected", {}, message=f"stopped{esc}"))
         shown.warning(f"trial 1: careful{esc}")
     lines = out.getvalue().splitlines()
     assert "\x1b" not in out.getvalue() + err.getvalue() and len(lines) == 3

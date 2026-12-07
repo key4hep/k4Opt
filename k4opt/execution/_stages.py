@@ -47,9 +47,10 @@ from k4opt.ddsim import (
     simulate,
     threads,
 )
-from k4opt.errors import XmlError
+from k4opt.errors import XmlError, is_file, is_io_failure
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
+from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
     _check_reconstruction,
     _inspect_reconstruction,
@@ -128,7 +129,7 @@ def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
         pending_options=context.pending.get("simulation", ()),
     )
     for key, path in _option_files(context, stage.options).items():
-        if not path.is_file():
+        if not is_file(path):  # a filesystem that cannot say raises: no file that is not there
             raise EvaluationContractError(
                 f"{context.where('simulation')}.{key}: {path} is not a file"
             )
@@ -184,6 +185,7 @@ def _run_simulation(
         run.observed,
         run.trace,
         cwd=run.cwd,
+        infrastructure=run.infrastructure,
     )
 
 
@@ -192,7 +194,7 @@ def _inspect_simulation(
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the simulation stage."""
     try:
-        count = count_events(path)
+        count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
@@ -322,6 +324,8 @@ def resolve_edits(
                 data = listed[file].read_bytes()
                 read[file] = (data, parse(data, file))
             except OSError as exc:
+                if is_io_failure(exc):  # there, and the filesystem cannot give it: no contract
+                    raise
                 raise EvaluationContractError(f"{at}: {file} cannot be read: {exc}") from None
             except XmlError as exc:
                 raise EvaluationContractError(f"{at}: {exc}") from None
@@ -411,7 +415,7 @@ def check_stages(context: StageContext, *targets: str, provided: Collection[str]
     for name in plan:
         _RUNNERS[name].check(context, given)
     for name, _ in graph(targets, given):
-        if name in files and not files[name].is_file():
+        if name in files and not is_file(files[name]):
             raise EvaluationContractError(
                 f"{context.where(name)}.file: {files[name]} is not a file"
             )
@@ -488,8 +492,12 @@ def make_stage(
                 {output: path}, provenance={"file": str(path)} | file_identity(path)
             )
         except OSError as exc:
+            # a file that is not there is the problem's; one that is, and cannot be read now,
+            # the filesystem's
             outcome = StageOutcome(
-                provenance={"file": str(path)}, error=f"cannot read {path}: {exc}"
+                provenance={"file": str(path)},
+                error=f"cannot read {path}: {exc}",
+                infrastructure=is_io_failure(exc),
             )
     elif (unfound := context.unfound(_program(context, stage))) is not None:
         outcome = StageOutcome(error=unfound)  # not looked for again: no record would name it

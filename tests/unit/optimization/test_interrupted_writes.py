@@ -3,13 +3,15 @@ repeats no trial.
 
 The ledger is written one line per event: the study, each session, each proposal, each ending.
 The tests run a study once to count the lines, then once for each line, interrupted there: by
-Ctrl-C or SIGTERM (a ``KeyboardInterrupt``, after which k4opt ends the trials still running
-unless that write began; ``synced``: it came as the line was synced, so the line is on disk), by
+Ctrl-C or SIGTERM (a ``KeyboardInterrupt``, after which k4opt keeps the trials whose records were
+published and leaves the others running; ``synced``: it came as the line was synced, so the line
+is on disk), by
 a SIGKILL (nothing more is written, so the trial is left as far as it got; ``torn``: with half of
 the line on disk), or by an ordinary error of that one write (a disk that fills up, after which
 nothing more is written and k4opt stops the study). Every such study must then be read by
-``load_study`` and resumed, each trial reading as its own kind or as ``interrupted``, every
-trial proposed once and ended once, and a grid's points proposed in order, none twice.
+``load_study`` and resumed, each trial reading as its own kind or, until the resume evaluated it
+again, as ``running``; every trial proposed once and ended once, with a result, and a grid's
+points proposed in order, none twice.
 """
 
 from __future__ import annotations
@@ -124,7 +126,7 @@ def _study(problem: Path, output: Path, kind: str, name: str, strategy: str, **k
         else:
             pytest.importorskip("optuna")
             kwargs["seed"] = 2
-    # a resume goes to as many more trials than the study has, interrupted ones included
+    # a resume goes to as many more trials than the study has, those left without a result too
     total = {"more": TRIALS} if kwargs.get("resume") else {"trials": TRIALS}
     return optimize_problem(problem, _evaluators(kind), output, **total, **kwargs)
 
@@ -233,7 +235,7 @@ def test_an_interrupt_at_any_write_leaves_a_readable_and_resumable_study(
             read = load_results(output)
         except Exception as exc:  # pragma: no cover - the failure is the message
             pytest.fail(f"{where}: load_study refuses the study: {exc}")
-        assert {t.status for t in read.trials} <= {*statuses, "interrupted", "running"}, where
+        assert {t.status for t in read.trials} <= {*statuses, "running"}, where
         before = len(read.trials)
     left = [] if at == 0 else [e.number for e in ledger(output).entries if e.running]
     try:
@@ -243,8 +245,8 @@ def test_an_interrupt_at_any_write_leaves_a_readable_and_resumable_study(
     assert "running" not in {t.status for t in resumed.trials}, where
     final = load_results(output)
     assert final.to_dict() == resumed.to_dict(), where
-    assert {t.status for t in final.trials} <= {*statuses, "interrupted"}, where
-    # what the interrupted session left running, the resume ended: those, and only those
+    assert {t.status for t in final.trials} <= statuses, where  # each with a result of its own
+    # what the interrupted session left running, the resume evaluated: those, and only those
     assert [t.number for t in final.trials if t.recovered] == left, where
     _accounted(output, strategy, name, before, where)
 
@@ -455,9 +457,9 @@ def test_an_interrupt_at_any_write_of_a_stateful_strategy_restores_what_it_commi
 ) -> None:
     """Interrupted at a line of the ledger or a state file: the study reads back and resumes;
     the strategy is made from the state it committed last and told exactly what came after it
-    (no callback whose effects were committed is called again); and wherever no trial was lost
-    to the interruption, so that the durable history is one the uninterrupted run also had, the
-    resumed study's history is that run's."""
+    (no callback whose effects were committed is called again); and since a trial the
+    interruption left without a result is evaluated again under its number, with its values,
+    the resumed study's history is the uninterrupted run's, wherever it was interrupted."""
     if at >= len(reference.writes):
         pytest.skip(f"a study of {TRIALS} trials makes {len(reference.writes)} writes")
     interrupt = {"sigterm": KeyboardInterrupt, "synced": KeyboardInterrupt, "error": Exception}
@@ -494,7 +496,6 @@ def test_an_interrupt_at_any_write_of_a_stateful_strategy_restores_what_it_commi
         assert made == [("restore", None), *expected], where
     final = _history(output)
     assert len(final) == before + TRIALS and all(t[2] is not None for t in final), where
-    if not any(ending == ("interrupted", None) for _, _, ending in final):
-        assert final == reference.clean[: len(final)], where
+    assert final == reference.clean[: len(final)], where  # no trial lost, none in its place
     held = [p.name for p in (output / "strategy").iterdir()]
     assert held == [f"{ledger(output).committed[1]}.json"], where

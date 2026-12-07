@@ -6,7 +6,7 @@
 | --- | --- |
 | `valid` | Every required stage and evaluation succeeded; the measurements are usable. |
 | `invalid` | It ran, but an evaluator found no usable measurement (no photon reached the calorimeter, a geometry check found overlaps). A scientific verdict about the candidate. |
-| `failed` | Something went wrong: ddsim exited with an error, a file was unreadable, a time limit was reached. |
+| `failed` | The candidate's own work went wrong: ddsim exited with an error or crashed, a stage wrote no output, a time limit was reached. |
 | `blocked` | An evaluation was not run because something it reads did not succeed. |
 
 Evaluations that no objective or constraint reads, and that are not `required`, are diagnostics:
@@ -21,12 +21,20 @@ their status is recorded but does not decide the candidate's.
 | `rejected` | An evaluator's `check` refused the candidate before anything ran (or a reconstruction job refused an argument). |
 | `malformed` | The strategy proposed values outside the study's domains. Nothing ran. |
 | `unscored` | A nested level found no feasible trial for this one. |
-| `interrupted` | The run stopped before the trial ended. `--resume` continues the study. |
 | `error` | The trial stopped the study: a changed input file, an evaluator breaking its contract, a strategy failure. |
-| `running` | Under way, or left by a session that was killed; `--resume` closes it. |
+| `running` | Under way, or without a result yet: left by a stopped session, `--resume` evaluates it again. |
 
 Invalid and failed trials never get invented values (0, infinity). Optuna treats them as
 failures and ignores them.
+
+An evaluation that stops without a verdict on its candidate gives no status at all: the trial is
+evaluated again, with the same values and events, and its strategy hears nothing of it. That is
+what happens when you stop a study (Ctrl-C) or it crashes, and when the machine fails the work: a
+task's process is killed from outside (most often by the kernel, out of memory), a program cannot
+be started, a file cannot be read or written, a batch system loses its job. A task is first
+retried twice; a trial whose evaluation is lost three times in one session stops the study, and
+`--resume` evaluates it again. If the study's directory cannot be written, the study stops at
+once. No trial counts towards `--trials` until it has a result.
 
 ## Exit codes
 

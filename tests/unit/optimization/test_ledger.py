@@ -98,10 +98,41 @@ def test_a_trial_a_later_session_ends_is_recovered(tmp_path: Path) -> None:
     writer, cut = LedgerWriter.open(tmp_path, STUDY, STRATEGY)
     assert not cut
     writer.session("2026-11-19T11:00:00+00:00")
-    writer.interrupted(1)
+    writer.error(1, "stopped the study")
     writer.close()
     entries = read_ledger(tmp_path, STUDY, STRATEGY).entries
     assert [e.recovered for e in entries] == [False, True, False]
+
+
+def test_a_lost_evaluation_is_kept_and_its_trial_runs_on(tmp_path: Path) -> None:
+    # no ending: why the trial took more than one evaluation, in the session that lost it
+    writer = written(tmp_path)
+    writer.lost(1, "infrastructure", "its job was evicted")
+    writer.lost(1, "unexplained", "killed by SIGKILL")
+    writer.close()
+    entry = read_ledger(tmp_path, STUDY, STRATEGY).entries[1]
+    assert entry.running and [each["cause"] for each in entry.lost] == [
+        "infrastructure",
+        "unexplained",
+    ]
+    assert entry.lost[0]["message"] == "its job was evicted"
+    reopened, _ = LedgerWriter.open(tmp_path, STUDY, STRATEGY)
+    reopened.session("2026-11-20T10:00:00+00:00")
+    with pytest.raises(OptimizationError, match="trial 0 has ended already"):
+        reopened.lost(0, "infrastructure", "an ended trial loses nothing")
+    reopened.close()
+
+
+def test_a_trial_never_ends_as_interrupted(tmp_path: Path) -> None:
+    # a trial ends with a result or the error that stopped the study: there is no other ending
+    writer = written(tmp_path)
+    assert not hasattr(writer, "interrupted")
+    writer.close()
+    lines = events(tmp_path)
+    lines.append({"seq": len(lines), "event": "interrupted", "trial": 1})
+    (tmp_path / LEDGER_NAME).write_text("".join(json.dumps(line) + "\n" for line in lines))
+    with pytest.raises(OptimizationError, match="is no event of a study's ledger"):
+        read_ledger(tmp_path, STUDY, STRATEGY)
 
 
 def test_a_line_cut_short_is_not_read_and_the_next_writer_removes_it(tmp_path: Path) -> None:
@@ -149,7 +180,7 @@ BROKEN = {
         "trial 0 has ended already",
     ),
     "no such trial": (
-        lambda lines: lines.append({"seq": 7, "event": "interrupted", "trial": 7}),
+        lambda lines: lines.append({"seq": 7, "event": "error", "trial": 7, "message": "x"}),
         "there is no trial 7",
     ),
     "a status of no record": (_edit(3, status="feasible"), "is not the status of a record"),
@@ -224,11 +255,11 @@ def test_after_a_write_fails_nothing_more_is_written(
 
     monkeypatch.setattr(_ledger.os, "write", full)
     with pytest.raises(OptimizationError, match="No space left on device"):
-        writer.interrupted(1)
+        writer.error(1, "stopped the study")
     monkeypatch.setattr(_ledger.os, "write", write)
     assert not writer.writable
     with pytest.raises(OptimizationError, match="after a write that did not complete \\(No space"):
-        writer.interrupted(1)
+        writer.error(1, "stopped the study")
     writer.close()
     assert read_ledger(tmp_path, STUDY, STRATEGY).entries[1].running  # settled by the next session
 
@@ -266,7 +297,7 @@ def test_after_an_interrupted_write_nothing_more_is_written(
             writer.recorded(1, "valid", RECORD)
     assert not writer.writable
     with pytest.raises(OptimizationError, match="after a write that did not complete"):
-        writer.interrupted(3)  # as k4opt ends the trials still running
+        writer.error(3, "stopped the study")  # an ending of a trial still running
     writer.close()
     on_disk = where == "synced"
     ledger = read_ledger(tmp_path, STUDY, STRATEGY)
@@ -274,7 +305,7 @@ def test_after_an_interrupted_write_nothing_more_is_written(
     reopened, cut = LedgerWriter.open(tmp_path, STUDY, STRATEGY)
     assert cut is not on_disk  # the half line removed
     reopened.session("2026-11-20T10:00:00+00:00")
-    reopened.interrupted(3)
+    reopened.error(3, "stopped the study")
     reopened.close()
     assert [event["seq"] for event in events(tmp_path)] == list(range(len(events(tmp_path))))
     assert not read_ledger(tmp_path, STUDY, STRATEGY).entries[3].running
