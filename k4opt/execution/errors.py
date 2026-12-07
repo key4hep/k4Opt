@@ -43,6 +43,22 @@ class InfrastructureLossError(LostError):
     cause = "infrastructure"
 
 
+class ResourceLossError(InfrastructureLossError):
+    """The batch system ended the attempt's job because it went beyond a limit of the batch
+    system's own (its memory, its scratch disk, its run time), as the batch system said, never as
+    guessed from how the job ended. It says nothing about the candidate: a limit the execution
+    profile sets is no part of what is evaluated. ``retry`` says whether another attempt can be
+    expected to fit (its job asks for more): if not, the same would happen to every attempt, and
+    whoever evaluates candidates stops until a person changed the profile (an optimizer stops its
+    study, the trial still to be evaluated). Read back from an outcome file, it does not retry."""
+
+    cause = "resources"
+
+    def __init__(self, message: str, *, retry: bool = False) -> None:
+        super().__init__(message)
+        self.retry = retry
+
+
 class UnexplainedLossError(LostError):
     """Something k4opt did not cause and cannot attribute ended the attempt: its worker process
     or the program it ran was killed from outside (SIGKILL, often the kernel short of memory,

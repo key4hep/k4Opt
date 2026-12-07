@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -35,7 +36,7 @@ command, env, log = job["command"], job["env"], Path(job["log"])
 outcome = Path(command[-1]).with_suffix(".outcome.json")  # the job file is the last argument
 claim = Path(command[-1]).with_suffix(".claim")
 running: list[subprocess.Popen] = []
-state = {"pid": os.getpid(), "starts": 0, "started": None}
+state = {"pid": os.getpid(), "starts": 0, "started": None, "host": socket.gethostname()}
 
 
 def say(**what):

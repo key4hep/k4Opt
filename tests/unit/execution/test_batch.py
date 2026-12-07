@@ -174,7 +174,7 @@ def evaluate_with(
 @pytest.mark.parametrize(
     ("label", "fault", "says"),
     [
-        ("gamma/simulation", {"evict": 0.0, "restart": True}, "started again after an eviction"),
+        ("gamma/simulation", {"evict": 0.0, "restart": True}, "was evicted"),
         ("gamma/simulation", {"evict": 0.0}, "was removed (evicted)"),
         ("gamma/p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
         ("gamma/simulation", {"kill": True}, "without an outcome"),
@@ -768,12 +768,21 @@ class Scripted:
     and answers as the test says (``down``: it cannot be reached)."""
 
     name = "scripted"
+    where = {"kind": "scripted"}
+    runtime: float | None = 3600.0
 
     def __init__(self) -> None:
         self.down = False
         self.asked: list[tuple[str, Any]] = []
         self.known: dict[str, _batch.JobInfo] = {}
         self.removed: list[str] = []
+        self.requests: list[JobRequest] = []
+
+    def unreachable(self, paths: Any) -> list[str]:
+        return []
+
+    def close(self) -> None:
+        pass
 
     def _ask(self, call: str, of: Any) -> None:
         self.asked.append((call, of))
@@ -781,7 +790,8 @@ class Scripted:
             raise _batch.SchedulerError("the batch system cannot be reached")
 
     def submit(self, request: JobRequest) -> str:
-        job = str(len(self.known) + 1)
+        self.requests.append(request)
+        job = str(len(self.requests))  # never one given before
         self.known[job] = _batch.JobInfo(job, request.tags, JobState.RUNNING)
         return job
 
@@ -822,15 +832,19 @@ class Clock:
 
 
 @pytest.fixture
-def scripted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Scripted, Clock]:
+def scripted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> tuple[Any, Scripted, Clock]:
     """A batch backend over a :class:`Scripted` batch system, owned, on a clock of its own, with
-    the workspace ``w`` open in ``tmp_path/run``."""
+    the workspace ``w`` open in ``tmp_path/run``; its jobs ask for the memory the test's parameter
+    gives (``indirect``), if any."""
     from k4opt.execution._tasks import Workspace
 
     clock, system = Clock(), Scripted()
     monkeypatch.setattr(_batch, "time", clock)
     timing = Timing(poll=10.0, patience=100.0, grace=20.0, overrun=600.0)
-    batch = Batch(system, Recipe(("true",)), 4, tmp_path / "batch", timing=timing)
+    memory = getattr(request, "param", None)
+    batch = Batch(system, Recipe(("true",)), 4, tmp_path / "batch", timing=timing, memory=memory)
     backend = _batch.BatchBackend("session", batch, None, {})  # type: ignore[arg-type]
     backend.own(OWNER)
     backend.open(Workspace("w", tmp_path / "run"))
@@ -1182,3 +1196,134 @@ def test_an_outcome_the_filesystem_cannot_look_for_waits_for_patience_not_grace(
         ((ended, lost, _),) = backend._poll()
     assert ended == other and "could not be seen for 100 s" in str(lost)
     assert "Stale file handle" in str(lost)
+
+
+def _left(tmp_path: Path, number: int) -> None:
+    """Leave the outcome file of attempt ``number`` (:func:`_attempt`), as a job that ended does."""
+    path = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"{number:016x}.outcome.json").write_text("{}")
+
+
+@pytest.mark.parametrize("state", [JobState.RUNNING, JobState.QUEUED])
+def test_a_job_started_again_after_an_eviction_is_removed_and_its_attempt_runs_anew(
+    scripted: tuple[Any, Scripted, Clock], state: JobState
+) -> None:
+    # HTCondor starts an evicted job again under the same id, or queues it to: the backend
+    # removes it at its first look, whether it already runs again or still waits, and the task
+    # runs as a new attempt; the claim of the attempt forbids a second execution anyway
+    backend, system, _ = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    starts = 2 if state is JobState.RUNNING else 1
+    system.known["1"] = replace(system.known["1"], state=state, starts=starts, host="node7")
+    ((ended, lost, _),) = backend._poll()
+    assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
+    assert "was evicted on node7" in str(lost)
+    backend._tidy()
+    assert "1" in system.removed
+
+
+def test_a_job_started_again_that_left_an_outcome_leaves_it(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    # one execution of it ran to its end, before or after an eviction: what it left is the
+    # attempt's outcome, as of any job
+    backend, system, _ = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    system.known["1"] = replace(system.known["1"], state=JobState.ENDED, exit_code=0, starts=2)
+    _left(tmp_path, 1)
+    assert backend._poll() == [(handle, LEFT, Observations())]
+
+
+def test_a_job_neither_queue_nor_history_knows_is_lost_only_after_its_patience(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    # the batch system answers every look, and knows the job no more: that is no end of it. The
+    # attempt waits for its patience, which a look that answers without the job does not reset,
+    # and is lost then; an outcome the job left before is its outcome all the same
+    backend, system, clock = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    del system.known["1"]
+    for _ in range(9):
+        assert backend._poll() == []
+        clock.now += 10.0
+    assert backend._poll() == []  # 90 s: within its patience
+    clock.now += 10.0
+    ((ended, lost, _),) = backend._poll()
+    assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
+    assert "neither the queue nor the history" in str(lost) and "for 100 s" in str(lost)
+    other = backend.submit(_attempt(2), Observations())
+    del system.known["2"]
+    assert backend._poll() == []
+    _left(tmp_path, 2)
+    clock.now += 10.0
+    assert backend._poll() == [(other, LEFT, Observations())]
+
+
+@pytest.mark.parametrize("scripted", [3 * 10**9], indirect=True)
+def test_a_job_beyond_its_memory_runs_again_asking_for_twice_once(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # held for its memory (the batch system says so): the task of that candidate runs again,
+    # asking for twice the profile's memory, and keeps asking for it after an eviction; held for
+    # it again, nothing more is tried. Other tasks ask for the profile's memory
+    from k4opt.execution.errors import ResourceLossError
+
+    backend, system, _ = scripted
+    backend.submit(_attempt(1), Observations())
+    held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9, "peak": 4 * 10**9}
+    system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and lost.retry and lost.cause == "resources"
+    assert "used 4.0 GB of 3.0 GB" in str(lost) and "asking for 6.0 GB" in str(lost)
+    backend.submit(_attempt(2), Observations())
+    assert system.requests[-1].memory == 6 * 10**9
+    system.known["2"] = replace(system.known["2"], state=JobState.QUEUED, starts=1)  # evicted
+    ((_, lost, _),) = backend._poll()
+    assert not isinstance(lost, ResourceLossError)
+    backend.submit(_attempt(3), Observations())
+    assert system.requests[-1].memory == 6 * 10**9  # still twice
+    system.known["3"] = replace(system.known["3"], **held)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and not lost.retry
+    assert "again" in str(lost) and "resources: memory" in str(lost)
+    other = replace(_attempt(4), workspace="w")
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import stage_task
+
+    other = replace(other, task=Planned(stage_task("simulation", "e"), (), "samples/e/sim"))
+    backend.submit(other, Observations())
+    assert system.requests[-1].memory == 3 * 10**9  # another task: the profile's memory
+
+
+@pytest.mark.parametrize(
+    ("exceeded", "says"),
+    [
+        ("memory", "the batch system's default"),
+        ("disk", "resources: disk"),
+        ("runtime", "longer than the batch system allows of 3600 s"),
+    ],
+)
+def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
+    scripted: tuple[Any, Scripted, Clock], exceeded: str, says: str
+) -> None:
+    from k4opt.execution.errors import ResourceLossError
+
+    backend, system, _ = scripted
+    backend.submit(_attempt(1), Observations())
+    state = JobState.HELD if exceeded != "runtime" else JobState.REMOVED
+    system.known["1"] = replace(system.known["1"], state=state, exceeded=exceeded)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and not lost.retry and says in str(lost)
+
+
+def test_the_jobs_under_way_are_counted_by_where_they_are(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    backend, system, _ = scripted
+    for number in range(1, 5):
+        backend.submit(_attempt(number), Observations())
+    system.known["1"] = replace(system.known["1"], state=JobState.QUEUED)
+    system.known["2"] = replace(system.known["2"], state=JobState.QUEUED)
+    assert backend._poll() == []
+    assert backend.counts() == {"queued": 2, "running": 2, "held": 0}

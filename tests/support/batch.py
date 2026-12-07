@@ -14,8 +14,9 @@ Faults are injected deterministically:
   second, ... submission (``"*"`` for any task), as :mod:`tests.support.fake_batch_job` reads them
   (``delay``, ``evict`` and ``restart``, ``hold``, ``kill``, ``duplicate``, ``lose``,
   ``truncate``, ``incomplete``), plus ``node``: variables of the node's environment, over
-  :data:`NODE`, and ``hide``: :meth:`FakeJobs.query` no longer knows the job by its id, only
-  :meth:`FakeJobs.find` by its tags;
+  :data:`NODE`; ``hide``: :meth:`FakeJobs.query` no longer knows the job by its id, only
+  :meth:`FakeJobs.find` by its tags while it is live; ``exceeded``: the limit (``memory``,
+  ``disk``, ``runtime``) the batch system says a held or removed job went beyond;
 * of the batch system (:attr:`FakeJobs.calls`): by call (``submit``, ``query``, ``find``,
   ``remove``), a list of what its first, second, ... call does: ``None`` (answers), ``"down"``
   (raises :class:`~k4opt.execution.batch.SchedulerError` at once), ``"hang"`` (raises after
@@ -73,6 +74,9 @@ class FakeJobs:
 
     def __init__(self, schedd: Path, call_timeout: float = 1.0) -> None:
         self.schedd = schedd
+        self.runtime: float | None = None  # the most a job may run, as a batch system says it
+        self.unreachable_paths: dict[Path, str] = {}  # paths its jobs would not see, and why
+        self.closed = 0  # how many times it was closed
         self.jobs = schedd / "jobs"
         self.jobs.mkdir(parents=True, exist_ok=True)
         self.call_timeout = call_timeout
@@ -90,6 +94,16 @@ class FakeJobs:
         self.poison.write_text(f"touch {self.poisoned}\n")
 
     # the batch system's calls
+
+    @property
+    def where(self) -> dict[str, str]:
+        return {"kind": "fake", "schedd": str(self.schedd)}
+
+    def unreachable(self, paths: Collection[Path]) -> list[str]:
+        return [self.unreachable_paths[path] for path in paths if path in self.unreachable_paths]
+
+    def close(self) -> None:
+        self.closed += 1
 
     def submit(self, request: JobRequest) -> str:
         if self.before is not None:
@@ -124,11 +138,14 @@ class FakeJobs:
         return hidden
 
     def find(self, owner: str, attempt: str | None = None) -> list[JobInfo]:
+        """The owner's live jobs, or every job of one of its attempts, as a batch system's queue
+        and history say them."""
         self._call("find")
         return [
             job
             for job in self._all()
-            if job.tags.owner == owner and (attempt is None or job.tags.attempt == attempt)
+            if job.tags.owner == owner
+            and (job.tags.attempt == attempt if attempt is not None else job.state in _LIVE)
         ]
 
     def remove(self, ids: Collection[str]) -> None:
@@ -209,8 +226,11 @@ class FakeJobs:
             "command": list(request.command),
             "log": str(request.log),
             "cpus": request.cpus,
+            "memory": request.memory,
+            "disk": request.disk,
             "env": env,
             "hide": bool(faults.pop("hide", False)),
+            "exceeded": faults.pop("exceeded", None),
             "faults": faults,
         }
         with os.fdopen(descriptor, "w") as handle:
@@ -259,6 +279,9 @@ class FakeJobs:
                 state, reason = JobState.REMOVED, run.get("reason")
             if (self.jobs / f"{job}.removed").exists() and state is not JobState.ENDED:
                 state, reason = JobState.REMOVED, reason or "removed"
+            exceeded = (
+                record.get("exceeded") if state in (JobState.HELD, JobState.REMOVED) else None
+            )
             found.append(
                 JobInfo(
                     job,
@@ -268,6 +291,9 @@ class FakeJobs:
                     run.get("starts", 0),
                     run.get("started"),
                     reason,
+                    host=run.get("host"),
+                    memory=record.get("memory"),
+                    exceeded=exceeded,
                 )
             )
         return found

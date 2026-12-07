@@ -47,9 +47,11 @@ Its strategy is told nothing until it ends with a result, so no trial is spent o
 evidence, and no strategy needs to know. A trial lost :data:`MAX_LOSSES` times in one session stops
 the study, still running, for a resume; so does one whose run directory cannot be written
 (:class:`~k4opt.execution.errors.UnfencedLossError`), at once: evaluated again where nothing can be
-written, it could only fail as an error of its own. A parent trial goes on with its study, and its
-selected candidate is evaluated again as above. The root's lock covers the tree, and a study of a
-level below is run through its root alone.
+written, it could only fail as an error of its own; and one whose job went beyond a limit of its
+batch system (:class:`~k4opt.execution.errors.ResourceLossError`: its memory, scratch disk or run
+time), at once: every new attempt would meet the same limit until the execution profile changed.
+A parent trial goes on with its study, and its selected candidate is evaluated again as above.
+The root's lock covers the tree, and a study of a level below is run through its root alone.
 """
 
 from __future__ import annotations
@@ -68,6 +70,7 @@ from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     OwnedError,
+    ResourceLossError,
     UnfencedLossError,
 )
 from k4opt.frozen import same_json
@@ -813,6 +816,14 @@ class Tree:
                 f"{name}: its evaluation was lost, and its run directory cannot be written: "
                 f"{lost}; it is still to be evaluated: once the directory can be written again, "
                 "k4opt optimize --resume evaluates it"
+            )
+        if isinstance(lost, ResourceLossError):
+            # a limit of the batch system, which every new attempt would meet again: no verdict,
+            # and nothing to gain from evaluating it again before the profile was changed
+            raise OptimizationError(
+                f"{name}: its evaluation went beyond a limit of the batch system: {lost}; it is "
+                "still to be evaluated: once the execution profile allows more, k4opt optimize "
+                "--resume evaluates it again"
             )
         if losses >= MAX_LOSSES:
             raise OptimizationError(

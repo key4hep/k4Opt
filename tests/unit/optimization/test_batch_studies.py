@@ -297,3 +297,37 @@ def test_a_coordinator_killed_anywhere_resumes_with_one_result_per_trial_and_no_
     for path in output.rglob("accepted.json"):
         named = json.loads(path.read_text())
         assert all(named["attempt"] != job.tags.attempt for job in stray)
+
+
+@pytest.mark.parametrize("exceeded", ["runtime", "disk", "memory"])
+def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    told: Told,
+    exceeded: str,
+) -> None:
+    # every new attempt would meet the same limit (a run time, a scratch disk, a memory the
+    # profile leaves to the batch system): one job, no retry, no new evaluation of the trial,
+    # nothing told; the study stops with the trial still to be evaluated, and a resume with a
+    # profile that allows more makes it the study its workers run
+    from k4opt.optimization import OptimizationError
+
+    problem = write_problem()
+    grid = {RADIUS: GRID}
+    optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
+    first = len(told.told)
+    jobs.faults = {"test.trade_off": [{"hold": 0.0, "exceeded": exceeded}]}
+    with pytest.raises(OptimizationError, match="beyond a limit of the batch system"):
+        optimize_problem(
+            problem, [trade_off()], tmp_path / "there", grid=grid, workers=batch(jobs, 1)
+        )
+    assert [r.tags.task for r in jobs.submitted].count("test.trade_off") == 1
+    assert all(status != "failed" for status, _, _ in told_by_trial(told, first).values())
+    jobs.faults = {}
+    optimize_problem(
+        problem, [trade_off()], tmp_path / "there", grid=grid, workers=batch(jobs), resume=True
+    )
+    assert records(tmp_path / "here") == records(tmp_path / "there")
+    assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
+    assert not jobs.live()

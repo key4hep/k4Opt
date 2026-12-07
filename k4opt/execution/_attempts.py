@@ -80,6 +80,7 @@ from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     OwnedError,
+    ResourceLossError,
     RunError,
     UnexplainedLossError,
     UnfencedLossError,
@@ -567,7 +568,12 @@ def same_outcome(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 
 def _lost(cause: str, message: str) -> LostError:
     """The :class:`~k4opt.execution.errors.LostError` of ``cause`` with ``message``."""
-    for kind in (InfrastructureLossError, UnexplainedLossError, EnvironmentLossError):
+    for kind in (
+        ResourceLossError,
+        InfrastructureLossError,
+        UnexplainedLossError,
+        EnvironmentLossError,
+    ):
         if kind.cause == cause:
             return kind(message)
     return LostError(message)

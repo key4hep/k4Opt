@@ -78,6 +78,7 @@ from k4opt.execution.errors import (
     EnvironmentLossError,
     InfrastructureLossError,
     LostError,
+    ResourceLossError,
     RunError,
     UnfencedLossError,
     as_loss,
@@ -569,7 +570,11 @@ def _retried(
     as often as ``backend`` allows (the lost one kept in ``run.lost``, which its record names);
     otherwise the loss that stops its candidate, which says how many attempts were lost. Not
     ``again``: a new attempt would be lost the same way (a worker of this machine refused the
-    session: so would the next), and the candidate stops now, however many retries remain."""
+    session: so would the next; a job went beyond a limit of its batch system, and the next would
+    ask for no more, :class:`~k4opt.execution.errors.ResourceLossError`), and the candidate stops
+    now, however many retries remain."""
+    if isinstance(lost, ResourceLossError) and not lost.retry:
+        again = False
     spec = run.specs[task]
     tried = run.lost.setdefault(task, [])
     if again and len(tried) < backend.retries:
