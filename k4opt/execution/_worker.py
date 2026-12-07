@@ -81,7 +81,9 @@ class SessionSpec:
     session took them; ``implementations`` are loaded first, then ``payload`` is read: the
     :class:`~k4opt.execution._work.SessionContext` and what each evaluation is bound to, whose
     classes it names by their module and name; ``hashes`` what the coordinator hashed
-    (:func:`k4opt.hashing.known`), which the worker takes as its own: it runs on this machine.
+    (:func:`k4opt.hashing.known`), which the worker takes as its own: a file at the same path with
+    the same stat (size, times of change, inode) is the same version of it, here and where a batch
+    job runs, on a shared filesystem.
     """
 
     path: tuple[str, ...]

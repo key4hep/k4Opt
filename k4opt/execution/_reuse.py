@@ -18,7 +18,8 @@ candidate stops or is not published (:meth:`Reuse.withdraw`), and a candidate th
 handed on only after that candidate ended, and published only if it was. While a stage runs
 (:meth:`Reuse.start`), another with its signature waits for it, parked by the scheduler with no
 slot of its own (:mod:`k4opt.execution._drive`), and then reuses its output, or runs itself if it
-did not succeed: :class:`Reuse` knows which signatures run, not who waits for them.
+did not succeed: :class:`Reuse` knows which signatures run, and for which candidates (several, when
+one may not wait for another), not who waits for them.
 
 Where the records are is found apart from what is kept of them: :func:`run_directories` finds the
 run directories below the directories it is given, at any depth (the trials of every level of a
@@ -58,7 +59,7 @@ from __future__ import annotations
 import errno
 import json
 import os
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -174,7 +175,8 @@ class Reuse:
     # every output recorded with a signature, by its file, in the order found: the first that
     # holds up serves
     _sources: dict[str, dict[Path, Source]] = field(default_factory=dict)
-    _running: dict[str, Hashable] = field(default_factory=dict)  # signature: candidate key
+    # signature: the candidates whose stage with it runs, in the order they started it
+    _running: dict[str, list[Hashable]] = field(default_factory=dict)
     # the signatures of the sources of this session's candidates not yet published, by record
     _unpublished: dict[str, set[str]] = field(default_factory=dict)
     _published: set[str] = field(default_factory=set)  # this session's records published
@@ -185,14 +187,19 @@ class Reuse:
     # whether an output whose stage's edits were not shown to be read is refused (files observed)
     verified: bool = False
 
-    def find(self, signature: str) -> tuple[Source, Stat] | None:
+    def find(
+        self, signature: str, usable: Callable[[Source], bool] | None = None
+    ) -> tuple[Source, Stat] | None:
         """The output that stands in for a stage with ``signature``, checked now, with the stat
         it was checked at: watched from that stat (:func:`reused`), a file replaced since the
         check is told apart. The first, in the order they were kept, that is there with the size
-        and SHA-256 recorded, ``None`` if none is. One that is not is skipped, not forgotten: it
-        is checked again at the next use (a stat, and a hash only if its stat changed), so a file
-        that was out of reach for a while (a network mount) serves again once it is back."""
+        and SHA-256 recorded (and ``usable`` for whoever asks, if given), ``None`` if none is.
+        One that is not is skipped, not forgotten: it is checked again at the next use (a stat,
+        and a hash only if its stat changed), so a file that was out of reach for a while (a
+        network mount) serves again once it is back."""
         for source in self._sources.get(signature, {}).values():
+            if usable is not None and not usable(source):
+                continue
             try:
                 stat, now = snapshot(source.path)  # hashed again only if its stat changed
             except OSError:
@@ -227,17 +234,18 @@ class Reuse:
         sources[source.path] = source
         return True
 
-    def running(self, signature: str) -> bool:
-        return signature in self._running
+    def runners(self, signature: str) -> tuple[Hashable, ...]:
+        """The candidates whose stage with ``signature`` runs, in the order they started it."""
+        return tuple(self._running.get(signature, ()))
 
     def start(self, signature: str, key: Hashable) -> None:
         """A stage with ``signature`` of the candidate ``key`` was handed out to run."""
-        self._running[signature] = key
+        self._running.setdefault(signature, []).append(key)
 
-    def ended(self, signature: str, source: Source | None) -> None:
-        """The stage with ``signature`` that ran ended, with ``source`` if it made an output that
-        can stand in for others, pending until its record is published."""
-        self._running.pop(signature, None)
+    def ended(self, signature: str, key: Hashable, source: Source | None) -> None:
+        """The stage with ``signature`` of the candidate ``key`` ended, with ``source`` if it made
+        an output that can stand in for others, pending until its record is published."""
+        self._stopped(signature, key)
         if source is not None and self.add(signature, source):
             self._unpublished.setdefault(source.record, set()).add(signature)
 
@@ -272,10 +280,18 @@ class Reuse:
         stages now run themselves."""
         if isinstance(key, str):
             self.withdraw(key)
-        stopped = [signature for signature, runner in self._running.items() if runner == key]
+        stopped = [signature for signature, runners in self._running.items() if key in runners]
         for signature in stopped:
-            del self._running[signature]
+            self._stopped(signature, key)
         return stopped
+
+    def _stopped(self, signature: str, key: Hashable) -> None:
+        """The stage with ``signature`` of the candidate ``key`` runs no more."""
+        runners = self._running.get(signature, [])
+        if key in runners:
+            runners.remove(key)
+        if not runners:
+            self._running.pop(signature, None)
 
     def index(self, run_dirs: Iterable[Path], across: bool = True) -> int:
         """Keep the outputs of the stages that the records in ``run_dirs`` hold, each a run

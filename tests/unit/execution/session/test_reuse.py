@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.execution import EvaluationSession, RunRequest
+from k4opt.execution import EvaluationSession, RunRequest, _where
 from k4opt.execution.errors import UnexplainedLossError
 from k4opt.problem import load_problem
+from k4opt.problem.plan import GEOMETRY
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation, stack
 from tests.support.evaluators import cell_count
@@ -409,6 +410,62 @@ def test_a_stage_waiting_for_its_twin_leaves_its_worker_to_another_stage(
     assert simulated(reused)["reused"]["record"] == made["id"]
     assert simulated(reused)["signature"] == simulated(made)["signature"]
     assert "reused" not in reused["samples"]["pion"]["stages"]["simulation"]
+
+
+class _LateGeometry:
+    """A session's backend that hands on the end of the first candidate's geometry only once a
+    simulation of another candidate was handed out: the later candidate's geometry made first."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner, self._first, self._late = inner, None, False
+        self._held: list[Any] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def submit(self, spec: Any, seen: Any) -> Any:
+        if spec.task.id == GEOMETRY and self._first is None:
+            self._first = spec.workspace
+        elif spec.task.id.name == "simulation" and spec.workspace != self._first:
+            self._late = True
+        return self._inner.submit(spec, seen)
+
+    def wait(self, timeout: float) -> list[Any]:
+        ended = []
+        for each in self._inner.wait(timeout):
+            first = each[0].task == GEOMETRY and each[0].workspace == self._first
+            (self._held if first else ended).append(each)
+        if self._late:
+            ended, self._held = ended + self._held, []
+        return ended
+
+
+def test_candidates_whose_geometries_end_out_of_order_never_wait_for_each_other(
+    tmp_path: Path, mixed: Path, marks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # b's geometry is made first, and its gamma starts; a's then would wait for b's gamma while
+    # its pion runs, which b's pion would wait for: each relying on the other, neither could be
+    # published. A candidate waits only for those added before it: a simulates gamma itself
+    started = _where.started
+    monkeypatch.setattr(_where, "started", lambda *args: _LateGeometry(started(*args)))
+    stack.install(monkeypatch, marks, **{"*": {"sleep": 1}})
+    outcomes = evaluated(
+        mixed,
+        [
+            RunRequest({RADIUS: 450.0, "energy": 10.0}, tmp_path / name, statistics(mixed))
+            for name in ("a", "b")
+        ],
+    )
+    assert sorted(stack.started(marks)) == ["a.gamma", "a.pion", "b.gamma"]
+    made, reused = verified(outcomes["a"]), verified(outcomes["b"])
+    assert all("reused" not in stage for stage in _stages(made))
+    assert "reused" not in simulated(reused)
+    assert reused["samples"]["pion"]["stages"]["simulation"]["reused"]["record"] == made["id"]
+
+
+def _stages(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The stages of every sample of ``record``."""
+    return [stage for sample in record["samples"].values() for stage in sample["stages"].values()]
 
 
 def test_stages_waiting_for_one_that_failed_run_once_more_and_the_rest_reuse_that(

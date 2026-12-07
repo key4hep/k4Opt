@@ -33,7 +33,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections import deque
-from collections.abc import Callable, Collection, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Hashable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -255,10 +255,13 @@ def _drive(
     own) is parked by the scheduler, holding no slot, until that one ended: it then reuses its
     output, or, if there is none, is ready to run again (:mod:`k4opt.execution._reuse`). A
     candidate that reused the output of another that was not published yet is yielded only after
-    that one, so that the caller publishes it first, or not. Candidates never rely on each other:
-    one is added only when no task is ready, and ready tasks start in the order of their
-    candidates, so a stage of a later candidate never runs before the same stage of an earlier
-    one, which it reuses. Each task may run as long as its description says
+    that one, so that the caller publishes it first, or not. A candidate waits for, and reuses
+    before it is published, only what a candidate added before it makes: a stage whose twin runs
+    for a later one, or was made by a later one not yet published, runs itself. So no two
+    candidates ever rely on each other, whatever order their tasks end in (the geometry of a
+    later candidate made first, its stages started before those of an earlier one alike, which
+    would otherwise wait for them while the later waits for another of the earlier's). Each task
+    may run as long as its description says
     (:attr:`~k4opt.execution._tasks.TaskSpec.timeout`), which the backend enforces.
     """
     pulling = True
@@ -268,6 +271,18 @@ def _drive(
     held: list[_Run] = []  # ended, but relying on a candidate not yet yielded
     # the signatures whose stage ended or stopped, with stages perhaps parked on them
     settling: deque[str] = deque()
+    order: dict[str, int] = {}  # the candidates added, by workspace, in the order they were
+
+    def before(other: Hashable, key: str) -> bool:
+        """Whether the candidate ``other`` is ``key`` or was added before it, or is none of this
+        loop's (an earlier evaluation's, published)."""
+        return other == key or order.get(str(other), -1) < order[key]
+
+    def usable(key: str) -> Callable[[Source], bool]:
+        """Which outputs the candidate ``key`` may reuse: one published, or made by itself or a
+        candidate added before it, never one a later candidate made and has yet to publish."""
+        assert reuse is not None
+        return lambda source: not reuse.pending(source.record) or before(source.record, key)
 
     def release() -> None:
         """Yield, after them, the candidates held for others that are no longer under way."""
@@ -345,11 +360,11 @@ def _drive(
             return
         run.signatures[task.id] = signature
         digest = str(signature["sha256"])
-        if (found := reuse.find(digest)) is not None:
+        if (found := reuse.find(digest, usable(key))) is not None:
             take(run, task, found)
-        elif reuse.running(digest):
+        elif any(before(runner, key) for runner in reuse.runners(digest)):
             scheduler.park(key, task.id, digest)
-        else:
+        else:  # none runs it, or only later candidates, which may come to wait for this one
             reuse.start(digest, key)
             submit(run, task)
 
@@ -371,16 +386,16 @@ def _drive(
     def settle(digest: str) -> None:
         """The stage with signature ``digest`` ran no more: each stage parked on it reuses what
         it made or, without an output, is ready to run itself (the first to start then runs it,
-        and those after it park again), unless a stage with it started meanwhile: they wait for
-        that one, which settles them when it ends."""
+        and those after it park again), unless a stage with it still runs for its candidate or
+        one added before it: it waits for that one, which settles it when it ends."""
         assert reuse is not None
         for key, task in scheduler.parked(digest):  # once, in their order
             if str(key) not in runs:  # stopped meanwhile, its parked stages with it
                 continue
-            found = reuse.find(digest)
+            found = reuse.find(digest, usable(str(key)))
             if found is not None:
                 take(runs[str(key)], task, found)
-            elif not reuse.running(digest):
+            elif not any(before(runner, str(key)) for runner in reuse.runners(digest)):
                 scheduler.unpark(key, task.id)
 
     def advance() -> None:
@@ -434,7 +449,7 @@ def _drive(
         if signature is not None and reuse is not None and REUSED not in result.provenance:
             # taken from a candidate under way: its output stands in for others until it stops
             digest = str(signature["sha256"])
-            reuse.ended(digest, made(task, result, key, run.workspace.root))
+            reuse.ended(digest, key, made(task, result, key, run.workspace.root))
             settling.append(digest)
         if scheduler.done(key):
             run.results = scheduler.remove(key)
@@ -503,6 +518,7 @@ def _drive(
                     yield pulled
                 else:
                     runs[pulled.workspace.id] = pulled
+                    order[pulled.workspace.id] = len(order)
                     backend.open(pulled.workspace)
                     plan, contexts = pulled.prepared.plan, pulled.prepared.contexts
                     costs = {t.id: backend.cost(task_cpus(contexts, t)) for t in plan.tasks}

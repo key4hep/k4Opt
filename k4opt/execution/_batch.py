@@ -16,6 +16,12 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   never submitted again. Found, it is the attempt's job (any other with its tag is removed); not
   found twice, :attr:`~k4opt.execution.batch.Timing.grace` apart, the attempt is lost, and its tag
   is looked for again until the session ends, to remove a job that appears late;
+* *deferred* if another submission had no answer less than
+  :attr:`~k4opt.execution.batch.Timing.poll` before: not asked yet, it is submitted after the next
+  look (unless the batch system cannot be reached then), and lost if it could not be for
+  :attr:`~k4opt.execution.batch.Timing.patience`. An outage so costs one unanswered submission per
+  look, never one per free slot (each as long as the batch system's calls may take) before
+  anything is looked at;
 * a job queued or running is waited for, as long as it waits in the queue; one that runs longer
   than its task's own limit and :attr:`~k4opt.execution.batch.Timing.overrun` (hung outside its
   task), or is held, is removed and its attempt lost;
@@ -33,8 +39,9 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
 
 A cancelled attempt is forgotten at once and its job removed, now or, if the batch system cannot be
 reached, at a later look; an attempt given up can never be accepted, whether or not its job still
-runs. The jobs of attempts given up that appear late are looked for with one search of the owner's
-jobs per look, however many attempts were given up since the session began. A submission whose
+runs. The jobs of attempts given up that appear late, and those of uncertain submissions and of
+jobs gone from the queue, are looked for with one search of the owner's jobs per look, however
+many there are. A submission whose
 answer never came may still create its job after the owner was disowned and its last jobs removed:
 no journal outlives the session to remove it then (a later session of the
 owner does, before it submits). Such a job costs a start and nothing more: its attempt was given up
@@ -47,8 +54,9 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,13 +66,15 @@ from k4opt.execution._instances import _Bound
 from k4opt.execution._job import (
     CLAIMED,
     FENCED,
+    SESSION_UNREAD,
     TERMINATED,
+    UNOBSERVABLE,
     UNSEEN,
     Job,
     job_command,
     probe_command,
     write_job,
-    write_probe,
+    write_session,
 )
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec, Workspace
 from k4opt.execution._worker import RefusedError, SessionSpec
@@ -106,6 +116,8 @@ class _Attempt:
     # since when the batch system could not say what became of it: unreachable, or without an
     # answer for this one. Its own clock: no other attempt's outage counts against it
     unknown: float | None = None
+    # what is to be asked of the batch system for it, while its submission is deferred
+    request: JobRequest | None = None
 
 
 class BatchBackend:
@@ -121,7 +133,6 @@ class BatchBackend:
         context: SessionContext,
         bound: Mapping[TaskId, _Bound],
     ) -> None:
-        self._spec = spec
         self._batch = batch
         self._here = InlineBackend(context, bound)
         self._roots: dict[str, Path | None] = {}
@@ -131,10 +142,13 @@ class BatchBackend:
         self._remove: set[str] = set()  # jobs to remove, which could not be yet
         self._sweep: set[str] = set()  # attempts whose job may appear late: removed if found
         self._swept = 0.0  # when the owner's jobs were last searched for those
+        self._unanswered: float | None = None  # when a submission last had no answer
         self._polled = 0.0
         # absolute: a job starts wherever its batch system starts it, never where this ran
         self._directory = Path(os.path.abspath(batch.directory))
         self._recipe = batch.recipe.write(self._directory)
+        # what every job runs, written once: each job file names it, with its SHA-256
+        self._session, self._sha256 = write_session(self._directory, spec)
         self._cwd = Path.cwd()
 
     @property
@@ -156,12 +170,12 @@ class BatchBackend:
         """Check, here, that the recipe makes the session's software, as each job will check it
         where it runs: :class:`~k4opt.execution._worker.RefusedError` naming what differs (the
         names of variables, never their values), :class:`~k4opt.execution.RunError` if the recipe
-        fails. Submits nothing."""
-        path = self._directory / f"probe-{os.getpid()}-{time.time_ns()}.pickle"
-        write_probe(path, self._spec)
+        fails, or if the programs of stages cannot be observed in what it makes as the session
+        observes them (``strace`` not on its ``PATH``, or tracing forbidden). Submits nothing;
+        what only the machines that run the jobs forbid is not seen here."""
         try:
             done = subprocess.run(
-                launcher(self._recipe, self._cwd, probe_command(path)),
+                launcher(self._recipe, self._cwd, probe_command(self._session, self._sha256)),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -173,11 +187,15 @@ class BatchBackend:
             raise RunError(
                 f"the recipe and the session's setup took more than {_PROBE_TIMEOUT:g} s here"
             ) from None
-        finally:
-            path.unlink(missing_ok=True)
         said = done.stderr.strip().splitlines()
         if done.returncode == RECIPE_FAILED:
             raise RunError(f"the batch recipe fails here: {said[-1] if said else 'no message'}")
+        if done.returncode == UNOBSERVABLE:
+            raise RunError(
+                f"in the environment the batch recipe makes, {said[-1] if said else 'no message'}"
+                "; have the recipe provide strace, or observe at the libraries level (--observe "
+                "libraries)"
+            )
         if done.returncode != 0:
             raise RefusedError(
                 "the batch recipe does not make the session's software, so every job would be "
@@ -259,7 +277,8 @@ class BatchBackend:
         path = attempts / f"{spec.attempt}.job"
         try:
             make_dirs(attempts)
-            write_job(path, Job(self._spec, spec, root, seen))  # kept before it may run
+            # kept before it may run
+            write_job(path, Job(self._session, self._sha256, spec, root, seen))
         except OSError as exc:
             # the run directory cannot be written: nothing was asked of the batch system, and
             # nothing says anything about the candidate. Lost, it ends at the next wait
@@ -277,13 +296,28 @@ class BatchBackend:
             spec.cpus,
         )
         now = time.monotonic()
+        handle = Handle(spec.workspace, spec.task.id, spec.attempt)
+        attempt = self._attempts[handle] = _Attempt(handle, spec, root, None, now, request=request)
+        if not self._deferring(now):
+            self._submit(attempt, now)
+        return attempt.handle
+
+    def _deferring(self, now: float) -> bool:
+        """Whether a submission had no answer less than a poll ago: the next waits for a look."""
+        return self._unanswered is not None and now - self._unanswered < self._batch.timing.poll
+
+    def _submit(self, attempt: _Attempt, now: float) -> None:
+        """Ask the batch system for the deferred ``attempt``'s job: submitted, or uncertain."""
+        request, attempt.request = attempt.request, None
+        assert request is not None
         try:
-            job: str | None = self._batch.jobs.submit(request)
+            attempt.job = self._batch.jobs.submit(request)
         except SchedulerError:  # submitted or not: looked for by its tag, never submitted again
-            job = None
-        handle = Handle(spec.workspace, spec.task.id, spec.attempt, job)
-        self._attempts[handle] = _Attempt(handle, spec, root, job, now, None if job else now)
-        return handle
+            self._unanswered = attempt.since = now
+            attempt.looked = 0
+            return
+        self._unanswered = None
+        self._rehandle(attempt)
 
     def wait(self, timeout: float) -> list[Completion]:
         ended = self._here.wait(0) + self._ended
@@ -301,7 +335,22 @@ class BatchBackend:
     def _poll(self) -> list[Completion]:
         """Look at every job under way once; the attempts that ended."""
         jobs, timing, now = self._batch.jobs, self._batch.timing, time.monotonic()
-        self._tidy()
+        looked: list[JobInfo] | SchedulerError | None = None
+
+        def owned() -> list[JobInfo]:
+            """The owner's jobs, searched for once in this look, whoever asks."""
+            nonlocal looked
+            if looked is None:
+                assert self._owner is not None
+                try:
+                    looked = jobs.find(self._owner)
+                except SchedulerError as exc:
+                    looked = exc
+            if isinstance(looked, SchedulerError):
+                raise looked
+            return looked
+
+        self._tidy(owned)
         ids = [attempt.job for attempt in self._attempts.values() if attempt.job is not None]
         try:
             known = jobs.query(ids) if ids else {}
@@ -315,8 +364,10 @@ class BatchBackend:
             ]
         ended: list[Completion] = []
         for attempt in list(self._attempts.values()):
+            if attempt.request is not None:
+                continue  # deferred: submitted below
             try:
-                completion = self._look(attempt, known, now)
+                completion = self._look(attempt, known, now, owned)
                 attempt.unknown = None
             except (SchedulerError, OSError) as exc:
                 # what became of it is not known: looked at again next time, for patience at
@@ -328,6 +379,31 @@ class BatchBackend:
                     completion = self._lost(attempt, _unresolved(attempt, timing.patience, exc))
             if completion is not None:
                 ended.append(completion)
+        return ended + self._submit_deferred(now)
+
+    def _submit_deferred(self, now: float) -> list[Completion]:
+        """Submit the deferred attempts, until one has no answer: the rest wait for the next look,
+        each for its patience at most (then lost, never submitted)."""
+        ended: list[Completion] = []
+        asking = True
+        for attempt in [each for each in self._attempts.values() if each.request is not None]:
+            if asking:
+                self._submit(attempt, now)  # submitted, or uncertain: looked for from now on
+                asking = attempt.job is not None
+                continue
+            if self._out_of_patience(attempt, now):  # never asked: nothing of it can be there
+                del self._attempts[attempt.handle]
+                ended.append(
+                    (
+                        attempt.handle,
+                        InfrastructureLossError(
+                            f"{attempt.spec.task.id.label}: attempt {attempt.spec.attempt} could "
+                            f"not be submitted for {self._batch.timing.patience:g} s: the batch "
+                            "system did not answer"
+                        ),
+                        Observations(),
+                    )
+                )
         return ended
 
     def _out_of_patience(self, attempt: _Attempt, now: float) -> bool:
@@ -340,14 +416,18 @@ class BatchBackend:
         return now - attempt.unknown >= self._batch.timing.patience
 
     def _look(
-        self, attempt: _Attempt, known: Mapping[str, JobInfo], now: float
+        self,
+        attempt: _Attempt,
+        known: Mapping[str, JobInfo],
+        now: float,
+        owned: Callable[[], list[JobInfo]],
     ) -> Completion | None:
-        """What became of ``attempt``, if anything did: its completion."""
+        """What became of ``attempt``, if anything did: its completion. ``owned`` gives the
+        owner's jobs, which a job is looked for in by its tag."""
         timing, spec = self._batch.timing, attempt.spec
         info: JobInfo | None
         if attempt.job is None:  # submitted or not: looked for by its tag
-            assert self._owner is not None
-            found = self._batch.jobs.find(self._owner, spec.attempt)
+            found = [job for job in owned() if job.tags.attempt == spec.attempt]
             if found:
                 first, *others = sorted(found, key=lambda job: job.id)
                 if others:
@@ -364,7 +444,9 @@ class BatchBackend:
                     attempt, InfrastructureLossError(_uncertain(attempt, "was never found"))
                 )
         else:
-            info = known.get(attempt.job) or self._found(attempt)
+            info = known.get(attempt.job) or next(
+                (job for job in owned() if job.id == attempt.job), None
+            )
         if info is not None and info.state in (JobState.QUEUED, JobState.RUNNING):
             attempt.since = None  # a job the batch system lost sight of for a moment, back
             limit = spec.timeout
@@ -401,13 +483,6 @@ class BatchBackend:
             return None
         return self._lost(attempt, _ended(attempt, info))
 
-    def _found(self, attempt: _Attempt) -> JobInfo | None:
-        """The job of ``attempt`` as found by its tag, when the batch system no longer knows it by
-        its id."""
-        assert self._owner is not None
-        found = self._batch.jobs.find(self._owner, attempt.spec.attempt)
-        return next((job for job in found if job.id == attempt.job), None)
-
     def _has_outcome(self, attempt: _Attempt) -> bool:
         """Whether the outcome file of ``attempt`` is there; raises the :class:`OSError` of a
         filesystem that cannot say (:func:`k4opt.errors.exists`): the attempt is then looked at
@@ -438,19 +513,22 @@ class BatchBackend:
         if attempt.job is not None:
             self._remove.add(attempt.job)
         assert attempt.spec.attempt is not None
-        self._sweep.add(attempt.spec.attempt)
+        if attempt.request is None:  # asked for: a job of it may appear late
+            self._sweep.add(attempt.spec.attempt)
         return self._done(attempt, lost)
 
-    def _tidy(self) -> None:
+    def _tidy(self, owned: Callable[[], list[JobInfo]] | None = None) -> None:
         """Remove the jobs given up, and those of attempts given up that appeared since: found
-        by one search of the owner's jobs, at most once per
-        :attr:`~k4opt.execution.batch.Timing.poll`, whatever the number of attempts given up."""
+        by one search of the owner's jobs (``owned``, that of the look under way, if given), at
+        most once per :attr:`~k4opt.execution.batch.Timing.poll`, whatever the number of attempts
+        given up."""
         jobs, now = self._batch.jobs, time.monotonic()
         due = now - self._swept >= self._batch.timing.poll
         if self._sweep and self._owner is not None and due:
             self._swept = now
+            owner = self._owner
             try:
-                found = jobs.find(self._owner)
+                found = owned() if owned is not None else jobs.find(owner)
             except SchedulerError:
                 found = []  # looked for again at a later look
             self._remove.update(
@@ -477,7 +555,8 @@ class BatchBackend:
             if attempt.job is not None:
                 self._remove.add(attempt.job)
             assert attempt.spec.attempt is not None
-            self._sweep.add(attempt.spec.attempt)
+            if attempt.request is None:  # asked for: a job of it may appear late
+                self._sweep.add(attempt.spec.attempt)
 
     def close_workspace(self, workspace: str) -> None:
         self._roots.pop(workspace, None)
@@ -494,6 +573,10 @@ class BatchBackend:
 
 
 _LIVE = (JobState.QUEUED, JobState.RUNNING, JobState.HELD)
+
+_NOT_RUN = (126, 127)
+"""The exit statuses of the launcher's shell for a command it found but could not run, and for
+one it did not find: the job's Python, after the recipe."""
 
 
 def _uncertain(attempt: _Attempt, what: str) -> str:
@@ -532,6 +615,13 @@ def _ended(attempt: _Attempt, info: JobInfo | None) -> LostError:
         why = info.reason or "no reason given"
         return InfrastructureLossError(f"{label}: its job {job} was removed ({why})")
     code = info.exit_code
+    if code in _NOT_RUN:
+        return EnvironmentLossError(
+            f"{label}: its job {job} could not run k4opt where it ran (exit status {code}): a job "
+            f"runs the coordinator's Python, {sys.executable}, which must be there at that path "
+            f"(see {attempt.root / (attempt.spec.task.directory or '')}/{ATTEMPTS}/"
+            f"{attempt.spec.attempt}.log)"
+        )
     if code == RECIPE_FAILED:
         return EnvironmentLossError(
             f"{label}: the batch recipe failed where its job {job} ran (see "
@@ -543,5 +633,6 @@ def _ended(attempt: _Attempt, info: JobInfo | None) -> LostError:
         TERMINATED: "stopped by SIGTERM (evicted, or removed)",
         FENCED: "ended after its attempt was given up",
         UNSEEN: "could not see whether its attempt was given up, and ran nothing",
+        SESSION_UNREAD: "could not read the session's file, and ran nothing",
     }.get(code if code is not None else -1, f"exit status {code}" if code is not None else "killed")
     return InfrastructureLossError(f"{label}: its job {job} ended without an outcome ({how})")

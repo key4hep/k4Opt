@@ -8,6 +8,7 @@ import errno
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -23,6 +24,7 @@ from k4opt.execution import (
     RunRequest,
     _batch,
     _drive,
+    _session,
 )
 from k4opt.execution._backends import LEFT, Handle, InlineBackend
 from k4opt.execution._job import FENCED, job_command
@@ -134,6 +136,9 @@ def test_a_candidate_whose_tasks_ran_as_batch_jobs_has_the_record_of_one_a_worke
         assert task.directory is not None
         attempt = accepted(tmp_path / "there", task.directory)
         assert (attempt.parent / f"{attempt.name}.job").stat().st_mode & 0o777 == 0o600
+    # what every job runs is written once, beside the recipe, and named by each job file
+    (session,) = (tmp_path / "batch").glob("session-*.pickle")
+    assert session.stat().st_mode & 0o777 == 0o600
     # the node's own variables reached nothing: no shell start-up file ran, and every job ended
     assert not jobs.poisoned.exists()
     assert {job.state for job in jobs.all()} == {JobState.ENDED}
@@ -348,6 +353,33 @@ def test_a_recipe_that_does_not_make_the_session_s_software_is_refused_when_it_o
     assert "never-shown" not in str(raised.value)
     with pytest.raises(RunError, match="recipe fails here"):
         on_batch(problem, jobs, sessions, recipe=Recipe((*lines, "false")))
+    assert jobs.submitted == []
+
+
+def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the coordinator traces programs, what the recipe makes cannot (a strace that may not trace
+    # there): every stage would be lost, so the session is refused when it opens
+    stack.install(monkeypatch)
+    forbidden = tmp_path / "forbidden"
+    forbidden.mkdir()
+    strace = forbidden / "strace"
+    strace.write_text('#!/bin/sh\necho "strace: test: Operation not permitted" >&2\nexit 1\n')
+    strace.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{forbidden}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(_session, "_observation", lambda asked: (asked, None))
+    given = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
+    with pytest.raises(RunError, match=r"Operation not permitted.*--observe libraries"):
+        sessions.append(
+            EvaluationSession.open(
+                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="files"
+            )
+        )
     assert jobs.submitted == []
 
 
@@ -917,6 +949,95 @@ def test_the_jobs_of_attempts_given_up_are_looked_for_with_one_search_however_ma
     backend.cancel([])
     backend.cancel([])
     assert system.count("find") == 0
+
+
+def test_jobs_gone_from_the_queue_are_looked_for_with_one_search_per_look(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a batch system that lists only the jobs in its queue: every job that ended is looked for
+    # by its tag, with one search of the owner's jobs per look, never one per job
+    backend, system, clock = scripted
+    for number in range(1, 9):
+        backend.submit(_attempt(number), Observations())
+    query = system.query
+
+    def queued(ids: Any) -> dict[str, _batch.JobInfo]:
+        query(ids)
+        return {}
+
+    system.query = queued  # type: ignore[method-assign]
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []  # found running, by their tags
+    assert system.count("find") == 1
+
+
+def test_an_outage_costs_one_unanswered_submission_per_look_never_one_per_slot(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # each submission may take the batch system's whole call timeout to fail: once one had no
+    # answer, the next are deferred to the next look instead of each waiting as long in turn
+    backend, system, clock = scripted
+    asked: list[str] = []
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        asked.append(request.tags.attempt)
+        if system.down:
+            raise _batch.SchedulerError("no answer")
+        return submit(request)
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    system.down = True
+    for number in range(1, 5):
+        backend.submit(_attempt(number), Observations())
+    assert asked == [_attempt(1).attempt]  # the other three wait for the next look
+    clock.now += 10.0
+    assert backend._poll() == []  # unreachable: nothing more is asked
+    assert len(asked) == 1
+    system.down = False
+    clock.now += 10.0
+    assert backend._poll() == []  # the three are submitted, the first looked for by its tag
+    assert asked == [_attempt(number).attempt for number in (1, 2, 3, 4)]
+    assert sorted(attempt.job for attempt in backend._attempts.values() if attempt.job) == [
+        "1",
+        "2",
+        "3",
+    ]
+    # one asked per look while none is answered: what waited a whole patience without being
+    # asked is lost, and nothing of it is looked for later (no job of it can be)
+    system.down = True
+    for number in range(5, 21):
+        backend.submit(_attempt(number), Observations())
+    lost: list[Any] = []
+    for _ in range(11):
+        clock.now += 10.0
+        lost += backend._poll()
+    never = {
+        handle.attempt
+        for handle, left, _ in lost
+        if "could not be submitted for 100 s" in str(left)
+    }
+    assert never and all(isinstance(left, LostError) for _, left, _ in lost)
+    assert len(asked) == 4 + 1 + 10  # the first, then one per look
+    assert not never & set(asked) and not never & backend._sweep
+
+
+def test_a_job_whose_python_is_not_where_it_runs_is_lost_to_its_environment(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # the launcher's shell finds no interpreter at the coordinator's path: every job would end
+    # so, which the loss says, naming the interpreter
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    (job,) = system.known
+    tags = system.known[job].tags
+    system.known[job] = _batch.JobInfo(job, tags, JobState.ENDED, exit_code=127)
+    assert backend._poll() == []  # its outcome has its grace
+    clock.now += 20.0
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, LostError) and lost.cause == "environment"
+    assert sys.executable in str(lost) and "exit status 127" in str(lost)
 
 
 def test_the_removal_of_the_owner_s_jobs_is_waited_for_while_the_batch_system_reflects_it(

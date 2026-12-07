@@ -1,10 +1,11 @@
 """Internal: one attempt of a task, run from a file, independently of the coordinator.
 
-A *job file* (:func:`write_job`) holds all an attempt needs: what every task of the session needs
-(the :class:`~k4opt.execution._worker.SessionSpec` a worker process gets), the task's description
-with the attempt it runs as, the directory of its candidate's workspace and the stats of the
-files its reads made. :func:`run_job` runs it as the coordinator's own workers run a task, through
-a :class:`~k4opt.execution._process.ProcessBackend` of one worker: the worker refuses to start
+A *job file* (:func:`write_job`) holds all an attempt needs: where what every task of the session
+needs is (the :class:`~k4opt.execution._worker.SessionSpec` a worker process gets, written once
+for every job by :func:`write_session`) with its SHA-256, the task's description with the attempt
+it runs as, the directory of its candidate's workspace and the stats of the files its reads made.
+:func:`run_job` runs it as the coordinator's own workers run a task, through a
+:class:`~k4opt.execution._process.ProcessBackend` of one worker: the worker refuses to start
 unless k4opt's code, the evaluators and the software are the session's, the task's time limit
 holds, the programs it starts die with it, and its peak memory is measured. The attempt is claimed
 first, and its outcome is written beside its directory last
@@ -24,15 +25,20 @@ which the coordinator takes for infrastructure. A process the task started in a 
 must not start one, and a batch backend contains a job's whole process tree itself.
 
 Run it as ``python -P -c ...`` the way :func:`job_command` writes it, so that the k4opt that
-runs it is the one the session runs. The job sees the run directory where the coordinator sees
-it, on the same filesystem: the stats it observes of the files it makes, and those it checks of
-the files its reads made, hold only there (:class:`~k4opt.execution._tasks.Observations`). The
-job file is a pickle the coordinator wrote, readable by its owner alone: it is never read from
-where another could have written it.
+runs it is the one the session runs, with the coordinator's Python, at its path: the session's
+software, which the job's worker checks, so where a job runs it must be at that path too (a
+shared filesystem, as the run directory is). The job sees the run directory where the
+coordinator sees it, on the same filesystem: the stats it observes of the files it makes, and
+those it checks of the files its reads made, hold only there
+(:class:`~k4opt.execution._tasks.Observations`). The
+job file and the session's are pickles the coordinator wrote, readable by its owner alone: they
+are never read from where another could have written them, and the session's is taken only with
+the SHA-256 the job file names.
 """
 
 from __future__ import annotations
 
+import hashlib
 import pickle
 import signal
 import sys
@@ -47,7 +53,9 @@ from k4opt.execution._backends import Left
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._worker import Session, SessionSpec
+from k4opt.execution.errors import RunError
 from k4opt.jsonio import publish
+from k4opt.program import unobservable
 
 CLAIMED = 3
 """The exit status of a job whose attempt was claimed already: it wrote nothing."""
@@ -64,6 +72,14 @@ UNSEEN = 5
 """The exit status of a job that could not see whether the coordinator gave its attempt up (the
 filesystem failed the look): nothing of it ran, and it wrote no outcome, so that the coordinator
 gives the attempt up and runs the task again."""
+
+SESSION_UNREAD = 7
+"""The exit status of a job that could not read the session's file, or read another than its job
+file names: nothing of it ran, and it wrote no outcome."""
+
+UNOBSERVABLE = 6
+"""The exit status of :func:`probe` where the session's software is set up, but its stages
+cannot be observed as the session observes them (no ``strace``, or tracing forbidden)."""
 
 
 class _Terminated(BaseException):
@@ -86,14 +102,42 @@ _POLL = 1.0  # seconds between looks at the worker while the task runs
 
 @dataclass(frozen=True, slots=True)
 class Job:
-    """One attempt of a task: the ``session`` every task of it needs, the task's ``spec`` (with
-    its attempt), the ``root`` of its candidate's workspace where the job runs, and what was
-    ``seen`` of the files its reads made."""
+    """One attempt of a task: the file of the ``session`` every task of it needs
+    (:func:`write_session`) and its ``sha256``, the task's ``spec`` (with its attempt), the
+    ``root`` of its candidate's workspace where the job runs, and what was ``seen`` of the files
+    its reads made."""
 
-    session: SessionSpec
+    session: Path
+    sha256: str
     spec: TaskSpec
     root: Path
     seen: Observations
+
+
+def write_session(directory: Path, session: SessionSpec) -> tuple[Path, str]:
+    """The file of ``session`` in ``directory``, readable by its owner alone, and its SHA-256:
+    written once (``session-<the first 16 digits of its sha256>.pickle``), one already there with
+    that name being that session."""
+    data = pickle.dumps(session)
+    sha256 = hashlib.sha256(data).hexdigest()
+    path = directory / f"session-{sha256[:16]}.pickle"
+    try:
+        publish(path, data, private=True)
+    except FileExistsError:
+        if path.read_bytes() != data:
+            raise RunError(f"{path} is not the session it is named after") from None
+    return path, sha256
+
+
+def read_session(path: Path, sha256: str) -> SessionSpec:
+    """The session in the file ``path`` (:func:`write_session`); :class:`OSError` if it cannot
+    be read, :class:`ValueError` if it is not the one with ``sha256``."""
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f"{path} is not the session the job names")
+    session = pickle.loads(data)
+    assert isinstance(session, SessionSpec)
+    return session
 
 
 def write_job(path: Path, job: Job) -> None:
@@ -133,11 +177,16 @@ def run_job(path: Path) -> int:
         # given up (or ended) before this execution began: a job that starts late, after the
         # coordinator abandoned its attempt, claims nothing and runs nothing
         return FENCED
+    try:
+        session = read_session(job.session, job.sha256)
+    except (OSError, ValueError) as exc:  # nothing ran: the coordinator runs it again
+        print(f"attempt {attempt} of {directory}: {exc}", file=sys.stderr)
+        return SESSION_UNREAD
     # SIGTERM unwinds into the backend's cleanup, which stops the worker and the process groups
     # its task started; without it, Python would end here and leave them running
     previous = signal.signal(signal.SIGTERM, _terminate)
     try:
-        backend = ProcessBackend(job.session, 1)
+        backend = ProcessBackend(session, 1)
         ended: TaskOutcome | BaseException
         observed = Observations()
         try:
@@ -168,35 +217,34 @@ def run_job(path: Path) -> int:
 
 _PROBE = (
     "import sys; sys.path.insert(0, sys.argv[1]); "
-    "from k4opt.execution._job import probe; sys.exit(probe(sys.argv[2]))"
+    "from k4opt.execution._job import probe; sys.exit(probe(*sys.argv[2:4]))"
 )
 
 
-def write_probe(path: Path, session: SessionSpec) -> None:
-    """Write what :func:`probe` checks, the ``session`` every job runs, to ``path``, readable by
-    its owner alone, never over another file."""
-    publish(path, pickle.dumps(session), private=True)
-
-
-def probe_command(path: Path, python: str | None = None) -> list[str]:
+def probe_command(path: Path, sha256: str, python: str | None = None) -> list[str]:
     """The command that checks, with this k4opt, whether the session in ``path``
-    (:func:`write_probe`) could run where it runs: as :func:`job_command` would run a job there."""
-    return [python or sys.executable, "-P", "-c", _PROBE, str(_HOME), str(path)]
+    (:func:`write_session`, with ``sha256``) could run where it runs: as :func:`job_command`
+    would run a job there."""
+    return [python or sys.executable, "-P", "-c", _PROBE, str(_HOME), str(path), sha256]
 
 
-def probe(path: str) -> int:
+def probe(path: str, sha256: str) -> int:
     """Set up the session in the file ``path`` as a job's worker would, and say why it cannot run
-    here, if it cannot: 0 if it can, 1 (and why, on standard error) if not."""
-    session = pickle.loads(Path(path).read_bytes())
-    assert isinstance(session, SessionSpec)
+    here, if it cannot: 0 if it can, 1 (and why, on standard error) if not, and
+    :data:`UNOBSERVABLE` if its stages could not be observed as the session observes them."""
     try:
-        Session.of(session)
+        opened = Session.of(read_session(Path(path), sha256))
     except Exception as exc:
         print(
             str(exc) if isinstance(exc, K4OptError) else f"{type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
         return 1
+    level = opened.context.observe
+    why = unobservable(level)
+    if why is not None:
+        print(f"stages cannot be observed at the {level} level: {why}", file=sys.stderr)
+        return UNOBSERVABLE
     return 0
 
 
