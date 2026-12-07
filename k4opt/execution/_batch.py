@@ -379,6 +379,8 @@ class BatchBackend:
                     completion = self._lost(attempt, _unresolved(attempt, timing.patience, exc))
             if completion is not None:
                 ended.append(completion)
+        if isinstance(looked, SchedulerError):  # unreachable: nothing more is asked of it now
+            return ended
         return ended + self._submit_deferred(now)
 
     def _submit_deferred(self, now: float) -> list[Completion]:

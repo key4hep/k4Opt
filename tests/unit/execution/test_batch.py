@@ -1009,6 +1009,13 @@ def test_an_outage_costs_one_unanswered_submission_per_look_never_one_per_slot(
     system.down = True
     for number in range(5, 21):
         backend.submit(_attempt(number), Observations())
+    system.down = False  # it answers every look, never a submission
+
+    def refused(request: JobRequest) -> str:
+        asked.append(request.tags.attempt)
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = refused  # type: ignore[method-assign]
     lost: list[Any] = []
     for _ in range(11):
         clock.now += 10.0
@@ -1019,7 +1026,7 @@ def test_an_outage_costs_one_unanswered_submission_per_look_never_one_per_slot(
         if "could not be submitted for 100 s" in str(left)
     }
     assert never and all(isinstance(left, LostError) for _, left, _ in lost)
-    assert len(asked) == 4 + 1 + 10  # the first, then one per look
+    assert len(asked) == 4 + 1 + 11  # the first, then one per look
     assert not never & set(asked) and not never & backend._sweep
 
 

@@ -20,7 +20,14 @@ from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import new_attempt
 from k4opt.execution._backends import LEFT, Completion, Handle
-from k4opt.execution._job import FENCED, TERMINATED, Job, job_command, write_job
+from k4opt.execution._job import (
+    FENCED,
+    TERMINATED,
+    Job,
+    job_command,
+    write_job,
+    write_session,
+)
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
 from k4opt.execution._worker import RemoteTraceback, SessionSpec
@@ -52,6 +59,11 @@ class Jobs:
         self.ended: list[Completion] = []
         self.files: list[Path] = []
 
+    def job(self, spec: TaskSpec, root: Path, seen: Observations) -> Job:
+        """The job of the attempt ``spec`` of a task, naming the session's file."""
+        session, sha256 = write_session(self.directory, self.session)
+        return Job(session, sha256, spec, root, seen)
+
     def cost(self, cpus: int) -> int:
         return 1
 
@@ -64,7 +76,7 @@ class Jobs:
         if spec.attempt is None or root is None or directory is None:
             return self.local.submit(spec, seen)
         path = self.directory / f"{spec.attempt}.job"
-        write_job(path, Job(self.session, spec, root, seen))
+        write_job(path, self.job(spec, root, seen))
         self.files.append(path)
         done = subprocess.run(job_command(path), capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
@@ -288,7 +300,7 @@ class Written(Jobs):
         if spec.task.directory != PROBED or root is None:
             return super().submit(spec, seen)
         self.written = self.directory / f"{spec.attempt}.job"
-        write_job(self.written, Job(self.session, spec, root, seen))
+        write_job(self.written, self.job(spec, root, seen))
         raise RuntimeError("handed to the batch system")
 
 
