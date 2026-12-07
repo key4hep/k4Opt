@@ -1030,6 +1030,43 @@ def test_an_outage_costs_one_unanswered_submission_per_look_never_one_per_slot(
     assert not never & set(asked) and not never & backend._sweep
 
 
+def test_deferred_attempts_wait_their_patience_while_the_owner_s_jobs_cannot_be_searched(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a submission had no answer, the next are deferred, and the search of the owner's jobs
+    # fails from then on: nothing more is submitted, and each deferred attempt is lost once its
+    # own patience ran out. They used to wait for as long as the search failed, never looked at
+    backend, system, clock = scripted
+    asked: list[str] = []
+
+    def unanswered(request: JobRequest) -> str:
+        asked.append(request.tags.attempt)
+        raise _batch.SchedulerError("no answer")
+
+    def unsearchable(owner: str, attempt: str | None = None) -> list[_batch.JobInfo]:
+        raise _batch.SchedulerError("the owner's jobs cannot be searched")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    system.find = unsearchable  # type: ignore[method-assign]
+    handles = [backend.submit(_attempt(number), Observations()) for number in range(1, 5)]
+    deferred = {handle.attempt for handle in handles[1:]}
+    assert asked == [_attempt(1).attempt]
+    for _ in range(10):  # the looks of the first 100 s: within everyone's patience
+        clock.now += 10.0
+        assert backend._poll() == []
+    clock.now += 10.0  # 100 s after the first look that could say nothing of them
+    lost = backend._poll()
+    assert {handle for handle, _, _ in lost} == set(handles)
+    assert all(isinstance(left, LostError) for _, left, _ in lost)
+    never = {
+        handle.attempt
+        for handle, left, _ in lost
+        if "could not be submitted for 100 s" in str(left)
+    }
+    assert never == deferred and asked == [_attempt(1).attempt]  # none of them was asked for
+    assert not never & backend._sweep and backend._attempts == {}
+
+
 def test_a_job_whose_python_is_not_where_it_runs_is_lost_to_its_environment(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:

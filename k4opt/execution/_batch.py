@@ -379,15 +379,16 @@ class BatchBackend:
                     completion = self._lost(attempt, _unresolved(attempt, timing.patience, exc))
             if completion is not None:
                 ended.append(completion)
-        if isinstance(looked, SchedulerError):  # unreachable: nothing more is asked of it now
-            return ended
-        return ended + self._submit_deferred(now)
+        # unreachable (the search of the owner's jobs failed): nothing more is asked of it now,
+        # but the deferred attempts still wait for their patience at most
+        reachable = not isinstance(looked, SchedulerError)
+        return ended + self._submit_deferred(now, asking=reachable)
 
-    def _submit_deferred(self, now: float) -> list[Completion]:
-        """Submit the deferred attempts, until one has no answer: the rest wait for the next look,
-        each for its patience at most (then lost, never submitted)."""
+    def _submit_deferred(self, now: float, *, asking: bool) -> list[Completion]:
+        """Submit the deferred attempts (none if not ``asking``), until one has no answer: the
+        rest wait for the next look, each for its patience at most (then lost, never
+        submitted)."""
         ended: list[Completion] = []
-        asking = True
         for attempt in [each for each in self._attempts.values() if each.request is not None]:
             if asking:
                 self._submit(attempt, now)  # submitted, or uncertain: looked for from now on
