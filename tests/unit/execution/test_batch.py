@@ -22,14 +22,14 @@ from k4opt.execution import (
     RunError,
     RunOutcome,
     RunRequest,
-    _batch,
     _drive,
     _session,
 )
 from k4opt.execution._backends import LEFT, Handle, InlineBackend
-from k4opt.execution._job import FENCED, job_command
 from k4opt.execution._tasks import Observations
 from k4opt.execution.batch import Batch, JobRequest, JobState, JobTags, Timing
+from k4opt.execution.batch import _backend as _batch
+from k4opt.execution.batch._job import FENCED, job_command
 from k4opt.execution.errors import LostError, UnexplainedLossError, UnfencedLossError
 from k4opt.record import SUMMARY_NAME
 from k4opt.software.recipe import Recipe

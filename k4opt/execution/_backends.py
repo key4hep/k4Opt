@@ -9,8 +9,9 @@ holds nothing of a candidate but the place of its workspace, from :meth:`Backend
 
 :class:`InlineBackend` runs each task at once, in the caller's thread, one at a time.
 :class:`~k4opt.execution._process.ProcessBackend` runs each task in a worker process of this
-machine, as many at once as it has workers. :class:`~k4opt.execution._batch.BatchBackend` runs
-each as a job of a batch system (:mod:`k4opt.execution.batch`).
+machine, as many at once as it has workers.
+:class:`~k4opt.execution.batch._backend.BatchBackend` runs each as a job of a batch system
+(:mod:`k4opt.execution.batch`).
 
 Every task handed to a backend runs as one attempt (:attr:`Handle.attempt`), and every completion
 names the attempt it is of, so that the coordinator tells the attempt it waits for from one it gave

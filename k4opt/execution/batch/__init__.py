@@ -1,12 +1,12 @@
 """What k4opt needs of a batch system, whichever it is (HTCondor, Slurm): a :class:`JobManager`.
 
 A session given a :class:`Batch` (``EvaluationSession.open(workers=Batch(...))``) runs each task
-that writes files as a job (:class:`~k4opt.execution._batch.BatchBackend`): the same portable job a
-worker process could run (:mod:`k4opt.execution._job`), started by the batch system in an
-environment its :class:`~k4opt.software.recipe.Recipe` makes, which every job checks against the
-session's software before it runs anything. The coordinator alone decides which task runs when,
-which attempt of a task is accepted, and what becomes of a candidate: a batch system only runs
-jobs, and says what became of them.
+that writes files as a job (:class:`~k4opt.execution.batch._backend.BatchBackend`): the same
+portable job a worker process could run (:mod:`k4opt.execution.batch._job`), started by the batch
+system in an environment its :class:`~k4opt.software.recipe.Recipe` makes, which every job checks
+against the session's software before it runs anything. The coordinator alone decides which task
+runs when, which attempt of a task is accepted, and what becomes of a candidate: a batch system
+only runs jobs, and says what became of them.
 
 A job manager does four things, each within :attr:`Timing.call` seconds, or raises
 :class:`SchedulerError` (a call that cannot be answered in time is stopped, its client process

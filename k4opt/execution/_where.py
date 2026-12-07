@@ -13,13 +13,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal
 
-from k4opt.execution._batch import BatchBackend
 from k4opt.execution._binding import _Binding, task_cpus
 from k4opt.execution._cpus import AUTO, INLINE, usable_cpus, usable_memory
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import SessionContext
 from k4opt.execution._worker import SessionSpec
 from k4opt.execution.batch import Batch
+from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.plan import Kind

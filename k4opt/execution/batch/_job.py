@@ -94,7 +94,7 @@ _HOME = Path(k4opt.__file__).resolve().parents[1]  # the directory this very k4o
 
 _MAIN = (
     "import sys; sys.path.insert(0, sys.argv[1]); "
-    "from k4opt.execution._job import main; sys.exit(main(sys.argv[2:]))"
+    "from k4opt.execution.batch._job import main; sys.exit(main(sys.argv[2:]))"
 )
 
 _POLL = 1.0  # seconds between looks at the worker while the task runs
@@ -217,7 +217,7 @@ def run_job(path: Path) -> int:
 
 _PROBE = (
     "import sys; sys.path.insert(0, sys.argv[1]); "
-    "from k4opt.execution._job import probe; sys.exit(probe(*sys.argv[2:4]))"
+    "from k4opt.execution.batch._job import probe; sys.exit(probe(*sys.argv[2:4]))"
 )
 
 

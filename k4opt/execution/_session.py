@@ -48,7 +48,6 @@ from k4opt.execution._baseline import (
     candidate_reads,
     recorded_footprint,
 )
-from k4opt.execution._batch import BatchBackend
 from k4opt.execution._binding import (
     Implementations,
     _bind_problem,
@@ -67,6 +66,7 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
+from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,

@@ -177,7 +177,7 @@ def test_an_exception_is_raised_again_as_the_k4opt_error_it_was(
 
 def test_an_outcome_imports_no_code_but_k4opt_s_own_errors() -> None:
     encoded = encode(STAGE_SPEC, RunError("x"), Observations())
-    for named in ("os.system", "k4opt.execution._job.run_job", "subprocess.Popen"):
+    for named in ("os.system", "k4opt.execution.batch._job.run_job", "subprocess.Popen"):
         encoded["error"]["type"] = named
         raised, _ = decode(encoded, STAGE_SPEC)
         assert type(raised) is TaskError and named in str(raised)

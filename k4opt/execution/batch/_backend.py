@@ -2,7 +2,7 @@
 
 :class:`BatchBackend` implements the :class:`~k4opt.execution._backends.Backend` contract over any
 :class:`~k4opt.execution.batch.JobManager`. It knows attempts, jobs and their files, never what a
-task computes: each attempt runs as the portable job of :mod:`k4opt.execution._job`, in the
+task computes: each attempt runs as the portable job of :mod:`k4opt.execution.batch._job`, in the
 environment the session's recipe makes (:mod:`k4opt.software.recipe`), and what it left is its
 outcome file, which the coordinator reads (:data:`~k4opt.execution._backends.LEFT`). A task that
 writes nothing (a generation, a stage given as a file) runs here, at once, as it does inline.
@@ -45,9 +45,9 @@ many there are. A submission whose
 answer never came may still create its job after the owner was disowned and its last jobs removed:
 no journal outlives the session to remove it then (a later session of the
 owner does, before it submits). Such a job costs a start and nothing more: its attempt was given up
-in its outcome file, so the job runs nothing (:data:`~k4opt.execution._job.FENCED`). Jobs are only
-submitted for an owner (:meth:`BatchBackend.own`, under the study's lock): every job of that owner
-the backend did not submit is removed first, and every job of it when it is disowned.
+in its outcome file, so the job runs nothing (:data:`~k4opt.execution.batch._job.FENCED`). Jobs
+are only submitted for an owner (:meth:`BatchBackend.own`, under the study's lock): every job of
+that owner the backend did not submit is removed first, and every job of it when it is disowned.
 """
 
 from __future__ import annotations
@@ -63,7 +63,17 @@ from pathlib import Path
 from k4opt.errors import exists, make_dirs
 from k4opt.execution._backends import LEFT, Completion, Handle, InlineBackend, Left
 from k4opt.execution._instances import _Bound
-from k4opt.execution._job import (
+from k4opt.execution._tasks import Observations, SessionContext, TaskSpec, Workspace
+from k4opt.execution._worker import RefusedError, SessionSpec
+from k4opt.execution.batch import (
+    Batch,
+    JobInfo,
+    JobRequest,
+    JobState,
+    JobTags,
+    SchedulerError,
+)
+from k4opt.execution.batch._job import (
     CLAIMED,
     FENCED,
     SESSION_UNREAD,
@@ -75,16 +85,6 @@ from k4opt.execution._job import (
     probe_command,
     write_job,
     write_session,
-)
-from k4opt.execution._tasks import Observations, SessionContext, TaskSpec, Workspace
-from k4opt.execution._worker import RefusedError, SessionSpec
-from k4opt.execution.batch import (
-    Batch,
-    JobInfo,
-    JobRequest,
-    JobState,
-    JobTags,
-    SchedulerError,
 )
 from k4opt.execution.errors import (
     EnvironmentLossError,

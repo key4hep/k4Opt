@@ -20,7 +20,10 @@ from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import new_attempt
 from k4opt.execution._backends import LEFT, Completion, Handle
-from k4opt.execution._job import (
+from k4opt.execution._process import ProcessBackend
+from k4opt.execution._tasks import Observations, TaskSpec, Workspace
+from k4opt.execution._worker import RemoteTraceback, SessionSpec
+from k4opt.execution.batch._job import (
     FENCED,
     TERMINATED,
     Job,
@@ -28,9 +31,6 @@ from k4opt.execution._job import (
     write_job,
     write_session,
 )
-from k4opt.execution._process import ProcessBackend
-from k4opt.execution._tasks import Observations, TaskSpec, Workspace
-from k4opt.execution._worker import RemoteTraceback, SessionSpec
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import accepted, scientific, tree_digest
