@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 
 from lxml import etree
 
+from k4opt.errors import is_file, realpath
 from k4opt.frozen import Json
 from k4opt.geometry.errors import IncludeError, IncludeIOError, is_io_failure
 from k4opt.geometry.xmlio import (
@@ -143,7 +144,7 @@ def resolve_local_path(
         raise IncludeError(
             f"{label}: local include {ref!r} not found (expected {lexical})"
         ) from None
-    real = Path(os.path.realpath(lexical))
+    real = Path(realpath(lexical))
     if not _is_within(root_real, real):
         raise IncludeError(
             f"{label}: include {ref!r} resolves through a symlink to {real}, "
@@ -180,9 +181,9 @@ def find_resource(root: Path, root_real: Path, base_dir: Path, ref: str) -> tupl
     lexical = Path(os.path.normpath(base_dir / ref))
     if not _is_within(root, lexical):
         return None, True
-    if not lexical.is_file():
+    if not is_file(lexical):
         return None, False
-    if not _is_within(root_real, Path(os.path.realpath(lexical))):  # through a symlink
+    if not _is_within(root_real, Path(realpath(lexical))):  # through a symlink
         return None, True
     return to_root_relative(root, lexical), False
 
@@ -209,9 +210,9 @@ def walk_includes(
     appended there, its error as the reason, and the walk goes on with the others; without it,
     that raises :class:`IncludeError`. ``compact`` itself must always be readable.
     """
-    root_real = Path(os.path.realpath(root))
+    root_real = Path(realpath(root))
     lookup = root if resources_at is None else resources_at
-    lookup_real = Path(os.path.realpath(lookup))
+    lookup_real = Path(realpath(lookup))
     entry = resolve_local_path(root, root_real, root, compact, label="geometry")
 
     files: list[str] = []
@@ -243,7 +244,7 @@ def walk_includes(
             resources.setdefault(found)
 
     def visit(lexical: Path, chain: tuple[str, ...]) -> str:
-        real = os.path.realpath(lexical)
+        real = realpath(lexical)
         rel = to_root_relative(root, lexical)
         if real in visited_real:
             canonical = visited_real[real]
@@ -270,7 +271,7 @@ def walk_includes(
         scanned.add((real, base_dir))
         # a directory symlink that loops back (``loop -> .``) yields ever longer lexical
         # directories for one physical (file, directory); stop when it is already being scanned
-        physical = (real, os.path.realpath(base_dir))
+        physical = (real, realpath(base_dir))
         if physical in active:
             return
         if len(chain) >= MAX_INCLUDE_DEPTH:
@@ -307,6 +308,8 @@ def walk_includes(
             try:
                 target = resolve_local_path(root, root_real, base_dir, ref, label=label)
                 target_rel = visit(target, (*chain, here))
+            except IncludeIOError:
+                raise  # one that cannot be read now is no include that cannot be followed
             except IncludeError as exc:
                 if unresolved is None:
                     raise

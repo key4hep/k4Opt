@@ -1,22 +1,22 @@
 """Every look k4opt takes at a file of a candidate's, failed in turn: the filesystem's failure
 never says anything about the candidate.
 
-A candidate is evaluated and every look at the files of its problem (a ``stat``, an ``open``, a
-listing), of
-its run directory, of the geometry it starts from and of the session's scratch directory is
-noted, with the line of k4opt that took it: the event file it reads, an option's file, a
-reconstruction's job, options and data, the XML settings a parameter sets in the job's copy (its
-dry run's too), its directory and what is made in it, each wherever k4opt looks at it. Paths are
-compared as templates: the run directory, the attempts' ids and the scratch directories are
-named alike in every evaluation. Then each of those looks is failed (an I/O error, then a stale
-handle) while a candidate is evaluated: one of other values every time, so that nothing is
-reused or kept from another (a stage's output, a dry run's answer), and the look is taken as it
-was. That it was failed is checked. Each candidate must end as the machine's failure (a
-:class:`~k4opt.execution.errors.LostError`, which evaluates it again), or as the valid candidate
-it is where k4opt could do without the look; never with a verdict (failed, invalid, rejected)
-nor with an error that would end its trial for good. Each line of k4opt that looks is failed so,
-at the first path it looks at (one that looks at each file of a tree handles them alike); a line
-the session takes for its first candidate alone is failed in a session of its own."""
+A candidate is evaluated and every look (a ``stat``, an ``open``, a listing) at the files of its
+problem, of its run directory, of the geometry it starts from and of the session's scratch
+directory is noted, with the lines of k4opt that took it: the event file it reads, an option's
+file, a reconstruction's job, options and data, the XML settings a parameter sets in the job's
+copy (its dry run's too), the geometry's files (an include a parameter switches to another, one
+reached through a link, an external include and the one it includes), its directory and what is
+made in it. Paths are compared as templates: the run directory, the attempts' ids and the
+scratch and temporary names are named alike in every evaluation. Then each line of k4opt that
+looks is failed, at the first path of each kind it looks at (a link, a directory, a file,
+nothing), with an I/O error and with a stale handle, while a candidate is evaluated: one of other
+values every time, so that nothing is reused or kept from another (a stage's output, a dry run's
+answer), and the look is taken as it was. That it was failed is checked. Each candidate must end
+as the machine's failure (a :class:`~k4opt.execution.errors.LostError`, which evaluates it again),
+or as the valid candidate it is where k4opt could do without the look; never with a verdict
+(failed, invalid, rejected) nor with an error that would end its trial for good. A line the
+session takes for its first candidate alone is failed in a session of its own."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ import errno
 import io
 import os
 import re
+import stat
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -77,17 +78,38 @@ _HELPERS = tuple(os.path.join(_K4OPT, name) for name in ("errors.py", "hashing.p
 """Where k4opt's helpers that look at any path are: a look is said by the line that asked them."""
 
 
+_DEPTH = 3
+"""How many lines of k4opt say where a look is taken: its own, and those that called it, so that
+one line reached for different ends (an include walked as the geometry is discovered, as an
+include a parameter switches to, as an external one) is failed for each."""
+
+
 def _site() -> str:
-    """The line of k4opt whose call (through pathlib, os.path, shutil, k4opt's helpers) looks
-    now."""
+    """The lines of k4opt (through pathlib, os.path, shutil, k4opt's helpers) whose calls look
+    now, innermost first; ``?`` for a look k4opt did not take."""
     frame = sys._getframe(2)
-    while frame is not None and (
-        not frame.f_code.co_filename.startswith(_K4OPT) or frame.f_code.co_filename in _HELPERS
-    ):
+    lines: list[str] = []
+    while frame is not None and len(lines) < _DEPTH:
+        name = frame.f_code.co_filename
+        if name.startswith(_K4OPT) and name not in _HELPERS:
+            lines.append(f"{os.path.relpath(name, _K4OPT)}:{frame.f_lineno}")
         frame = frame.f_back
-    if frame is None:
-        return "?"
-    return f"{os.path.relpath(frame.f_code.co_filename, _K4OPT)}:{frame.f_lineno}"
+    return " < ".join(lines) or "?"
+
+
+_LSTAT = os.lstat
+
+
+def _kind(path: str) -> str:
+    """What is at ``path``, not following a link: ``link``, ``directory``, ``file`` or
+    ``nothing``."""
+    try:
+        mode = _LSTAT(path).st_mode
+    except OSError:
+        return "nothing"
+    if stat.S_ISLNK(mode):
+        return "link"
+    return "directory" if stat.S_ISDIR(mode) else "file"
 
 
 _CALLS = (
@@ -116,6 +138,7 @@ class Looks:
         fault: OSError | None = None,
     ) -> None:
         self.seen: list[Look] = []
+        self.kinds: dict[Look, str] = {}  # what was at its path when it was first taken
         self.failed = False
         prefixes = tuple(str(root) for root in roots)
         for module, name in _CALLS:
@@ -132,6 +155,7 @@ class Looks:
                         look = (label, _template(text, run), at)
                         if look not in self.seen:
                             self.seen.append(look)
+                            self.kinds[look] = _kind(text)
                         if look == failing and not self.failed:
                             self.failed = True
                             assert fault is not None
@@ -141,8 +165,42 @@ class Looks:
             monkeypatch.setattr(module, name, watched)
 
 
+DISPLAY = "lccdd.include[2].ref"
+"""The first ``display.xml`` include of the mini geometry's compact file, which ``display``
+switches to another file."""
+
+
 @pytest.fixture
-def problem(tmp_path: Path, doc: dict[str, Any]) -> Path:
+def geometry(tmp_path: Path) -> Path:
+    """A copy of the mini geometry whose compact file also includes a file through a link and an
+    external file that includes another beside it; ``display_alt.xml`` is there to be switched
+    to. The root the geometry is read from."""
+    import shutil
+
+    root = tmp_path / "geometry"
+    shutil.copytree(MINI_GEO, root, symlinks=True)
+    det = root / "compact" / "det_v1"
+    shutil.copy(det / "display.xml", det / "display_alt.xml")
+    (det / "display_link.xml").symlink_to("display.xml")
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "nested.xml").write_text("<lccdd><define/></lccdd>\n")
+    (external / "outer.xml").write_text('<lccdd><include ref="nested.xml"/></lccdd>\n')
+    compact = det / "det_v1.xml"
+    text = compact.read_text()
+    second = text.rindex('<include ref="display.xml"/>')
+    text = text[:second] + '<include ref="display_link.xml"/>' + text[second + 28 :]
+    text = text.replace(
+        '<include ref="tracker.xml"/>',
+        f'<include ref="tracker.xml"/>\n  <include ref="{external / "outer.xml"}"/>',
+        1,
+    )
+    compact.write_text(text)
+    return root
+
+
+@pytest.fixture
+def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
     """A problem whose sample reads its events from a file, a ddsim option from another, and is
     reconstructed by a job from its directory, with data it names and a cut a parameter sets in
     the job's XML settings."""
@@ -170,6 +228,11 @@ def problem(tmp_path: Path, doc: dict[str, Any]) -> Path:
             "type": "continuous",
             "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
         },
+        "display": {
+            "type": "categorical",
+            "choices": ["display.xml", "display_alt.xml"],
+            "targets": {"geometry": DISPLAY},
+        },
     }
     sample = doc["samples"]["gamma"]
     sample["generation"] = {"file": str(inputs / "events.hepmc")}
@@ -190,14 +253,16 @@ def problem(tmp_path: Path, doc: dict[str, Any]) -> Path:
 
 
 @pytest.fixture
-def opening(tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+def opening(
+    tmp_path: Path, problem: Path, geometry: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Any]:
     """Open sessions of ``problem``, whose tasks run in this process (where a look can be
     failed), each candidate's reconstruction dry-run (none is tried when one opens), its scratch
     directory below ``tmp_path``; each closed after the test."""
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    monkeypatch.setenv("K4GEO", str(MINI_GEO))
+    monkeypatch.setenv("K4GEO", str(geometry))
     stack.install(monkeypatch)
     simulation.install(monkeypatch, events_with([1, 1, 2], [4, 5], [6, 7, 8, 9]))
     install_k4run(monkeypatch, read=[SETTINGS])
@@ -219,7 +284,11 @@ _VALUES = count()
 def _evaluate(session: EvaluationSession, run: Path) -> RunOutcome | Rejected:
     """A candidate of values no other candidate of the test had: nothing of another's is reused."""
     step = next(_VALUES)
-    candidate = {RADIUS: 400.0 + step * 0.01, "cut": 1.0 + step * 0.001}
+    candidate = {
+        RADIUS: 400.0 + step * 0.01,
+        "cut": 1.0 + step * 0.001,
+        "display": "display_alt.xml",
+    }
     return session.evaluate(candidate, run, statistics(session.spec))
 
 
@@ -238,11 +307,12 @@ def _verdict(session: EvaluationSession, run: Path) -> str | None:
 
 def _recorded(
     monkeypatch: pytest.MonkeyPatch, session: EvaluationSession, roots: list[Path], run: Path
-) -> list[Look]:
+) -> tuple[list[Look], dict[Look, str]]:
+    """The looks of a candidate evaluated into ``run``, and what was at the path of each."""
     with monkeypatch.context() as patched:
         looks = Looks(patched, roots, run)
         assert _verdict(session, run) is None and (run / "summary.json").is_file()
-    return looks.seen
+    return looks.seen, looks.kinds
 
 
 SHARDS = 4
@@ -256,10 +326,10 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
 ) -> None:
     runs = tmp_path / "runs"
     runs.mkdir()
-    roots = [tmp_path / "inputs", runs, tmp_path / "scratch", MINI_GEO]
+    roots = [tmp_path / name for name in ("inputs", "runs", "scratch", "geometry", "external")]
     session = opening()
-    first = _recorded(monkeypatch, session, roots, runs / "first")
-    looks = _recorded(monkeypatch, session, roots, runs / "second")  # as every later candidate
+    first, firsts = _recorded(monkeypatch, session, roots, runs / "first")
+    looks, kinds = _recorded(monkeypatch, session, roots, runs / "second")  # as every later one
     paths = {path for _, path, _ in looks}
     # each of what the problem gives its stages is looked at, and what is made of it
     for name in ("events.hepmc", "particle.tbl", "CLDReconstruction.py", "calibration"):
@@ -268,11 +338,15 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
     assert any("/attempts/{id}" in path for path in paths)  # an attempt's own files
     assert any(path.endswith(SETTINGS) and "{run}" in path for path in paths)  # its XML copy
     assert any(path.startswith(str(tmp_path / "scratch")) for path in paths)  # its dry run
-    # each line of k4opt that looks, at the first path it looks at: the lines that look at each
-    # file of a tree (the geometry's) handle every one of them alike
-    sites: dict[tuple[str, str], Look] = {}
+    # the geometry's: the include switched to, the one through a link, the external's nested one
+    for name in ("display_alt.xml", "display_link.xml", "nested.xml"):
+        assert any(path.endswith(name) for path in paths), name
+    # each line of k4opt that looks, at the first path of each kind it looks at (a link, a
+    # directory, a file, nothing): one that looks at each file of a tree (the geometry's) handles
+    # every one of a kind alike
+    sites: dict[tuple[str, str, str], Look] = {}
     for look in looks:
-        sites.setdefault((look[0], look[2]), look)
+        sites.setdefault((look[0], look[2], kinds[look]), look)
     wrong = []
     for index, look in enumerate(sites.values()):
         for kind, fault in enumerate(FAULTS):
@@ -288,7 +362,7 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
             elif said is not None:
                 wrong.append(f"{name}({path}) at {at}, {fault.strerror}: {said}")
     # what the session looks at for its first candidate alone, failed in a session of its own
-    once = [look for look in first if (look[0], look[2]) not in sites]
+    once = [look for look in first if (look[0], look[2], firsts[look]) not in sites]
     for index, look in enumerate(once):
         if index % SHARDS != shard:
             continue
@@ -311,7 +385,7 @@ def test_a_dry_run_the_filesystem_failed_keeps_no_answer_for_the_candidate(
     # answer of the job, and none kept. It was a rejection, kept for every later candidate of the
     # same values: the same candidate, evaluated again, was rejected without being tried
     session = opening()
-    candidate = {RADIUS: 450.0, "cut": 2.0}
+    candidate = {RADIUS: 450.0, "cut": 2.0, "display": "display_alt.xml"}
     real, failed = io.open, []
 
     def failing(path: Any, *args: Any, **more: Any) -> Any:

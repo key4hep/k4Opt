@@ -120,18 +120,18 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
     include, everything it includes) part of the geometry, so it must be copied and
     covered by the fingerprint too.
     """
-    root_real = Path(os.path.realpath(catalog.root))
+    root_real = Path(realpath(catalog.root))
     known = {*catalog.file_hashes, *catalog.resource_hashes}
     files: dict[str, str] = {}
     resources: dict[str, str] = {}
     aliases: dict[str, str] = {}
 
-    real_files = {os.path.realpath(catalog.root / f): f for f in catalog.files}
+    real_files = {realpath(catalog.root / f): f for f in catalog.files}
 
     def add(into: dict[str, str], rel: str) -> None:
         if rel in known or rel in files or rel in resources:
             return
-        real = os.path.realpath(catalog.root / rel)
+        real = realpath(catalog.root / rel)
         if into is files and real in real_files:  # another name of a file already reachable
             aliases[rel] = real_files[real]
             return
@@ -151,9 +151,9 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
     for item in edits:
         # relative references resolve against the directory of the name a file is reached by,
         # so an edit has to be resolved from every name (symlink) the edited file has
-        real = os.path.realpath(catalog.root / item.file)
+        real = realpath(catalog.root / item.file)
         others = [*catalog.file_aliases, *aliases]
-        names = [item.file, *(a for a in others if os.path.realpath(catalog.root / a) == real)]
+        names = [item.file, *(a for a in others if realpath(catalog.root / a) == real)]
         for base_dir in dict.fromkeys((catalog.root / n).parent for n in names):
             if item.parameter.tag in INCLUDE_TAGS:
                 if classify_ref(item.new_value) is not None:
@@ -163,6 +163,8 @@ def new_files(catalog: Catalog, resolved: Sequence[ResolvedOverride]) -> Additio
                         catalog.root, root_real, base_dir, item.new_value, label=item.file
                     )
                     graph = walk_includes(catalog.root, to_root_relative(catalog.root, target))
+                except GeometryIOError:
+                    raise  # the file it switches to cannot be read now: no include that is wrong
                 except IncludeError as exc:
                     raise MaterializationError(f"{item.target}: {exc}") from exc
                 for rel in graph.files:
@@ -420,7 +422,7 @@ def _verify_copies(snapshot: Path, expected: Mapping[str, str]) -> None:
 def _verify_aliases(source_root: Path, aliases: Mapping[str, str]) -> None:
     """Every symlinked include name must still point at the file it did at discovery."""
     for alias, target in aliases.items():
-        if os.path.realpath(source_root / alias) != os.path.realpath(source_root / target):
+        if realpath(source_root / alias) != realpath(source_root / target):
             raise MaterializationError(
                 f"{alias} no longer resolves to {target} (symlink changed since discovery); "
                 "rerun discovery before materializing"
@@ -444,9 +446,9 @@ def _aliases(root: Path, catalog: Catalog, extra: Additions) -> dict[str, str]:
     each such name stays a symlink in the snapshot, or an edit would reach only one copy.
     """
     aliases = {**catalog.file_aliases, **extra.aliases}
-    parsed = {os.path.realpath(root / f): f for f in (*catalog.files, *extra.files)}
+    parsed = {realpath(root / f): f for f in (*catalog.files, *extra.files)}
     for rel in (*catalog.resources, *extra.resources):
-        target = parsed.get(os.path.realpath(root / rel))
+        target = parsed.get(realpath(root / rel))
         if target is not None and target != rel:
             aliases[rel] = target
     return aliases
@@ -484,11 +486,11 @@ def _apply_edits(
     for item in resolved:
         by_file.setdefault(item.file, []).append(item)
 
-    snapshot_real = Path(os.path.realpath(snapshot))
+    snapshot_real = Path(realpath(snapshot))
     changed: list[ChangedFile] = []
     for rel, items in by_file.items():
         target_path = snapshot / rel
-        if not _is_within(snapshot_real, Path(os.path.realpath(target_path))):
+        if not _is_within(snapshot_real, Path(realpath(target_path))):
             raise MaterializationError(f"{rel} resolves outside the snapshot; refusing to edit")
         original = target_path.read_bytes()
         tree = parse_xml_bytes(original, label=rel)
