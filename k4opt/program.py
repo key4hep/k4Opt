@@ -26,6 +26,7 @@ does nor how it ends: its exit status, its signal and its peak memory are its ow
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import math
 import os
@@ -162,8 +163,9 @@ def identify(executable: Path) -> dict[str, object] | None:
     """What identifies ``executable``: its ``path``, ``bytes`` and ``sha256``, and the
     ``interpreter`` that runs it, identified alike (``None`` for a program that is no script);
     ``None`` if it is not there to read, or its interpreter cannot be found or is not there: what
-    would run is then not known. Raises the :class:`OSError` of a filesystem that cannot give one
-    of them now (:func:`~k4opt.errors.is_io_failure`): that is no program that changed.
+    would run is then not known; so does one its mode refuses to read. Raises the :class:`OSError`
+    of a filesystem that cannot give one of them now (an I/O error, a stale handle,
+    :func:`~k4opt.errors.is_io_failure`): that is no program that changed.
 
     ddsim and k4run are scripts that ``#!/usr/bin/env python3`` runs in the first interpreter on
     ``PATH``: that interpreter, not ``PATH`` itself, is what ``PATH`` decides for them. It keeps
@@ -175,7 +177,7 @@ def identify(executable: Path) -> dict[str, object] | None:
     try:
         interpreter = _interpreter(executable)
     except OSError as exc:
-        if exc.errno is not None and is_io_failure(exc):
+        if _unreadable_now(exc):
             raise  # not read now: no #! line that names nothing
         return None
     if interpreter is None:
@@ -193,10 +195,22 @@ def _file_identity(path: Path) -> dict[str, object] | None:
                 digest.update(block)
                 size += len(block)
     except OSError as exc:
-        if is_io_failure(exc):  # there, and not given now: no program that went
+        if _unreadable_now(exc):  # there, and not given now: no program that went
             raise
         return None
     return {"path": str(path), "bytes": size, "sha256": digest.hexdigest()}
+
+
+def _unreadable_now(error: OSError) -> bool:
+    """Whether ``error``, raised reading a program, is the filesystem failing to give it now (an
+    I/O error, a stale handle), not what the file is: gone, or one its mode refuses to read (a
+    program may be run and not read), which identifies nothing, and is no failure of the
+    machine's. A refusal that a token's end makes shows when the file is looked at too."""
+    return (
+        error.errno is not None
+        and is_io_failure(error)
+        and error.errno not in (errno.EACCES, errno.EPERM)
+    )
 
 
 def _interpreter(script: Path) -> Path | None:
