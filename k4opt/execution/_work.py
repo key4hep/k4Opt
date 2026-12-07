@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from k4opt.errors import is_dir
+from k4opt.errors import exists, is_dir
 from k4opt.evaluation import (
     Artifact,
     CandidateRejected,
@@ -330,6 +330,29 @@ def changed_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list
     return changed
 
 
+def missing_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
+    """The files the task's reads made that are not there where the task runs, named as
+    :func:`changed_reads` names them. Where a task runs is not always where they were made
+    (a job of a batch system, on a filesystem its machine shares): a file that machine does
+    not see, yet or at all, says nothing about the file, and nothing about the candidate.
+    Raises :class:`OSError` if the filesystem cannot say."""
+    missing = []
+    if spec.tree is not None and seen.tree is not None:
+        base = local(spec.tree, root)
+        missing += [f"{GEOMETRY.label}/{name}" for name in seen.tree if not exists(base / name)]
+    for artifact in spec.watched:
+        if not exists(local_artifact(artifact, root).path):
+            missing.append(artifact.ref)
+    return missing
+
+
+def _not_there(label: str, refs: Sequence[str]) -> InfrastructureLossError:
+    return InfrastructureLossError(
+        f"{label}: {', '.join(refs)} not there where the task ran (a filesystem that did not "
+        "show what was made on another machine): no verdict on the candidate"
+    )
+
+
 def _changed_before(refs: Sequence[str]) -> str:
     return f"not run: {', '.join(refs)} changed after it was made"
 
@@ -402,6 +425,9 @@ def _stage(
 ) -> tuple[TaskOutcome, Observations]:
     task, own = spec.task.id, _own(spec, root)
     assert task.sample is not None
+    missing = missing_reads(spec, root, seen)
+    if missing:
+        raise _not_there(task.label, missing)
     changed = changed_reads(spec, root, seen)
     if changed:
         return TaskOutcome(task, Status.FAILED, _changed_before(changed)), Observations()
@@ -472,6 +498,9 @@ def _stage(
         else:
             made[name] = portable_artifact(file.artifact, root)
             stats[file.artifact.ref] = file.stat
+    missing = missing_reads(spec, root, seen)
+    if missing:  # no longer seen where it ran: no saying what it read, and no verdict
+        raise _not_there(task.label, missing)
     changed = changed_reads(spec, root, seen)
     if changed and error is None:
         error, main, made, stats = _changed_during(changed), None, {}, {}
@@ -524,6 +553,9 @@ def _evaluation(
         """The files it reads that changed (:func:`changed_reads`); a filesystem that cannot
         say is no change of them, and no failure of an evaluator that is not running."""
         try:
+            missing = missing_reads(spec, root, seen)
+            if missing:
+                raise _not_there(task.label, missing)
             return changed_reads(spec, root, seen)
         except OSError as exc:
             raise InfrastructureLossError(

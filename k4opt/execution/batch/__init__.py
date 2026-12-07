@@ -18,8 +18,9 @@ killed: none is left waiting):
   never came): nothing is known, and the backend finds out by the attempt's tag;
 * :meth:`JobManager.query` what became of jobs, by id: from the queue, then, for those no longer
   in it, from the history;
-* :meth:`JobManager.find` the live jobs of an owner (queued, running or held: the queue alone),
-  or every job of one attempt of it, in the queue and the history;
+* :meth:`JobManager.find` the live jobs of an owner (queued, running or held: the queue alone;
+  one being removed is live until the batch system no longer lists it, since what it runs may
+  not have stopped yet), or every job of one attempt of it, in the queue and the history;
 * :meth:`JobManager.remove` jobs, as often as asked.
 
 A job neither the queue nor the history knows is unknown, never ended: the backend waits for it

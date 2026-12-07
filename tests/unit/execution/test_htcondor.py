@@ -101,6 +101,11 @@ def test_a_description_takes_paths_to_the_letter(tmp_path: Path, jobs: HTCondorJ
     assert htcondor.literal("/eos/$(Cluster)/$ENV(HOME)") == (
         "/eos/$(DOLLAR)(Cluster)/$(DOLLAR)ENV(HOME)"
     )
+    # two in a row: two $(DOLLAR) leave the second unexpanded (x$$(DOLLAR)y reached HTCondor's
+    # own expansion); a job on CERN received x$$y, $$(Arch) and $$$ written this way
+    assert htcondor.literal("x$$y") == "x$$(DOLLARDOLLAR)y"
+    assert htcondor.literal("$$(Arch)") == "$$(DOLLARDOLLAR)(Arch)"
+    assert htcondor.literal("$$$") == "$$(DOLLARDOLLAR)$(DOLLAR)"
     command = ("/usr/bin/python3", "/eos/run-$(Cluster)/a.job")
     described = jobs.description(JobRequest(TAGS, command, tmp_path / "log"))
     assert described["arguments"] == '"/eos/run-$(DOLLAR)(Cluster)/a.job"'
@@ -162,6 +167,12 @@ def test_classad_strings_are_escaped_and_tags_hold_nothing_to_escape(
         "MY.JobMaxRetries",
         "+Requirements",
         "MY.requirements",
+        "+NumJobStarts",  # an idle job would be taken for one that started again, and removed
+        "MY.JobStatus",
+        "+ExitCode",
+        "+HoldReasonCode",
+        "MY.Owner",
+        "+ClusterId",
     ],
 )
 def test_a_profile_never_sets_what_k4opt_sets_however_it_is_spelled(key: str) -> None:
@@ -199,6 +210,17 @@ def test_a_profile_adds_custom_attributes_an_accounting_group_and_requirements(
     assert jobs.runtime == 600.0
 
 
+def test_closing_never_leaves_a_helper_that_does_not_end(tmp_path: Path) -> None:
+    # it ignores what it is asked: killed once the wait is over, however the wait ends
+    body = 'echo \'{"ok": {"schedd": "s1"}}\'; read line; echo \'{"ok": 1}\'; sleep 60'
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops", python=stub(tmp_path, body), timeout=5))
+    assert jobs._call("query", {}) == 1
+    helper = jobs._helper
+    assert helper is not None
+    jobs.close()
+    assert helper.returncode is not None and helper.stdout is not None and helper.stdout.closed
+
+
 def test_settings_are_checked_when_made(tmp_path: Path) -> None:
     with pytest.raises(RunError, match="not both"):
         HTCondorSettings(tmp_path, flavour="espresso", max_runtime=60)
@@ -206,6 +228,9 @@ def test_settings_are_checked_when_made(tmp_path: Path) -> None:
         HTCondorSettings(tmp_path, flavour="ristretto")
     with pytest.raises(RunError, match="not for a profile"):
         HTCondorSettings(tmp_path, submit={"+Iwd": "/"})
+    for timeout in (0, -1, float("inf"), float("nan"), True):
+        with pytest.raises(RunError, match="timeout must be a positive number"):
+            HTCondorSettings(tmp_path, timeout=timeout)
     assert HTCondorJobs(HTCondorSettings(tmp_path, flavour="espresso")).runtime == 1200.0
 
 
@@ -378,15 +403,20 @@ def test_a_job_found_after_a_submission_without_an_answer_is_read_from_the_histo
     helper.answers["submit"] = [SchedulerError("no answer")]
     with pytest.raises(SchedulerError):
         jobs.submit(request(tmp_path))
+    jobs._born -= 100_000  # long before: the attempt's own submission is what bounds
     helper.answers["query"] = [[ad(2)], []]
     (found,) = jobs.find(TAGS.owner, TAGS.attempt)
     assert found.id == "12.0"
+    assert jobs._tags["12.0"] == TAGS
+    assert jobs._submitted["12.0"] == jobs._submitted[f"attempt:{TAGS.attempt}"]
     reason = "Job removed by SYSTEM_PERIODIC_REMOVE due to wall time exceeded allowed max."
     helper.answers["history"] = [[ad(3, RemoveReason=reason)]]
     known = jobs.query(["12.0"])
     assert known["12.0"].exceeded == "runtime"
     op, history = helper.asked[-1]
     assert op == "history" and "(ClusterId == 12 && ProcId == 0)" in history["constraint"]
+    cutoff = int(history["since"].removeprefix("EnteredCurrentStatus < "))
+    assert cutoff == int(jobs._submitted["12.0"] - HISTORY_MARGIN) > jobs._born
 
 
 def test_the_owner_s_live_jobs_come_from_the_queue_and_an_attempt_from_both(
@@ -397,8 +427,16 @@ def test_the_owner_s_live_jobs_come_from_the_queue_and_an_attempt_from_both(
     helper.answers["submit"] = [SchedulerError("no answer")]
     with pytest.raises(SchedulerError):
         jobs.submit(request(tmp_path))  # it may have made its job all the same
-    helper.answers["query"] = [[ad(2), {**ad(4, ExitCode=0), "ClusterId": 11}], []]
-    assert [job.id for job in jobs.find(TAGS.owner)] == ["12.0"]  # live alone
+    being_removed = {**ad(3, RemoveReason="k4opt: given up"), "ClusterId": 10}
+    helper.answers["query"] = [
+        [ad(2), {**ad(4, ExitCode=0), "ClusterId": 11}, being_removed],
+        [],
+    ]
+    # live alone; one the queue still lists as removed may not have stopped yet (on CERN a
+    # removed job stayed listed for a second while find() already said there was none)
+    live = jobs.find(TAGS.owner)
+    assert [job.id for job in live] == ["12.0", "10.0"]
+    assert all(job.state is JobState.RUNNING for job in live)
     helper.answers["history"] = [[ad(4, ExitCode=0)]]
     (found,) = jobs.find(TAGS.owner, TAGS.attempt)
     assert found.state is JobState.ENDED
@@ -419,6 +457,9 @@ def test_a_removal_names_k4opt_and_is_asked_once_per_job(
     helper.answers["remove"] = [{"TotalSuccess": 0, "TotalError": 1}]
     with pytest.raises(SchedulerError, match="did not remove every job"):
         jobs.remove(["12.0"])  # asked again at a later look
+    helper.answers["remove"] = [None]
+    with pytest.raises(SchedulerError, match="answered a removal with None"):
+        jobs.remove(["12.0"])
 
 
 def test_the_user_s_credential_is_given_before_submitting_at_most_hourly(
@@ -515,11 +556,17 @@ def test_a_helper_that_ended_is_not_signaled_once_it_was_reaped(
     assert jobs._call("query", {}) == 1
     helper = jobs._helper
     assert helper is not None
-    helper.wait(5)
+    deadline = time.monotonic() + 5
+    while helper.poll() is None and time.monotonic() < deadline:  # ended, and reaped here
+        time.sleep(0.01)
+    assert helper.returncode == 0
     signaled: list[int] = []
     monkeypatch.setattr(os, "killpg", lambda pid, sig: signaled.append(pid))
+    assert jobs._call("query", {}) == 1  # the next call finds it ended, and starts another
+    assert jobs._helper is not helper
+    assert helper.pid not in signaled  # the one that ended was abandoned without a signal
+    monkeypatch.undo()
     jobs.close()
-    assert signaled == []
 
 
 def test_a_directory_for_htcondor_s_logs_that_cannot_be_made_is_a_scheduler_s_failure(
@@ -633,7 +680,15 @@ class FakeBindings:
     def __init__(self) -> None:
         self.submitted: list[dict[str, str]] = []
         self.removed: list[Any] = []
+        self.credentials: list[Any] = []
         bindings = self
+
+        class Credd:
+            def __init__(self, location: Any = "this machine's") -> None:
+                self.location = location
+
+            def add_user_cred(self, kind: Any, credential: Any) -> None:
+                bindings.credentials.append(self.location)
 
         class Submit(dict):  # type: ignore[type-arg]
             pass
@@ -668,7 +723,15 @@ class FakeBindings:
             Remove = "remove"
 
         self.htcondor2 = type(
-            "htcondor2", (), {"Submit": Submit, "JobAction": JobAction, "Schedd": Schedd}
+            "htcondor2",
+            (),
+            {
+                "Submit": Submit,
+                "JobAction": JobAction,
+                "Schedd": Schedd,
+                "Credd": Credd,
+                "CredType": type("CredType", (), {"Kerberos": "kerberos"}),
+            },
         )
         self.classad2 = type(
             "classad2", (), {"ClassAd": FakeBindings.ClassAd, "Value": FakeBindings.Value}
@@ -694,6 +757,7 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
         },
         {"op": "remove", "ids": ["1.0"], "reason": "k4opt: given up"},
         {"op": "nonsense"},
+        {"op": "credential"},
         {"op": "quit"},
         {"op": "query"},
     ]
@@ -703,6 +767,7 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
         fake.schedd,
         io.StringIO("".join(json.dumps(r) + "\n" for r in requests)),
         out,
+        {"MyAddress": "the-schedd's-credd"},
     )
     said = [json.loads(line) for line in out.getvalue().splitlines()]
     assert said[0] == {"ok": {"cluster": 77}}
@@ -714,7 +779,9 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     assert said[2] == {"ok": [{"ClusterId": 2}]}
     assert said[3] == {"ok": {"TotalSuccess": 1}}
     assert "unknown request" in said[4]["error"]
-    assert len(said) == 5  # nothing after quit
+    assert said[5] == {"ok": True}
+    assert fake.credentials == [{"MyAddress": "the-schedd's-credd"}]  # never another credd
+    assert len(said) == 6  # nothing after quit
     assert fake.submitted == [{"executable": "/bin/true"}]
 
 
@@ -723,7 +790,10 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     [
         ({"schedd": "no-such-schedd", "pool": None}, "the collector knows no schedd"),
         ({"schedd": None, "pool": "other-pool"}, "schedd-of-other-pool"),
-        ({"schedd": None, "pool": None}, "default-schedd"),
+        # this machine's: by the name the collector knows it by, which its configuration
+        # (SCHEDD_HOST, here another spelling) need not be, and may not say at all
+        ({"schedd": None, "pool": None}, "schedd-of-None"),
+        ({"schedd": "known", "pool": None}, "advertised-as-known"),
     ],
 )
 def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
@@ -739,13 +809,20 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
             self.pool = pool
 
         def locate(self, kind: Any, name: str | None = None) -> Any:
+            if kind == "credd":
+                credds.append(name)
+                return {"MyAddress": f"credd-of-{name}"}
+            if name == "known":
+                return {"Name": "advertised-as-known"}
             if name is not None:
                 return None  # as the bindings answer for a name it does not know
             return {"Name": f"schedd-of-{self.pool}"}
 
     class Schedd:
         def __init__(self, located: Any = None) -> None:
-            assert located is not None or settings == {"schedd": None, "pool": None}
+            assert located is not None  # never this machine's default in place of the one asked
+
+    credds: list[str | None] = []
 
     fake = type(
         "htcondor2",
@@ -753,8 +830,8 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
         {
             "Collector": Collector,
             "Schedd": Schedd,
-            "DaemonType": type("DaemonType", (), {"Schedd": "schedd"}),
-            "param": {"SCHEDD_HOST": "default-schedd"},
+            "DaemonType": type("DaemonType", (), {"Schedd": "schedd", "Credd": "credd"}),
+            "param": {"SCHEDD_HOST": "another-spelling"},
         },
     )
     monkeypatch.setitem(sys.modules, "htcondor2", fake)
@@ -763,6 +840,8 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     client.main([str(os.getpid()), json.dumps(settings)])
     assert says in capsys.readouterr().out
+    if "knows no schedd" not in says:  # the credential service of the schedd reached, by name
+        assert credds == [says]
 
 
 def test_the_helper_is_python_3_9() -> None:
@@ -860,3 +939,16 @@ def test_a_link_on_a_local_disk_in_the_middle_of_a_shared_path_is_named(tmp_path
     (why,) = local_paths([shared / "venv" / "python"], info)
     assert "lies on / (xfs)" in why
     assert local_paths([shared / "real" / "python"], info) == []
+
+
+def test_a_path_is_looked_at_as_it_is_written(tmp_path: Path) -> None:
+    # link/.. is where the link leads, then up; "." stays where it is. The path used to be
+    # normalized first, which looked at another place
+    info = MOUNTINFO + f"40 22 0:50 / {tmp_path}/shared rw - afs AFS rw\n"
+    shared, local = tmp_path / "shared", tmp_path / "local"
+    (shared / "a").mkdir(parents=True)
+    (local / "deep").mkdir(parents=True)
+    (local / "file").write_text("")
+    (shared / "a" / "out").symlink_to(local / "deep")
+    assert local_paths([shared / "a" / "out" / ".." / "file"], info)  # through the local disk
+    assert local_paths([shared / "." / "a" / "."], info) == []

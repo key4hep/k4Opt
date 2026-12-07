@@ -113,9 +113,12 @@ class ProcessBackend:
 
     retries = 2
 
-    def __init__(self, spec: SessionSpec, workers: int) -> None:
+    def __init__(self, spec: SessionSpec, workers: int, claims: bool = True) -> None:
         self._spec = spec
         self._count = workers
+        # whether it claims each attempt it is given: not one its caller claimed already (a job,
+        # which looks whether its attempt was given up between its claim and its worker)
+        self._claims = claims
         self._workers: list[_Worker] = []
         self._roots: dict[str, Path | None] = {}
         self._unsent: list[Completion] = []  # tasks that never reached their worker
@@ -197,7 +200,8 @@ class ProcessBackend:
         self._roots[workspace.id] = workspace.root
 
     def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
-        claimed(spec, self._roots[spec.workspace])  # before a worker is taken for it
+        if self._claims:
+            claimed(spec, self._roots[spec.workspace])  # before a worker is taken for it
         handle = Handle(spec.workspace, spec.task.id, spec.attempt)
         try:
             worker = self._idle() or self._spawn()

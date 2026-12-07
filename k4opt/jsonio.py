@@ -41,7 +41,8 @@ def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
     except BaseException:
-        staged.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # what failed the write is what is said
+            staged.unlink(missing_ok=True)
         raise
     return staged
 
@@ -90,7 +91,7 @@ def _linked(staged: Path, path: Path, error: OSError) -> bool:
     lost, and equal bytes are another writer's all the same. ``error`` again if nothing can be
     said (``path`` is not there, or cannot be looked at)."""
     try:
-        made, ours = os.stat(path), os.stat(staged)
+        made, ours = os.lstat(path), os.lstat(staged)  # a link to it is another's
     except OSError:
         raise error from None
     if (made.st_dev, made.st_ino) == (ours.st_dev, ours.st_ino):

@@ -38,7 +38,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -164,7 +164,11 @@ _PROTECTED = {
 what the job runs, where its files go, what it transfers, its retries, its environment, its
 limits."""
 
-_PROTECTED_PREFIXES = ("periodic", "periodic_", "onexit", "on_exit", "request", "k4opt")
+_PROTECTED_PREFIXES = ("periodic", "onexit", "on_exit", "request", "k4opt")
+
+_READ = frozenset(name.lower() for name in _PROJECTION)
+"""The attributes k4opt reads of a job (lower case): none is a profile's to set, or a job could
+be taken for restarted, ended or another's from the moment it is submitted."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,8 +207,13 @@ class HTCondorSettings:
             or self.max_runtime < 1
         ):
             raise RunError("htcondor: max_runtime must be a positive number of seconds")
-        if not self.timeout > 0:
-            raise RunError("htcondor: timeout must be positive")
+        if (
+            isinstance(self.timeout, bool)
+            or not isinstance(self.timeout, int | float)
+            or not math.isfinite(self.timeout)
+            or self.timeout <= 0
+        ):
+            raise RunError("htcondor: timeout must be a positive number of seconds")
         extras(self.submit)  # refused now, not at the first submission
 
 
@@ -224,7 +233,10 @@ def extras(submit: Mapping[str, str]) -> dict[str, str]:
         attribute = lower[1:] if lower.startswith("+") else lower[3:] if custom else lower
         allowed = not custom and lower in _ALLOWED_COMMANDS
         if not allowed and (
-            not custom or attribute in _PROTECTED or attribute.startswith(_PROTECTED_PREFIXES)
+            not custom
+            or attribute in _PROTECTED
+            or attribute in _READ  # what k4opt reads of a job says what became of it
+            or attribute.startswith(_PROTECTED_PREFIXES)
         ):
             raise RunError(
                 f"htcondor: submit: {key!r} is not for a profile to set: k4opt sets what a job "
@@ -248,11 +260,13 @@ def quoted(value: str) -> str:
 
 def literal(text: str) -> str:
     """``text`` as a submit description takes it to the letter: ``$`` begins a macro there
-    (``$(Cluster)``, ``$ENV(HOME)``), also inside quotes, and is written ``$(DOLLAR)``.
+    (``$(Cluster)``, ``$ENV(HOME)``), also inside quotes, and is written ``$(DOLLAR)``; two in a
+    row begin one expanded where the job is matched (``$$(Arch)``), and are written
+    ``$$(DOLLARDOLLAR)`` (two ``$(DOLLAR)`` in a row leave the second unexpanded).
     :class:`ValueError` for a newline, which would begin another command."""
     if "\n" in text or "\r" in text:
         raise ValueError(f"{text!r}: a value of an HTCondor job's description is one line")
-    return text.replace("$", "$(DOLLAR)")
+    return "$$(DOLLARDOLLAR)".join(part.replace("$", "$(DOLLAR)") for part in text.split("$$"))
 
 
 def arguments(argv: Collection[str]) -> str:
@@ -334,9 +348,7 @@ class HTCondorJobs:
         tags = request.tags
         description = self.description(request)
         try:  # where HTCondor writes what it keeps of the job
-            Path(description["initialdir"].replace("$(DOLLAR)", "$")).mkdir(
-                parents=True, exist_ok=True
-            )
+            self._logs(tags).mkdir(parents=True, exist_ok=True)
         except OSError as exc:  # nothing was asked of the schedd: no job of it can be there
             raise SchedulerError(
                 f"the directory of the job's HTCondor logs cannot be made: {exc.strerror or exc} "
@@ -358,7 +370,7 @@ class HTCondorJobs:
     def description(self, request: JobRequest) -> dict[str, str]:
         """The submit description of the job of ``request``."""
         tags, settings = request.tags, self.settings
-        logs = settings.directory / "jobs" / _named(tags.owner)
+        logs = self._logs(tags)
         attempt = _named(tags.attempt)
         command = list(request.command)
         if not command or not os.path.isabs(command[0]):
@@ -399,6 +411,10 @@ class HTCondorJobs:
             description[key] = value
         return description
 
+    def _logs(self, tags: JobTags) -> Path:
+        """Where HTCondor writes what it keeps of the jobs of an owner."""
+        return self.settings.directory / "jobs" / _named(tags.owner)
+
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
         wanted = {job: _id(job) for job in ids}
         if not wanted:
@@ -426,7 +442,15 @@ class HTCondorJobs:
             self._call("query", {"constraint": constraint, "projection": _PROJECTION}), owner
         )
         if attempt is None:
-            return [job for job in queued.values() if job.state in _LIVE]
+            # in the queue: live, also one being removed (HTCondor lists it as removed while
+            # the machine that runs it has yet to stop it), until the queue no longer has it
+            return [
+                replace(job, state=JobState.RUNNING, reason="being removed")
+                if job.state is JobState.REMOVED
+                else job
+                for job in queued.values()
+                if job.state in (*_LIVE, JobState.REMOVED)
+            ]
         found = dict(queued)
         key = f"attempt:{attempt}"
         for job, info in self._history(constraint, [key], 2, owner).items():
@@ -444,11 +468,13 @@ class HTCondorJobs:
         if not jobs:
             return
         done = self._call("remove", {"ids": jobs, "reason": f"{REMOVED_BY}: given up"})
+        if not isinstance(done, dict):
+            raise SchedulerError(f"the schedd answered a removal with {done!r}")
         # a job already gone, or ended, is removed; one the schedd failed or refused is not
         failed = [
             f"{name} {done[name]}"
             for name in ("TotalError", "TotalPermissionDenied")
-            if isinstance(done, dict) and isinstance(done.get(name), int) and done[name] > 0
+            if isinstance(done.get(name), int) and done[name] > 0
         ]
         if failed:
             raise SchedulerError(f"the schedd did not remove every job ({', '.join(failed)})")
@@ -463,17 +489,15 @@ class HTCondorJobs:
         if helper is None:
             return
         assert helper.stdin is not None
-        with contextlib.suppress(OSError):
-            os.write(helper.stdin.fileno(), b'{"op": "quit"}\n')
-        with contextlib.suppress(OSError):
-            helper.stdin.close()
         try:
-            helper.wait(2.0)
-        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.write(helper.stdin.fileno(), b'{"op": "quit"}\n')
+            with contextlib.suppress(OSError):
+                helper.stdin.close()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                helper.wait(2.0)
+        finally:  # whatever interrupts the wait: it is never left running, nor its pipes open
             _kill(helper)
-        with contextlib.suppress(OSError):
-            if helper.stdout is not None:
-                helper.stdout.close()
 
     # inside
 
@@ -519,8 +543,7 @@ class HTCondorJobs:
                 continue
             if info.tags != self._tags.get(info.id, info.tags):
                 continue  # not the job this manager submitted, or found, under that id
-            entered = ad.get("EnteredCurrentStatus")
-            when = float(entered) if isinstance(entered, int | float) else 0.0
+            when = _number(ad, "EnteredCurrentStatus") or 0.0
             if info.id not in found or when >= found[info.id][0]:
                 found[info.id] = (when, info)
         return {job: info for job, (_, info) in found.items()}
@@ -620,7 +643,10 @@ class HTCondorJobs:
                 raise SchedulerError(f"HTCondor did not answer within {self.settings.timeout:g} s")
             if not self._selector.select(left):
                 continue
-            chunk = os.read(self._helper.stdout.fileno(), 1 << 16)
+            try:
+                chunk = os.read(self._helper.stdout.fileno(), 1 << 16)
+            except BlockingIOError:  # woken for nothing: looked at again, until the deadline
+                continue
             if not chunk:
                 raise SchedulerError("the HTCondor helper ended without an answer")
             self._buffer += chunk

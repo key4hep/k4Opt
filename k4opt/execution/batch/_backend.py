@@ -319,14 +319,14 @@ class BatchBackend:
         handle = Handle(spec.workspace, spec.task.id, spec.attempt)
         attempt = self._attempts[handle] = _Attempt(handle, spec, root, None, now, request=request)
         if not self._deferring(now):
-            self._submit(attempt, now)
+            self._submit(attempt)
         return attempt.handle
 
     def _deferring(self, now: float) -> bool:
         """Whether a submission had no answer less than a poll ago: the next waits for a look."""
         return self._unanswered is not None and now - self._unanswered < self._batch.timing.poll
 
-    def _submit(self, attempt: _Attempt, now: float) -> None:
+    def _submit(self, attempt: _Attempt) -> None:
         """Ask the batch system for the deferred ``attempt``'s job: submitted, or uncertain."""
         request, attempt.request = attempt.request, None
         assert request is not None
@@ -363,10 +363,13 @@ class BatchBackend:
             nonlocal looked
             if looked is None:
                 assert self._owner is not None
-                try:
-                    looked = jobs.find(self._owner)
-                except SchedulerError as exc:
-                    looked = exc
+                if self._down is not None:  # a search failed in this look already
+                    looked = self._down
+                else:
+                    try:
+                        looked = jobs.find(self._owner)
+                    except SchedulerError as exc:
+                        looked = self._down = exc
             if isinstance(looked, SchedulerError):
                 raise looked
             return looked
@@ -375,6 +378,8 @@ class BatchBackend:
         self._tidy(owned)
         ids = [attempt.job for attempt in self._attempts.values() if attempt.job is not None]
         try:
+            if ids and self._down is not None:  # its jobs could not be searched: not asked again
+                raise self._down
             known = jobs.query(ids) if ids else {}
         except SchedulerError as exc:
             # nothing is known of any of them: each waits, for its own patience
@@ -417,7 +422,7 @@ class BatchBackend:
         ended: list[Completion] = []
         for attempt in [each for each in self._attempts.values() if each.request is not None]:
             if asking:
-                self._submit(attempt, now)  # submitted, or uncertain: looked for from now on
+                self._submit(attempt)  # submitted, or uncertain: looked for from now on
                 asking = attempt.job is not None
                 continue
             if self._out_of_patience(attempt, now):  # never asked: nothing of it can be there

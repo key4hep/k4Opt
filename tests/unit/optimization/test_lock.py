@@ -112,18 +112,19 @@ def test_a_lock_left_behind_is_never_taken_over(
 def test_a_lock_whose_owner_cannot_be_written_is_not_left_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
 ) -> None:
-    from k4opt.optimization import _study
+    from k4opt import jsonio
 
     def failing(*args: Any, **kwargs: Any) -> None:
         raise failure
 
-    monkeypatch.setattr(_study.json, "dump", failing)
+    # as it is written, before it is published: the lock is published whole or not at all
+    monkeypatch.setattr(jsonio.os, "fsync", failing)
     expected = OptimizationError if isinstance(failure, OSError) else KeyboardInterrupt
     with pytest.raises(
-        expected, match="cannot write .*disk full" if isinstance(failure, OSError) else None
+        expected, match="cannot create .*disk full" if isinstance(failure, OSError) else None
     ):
         Lock(tmp_path).acquire()
-    assert not (tmp_path / ".lock").exists()
+    assert list(tmp_path.iterdir()) == []  # neither the lock nor the file it was staged in
 
 
 def _optimize_command(problem: Path, output: Path, evaluator: str, *extra: str) -> list[str]:

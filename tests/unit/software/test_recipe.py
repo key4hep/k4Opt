@@ -194,3 +194,33 @@ def test_a_job_s_output_goes_to_its_log_and_a_log_that_cannot_be_opened_ends_it(
     )
     assert gone.returncode == LOG_UNWRITABLE != RECIPE_FAILED
     assert "cannot open the job's log" in gone.stderr and "ran" not in gone.stdout
+
+
+def test_the_launcher_s_file_is_looked_at_once_by_a_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # every job's command names it: no write, link or read of it on the shared filesystem for
+    # each, which a busy one may fail. It used to be published again for every job
+    from k4opt.software import recipe as module
+
+    recipe = Recipe(("true",)).write(tmp_path / "batch")
+    first = launcher(recipe, tmp_path, SHOW)
+    published: list[Path] = []
+    monkeypatch.setattr(module, "publish", lambda path, *a, **k: published.append(path))
+    monkeypatch.setattr(Path, "read_text", lambda *a, **k: pytest.fail("read again"))
+    assert launcher(recipe, tmp_path, SHOW)[3] == first[3] and published == []
+
+
+def test_what_a_job_writes_to_its_errors_goes_to_its_log_too(tmp_path: Path) -> None:
+    recipe = Recipe(("echo to-errors >&2",)).write(tmp_path / "batch")
+    log = tmp_path / "attempt.log"
+    command = launcher(recipe, tmp_path, ["/bin/sh", "-c", "echo out; echo err >&2"], log)
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and done.stdout == "" and done.stderr == ""
+    assert log.read_text().splitlines() == ["to-errors", "out", "err"]
+    # started with its output closed (a batch system that gives it none): the log all the same
+    closed = subprocess.run(
+        ["/bin/sh", "-c", 'exec "$@" >&- 2>&-', "sh", *command], capture_output=True, check=False
+    )
+    assert closed.returncode == 0
+    assert log.read_text().splitlines()[3:] == ["to-errors", "out", "err"]

@@ -560,9 +560,11 @@ def test_a_job_the_batch_system_cannot_say_anything_of_is_lost_after_its_patienc
     timing = Timing(poll=0.05, patience=0.5, grace=0.2, overrun=60.0)
     outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    (lost,) = _task(verified(outcome), "gamma/simulation")["lost"]
-    assert "could not say what became of its job" in lost["message"]
-    assert lost["cause"] == "infrastructure"
+    # while the searches fail nothing more is asked in a look, so the attempt that follows may
+    # wait out its own patience too: the first is the one whose job could not be found
+    lost = _task(verified(outcome), "gamma/simulation")["lost"]
+    assert "could not say what became of its job" in lost[0]["message"]
+    assert all(each["cause"] == "infrastructure" for each in lost)
     assert not jobs.live()
 
 
@@ -1393,3 +1395,42 @@ def test_a_task_evaluated_again_in_its_run_directory_keeps_asking_for_twice_the_
     backend.open(Workspace("other", tmp_path / "other-run"))  # another candidate
     backend.submit(replace(_attempt(3), workspace="other"), Observations())
     assert system.requests[-1].memory == 3 * 10**9
+
+
+def test_a_failed_search_is_the_only_one_of_its_look_whoever_asks(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a job the queue no longer lists (searched among the owner's) and a submission without an
+    # answer (searched by its tag) in one look: one failed search, where each used to make its
+    # own, a whole timeout apart; and a search the sweep failed is not followed by any other
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    del system.known["1"]  # gone from the answer to query: looked for among the owner's jobs
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())
+    system.submit = submit  # type: ignore[method-assign]
+    find = system.find
+
+    def failing(owner: str, attempt: str | None = None) -> list[_batch.JobInfo]:
+        system.asked.append(("find", attempt))
+        raise _batch.SchedulerError("the batch system cannot be reached")
+
+    system.find = failing  # type: ignore[method-assign]
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert system.count("find") == 1
+    # the sweep's search fails first: neither the jobs' states nor any tag are asked after it
+    backend._sweep.add("0" * 16)
+    backend._swept = 0.0
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked] == ["find"]
+    system.find = find  # type: ignore[method-assign]

@@ -63,7 +63,8 @@ def local_paths(paths: Collection[Path], mountinfo: str | None = None) -> list[s
     points = mounts(mountinfo)
     why: list[str] = []
     for path in paths:
-        given = os.path.abspath(path)
+        # as it is written: a ".." after a link is taken where the link leads
+        given = os.fspath(path) if os.path.isabs(path) else os.path.join(os.getcwd(), path)
         for looked in _forms(given):
             point, kind = mount_of(looked, points)
             if kind in LOCAL:
@@ -81,6 +82,8 @@ def _forms(path: str, hops: int = 40) -> Iterable[str]:
     seen, pending = "/", [part for part in path.split("/") if part]
     while pending and hops:
         part = pending.pop(0)
+        if part == ".":
+            continue
         if part == "..":
             seen = os.path.dirname(seen)
             continue

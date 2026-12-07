@@ -1535,3 +1535,34 @@ def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_
     )
     # a variable the session did not take is left as written, never read now
     assert opened.path("$K4OPT_TEST_OTHER/x", variables=True) == tmp_path / "$K4OPT_TEST_OTHER/x"
+
+
+def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
+    doc: dict[str, Any], geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a task reads what another made, on a machine that does not see it (a batch node whose
+    # filesystem lags, or lacks it): that says nothing about the file, and nothing about the
+    # candidate. It used to fail the evaluation ("changed after it was made"), a verdict
+    simulation.install(monkeypatch)
+    doc["evaluators"]["later"] = doc["evaluators"][SHOWER]
+    calls: list[str] = []
+
+    class Removing(Reader):
+        """The file it reads is gone once it was called the first time."""
+
+        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+            result = super().evaluate(request)
+            calls.append("called")
+            if len(calls) == 1:
+                request.inputs["simulation"].unlink()
+            return result
+
+    with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
+        evaluate_candidate(
+            parse_problem(doc),
+            {CELL: 6},
+            {SHOWER: Removing, "later": Removing},
+            inputs={"geometry": geometry},
+            workdir=tmp_path,
+        )
+    assert calls == ["called"]  # the one that read it was called; no later one was

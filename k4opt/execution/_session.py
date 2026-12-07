@@ -71,6 +71,7 @@ from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     ProvenanceError,
+    ResourceLossError,
     RunError,
     UnfencedLossError,
     as_loss,
@@ -1064,11 +1065,14 @@ class EvaluationSession:
         gone = [record for record in missing if record in lost]
         if gone:
             first = lost[gone[0]]
-            raise type(first)(
+            said = (
                 f"a stage reused the output of the candidate(s) {', '.join(gone)}, whose "
                 f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (in "
                 f"{run.workspace.root}, which has no {SUMMARY_NAME})"
             )
+            if isinstance(first, ResourceLossError):  # whether it runs again stays said
+                raise ResourceLossError(said, retry=first.retry)
+            raise type(first)(said)
         if missing:
             raise ProvenanceError(
                 f"a stage reused the output of the candidate(s) {', '.join(missing)}, which were "

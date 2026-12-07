@@ -361,6 +361,18 @@ def _outcome(job: Job) -> Path:
     return job.root / job.spec.task.directory / "attempts" / f"{job.spec.attempt}.outcome.json"
 
 
+def _no_worker(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every worker a :class:`ProcessBackend` would start, starting none."""
+    started: list[str] = []
+
+    def spawn(self: ProcessBackend) -> Any:
+        started.append("worker")
+        raise OSError("no worker is started in this test")
+
+    monkeypatch.setattr(ProcessBackend, "_spawn", spawn)
+    return started
+
+
 def test_a_job_that_cannot_claim_its_attempt_writes_nothing(
     tmp_path: Path,
     problem: Path,
@@ -370,7 +382,7 @@ def test_a_job_that_cannot_claim_its_attempt_writes_nothing(
     # the filesystem fails the claim (EOS answers a link with EIO, and cannot be looked at):
     # another execution may hold it. This one holds nothing of the attempt, so it must not
     # write its outcome either: it used to, giving up the attempt of the execution that ran
-    from k4opt.execution import _backends
+    from k4opt.execution.batch import _job
     from k4opt.execution.batch._job import UNCLAIMED, run_job
     from k4opt.execution.errors import UnfencedLossError
 
@@ -383,9 +395,10 @@ def test_a_job_that_cannot_claim_its_attempt_writes_nothing(
     def failing(*args: Any, **more: Any) -> None:
         raise UnfencedLossError("the attempt cannot be claimed: Input/output error")
 
-    monkeypatch.setattr(_backends, "claim", failing)
+    monkeypatch.setattr(_job, "claim", failing)
+    started = _no_worker(monkeypatch)
     assert run_job(path) == UNCLAIMED
-    assert not _outcome(job).exists()
+    assert not _outcome(job).exists() and started == []
 
 
 def test_a_job_whose_attempt_is_given_up_as_it_starts_runs_nothing(
@@ -413,5 +426,12 @@ def test_a_job_whose_attempt_is_given_up_as_it_starts_runs_nothing(
         return read(file, sha256)
 
     monkeypatch.setattr(_job, "read_session", slowly)
+    started = _no_worker(monkeypatch)
     assert _job.run_job(path) == FENCED
     assert "abandoned" in json.loads(_outcome(job).read_text())  # the coordinator's, alone
+    # no worker was started, and nothing of the attempt was made but its claim
+    assert started == []
+    assert job.spec.task.directory is not None
+    attempts = job.root / job.spec.task.directory / "attempts"
+    assert not (attempts / str(job.spec.attempt)).exists()
+    assert (attempts / f"{job.spec.attempt}.claim").exists()

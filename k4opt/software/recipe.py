@@ -116,13 +116,19 @@ if log:
     try:
         out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     except OSError as exc:
-        sys.stderr.write("k4opt: cannot open the job's log %s: %s\\n" % (log, exc))
+        if sys.stderr is not None:  # none, started with its errors closed
+            sys.stderr.write("k4opt: cannot open the job's log %s: %s\\n" % (log, exc))
         sys.exit({LOG_UNWRITABLE})
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os.dup2(out, 1)
-    os.dup2(out, 2)
-    os.close(out)
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.flush()
+    for descriptor in (1, 2):
+        if out != descriptor:
+            os.dup2(out, descriptor)
+        else:
+            os.set_inheritable(out, True)
+    if out > 2:
+        os.close(out)
 env = dict((k, v) for k, v in os.environ.items() if k in names or credential.search(k))
 env["PATH"] = {json.dumps(BASE_PATH)}
 script = {json.dumps(_SCRIPT)}
@@ -200,14 +206,22 @@ def launcher(recipe: Path, cwd: Path, argv: Sequence[str], log: Path | None = No
     return [PYTHON, "-I", "-S", str(program), recipe_, cwd_, log_, "--", *argv]
 
 
+_PROGRAMS: set[Path] = set()
+"""The launcher files this process wrote, or found to be the launcher: looked at once each."""
+
+
 def _program(directory: Path) -> Path:
     """The launcher's program in a file of ``directory``, readable by its owner alone, written
-    once: one already there with that name is that program."""
+    once: one already there with that name is that program. This process looks at it once: a
+    command for a later job writes and reads nothing."""
     sha256 = hashlib.sha256(_LAUNCHER.encode()).hexdigest()
     path = directory / f"launcher-{sha256[:16]}.py"
+    if path in _PROGRAMS:
+        return path
     try:
         publish(path, _LAUNCHER, private=True)
     except FileExistsError:
         if path.read_text(encoding="utf-8") != _LAUNCHER:
             raise SoftwareError(f"{path} is not the launcher it is named after") from None
+    _PROGRAMS.add(path)
     return path

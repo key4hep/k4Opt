@@ -74,10 +74,13 @@ def _ad(ad: Any, projection: list[str], classad2: Any) -> dict[str, Any]:
     return found
 
 
-def serve(bindings: tuple[Any, Any], schedd: Any, stdin: IO[str], stdout: IO[str]) -> None:
+def serve(
+    bindings: tuple[Any, Any], schedd: Any, stdin: IO[str], stdout: IO[str], credd: Any = None
+) -> None:
     """Answer the requests read from ``stdin`` on ``stdout`` with the schedd ``schedd`` of the
     ``bindings`` (a pair of the ``htcondor2`` and ``classad2`` modules), until ``quit`` or the
-    end of ``stdin``."""
+    end of ``stdin``. ``credd`` is where the schedd's credential service is (``None``: the one
+    the bindings find for this machine)."""
     htcondor2, classad2 = bindings
     for line in stdin:
         answer: Any
@@ -110,7 +113,8 @@ def serve(bindings: tuple[Any, Any], schedd: Any, stdin: IO[str], stdout: IO[str
                 )
                 answer = {key: _value(result.eval(key), classad2) for key in result}
             elif op == "credential":
-                htcondor2.Credd().add_user_cred(htcondor2.CredType.Kerberos, None)
+                service = htcondor2.Credd(credd) if credd is not None else htcondor2.Credd()
+                service.add_user_cred(htcondor2.CredType.Kerberos, None)
                 answer = True
             else:
                 raise ValueError("unknown request %r" % op)
@@ -136,20 +140,22 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         wanted, pool = settings.get("schedd"), settings.get("pool")
-        if wanted or pool:
-            # by name, or the one of the pool asked for: never this machine's default instead
-            collector = htcondor2.Collector(pool)
-            if wanted:
-                located = collector.locate(htcondor2.DaemonType.Schedd, wanted)
-            else:
-                located = collector.locate(htcondor2.DaemonType.Schedd)
-            if located is None:  # the bindings' answer for a name the collector does not know
-                raise LookupError("the collector knows no schedd %r" % (wanted or "of its own"))
-            schedd = htcondor2.Schedd(located)
-            name = wanted or located.get("Name")
+        # by its name, or the one of the pool asked for, or this machine's: found through the
+        # collector, which gives the name it is known by (a later helper asks for that name) and
+        # never another schedd in its place
+        collector = htcondor2.Collector(pool)
+        if wanted:
+            located = collector.locate(htcondor2.DaemonType.Schedd, wanted)
         else:
-            schedd = htcondor2.Schedd()
-            name = htcondor2.param.get("SCHEDD_HOST") or htcondor2.param.get("SCHEDD_NAME")
+            located = collector.locate(htcondor2.DaemonType.Schedd)
+        if located is None:  # the bindings' answer for a name the collector does not know
+            raise LookupError("the collector knows no schedd %r" % (wanted or "of its own"))
+        schedd = htcondor2.Schedd(located)
+        name = located.get("Name") or wanted
+        if not name:
+            raise LookupError("the schedd reached has no name to find it by again")
+        # the credential service of that schedd, not this machine's default one
+        credd = collector.locate(htcondor2.DaemonType.Credd, name)
     except Exception as exc:
         stdout.write(
             json.dumps({"error": "no schedd reached: %s: %s" % (type(exc).__name__, exc)}) + "\n"
@@ -158,7 +164,7 @@ def main(argv: list[str]) -> int:
         return 3
     stdout.write(json.dumps({"ok": {"schedd": name}}) + "\n")
     stdout.flush()
-    serve((htcondor2, classad2), schedd, sys.stdin, stdout)
+    serve((htcondor2, classad2), schedd, sys.stdin, stdout, credd)
     return 0
 
 

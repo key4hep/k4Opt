@@ -226,3 +226,20 @@ def test_a_staged_file_that_cannot_be_removed_fails_nothing_published(
     monkeypatch.undo()
     assert (tmp_path / "lock").read_text() == "held\n"
     assert (tmp_path / "state").read_text() == "new\n"
+
+
+def test_a_link_to_the_staged_file_is_no_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the destination is a symbolic link to the staged file: looked at through the link it
+    # would be "the same file", and be gone with the staged one
+    import errno
+    import os
+
+    def linked_elsewhere(source: Any, destination: Any) -> None:
+        os.symlink(source, destination)
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "link", linked_elsewhere)
+    with pytest.raises(FileExistsError):
+        jsonio.publish(tmp_path / "claim", "mine\n")

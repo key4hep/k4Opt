@@ -30,7 +30,8 @@ class LostError(RunError):
     that ran it, not the candidate, stopped it. It is never a result: the coordinator runs the
     task again as a new attempt, as often as its backend allows, and an optimizer evaluates the
     candidate again; nothing is recorded for the attempt that was lost. ``cause`` says which
-    kind of loss it is, its type rebuilding it from its message alone wherever it is read."""
+    kind of loss it is, its type rebuilding it from its message alone wherever it is read
+    (whether a :class:`ResourceLossError` runs again is said where it happened alone)."""
 
     cause = "unexplained"
 
