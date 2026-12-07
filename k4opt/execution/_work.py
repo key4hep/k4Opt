@@ -58,6 +58,7 @@ from k4opt.execution._tasks import (
     TaskSpec,
 )
 from k4opt.execution.errors import (
+    EnvironmentLossError,
     InfrastructureLossError,
     LostError,
     RunError,
@@ -200,7 +201,7 @@ def _own(spec: TaskSpec, root: Path | None) -> Path | None:
     return None if root is None or own is None else root / own
 
 
-def _unknown_inputs(summary: Mapping[str, Json]) -> list[str]:
+def _whatinputs(summary: Mapping[str, Json]) -> list[str]:
     """The undeclared files a stage read that could not be identified when it ended: changed
     while it ran (or gone since), so no record could say what it read, and no later candidate
     could be compared with it. A directory listed while it changed is not one: another stage's
@@ -332,13 +333,19 @@ def _changed_before(refs: Sequence[str]) -> str:
     return f"not run: {', '.join(refs)} changed after it was made"
 
 
-def _opened(outcome: StageOutcome, opened: frozenset[str] | None, required: bool) -> StageOutcome:
+def _opened(
+    outcome: StageOutcome, opened: frozenset[str] | None, required: bool, label: str
+) -> StageOutcome:
     """``outcome`` with whether its program opened each file k4opt prepared for it (``opened``:
     the paths it opened, ``None`` if that is not known): ``edited.<file>.opened``, ``True``,
-    ``False`` or ``None``. A file it never opened fails the stage: the values set in it reached
-    nothing, so every candidate that differs only in them would measure the same. So does one of
-    which that is not known, if it is ``required`` (the session observes files, but this trace
-    could not say): only a session told to observe less leaves it unknown, and says so."""
+    ``False`` or ``None``. A file a complete trace says it never opened fails the stage: the
+    values set in it reached nothing, so every candidate that differs only in them would measure
+    the same. One of which that is not known, if it is ``required`` (the session observes files),
+    says nothing of the candidate: where the stage ran could not trace its program (no ``strace``
+    there), an :class:`~k4opt.execution.errors.EnvironmentLossError`, or its trace is incomplete,
+    an :class:`~k4opt.execution.errors.InfrastructureLossError` (``label`` names the task); the
+    attempt is lost, and runs again. Only a session told to observe less leaves it unknown, and
+    says so."""
     edited = outcome.provenance.get("edited")
     assert isinstance(edited, Mapping)
     said = {
@@ -365,13 +372,19 @@ def _opened(outcome: StageOutcome, opened: frozenset[str] | None, required: bool
         )
     elif unknown and error is None:
         paths = ", ".join(str(outcome.prepared[file]) for file in unknown)
+        what = (
+            f"{label}: whether its program opened {paths}, in which k4opt set the values the "
+            "parameters give it, is not known"
+        )
+        if outcome.observed != "files":  # the session's level, not this machine's
+            raise EnvironmentLossError(
+                f"{what}: where it ran, its program could not be traced (no strace on PATH, "
+                "one that may not trace there, or no directory for its traces); the session "
+                "observes files"
+            )
         observed = outcome.provenance.get("observed")
         why = observed.get("problem") if isinstance(observed, Mapping) else None
-        error = (
-            f"whether the program opened {paths}, in which k4opt set the values the parameters "
-            f"give it, is not known: its trace is incomplete ({why or 'no footprint'}), so the "
-            "values may have had no effect"
-        )
+        raise InfrastructureLossError(f"{what}: its trace is incomplete ({why or 'no footprint'})")
     return replace(outcome, provenance=provenance, error=error)
 
 
@@ -438,8 +451,8 @@ def _stage(
             provenance={**outcome.provenance, "observed": summary},
         )
         if outcome.prepared:
-            outcome = _opened(outcome, opened, required=context.observe == "files")
-        unknown = _unknown_inputs(summary)
+            outcome = _opened(outcome, opened, context.observe == "files", task.label)
+        unknown = _whatinputs(summary)
         if unknown and outcome.error is None:  # as for a file of the problem that changed
             outcome = replace(outcome, error=_changed_during(unknown))
     error = outcome.error

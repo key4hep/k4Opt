@@ -76,6 +76,27 @@ def summaries(output: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _identities(outputs: dict[str, Any]) -> dict[str, Any]:
+    """What each output of a stage is, apart from how it was made: its reference, and the SHA-256
+    of one that is no ROOT file (which holds when and on which machine it was written, so the same
+    events need not be the same bytes: they are compared by :func:`_hits`)."""
+    return {
+        name: {"ref": o["ref"], "sha256": None if o["path"].endswith(".root") else o["sha256"]}
+        for name, o in outputs.items()
+    }
+
+
+def _hits(run: Path, stage: dict[str, Any]) -> list[list[Any]]:
+    """The ECal barrel hits of each event of the simulation ``stage`` of the trial in ``run``, as
+    cell and energy, sorted."""
+    from k4opt.evaluation.edm4hep import read_collection
+
+    events = read_collection(
+        run / stage["outputs"]["events"]["path"], "ECalBarrelCollection", "SimCalorimeterHit"
+    )
+    return [sorted((hit.getCellID(), hit.getEnergy()) for hit in hits) for hits in events]
+
+
 def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
     study: Path, jobs: FakeJobs, tmp_path: Path
 ) -> None:
@@ -89,7 +110,8 @@ def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
     # A: what was evaluated: the study, its candidates, the software and each stage's signature
     assert documents[0]["identity"] == documents[1]["identity"]
     assert documents[0]["scope"] == documents[1]["scope"]
-    for a, b in zip(summaries(here), summaries(there), strict=True):
+    for number, (a, b) in enumerate(zip(summaries(here), summaries(there), strict=True)):
+        runs = [output / f"trial-{number:06d}" for output in (here, there)]
         assert a["candidate"] == b["candidate"]
         software = [s["environment"]["observed"]["software"]["id"] for s in (a, b)]
         assert software[0] == software[1]
@@ -99,7 +121,10 @@ def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
         assert a["geometry"]["fingerprint"] == b["geometry"]["fingerprint"]
         # B: what was measured: the same events of the same seed, simulated by the same ddsim
         assert stages[0]["events_read"] == stages[1]["events_read"] == EVENTS
-        assert stages[0]["outputs"] == stages[1]["outputs"]  # the same bytes, by their hash
+        # the same outputs, as what they are: not where each was made (in an attempt of its own)
+        # nor their bytes (a ROOT file holds when it was written); the same events, hit by hit
+        assert _identities(stages[0]["outputs"]) == _identities(stages[1]["outputs"])
+        assert _hits(runs[0], stages[0]) == _hits(runs[1], stages[1])
         assert a["metrics"] == b["metrics"]
         # C: how each task ended
         assert a["status"] == b["status"] == "valid"

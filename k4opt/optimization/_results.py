@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 
+from k4opt.errors import is_io_failure
 from k4opt.evaluation import Declaration, EvaluationContractError, Measurement, Scalar, Status
 from k4opt.frozen import FrozenMap, Json, freeze, same_json, thaw
 from k4opt.optimization._config import recorded_study
@@ -33,7 +34,7 @@ from k4opt.optimization._study import (
     portable,
     trial_directory,
 )
-from k4opt.optimization.errors import OptimizationError, StudyConfigError
+from k4opt.optimization.errors import OptimizationError, RecordUnavailable, StudyConfigError
 from k4opt.problem import (
     CandidateError,
     Criteria,
@@ -444,6 +445,8 @@ def record_of(
     try:
         data = (directory / name / SUMMARY_NAME).read_bytes()
     except OSError as exc:
+        if is_io_failure(exc):  # there or not, the filesystem cannot say: no record that is wrong
+            raise RecordUnavailable(f"{where} cannot be read ({exc.strerror or exc})") from None
         raise OptimizationError(f"{where} cannot be read ({exc.strerror or exc})") from None
     try:
         summary = json.loads(data)

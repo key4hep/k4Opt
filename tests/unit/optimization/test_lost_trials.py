@@ -248,6 +248,81 @@ def test_inputs_that_cannot_be_listed_end_a_trial_only_where_they_went(
         assert endings(output) == ["recorded"]
 
 
+def test_a_record_that_cannot_be_read_back_leaves_its_trial_running_and_is_kept_on_resume(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the trial was evaluated and its record published; reading it back before the ledger keeps
+    # it meets an I/O error. That ended the trial with an error, for good, its valid record
+    # beside it: it stays running, and a resume keeps it with its record, not evaluated again
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    record = output / "trial-000000" / "summary.json"
+    read_bytes, failed = Path.read_bytes, []
+
+    def failing(self: Path) -> bytes:
+        if self == record and not failed:
+            failed.append(1)
+            raise OSError(errno.EIO, "Input/output error")
+        return read_bytes(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", failing)
+        with pytest.raises(OptimizationError, match=r"left running.*Input/output error"):
+            optimize_problem(problem, [probe], output, trials=1, seed=1)
+    assert failed and endings(output) == [None] and record.is_file()
+    report = optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
+    assert [t.status for t in report.trials] == ["valid"] and report.trials[0].recovered
+    assert endings(output) == ["recorded"] and ledger(output).entries[0].lost == ()
+
+
+def test_a_worker_of_this_machine_that_refuses_the_session_loses_its_task_never_its_trial(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the first worker runs as the session; those started after it find another environment
+    # and refuse it, before they run anything: as a job's refusal, an environment's loss. It
+    # ended the trial whose task it was given with an error, for good
+    from k4opt.execution import _process
+
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    popen, spawned = _process.subprocess.Popen, []
+
+    def other(argv: Any, **more: Any) -> Any:
+        if _process._MAIN in argv:  # a worker, not another program the coordinator starts
+            spawned.append(1)
+            if len(spawned) > 1:
+                more["env"] = {**more["env"], "K4OPT_TEST_ANOTHER_ENVIRONMENT": "1"}
+        return popen(argv, **more)
+
+    stopped: list[str] = []
+    with monkeypatch.context() as patched:
+        patched.setattr(_process.subprocess, "Popen", other)
+        try:
+            grid(problem, output, probe, workers=2)
+        except OptimizationError as exc:  # lost as often as it may be: still to be evaluated
+            stopped.append(str(exc))
+    assert len(spawned) > 1
+    assert all("(environment)" in said for said in stopped)
+    assert "error" not in endings(output)
+    # lost as an attempt of its task, which ran again as another (its record says so), or as
+    # often as the trial may be (its ledger says so)
+    lost = [loss for entry in ledger(output).entries for loss in entry.lost]
+    lost += [
+        loss
+        for record in output.glob("trial-*/summary.json")
+        for loss in _losses(json.loads(record.read_text()))
+    ]
+    assert lost and all(loss["cause"] == "environment" for loss in lost)
+    report = grid(problem, output, probe, resume=True)
+    assert [t.status for t in report.trials] == ["valid"] * len(GRID)
+
+
 def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned(
     tmp_path: Path,
     write_problem: Callable[..., Path],
@@ -279,6 +354,16 @@ def test_a_resume_never_takes_over_a_trial_directory_owned_from_another_host(
     with pytest.raises(OptimizationError, match="is in use"):
         optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
     assert endings(output)[number] is None  # still to be evaluated
+
+
+def _losses(data: Any) -> list[dict[str, Any]]:
+    """Every attempt a record says was lost, wherever it says it."""
+    if isinstance(data, list):
+        return [loss for item in data for loss in _losses(item)]
+    if not isinstance(data, dict):
+        return []
+    found = [loss for loss in data.get("lost") or () if isinstance(loss, dict)]
+    return found + [loss for key, value in data.items() if key != "lost" for loss in _losses(value)]
 
 
 def _dead_pid() -> int:

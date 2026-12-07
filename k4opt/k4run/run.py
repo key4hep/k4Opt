@@ -488,7 +488,8 @@ def dry_run(
     refused, the job's random engine is given ``seed``, and every argument is parsed, strictly;
     nothing is reconstructed. Raises :class:`K4runError` as :func:`reconstruct` does, and
     :class:`OSError` where the machine failed the dry run itself (its directory could not be
-    prepared, k4run could not be started): that is no answer of the job, and no reason."""
+    prepared, k4run could not be started, it was killed from outside or ran out of its time): that
+    is no answer of the job, and no reason, and nothing keeps it."""
     check_options(options)
     workdir = Path(os.path.abspath(workdir))
     if placeholder is None:
@@ -524,6 +525,10 @@ def dry_run(
     if run.error is None:
         return None
     if run.infrastructure:  # it never ran, or what it left could not be kept: no answer
+        raise OSError(run.error)
+    if run.returncode is None or not program.crashed(run.returncode):
+        # out of time, or killed from outside (SIGKILL: most often the kernel, out of memory): the
+        # job said nothing of its arguments, which a run elsewhere or later may still be told
         raise OSError(run.error)
     if run.returncode == 2:  # argparse: the last line says which argument
         lines = program.tail(run.stderr).splitlines()

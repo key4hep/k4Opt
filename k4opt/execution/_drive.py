@@ -73,7 +73,9 @@ from k4opt.execution._tasks import (
     Workspace,
 )
 from k4opt.execution._work import asked
+from k4opt.execution._worker import RefusedError
 from k4opt.execution.errors import (
+    EnvironmentLossError,
     InfrastructureLossError,
     LostError,
     RunError,
@@ -554,6 +556,16 @@ def _retried(run: _Run, task: TaskId, lost: LostError, backend: Backend) -> Lost
     return type(lost)(f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)")
 
 
+def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:
+    """``ended`` as the coordinator takes it: a worker of this machine that refused the session
+    (:class:`~k4opt.execution._worker.RefusedError`: other k4opt code, another software
+    environment) never ran the task, an :class:`~k4opt.execution.errors.EnvironmentLossError`,
+    as the outcome file it wrote says, and as a job's refusal is read (:func:`decode`)."""
+    if isinstance(ended, RefusedError):
+        return EnvironmentLossError(str(ended))
+    return ended
+
+
 def _left(
     run: _Run, task: Task, ended: TaskOutcome | Exception | Left, observed: Observations
 ) -> tuple[TaskOutcome | Exception, Observations]:
@@ -581,7 +593,7 @@ def _left(
     if spec.attempt is None or root is None or directory is None:
         if isinstance(ended, Left):
             raise RunError(f"{task.id.label}: ran as no attempt, but its outcome is in a file")
-        return ended, observed
+        return _refusal_lost(ended), observed
     if isinstance(ended, Left):
         return _taken(run, task, spec, root, directory)
     if isinstance(ended, LostError):
@@ -626,7 +638,7 @@ def _left(
         return taken, seen
     run.ran[task.id] = _where(encoded)
     if isinstance(ended, Exception):
-        return ended, observed
+        return _refusal_lost(ended), observed
     taken, seen = decode(encoded, spec)
     if isinstance(taken, Exception) or not same_outcome(encode(spec, taken, seen, here()), encoded):
         raise RunError(f"{task.id.label}: its outcome does not hold what the task returned")

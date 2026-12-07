@@ -999,3 +999,33 @@ def test_external_references_read_through_a_failing_filesystem_are_not_known_nev
             external_files(root, [external])
     data.unlink()  # gone: what the reference reads changed
     assert external_files(root, [external])[external.ref] == {"path": None, "sha256": None}
+
+
+def test_whether_a_prepared_file_was_opened_unknown_where_it_ran_is_lost_never_failed(
+    tmp_path: Path,
+) -> None:
+    # the session observes files: a worker without strace, or a trace that is incomplete, cannot
+    # say whether the program read the values k4opt set. That is the machine's, never a verdict:
+    # only a complete trace in which the program never opened the file fails the stage
+    from k4opt.execution._conditions import StageOutcome
+
+    prepared = tmp_path / "job" / "settings.py"
+    edited = {"settings.py": {"source": "x"}}
+    outcome = StageOutcome(
+        provenance={"edited": edited, "observed": {"problem": "traces unreadable"}},
+        prepared={"settings.py": prepared},
+        observed="none",
+    )
+    with pytest.raises(EnvironmentLossError, match="could not be traced"):
+        _work._opened(outcome, None, True, "gamma/reconstruction")
+    traced = StageOutcome(
+        provenance=outcome.provenance, prepared=outcome.prepared, observed="files"
+    )
+    with pytest.raises(InfrastructureLossError, match="trace is incomplete"):
+        _work._opened(traced, None, True, "gamma/reconstruction")
+    never = _work._opened(traced, frozenset({"/elsewhere"}), True, "gamma/reconstruction")
+    assert never.error is not None and "never opened" in never.error  # the job's own doing
+    read = _work._opened(traced, frozenset({str(prepared)}), True, "gamma/reconstruction")
+    assert read.error is None
+    unasked = _work._opened(outcome, None, False, "gamma/reconstruction")  # observing less
+    assert unasked.error is None

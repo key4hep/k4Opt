@@ -49,7 +49,7 @@ from k4opt.optimization._read import trial_result
 from k4opt.optimization._results import TrialResult, record_of
 from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._study import trial_directories, trial_directory
-from k4opt.optimization.errors import OptimizationError
+from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.record import SUMMARY_NAME, Assessment
 
 type Warn = Callable[[str], None]
@@ -413,6 +413,14 @@ def settle(
         with contextlib.suppress(Exception):  # one that cannot be kept is left to --resume
             close_unfinished(study, number, output)
         raise
+    except RecordUnavailable as exc:
+        # its record was published and cannot be read back now: no verdict on it, nor on its
+        # candidate. The trial stays running; a resume keeps it with its record, once it can be
+        # read, without evaluating it again
+        raise OptimizationError(
+            f"trial {number} stops the study ({trial_directory(number)} was left running: once "
+            f"its record can be read, k4opt optimize --resume keeps it): {exc}"
+        ) from exc
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         raise OptimizationError(

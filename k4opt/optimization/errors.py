@@ -14,6 +14,13 @@ class OptimizationError(K4OptError):
     """
 
 
+class RecordUnavailable(OptimizationError):  # noqa: N818 - says what it is, as its siblings
+    """A trial's record cannot be read where it is, for the filesystem's reasons (an I/O error, a
+    stale handle, a permission that went with a token): nothing is known of it, neither that it
+    holds nor that it does not. A trial whose record cannot be read as it is kept stays running:
+    a resume keeps it with its record once it can be read, without evaluating it again."""
+
+
 class StudyConfigError(ConfigError):
     """A study file or document is unreadable, malformed or violates the schema.
 
