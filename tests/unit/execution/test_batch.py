@@ -1574,12 +1574,58 @@ def test_a_search_or_a_removal_that_failed_ends_what_is_asked_until_the_next_loo
 
     system.remove = failing  # type: ignore[method-assign]
     backend._sweep.clear()
+    # only the deferred one is left: nothing else of the look says the batch system is down
+    unanswered_one = next(h for h, a in backend._attempts.items() if a.request is None)
+    backend._attempts.pop(unanswered_one)
+    backend._remove.add("77")
     system.asked.clear()
     clock.now += 10.0
     backend._poll()
-    assert "submit" not in [call for call, _ in system.asked] and len(system.requests) == 1
+    assert [call for call, _ in system.asked] == ["remove"] and len(system.requests) == 1
     # closing asks again, whatever the last look could not reach
     system.remove = remove  # type: ignore[method-assign]
     system.asked.clear()
     backend.close()
     assert system.count("remove") == 1
+
+
+def test_fences_are_tried_again_whether_or_not_the_batch_system_answers(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the filesystem is back, the batch system is not: the attempt is given up in its run
+    # directory all the same, before the cleanup says what it could not remove
+    backend, system, clock = scripted
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("the credential service was not found")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    handle = backend.submit(_attempt(1), Observations())
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_batch, "abandon", failing)
+        backend.cancel([handle])
+    assert f"{1:016x}" in backend._unfenced
+    system.down = True
+    with pytest.raises(RunError, match="could not all be removed"):
+        backend.disown()
+    attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    assert (attempts / f"{1:016x}.outcome.json").exists() and backend._unfenced == {}
+    # and an attempt lost while nothing could be asked says why its submission had no answer
+    system.down = False
+    backend.own(OWNER)
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())
+    system.submit = Scripted.submit.__get__(system)  # type: ignore[method-assign]
+    clock.now += 10.0
+    backend.submit(_attempt(3), Observations())  # a job that is known: its state is asked
+    system.down = True
+    lost: list[Any] = []
+    for _ in range(12):
+        clock.now += 10.0
+        lost += backend._poll()
+    said = {str(error) for _, error, _ in lost}
+    assert any("the credential service was not found" in each for each in said)

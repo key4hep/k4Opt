@@ -1643,7 +1643,7 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
         stage = "simulation"
         collections = {"hits": object()}
 
-    def vanishing(path: Path, read: Any, sha256: str | None = None) -> Any:
+    def vanishing(path: Path, read: Any, sha256: str | None = None, given: bool = False) -> Any:
         supplied.unlink()
         raise EvaluationFailed("cannot open the file")
 
@@ -1677,7 +1677,48 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
         attempt="0" * 16,
         roles={"signal": (item,)},
     )
+    # several samples fill one role, each with a file of the same name; and the data the
+    # problem gives the evaluator: every one of them is what it was given. All but the last
+    # item of a role used to be forgotten, and the data never counted
+    other = tmp_path / "run" / "other.root"
+    other.write_bytes(b"events")
+    second = RoleInput.__new__(RoleInput)
+    again = Artifact("zz/simulation#events", Path("other.root"), 6, None)
+    object.__setattr__(second, "artifacts", {"events": again})
+    for each, sample in ((item, "gamma"), (second, "zz")):
+        object.__setattr__(each, "sample", sample)
+        object.__setattr__(each, "binding", None)
+    data = tmp_path / "calibration.root"
+    data.write_bytes(b"constants")
+    folder = tmp_path / "tables"
+    folder.mkdir()
+    asked = EvaluationRequest.__new__(EvaluationRequest)
+    object.__setattr__(asked, "data", {"calibration": data, "tables": folder})
+    spec = TaskSpec(
+        "w",
+        Planned(evaluator_task("combined"), (), "evaluators/combined"),
+        attempt="0" * 16,
+        roles={"signal": (item, second)},
+        request=asked,
+    )
     assert _work.reads(spec, tmp_path / "run", Observations()) == ([], [])
+    assert {path for _, path in _work._given(spec, tmp_path / "run")} == {
+        role_file,
+        other,
+        data,
+        folder,
+    }
     role_file.unlink()
+    data.unlink()
     missing, changed = _work.reads(spec, tmp_path / "run", Observations())
-    assert missing == [f"its input signal/events ({role_file})"] and changed == []
+    assert missing == [
+        f"its input signal/gamma/events ({role_file})",
+        f"its data calibration ({data})",
+    ]
+    assert changed == []
+    # read by the evaluator's reader: the first item's file, the data file, and a file below
+    # a directory it was given are the filesystem's when they are not there
+    made_as = {path: None for _, path in _work._given(spec, tmp_path / "run")}
+    for lost in (role_file, data, folder / "table.root"):
+        with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+            unless_read_lost(FileUnread("cannot open", path=lost), "combined", made_as)

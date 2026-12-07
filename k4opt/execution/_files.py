@@ -304,7 +304,9 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
     return made
 
 
-def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = None) -> T:
+def inspected[T](
+    path: Path, read: Callable[[Path], T], sha256: str | None = None, given: bool = False
+) -> T:
     """What k4opt's own look into the EDM4hep file ``path`` gives (``read``: its events counted,
     its collections listed), before any evaluator is called.
 
@@ -326,7 +328,9 @@ def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = Non
         try:
             held = read_sha256(path)
         except _NOT_THERE:
-            if sha256 is not None:  # a task made it: gone since, which is no verdict
+            # a task made it, or it was given to read (``given``): gone since, which is no
+            # verdict, whether or not it is seen again a moment later
+            if sha256 is not None or given:
                 raise InfrastructureLossError(f"{path} is not there where it is read") from None
             raise failed from None
         except OSError as exc:
@@ -356,7 +360,8 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
     (:func:`inspected`) is: where what the reader raised from is the filesystem's
     :class:`OSError`, the file's bytes cannot be read now, or they are other bytes than its task
     made (``made_as``: every file the evaluation was given to read, by its path, with the
-    SHA-256 of each a task made), or a file it was given is not there, the filesystem failed
+    SHA-256 of each a task made; a directory it was given stands for the files below it), or a
+    file it was given is not there, the filesystem failed
     the reader, an :class:`~k4opt.execution.errors.InfrastructureLossError`. Where the bytes are
     those its task made, the reader's failure is the file's, and the verdict stands: so does one
     an evaluator reached otherwise. ``where`` says whose evaluation it was."""
@@ -374,7 +379,7 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
         try:
             held = read_sha256(path)
         except _NOT_THERE:
-            if path not in made_as:
+            if path not in made_as and not any(parent in made_as for parent in path.parents):
                 return  # a file of the evaluator's own choosing: its verdict is its own
             # a file it was given went as it was read (where it ran, at least): the reader's
             # failure is no verdict, whether or not the file is seen again afterwards

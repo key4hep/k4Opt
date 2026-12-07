@@ -246,6 +246,11 @@ class BatchBackend:
         self._sweep.clear()
         if owner is None:
             return
+        # the fences that could not be written, once more (the coordinator may have written
+        # them since, or the filesystem be back), whether or not the batch system answers
+        pending, self._unfenced = self._unfenced, {}
+        for attempt, lost, _ in pending.values():
+            self._fence(attempt, lost)
         try:
             self._removed(owner, keep=set())
         except SchedulerError as exc:
@@ -253,9 +258,6 @@ class BatchBackend:
                 f"the jobs of {owner} could not all be removed ({exc}); a later session of it "
                 "removes them before it submits any"
             ) from exc
-        pending, self._unfenced = self._unfenced, {}
-        for attempt, lost, _ in pending.values():  # once more: its coordinator may have since
-            self._fence(attempt, lost)
         unfenced = {name: why for name, (_, _, why) in self._unfenced.items()}
         self._unfenced = {}
         if unfenced:
@@ -403,9 +405,8 @@ class BatchBackend:
             known = jobs.query(ids) if ids else {}
         except SchedulerError as exc:
             # nothing is known of any of them: each waits, for its own patience
-            lost = f"the batch system could not be reached for {timing.patience:g} s: {exc}"
             return [
-                self._lost(attempt, InfrastructureLossError(lost))
+                self._lost(attempt, _unreached(attempt, timing.patience, exc))
                 for attempt in list(self._attempts.values())
                 if self._out_of_patience(attempt, now)
             ]
@@ -770,6 +771,17 @@ def _uncertain(attempt: _Attempt, what: str) -> str:
     return (
         f"{spec.task.id.label}: the submission of attempt {spec.attempt} had no answer{why}, "
         f"and its job {what}"
+    )
+
+
+def _unreached(attempt: _Attempt, patience: float, error: Exception) -> LostError:
+    """Why ``attempt`` is lost, of which the batch system, unreachable for ``patience`` seconds,
+    could say nothing: a submission without an answer says why it had none too."""
+    if attempt.job is None and attempt.request is None:
+        return InfrastructureLossError(_uncertain(attempt, f"could not be looked for ({error})"))
+    return InfrastructureLossError(
+        f"{attempt.spec.task.id.label}: the batch system could not be reached for {patience:g} s: "
+        f"{error}"
     )
 
 

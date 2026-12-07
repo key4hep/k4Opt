@@ -194,7 +194,8 @@ def _inspect_reconstruction(
     try:
         count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
         simulated = inputs.get("simulation")
-        read = None if simulated is None else inspected(simulated, count_events)
+        # the simulation it read was given to it: gone as it is counted is no verdict
+        read = None if simulated is None else inspected(simulated, count_events, given=True)
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}

@@ -354,23 +354,29 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
             gone.add(made.artifact.path)
         elif look == "changed":
             changed.append(artifact.ref)
-    looked: set[Path] = set()
-    for name, path in _given(spec, root).items():
-        if path not in gone and path not in looked and not exists(path):
+    for name, path in _given(spec, root):
+        if path not in gone and not exists(path):
             missing.append(f"{name} ({path})")
-        looked.add(path)
     return missing, changed
 
 
-def _given(spec: TaskSpec, root: Path | None) -> dict[str, Path]:
-    """The files a task is given to read, each named as a message names it: its inputs (made
-    by a task, or supplied) and, for a combined evaluator, what each of its roles reads."""
-    given = {f"its input {name}": path for name, path in _inputs(spec, root).items()}
+def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
+    """What a task is given to read, each named as a message names it: its inputs (made by a
+    task, or supplied); for a combined evaluator, what every item of each of its roles reads
+    (several samples may fill one role); and the data its problem gives an evaluator (files,
+    or directories of them). Each of them once, however many times it is given."""
+    given = [(f"its input {name}", path) for name, path in _inputs(spec, root).items()]
     for role, items in spec.roles.items():
         for item in items:
             for name, artifact in item.artifacts.items():
-                given[f"its input {role}/{name}"] = local_artifact(artifact, root).path
-    return given
+                who = "/".join(part for part in (role, item.sample, item.binding, name) if part)
+                given.append((f"its input {who}", local_artifact(artifact, root).path))
+    if spec.request is not None:
+        given += [(f"its data {name}", path) for name, path in spec.request.data.items()]
+    once: dict[Path, str] = {}
+    for name, path in given:
+        once.setdefault(path, name)
+    return [(name, path) for path, name in once.items()]
 
 
 def missing_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
@@ -600,7 +606,7 @@ def _evaluation(
     if changed:
         return ended(EvaluationResult.failed(_changed_before(changed)))
     # every file it is given to read, with the SHA-256 of those a task made
-    made_as: dict[Path, str | None] = dict.fromkeys(_given(spec, root).values())
+    made_as: dict[Path, str | None] = {path: None for _, path in _given(spec, root)}
     made_as |= {local_artifact(a, root).path: a.sha256 for a in spec.watched}
     try:
         error = collection_error(bound.implementation, request, context.listed, made_as)
@@ -756,7 +762,7 @@ def collection_error(
     available = listed.get((path, status))
     if available is None:
         try:
-            available = inspected(path, available_collections, sha256)
+            available = inspected(path, available_collections, sha256, given=True)
         except EvaluationFailed as exc:
             _unless_gone(path)
             available = str(exc)
@@ -771,7 +777,9 @@ def collection_error(
             listing = ", ".join(available) or "no collections"
             return f"collection {name!r} ({role}) is not in {path.name}, which holds: {listing}"
     try:
-        types = inspected(path, lambda file: collection_types(file, names.values()), sha256)
+        types = inspected(
+            path, lambda file: collection_types(file, names.values()), sha256, given=True
+        )
     except EvaluationFailed as exc:
         _unless_gone(path)
         return str(exc)
