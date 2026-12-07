@@ -10,6 +10,7 @@ from pathlib import Path
 from k4opt import program
 from k4opt.ddsim.command import ddsim_arguments
 from k4opt.ddsim.errors import DdsimError
+from k4opt.errors import is_file
 from k4opt.frozen import Json
 
 LOG_FILES: Mapping[str, str] = {
@@ -136,9 +137,15 @@ def simulate(
         executable=executable,
         observe=observe,
     )
-    error = run.error
-    if error is None and not output.is_file():
-        error = f"ddsim finished but wrote no {output.name} (logs in {workdir})"
+    error, infrastructure = run.error, run.infrastructure
+    try:
+        written = is_file(output)
+    except OSError as exc:  # whether it wrote it cannot be said now: no verdict
+        if error is None:
+            error, infrastructure = f"ddsim finished, and {output} cannot be looked at: {exc}", True
+    else:
+        if error is None and not written:
+            error = f"ddsim finished but wrote no {output.name} (logs in {workdir})"
     return SimulationRun(
         run.argv,
         workdir,
@@ -151,5 +158,5 @@ def simulate(
         run.peak_memory_bytes,
         run.observed,
         run.trace,
-        run.infrastructure,
+        infrastructure,
     )

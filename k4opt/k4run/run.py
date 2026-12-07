@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from k4opt import program
-from k4opt.errors import XmlError
+from k4opt.errors import XmlError, is_file, is_io_failure
 from k4opt.frozen import Json
 from k4opt.k4run.command import check_options, k4run_arguments, map_keys, wiring
 from k4opt.k4run.errors import K4runError
@@ -161,13 +161,15 @@ def _prepare(
 
 def _changed_edits(job: Path, edited: Mapping[str, Mapping[str, Json]]) -> list[str]:
     """The files of ``edited`` that the job's working directory ``job`` no longer holds as they
-    were prepared."""
+    were prepared. Raises the :class:`OSError` of a filesystem that cannot give one now."""
     changed = []
     for file, found in edited.items():
         try:
             now: object = identity((job / file).read_bytes())
-        except OSError:
-            now = None
+        except OSError as exc:
+            if is_io_failure(exc):  # cannot be read now: no file the job changed
+                raise
+            now = None  # gone: the job removed it
         if now != found["prepared"]:
             changed.append(file)
     return changed
@@ -451,9 +453,21 @@ def reconstruct(
                 keys=map_keys(options),
                 seed=seed,
             )
-        if error is None and not output.is_file():
-            error = f"k4run finished but wrote no {output.name} (logs in {workdir})"
-    changed = _changed_edits(job, edited)
+        if error is None:
+            try:
+                written = is_file(output)
+            except OSError as exc:  # whether it wrote it cannot be said now: no verdict
+                error = f"k4run finished, and {output} cannot be looked at: {exc}"
+                infrastructure = True
+            else:
+                if not written:
+                    error = f"k4run finished but wrote no {output.name} (logs in {workdir})"
+    try:
+        changed = _changed_edits(job, edited)
+    except OSError as exc:  # what it was given cannot be read back now: it changed nothing known
+        changed = []
+        note = f"the files k4opt prepared for k4run in {job} cannot be read back: {exc}"
+        error, infrastructure = note if error is None else f"{error}\n{note}", True
     if changed:
         note = (
             f"the job changed {', '.join(changed)}, which k4opt prepared for it in {job}: the "
