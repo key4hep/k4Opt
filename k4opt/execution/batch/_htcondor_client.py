@@ -1,0 +1,160 @@
+"""Internal: the helper process through which k4opt talks to an HTCondor schedd.
+
+It runs apart from k4opt, under the Python that has HTCondor's own bindings (``htcondor2``,
+``classad2``: on CERN's machines the system's, ``/usr/bin/python3``), and imports nothing of k4opt:
+this file is run as a script (``python -I _htcondor_client.py ARGS``) and must work with Python
+3.9. Its caller (:mod:`k4opt.execution.batch.htcondor`) bounds every call it makes: a native call
+that does not return in time is ended by killing this process, never waited for.
+
+It reads one JSON request per line on its standard input and writes one JSON answer per line on its
+standard output: ``{"ok": ...}`` or ``{"error": "..."}``. The first line it writes says which
+schedd it reached (``{"ok": {"schedd": NAME}}``), or why it reached none. It ends at ``quit``, at
+the end of its input, or with the process that started it (``PR_SET_PDEATHSIG``), whatever it is
+doing then.
+
+Requests (``op``):
+
+* ``submit`` a ``description`` (submit commands, already escaped by the caller), one job:
+  ``{"cluster": N}``;
+* ``query`` the queue: ``constraint``, ``projection`` → the ads, each attribute evaluated;
+* ``history``: ``constraint``, ``projection``, ``match``, ``since`` (a ClassAd expression at which
+  the scan of the history, newest first, stops) → the ads;
+* ``remove`` ``ids`` (``"cluster.proc"``) with a ``reason`` → what the schedd says it did;
+* ``credential``: give the schedd's credential service the user's Kerberos credential, as
+  ``condor_submit`` does, so that jobs that ask for it (``SendCredential``) get it;
+* ``quit``.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import json
+import os
+import signal
+import sys
+from typing import IO, Any
+
+PR_SET_PDEATHSIG = 1
+
+
+def _die_with_parent(parent: int) -> None:
+    """End with the process that started this one, even within a native call."""
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+    if os.getppid() != parent:  # it ended before the request took effect
+        os._exit(1)
+
+
+def _value(value: Any, classad2: Any) -> Any:
+    """A ClassAd value as JSON: a string, a number, a boolean, a list, or ``None`` for
+    ``undefined`` and ``error``."""
+    if isinstance(value, (bool, int, float, str)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_value(each, classad2) for each in value]
+    if isinstance(value, classad2.ClassAd):
+        return None  # no attribute k4opt asks for is an ad
+    return None  # Undefined, Error, an expression that does not evaluate
+
+
+def _ad(ad: Any, projection: list[str], classad2: Any) -> dict[str, Any]:
+    """The attributes ``projection`` names of ``ad``, each evaluated."""
+    found: dict[str, Any] = {}
+    for name in projection:
+        if name not in ad:
+            continue
+        try:
+            found[name] = _value(ad.eval(name), classad2)
+        except Exception:  # an expression that cannot be evaluated: not known
+            found[name] = None
+    return found
+
+
+def serve(bindings: tuple[Any, Any], schedd: Any, stdin: IO[str], stdout: IO[str]) -> None:
+    """Answer the requests read from ``stdin`` on ``stdout`` with the schedd ``schedd`` of the
+    ``bindings`` (a pair of the ``htcondor2`` and ``classad2`` modules), until ``quit`` or the
+    end of ``stdin``."""
+    htcondor2, classad2 = bindings
+    for line in stdin:
+        answer: Any
+        said: dict[str, Any]
+        try:
+            request = json.loads(line)
+            op = request["op"]
+            if op == "quit":
+                return
+            if op == "submit":
+                result = schedd.submit(htcondor2.Submit(request["description"]), count=1)
+                answer = {"cluster": int(result.cluster())}
+            elif op == "query":
+                projection = request["projection"]
+                ads = schedd.query(constraint=request["constraint"], projection=projection)
+                answer = [_ad(ad, projection, classad2) for ad in ads]
+            elif op == "history":
+                projection = request["projection"]
+                ads = schedd.history(
+                    constraint=request["constraint"],
+                    projection=projection,
+                    match=request["match"],
+                    since=request["since"],
+                )
+                answer = [_ad(ad, projection, classad2) for ad in ads]
+            elif op == "remove":
+                result = schedd.act(
+                    htcondor2.JobAction.Remove, list(request["ids"]), reason=request["reason"]
+                )
+                answer = {key: _value(result.eval(key), classad2) for key in result}
+            elif op == "credential":
+                htcondor2.Credd().add_user_cred(htcondor2.CredType.Kerberos, None)
+                answer = True
+            else:
+                raise ValueError("unknown request %r" % op)
+            said = {"ok": answer}
+        except Exception as exc:
+            said = {"error": "%s: %s" % (type(exc).__name__, exc)}
+        stdout.write(json.dumps(said) + "\n")
+        stdout.flush()
+
+
+def main(argv: list[str]) -> int:
+    """``_htcondor_client.py PARENT SETTINGS``: ``SETTINGS`` is JSON with the ``schedd`` (a name, or
+    ``null`` for the pool's default) and ``pool`` (a collector, or ``null``) to reach."""
+    _die_with_parent(int(argv[0]))
+    settings = json.loads(argv[1])
+    stdout = sys.stdout
+    try:
+        import classad2
+        import htcondor2
+    except ImportError as exc:
+        stdout.write(json.dumps({"error": "no HTCondor bindings here: %s" % exc}) + "\n")
+        stdout.flush()
+        return 2
+    try:
+        if settings.get("schedd"):
+            collector = htcondor2.Collector(settings.get("pool"))
+            located = collector.locate(htcondor2.DaemonType.Schedd, settings["schedd"])
+            schedd = htcondor2.Schedd(located)
+            name = settings["schedd"]
+        else:
+            schedd = htcondor2.Schedd()
+            name = htcondor2.param.get("SCHEDD_HOST") or htcondor2.param.get("SCHEDD_NAME")
+            if settings.get("pool") or not name:
+                collector = htcondor2.Collector(settings.get("pool"))
+                located = collector.locate(htcondor2.DaemonType.Schedd)
+                schedd = htcondor2.Schedd(located)
+                name = located.get("Name") or name
+    except Exception as exc:
+        stdout.write(
+            json.dumps({"error": "no schedd reached: %s: %s" % (type(exc).__name__, exc)}) + "\n"
+        )
+        stdout.flush()
+        return 3
+    stdout.write(json.dumps({"ok": {"schedd": name}}) + "\n")
+    stdout.flush()
+    serve((htcondor2, classad2), schedd, sys.stdin, stdout)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
