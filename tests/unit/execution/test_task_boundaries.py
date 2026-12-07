@@ -1029,3 +1029,56 @@ def test_whether_a_prepared_file_was_opened_unknown_where_it_ran_is_lost_never_f
     assert read.error is None
     unasked = _work._opened(outcome, None, False, "gamma/reconstruction")  # observing less
     assert unasked.error is None
+
+
+def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the evaluator returned, with its artifact: where the artifact leads cannot be looked at
+    # now. That ended its trial with an error; it is the filesystem's failure, after the call
+    from k4opt.evaluation import EvaluationResult
+    from k4opt.problem.plan import evaluator_task
+
+    task = evaluator_task("plot", "gamma")
+    path = tmp_path / "histogram.json"
+    path.write_text("{}")
+    result = EvaluationResult.valid([], artifacts={"histogram": path})
+    resolve = Path.resolve
+
+    def failing(self: Path, strict: bool = False) -> Path:
+        if self == path:
+            raise OSError(errno.ESTALE, "Stale file handle", str(self))
+        return resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", failing)
+    with pytest.raises(InfrastructureLossError, match="Stale file handle"):
+        _files.artifacts(task, result, tmp_path)
+
+
+@pytest.mark.parametrize("errno_", [errno.EIO, errno.ESTALE])
+def test_a_run_directory_the_filesystem_cannot_look_at_is_lost_never_an_error(
+    tmp_path: Path, errno_: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _session
+    from k4opt.execution.errors import RunError
+
+    run_dir = tmp_path / "trial-000000"
+    _session._check_output(run_dir, [])  # nothing there: it may be made
+    with monkeypatch.context() as patched:
+        _failing_at(patched, run_dir, OSError(errno_, os.strerror(errno_)), "lstat")
+        with pytest.raises(InfrastructureLossError, match=os.strerror(errno_)):
+            _session._check_output(run_dir, [])
+    run_dir.mkdir()
+    with pytest.raises(RunError, match="already exists") as exists:  # there: the caller's
+        _session._check_output(run_dir, [])
+    assert not isinstance(exists.value, LostError)
+    _session._check_output(run_dir, [], again=True)  # left by an interrupted evaluation
+    (run_dir / SUMMARY_NAME).write_text("{}")
+    with pytest.raises(RunError, match="holds a record"):
+        _session._check_output(run_dir, [], again=True)
+    inside = tmp_path / "other" / "trial-000000"
+    with monkeypatch.context() as patched:  # a parent of someone else's refuses a look: none
+        _failing_at(
+            patched, tmp_path / "other" / SUMMARY_NAME, OSError(errno.EACCES, "denied"), "stat"
+        )
+        _session._check_output(inside, [])

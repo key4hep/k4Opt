@@ -18,8 +18,10 @@ where it runs. Its record is then checked and published (:mod:`k4opt.execution._
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
+import stat
 import time
 import uuid
 import weakref
@@ -28,6 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
 
+from k4opt.errors import is_io_failure
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
@@ -64,6 +67,7 @@ from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
 from k4opt.execution.errors import (
+    InfrastructureLossError,
     LostError,
     ProvenanceError,
     RunError,
@@ -1269,17 +1273,55 @@ def _there(path: Path) -> bool:
     return True
 
 
+def _status(path: Path, *, follow: bool = False, refused: bool = False) -> os.stat_result | None:
+    """What is at ``path`` (``follow``: where a link there leads), ``None`` if nothing is (or,
+    with ``refused``, if looking is not allowed: a directory of someone else's). Raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem cannot say (an
+    I/O error, a stale handle, :func:`k4opt.errors.is_io_failure`): nothing was created or run,
+    and nothing is known of the directory, so nothing ends the candidate's trial."""
+    try:
+        return os.stat(path) if follow else os.lstat(path)
+    except OSError as exc:
+        if refused and exc.errno in (errno.EACCES, errno.EPERM):
+            return None
+        if is_io_failure(exc):
+            raise InfrastructureLossError(
+                f"output {path} cannot be looked at: {exc.strerror or exc}"
+            ) from None
+        return None
+
+
+def _real(path: Path) -> Path:
+    """Where ``path`` leads, its links followed, as far as they lead (:func:`os.path.realpath`).
+    Raises :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem cannot
+    say (:func:`_status`), which :func:`os.path.realpath` takes for a path that leads nowhere
+    (``ALLOW_MISSING``, Python 3.13.4 and later, tells them apart)."""
+    try:
+        return Path(os.path.realpath(path, strict=_ALLOW_MISSING))
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise InfrastructureLossError(
+                f"output {path} cannot be looked at: {exc.strerror or exc}"
+            ) from None
+        return Path(os.path.realpath(path))  # a link loop: as far as it leads
+
+
+_ALLOW_MISSING: bool = getattr(os.path, "ALLOW_MISSING", False)  # its own type, typed as strict
+
+
 def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False) -> None:
     """Raise :class:`RunError` unless ``run_dir`` can be a candidate's own new run directory: it
     does not exist (nor is it a symlink, a dangling one included), or, evaluated ``again``, it is
     a directory an interrupted evaluation left without a record; it is neither the directory of
     a candidate ``under_way`` (which its geometry may not have made yet), nor inside or around
     one, and it is not inside the run directory of a recorded candidate. Each is compared where
-    its symlinks lead (:func:`os.path.realpath`); ``run_dir`` itself is created as given."""
-    real = Path(os.path.realpath(run_dir))
+    its symlinks lead (:func:`os.path.realpath`); ``run_dir`` itself is created as given. A
+    filesystem that cannot say raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` (:func:`_status`)."""
+    real = _real(run_dir)
     # first: a candidate under way owns its directory, and those above it, from its start
     for root in under_way:
-        other = Path(os.path.realpath(root))
+        other = _real(root)
         if real == other:
             raise RunError(f"output {run_dir} already exists; choose a new directory")
         if other in real.parents or real in other.parents:
@@ -1287,13 +1329,15 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
                 f"output {run_dir} overlaps {root}, the run directory of a candidate under way; "
                 "choose a separate directory"
             )
-    left = again and not run_dir.is_symlink() and run_dir.is_dir()
-    if left and (run_dir / SUMMARY_NAME).exists():
+    here = _status(run_dir)
+    left = again and here is not None and stat.S_ISDIR(here.st_mode)
+    if left and _status(run_dir / SUMMARY_NAME, follow=True) is not None:
         raise RunError(f"output {run_dir} holds a record already; choose a new directory")
-    if (run_dir.exists() or run_dir.is_symlink()) and not left:
+    if here is not None and not left:
         raise RunError(f"output {run_dir} already exists; choose a new directory")
     for parent in real.parents:
-        if is_run(parent / SUMMARY_NAME):
+        held = parent / SUMMARY_NAME  # where others' directories refuse a look, none is there
+        if _status(held, follow=True, refused=True) is not None and is_run(held):
             raise RunError(
                 f"output {run_dir} is inside {parent}, the run directory of a recorded "
                 "candidate; choose a directory outside it"

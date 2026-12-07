@@ -187,6 +187,13 @@ _RDWR = re.compile(rb"\bO_RDWR\b")
 _WRONLY = re.compile(rb"\bO_WRONLY\b")
 _MISSING = (b"ENOENT", b"ENOTDIR")
 _DENIED = (b"EACCES", b"EPERM")
+_CVMFS = "/cvmfs/"
+"""Where CVMFS is mounted: its files are identified by the content key it keeps of each."""
+_NO_ATTRIBUTE = frozenset(
+    {getattr(errno, "ENOATTR", errno.ENODATA), errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP}
+)
+"""What :func:`os.getxattr` raises for an extended attribute a file does not have, or that its
+filesystem does not keep: none to identify it by, unlike a filesystem that fails to give one."""
 _SPECIAL = "special"
 """The identity of a device, a pipe or a socket: none that says what it gives."""
 _LISTED = "names:"
@@ -237,12 +244,16 @@ def identity(path: str, since: int | None = None) -> str | None:
             return _LISTED + hashlib.sha256(os.fsencode(names)).hexdigest()
         if not stat.S_ISREG(status.st_mode):
             return _SPECIAL
-        if path.startswith("/cvmfs/"):
+        if path.startswith(_CVMFS):
             for key in ("user.hash", "user.chunk_list"):
                 try:
                     value = os.getxattr(path, key)
-                except OSError:
-                    continue
+                except OSError as exc:
+                    # an attribute it does not have, or a mount without them, is read by its
+                    # bytes instead; one CVMFS cannot give now raises: no other identity of it
+                    if exc.errno in _NO_ATTRIBUTE:
+                        continue
+                    raise
                 return "cvmfs:" + hashlib.sha256(value).hexdigest()
         stamp = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
         if _recent(stamp, time.time_ns()):  # its stat cannot tell it from a rewrite in that tick

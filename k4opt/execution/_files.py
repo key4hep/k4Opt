@@ -258,13 +258,15 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
                 f"{where}: artifact {name!r}: the evaluation has no directory of its own to "
                 "write it in"
             )
-        own, resolved = workdir.resolve(), path.resolve()
-        if resolved == own or not resolved.is_relative_to(own):
-            raise EvaluationContractError(
-                f"{where}: artifact {name!r} ({path}) is not in its own directory {workdir}; "
-                "write it in request.workdir"
-            )
         try:
+            # where it leads, looked at by the filesystem too: one that fails it there fails
+            # k4opt's work after the evaluator returned, as reading the file would
+            own, resolved = workdir.resolve(), path.resolve()
+            if resolved == own or not resolved.is_relative_to(own):
+                raise EvaluationContractError(
+                    f"{where}: artifact {name!r} ({path}) is not in its own directory "
+                    f"{workdir}; write it in request.workdir"
+                )
             made[name] = Made.file(task, name, resolved, hashed=True)
         except OSError as exc:
             if exc.errno is not None and not isinstance(exc, _NOT_THERE):
