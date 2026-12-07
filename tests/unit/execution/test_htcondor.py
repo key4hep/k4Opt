@@ -44,7 +44,7 @@ USER = "someone"
 
 @pytest.fixture
 def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HTCondorJobs:
-    monkeypatch.setattr(htcondor.getpass, "getuser", lambda: USER)
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)
     return HTCondorJobs(HTCondorSettings(tmp_path / "ops", flavour="longlunch"))
 
 
@@ -199,7 +199,7 @@ def test_a_submit_value_is_one_line() -> None:
 def test_a_profile_adds_custom_attributes_an_accounting_group_and_requirements(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(htcondor.getpass, "getuser", lambda: USER)
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)
     submit = {"+WantOS": '"el9"', "accounting_group": "group_u_X", "requirements": "Arch == 1"}
     jobs = HTCondorJobs(HTCondorSettings(tmp_path, max_runtime=600, submit=submit))
     described = jobs.description(request(tmp_path))
@@ -219,6 +219,44 @@ def test_closing_never_leaves_a_helper_that_does_not_end(tmp_path: Path) -> None
     assert helper is not None
     jobs.close()
     assert helper.returncode is not None and helper.stdout is not None and helper.stdout.closed
+
+
+def test_closing_interrupted_never_leaves_the_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ctrl-C while the helper is waited for: it used to stay, and its pipes open
+    body = 'echo \'{"ok": {"schedd": "s1"}}\'; read line; echo \'{"ok": 1}\'; sleep 60'
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops", python=stub(tmp_path, body), timeout=5))
+    assert jobs._call("query", {}) == 1
+    helper = jobs._helper
+    assert helper is not None
+    wait, calls = helper.wait, []
+
+    def interrupted(timeout: float | None = None) -> int:
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return wait(timeout)
+
+    monkeypatch.setattr(helper, "wait", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        jobs.close()
+    assert helper.returncode is not None and jobs._helper is None
+
+
+def test_jobs_are_searched_as_the_account_that_runs_k4opt_whatever_its_shell_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # LOGNAME left as another's (su, a job's environment): the jobs of this account were
+    # searched under that name, found to be none, and never removed
+    import pwd
+
+    monkeypatch.setenv("LOGNAME", "someone-else")
+    monkeypatch.setenv("USER", "someone-else")
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops"))
+    account = pwd.getpwuid(os.getuid()).pw_name
+    assert jobs.where["user"] == account != "someone-else"
+    assert f'Owner == "{account}"' in jobs._mine()
 
 
 def test_settings_are_checked_when_made(tmp_path: Path) -> None:
@@ -573,7 +611,7 @@ def test_a_directory_for_htcondor_s_logs_that_cannot_be_made_is_a_scheduler_s_fa
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # nothing was asked of the schedd; it used to end the study as an error of its own
-    monkeypatch.setattr(htcondor.getpass, "getuser", lambda: USER)
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)
     blocked = tmp_path / "file"
     blocked.write_text("")
     jobs = HTCondorJobs(HTCondorSettings(blocked / "ops", credential=False))
@@ -782,6 +820,31 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     assert said[5] == {"ok": True}
     assert fake.credentials == [{"MyAddress": "the-schedd's-credd"}]  # never another credd
     assert len(said) == 6  # nothing after quit
+    # a schedd asked for by name whose credential service is not found: said, never given to
+    # this machine's instead; and nothing else of the helper needs it
+    for missing in (None, LookupError("no collector")):
+        out = io.StringIO()
+        asked = [{"op": "credential"}, {"op": "query", "constraint": "x", "projection": []}]
+        client.serve(
+            (fake.htcondor2, fake.classad2),
+            fake.schedd,
+            io.StringIO("".join(json.dumps(r) + "\n" for r in asked)),
+            out,
+            missing,
+        )
+        first, second = (json.loads(line) for line in out.getvalue().splitlines())
+        assert "credential service of the schedd was not found" in first["error"]
+        assert "ok" in second
+    assert len(fake.credentials) == 1
+    out = io.StringIO()
+    client.serve(
+        (fake.htcondor2, fake.classad2),
+        fake.schedd,
+        io.StringIO(json.dumps({"op": "credential"}) + "\n"),
+        out,
+        client.DEFAULT_CREDD,
+    )
+    assert fake.credentials[-1] == "this machine's"
     assert fake.submitted == [{"executable": "/bin/true"}]
 
 
@@ -838,10 +901,13 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
     monkeypatch.setitem(sys.modules, "classad2", type("classad2", (), {}))
     monkeypatch.setattr(client, "_die_with_parent", lambda parent: None)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    served: list[Any] = []
+    monkeypatch.setattr(client, "serve", lambda *given: served.append(given[-1]))
     client.main([str(os.getpid()), json.dumps(settings)])
     assert says in capsys.readouterr().out
     if "knows no schedd" not in says:  # the credential service of the schedd reached, by name
         assert credds == [says]
+        assert served == [{"MyAddress": f"credd-of-{says}"}]
 
 
 def test_the_helper_is_python_3_9() -> None:
@@ -951,4 +1017,9 @@ def test_a_path_is_looked_at_as_it_is_written(tmp_path: Path) -> None:
     (local / "file").write_text("")
     (shared / "a" / "out").symlink_to(local / "deep")
     assert local_paths([shared / "a" / "out" / ".." / "file"], info)  # through the local disk
-    assert local_paths([shared / "." / "a" / "."], info) == []
+    # "." in what a link names (a Path drops its own): where the link is, not its parent
+    (shared / "b").mkdir()
+    (shared / "b" / "here").symlink_to("./../a/out/../file")
+    assert local_paths([shared / "b" / "here"], info)
+    (shared / "b" / "near").symlink_to("./.././b")
+    assert local_paths([shared / "b" / "near"], info) == []

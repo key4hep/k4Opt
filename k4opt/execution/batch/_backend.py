@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from k4opt.errors import exists, make_dirs
+from k4opt.execution._attempts import abandon
 from k4opt.execution._backends import LEFT, Completion, Handle, InlineBackend, Left
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec, Workspace
@@ -157,6 +158,9 @@ class BatchBackend:
         # evaluated again in that directory
         self._bumped: set[tuple[Path, TaskId]] = set()
         self._down: SchedulerError | None = None  # why a search failed in the look under way
+        # attempts whose submission had no answer and which could not be given up in their
+        # run directory: a job of one that appears late would run
+        self._unfenced: dict[str, str] = {}
         self._states: dict[Handle, JobState] = {}  # what the last look said of each job
         # absolute: a job starts wherever its batch system starts it, never where this ran
         self._directory = Path(os.path.abspath(batch.directory))
@@ -247,6 +251,14 @@ class BatchBackend:
                 f"the jobs of {owner} could not all be removed ({exc}); a later session of it "
                 "removes them before it submits any"
             ) from exc
+        unfenced, self._unfenced = self._unfenced, {}
+        if unfenced:
+            named = "; ".join(f"attempt {attempt} ({why})" for attempt, why in unfenced.items())
+            raise RunError(
+                f"a job of {owner} may still appear and run: its submission had no answer, and "
+                f"it could not be given up in its run directory: {named}; a later session of it "
+                "removes such a job before it submits any"
+            )
 
     def _removed(self, owner: str, keep: Collection[str | None]) -> None:
         """Remove every job of ``owner`` but those of ``keep`` still queued, running or held, and
@@ -659,10 +671,11 @@ class BatchBackend:
             self._remove.update(
                 job.id for job in found if job.tags.attempt in self._sweep and job.state in _LIVE
             )
-        if self._remove:
+        if self._remove and self._down is None:  # not asked of one that just failed a search
             try:
                 jobs.remove(sorted(self._remove))
-            except SchedulerError:
+            except SchedulerError as exc:
+                self._down = exc  # nothing more is asked in this look
                 return  # removed at a later look, or when the owner is disowned
             self._remove.clear()
 
@@ -671,6 +684,7 @@ class BatchBackend:
         given = [handle for handle in handles if handle in self._attempts]
         self._forget(given)
         self._ended = [ended for ended in self._ended if ended[0] not in set(handles)]
+        self._down = None  # no look is under way: what it could not reach may answer now
         self._tidy()
 
     def _forget(self, handles: Collection[Handle]) -> None:
@@ -683,6 +697,23 @@ class BatchBackend:
             assert attempt.spec.attempt is not None
             if attempt.request is None:  # asked for: a job of it may appear late
                 self._sweep.add(attempt.spec.attempt)
+                if attempt.job is None:
+                    self._fence(attempt)
+
+    def _fence(self, attempt: _Attempt) -> None:
+        """Give up, in its run directory, an attempt whose submission had no answer: its job,
+        if one appears after the owner's jobs were removed, then runs nothing. The coordinator
+        gives up every attempt it stops; this one is given up here too, since nothing else
+        stops a job nobody can name, and a fence that cannot be written is remembered, for
+        :meth:`disown` to say."""
+        spec = attempt.spec
+        assert spec.attempt is not None
+        try:
+            abandon(attempt.root, spec, LostError(f"{spec.task.id.label}: given up"))
+        except FileExistsError:  # it has an outcome: given up already, or ended
+            pass
+        except OSError as exc:
+            self._unfenced[spec.attempt] = exc.strerror or str(exc)
 
     def close_workspace(self, workspace: str) -> None:
         self._roots.pop(workspace, None)

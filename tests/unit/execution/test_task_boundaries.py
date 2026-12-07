@@ -436,15 +436,15 @@ def test_files_an_evaluation_reads_that_cannot_be_checked_are_lost_never_changed
 ) -> None:
     # "changed after it was made" fails an evaluation that was never called: a filesystem that
     # cannot say whether a file changed says no such thing
-    real, failed = _work.changed_reads, []
+    real, failed = _work.reads, []
 
-    def unsure(spec: Any, root: Any, seen: Any) -> list[str]:
+    def unsure(spec: Any, root: Any, seen: Any) -> tuple[list[str], list[str]]:
         if spec.task.id.kind.value == "evaluator" and not failed:
             failed.append(1)
             raise OSError(errno.EIO, "Input/output error", "events.edm4hep.root")
         return real(spec, root, seen)
 
-    monkeypatch.setattr(_work, "changed_reads", unsure)
+    monkeypatch.setattr(_work, "reads", unsure)
     with pytest.raises(InfrastructureLossError, match=r"cannot be checked: Input/output error"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert failed and not (tmp_path / "a" / SUMMARY_NAME).exists()

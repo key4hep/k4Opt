@@ -37,6 +37,9 @@ from typing import IO, Any
 
 PR_SET_PDEATHSIG = 1
 
+DEFAULT_CREDD = "default"
+"""The credential service the bindings find for this machine."""
+
 
 def _die_with_parent(parent: int) -> None:
     """End with the process that started this one, even within a native call."""
@@ -75,12 +78,17 @@ def _ad(ad: Any, projection: list[str], classad2: Any) -> dict[str, Any]:
 
 
 def serve(
-    bindings: tuple[Any, Any], schedd: Any, stdin: IO[str], stdout: IO[str], credd: Any = None
+    bindings: tuple[Any, Any],
+    schedd: Any,
+    stdin: IO[str],
+    stdout: IO[str],
+    credd: Any = "default",
 ) -> None:
     """Answer the requests read from ``stdin`` on ``stdout`` with the schedd ``schedd`` of the
     ``bindings`` (a pair of the ``htcondor2`` and ``classad2`` modules), until ``quit`` or the
-    end of ``stdin``. ``credd`` is where the schedd's credential service is (``None``: the one
-    the bindings find for this machine)."""
+    end of ``stdin``. ``credd`` is where the schedd's credential service is
+    (:data:`DEFAULT_CREDD`: the one the bindings find for this machine; ``None`` or an exception:
+    not found, which the ``credential`` request says)."""
     htcondor2, classad2 = bindings
     for line in stdin:
         answer: Any
@@ -113,7 +121,11 @@ def serve(
                 )
                 answer = {key: _value(result.eval(key), classad2) for key in result}
             elif op == "credential":
-                service = htcondor2.Credd(credd) if credd is not None else htcondor2.Credd()
+                if credd is None or isinstance(credd, Exception):
+                    raise LookupError(
+                        "the credential service of the schedd was not found: %s" % credd
+                    )
+                service = htcondor2.Credd() if credd is DEFAULT_CREDD else htcondor2.Credd(credd)
                 service.add_user_cred(htcondor2.CredType.Kerberos, None)
                 answer = True
             else:
@@ -154,8 +166,14 @@ def main(argv: list[str]) -> int:
         name = located.get("Name") or wanted
         if not name:
             raise LookupError("the schedd reached has no name to find it by again")
-        # the credential service of that schedd, not this machine's default one
-        credd = collector.locate(htcondor2.DaemonType.Credd, name)
+        # the credential service of that schedd, not this machine's default one; one that is
+        # not found is said when the credential is given: queries and removals need none
+        try:
+            credd = collector.locate(htcondor2.DaemonType.Credd, name)
+            if credd is None and not (wanted or pool):
+                credd = DEFAULT_CREDD  # this machine's schedd: this machine's credd
+        except Exception as exc:
+            credd = exc
     except Exception as exc:
         stdout.write(
             json.dumps({"error": "no schedd reached: %s: %s" % (type(exc).__name__, exc)}) + "\n"

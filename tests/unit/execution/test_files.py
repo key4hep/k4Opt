@@ -196,3 +196,40 @@ def test_a_reused_output_replaced_after_it_was_checked_is_seen_changed(tmp_path:
     )
     # watched from the stat at which its hash was checked, so the other bytes are seen
     assert changed_files({SIMULATION: observed}) == ["gamma/simulation#events"]
+
+
+def test_one_look_tells_a_file_that_is_gone_from_one_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # where a task runs on another machine, a file that machine does not see says nothing of
+    # the file; one that goes while it is hashed again is gone too, never "changed" (two looks,
+    # one for each question, took a file that went between them for one that changed)
+    from k4opt.execution import _files
+
+    path = tmp_path / "events.root"
+    path.write_bytes(b"events")
+    made = Made.file(stage_task("simulation", "gamma"), "events", path, hashed=True)
+    assert made.look() == "same"
+    os.utime(path, ns=(1, 1))  # another stat, the same bytes
+    assert made.look() == "same"
+
+    def went(file: Path, stat: object) -> str:
+        raise FileNotFoundError(2, "No such file or directory", str(file))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_files, "sha256_of", went)
+        assert made.look() == "gone" and made.changed()
+    path.write_bytes(b"others")
+    assert made.look() == "changed"
+    path.unlink()
+    assert made.look() == "gone"
+
+    (tmp_path / "geo").mkdir()
+    (tmp_path / "geo" / "a.xml").write_text("a")
+    (tmp_path / "geo" / "b.xml").write_text("b")
+    tree = Tree.of(tmp_path / "geo")
+    (tmp_path / "geo" / "a.xml").unlink()
+    (tmp_path / "geo" / "b.xml").write_text("other")
+    (tmp_path / "geo" / "c.xml").write_text("added")
+    assert tree.looks() == {"a.xml": "gone", "b.xml": "changed", "c.xml": "changed"}
+    assert tree.changed() == ["a.xml", "b.xml", "c.xml"]

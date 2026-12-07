@@ -28,10 +28,10 @@ does: its attempt runs as a new one, never twice.
 from __future__ import annotations
 
 import contextlib
-import getpass
 import json
 import math
 import os
+import pwd
 import re
 import selectors
 import signal
@@ -306,7 +306,7 @@ class HTCondorJobs:
 
     def __init__(self, settings: HTCondorSettings) -> None:
         self.settings = settings
-        self._user = getpass.getuser()
+        self._user = _user()
         self._schedd: str | None = settings.schedd  # once the first helper said it
         self._helper: subprocess.Popen[bytes] | None = None
         self._selector: selectors.DefaultSelector | None = None
@@ -445,7 +445,7 @@ class HTCondorJobs:
             # in the queue: live, also one being removed (HTCondor lists it as removed while
             # the machine that runs it has yet to stop it), until the queue no longer has it
             return [
-                replace(job, state=JobState.RUNNING, reason="being removed")
+                replace(job, state=JobState.RUNNING, reason="being removed", exceeded=None)
                 if job.state is JobState.REMOVED
                 else job
                 for job in queued.values()
@@ -673,6 +673,13 @@ class HTCondorJobs:
 
 
 _LIVE = (JobState.QUEUED, JobState.RUNNING, JobState.HELD)
+
+
+def _user() -> str:
+    """The account this process runs as, which its jobs are submitted as: by its user id, never
+    by ``LOGNAME`` or ``USER``, which a shell may leave as another's (the jobs of the account
+    would then be searched under a name that owns none, and found to be none)."""
+    return pwd.getpwuid(os.getuid()).pw_name
 
 
 def _id(job: str) -> tuple[int, int]:

@@ -1566,3 +1566,48 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
             workdir=tmp_path,
         )
     assert calls == ["called"]  # the one that read it was called; no later one was
+
+
+def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # before a task runs: a file made by another task, the geometry, and a file it is given to
+    # read (supplied, which no task made) that are not there are named missing, never changed
+    from k4opt.evaluation import Artifact
+    from k4opt.execution import _work
+    from k4opt.execution._files import Made, Tree
+    from k4opt.execution._tasks import Observations, TaskSpec
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import stage_task
+
+    run = tmp_path / "run"
+    (run / "geometry").mkdir(parents=True)
+    (run / "geometry" / "a.xml").write_text("a")
+    (run / "geometry" / "b.xml").write_text("b")
+    tree = Tree.of(run / "geometry")
+    events = run / "events.root"
+    events.write_bytes(b"events")
+    simulation = stage_task("simulation", "gamma")
+    made = Made.file(simulation, "events", events, hashed=True)
+    supplied = tmp_path / "supplied.root"
+    supplied.write_bytes(b"given")
+    seen = Observations({made.artifact.ref: made.stat}, tree.stats, tree.hashes)
+    spec = TaskSpec(
+        "w",
+        Planned(stage_task("reconstruction", "gamma"), (), "samples/gamma/reconstruction"),
+        attempt="0" * 16,
+        tree=Path("geometry"),
+        watched=(Artifact(made.artifact.ref, Path("events.root"), 6, made.artifact.sha256),),
+        inputs={"simulation": Path("events.root"), "given": supplied},
+    )
+    assert _work.reads(spec, run, seen) == ([], [])
+    events.unlink()
+    (run / "geometry" / "a.xml").unlink()
+    (run / "geometry" / "b.xml").write_text("other")
+    supplied.unlink()
+    missing, changed = _work.reads(spec, run, seen)
+    assert missing == ["geometry/a.xml", made.artifact.ref, f"its input given ({supplied})"]
+    assert changed == ["geometry/b.xml"]
+    # and the stage that would read them ends as a loss, before it runs anything
+    with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
+        _work._stage(None, spec, run, seen, 0.0)  # type: ignore[arg-type]

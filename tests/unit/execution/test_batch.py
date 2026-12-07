@@ -1434,3 +1434,57 @@ def test_a_failed_search_is_the_only_one_of_its_look_whoever_asks(
     assert backend._poll() == []
     assert [call for call, _ in system.asked] == ["find"]
     system.find = find  # type: ignore[method-assign]
+
+
+def test_a_submission_without_an_answer_is_given_up_in_its_run_directory_or_said(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # its job may appear after the owner's jobs were removed: what stops it then is its
+    # attempt given up in its run directory. The backend writes that itself, and a cleanup
+    # that could not says so; it used to end as if nothing could still run
+    backend, system, _ = scripted
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    handle = backend.submit(_attempt(1), Observations())
+    backend.cancel([handle])
+    attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    fence = json.loads((attempts / f"{1:016x}.outcome.json").read_text())
+    assert "abandoned" in fence
+    backend.disown()  # given up: nothing of it can run
+    backend.own(OWNER)
+    other = backend.submit(_attempt(2), Observations())
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(_batch, "abandon", failing)
+    backend.cancel([other])
+    with pytest.raises(RunError, match=rf"may still appear and run.*attempt {2:016x}"):
+        backend.disown()
+
+
+def test_nothing_is_removed_in_a_look_whose_search_failed(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # each call may take the whole timeout to fail: a removal after a failed search, or a
+    # query after a failed removal, spent another
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    backend._sweep.add("0" * 16)
+    backend._remove.add("77")
+    system.down = True
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked] == ["find"]
+    backend._sweep.clear()
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked] == ["remove"]  # failed: no query after it
+    system.down = False
+    clock.now += 10.0
+    assert backend._poll() == [] and "77" in system.removed

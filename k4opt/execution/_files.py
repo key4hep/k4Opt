@@ -25,7 +25,7 @@ import stat as modes
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from k4opt.errors import is_dir, is_io_failure, realpath
 from k4opt.evaluation import (
@@ -60,15 +60,22 @@ def _stat(path: Path) -> Stat | None:
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 
 
-def _same_bytes(path: Path, now: Stat, sha256: str) -> bool:
+type Look = Literal["same", "gone", "changed"]
+"""What one look at a file a task made says of it: ``gone`` is not ``changed``. Where a task
+runs on another machine than the one that made the file, a file that machine does not see says
+nothing of the file; one it sees with other bytes does."""
+
+
+def _held(path: Path, now: Stat, sha256: str) -> Look:
     """Whether the file at ``path``, whose stat is ``now``, holds the bytes ``sha256`` names:
     what decides where the stats do not agree (they hold only where they were taken: another
     machine's view of a shared filesystem may give other times or another inode for the same
-    bytes). Hashed once per version of the file. Raises :class:`OSError` if it cannot be read."""
+    bytes), or whether it went as it was read. Hashed once per version of the file. Raises
+    :class:`OSError` if it cannot be read."""
     try:
-        return sha256_of(path, now) == sha256
+        return "same" if sha256_of(path, now) == sha256 else "changed"
     except _NOT_THERE:
-        return False  # went as it was read
+        return "gone"
 
 
 def snapshot(path: Path) -> tuple[Stat, dict[str, Json]]:
@@ -115,12 +122,20 @@ class Made:
         """Whether the file is no longer what the record says: it is gone, or its stat changed
         and it is not hashed, or hashed again it has other bytes. Equal stats are trusted.
         Raises :class:`OSError` if the filesystem cannot say: that is no change of the file."""
+        return self.look() != "same"
+
+    def look(self) -> Look:
+        """The file as one look finds it: ``gone``, the ``same`` (an equal stat, or the same
+        bytes hashed again), or ``changed``. Raises :class:`OSError` if the filesystem cannot
+        say."""
         now = _stat(self.artifact.path)
+        if now is None:
+            return "gone"
         if now == self.stat:
-            return False
-        if now is None or self.artifact.sha256 is None:
-            return True
-        return not _same_bytes(self.artifact.path, now, self.artifact.sha256)
+            return "same"
+        if self.artifact.sha256 is None:
+            return "changed"
+        return _held(self.artifact.path, now, self.artifact.sha256)
 
 
 def _tree_stats(root: Path) -> dict[str, Stat]:
@@ -167,21 +182,28 @@ class Tree:
         """The files of the tree, by relative path, that are not as they were: gone, added, or
         with another stat and, hashed again, other bytes (any other stat, for a tree that was
         not hashed). Raises :class:`OSError` if the filesystem cannot say."""
+        return list(self.looks())
+
+    def looks(self) -> dict[str, Look]:
+        """The files of the tree that are not as they were, by relative path, each as one look
+        finds it: ``gone``, or ``changed`` (added, or with another stat and, hashed again, other
+        bytes). Raises :class:`OSError` if the filesystem cannot say."""
         now = _tree_stats(self.root)
         hashes = self.hashes or {}
-        changed = []
+        found: dict[str, Look] = {}
         for name in dict.fromkeys([*self.stats, *now]):
             then, held, sha256 = self.stats.get(name), now.get(name), hashes.get(name)
             if then == held:
                 continue
-            if (
-                then is None
-                or held is None
-                or sha256 is None
-                or not _same_bytes(self.root / name, held, sha256)
-            ):
-                changed.append(name)
-        return changed
+            if held is None:
+                found[name] = "gone"
+            elif then is None or sha256 is None:
+                found[name] = "changed"
+            else:
+                look = _held(self.root / name, held, sha256)
+                if look != "same":
+                    found[name] = look
+        return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,6 +326,8 @@ def inspected[T](path: Path, read: Callable[[Path], T], sha256: str | None = Non
         try:
             held = read_sha256(path)
         except _NOT_THERE:
+            if sha256 is not None:  # a task made it: gone since, which is no verdict
+                raise InfrastructureLossError(f"{path} is not there where it is read") from None
             raise failed from None
         except OSError as exc:
             raise InfrastructureLossError(f"{path} cannot be read: {exc.strerror or exc}") from None
