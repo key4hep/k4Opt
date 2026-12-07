@@ -212,11 +212,12 @@ _PROGRAMS: set[Path] = set()
 
 def _program(directory: Path) -> Path:
     """The launcher's program in a file of ``directory``, readable by its owner alone, written
-    once: one already there with that name is that program. This process looks at it once: a
-    command for a later job writes and reads nothing."""
+    once: one already there with that name is that program. This process reads it once: a
+    command for a later job only looks whether it is still there (a directory removed and made
+    again has it written again), and writes nothing."""
     sha256 = hashlib.sha256(_LAUNCHER.encode()).hexdigest()
     path = directory / f"launcher-{sha256[:16]}.py"
-    if path in _PROGRAMS:
+    if path in _PROGRAMS and os.path.exists(path):  # one look; written again if it went
         return path
     try:
         publish(path, _LAUNCHER, private=True)

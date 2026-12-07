@@ -373,7 +373,11 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
         try:
             held = read_sha256(path)
         except _NOT_THERE:
-            return  # went as it was read: what the evaluation read changed, which is checked
+            # went as it was read (where it ran, at least): the reader's failure is no verdict
+            # of the evaluator's, whether or not the file is seen again afterwards
+            raise InfrastructureLossError(
+                f"{where}: {path} is not there where it was read"
+            ) from None
         except OSError as exc:
             raise InfrastructureLossError(
                 f"{where}: {path} cannot be read: {exc.strerror or exc}"

@@ -424,7 +424,7 @@ class BatchBackend:
                 ended.append(completion)
         # unreachable (the search of the owner's jobs failed): nothing more is asked of it now,
         # but the deferred attempts still wait for their patience at most
-        reachable = reachable and not isinstance(looked, SchedulerError)
+        reachable = reachable and self._down is None
         return ended + self._submit_deferred(now, asking=reachable)
 
     def _submit_deferred(self, now: float, *, asking: bool) -> list[Completion]:
@@ -652,6 +652,8 @@ class BatchBackend:
         assert attempt.spec.attempt is not None
         if attempt.request is None:  # asked for: a job of it may appear late
             self._sweep.add(attempt.spec.attempt)
+            if attempt.job is None:  # and nobody can name it: given up here, as the loss it is
+                self._fence(attempt, lost)
         return self._done(attempt, lost)
 
     def _tidy(self, owned: Callable[[], list[JobInfo]] | None = None) -> None:
@@ -666,7 +668,8 @@ class BatchBackend:
             owner = self._owner
             try:
                 found = owned() if owned is not None else jobs.find(owner)
-            except SchedulerError:
+            except SchedulerError as exc:
+                self._down = exc  # nothing more is asked now
                 found = []  # looked for again at a later look
             self._remove.update(
                 job.id for job in found if job.tags.attempt in self._sweep and job.state in _LIVE
@@ -698,18 +701,20 @@ class BatchBackend:
             if attempt.request is None:  # asked for: a job of it may appear late
                 self._sweep.add(attempt.spec.attempt)
                 if attempt.job is None:
-                    self._fence(attempt)
+                    self._fence(attempt, LostError(f"{attempt.spec.task.id.label}: given up"))
 
-    def _fence(self, attempt: _Attempt) -> None:
-        """Give up, in its run directory, an attempt whose submission had no answer: its job,
-        if one appears after the owner's jobs were removed, then runs nothing. The coordinator
-        gives up every attempt it stops; this one is given up here too, since nothing else
-        stops a job nobody can name, and a fence that cannot be written is remembered, for
-        :meth:`disown` to say."""
+    def _fence(self, attempt: _Attempt, lost: LostError) -> None:
+        """Give up, in its run directory, an attempt whose submission had no answer, for
+        ``lost``: its job, if one appears after the owner's jobs were removed, then runs
+        nothing. The coordinator gives up every attempt it stops or is told was lost (it then
+        finds this, which says the same); this one is given up here too, whether cancelled or
+        lost, since nothing else stops a job nobody can name, and the coordinator may never be
+        told of it (its candidate stopped meanwhile). A fence that cannot be written is
+        remembered, for :meth:`disown` to say."""
         spec = attempt.spec
         assert spec.attempt is not None
         try:
-            abandon(attempt.root, spec, LostError(f"{spec.task.id.label}: given up"))
+            abandon(attempt.root, spec, lost)
         except FileExistsError:  # it has an outcome: given up already, or ended
             pass
         except OSError as exc:
@@ -723,6 +728,7 @@ class BatchBackend:
         """Give every attempt up and remove what can be removed now; the owner's other jobs go when
         it is disowned."""
         self._forget(list(self._attempts))
+        self._down = None  # no look is under way: what it could not reach may answer now
         self._tidy()
         self._roots.clear()
         self._ended.clear()

@@ -224,3 +224,18 @@ def test_what_a_job_writes_to_its_errors_goes_to_its_log_too(tmp_path: Path) -> 
     )
     assert closed.returncode == 0
     assert log.read_text().splitlines()[3:] == ["to-errors", "out", "err"]
+
+
+def test_a_launcher_whose_directory_was_made_again_is_written_again(tmp_path: Path) -> None:
+    # the same path, emptied and made again (a later session of the process, a test's
+    # directory): the file is not there, whatever this process remembers of it
+    import shutil
+
+    recipe = Recipe(("true",)).write(tmp_path / "batch")
+    program = Path(launcher(recipe, tmp_path, SHOW)[3])
+    shutil.rmtree(tmp_path / "batch")
+    recipe = Recipe(("true",)).write(tmp_path / "batch")
+    again = launcher(recipe, tmp_path, SHOW)
+    assert Path(again[3]) == program and program.is_file()
+    done = subprocess.run(again, capture_output=True, text=True, check=False)
+    assert done.returncode == 7, done.stderr

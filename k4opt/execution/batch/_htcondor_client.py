@@ -82,13 +82,14 @@ def serve(
     schedd: Any,
     stdin: IO[str],
     stdout: IO[str],
-    credd: Any = "default",
+    credd: Any = DEFAULT_CREDD,
 ) -> None:
     """Answer the requests read from ``stdin`` on ``stdout`` with the schedd ``schedd`` of the
     ``bindings`` (a pair of the ``htcondor2`` and ``classad2`` modules), until ``quit`` or the
-    end of ``stdin``. ``credd`` is where the schedd's credential service is
-    (:data:`DEFAULT_CREDD`: the one the bindings find for this machine; ``None`` or an exception:
-    not found, which the ``credential`` request says)."""
+    end of ``stdin``. ``credd`` is where the schedd's credential service is, or what finds it
+    when it is called (each time a credential is given: a service that was not found, or could
+    not be asked for, is looked for again): :data:`DEFAULT_CREDD` for the one the bindings find
+    for this machine, ``None`` if there is none, which the ``credential`` request says."""
     htcondor2, classad2 = bindings
     for line in stdin:
         answer: Any
@@ -121,11 +122,10 @@ def serve(
                 )
                 answer = {key: _value(result.eval(key), classad2) for key in result}
             elif op == "credential":
-                if credd is None or isinstance(credd, Exception):
-                    raise LookupError(
-                        "the credential service of the schedd was not found: %s" % credd
-                    )
-                service = htcondor2.Credd() if credd is DEFAULT_CREDD else htcondor2.Credd(credd)
+                where = credd() if callable(credd) else credd
+                if where is None:
+                    raise LookupError("the credential service of the schedd was not found")
+                service = htcondor2.Credd() if where is DEFAULT_CREDD else htcondor2.Credd(where)
                 service.add_user_cred(htcondor2.CredType.Kerberos, None)
                 answer = True
             else:
@@ -139,7 +139,8 @@ def serve(
 
 def main(argv: list[str]) -> int:
     """``_htcondor_client.py PARENT SETTINGS``: ``SETTINGS`` is JSON with the ``schedd`` (a name, or
-    ``null`` for the pool's default) and ``pool`` (a collector, or ``null``) to reach."""
+    ``null`` for the pool's default) and ``pool`` (a collector, or ``null``) to reach, and ``own``:
+    whether the schedd is this machine's own, whatever name a first helper found for it."""
     _die_with_parent(int(argv[0]))
     settings = json.loads(argv[1])
     stdout = sys.stdout
@@ -166,14 +167,6 @@ def main(argv: list[str]) -> int:
         name = located.get("Name") or wanted
         if not name:
             raise LookupError("the schedd reached has no name to find it by again")
-        # the credential service of that schedd, not this machine's default one; one that is
-        # not found is said when the credential is given: queries and removals need none
-        try:
-            credd = collector.locate(htcondor2.DaemonType.Credd, name)
-            if credd is None and not (wanted or pool):
-                credd = DEFAULT_CREDD  # this machine's schedd: this machine's credd
-        except Exception as exc:
-            credd = exc
     except Exception as exc:
         stdout.write(
             json.dumps({"error": "no schedd reached: %s: %s" % (type(exc).__name__, exc)}) + "\n"
@@ -182,6 +175,16 @@ def main(argv: list[str]) -> int:
         return 3
     stdout.write(json.dumps({"ok": {"schedd": name}}) + "\n")
     stdout.flush()
+
+    def credd() -> Any:
+        """The credential service of the schedd reached, not this machine's default one,
+        unless the schedd is this machine's own (none asked for by name or pool) and has none
+        of its name."""
+        found = collector.locate(htcondor2.DaemonType.Credd, name)
+        if found is None and settings.get("own"):
+            return DEFAULT_CREDD
+        return found
+
     serve((htcondor2, classad2), schedd, sys.stdin, stdout, credd)
     return 0
 

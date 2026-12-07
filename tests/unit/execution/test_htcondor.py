@@ -465,7 +465,8 @@ def test_the_owner_s_live_jobs_come_from_the_queue_and_an_attempt_from_both(
     helper.answers["submit"] = [SchedulerError("no answer")]
     with pytest.raises(SchedulerError):
         jobs.submit(request(tmp_path))  # it may have made its job all the same
-    being_removed = {**ad(3, RemoveReason="k4opt: given up"), "ClusterId": 10}
+    wall = "Job removed by SYSTEM_PERIODIC_REMOVE due to wall time exceeded allowed max."
+    being_removed = {**ad(3, RemoveReason=wall), "ClusterId": 10}
     helper.answers["query"] = [
         [ad(2), {**ad(4, ExitCode=0), "ClusterId": 11}, being_removed],
         [],
@@ -474,7 +475,7 @@ def test_the_owner_s_live_jobs_come_from_the_queue_and_an_attempt_from_both(
     # removed job stayed listed for a second while find() already said there was none)
     live = jobs.find(TAGS.owner)
     assert [job.id for job in live] == ["12.0", "10.0"]
-    assert all(job.state is JobState.RUNNING for job in live)
+    assert all(job.state is JobState.RUNNING and job.exceeded is None for job in live)
     helper.answers["history"] = [[ad(4, ExitCode=0)]]
     (found,) = jobs.find(TAGS.owner, TAGS.attempt)
     assert found.state is JobState.ENDED
@@ -820,9 +821,13 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     assert said[5] == {"ok": True}
     assert fake.credentials == [{"MyAddress": "the-schedd's-credd"}]  # never another credd
     assert len(said) == 6  # nothing after quit
+
     # a schedd asked for by name whose credential service is not found: said, never given to
     # this machine's instead; and nothing else of the helper needs it
-    for missing in (None, LookupError("no collector")):
+    def unreachable() -> Any:
+        raise LookupError("no collector")
+
+    for missing in (None, lambda: None, unreachable):
         out = io.StringIO()
         asked = [{"op": "credential"}, {"op": "query", "constraint": "x", "projection": []}]
         client.serve(
@@ -833,7 +838,7 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
             missing,
         )
         first, second = (json.loads(line) for line in out.getvalue().splitlines())
-        assert "credential service of the schedd was not found" in first["error"]
+        assert "not found" in first["error"] or "no collector" in first["error"]
         assert "ok" in second
     assert len(fake.credentials) == 1
     out = io.StringIO()
@@ -845,6 +850,27 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
         client.DEFAULT_CREDD,
     )
     assert fake.credentials[-1] == "this machine's"
+    # found again each time it is used: a service that could not be asked for once is no
+    # failure of every later submission (it used to be kept for the helper's life)
+    answers: list[Any] = [LookupError("the collector timed out"), {"MyAddress": "back"}]
+
+    def found() -> Any:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    out = io.StringIO()
+    client.serve(
+        (fake.htcondor2, fake.classad2),
+        fake.schedd,
+        io.StringIO((json.dumps({"op": "credential"}) + "\n") * 2),
+        out,
+        found,
+    )
+    first, second = (json.loads(line) for line in out.getvalue().splitlines())
+    assert "timed out" in first["error"] and second == {"ok": True}
+    assert fake.credentials[-1] == {"MyAddress": "back"}
     assert fake.submitted == [{"executable": "/bin/true"}]
 
 
@@ -855,8 +881,11 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
         ({"schedd": None, "pool": "other-pool"}, "schedd-of-other-pool"),
         # this machine's: by the name the collector knows it by, which its configuration
         # (SCHEDD_HOST, here another spelling) need not be, and may not say at all
-        ({"schedd": None, "pool": None}, "schedd-of-None"),
+        ({"schedd": None, "pool": None, "own": True}, "schedd-of-None"),
         ({"schedd": "known", "pool": None}, "advertised-as-known"),
+        # a later helper of this machine's own schedd, asked for by the name the first found
+        ({"schedd": "known", "pool": None, "own": True, "credd": None}, "advertised-as-known"),
+        ({"schedd": "known", "pool": None, "credd": None}, "advertised-as-known"),
     ],
 )
 def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
@@ -874,7 +903,7 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
         def locate(self, kind: Any, name: str | None = None) -> Any:
             if kind == "credd":
                 credds.append(name)
-                return {"MyAddress": f"credd-of-{name}"}
+                return {"MyAddress": f"credd-of-{name}"} if "credd" not in settings else None
             if name == "known":
                 return {"Name": "advertised-as-known"}
             if name is not None:
@@ -906,8 +935,16 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
     client.main([str(os.getpid()), json.dumps(settings)])
     assert says in capsys.readouterr().out
     if "knows no schedd" not in says:  # the credential service of the schedd reached, by name
+        (find,) = served
+        assert credds == []  # looked for when a credential is given, not before
+        where = find()
         assert credds == [says]
-        assert served == [{"MyAddress": f"credd-of-{says}"}]
+        if "credd" not in settings:
+            assert where == {"MyAddress": f"credd-of-{says}"}
+        elif settings.get("own"):  # none of its name: this machine's own schedd has this machine's
+            assert where is client.DEFAULT_CREDD
+        else:  # a schedd asked for by name: never this machine's in its place
+            assert where is None
 
 
 def test_the_helper_is_python_3_9() -> None:

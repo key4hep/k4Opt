@@ -1490,3 +1490,84 @@ def test_nothing_is_removed_in_a_look_whose_search_failed(
     system.down = False
     clock.now += 10.0
     assert backend._poll() == [] and "77" in system.removed
+
+
+def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_too(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # never found for its grace: lost, and its coordinator may never hear of it (its candidate
+    # stopped in the same look). The backend gives it up itself, as the loss it is, and says so
+    # at cleanup if it could not; only a cancelled one used to be
+    backend, system, clock = scripted
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    backend.submit(_attempt(1), Observations())
+    lost: list[Any] = []
+    for _ in range(4):
+        clock.now += 10.0
+        lost += backend._poll()
+    ((_, error, _),) = lost
+    assert "was never found" in str(error)
+    attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    fence = json.loads((attempts / f"{1:016x}.outcome.json").read_text())
+    assert fence["abandoned"]["message"] == str(error)  # what the coordinator would write
+    backend.disown()
+    backend.own(OWNER)
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(_batch, "abandon", failing)
+    for _ in range(4):
+        clock.now += 10.0
+        backend._poll()
+    with pytest.raises(RunError, match=rf"may still appear and run.*attempt {2:016x}"):
+        backend.disown()
+
+
+def test_a_search_or_a_removal_that_failed_ends_what_is_asked_until_the_next_look(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    backend, system, clock = scripted
+    # a cancel whose search of the owner's jobs fails asks for no removal after it
+    handle = backend.submit(_attempt(1), Observations())
+    backend._sweep.add("0" * 16)
+    backend._swept = 0.0
+    system.down = True
+    system.asked.clear()
+    backend.cancel([handle])
+    assert [call for call, _ in system.asked] == ["find"]
+    # a look whose removal fails submits nothing that was deferred
+    system.down = False
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())  # no answer: the next is deferred
+    backend.submit(_attempt(3), Observations())
+    system.submit = submit  # type: ignore[method-assign]
+    remove = system.remove
+
+    def failing(ids: Any) -> None:
+        system.asked.append(("remove", sorted(ids)))
+        raise _batch.SchedulerError("the batch system cannot be reached")
+
+    system.remove = failing  # type: ignore[method-assign]
+    backend._sweep.clear()
+    system.asked.clear()
+    clock.now += 10.0
+    backend._poll()
+    assert "submit" not in [call for call, _ in system.asked] and len(system.requests) == 1
+    # closing asks again, whatever the last look could not reach
+    system.remove = remove  # type: ignore[method-assign]
+    system.asked.clear()
+    backend.close()
+    assert system.count("remove") == 1

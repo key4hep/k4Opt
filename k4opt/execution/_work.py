@@ -354,9 +354,16 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
             gone.add(made.artifact.path)
         elif look == "changed":
             changed.append(artifact.ref)
-    for name, path in _inputs(spec, root).items():
-        if path not in gone and not exists(path):
-            missing.append(f"its input {name} ({path})")
+    given = {f"its input {name}": path for name, path in _inputs(spec, root).items()}
+    for role, items in spec.roles.items():  # what each role of a combined evaluator reads
+        for item in items:
+            for name, artifact in item.artifacts.items():
+                given[f"its input {role}/{name}"] = local_artifact(artifact, root).path
+    looked: set[Path] = set()
+    for name, path in given.items():
+        if path not in gone and path not in looked and not exists(path):
+            missing.append(f"{name} ({path})")
+        looked.add(path)
     return missing, changed
 
 
@@ -692,6 +699,20 @@ def _roles(spec: TaskSpec, root: Path | None) -> dict[str, tuple[RoleInput, ...]
     }
 
 
+def _unless_gone(path: Path) -> None:
+    """Raise an :class:`~k4opt.execution.errors.InfrastructureLossError` if ``path``, a file an
+    evaluation reads (there when its look began), is not there now: a reader that failed on a
+    file that went as it read says nothing of the file."""
+    try:
+        there = exists(path)
+    except OSError as exc:
+        raise InfrastructureLossError(
+            f"{path} cannot be looked at now: {exc.strerror or exc}"
+        ) from None
+    if not there:
+        raise InfrastructureLossError(f"{path} is not there where it is read")
+
+
 def collection_error(
     evaluator: object,
     request: EvaluationRequest,
@@ -729,6 +750,7 @@ def collection_error(
         try:
             available = inspected(path, available_collections, sha256)
         except EvaluationFailed as exc:
+            _unless_gone(path)
             available = str(exc)
         if len(listed) >= _LISTED:  # earlier candidates' files, named nowhere any more
             del listed[next(iter(listed))]
@@ -743,6 +765,7 @@ def collection_error(
     try:
         types = inspected(path, lambda file: collection_types(file, names.values()), sha256)
     except EvaluationFailed as exc:
+        _unless_gone(path)
         return str(exc)
     for role, collection in declared.items():
         name, held = names[role], types.get(names[role])

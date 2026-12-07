@@ -585,7 +585,15 @@ class HTCondorJobs:
                     "-I",
                     str(CLIENT),
                     str(os.getpid()),
-                    json.dumps({"schedd": self._schedd, "pool": settings.pool}),
+                    json.dumps(
+                        {
+                            "schedd": self._schedd,
+                            "pool": settings.pool,
+                            # this machine's own schedd, by whatever name the first helper
+                            # found it: its credential service may be this machine's too
+                            "own": settings.schedd is None and settings.pool is None,
+                        }
+                    ),
                 ],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,

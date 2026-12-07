@@ -1611,3 +1611,69 @@ def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
     # and the stage that would read them ends as a loss, before it runs anything
     with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
         _work._stage(None, spec, run, seen, 0.0)  # type: ignore[arg-type]
+
+
+def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: Path) -> None:
+    # read by the evaluator's own reader, by k4opt's look at its collections, or as the file of
+    # a role of a combined evaluator: not there where it is read is the filesystem's, whether
+    # a task made the file or it was supplied, and whether or not it is seen again afterwards
+    from k4opt.evaluation import Artifact, EvaluationFailed, EvaluationRequest, RoleInput
+    from k4opt.evaluation.errors import FileUnread
+    from k4opt.execution import _work
+    from k4opt.execution._files import unless_read_lost
+    from k4opt.execution._tasks import Observations, TaskSpec
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import evaluator_task
+
+    gone = tmp_path / "events.root"
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        unless_read_lost(FileUnread("cannot open", path=gone), "gamma/eval", {gone: "0" * 64})
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        unless_read_lost(FileUnread("cannot open", path=gone), "gamma/eval", {})  # supplied
+
+    # k4opt's own look: the file is there when it begins, and goes as its collections are read
+    supplied = tmp_path / "supplied.root"
+    supplied.write_bytes(b"events")
+
+    class Reading:
+        stage = "simulation"
+        collections = {"hits": object()}
+
+    def vanishing(path: Path, read: Any, sha256: str | None = None) -> Any:
+        supplied.unlink()
+        raise EvaluationFailed("cannot open the file")
+
+    request = EvaluationRequest.__new__(EvaluationRequest)
+    object.__setattr__(request, "inputs", {"simulation": supplied})
+    object.__setattr__(request, "collections", {"hits": "ECalBarrelCollection"})
+    patched = pytest.MonkeyPatch()
+    patched.setattr(_work, "inspected", vanishing)
+    patched.setattr(_work, "declared_collections", lambda evaluator: {"hits": object()})
+    try:
+        listed: dict[Any, Any] = {}
+        with pytest.raises(InfrastructureLossError, match="not there where it is read"):
+            _work.collection_error(Reading(), request, listed, {})
+        assert listed == {}  # nothing kept of a look that says nothing
+    finally:
+        patched.undo()
+
+    # the files of the roles of a combined evaluator are what it is given to read
+    role_file = tmp_path / "run" / "sim.root"
+    role_file.parent.mkdir()
+    role_file.write_bytes(b"events")
+    item = RoleInput.__new__(RoleInput)
+    object.__setattr__(
+        item,
+        "artifacts",
+        {"events": Artifact("gamma/simulation#events", Path("sim.root"), 6, None)},
+    )
+    spec = TaskSpec(
+        "w",
+        Planned(evaluator_task("combined"), (), "evaluators/combined"),
+        attempt="0" * 16,
+        roles={"signal": (item,)},
+    )
+    assert _work.reads(spec, tmp_path / "run", Observations()) == ([], [])
+    role_file.unlink()
+    missing, changed = _work.reads(spec, tmp_path / "run", Observations())
+    assert missing == [f"its input signal/events ({role_file})"] and changed == []
