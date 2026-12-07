@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from k4opt import __version__
+from k4opt.errors import realpath
 from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
@@ -29,8 +30,10 @@ from k4opt.software import Software
 
 
 def _relative(path: Path, run_dir: Path) -> str:
-    """How the record names ``path``, a file in the run directory ``run_dir``: relative to it."""
-    return path.resolve().relative_to(run_dir.resolve()).as_posix()
+    """How the record names ``path``, a file in the run directory ``run_dir``: relative to it.
+    Raises the :class:`OSError` of a link that cannot be read now, which would leave the path
+    unresolved."""
+    return Path(realpath(path)).relative_to(realpath(run_dir)).as_posix()
 
 
 def _artifact(artifact: Artifact, run_dir: Path) -> dict[str, object]:

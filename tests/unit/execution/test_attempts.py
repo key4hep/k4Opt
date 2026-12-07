@@ -578,6 +578,33 @@ def test_a_file_that_leads_into_another_attempt_is_refused(tmp_path: Path) -> No
         check_resolved(outcome, STAGE_SPEC, tmp_path)
 
 
+def test_a_link_the_filesystem_cannot_read_is_a_loss_never_a_file_that_leads_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the workspace is reached through a link (/eos/user/... from one's home): a link that
+    # cannot be read now left the path unresolved, and the attempt's directory "led" elsewhere,
+    # which ended its candidate's trial for good
+    real = tmp_path / "real"
+    own = real / DIRECTORY / "attempts" / ("a" * 16)
+    own.mkdir(parents=True)
+    (own / "ddsim.out").write_text("")
+    (own / "events.edm4hep.root").write_bytes(b"its events")
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    outcome = stage_outcome()
+    check_resolved(outcome, STAGE_SPEC, alias)
+    lstat = os.lstat
+
+    def failing(path: Any, *args: Any, **more: Any) -> Any:
+        if os.fspath(path) == str(alias):
+            raise OSError(errno.EIO, "Input/output error", os.fspath(path))
+        return lstat(path, *args, **more)
+
+    monkeypatch.setattr(os, "lstat", failing)
+    with pytest.raises(InfrastructureLossError, match="Input/output error"):
+        check_resolved(outcome, STAGE_SPEC, alias)
+
+
 def test_a_task_writes_in_its_attempt_s_own_directory() -> None:
     attempt = new_attempt()
     spec = TaskSpec("w", Task(STAGE, (GEOMETRY,), DIRECTORY), attempt=attempt)

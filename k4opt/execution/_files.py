@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from k4opt.errors import is_io_failure
+from k4opt.errors import is_dir, is_io_failure
 from k4opt.evaluation import (
     Artifact,
     EvaluationContractError,
@@ -137,7 +137,7 @@ def _tree_stats(root: Path) -> dict[str, Stat]:
         for name in names:
             path = Path(directory, name)
             stat = _stat(path)  # none for a link to nothing
-            if stat is not None and not path.is_dir():
+            if stat is not None and not is_dir(path):
                 stats[path.relative_to(root).as_posix()] = stat
     return dict(sorted(stats.items()))
 

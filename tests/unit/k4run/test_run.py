@@ -133,6 +133,7 @@ def test_a_job_that_fails_says_why(
     install_k4run(monkeypatch, **told)
     done = run(job, sim, tmp_path / "reco")
     assert done.error is not None and message in done.error
+    assert not done.infrastructure  # the job's, as it would be again: never evaluated again
     if "stderr" in told:
         assert "Pandora: cannot open settings" in done.error
     assert "stdout" in done.files and "command" in done.files

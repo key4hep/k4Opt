@@ -98,6 +98,7 @@ from k4opt.optimization._study import (
     INNER_NAME,
     STUDY_NAME,
     inner_directory,
+    looked,
     new_document,
     now,
     read_study,
@@ -121,7 +122,7 @@ from k4opt.optimization._trials import (
     told_proposed,
     unscore,
 )
-from k4opt.optimization.errors import OptimizationError
+from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.problem.plan import Kind, judged_plan
 from k4opt.record import SUMMARY_NAME, unverified_edits
 
@@ -191,7 +192,7 @@ def open_ledger(
     try:
         return LedgerWriter.open(directory, study, strategy)
     except NotSetUpError:
-        if trial_directories(directory) or (directory / INNER_NAME).exists():
+        if trial_directories(directory) or looked(directory / INNER_NAME, exists):
             raise OptimizationError(
                 f"{directory} has trials, but no ledger that holds them; the study cannot go on "
                 "without it"
@@ -234,7 +235,7 @@ def read_study_ledger(directory: Path, document: Mapping[str, Any]) -> Ledger | 
     try:
         return read_ledger(directory, document["id"], strategy_digest(document["strategy"]))
     except NotSetUpError:
-        if trial_directories(directory) or (directory / INNER_NAME).exists():
+        if trial_directories(directory) or looked(directory / INNER_NAME, exists):
             raise OptimizationError(
                 f"{directory} has trials, but no ledger that holds them; the study cannot go on "
                 "without it"
@@ -402,7 +403,10 @@ class Tree:
         for entry in [] if ledger is None else ledger.entries:
             if not entry.running:
                 continue
-            if (directory / trial_directory(entry.number) / SUMMARY_NAME).is_file():
+            record = directory / trial_directory(entry.number) / SUMMARY_NAME
+            # one that cannot be looked at now is neither kept nor evaluated again: no resume
+            # until it can (evaluated again, it would find its record and end as an error)
+            if looked(record, error=RecordUnavailable):
                 # kept with its record once the session began (recover): checked as it will be,
                 # in number order, each against the others too
                 checked_record(directory, document, scope, entry, recovered)
@@ -448,7 +452,7 @@ class Tree:
         study_id = inner_id(document["id"], number)
         optimization = document["optimization"]
         directory = inner_directory(directory, number)
-        if (directory / STUDY_NAME).is_file():
+        if looked(directory / STUDY_NAME):
             document = read_study(directory)
             if document["id"] != study_id:
                 raise OptimizationError(

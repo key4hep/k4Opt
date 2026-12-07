@@ -748,10 +748,17 @@ class EvaluationSession:
                 raise RunError(f"reuse {os.fspath(given)}: {path} is no directory")
             if not resumed:
                 runs += run_directories(path)
-            elif is_run(path / SUMMARY_NAME):
-                runs.append(path)
             else:
-                raise RunError(f"{path} holds no record of a trial of the study it resumes")
+                try:  # a trial the study kept with its record: no "none" from a failing look
+                    held = is_run(path / SUMMARY_NAME, strict=True)
+                except OSError as exc:
+                    raise RunError(
+                        f"the record in {path} cannot be looked at now ({exc.strerror or exc}); "
+                        "resume once it can"
+                    ) from exc
+                if not held:
+                    raise RunError(f"{path} holds no record of a trial of the study it resumes")
+                runs.append(path)
         if resumed:
             local = self._baseline.software.local
             inputs, looked, made = _study_inputs(runs, local)

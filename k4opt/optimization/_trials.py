@@ -48,7 +48,7 @@ from k4opt.optimization._proposal import Feedback, Proposal, Strategy
 from k4opt.optimization._read import trial_result
 from k4opt.optimization._results import TrialResult, record_of
 from k4opt.optimization._scope import StudyScope
-from k4opt.optimization._study import trial_directories, trial_directory
+from k4opt.optimization._study import looked, trial_directories, trial_directory
 from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.record import SUMMARY_NAME, Assessment
 
@@ -511,7 +511,7 @@ def recover(study: OpenStudy, results: list[TrialResult], progress: Progress) ->
     study."""
     results = list(results)
     for entry in study.ledger.ledger.entries:
-        if entry.running and study.record(entry.number).is_file():
+        if entry.running and looked(study.record(entry.number), error=RecordUnavailable):
             results[entry.number] = report(study, entry.number)
             progress(results[entry.number])
     return results

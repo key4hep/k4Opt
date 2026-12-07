@@ -71,7 +71,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from k4opt.errors import K4OptError, exists, make_dirs
+from k4opt.errors import K4OptError, exists, make_dirs, realpath
 from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RefusedError, RemoteTraceback, TaskError
@@ -642,17 +642,27 @@ def check_resolved(outcome: TaskOutcome, spec: TaskSpec, root: Path) -> None:
     workspace ``root`` is the attempt's, not a link to another, and every file ``outcome`` names
     lies in it where its links lead: a link in the attempt's directory to a file of another
     attempt is refused as a file named there would be. A workspace below a symlinked directory
-    is followed alike on both sides."""
+    is followed alike on both sides. A link the filesystem cannot read now says nothing of where
+    it leads: :class:`~k4opt.execution.errors.InfrastructureLossError`."""
     label = spec.task.id.label
     own, directory, attempt = spec.own, spec.task.directory, spec.attempt
     assert own is not None
     assert directory is not None
     assert attempt is not None
-    real = Path(os.path.realpath(root / own))
-    if real != Path(os.path.realpath(root / directory / ATTEMPTS)) / attempt:
+
+    def leads(path: Path) -> Path:
+        try:
+            return Path(realpath(path))
+        except OSError as exc:
+            raise InfrastructureLossError(
+                f"{label}: where {path} leads cannot be said now ({exc.strerror or exc})"
+            ) from None
+
+    real = leads(root / own)
+    if real != leads(root / directory / ATTEMPTS) / attempt:
         raise RunError(f"{label}: its attempt's directory {root / own} leads to {real}")
     for what, path in _named(outcome, spec):
-        resolved = Path(os.path.realpath(root / path))
+        resolved = leads(root / path)
         if resolved == real or not resolved.is_relative_to(real):
             raise RunError(
                 f"{label}: its {what} {path} leads to {resolved}, outside its attempt's "

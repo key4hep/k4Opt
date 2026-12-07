@@ -11,10 +11,11 @@ that draws no random numbers through it). Pure: the text is read by the caller.
 from __future__ import annotations
 
 import ast
-import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+from k4opt.errors import realpath
 
 # a comment after the value has no quote, so the // of a URL in a text is never one
 _LINE = re.compile(r"(?P<key>[^\s=]+)\s*=\s*(?P<value>.*?);?(?:\s*//\s[^'\"]*)?\s*")
@@ -37,7 +38,7 @@ def properties(text: str) -> dict[str, object]:
 
 
 def _same(value: object, path: Path) -> bool:
-    return isinstance(value, str) and os.path.realpath(value) == os.path.realpath(path)
+    return isinstance(value, str) and realpath(value) == realpath(path)
 
 
 def _list_of(value: object, paths: Sequence[Path]) -> bool:

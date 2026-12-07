@@ -155,8 +155,9 @@ class Looks:
             ) -> Any:
                 if isinstance(path, str | os.PathLike):
                     text = os.fspath(path)
-                    at = _site()  # none for a look of the test's own
-                    if isinstance(text, str) and text.startswith(prefixes) and at != "?":
+                    # where it is taken, only for a path watched: the stack is walked for it
+                    at = _site() if isinstance(text, str) and text.startswith(prefixes) else "?"
+                    if at != "?":  # none for a look of the test's own, or of a path not watched
                         look = (label, _template(text, run), at)
                         if look not in self.seen:
                             self.seen.append(look)

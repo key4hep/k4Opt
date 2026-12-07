@@ -151,7 +151,8 @@ class Recipe:
 
     def write(self, directory: Path) -> Path:
         """The recipe's file in ``directory``, readable by its owner alone, written once
-        (``recipe-<sha256>.sh``): one already there with that name is that recipe."""
+        (``recipe-<the first 16 digits of its sha256>.sh``): one already there with that name is
+        that recipe."""
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = directory / f"recipe-{self.sha256[:16]}.sh"
         try:

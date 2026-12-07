@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
-from k4opt.errors import K4OptError, is_io_failure
+from k4opt.errors import K4OptError, is_file, is_io_failure
 from k4opt.jsonio import write_json
 
 LOG_TAIL = 15
@@ -149,7 +149,7 @@ class ProgramRun:
     def files(self) -> dict[str, Path]:
         """The existing files of the run, by role: ``stdout``, ``stderr`` and ``command``."""
         roles = {"stdout": self.stdout, "stderr": self.stderr, "command": self.command}
-        return {role: path for role, path in roles.items() if path.is_file()}
+        return {role: path for role, path in roles.items() if is_file(path)}
 
 
 def locate(name: str) -> Path | None:

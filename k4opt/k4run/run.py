@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from k4opt import program
-from k4opt.errors import XmlError, is_file, is_io_failure
+from k4opt.errors import XmlError, exists, is_file, is_io_failure, realpath
 from k4opt.frozen import Json
 from k4opt.k4run.command import check_options, k4run_arguments, map_keys, wiring
 from k4opt.k4run.errors import K4runError
@@ -97,7 +97,7 @@ def job_files(directory: Path) -> dict[str, Path]:
     found: dict[str, Path] = {}
 
     def walk(here: Path, relative: PurePosixPath, ancestors: frozenset[str]) -> None:
-        real = os.path.realpath(here)
+        real = realpath(here)
         if real in ancestors:
             raise K4runError(
                 f"{here} is a link to a directory it lies in ({real}): its files, and a copy of "
@@ -116,7 +116,7 @@ def job_files(directory: Path) -> dict[str, Path]:
                 walk(path, inner, ancestors | {real})
             elif entry.is_file(follow_symlinks=True):
                 found[inner.as_posix()] = path
-            elif entry.is_symlink() and not path.exists():
+            elif entry.is_symlink() and not exists(path):
                 raise K4runError(
                     f"{path} is a link to {os.readlink(path)}, which does not exist: a copy of "
                     "the directory cannot follow it; remove the link"
@@ -129,9 +129,16 @@ def job_files(directory: Path) -> dict[str, Path]:
 def _make_writable(root: Path) -> None:
     """Give the owner write permission throughout ``root``: a copy keeps the modes of its source,
     so a copy of a read-only tree (CVMFS) would not let the job write next to its own files."""
-    for path in [root, *root.rglob("*")]:
-        if not path.is_symlink():
-            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+    def refuse(error: OSError) -> None:  # a directory not listed would stay read-only
+        raise error
+
+    # each directory as it is entered (a link to one is not), and each file in it, not a link
+    for directory, _, files in os.walk(root, onerror=refuse):
+        for path in [directory, *(os.path.join(directory, name) for name in files)]:
+            mode = os.lstat(path).st_mode
+            if not stat.S_ISLNK(mode):
+                os.chmod(path, mode | stat.S_IWUSR)
 
 
 def _prepare(
@@ -293,7 +300,7 @@ def _placeholder_options(placeholder: Path) -> str:
     """k4opt's options file for a dry run: it writes ``placeholder``, an EDM4hep file of one empty
     event, before k4FWCore checks the input (it must exist, and a multithreaded job reads its
     first event to learn the collections), unless it exists."""
-    if placeholder.is_file():
+    if is_file(placeholder):
         return "# written by k4opt for a dry run, whose input of one empty event exists\n"
     return (
         "# written by k4opt for a dry run: an input of one empty event, which k4FWCore checks\n"
@@ -364,8 +371,8 @@ def reconstruct(
         run: program.ProgramRun | None = None,
         infrastructure: bool = False,
     ) -> ReconstructionRun:
-        present = {role: path for role, path in paths.items() if path.is_file()}
-        if output.is_file():
+        present = {role: path for role, path in paths.items() if is_file(path)}
+        if is_file(output):
             present["edm4hep"] = output
         if run is None:
             return ReconstructionRun(
@@ -441,7 +448,9 @@ def reconstruct(
             dumped = paths["joboptions"].read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             error = f"k4run finished but its resolved options cannot be read: {exc}"
-            infrastructure = True  # it ran: what it left cannot be read
+            # it ran, and what it left cannot be read now: the machine's; or Gaudi wrote no
+            # options, as it wrote no output: the job's
+            infrastructure = is_io_failure(exc)
         else:
             error = verify(
                 dumped,

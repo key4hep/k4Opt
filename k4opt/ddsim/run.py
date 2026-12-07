@@ -60,7 +60,7 @@ class SimulationRun:
             "command": self.command,
             "edm4hep": self.output,
         }
-        return {role: path for role, path in roles.items() if path.is_file()}
+        return {role: path for role, path in roles.items() if is_file(path)}
 
 
 def simulate(

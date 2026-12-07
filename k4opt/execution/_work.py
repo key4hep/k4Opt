@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from k4opt.errors import is_dir
 from k4opt.evaluation import (
     Artifact,
     CandidateRejected,
@@ -209,7 +210,7 @@ def _whatinputs(summary: Mapping[str, Json]) -> list[str]:
     reused (:meth:`k4opt.software.Footprint.changes`)."""
     undeclared = summary.get("undeclared")
     entries = undeclared.items() if isinstance(undeclared, Mapping) else ()
-    return [path for path, then in entries if then is None and not os.path.isdir(path)]
+    return [path for path, then in entries if then is None and not is_dir(path)]
 
 
 def _declared(provenance: Mapping[str, Json]) -> list[Path]:
@@ -245,7 +246,7 @@ def _geometry(
         return TaskOutcome(task, DONE), Observations()
     if work.given is not None:
         # every simulation of every sample reads these files: watched like what a stage made
-        tree = Tree.of(own) if own is not None and own.is_dir() else None
+        tree = Tree.of(own) if own is not None and is_dir(own) else None
         # an input the caller gave: named by its absolute path, even inside the workspace
         given = Path(os.path.abspath(work.given))
         outcome = TaskOutcome(task, DONE, output=given, elapsed_seconds=_since(began))
@@ -296,7 +297,7 @@ def _geometry(
         "candidate_externals": externals,
         "candidate_files": snapshot.manifest["added"],
     }
-    tree = Tree.of(own) if own.is_dir() else None
+    tree = Tree.of(own) if is_dir(own) else None
     outcome = TaskOutcome(
         task,
         DONE,

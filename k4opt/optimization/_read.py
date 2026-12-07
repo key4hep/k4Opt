@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from k4opt.errors import exists, is_dir
 from k4opt.frozen import freeze
 from k4opt.optimization._ledger import LEDGER_NAME, Entry, Ledger, NotSetUpError, read_ledger
 from k4opt.optimization._results import (
@@ -30,6 +31,7 @@ from k4opt.optimization._study import (
     INNER_NAME,
     STUDY_NAME,
     inner_directory,
+    looked,
     read_study,
     strategy_digest,
     trial_directories,
@@ -103,7 +105,7 @@ def trial_result(
             )
         return replace(result, recovered=recovered), warnings
     where = f"trial {number} is {kind}, but"
-    if kind in ("rejected", "malformed") and (own.exists() or own.is_symlink()):
+    if kind in ("rejected", "malformed") and looked(own, lambda path: exists(path, follow=False)):
         raise OptimizationError(
             f"{where} {own.name} exists, though nothing of its candidate is created"
         )
@@ -194,7 +196,9 @@ def results_of(
 
 def _ran(path: Path) -> bool:
     """Whether anything ran in the study directory ``path``, which may not exist."""
-    return path.is_dir() and bool(trial_directories(path) or (path / INNER_NAME).exists())
+    return looked(path, is_dir) and bool(
+        trial_directories(path) or looked(path / INNER_NAME, exists)
+    )
 
 
 def _with_inner(
@@ -212,7 +216,7 @@ def _with_inner(
     if result.status in ("malformed",):
         return result  # nothing was made of it
     path = inner_directory(directory, entry.number)
-    if (path / STUDY_NAME).is_file():
+    if looked(path / STUDY_NAME):
         try:
             inner = load(path)
         except NotSetUpError:
@@ -226,7 +230,7 @@ def _with_inner(
                 f"{inner.id!r}"
             )
         result = replace(result, inner=inner)
-    elif _ran(path) or (path / LEDGER_NAME).exists():
+    elif _ran(path) or looked(path / LEDGER_NAME, exists):
         raise OptimizationError(f"{path} holds a study's files, but no {STUDY_NAME}")
     held = result.inner is not None or result.record is not None or result.selected is not None
     if held or result.status == "unscored":
@@ -238,7 +242,7 @@ def load(directory: str | os.PathLike[str]) -> StudyResults:
     """The study in ``directory`` as its ledger and records hold it, read without changing
     anything; see :func:`k4opt.optimization.load_results`."""
     path = Path(os.path.abspath(Path(directory).expanduser()))
-    if not (path / STUDY_NAME).is_file():
+    if not looked(path / STUDY_NAME):
         raise OptimizationError(f"{path} is not a study directory: it holds no {STUDY_NAME}")
     document = read_study(path)
     scope = recorded_scope(document)
@@ -251,7 +255,7 @@ def trials_of(directory: str | os.PathLike[str]) -> int:
     directory with no study yet), read without checking its records: what a resume counts
     toward its total."""
     path = Path(os.path.abspath(Path(directory).expanduser()))
-    if not (path / STUDY_NAME).is_file():
+    if not looked(path / STUDY_NAME):
         return 0
     document = read_study(path)
     try:

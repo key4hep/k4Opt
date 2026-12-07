@@ -31,6 +31,7 @@ from k4opt.optimization._study import (
     STUDY_NAME,
     check_candidate_files,
     check_record,
+    looked,
     portable,
     trial_directory,
 )
@@ -505,7 +506,7 @@ def recorded(
             f"trial {number}: the ledger names a record at {reference.get('path')!r}, not "
             f"at {relative}"
         )
-    if not (directory / relative).is_file():
+    if not looked(directory / relative, error=RecordUnavailable):
         raise OptimizationError(
             f"{where} cannot be read (it is gone), though the ledger names it: nothing "
             "shows what the trial's values rest on"

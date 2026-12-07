@@ -9,12 +9,14 @@ import errno
 import json
 import os
 import socket
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from k4opt.errors import K4OptError
 from k4opt.optimization import OptimizationError
 from tests.support.studies import optimize_problem
 from tests.unit.optimization.conftest import (
@@ -276,6 +278,56 @@ def test_a_record_that_cannot_be_read_back_leaves_its_trial_running_and_is_kept_
     report = optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
     assert [t.status for t in report.trials] == ["valid"] and report.trials[0].recovered
     assert endings(output) == ["recorded"] and ledger(output).entries[0].lost == ()
+
+
+@pytest.mark.parametrize("site", ["_validate", "reuse", "recover"])
+def test_a_record_a_resume_cannot_look_at_leaves_its_trial_running_never_evaluated_again(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    losing: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    site: str,
+) -> None:
+    # a trial left running with its record: a resume that took a record it could not look at
+    # for none evaluated it again, found the record, and ended the trial with an error for good
+    # (or stopped, saying the trial holds no record). Each look a resume takes, failed in turn
+    problem, output = write_problem(), tmp_path / "s"
+    probe = losing({})
+    record = output / "trial-000000" / "summary.json"
+    read_bytes = Path.read_bytes
+
+    def unread(self: Path) -> bytes:
+        if self == record:
+            raise OSError(errno.EIO, "Input/output error")
+        return read_bytes(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", unread)
+        with pytest.raises(OptimizationError, match="left running"):
+            optimize_problem(problem, [probe], output, trials=1, seed=1)
+    assert endings(output) == [None] and record.is_file()
+    attempts = sorted(record.parent.rglob("*.outcome.json"))
+    stat, failed = os.stat, []
+
+    def failing(path: Any, *args: Any, **more: Any) -> Any:
+        if os.fspath(path) == str(record) and not failed:
+            frame = sys._getframe(1)
+            while frame is not None and frame.f_code.co_name != site:
+                frame = frame.f_back
+            if frame is not None:
+                failed.append(site)
+                raise OSError(errno.ESTALE, "Stale file handle", os.fspath(path))
+        return stat(path, *args, **more)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "stat", failing)
+        with pytest.raises(K4OptError, match="Stale file handle"):  # the study stops, as it was
+            optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
+    assert failed == [site] and endings(output) == [None]
+    report = optimize_problem(problem, [probe], output, trials=1, seed=1, resume=True)
+    assert [t.status for t in report.trials] == ["valid"] and report.trials[0].recovered
+    assert endings(output) == ["recorded"] and ledger(output).entries[0].lost == ()
+    assert sorted(record.parent.rglob("*.outcome.json")) == attempts  # never evaluated again
 
 
 def test_a_worker_of_this_machine_that_refuses_the_session_loses_its_task_never_its_trial(

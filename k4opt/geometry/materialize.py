@@ -404,7 +404,7 @@ def _publish(snapshot: Path, out: Path) -> None:
             raise MaterializationError(f"output {out} already exists; choose a new directory")
         if code not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
             raise OSError(code, os.strerror(code), str(out))
-    if os.path.lexists(out):
+    if exists(out, follow=False):
         raise MaterializationError(f"output {out} already exists; choose a new directory")
     os.rename(snapshot, out)
 

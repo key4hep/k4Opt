@@ -632,6 +632,12 @@ def _left(
             taken, seen = decode(held, spec)  # of this attempt, its files in its directory
         except InfrastructureLossError as spoiled:  # unreadable or incomplete: never taken
             return spoiled, Observations()
+        except FileNotFoundError as exc:  # there as it was written, gone as it is read
+            lost = InfrastructureLossError(
+                f"{task.id.label}: the outcome of attempt {spec.attempt} was there, and cannot "
+                f"be found now in {root / directory}: {exc.strerror or exc}"
+            )
+            return lost, Observations()
         failed = isinstance(taken, Exception)
         if failed != isinstance(ended, Exception) or (
             not failed and not same_outcome(held, encoded)

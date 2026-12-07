@@ -20,11 +20,12 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from k4opt.errors import is_file
 from k4opt.frozen import freeze, same_json, thaw
 from k4opt.jsonio import write_json
 from k4opt.optimization._identity import (
@@ -59,6 +60,20 @@ def inner_directory(directory: Path, number: int) -> Path:
     """The directory of the study of the level below that trial ``number`` of the study in
     ``directory`` stands for: beside the trial directories, each of them as any study keeps."""
     return directory / INNER_NAME / trial_directory(number)
+
+
+def looked(
+    path: Path,
+    look: Callable[[Path], bool] = is_file,
+    error: type[OptimizationError] = OptimizationError,
+) -> bool:
+    """What ``look`` (:func:`k4opt.errors.is_file`, ``is_dir`` or ``exists``) says of ``path``, a
+    file of a study by which what it holds is decided; ``error`` if the filesystem cannot say,
+    which pathlib would take for a path where nothing is."""
+    try:
+        return look(path)
+    except OSError as exc:
+        raise error(f"{path} cannot be looked at now ({exc.strerror or exc})") from None
 
 
 def trial_directories(directory: Path) -> list[str]:
@@ -267,7 +282,7 @@ def read_study(directory: Path) -> dict[str, Any]:
     """The ``study.json`` of ``directory``; raises :class:`OptimizationError` if there is none or
     it is not one this k4opt reads."""
     path = directory / STUDY_NAME
-    if not path.is_file():
+    if not looked(path):
         raise OptimizationError(
             f"{directory} holds no {STUDY_NAME}, so there is no study to resume; start one "
             "without --resume"
