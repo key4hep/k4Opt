@@ -17,6 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from k4opt.errors import make_dirs
 from k4opt.execution._baseline import (
     Baseline,
     candidate_added,
@@ -214,7 +215,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         },
     )
     try:
-        run_dir.mkdir(parents=True, exist_ok=True)  # a geometry that was not made made none
+        make_dirs(run_dir)  # a geometry that was not made made none
         write_json(run_dir / SUMMARY_NAME, summary)
     except OSError as exc:  # the filesystem's failure: the candidate has no record, no verdict
         raise UnfencedLossError(f"cannot write summary in {run_dir}: {exc}") from exc

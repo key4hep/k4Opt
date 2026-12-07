@@ -47,7 +47,7 @@ from k4opt.ddsim import (
     simulate,
     threads,
 )
-from k4opt.errors import XmlError, is_io_failure
+from k4opt.errors import XmlError, is_file, is_io_failure
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
 from k4opt.execution._files import inspected
@@ -129,7 +129,7 @@ def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
         pending_options=context.pending.get("simulation", ()),
     )
     for key, path in _option_files(context, stage.options).items():
-        if not path.is_file():
+        if not is_file(path):  # a filesystem that cannot say raises: no file that is not there
             raise EvaluationContractError(
                 f"{context.where('simulation')}.{key}: {path} is not a file"
             )
@@ -415,7 +415,7 @@ def check_stages(context: StageContext, *targets: str, provided: Collection[str]
     for name in plan:
         _RUNNERS[name].check(context, given)
     for name, _ in graph(targets, given):
-        if name in files and not files[name].is_file():
+        if name in files and not is_file(files[name]):
             raise EvaluationContractError(
                 f"{context.where(name)}.file: {files[name]} is not a file"
             )

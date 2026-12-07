@@ -25,7 +25,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, Literal
 
-from k4opt.errors import ConfigError
+from k4opt.errors import ConfigError, make_dirs
 from k4opt.execution import Activity, EvaluationSession, Implementations
 from k4opt.execution.batch import Batch
 from k4opt.frozen import same_json
@@ -307,7 +307,7 @@ def _run_study(
         if custom is not None:  # made before anything is created: a bad setting creates nothing
             made = open_strategy(chosen, scope, study=document["id"], custom=custom)
         try:
-            directory.mkdir(parents=True, exist_ok=True)
+            make_dirs(directory)
         except OSError as exc:
             raise OptimizationError(f"cannot create {directory}: {exc}") from exc
 

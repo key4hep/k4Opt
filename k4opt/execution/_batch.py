@@ -52,6 +52,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from k4opt.errors import make_dirs
 from k4opt.execution._backends import LEFT, Completion, Handle, InlineBackend, Left
 from k4opt.execution._instances import _Bound
 from k4opt.execution._job import (
@@ -238,7 +239,7 @@ class BatchBackend:
         attempts = root / directory / ATTEMPTS
         path = attempts / f"{spec.attempt}.job"
         try:
-            attempts.mkdir(parents=True, exist_ok=True)
+            make_dirs(attempts)
             write_job(path, Job(self._spec, spec, root, seen))  # kept before it may run
         except OSError as exc:
             # the run directory cannot be written: nothing was asked of the batch system, and

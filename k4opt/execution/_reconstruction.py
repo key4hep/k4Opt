@@ -19,6 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from k4opt import k4run
+from k4opt.errors import exists, is_dir, is_file
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
@@ -76,7 +77,7 @@ def _job_files(context: StageContext, stage: Stage) -> dict[str, Path]:
         found = {f"options[{index}]": path for index, path in enumerate(files)}
     for name, value in _data(context, stage).items():
         path = Path(value)
-        if path.is_dir():
+        if is_dir(path):
             found |= {f"data.{name}/{inner}": file for inner, file in k4run.job_files(path).items()}
         else:
             found[f"data.{name}"] = path
@@ -90,18 +91,19 @@ def _check_reconstruction(context: StageContext, provided: Collection[str]) -> N
         raise EvaluationContractError(f"{where}: the sample has no reconstruction to run")
     k4run.check_options(stage.options, context.pending.get("reconstruction", ()))
     files, directory = _job(context, stage)
-    if directory is not None and not directory.is_dir():
+    # a filesystem that cannot say raises, here and below: no file or directory that is not there
+    if directory is not None and not is_dir(directory):
         raw = str(stage.options[k4run.DIRECTORY])
         raise EvaluationContractError(
             f"{where}.directory: {directory} is not a directory{_variable_hint(context, raw)}"
         )
     for name, path in zip(k4run.options_files(stage.options), files, strict=True):
-        if not path.is_file():
+        if not is_file(path):
             within = f" in {directory}" if directory is not None else _variable_hint(context, name)
             raise EvaluationContractError(f"{where}.options: {path} is not a file{within}")
     written = k4run.data_arguments(stage.options)
     for name, value in _data(context, stage).items():
-        if not Path(value).exists():
+        if not exists(value):
             hint = _variable_hint(context, written[name])
             raise EvaluationContractError(
                 f"{where}.data.{name}: {value.rstrip('/')} is no file or directory{hint}"

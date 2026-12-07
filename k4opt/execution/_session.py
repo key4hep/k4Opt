@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
 
-from k4opt.errors import is_io_failure
+from k4opt.errors import is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
@@ -1068,10 +1068,13 @@ class EvaluationSession:
         # never inside the geometry it copies: refused before anything is made, an interrupted
         # evaluation's directory too
         source = self._baseline.problem.source.root
-        if request.again:
-            check_outside_source(source, run_dir / GEOMETRY.name)
-        else:
-            check_output_location(source, run_dir / GEOMETRY.name)
+        try:
+            if request.again:
+                check_outside_source(source, run_dir / GEOMETRY.name)
+            else:
+                check_output_location(source, run_dir / GEOMETRY.name)
+        except OSError as exc:  # whether it is there, or where it leads, cannot be said now
+            raise as_loss(exc, f"output {run_dir / GEOMETRY.name} cannot be looked at") from exc
         return _Run(
             Workspace(str(uuid.uuid4()), run_dir),
             prepared,
@@ -1292,21 +1295,16 @@ def _status(path: Path, *, follow: bool = False, refused: bool = False) -> os.st
 
 
 def _real(path: Path) -> Path:
-    """Where ``path`` leads, its links followed, as far as they lead (:func:`os.path.realpath`).
-    Raises :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem cannot
-    say (:func:`_status`), which :func:`os.path.realpath` takes for a path that leads nowhere
-    (``ALLOW_MISSING``, Python 3.13.4 and later, tells them apart)."""
+    """Where ``path`` leads, its links followed, as far as they lead
+    (:func:`k4opt.errors.realpath`). Raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` where the filesystem cannot say,
+    which :func:`os.path.realpath` takes for a path that leads nowhere."""
     try:
-        return Path(os.path.realpath(path, strict=_ALLOW_MISSING))
+        return Path(realpath(path))
     except OSError as exc:
-        if is_io_failure(exc):
-            raise InfrastructureLossError(
-                f"output {path} cannot be looked at: {exc.strerror or exc}"
-            ) from None
-        return Path(os.path.realpath(path))  # a link loop: as far as it leads
-
-
-_ALLOW_MISSING: bool = getattr(os.path, "ALLOW_MISSING", False)  # its own type, typed as strict
+        raise InfrastructureLossError(
+            f"output {path} cannot be looked at: {exc.strerror or exc}"
+        ) from None
 
 
 def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False) -> None:
@@ -1336,8 +1334,14 @@ def _check_output(run_dir: Path, under_way: Iterable[Path], again: bool = False)
     if here is not None and not left:
         raise RunError(f"output {run_dir} already exists; choose a new directory")
     for parent in real.parents:
-        held = parent / SUMMARY_NAME  # where others' directories refuse a look, none is there
-        if _status(held, follow=True, refused=True) is not None and is_run(held):
+        held = parent / SUMMARY_NAME
+        try:  # where others' directories refuse a look, none is there
+            recorded = is_run(held, strict=True)
+        except OSError as exc:
+            raise InfrastructureLossError(
+                f"output {held} cannot be looked at: {exc.strerror or exc}"
+            ) from None
+        if recorded:
             raise RunError(
                 f"output {run_dir} is inside {parent}, the run directory of a recorded "
                 "candidate; choose a directory outside it"

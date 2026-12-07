@@ -71,7 +71,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, make_dirs
 from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RefusedError, RemoteTraceback, TaskError
@@ -123,7 +123,7 @@ def claim(root: Path, directory: str, attempt: str) -> None:
     path = _entry(root, directory, attempt, ".claim")
     who = {"attempt": attempt, "host": socket.gethostname(), "pid": os.getpid(), "at": time.time()}
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(path.parent)
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
         raise ClaimedError(
@@ -152,7 +152,7 @@ def publish_outcome(root: Path, directory: str, attempt: str, outcome: Mapping[s
     another; its SHA-256. Raises :class:`FileExistsError` if the attempt has one already."""
     text = _text(outcome)
     path = _entry(root, directory, attempt, ".outcome.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    make_dirs(path.parent)
     publish(path, text)
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -217,7 +217,7 @@ def accept(
     SHA-256 of its outcome and the ``workspace`` (the evaluation) it ran for. The coordinator
     alone writes it, while it owns the run directory (:class:`Owner`)."""
     accepted = {"task": task.label, "attempt": attempt, "outcome": sha256, "workspace": workspace}
-    (root / directory).mkdir(parents=True, exist_ok=True)
+    make_dirs(root / directory)
     replace(root / directory / ACCEPTED, _text(accepted))
 
 

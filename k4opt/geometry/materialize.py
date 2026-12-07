@@ -27,7 +27,7 @@ from typing import Any
 
 from lxml import etree
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, exists, make_dirs, realpath
 from k4opt.geometry.discovery import Catalog
 from k4opt.geometry.errors import (
     GeometryIOError,
@@ -254,9 +254,11 @@ def _is_within(root: Path, path: Path) -> bool:
 
 def check_output_location(source_root: Path, output: str | os.PathLike[str]) -> Path:
     """Validate the requested output directory and return it as an absolute path: it does not
-    exist yet, and it is outside the source tree (:func:`check_outside_source`)."""
+    exist yet, and it is outside the source tree (:func:`check_outside_source`). Raises the
+    :class:`OSError` of a filesystem that cannot say (:func:`~k4opt.errors.is_io_failure`):
+    neither a directory that is there nor one inside the source."""
     out = Path(os.path.abspath(os.fspath(output)))
-    if out.exists() or out.is_symlink():
+    if exists(out, follow=False):  # a link to nothing too; one the filesystem cannot say raises
         raise MaterializationError(f"output {out} already exists; choose a new directory") from None
     return check_outside_source(source_root, out)
 
@@ -264,16 +266,16 @@ def check_output_location(source_root: Path, output: str | os.PathLike[str]) -> 
 def check_outside_source(source_root: Path, output: str | os.PathLike[str]) -> Path:
     """Raise :class:`MaterializationError` if the output directory ``output``, which may exist
     already, is or would be inside the source tree, where its symlinks lead included; return it
-    as an absolute path."""
+    as an absolute path. Raises the :class:`OSError` of a filesystem that cannot say."""
     out = Path(os.path.abspath(os.fspath(output)))
     if _is_within(source_root, out) or out == source_root:
         raise MaterializationError(f"output {out} lies inside the source tree {source_root}")
     ancestor = out  # itself, where it exists, else its nearest ancestor that does
-    while not ancestor.exists():
+    while not exists(ancestor):
         if ancestor.parent == ancestor:  # pragma: no cover - filesystem root always exists
             break
         ancestor = ancestor.parent
-    ancestor_real = Path(os.path.realpath(ancestor))
+    ancestor_real = Path(realpath(ancestor))
     if _is_within(source_root, ancestor_real):
         raise MaterializationError(
             f"output {out} resolves to a location inside the source tree {source_root}"
@@ -319,7 +321,7 @@ def materialize(
         )
 
     try:
-        out.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(out.parent)
         staging = Path(
             tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".k4opt-tmp", dir=out.parent)
         )
@@ -429,7 +431,7 @@ def _copy_closure(source_root: Path, snapshot: Path, files: Sequence[str]) -> No
     """Copy root-relative ``files`` into ``snapshot`` keeping the layout; symlinks are followed."""
     for rel in files:
         destination = snapshot / rel
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(destination.parent)
         shutil.copy2(source_root / rel, destination)
         # installed geometries are often read-only; the snapshot must stay editable
         destination.chmod(destination.stat().st_mode | stat.S_IWUSR)
@@ -457,7 +459,7 @@ def _link_aliases(snapshot: Path, aliases: Mapping[str, str]) -> None:
     """
     for alias, target in aliases.items():
         link = snapshot / alias
-        link.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(link.parent)
         os.symlink(os.path.relpath(snapshot / target, link.parent), link)
 
 

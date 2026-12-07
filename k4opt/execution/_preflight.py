@@ -36,7 +36,7 @@ from k4opt.execution._conditions import StageContext
 from k4opt.execution._instances import _check_unchanged
 from k4opt.execution._reconstruction import DryRuns, try_candidate
 from k4opt.execution._stages import check_stages
-from k4opt.execution.errors import InfrastructureLossError
+from k4opt.execution.errors import InfrastructureLossError, as_loss
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec
@@ -125,7 +125,13 @@ def _preflight(
     for sample, configured in contexts.items():
         targets = [task.id.name for task in plan.of(Kind.STAGE) if task.id.sample == sample]
         if targets:
-            check_stages(configured, *targets, provided=_supplied(binding, sample))
+            try:
+                check_stages(configured, *targets, provided=_supplied(binding, sample))
+            except OSError as exc:
+                # k4opt's look at the files the stages are given (an event file, an option's
+                # file, a reconstruction's job and data), not the problem's code: a filesystem
+                # that cannot say is no file that is missing
+                raise as_loss(exc, f"samples.{sample}: its stages cannot be checked") from exc
     entries = dict(evaluations(configuration.samples, configuration.evaluators))
     ids = {task.id for task in plan.tasks}
     planned = [(task, bound) for task, bound in binding.evaluations if task in ids]

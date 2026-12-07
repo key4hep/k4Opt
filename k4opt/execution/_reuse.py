@@ -55,13 +55,14 @@ depends on them says so.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_file, is_io_failure
 from k4opt.evaluation import Artifact
 from k4opt.execution._files import Made, Observed, snapshot
 from k4opt.frozen import FrozenMap, Json
@@ -324,14 +325,21 @@ def run_directories(directory: Path) -> list[Path]:
     return sorted(found)
 
 
-def is_run(path: Path) -> bool:
+def is_run(path: Path, *, strict: bool = False) -> bool:
     """Whether ``path`` is the summary of a k4opt run: a JSON object of its schema. A file of
-    that name that is not one (unreadable, another program's) makes no run directory."""
+    that name that is not one (unreadable, another program's) makes no run directory. With
+    ``strict``, the :class:`OSError` of a filesystem that cannot say is raised instead
+    (:func:`k4opt.errors.is_io_failure`; not a refusal, which a directory of someone else's
+    gives: none is there for whoever cannot look)."""
     try:
-        if not path.is_file():
+        if not (is_file(path) if strict else path.is_file()):
             return False
         data = json.loads(path.read_bytes())
-    except (OSError, ValueError):
+    except OSError as exc:
+        if strict and is_io_failure(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
+            raise
+        return False
+    except ValueError:
         return False
     return isinstance(data, Mapping) and data.get("schema") == SUMMARY_SCHEMA
 

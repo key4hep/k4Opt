@@ -62,6 +62,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from k4opt.errors import make_dirs
 from k4opt.execution import WAIT, EvaluationSession, Rejected, RunOutcome, RunRequest, Wait
 from k4opt.execution.errors import LostError, OwnedError, UnfencedLossError
 from k4opt.frozen import same_json
@@ -485,7 +486,7 @@ class Tree:
         directory, document = validated.directory, validated.document
         if validated.created:
             try:
-                directory.mkdir(parents=True, exist_ok=True)
+                make_dirs(directory)
             except OSError as exc:
                 raise OptimizationError(f"cannot create {directory}: {exc}") from exc
             write_study(directory, document)

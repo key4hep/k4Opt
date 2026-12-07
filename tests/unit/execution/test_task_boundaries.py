@@ -1034,25 +1034,29 @@ def test_whether_a_prepared_file_was_opened_unknown_where_it_ran_is_lost_never_f
 def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the evaluator returned, with its artifact: where the artifact leads cannot be looked at
-    # now. That ended its trial with an error; it is the filesystem's failure, after the call
-    from k4opt.evaluation import EvaluationResult
+    # the evaluator returned an artifact, a link that leads out of its directory; where it
+    # leads cannot be looked at now. Resolved leniently, the failure said nothing: the link was
+    # taken for the file, hashed and accepted. Resolved strictly, it is the filesystem's failure
+    from k4opt.evaluation import EvaluationContractError, EvaluationResult
     from k4opt.problem.plan import evaluator_task
 
     task = evaluator_task("plot", "gamma")
-    path = tmp_path / "histogram.json"
-    path.write_text("{}")
-    result = EvaluationResult.valid([], artifacts={"histogram": path})
-    resolve = Path.resolve
-
-    def failing(self: Path, strict: bool = False) -> Path:
-        if self == path:
-            raise OSError(errno.ESTALE, "Stale file handle", str(self))
-        return resolve(self, strict=strict)
-
-    monkeypatch.setattr(Path, "resolve", failing)
-    with pytest.raises(InfrastructureLossError, match="Stale file handle"):
-        _files.artifacts(task, result, tmp_path)
+    workdir, outside = tmp_path / "work", tmp_path / "outside.json"
+    workdir.mkdir()
+    outside.write_text("{}")
+    link = workdir / "histogram.json"
+    link.symlink_to(outside)
+    result = EvaluationResult.valid([], artifacts={"histogram": link})
+    with pytest.raises(EvaluationContractError, match="is not in its own directory"):
+        _files.artifacts(task, result, workdir)  # where it leads is said: not its own
+    with monkeypatch.context() as patched:
+        _failing_at(patched, link, OSError(errno.EIO, "Input/output error"), "lstat")
+        with pytest.raises(InfrastructureLossError, match="Input/output error"):
+            _files.artifacts(task, result, workdir)
+    link.unlink()
+    link.symlink_to(tmp_path / "nothing")  # a link to nothing is no file it made
+    with pytest.raises(EvaluationContractError, match="is no file it can read"):
+        _files.artifacts(task, result, workdir)
 
 
 @pytest.mark.parametrize("errno_", [errno.EIO, errno.ESTALE])

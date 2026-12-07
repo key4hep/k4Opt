@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from k4opt import jsonio
+from k4opt.errors import make_dirs
 from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
 from k4opt.publication.catalog import (
@@ -112,7 +113,7 @@ def publish(
         for withheld in public.withheld:
             (warn or (lambda message: None))(said_of_withheld(withheld))
     try:
-        directory.mkdir(parents=True, exist_ok=True)
+        make_dirs(directory)
     except OSError as exc:
         raise PublicationError(f"cannot make {directory}: {exc}") from exc
     with _locked(directory):
@@ -312,7 +313,7 @@ def _write_once(path: Path, data: bytes, written: list[Path] | None = None) -> N
     """``data`` at ``path``, written whole, and noted in ``written`` if it is new; a file there
     already must hold exactly ``data``."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_dirs(path.parent)
         jsonio.publish(path, data)
     except FileExistsError:
         pass

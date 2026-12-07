@@ -259,9 +259,10 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
                 "write it in"
             )
         try:
-            # where it leads, looked at by the filesystem too: one that fails it there fails
-            # k4opt's work after the evaluator returned, as reading the file would
-            own, resolved = workdir.resolve(), path.resolve()
+            # where it leads, strictly: a link that leads nowhere is no file it made, and a
+            # filesystem that fails to say where it leads fails k4opt's work after the evaluator
+            # returned, as reading the file would (resolved leniently, the failure said nothing)
+            own, resolved = workdir.resolve(strict=True), path.resolve(strict=True)
             if resolved == own or not resolved.is_relative_to(own):
                 raise EvaluationContractError(
                     f"{where}: artifact {name!r} ({path}) is not in its own directory "
@@ -269,7 +270,7 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
                 )
             made[name] = Made.file(task, name, resolved, hashed=True)
         except OSError as exc:
-            if exc.errno is not None and not isinstance(exc, _NOT_THERE):
+            if exc.errno is not None and is_io_failure(exc):
                 # there, and not read: the filesystem's failure, after the evaluator returned
                 raise InfrastructureLossError(
                     f"{where}: artifact {name!r} ({path}) cannot be read: {exc.strerror or exc}"
