@@ -4,6 +4,7 @@ directory durable (:func:`sync_directory`)."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -72,25 +73,28 @@ def publish(path: Path, text: str | bytes, private: bool = False) -> None:
             if exc.errno != errno.EIO or not _linked(staged, path, exc):
                 raise
     finally:
+        _discard(staged)
+
+
+def _discard(staged: Path) -> None:
+    """Remove the staged file, if it can be: one left behind is a hidden file nobody reads, and
+    never a reason to say that what was published, or replaced, was not."""
+    with contextlib.suppress(OSError):
         staged.unlink(missing_ok=True)
 
 
 def _linked(staged: Path, path: Path, error: OSError) -> bool:
     """Whether a link of ``staged`` to ``path`` that answered ``error`` (``EIO``) made it after
-    all: ``path`` is ``staged`` (the same file, or the same bytes). :class:`FileExistsError` if
-    ``path`` is another's: the link lost. ``error`` again if nothing can be said (``path`` is not
-    there, or cannot be looked at)."""
+    all: ``path`` is the very file ``staged`` is (EOS and AFS give both names of a hard link one
+    inode). :class:`FileExistsError` if ``path`` is any other file, whatever it holds: the link
+    lost, and equal bytes are another writer's all the same. ``error`` again if nothing can be
+    said (``path`` is not there, or cannot be looked at)."""
     try:
         made, ours = os.stat(path), os.stat(staged)
     except OSError:
         raise error from None
     if (made.st_dev, made.st_ino) == (ours.st_dev, ours.st_ino):
         return True
-    try:
-        if made.st_size == ours.st_size and path.read_bytes() == staged.read_bytes():
-            return True
-    except OSError:
-        raise error from None
     raise FileExistsError(errno.EEXIST, "published by another", str(path)) from error
 
 
@@ -108,7 +112,7 @@ def replace(path: Path, text: str | bytes, private: bool = False) -> None:
     try:
         os.replace(staged, path)
     finally:
-        staged.unlink(missing_ok=True)
+        _discard(staged)
 
 
 UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})

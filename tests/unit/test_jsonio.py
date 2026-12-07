@@ -191,3 +191,38 @@ def test_a_link_that_answers_eio_is_decided_by_what_is_there(
         jsonio.publish(tmp_path / "none", "mine\n")
     assert raised.value.errno == errno.EIO and not isinstance(raised.value, FileExistsError)
     assert sorted(path.name for path in tmp_path.iterdir()) == ["ours", "theirs"]
+
+
+def test_equal_bytes_of_another_writer_are_no_link_that_made_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # two writers of the same bytes: the one whose link answered EIO did not publish, whatever
+    # the file holds. It used to be told it had
+    import errno
+    import os
+
+    def eio(source: Any, destination: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    (tmp_path / "claim").write_text("same\n")
+    monkeypatch.setattr(os, "link", eio)
+    with pytest.raises(FileExistsError):
+        jsonio.publish(tmp_path / "claim", "same\n")
+
+
+def test_a_staged_file_that_cannot_be_removed_fails_nothing_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the link made it: the file is published, and a lock or a claim held, whatever becomes of
+    # the hidden file it was staged in
+    import errno
+
+    def stale(self: Path, missing_ok: bool = False) -> None:
+        raise OSError(errno.ESTALE, "Stale file handle")
+
+    monkeypatch.setattr(Path, "unlink", stale)
+    jsonio.publish(tmp_path / "lock", "held\n")
+    jsonio.replace(tmp_path / "state", "new\n")
+    monkeypatch.undo()
+    assert (tmp_path / "lock").read_text() == "held\n"
+    assert (tmp_path / "state").read_text() == "new\n"

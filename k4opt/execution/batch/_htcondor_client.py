@@ -48,7 +48,10 @@ def _die_with_parent(parent: int) -> None:
 
 def _value(value: Any, classad2: Any) -> Any:
     """A ClassAd value as JSON: a string, a number, a boolean, a list, or ``None`` for
-    ``undefined`` and ``error``."""
+    ``undefined`` and ``error`` (which the bindings give as members of an integer enumeration:
+    never to be taken for numbers)."""
+    if isinstance(value, classad2.Value):
+        return None
     if isinstance(value, (bool, int, float, str)) or value is None:
         return value
     if isinstance(value, (list, tuple)):
@@ -101,8 +104,9 @@ def serve(bindings: tuple[Any, Any], schedd: Any, stdin: IO[str], stdout: IO[str
                 )
                 answer = [_ad(ad, projection, classad2) for ad in ads]
             elif op == "remove":
+                # a reason is given as a pair with its code: the bindings drop a plain string
                 result = schedd.act(
-                    htcondor2.JobAction.Remove, list(request["ids"]), reason=request["reason"]
+                    htcondor2.JobAction.Remove, list(request["ids"]), (request["reason"], None)
                 )
                 answer = {key: _value(result.eval(key), classad2) for key in result}
             elif op == "credential":
@@ -131,19 +135,21 @@ def main(argv: list[str]) -> int:
         stdout.flush()
         return 2
     try:
-        if settings.get("schedd"):
-            collector = htcondor2.Collector(settings.get("pool"))
-            located = collector.locate(htcondor2.DaemonType.Schedd, settings["schedd"])
+        wanted, pool = settings.get("schedd"), settings.get("pool")
+        if wanted or pool:
+            # by name, or the one of the pool asked for: never this machine's default instead
+            collector = htcondor2.Collector(pool)
+            if wanted:
+                located = collector.locate(htcondor2.DaemonType.Schedd, wanted)
+            else:
+                located = collector.locate(htcondor2.DaemonType.Schedd)
+            if located is None:  # the bindings' answer for a name the collector does not know
+                raise LookupError("the collector knows no schedd %r" % (wanted or "of its own"))
             schedd = htcondor2.Schedd(located)
-            name = settings["schedd"]
+            name = wanted or located.get("Name")
         else:
             schedd = htcondor2.Schedd()
             name = htcondor2.param.get("SCHEDD_HOST") or htcondor2.param.get("SCHEDD_NAME")
-            if settings.get("pool") or not name:
-                collector = htcondor2.Collector(settings.get("pool"))
-                located = collector.locate(htcondor2.DaemonType.Schedd)
-                schedd = htcondor2.Schedd(located)
-                name = located.get("Name") or name
     except Exception as exc:
         stdout.write(
             json.dumps({"error": "no schedd reached: %s: %s" % (type(exc).__name__, exc)}) + "\n"

@@ -1327,3 +1327,69 @@ def test_the_jobs_under_way_are_counted_by_where_they_are(
     system.known["2"] = replace(system.known["2"], state=JobState.QUEUED)
     assert backend._poll() == []
     assert backend.counts() == {"queued": 2, "running": 2, "held": 0}
+
+
+def test_a_submission_that_takes_long_to_fail_still_defers_the_next(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a call may take the batch system's whole timeout, longer than the time between looks:
+    # the next submissions wait for a look from when it failed, not from when it was asked.
+    # They used to be asked at once, each taking as long, before anything was looked at
+    backend, system, clock = scripted
+    asked: list[str] = []
+
+    def slow(request: JobRequest) -> str:
+        asked.append(request.tags.attempt)
+        clock.now += 60.0  # six times the poll of 10 s
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = slow  # type: ignore[method-assign]
+    for number in range(1, 5):
+        backend.submit(_attempt(number), Observations())
+    assert asked == [_attempt(1).attempt]
+
+
+def test_several_submissions_without_an_answer_cost_one_failed_search_per_look(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # each search may take the whole timeout to fail: once one did, the others of the look
+    # are not asked. Each used to be
+    backend, system, clock = scripted
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    for number in range(1, 4):
+        backend.submit(_attempt(number), Observations())
+        clock.now += 10.0
+        backend._submit_deferred(clock.now, asking=True)
+    assert sum(1 for attempt in backend._attempts.values() if attempt.job is None) == 3
+    system.submit = submit  # type: ignore[method-assign]
+    system.down = True
+    system.asked.clear()
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked].count("find") == 1
+
+
+@pytest.mark.parametrize("scripted", [3 * 10**9], indirect=True)
+def test_a_task_evaluated_again_in_its_run_directory_keeps_asking_for_twice_the_memory(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    # the candidate is evaluated again after its retries ran out (a new workspace, the same
+    # run directory): its task asks for twice the memory from the start, as it had to
+    from k4opt.execution._tasks import Workspace
+
+    backend, system, _ = scripted
+    backend.submit(_attempt(1), Observations())
+    held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9}
+    system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
+    assert len(backend._poll()) == 1
+    backend.close_workspace("w")
+    backend.open(Workspace("again", tmp_path / "run"))
+    backend.submit(replace(_attempt(2), workspace="again"), Observations())
+    assert system.requests[-1].memory == 6 * 10**9
+    backend.open(Workspace("other", tmp_path / "other-run"))  # another candidate
+    backend.submit(replace(_attempt(3), workspace="other"), Observations())
+    assert system.requests[-1].memory == 3 * 10**9

@@ -817,9 +817,10 @@ class Tree:
                 f"{lost}; it is still to be evaluated: once the directory can be written again, "
                 "k4opt optimize --resume evaluates it"
             )
-        if isinstance(lost, ResourceLossError):
+        if isinstance(lost, ResourceLossError) and not lost.retry:
             # a limit of the batch system, which every new attempt would meet again: no verdict,
-            # and nothing to gain from evaluating it again before the profile was changed
+            # and nothing to gain from evaluating it again before the profile was changed (one
+            # whose next attempt asks for more is evaluated again, as any loss is)
             raise OptimizationError(
                 f"{name}: its evaluation went beyond a limit of the batch system: {lost}; it is "
                 "still to be evaluated: once the execution profile allows more, k4opt optimize "

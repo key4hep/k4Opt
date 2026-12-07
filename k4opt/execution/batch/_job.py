@@ -53,7 +53,7 @@ from k4opt.execution._backends import Left
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._worker import Session, SessionSpec
-from k4opt.execution.errors import RunError
+from k4opt.execution.errors import RunError, UnfencedLossError
 from k4opt.jsonio import publish
 from k4opt.program import unobservable
 
@@ -76,6 +76,11 @@ gives the attempt up and runs the task again."""
 SESSION_UNREAD = 7
 """The exit status of a job that could not read the session's file, or read another than its job
 file names: nothing of it ran, and it wrote no outcome."""
+
+UNCLAIMED = 8
+"""The exit status of a job that could not claim its attempt (the filesystem failed it): whether
+another execution holds the claim cannot be said, so nothing of it ran and it wrote no outcome,
+which is the claim holder's alone to write."""
 
 UNOBSERVABLE = 6
 """The exit status of :func:`probe` where the session's software is set up, but its stages
@@ -191,7 +196,25 @@ def run_job(path: Path) -> int:
         observed = Observations()
         try:
             backend.open(Workspace(spec.workspace, job.root))
-            backend.submit(spec, job.seen)  # claims the attempt before a worker is taken for it
+            try:
+                # claims the attempt before a worker is taken for it
+                backend.submit(spec, job.seen)
+            except UnfencedLossError as exc:
+                # not claimed, and not known to be another's: this execution holds nothing of
+                # the attempt, so it writes nothing of it either
+                print(f"attempt {attempt} of {directory}: {exc}", file=sys.stderr)
+                return UNCLAIMED
+            # given up while this execution read its session, before it claimed: the look
+            # that opened it is made again now that the claim is this execution's
+            try:
+                if has_outcome(job.root, directory, attempt):
+                    return FENCED
+            except OSError as exc:
+                print(
+                    f"attempt {attempt} of {directory}: cannot look for its outcome: {exc}",
+                    file=sys.stderr,
+                )
+                return UNSEEN
             while not (completions := backend.wait(_POLL)):
                 pass
             ((_, left, observed),) = completions

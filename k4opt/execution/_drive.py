@@ -582,7 +582,10 @@ def _retried(
         return None
     if not tried:
         return lost
-    return type(lost)(f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)")
+    said = f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)"
+    if isinstance(lost, ResourceLossError):  # whether another attempt may fit stays said
+        return ResourceLossError(said, retry=lost.retry)
+    return type(lost)(said)
 
 
 def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:

@@ -9,8 +9,8 @@ launcher took it over) goes to :attr:`HTCondorSettings.directory`, which the sch
 write (AFS at CERN, whose schedds refuse such files on EOS).
 
 k4opt reaches the schedd through a helper process (:mod:`k4opt.execution.batch._htcondor_client`)
-run by the Python that has HTCondor's own bindings (``/usr/bin/python3`` by default, as at CERN), in
-an
+run by the Python that has HTCondor's own bindings (``/usr/bin/python3`` by default, as at CERN),
+in an
 environment of its own: the Key4hep stack's libraries and Python never reach it, and k4opt does not
 need the bindings itself. Every call is bounded (:attr:`HTCondorSettings.timeout`): one that does
 not answer in time kills the helper, and the next call starts another, which reaches the same
@@ -80,6 +80,7 @@ REMOVED_BY = "k4opt"
 """How the reason of every removal k4opt asks for begins."""
 
 _MAX_ANSWER = 16 * 1024**2  # bytes of one answer of the helper
+_KEY = re.compile(r"(\+|MY\.)?[A-Za-z_][A-Za-z0-9_]*", re.IGNORECASE)  # a submit command's name
 _TAG = re.compile(r"[A-Za-z0-9._/+:=-]+")  # what a tag may hold: ids and labels, nothing to escape
 
 _PROJECTION = [
@@ -146,6 +147,8 @@ _PROTECTED = {
     "when_to_transfer_output",
     "maxretries",
     "max_retries",
+    "jobmaxretries",
+    "requirements",  # as an attribute: the submit command is the one way to add some
     "leavejobinqueue",
     "leave_in_queue",
     "hold",
@@ -214,13 +217,14 @@ def extras(submit: Mapping[str, str]) -> dict[str, str]:
         if not isinstance(key, str) or not isinstance(value, str):
             raise RunError(f"htcondor: submit: {key!r}: give each value as a string")
         name = key.strip()
+        if not _KEY.fullmatch(name):  # a name alone: no second command hidden after a newline
+            raise RunError(f"htcondor: submit: {key!r} is no name of a submit command")
         lower = name.lower()
         custom = lower.startswith("+") or lower.startswith("my.")
         attribute = lower[1:] if lower.startswith("+") else lower[3:] if custom else lower
-        if (
-            attribute in _PROTECTED
-            or attribute.startswith(_PROTECTED_PREFIXES)
-            or (not custom and lower not in _ALLOWED_COMMANDS)
+        allowed = not custom and lower in _ALLOWED_COMMANDS
+        if not allowed and (
+            not custom or attribute in _PROTECTED or attribute.startswith(_PROTECTED_PREFIXES)
         ):
             raise RunError(
                 f"htcondor: submit: {key!r} is not for a profile to set: k4opt sets what a job "
@@ -228,9 +232,10 @@ def extras(submit: Mapping[str, str]) -> dict[str, str]:
                 "may add custom attributes (+Name, MY.Name) and "
                 + ", ".join(sorted(_ALLOWED_COMMANDS))
             )
-        if "\n" in value:
+        if "\n" in value or "\r" in value:
             raise RunError(f"htcondor: submit: {key!r}: a value is one line")
-        checked["MY." + name[1:] if lower.startswith("+") else name] = value
+        # a command by its name as HTCondor writes it; an attribute as it was given
+        checked["MY." + name[1:] if lower.startswith("+") else name if custom else lower] = value
     return checked
 
 
@@ -241,15 +246,25 @@ def quoted(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def literal(text: str) -> str:
+    """``text`` as a submit description takes it to the letter: ``$`` begins a macro there
+    (``$(Cluster)``, ``$ENV(HOME)``), also inside quotes, and is written ``$(DOLLAR)``.
+    :class:`ValueError` for a newline, which would begin another command."""
+    if "\n" in text or "\r" in text:
+        raise ValueError(f"{text!r}: a value of an HTCondor job's description is one line")
+    return text.replace("$", "$(DOLLAR)")
+
+
 def arguments(argv: Collection[str]) -> str:
     """``argv`` in the quoted syntax of HTCondor's ``arguments`` command: the whole in double
-    quotes, each argument with a space or a quote in single quotes, quotes doubled.
-    :class:`ValueError` for an argument with a newline, which no job's arguments can hold."""
+    quotes, each argument with a space or a quote in single quotes, quotes doubled, and no
+    macro expanded (:func:`literal`). :class:`ValueError` for an argument with a newline, which
+    no job's arguments can hold."""
     words = []
     for arg in argv:
         if "\n" in arg or "\r" in arg:
             raise ValueError(f"{arg!r}: an argument of an HTCondor job holds no newline")
-        word = arg.replace('"', '""').replace("'", "''")
+        word = literal(arg).replace('"', '""').replace("'", "''")
         if not word or any(char in word for char in " \t'"):
             word = f"'{word}'"
         words.append(word)
@@ -259,6 +274,13 @@ def arguments(argv: Collection[str]) -> str:
 def _tag(value: str) -> str:
     if not _TAG.fullmatch(value):
         raise ValueError(f"{value!r} is no tag k4opt gives a job")
+    return value
+
+
+def _named(value: str) -> str:
+    """A tag that names a file or a directory of the job's logs: an id, no path."""
+    if "/" in _tag(value) or value.startswith("."):
+        raise ValueError(f"{value!r} is no id k4opt names a job's files by")
     return value
 
 
@@ -276,7 +298,10 @@ class HTCondorJobs:
         self._selector: selectors.DefaultSelector | None = None
         self._buffer = b""
         self._submitted: dict[str, float] = {}  # when each job, and each attempt, was submitted
-        self._credential = 0.0  # when the user's credential was last given to the schedd
+        self._tags: dict[str, JobTags] = {}  # what each job it submitted, or found, runs
+        self._born = time.time()  # no job it is asked about was submitted before
+        # when the user's credential was last given to the schedd (monotonic; never, at first)
+        self._credential = float("-inf")
 
     # what a manager says of itself
 
@@ -307,36 +332,51 @@ class HTCondorJobs:
 
     def submit(self, request: JobRequest) -> str:
         tags = request.tags
+        description = self.description(request)
+        try:  # where HTCondor writes what it keeps of the job
+            Path(description["initialdir"].replace("$(DOLLAR)", "$")).mkdir(
+                parents=True, exist_ok=True
+            )
+        except OSError as exc:  # nothing was asked of the schedd: no job of it can be there
+            raise SchedulerError(
+                f"the directory of the job's HTCondor logs cannot be made: {exc.strerror or exc} "
+                f"({exc.filename})"
+            ) from None
         self._submitted[f"attempt:{tags.attempt}"] = time.time()
-        if self.settings.credential and time.time() - self._credential > 3600:
+        if self.settings.credential and time.monotonic() - self._credential > 3600:
             self._call("credential", {})  # as condor_submit does, at most hourly
-            self._credential = time.time()
-        answer = self._call("submit", {"description": self.description(request)})
-        if not isinstance(answer, dict) or not isinstance(answer.get("cluster"), int):
+            self._credential = time.monotonic()
+        answer = self._call("submit", {"description": description})
+        cluster = answer.get("cluster") if isinstance(answer, dict) else None
+        if not isinstance(cluster, int) or isinstance(cluster, bool):
             raise SchedulerError(f"the schedd answered a submission with {answer!r}")
-        job = f"{answer['cluster']}.0"
+        job = f"{cluster}.0"
         self._submitted[job] = self._submitted[f"attempt:{tags.attempt}"]
+        self._tags[job] = tags
         return job
 
     def description(self, request: JobRequest) -> dict[str, str]:
         """The submit description of the job of ``request``."""
         tags, settings = request.tags, self.settings
-        logs = settings.directory / "jobs" / _tag(tags.owner)
-        attempt = _tag(tags.attempt)
+        logs = settings.directory / "jobs" / _named(tags.owner)
+        attempt = _named(tags.attempt)
         command = list(request.command)
         if not command or not os.path.isabs(command[0]):
             raise ValueError(f"a job's program is an absolute path, got {command[:1]!r}")
         description = {
             "universe": "vanilla",
-            "executable": command[0],
+            "executable": literal(command[0]),
             "arguments": arguments(command[1:]),
             "transfer_executable": "false",
             "should_transfer_files": "NO",
-            "initialdir": str(logs),
-            "log": str(logs / f"{attempt}.log"),
-            "output": str(logs / f"{attempt}.out"),
-            "error": str(logs / f"{attempt}.err"),
+            "initialdir": literal(str(logs)),
+            "log": literal(str(logs / f"{attempt}.log")),
+            "output": literal(str(logs / f"{attempt}.out")),
+            "error": literal(str(logs / f"{attempt}.err")),
             "request_cpus": str(request.cpus),
+            # where a site turns file transfer on all the same (CERN does), nothing a job left
+            # in its scratch directory is brought back: only what it says, to output and error
+            "MY.TransferOutput": '""',
             "periodic_remove": PERIODIC_REMOVE,
             "MY.K4OptOwner": quoted(_tag(tags.owner)),
             "MY.K4OptWorkspace": quoted(_tag(tags.workspace)),
@@ -357,7 +397,6 @@ class HTCondorJobs:
             if key == "requirements" and "requirements" in description:
                 value = f"({description['requirements']}) && ({value})"
             description[key] = value
-        logs.mkdir(parents=True, exist_ok=True)
         return description
 
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
@@ -374,7 +413,8 @@ class HTCondorJobs:
                 f"(ClusterId == {cluster} && ProcId == {proc})"
                 for cluster, proc in (wanted[job] for job in missing)
             )
-            history = self._history(f"{self._mine()} && ({ids_})", missing, len(missing))
+            # twice as many as are looked for: a job may be in the history more than once
+            history = self._history(f"{self._mine()} && ({ids_})", missing, 2 * len(missing))
             known |= {job: history[job] for job in missing if job in history}
         return known
 
@@ -388,15 +428,30 @@ class HTCondorJobs:
         if attempt is None:
             return [job for job in queued.values() if job.state in _LIVE]
         found = dict(queued)
-        if f"attempt:{attempt}" in self._submitted:
-            for job, info in self._history(constraint, [f"attempt:{attempt}"], 2, owner).items():
-                found.setdefault(job, info)
-        return [info for info in found.values() if info.tags.attempt == attempt]
+        key = f"attempt:{attempt}"
+        for job, info in self._history(constraint, [key], 2, owner).items():
+            found.setdefault(job, info)
+        jobs = [info for info in found.values() if info.tags.attempt == attempt]
+        for info in jobs:
+            # found by its tag (a submission whose answer never came): known by its id from now
+            # on, submitted when its attempt was, so that the history is searched for it too
+            self._submitted.setdefault(info.id, self._submitted.get(key, self._born))
+            self._tags.setdefault(info.id, info.tags)
+        return jobs
 
     def remove(self, ids: Collection[str]) -> None:
         jobs = sorted({f"{cluster}.{proc}" for cluster, proc in (_id(job) for job in ids)})
-        if jobs:
-            self._call("remove", {"ids": jobs, "reason": f"{REMOVED_BY}: given up"})
+        if not jobs:
+            return
+        done = self._call("remove", {"ids": jobs, "reason": f"{REMOVED_BY}: given up"})
+        # a job already gone, or ended, is removed; one the schedd failed or refused is not
+        failed = [
+            f"{name} {done[name]}"
+            for name in ("TotalError", "TotalPermissionDenied")
+            if isinstance(done, dict) and isinstance(done.get(name), int) and done[name] > 0
+        ]
+        if failed:
+            raise SchedulerError(f"the schedd did not remove every job ({', '.join(failed)})")
 
     def close(self) -> None:
         """End the helper: asked to, then killed if it does not."""
@@ -407,10 +462,10 @@ class HTCondorJobs:
         self._buffer = b""
         if helper is None:
             return
+        assert helper.stdin is not None
         with contextlib.suppress(OSError):
-            assert helper.stdin is not None
-            helper.stdin.write(b'{"op": "quit"}\n')
-            helper.stdin.flush()
+            os.write(helper.stdin.fileno(), b'{"op": "quit"}\n')
+        with contextlib.suppress(OSError):
             helper.stdin.close()
         try:
             helper.wait(2.0)
@@ -434,11 +489,11 @@ class HTCondorJobs:
     ) -> dict[str, JobInfo]:
         """The jobs of ``constraint`` in the history, read no further back than
         :data:`HISTORY_MARGIN` before the earliest submission of ``keys`` (job ids, or
-        ``attempt:ID``), at most ``match`` of them."""
-        times = [self._submitted[key] for key in keys if key in self._submitted]
-        if not times:  # nothing this process submitted: it cannot be in the history
-            return {}
-        cutoff = int(min(times) - HISTORY_MARGIN)
+        ``attempt:ID``; for one this manager did not submit, before it began), at most ``match``
+        of them."""
+        # a job this manager did not submit itself was submitted since the manager began, at
+        # the earliest: the backend asks only of jobs of its own session
+        cutoff = int(min(self._submitted.get(key, self._born) for key in keys) - HISTORY_MARGIN)
         answer = self._call(
             "history",
             {
@@ -452,8 +507,9 @@ class HTCondorJobs:
 
     def _jobs(self, answer: Any, owner: str | None = None) -> dict[str, JobInfo]:
         """The jobs of an answer of the helper, each by its id; an ad that is not of this user,
-        of k4opt (of ``owner``, if given), or lacks what its state needs is left out: unknown.
-        Of one job given twice, the latest."""
+        of k4opt (of ``owner``, if given), lacks what its state needs, or is another job than
+        the one this manager knows under its id is left out: unknown. Of one job given twice,
+        the latest."""
         if not isinstance(answer, list):
             raise SchedulerError(f"the schedd answered with {type(answer).__name__}, not jobs")
         found: dict[str, tuple[float, JobInfo]] = {}
@@ -461,6 +517,8 @@ class HTCondorJobs:
             info = _info(ad, self._user) if isinstance(ad, dict) else None
             if info is None or (owner is not None and info.tags.owner != owner):
                 continue
+            if info.tags != self._tags.get(info.id, info.tags):
+                continue  # not the job this manager submitted, or found, under that id
             entered = ad.get("EnteredCurrentStatus")
             when = float(entered) if isinstance(entered, int | float) else 0.0
             if info.id not in found or when >= found[info.id][0]:
@@ -473,17 +531,17 @@ class HTCondorJobs:
         time (the helper is then killed), says it failed, or is no answer."""
         deadline = time.monotonic() + self.settings.timeout
         try:
-            helper = self._started(deadline)
-            assert helper.stdin is not None
-            helper.stdin.write(json.dumps({"op": op, **request}).encode() + b"\n")
-            helper.stdin.flush()
+            self._started(deadline)
+            self._send(json.dumps({"op": op, **request}).encode() + b"\n", deadline)
             said = self._answer(deadline)
-        except SchedulerError:
-            self._abandon()
-            raise
         except OSError as exc:  # it died, its pipe closed
             self._abandon()
             raise SchedulerError(f"the HTCondor helper ended: {exc}") from None
+        except BaseException:
+            # no answer in time, or interrupted (Ctrl-C) with a request under way: its answer
+            # must never be read as the next call's, so the helper goes with it
+            self._abandon()
+            raise
         if "error" in said:
             raise SchedulerError(f"HTCondor: {said['error']}")
         return said.get("ok")
@@ -514,17 +572,42 @@ class HTCondorJobs:
                 cwd="/",
             )
         assert self._helper.stdout is not None
+        assert self._helper.stdin is not None
         os.set_blocking(self._helper.stdout.fileno(), False)
+        os.set_blocking(self._helper.stdin.fileno(), False)
         self._selector = selectors.DefaultSelector()
         self._selector.register(self._helper.stdout, selectors.EVENT_READ)
         self._buffer = b""
         first = self._answer(deadline)
         if "error" in first:
             raise SchedulerError(f"HTCondor: {first['error']}")
-        reached = first.get("ok", {}).get("schedd")
+        reached_ = first.get("ok")
+        reached = reached_.get("schedd") if isinstance(reached_, dict) else None
         if isinstance(reached, str) and reached:
             self._schedd = reached
         return self._helper
+
+    def _send(self, data: bytes, deadline: float) -> None:
+        """Write ``data`` to the helper by ``deadline``: a helper that stopped reading never
+        holds the call beyond it."""
+        assert self._helper is not None
+        assert self._helper.stdin is not None
+        descriptor = self._helper.stdin.fileno()
+        with selectors.DefaultSelector() as writable:
+            writable.register(descriptor, selectors.EVENT_WRITE)
+            view = memoryview(data)
+            while view:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise SchedulerError(
+                        f"HTCondor did not take a request within {self.settings.timeout:g} s"
+                    )
+                if not writable.select(left):
+                    continue
+                try:
+                    view = view[os.write(descriptor, view) :]
+                except BlockingIOError:
+                    continue
 
     def _answer(self, deadline: float) -> dict[str, Any]:
         """The next line the helper writes, as JSON, by ``deadline``."""
@@ -574,8 +657,9 @@ def _id(job: str) -> tuple[int, int]:
 
 
 def _kill(helper: subprocess.Popen[bytes]) -> None:
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(helper.pid, signal.SIGKILL)
+    if helper.returncode is None:  # not reaped yet: its process group is still its own
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(helper.pid, signal.SIGKILL)
     with contextlib.suppress(OSError, subprocess.TimeoutExpired):
         helper.wait(5.0)
     for pipe in (helper.stdin, helper.stdout):
@@ -610,7 +694,7 @@ def _host(ad: Mapping[str, Any]) -> str | None:
     return None
 
 
-RUNTIME_REMOVAL = re.compile(r"wall ?time exceeded", re.IGNORECASE)
+RUNTIME_REMOVAL = re.compile(r"removed by SYSTEM_PERIODIC_REMOVE due to wall ?time exceeded")
 """What the reason of a removal by CERN's runtime policy holds: "Job removed by
 SYSTEM_PERIODIC_REMOVE due to wall time exceeded allowed max." (seen 2026-12-07, an espresso job
 removed 20 min 11 s after it started)."""
@@ -624,6 +708,9 @@ def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
     if (
         not isinstance(cluster, int)
         or not isinstance(proc, int)
+        or isinstance(cluster, bool)
+        or isinstance(proc, bool)
+        or isinstance(status, bool)
         or status not in _STATES
         or ad.get("Owner") != user
         or not all(isinstance(tag, str) and tag for tag in tags)
@@ -656,9 +743,7 @@ def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
         reason = removed if isinstance(removed, str) else None
         if (
             reason is not None
-            and not reason.startswith(REMOVED_BY)
-            and "PeriodicRemove" not in reason
-            and RUNTIME_REMOVAL.search(reason)
+            and RUNTIME_REMOVAL.search(reason)  # the schedd's own policy, in its own words
         ):
             exceeded = "runtime"
     memory, peak = _number(ad, "RequestMemory"), _number(ad, "MemoryUsage")

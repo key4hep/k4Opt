@@ -25,11 +25,17 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
 * a job queued or running is waited for, as long as it waits in the queue; one that runs longer
   than its task's own limit and :attr:`~k4opt.execution.batch.Timing.overrun` (hung outside its
   task), or is held, is removed and its attempt lost;
-* an ended or removed job (or one the batch system no longer knows) ended its attempt: with its
-  outcome file, :data:`~k4opt.execution._backends.LEFT`, for the coordinator to read; without one
-  after :attr:`~k4opt.execution.batch.Timing.grace`, lost, saying how the job ended. The
-  coordinator gives a lost attempt up by writing that it was, unless the job's outcome came first
+* an ended or removed job ended its attempt: with its outcome file,
+  :data:`~k4opt.execution._backends.LEFT`, for the coordinator to read; without one after
+  :attr:`~k4opt.execution.batch.Timing.grace`, lost, saying how the job ended, or at once if
+  the batch system says which of its limits the job exceeded
+  (:class:`~k4opt.execution.errors.ResourceLossError`). The coordinator gives a lost attempt up
+  by writing that it was, unless the job's outcome came first
   (:func:`~k4opt.execution._attempts.abandon`);
+* a job started again after an eviction, or queued to be, is removed and its attempt lost: it
+  runs as a new attempt, never twice;
+* a job neither the queue nor the history of the batch system knows is unknown, never ended:
+  what it left is its outcome if it left one; otherwise the attempt waits as below;
 * while the batch system cannot be reached, or cannot say what became of one job (gone from
   the queue, and the search by its tag fails), nothing changes for an attempt, for
   :attr:`~k4opt.execution.batch.Timing.patience` at most, counted for each attempt from the
@@ -78,6 +84,7 @@ from k4opt.execution.batch._job import (
     FENCED,
     SESSION_UNREAD,
     TERMINATED,
+    UNCLAIMED,
     UNOBSERVABLE,
     UNSEEN,
     Job,
@@ -95,7 +102,7 @@ from k4opt.execution.errors import (
     UnfencedLossError,
 )
 from k4opt.problem.plan import ATTEMPTS, TaskId
-from k4opt.software.recipe import RECIPE_FAILED, launcher
+from k4opt.software.recipe import LOG_UNWRITABLE, RECIPE_FAILED, launcher
 
 _PROBE_TIMEOUT = 600.0  # seconds the recipe and the session's setup may take, checked once
 
@@ -145,9 +152,11 @@ class BatchBackend:
         self._swept = 0.0  # when the owner's jobs were last searched for those
         self._unanswered: float | None = None  # when a submission last had no answer
         self._polled = 0.0
-        # the tasks of candidates (workspace, task) a job of which exceeded its memory: their
-        # later attempts ask for twice the batch's memory
-        self._bumped: set[tuple[str, TaskId]] = set()
+        # the tasks of candidates (run directory, task) a job of which exceeded its memory:
+        # their later attempts ask for twice the batch's memory, also when the candidate is
+        # evaluated again in that directory
+        self._bumped: set[tuple[Path, TaskId]] = set()
+        self._down: SchedulerError | None = None  # why a search failed in the look under way
         self._states: dict[Handle, JobState] = {}  # what the last look said of each job
         # absolute: a job starts wherever its batch system starts it, never where this ran
         self._directory = Path(os.path.abspath(batch.directory))
@@ -294,13 +303,14 @@ class BatchBackend:
             )
             self._ended.append((handle, lost, Observations()))
             return handle
+        log = attempts / f"{spec.attempt}.log"  # the job writes it itself
         memory = self._batch.memory
-        if memory is not None and (spec.workspace, spec.task.id) in self._bumped:
+        if memory is not None and (root, spec.task.id) in self._bumped:
             memory *= 2
         request = JobRequest(
             JobTags(self._owner, spec.workspace, spec.task.id.label, spec.attempt),
-            tuple(launcher(self._recipe, self._cwd, job_command(path))),
-            attempts / f"{spec.attempt}.log",
+            tuple(launcher(self._recipe, self._cwd, job_command(path), log)),
+            log,
             spec.cpus,
             memory,
             self._batch.disk,
@@ -323,7 +333,8 @@ class BatchBackend:
         try:
             attempt.job = self._batch.jobs.submit(request)
         except SchedulerError:  # submitted or not: looked for by its tag, never submitted again
-            self._unanswered = attempt.since = now
+            # from when it had no answer: a call may take longer than the time between looks
+            self._unanswered = attempt.since = time.monotonic()
             attempt.looked = 0
             return
         self._unanswered = None
@@ -360,6 +371,7 @@ class BatchBackend:
                 raise looked
             return looked
 
+        self._down = None
         self._tidy(owned)
         ids = [attempt.job for attempt in self._attempts.values() if attempt.job is not None]
         try:
@@ -382,7 +394,8 @@ class BatchBackend:
                 attempt.unknown = None
             except (SchedulerError, OSError) as exc:
                 if isinstance(exc, SchedulerError) and not isinstance(exc, _AbsentError):
-                    reachable = False  # a search failed: nothing more is asked in this look
+                    # a search failed: nothing more is asked in this look, of any attempt
+                    reachable, self._down = False, exc
                 # what became of it is not known: looked at again next time, for patience at
                 # most, whether its job is known (gone from the queue, and not found by its tag)
                 # or not (its submission had no answer), or whether the filesystem cannot say
@@ -445,6 +458,8 @@ class BatchBackend:
         if attempt.job is None:  # submitted or not: looked for by its tag, in queue and history
             assert self._owner is not None
             assert spec.attempt is not None
+            if self._down is not None:  # unreachable in this look already: not asked again
+                raise self._down
             found = [
                 job
                 for job in self._batch.jobs.find(self._owner, spec.attempt)
@@ -474,6 +489,7 @@ class BatchBackend:
             # decides if it left anything; otherwise nothing is known, for patience at most
             if self._has_outcome(attempt):
                 return self._done(attempt, LEFT)
+            self._states.pop(attempt.handle, None)
             raise _AbsentError(f"the batch system knows no job {attempt.job}")
         self._states[attempt.handle] = info.state
         if info.starts > 1 or (info.state is JobState.QUEUED and info.starts > 0):
@@ -488,8 +504,8 @@ class BatchBackend:
             return self._lost(
                 attempt,
                 InfrastructureLossError(
-                    f"{spec.task.id.label}: its job {info.id} was evicted{where} and would start "
-                    "again; it was removed, and the task runs as a new attempt"
+                    f"{spec.task.id.label}: its job {info.id} was evicted{where} and started "
+                    "again, or would; the task runs as a new attempt instead"
                 ),
             )
         if info.state in (JobState.QUEUED, JobState.RUNNING):
@@ -541,7 +557,7 @@ class BatchBackend:
         that). Otherwise every attempt would meet the same limit: the loss stops the
         candidate, and the message says what to change."""
         spec, batch = attempt.spec, self._batch
-        label, key = spec.task.id.label, (spec.workspace, spec.task.id)
+        label, key = spec.task.id.label, (attempt.root, spec.task.id)
         where = f" on {info.host}" if info.host else ""
         said = f"{label}: its job {info.id}{where}"
         if info.exceeded == "memory":
@@ -665,7 +681,6 @@ class BatchBackend:
 
     def close_workspace(self, workspace: str) -> None:
         self._roots.pop(workspace, None)
-        self._bumped = {key for key in self._bumped if key[0] != workspace}
         self._here.close_workspace(workspace)
 
     def close(self) -> None:
@@ -744,6 +759,12 @@ def _ended(attempt: _Attempt, info: JobInfo) -> LostError:
             f"(see {attempt.root / (attempt.spec.task.directory or '')}/{ATTEMPTS}/"
             f"{attempt.spec.attempt}.log)"
         )
+    if code == LOG_UNWRITABLE:
+        return InfrastructureLossError(
+            f"{label}: its job {job} could not open its log in "
+            f"{attempt.root / (attempt.spec.task.directory or '')}/{ATTEMPTS} where it ran: the "
+            "run directory was not there, or could not be written"
+        )
     if code == RECIPE_FAILED:
         return EnvironmentLossError(
             f"{label}: the batch recipe failed where its job {job} ran (see "
@@ -755,6 +776,7 @@ def _ended(attempt: _Attempt, info: JobInfo) -> LostError:
         TERMINATED: "stopped by SIGTERM (evicted, or removed)",
         FENCED: "ended after its attempt was given up",
         UNSEEN: "could not see whether its attempt was given up, and ran nothing",
+        UNCLAIMED: "could not claim its attempt, and ran nothing",
         SESSION_UNREAD: "could not read the session's file, and ran nothing",
     }.get(code if code is not None else -1, f"exit status {code}" if code is not None else "killed")
     return InfrastructureLossError(f"{label}: its job {job} ended without an outcome ({how})")

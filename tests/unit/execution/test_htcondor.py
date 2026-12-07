@@ -4,6 +4,7 @@ and how it bounds the helper process that talks to the schedd (a stub interprete
 from __future__ import annotations
 
 import ast
+import enum
 import io
 import json
 import os
@@ -73,8 +74,38 @@ def test_a_job_is_described_for_a_shared_filesystem_with_its_tags_and_resources(
     assert described["MY.JobFlavour"] == '"longlunch"'
     assert described["periodic_remove"] == PERIODIC_REMOVE
     assert described["log"] == str(logs / f"{TAGS.attempt}.log")
-    assert described["initialdir"] == str(logs) and logs.is_dir()
+    assert described["initialdir"] == str(logs)
     assert not any(key.startswith("max_retries") for key in described)
+
+
+def test_the_command_the_batch_backend_submits_can_be_described(
+    tmp_path: Path, jobs: HTCondorJobs
+) -> None:
+    # the launcher's own command, as BatchBackend hands it over: it used to carry a program of
+    # several lines, which no HTCondor job's arguments can hold, so nothing could be submitted
+    from k4opt.execution.batch._job import job_command
+    from k4opt.software.recipe import Recipe, launcher
+
+    recipe = Recipe(("export EXAMPLE=ok",)).write(tmp_path / "batch")
+    log = tmp_path / "run" / "attempts" / "a.log"
+    command = launcher(recipe, tmp_path, job_command(tmp_path / "a.job"), log)
+    described = jobs.description(JobRequest(TAGS, tuple(command), log))
+    assert described["executable"] == "/usr/bin/python3"
+    assert str(log) in described["arguments"] and "\n" not in described["arguments"]
+    assert described["MY.TransferOutput"] == '""'  # nothing of the scratch directory comes back
+
+
+def test_a_description_takes_paths_to_the_letter(tmp_path: Path, jobs: HTCondorJobs) -> None:
+    # $ begins a macro in a submit description, also inside quotes: a path that holds one
+    # reached the job as another path
+    assert htcondor.literal("/eos/$(Cluster)/$ENV(HOME)") == (
+        "/eos/$(DOLLAR)(Cluster)/$(DOLLAR)ENV(HOME)"
+    )
+    command = ("/usr/bin/python3", "/eos/run-$(Cluster)/a.job")
+    described = jobs.description(JobRequest(TAGS, command, tmp_path / "log"))
+    assert described["arguments"] == '"/eos/run-$(DOLLAR)(Cluster)/a.job"'
+    with pytest.raises(ValueError, match="one line"):
+        htcondor.literal("a\nexecutable = /bin/evil")
 
 
 def test_arguments_are_quoted_as_htcondor_reads_them() -> None:
@@ -127,11 +158,31 @@ def test_classad_strings_are_escaped_and_tags_hold_nothing_to_escape(
         "universe",
         "hold",
         "rank",
+        "+JobMaxRetries",
+        "MY.JobMaxRetries",
+        "+Requirements",
+        "MY.requirements",
     ],
 )
 def test_a_profile_never_sets_what_k4opt_sets_however_it_is_spelled(key: str) -> None:
     with pytest.raises(RunError, match="not for a profile to set"):
         extras({key: "x"})
+
+
+@pytest.mark.parametrize(
+    "key", ["MY.X = 1\nexecutable", "+foo\nexecutable", "+ Executable", "", "+", "a b", "+X\rY"]
+)
+def test_a_submit_key_is_a_name_and_nothing_else(key: str) -> None:
+    # a key of several lines gave the job another executable
+    with pytest.raises(RunError, match="no name of a submit command"):
+        extras({key: "/bin/evil"})
+
+
+def test_a_submit_value_is_one_line() -> None:
+    for value in ("a\nexecutable = /bin/evil", "a\rb"):
+        with pytest.raises(RunError, match="one line"):
+            extras({"+X": value})
+    assert extras({"Requirements": "Arch == 1"}) == {"requirements": "Arch == 1"}
 
 
 def test_a_profile_adds_custom_attributes_an_accounting_group_and_requirements(
@@ -201,7 +252,12 @@ def ad(status: int, **more: Any) -> dict[str, Any]:
             JobState.REMOVED,
             {"exceeded": "runtime"},
         ),
-        (ad(3, RemoveReason="k4opt: given up after wall time exceeded"), JobState.REMOVED, {}),
+        (
+            ad(3, RemoveReason="k4opt: given up after wall time exceeded"),
+            JobState.REMOVED,
+            {"exceeded": None},
+        ),
+        (ad(3, RemoveReason="cleanup: wall time exceeded?"), JobState.REMOVED, {"exceeded": None}),
         (
             ad(3, RemoveReason=f"The job attribute PeriodicRemove expression '{PERIODIC_REMOVE}'"),
             JobState.REMOVED,
@@ -275,7 +331,13 @@ def test_jobs_gone_from_the_queue_are_read_from_a_bounded_history_by_their_ids(
         [
             {**ad(4, ExitCode=1), "ClusterId": 13, "EnteredCurrentStatus": 5},
             {**ad(4, ExitCode=0), "ClusterId": 13, "EnteredCurrentStatus": 9},
-            {**ad(4, ExitCode=0), "ClusterId": 13, "K4OptAttempt": "another"},
+            # another job under that id (another k4opt tag), the latest of all: never taken
+            {
+                **ad(4, ExitCode=5),
+                "ClusterId": 13,
+                "K4OptAttempt": "another",
+                "EnteredCurrentStatus": 99,
+            },
         ]
     ]
     found = jobs.query(["12.0", "13.0", "14.0"])
@@ -288,18 +350,43 @@ def test_jobs_gone_from_the_queue_are_read_from_a_bounded_history_by_their_ids(
         "(ClusterId == 13 && ProcId == 0) || (ClusterId == 14 && ProcId == 0)"
         in (history["constraint"])
     )
-    assert 'Owner == "someone"' in history["constraint"] and history["match"] == 2
+    assert 'Owner == "someone"' in history["constraint"] and history["match"] == 4
     cutoff = int(history["since"].removeprefix("EnteredCurrentStatus < "))
     assert before - HISTORY_MARGIN - 1 <= cutoff <= time.time() - HISTORY_MARGIN
 
 
-def test_a_job_this_process_never_submitted_is_never_looked_for_in_the_history(
+def test_a_job_this_manager_did_not_submit_is_looked_for_no_further_back_than_it_began(
     jobs: HTCondorJobs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     helper = Helper(jobs, monkeypatch)
     assert jobs.query(["99.0"]) == {}
     assert jobs.find(TAGS.owner, "0" * 16) == []
-    assert [op for op, _ in helper.asked] == ["query", "query"]
+    assert [op for op, _ in helper.asked] == ["query", "history", "query", "history"]
+    for _, history in helper.asked[1::2]:
+        cutoff = int(history["since"].removeprefix("EnteredCurrentStatus < "))
+        assert cutoff == int(jobs._born - HISTORY_MARGIN)
+
+
+def test_a_job_found_after_a_submission_without_an_answer_is_read_from_the_history_too(
+    jobs: HTCondorJobs, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # the submission's answer never came, the job is found by its attempt's tag, runs, and
+    # leaves the queue (removed for its run time): its id was never looked for in the
+    # history, so the batch system "knew no job" of it, and what it exceeded was never said
+    helper = Helper(jobs, monkeypatch)
+    jobs.settings = HTCondorSettings(tmp_path / "ops", credential=False)
+    helper.answers["submit"] = [SchedulerError("no answer")]
+    with pytest.raises(SchedulerError):
+        jobs.submit(request(tmp_path))
+    helper.answers["query"] = [[ad(2)], []]
+    (found,) = jobs.find(TAGS.owner, TAGS.attempt)
+    assert found.id == "12.0"
+    reason = "Job removed by SYSTEM_PERIODIC_REMOVE due to wall time exceeded allowed max."
+    helper.answers["history"] = [[ad(3, RemoveReason=reason)]]
+    known = jobs.query(["12.0"])
+    assert known["12.0"].exceeded == "runtime"
+    op, history = helper.asked[-1]
+    assert op == "history" and "(ClusterId == 12 && ProcId == 0)" in history["constraint"]
 
 
 def test_the_owner_s_live_jobs_come_from_the_queue_and_an_attempt_from_both(
@@ -325,9 +412,13 @@ def test_a_removal_names_k4opt_and_is_asked_once_per_job(
     jobs: HTCondorJobs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     helper = Helper(jobs, monkeypatch)
-    jobs.remove(["13.0", "12.0", "13.0"])
+    helper.answers["remove"] = [{"TotalSuccess": 1, "TotalNotFound": 1, "TotalError": 0}]
+    jobs.remove(["13.0", "12.0", "13.0"])  # one already gone: removed all the same
     jobs.remove([])
     assert helper.asked == [("remove", {"ids": ["12.0", "13.0"], "reason": "k4opt: given up"})]
+    helper.answers["remove"] = [{"TotalSuccess": 0, "TotalError": 1}]
+    with pytest.raises(SchedulerError, match="did not remove every job"):
+        jobs.remove(["12.0"])  # asked again at a later look
 
 
 def test_the_user_s_credential_is_given_before_submitting_at_most_hourly(
@@ -374,10 +465,82 @@ def test_a_helper_that_does_not_answer_is_killed_and_another_started(
     jobs.close()
 
 
+def test_an_interrupted_call_never_leaves_its_answer_to_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ctrl-C while a history search is under way; the cleanup that follows asks for the
+    # owner's live jobs. It used to read the interrupted call's answer (none) as its own, and
+    # take every job for removed
+    body = (
+        'echo \'{"ok": {"schedd": "s1"}}\'; while read line; do case "$line" in '
+        "*history*) sleep 1; echo '{\"ok\": []}';; "
+        '*) echo \'{"ok": [{"live": 1}]}\';; esac; done'
+    )
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops", python=stub(tmp_path, body), timeout=9))
+    answer = jobs._answer
+    calls = {"n": 0}
+
+    def interrupted(deadline: float) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 2:  # the helper said which schedd; now the history's answer is awaited
+            raise KeyboardInterrupt
+        return answer(deadline)
+
+    monkeypatch.setattr(jobs, "_answer", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        jobs._call("history", {})
+    assert jobs._helper is None  # gone with its unread answer
+    assert jobs._call("query", {}) == [{"live": 1}]
+    jobs.close()
+
+
+def test_a_helper_that_stops_reading_never_holds_a_call_beyond_its_deadline(
+    tmp_path: Path,
+) -> None:
+    body = 'echo \'{"ok": {"schedd": "s1"}}\'; sleep 60'
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops", python=stub(tmp_path, body), timeout=1))
+    started = time.monotonic()
+    with pytest.raises(SchedulerError, match="did not take a request within 1 s"):
+        jobs._call("query", {"constraint": "x" * 5_000_000})  # more than a pipe holds
+    assert time.monotonic() - started < 5
+    jobs.close()
+
+
+def test_a_helper_that_ended_is_not_signaled_once_it_was_reaped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # its process id may be another process's by then
+    body = 'echo \'{"ok": {"schedd": "s1"}}\'; read line; echo \'{"ok": 1}\'; exit 0'
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops", python=stub(tmp_path, body), timeout=5))
+    assert jobs._call("query", {}) == 1
+    helper = jobs._helper
+    assert helper is not None
+    helper.wait(5)
+    signaled: list[int] = []
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: signaled.append(pid))
+    jobs.close()
+    assert signaled == []
+
+
+def test_a_directory_for_htcondor_s_logs_that_cannot_be_made_is_a_scheduler_s_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # nothing was asked of the schedd; it used to end the study as an error of its own
+    monkeypatch.setattr(htcondor.getpass, "getuser", lambda: USER)
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    jobs = HTCondorJobs(HTCondorSettings(blocked / "ops", credential=False))
+    helper = Helper(jobs, monkeypatch)
+    with pytest.raises(SchedulerError, match="logs cannot be made"):
+        jobs.submit(request(tmp_path))
+    assert helper.asked == []
+
+
 @pytest.mark.parametrize(
     ("body", "says"),
     [
         ('echo \'{"error": "no HTCondor bindings here"}\'', "no HTCondor bindings"),
+        ("echo '{\"ok\": 3}'; read line; echo '[1]'", "cannot be read"),
         ("exit 3", "ended without an answer"),
         ("echo 'not json'", "cannot be read"),
         ("head -c 17000000 /dev/zero | tr '\\0' 'x'", "too long"),
@@ -433,9 +596,12 @@ def test_the_helper_dies_with_its_parent(tmp_path: Path) -> None:
     )
     parent = tmp_path / "parent.py"
     parent.write_text(
-        "import subprocess, sys, time\n"
+        "import os, subprocess, sys, time\n"
         f"subprocess.Popen([sys.executable, {str(child)!r}])\n"
-        "time.sleep(1.5)\n"
+        "deadline = time.monotonic() + 20\n"
+        f"while not os.path.exists({str(tmp_path / 'pid')!r}) and time.monotonic() < deadline:\n"
+        "    time.sleep(0.05)\n"
+        "time.sleep(0.2)\n"
     )
     subprocess.run([sys.executable, str(parent)], check=True, timeout=30)
     pid = int((tmp_path / "pid").read_text())
@@ -452,6 +618,13 @@ def test_the_helper_dies_with_its_parent(tmp_path: Path) -> None:
 
 class FakeBindings:
     """``htcondor2`` and ``classad2`` as far as the helper uses them."""
+
+    class Value(enum.IntEnum):
+        """What an attribute that is ``error`` or ``undefined`` evaluates to: integers, as the
+        real bindings' are."""
+
+        Error = 1
+        Undefined = 2
 
     class ClassAd(dict):  # type: ignore[type-arg]
         def eval(self, name: str) -> Any:
@@ -475,14 +648,20 @@ class FakeBindings:
                 return Result()
 
             def query(self, constraint: str, projection: list[str]) -> list[Any]:
-                return [FakeBindings.ClassAd(ClusterId=1, JobStatus=2, Other=3)]
+                undefined, error = FakeBindings.Value.Undefined, FakeBindings.Value.Error
+                return [
+                    FakeBindings.ClassAd(
+                        ClusterId=1, JobStatus=2, Other=3, NumJobStarts=undefined, ExitCode=error
+                    )
+                ]
 
             def history(self, **given: Any) -> list[Any]:
                 assert given["since"].startswith("EnteredCurrentStatus <")
                 return [FakeBindings.ClassAd(ClusterId=2, JobStatus=4)]
 
-            def act(self, action: Any, ids: list[str], reason: str) -> Any:
-                bindings.removed.append((ids, reason))
+            def act(self, action: Any, ids: list[str], reason: Any) -> Any:
+                assert isinstance(reason, tuple)  # the bindings drop a reason given as a string
+                bindings.removed.append((ids, reason[0]))
                 return FakeBindings.ClassAd(TotalSuccess=len(ids))
 
         class JobAction:
@@ -491,7 +670,9 @@ class FakeBindings:
         self.htcondor2 = type(
             "htcondor2", (), {"Submit": Submit, "JobAction": JobAction, "Schedd": Schedd}
         )
-        self.classad2 = type("classad2", (), {"ClassAd": FakeBindings.ClassAd})
+        self.classad2 = type(
+            "classad2", (), {"ClassAd": FakeBindings.ClassAd, "Value": FakeBindings.Value}
+        )
         self.schedd = Schedd()
 
 
@@ -499,7 +680,11 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     fake = FakeBindings()
     requests = [
         {"op": "submit", "description": {"executable": "/bin/true"}},
-        {"op": "query", "constraint": "true", "projection": ["ClusterId", "JobStatus"]},
+        {
+            "op": "query",
+            "constraint": "true",
+            "projection": ["ClusterId", "JobStatus", "NumJobStarts", "ExitCode"],
+        },
         {
             "op": "history",
             "constraint": "true",
@@ -521,12 +706,63 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     )
     said = [json.loads(line) for line in out.getvalue().splitlines()]
     assert said[0] == {"ok": {"cluster": 77}}
-    assert said[1] == {"ok": [{"ClusterId": 1, "JobStatus": 2}]}
+    # undefined and error are no numbers: a job that never started again is not one that did
+    assert said[1] == {
+        "ok": [{"ClusterId": 1, "JobStatus": 2, "NumJobStarts": None, "ExitCode": None}]
+    }
+    assert fake.removed == [(["1.0"], "k4opt: given up")]
     assert said[2] == {"ok": [{"ClusterId": 2}]}
     assert said[3] == {"ok": {"TotalSuccess": 1}}
     assert "unknown request" in said[4]["error"]
     assert len(said) == 5  # nothing after quit
     assert fake.submitted == [{"executable": "/bin/true"}]
+
+
+@pytest.mark.parametrize(
+    ("settings", "says"),
+    [
+        ({"schedd": "no-such-schedd", "pool": None}, "the collector knows no schedd"),
+        ({"schedd": None, "pool": "other-pool"}, "schedd-of-other-pool"),
+        ({"schedd": None, "pool": None}, "default-schedd"),
+    ],
+)
+def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    settings: dict[str, Any],
+    says: str,
+) -> None:
+    # a name the collector does not know used to reach this machine's default schedd, under
+    # the name asked for; a pool asked for used to be tried after the local default
+    class Collector:
+        def __init__(self, pool: str | None = None) -> None:
+            self.pool = pool
+
+        def locate(self, kind: Any, name: str | None = None) -> Any:
+            if name is not None:
+                return None  # as the bindings answer for a name it does not know
+            return {"Name": f"schedd-of-{self.pool}"}
+
+    class Schedd:
+        def __init__(self, located: Any = None) -> None:
+            assert located is not None or settings == {"schedd": None, "pool": None}
+
+    fake = type(
+        "htcondor2",
+        (),
+        {
+            "Collector": Collector,
+            "Schedd": Schedd,
+            "DaemonType": type("DaemonType", (), {"Schedd": "schedd"}),
+            "param": {"SCHEDD_HOST": "default-schedd"},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "htcondor2", fake)
+    monkeypatch.setitem(sys.modules, "classad2", type("classad2", (), {}))
+    monkeypatch.setattr(client, "_die_with_parent", lambda parent: None)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    client.main([str(os.getpid()), json.dumps(settings)])
+    assert says in capsys.readouterr().out
 
 
 def test_the_helper_is_python_3_9() -> None:
@@ -609,3 +845,18 @@ def test_paths_on_a_disk_of_this_machine_are_named(tmp_path: Path) -> None:
     # a link into CVMFS that itself lies on a local disk still counts where the link is
     (why,) = local_paths([python], MOUNTINFO)
     assert "lies on / (xfs)" in why
+
+
+def test_a_link_on_a_local_disk_in_the_middle_of_a_shared_path_is_named(tmp_path: Path) -> None:
+    # shared -> a link on this machine's disk -> shared again: a job cannot follow it. Only the
+    # first place and the last used to be looked at
+    info = MOUNTINFO + f"40 22 0:50 / {tmp_path}/shared rw - afs AFS rw\n"
+    shared, local = tmp_path / "shared", tmp_path / "local"
+    (shared / "real").mkdir(parents=True)
+    local.mkdir()
+    (shared / "real" / "python").write_text("")
+    (local / "hop").symlink_to(shared / "real")
+    (shared / "venv").symlink_to(local / "hop")
+    (why,) = local_paths([shared / "venv" / "python"], info)
+    assert "lies on / (xfs)" in why
+    assert local_paths([shared / "real" / "python"], info) == []

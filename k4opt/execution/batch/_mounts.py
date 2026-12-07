@@ -32,10 +32,9 @@ def mounts(text: str) -> dict[str, str]:
     is the one that shows."""
     found: dict[str, str] = {}
     for line in text.splitlines():
-        fields = line.split()
-        if " - " not in line or len(fields) < 5:
+        before, separator, after = line.partition(" - ")
+        if not separator or len(before.split()) < 5 or not after.split():
             continue
-        before, _, after = line.partition(" - ")
         point, kind = _unescaped(before.split()[4]), after.split()[0]
         found[point] = kind
     return found
@@ -52,9 +51,9 @@ def mount_of(path: str, points: dict[str, str]) -> tuple[str, str]:
 
 def local_paths(paths: Collection[Path], mountinfo: str | None = None) -> list[str]:
     """Why each of ``paths`` that lies on a filesystem of this machine's own cannot be seen where
-    a batch system's jobs run: the path as given (its directory, so that a link into a shared
-    filesystem, such as a virtual environment's ``python`` into CVMFS, still counts where the
-    link lies) and the path it resolves to, each checked. Nothing for a mount this machine's
+    a batch system's jobs run: every place the path passes through, each checked: where each
+    link on the way lies (a virtual environment's ``python`` is a link into CVMFS, but lies where
+    the environment does) and what the path resolves to. Nothing for a mount this machine's
     ``mountinfo`` does not list."""
     if mountinfo is None:
         try:
@@ -76,7 +75,22 @@ def local_paths(paths: Collection[Path], mountinfo: str | None = None) -> list[s
     return why
 
 
-def _forms(path: str) -> Iterable[str]:
-    """``path``'s directory as given, then what ``path`` resolves to."""
-    yield os.path.dirname(path) if os.path.islink(path) else path
+def _forms(path: str, hops: int = 40) -> Iterable[str]:
+    """The places ``path`` (absolute) passes through: where each link on its way lies, then
+    what it resolves to. A job follows the same links, and must find each of them."""
+    seen, pending = "/", [part for part in path.split("/") if part]
+    while pending and hops:
+        part = pending.pop(0)
+        if part == "..":
+            seen = os.path.dirname(seen)
+            continue
+        here = os.path.join(seen, part)
+        if os.path.islink(here):
+            hops -= 1
+            yield here  # the link itself lies here, whatever it names
+            target = os.readlink(here)
+            pending = [each for each in target.split("/") if each] + pending
+            seen = "/" if target.startswith("/") else seen
+        else:
+            seen = here
     yield os.path.realpath(path)

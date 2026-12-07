@@ -145,7 +145,7 @@ def test_a_recipe_reads_its_relative_paths_from_the_session_s_directory_wherever
     monkeypatch.chdir(session)  # where the coordinator runs: the batch directory named as it is
     recipe = Recipe(("source ./setup.sh", "cd /", "export LATE=ok")).write(Path("batch"))
     command = launcher(recipe, Path("."), SHOW)  # what the coordinator hands its batch system
-    assert Path(command[5]).is_absolute() and Path(command[6]) == session
+    assert Path(command[4]).is_absolute() and Path(command[5]) == session
     done = subprocess.run(
         command, cwd=scratch, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
     )
@@ -155,3 +155,42 @@ def test_a_recipe_reads_its_relative_paths_from_the_session_s_directory_wherever
     missing = launcher(recipe, tmp_path / "gone", SHOW)
     failed = subprocess.run(missing, cwd=scratch, capture_output=True, text=True, check=False)
     assert failed.returncode == RECIPE_FAILED and "cannot enter" in failed.stderr
+
+
+def test_the_launcher_is_a_file_and_no_argument_of_it_has_more_than_one_line(
+    tmp_path: Path,
+) -> None:
+    # a batch system's job arguments hold no program of several lines (HTCondor's cannot)
+    recipe = Recipe(("export EXAMPLE=ok",)).write(tmp_path / "batch")
+    command = launcher(recipe, tmp_path, SHOW)
+    program = Path(command[3])
+    assert program.parent == recipe.parent and program.name.startswith("launcher-")
+    assert program.stat().st_mode & 0o077 == 0
+    assert not any("\n" in arg for arg in command[:8])  # the launcher's own; SHOW is the test's
+    assert launcher(recipe, tmp_path, SHOW)[3] == command[3]  # written once
+
+
+def test_a_job_s_output_goes_to_its_log_and_a_log_that_cannot_be_opened_ends_it(
+    tmp_path: Path,
+) -> None:
+    from k4opt.software.recipe import LOG_UNWRITABLE
+
+    recipe = Recipe(("export EXAMPLE=ok", "echo from-the-recipe")).write(tmp_path / "batch")
+    log = tmp_path / "attempt.log"
+    done = subprocess.run(
+        launcher(recipe, tmp_path, SHOW, log), capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 7 and done.stdout == "" and done.stderr == ""
+    said = log.read_text()
+    assert "from-the-recipe" in said and "ran EXAMPLE=ok" in said
+    assert log.stat().st_mode & 0o077 == 0
+    # the run directory is not there where the job runs: said where the job was started, and
+    # no failure of the recipe (which says nothing of the software)
+    gone = subprocess.run(
+        launcher(recipe, tmp_path, SHOW, tmp_path / "gone" / "attempt.log"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gone.returncode == LOG_UNWRITABLE != RECIPE_FAILED
+    assert "cannot open the job's log" in gone.stderr and "ran" not in gone.stdout

@@ -34,9 +34,9 @@ def jobs(tmp_path: Path) -> Iterator[FakeJobs]:
     fake.shutdown()
 
 
-def batch(jobs: FakeJobs, capacity: int = 2) -> Batch:
+def batch(jobs: FakeJobs, capacity: int = 2, **more: Any) -> Batch:
     return Batch(
-        jobs, recipe_for_this_process(), capacity, jobs.schedd.parent / "batch", timing=FAST
+        jobs, recipe_for_this_process(), capacity, jobs.schedd.parent / "batch", timing=FAST, **more
     )
 
 
@@ -323,11 +323,37 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
             problem, [trade_off()], tmp_path / "there", grid=grid, workers=batch(jobs, 1)
         )
     assert [r.tags.task for r in jobs.submitted].count("test.trade_off") == 1
-    assert all(status != "failed" for status, _, _ in told_by_trial(told, first).values())
+    assert told_by_trial(told, first) == {}  # no strategy was told anything of any trial
     jobs.faults = {}
     optimize_problem(
         problem, [trade_off()], tmp_path / "there", grid=grid, workers=batch(jobs), resume=True
     )
     assert records(tmp_path / "here") == records(tmp_path / "there")
     assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
+    assert not jobs.live()
+
+
+@pytest.mark.parametrize("retries", [2, 0])
+def test_a_job_beyond_the_profile_s_memory_runs_again_with_twice_and_the_study_goes_on(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    told: Told,
+    retries: int,
+) -> None:
+    # the profile gives its jobs a memory: the task runs again asking for twice, as a new
+    # attempt, or (no retry left) as a new evaluation of its trial, which asks for twice from
+    # its start. No strategy hears of it, and the study is the one its workers run
+    problem = write_problem()
+    grid = {RADIUS: GRID}
+    optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
+    first = len(told.told)
+    jobs.faults = {"test.trade_off": [{"hold": 0.0, "exceeded": "memory"}]}
+    given = batch(jobs, 1, memory=10**9, retries=retries)
+    optimize_problem(problem, [trade_off()], tmp_path / "there", grid=grid, workers=given)
+    asked = [r.memory for r in jobs.submitted if r.tags.task == "test.trade_off"]
+    assert asked[:2] == [10**9, 2 * 10**9] and set(asked[2:]) <= {10**9}
+    assert records(tmp_path / "here") == records(tmp_path / "there")
+    assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
+    assert told_by_trial(told, first) == told_by_trial(told, 0, first)
     assert not jobs.live()
