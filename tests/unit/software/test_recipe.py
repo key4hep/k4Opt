@@ -129,3 +129,29 @@ def test_a_sourced_script_sees_no_argument_of_the_launcher(tmp_path: Path) -> No
     )
     shown = subprocess.run(echoed, capture_output=True, text=True, check=False)
     assert shown.returncode == 0 and shown.stdout == "a b c\n"
+
+
+def test_a_recipe_reads_its_relative_paths_from_the_session_s_directory_wherever_a_job_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a batch system starts a job in a scratch directory of its own. The recipe was sourced
+    # there, before the launcher entered the session's directory: "source ./setup.sh" passed the
+    # coordinator's probe, and failed in every job, which no retry mended
+    session = tmp_path / "session"
+    session.mkdir()
+    script(session, "setup.sh", "export EXAMPLE=ok\n")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.chdir(session)  # where the coordinator runs: the batch directory named as it is
+    recipe = Recipe(("source ./setup.sh", "cd /", "export LATE=ok")).write(Path("batch"))
+    command = launcher(recipe, Path("."), SHOW)  # what the coordinator hands its batch system
+    assert Path(command[5]).is_absolute() and Path(command[6]) == session
+    done = subprocess.run(
+        command, cwd=scratch, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 7, done.stderr
+    # sourced in the session's directory, and the job runs there, though the recipe left it
+    assert f"ran EXAMPLE=ok EARLY= LATE=ok line=unset in={session}" in done.stdout
+    missing = launcher(recipe, tmp_path / "gone", SHOW)
+    failed = subprocess.run(missing, cwd=scratch, capture_output=True, text=True, check=False)
+    assert failed.returncode == RECIPE_FAILED and "cannot enter" in failed.stderr

@@ -395,6 +395,32 @@ def test_changed_code_names_the_modules_edited_since_the_class_was_loaded(
     assert changed_code(cls) == [late.name]
 
 
+def test_a_helper_the_filesystem_cannot_give_now_is_no_code_that_changed(
+    with_helpers: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # an evaluator's helper module, unchanged, that cannot be read for a moment: that read as a
+    # module edited since, which ended the trial being evaluated for good. It raises the
+    # filesystem's error instead, which the session takes for the machine's failure
+    import errno
+
+    cls = load_evaluator(f"{with_helpers}:Good")
+    late = next(with_helpers.parent.glob("late_*.py"))
+    read_bytes = Path.read_bytes
+
+    def failing(self: Path) -> bytes:
+        if self == late:
+            raise OSError(errno.ESTALE, "Stale file handle", str(self))
+        return read_bytes(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", failing)
+        with pytest.raises(OSError, match="Stale file handle"):
+            changed_code(cls)
+    assert changed_code(cls) == []  # the filesystem back: the same code
+    late.unlink()
+    assert changed_code(cls) == [late.name]  # gone: what it named is not there to run
+
+
 def test_a_module_imported_before_does_not_claim_an_unverified_source_hash(
     evaluator_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

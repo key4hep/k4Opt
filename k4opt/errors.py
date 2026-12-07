@@ -71,16 +71,13 @@ def realpath(path: str | os.PathLike[str]) -> str:
     """Where ``path`` leads, its links followed as far as they lead (:func:`os.path.realpath`);
     raises the :class:`OSError` of a filesystem that cannot say, which
     :func:`os.path.realpath` takes for a path that leads nowhere (it tells them apart with
-    ``ALLOW_MISSING``, from Python 3.13.4)."""
+    ``ALLOW_MISSING``, which k4opt's least Python, 3.13.4, has)."""
     try:
-        return os.path.realpath(path, strict=_ALLOW_MISSING)
+        return os.path.realpath(path, strict=os.path.ALLOW_MISSING)
     except OSError as exc:
         if is_io_failure(exc):
             raise
         return os.path.realpath(path)  # a link loop: as far as it leads
-
-
-_ALLOW_MISSING: bool = getattr(os.path, "ALLOW_MISSING", False)  # its own type, typed as strict
 
 
 class K4OptError(Exception):

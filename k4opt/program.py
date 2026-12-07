@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
-from k4opt.errors import K4OptError
+from k4opt.errors import K4OptError, is_io_failure
 from k4opt.jsonio import write_json
 
 LOG_TAIL = 15
@@ -161,8 +161,9 @@ def locate(name: str) -> Path | None:
 def identify(executable: Path) -> dict[str, object] | None:
     """What identifies ``executable``: its ``path``, ``bytes`` and ``sha256``, and the
     ``interpreter`` that runs it, identified alike (``None`` for a program that is no script);
-    ``None`` if it cannot be read, or its interpreter cannot be found or read: what would run
-    is then not known.
+    ``None`` if it is not there to read, or its interpreter cannot be found or is not there: what
+    would run is then not known. Raises the :class:`OSError` of a filesystem that cannot give one
+    of them now (:func:`~k4opt.errors.is_io_failure`): that is no program that changed.
 
     ddsim and k4run are scripts that ``#!/usr/bin/env python3`` runs in the first interpreter on
     ``PATH``: that interpreter, not ``PATH`` itself, is what ``PATH`` decides for them. It keeps
@@ -173,7 +174,9 @@ def identify(executable: Path) -> dict[str, object] | None:
         return None
     try:
         interpreter = _interpreter(executable)
-    except OSError:
+    except OSError as exc:
+        if exc.errno is not None and is_io_failure(exc):
+            raise  # not read now: no #! line that names nothing
         return None
     if interpreter is None:
         return {**found, "interpreter": None}
@@ -189,7 +192,9 @@ def _file_identity(path: Path) -> dict[str, object] | None:
             for block in iter(lambda: handle.read(1 << 20), b""):
                 digest.update(block)
                 size += len(block)
-    except OSError:
+    except OSError as exc:
+        if is_io_failure(exc):  # there, and not given now: no program that went
+            raise
         return None
     return {"path": str(path), "bytes": size, "sha256": digest.hexdigest()}
 

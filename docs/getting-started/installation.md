@@ -56,7 +56,7 @@ A release holds the software of its date: 2026-04-08 has CLD up to `CLD_o2_v08`,
 
 ## Without CVMFS
 
-Reading results, explaining studies and plotting work in any Python 3.13+ environment:
+Reading results, explaining studies and plotting work in any Python 3.13.4+ environment:
 
 ```bash
 pip install -e ".[optimize,plot]"

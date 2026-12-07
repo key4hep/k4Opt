@@ -6,7 +6,7 @@ authors = [{name = "Joshua Falco Beirer", email = "jbeirer@cern.ch"}]
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.13"
+requires-python = ">=3.13.4"  # os.path.ALLOW_MISSING
 keywords = ["key4hep", "dd4hep", "detector", "optimization", "geometry", "hep"]
 classifiers = [
     "Development Status :: 3 - Alpha",

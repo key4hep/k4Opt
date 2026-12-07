@@ -31,7 +31,7 @@ from k4opt._imports import (
     served,
     unserve,
 )
-from k4opt.errors import CodeLoadError
+from k4opt.errors import CodeLoadError, is_io_failure
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.revision import tracked_revision
 
@@ -128,11 +128,15 @@ def _identity(
 
 
 def _sha256(path: Path) -> str:
-    """The SHA-256 of the file ``path``; ``"unreadable"``, which no file has, if it cannot be
-    read."""
+    """The SHA-256 of the file ``path``; ``"unreadable"``, which no file has, if there is none to
+    read (it went, or is no file). Raises the :class:`OSError` of a filesystem that cannot give it
+    now (:func:`~k4opt.errors.is_io_failure`): that is no code that changed, and whoever checks
+    takes it for the machine's failure."""
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
+    except OSError as exc:
+        if is_io_failure(exc):
+            raise
         return "unreadable"
 
 

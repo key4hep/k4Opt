@@ -3,7 +3,8 @@ never says anything about the candidate.
 
 A candidate is evaluated and every look (a ``stat``, an ``open``, a listing) at the files of its
 problem, of its run directory, of the geometry it starts from and of the session's scratch
-directory is noted, with the lines of k4opt that took it: the event file it reads, an option's
+directory, of k4opt's own code and of its evaluator's is noted, with the lines of k4opt that took
+it: the event file it reads, an option's
 file, a reconstruction's job, options and data, the XML settings a parameter sets in the job's
 copy (its dry run's too), the geometry's files (an include a parameter switches to another, one
 reached through a link, an external include and the one it includes), its directory and what is
@@ -53,6 +54,8 @@ FAULTS = (
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
 CUT = "/pandora/algorithm[@type='A']/Cut"
 _K4OPT = str(Path(k4opt.__file__).parent)
+_EVALUATORS = Path(__file__).parents[2] / "support"
+"""Where the evaluator of the problem is (``test.reco_cells``), and the modules it imports."""
 
 type Look = tuple[str, str, str]
 """A look: the call (``os.stat``, ``io.open``), the path as a template, and the line of k4opt
@@ -67,7 +70,9 @@ _COUNTED = re.compile(r"(?<=/)dry-run-\d+(?=$|/)")
 def _template(path: str, run: Path) -> str:
     """``path`` with what differs from one evaluation to the next named alike: the run
     directory ``run``, each attempt's (or file's) id, the session's scratch directories."""
-    text = path.replace(str(run), "{run}")
+    # the fixed places first, whose own names may look like ids
+    text = path.replace(_K4OPT, "{k4opt}").replace(str(_EVALUATORS), "{evaluators}")
+    text = text.replace(str(run), "{run}")
     text = _SCRATCH.sub("{scratch}", text)
     text = _COUNTED.sub("dry-run-{n}", text)
     text = _TEMPORARY.sub("{tmp}", text)  # what a file is written as before it is renamed
@@ -327,6 +332,7 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
     runs = tmp_path / "runs"
     runs.mkdir()
     roots = [tmp_path / name for name in ("inputs", "runs", "scratch", "geometry", "external")]
+    roots += [Path(_K4OPT), _EVALUATORS]  # k4opt's own code, and the evaluator's, checked too
     session = opening()
     first, firsts = _recorded(monkeypatch, session, roots, runs / "first")
     looks, kinds = _recorded(monkeypatch, session, roots, runs / "second")  # as every later one
@@ -338,6 +344,9 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
     assert any("/attempts/{id}" in path for path in paths)  # an attempt's own files
     assert any(path.endswith(SETTINGS) and "{run}" in path for path in paths)  # its XML copy
     assert any(path.startswith(str(tmp_path / "scratch")) for path in paths)  # its dry run
+    # the code a candidate is checked to run: k4opt's own, the evaluator's
+    assert any(path.startswith("{k4opt}/") for path in paths)
+    assert any(path.startswith("{evaluators}/") for path in paths)
     # the geometry's: the include switched to, the one through a link, the external's nested one
     for name in ("display_alt.xml", "display_link.xml", "nested.xml"):
         assert any(path.endswith(name) for path in paths), name

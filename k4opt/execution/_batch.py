@@ -131,7 +131,9 @@ class BatchBackend:
         self._sweep: set[str] = set()  # attempts whose job may appear late: removed if found
         self._swept = 0.0  # when the owner's jobs were last searched for those
         self._polled = 0.0
-        self._recipe = batch.recipe.write(batch.directory)
+        # absolute: a job starts wherever its batch system starts it, never where this ran
+        self._directory = Path(os.path.abspath(batch.directory))
+        self._recipe = batch.recipe.write(self._directory)
         self._cwd = Path.cwd()
 
     @property
@@ -154,7 +156,7 @@ class BatchBackend:
         where it runs: :class:`~k4opt.execution._worker.RefusedError` naming what differs (the
         names of variables, never their values), :class:`~k4opt.execution.RunError` if the recipe
         fails. Submits nothing."""
-        path = self._batch.directory / f"probe-{os.getpid()}-{time.time_ns()}.pickle"
+        path = self._directory / f"probe-{os.getpid()}-{time.time_ns()}.pickle"
         write_probe(path, self._spec)
         try:
             done = subprocess.run(

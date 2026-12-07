@@ -56,8 +56,8 @@ from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import CREDENTIALS
 
 RECIPE_FAILED = 98
-"""The exit status of a job whose recipe failed (a line of it, or going back to its working
-directory): nothing of the job ran."""
+"""The exit status of a job whose recipe failed (a line of it, or entering its working directory,
+before the recipe or after it): nothing of the job ran."""
 
 PASSED = ("HOME", "USER", "LOGNAME", "TMPDIR")
 """What a job's environment takes of the machine's, besides its credentials: who and where it
@@ -73,13 +73,18 @@ PYTHON = "/usr/bin/python3"
 _LINE = "k4opt_recipe_line"  # the shell variable that holds the line of the recipe that runs
 _DONE = "done"  # what it holds once every line succeeded
 
-# what the shell runs: the recipe, sourced at the top level (so that a ``set -e`` of a script it
-# sources is obeyed), under a trap that turns whatever ends the shell before the recipe's last
-# line into RECIPE_FAILED, naming the line; then the working directory, and the command
+# what the shell runs: the working directory, then the recipe, sourced there at the top level
+# (so that a ``set -e`` of a script it sources is obeyed), under a trap that turns whatever ends
+# the shell before the recipe's last line into RECIPE_FAILED, naming the line; then the working
+# directory again (a recipe may leave it: ``cd ~/k4geo && k4_local_repo``), and the command. A
+# recipe so reads its relative paths (``source ./setup.sh``) from the session's working directory
+# wherever the job starts, as the probe of the coordinator's does
 _SCRIPT = (
     # the launcher's own arguments, kept apart: a script the recipe sources sees no "$@" (one
     # that parses its options, as the Key4hep setup does, would take them for its own)
     'k4opt_recipe_file=$1 k4opt_recipe_cwd=$2; shift 2; k4opt_recipe_argv=("$@"); set --; '
+    'cd -- "$k4opt_recipe_cwd" || { echo "k4opt: cannot enter $k4opt_recipe_cwd" >&2; '
+    f"exit {RECIPE_FAILED}; }}; "
     f"{_LINE}=0; "
     f"trap 'echo \"k4opt: line ${_LINE} of the recipe failed\" >&2; exit {RECIPE_FAILED}' EXIT; "
     'source "$k4opt_recipe_file"; '
@@ -162,4 +167,6 @@ def launcher(recipe: Path, cwd: Path, argv: Sequence[str]) -> list[str]:
     the recipe in the file ``recipe`` (:meth:`Recipe.write`), from nothing but the machine's
     credentials and :data:`PASSED`. It names files and the command alone: no value of any
     variable."""
-    return [PYTHON, "-I", "-S", "-c", _LAUNCHER, str(recipe), os.fspath(cwd), "--", *argv]
+    # absolute: what runs it starts wherever its batch system starts it
+    recipe_, cwd_ = os.path.abspath(recipe), os.path.abspath(cwd)
+    return [PYTHON, "-I", "-S", "-c", _LAUNCHER, recipe_, cwd_, "--", *argv]

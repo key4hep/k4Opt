@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from k4opt.errors import is_file, is_io_failure
 from k4opt.frozen import Json
 
 
@@ -85,13 +86,30 @@ def source_digest(directory: Path) -> str:
     """SHA-256 over the relative path and the content of every ``.py`` file below ``directory``.
 
     Equal for two copies of the same files wherever they are; any edit, added or renamed file
-    changes it.
+    changes it. Raises the :class:`OSError` of a filesystem that fails to list a directory of it,
+    or to read a file (:func:`~k4opt.errors.is_io_failure`): left out, they would make another
+    digest, read as files that changed (:meth:`pathlib.Path.rglob` leaves a directory out so).
+    A directory or a file that went while it is walked is one that changed, as ever.
     """
-    files = {
-        path.relative_to(directory).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in directory.rglob("*.py")
-        if path.is_file()
-    }
+
+    def refuse(error: OSError) -> None:
+        if is_io_failure(error):
+            raise error
+
+    files: dict[str, str] = {}
+    for top, directories, names in os.walk(directory, onerror=refuse):
+        directories.sort()
+        for name in names:
+            path = Path(top, name)
+            if not name.endswith(".py") or not is_file(path):
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                if is_io_failure(exc):
+                    raise
+                continue  # went as it was found
+            files[path.relative_to(directory).as_posix()] = hashlib.sha256(data).hexdigest()
     canonical = json.dumps(dict(sorted(files.items())), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
