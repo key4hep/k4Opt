@@ -785,8 +785,9 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
     own.__context__ = ReaderUnavailable("podio is not available")
     with pytest.raises(EnvironmentLossError, match="podio is not available"):
         _files.unless_read_lost(own, "p", made_as)
-    path.unlink()  # went while it was read: what changed is checked as for any read file
-    _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)
+    path.unlink()  # went while it was read: the filesystem's, where it ran, never a verdict
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)
 
 
 def test_a_file_unread_keeps_its_path_where_it_is_sent() -> None:

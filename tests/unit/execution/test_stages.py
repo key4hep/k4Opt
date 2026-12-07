@@ -1629,7 +1629,11 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
         unless_read_lost(FileUnread("cannot open", path=gone), "gamma/eval", {gone: "0" * 64})
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
-        unless_read_lost(FileUnread("cannot open", path=gone), "gamma/eval", {})  # supplied
+        unless_read_lost(
+            FileUnread("cannot open", path=gone), "gamma/eval", {gone: None}
+        )  # supplied
+    # a file of the evaluator's own choosing, which it was never given: its verdict is its own
+    unless_read_lost(FileUnread("cannot open", path=tmp_path / "mine.root"), "gamma/eval", {})
 
     # k4opt's own look: the file is there when it begins, and goes as its collections are read
     supplied = tmp_path / "supplied.root"

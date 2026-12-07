@@ -355,7 +355,8 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
     (:class:`~k4opt.evaluation.FileUnread`) is asked of the filesystem, as k4opt's own look
     (:func:`inspected`) is: where what the reader raised from is the filesystem's
     :class:`OSError`, the file's bytes cannot be read now, or they are other bytes than its task
-    made (``made_as``: the SHA-256 of each file a task made, by its path), the filesystem failed
+    made (``made_as``: every file the evaluation was given to read, by its path, with the
+    SHA-256 of each a task made), or a file it was given is not there, the filesystem failed
     the reader, an :class:`~k4opt.execution.errors.InfrastructureLossError`. Where the bytes are
     those its task made, the reader's failure is the file's, and the verdict stands: so does one
     an evaluator reached otherwise. ``where`` says whose evaluation it was."""
@@ -373,8 +374,10 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
         try:
             held = read_sha256(path)
         except _NOT_THERE:
-            # went as it was read (where it ran, at least): the reader's failure is no verdict
-            # of the evaluator's, whether or not the file is seen again afterwards
+            if path not in made_as:
+                return  # a file of the evaluator's own choosing: its verdict is its own
+            # a file it was given went as it was read (where it ran, at least): the reader's
+            # failure is no verdict, whether or not the file is seen again afterwards
             raise InfrastructureLossError(
                 f"{where}: {path} is not there where it was read"
             ) from None

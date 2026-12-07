@@ -1511,6 +1511,7 @@ def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_
         lost += backend._poll()
     ((_, error, _),) = lost
     assert "was never found" in str(error)
+    assert "had no answer (no answer)" in str(error)  # as the batch system said it
     attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
     fence = json.loads((attempts / f"{1:016x}.outcome.json").read_text())
     assert fence["abandoned"]["message"] == str(error)  # what the coordinator would write
@@ -1522,12 +1523,23 @@ def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_
     def failing(*args: Any, **more: Any) -> None:
         raise OSError(errno.EIO, "Input/output error")
 
-    monkeypatch.setattr(_batch, "abandon", failing)
-    for _ in range(4):
+    with monkeypatch.context() as patched:
+        patched.setattr(_batch, "abandon", failing)
+        for _ in range(4):
+            clock.now += 10.0
+            backend._poll()
+        with pytest.raises(RunError, match=rf"may still appear and run.*attempt {2:016x}"):
+            backend.disown()
+        # a fence that could be written since (the filesystem is back): nothing to say
+        backend.own(OWNER)
         clock.now += 10.0
-        backend._poll()
-    with pytest.raises(RunError, match=rf"may still appear and run.*attempt {2:016x}"):
-        backend.disown()
+        backend.submit(_attempt(3), Observations())
+        for _ in range(4):
+            clock.now += 10.0
+            backend._poll()
+        assert f"{3:016x}" in backend._unfenced
+    backend.disown()
+    assert (attempts / f"{3:016x}.outcome.json").exists()
 
 
 def test_a_search_or_a_removal_that_failed_ends_what_is_asked_until_the_next_look(

@@ -127,6 +127,8 @@ class _Attempt:
     unknown: float | None = None
     # what is to be asked of the batch system for it, while its submission is deferred
     request: JobRequest | None = None
+    # why its submission had no answer, as the batch system said it
+    unanswered: str | None = None
 
 
 class BatchBackend:
@@ -160,7 +162,7 @@ class BatchBackend:
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
         # run directory: a job of one that appears late would run
-        self._unfenced: dict[str, str] = {}
+        self._unfenced: dict[str, tuple[_Attempt, LostError, str]] = {}
         self._states: dict[Handle, JobState] = {}  # what the last look said of each job
         # absolute: a job starts wherever its batch system starts it, never where this ran
         self._directory = Path(os.path.abspath(batch.directory))
@@ -251,7 +253,11 @@ class BatchBackend:
                 f"the jobs of {owner} could not all be removed ({exc}); a later session of it "
                 "removes them before it submits any"
             ) from exc
-        unfenced, self._unfenced = self._unfenced, {}
+        pending, self._unfenced = self._unfenced, {}
+        for attempt, lost, _ in pending.values():  # once more: its coordinator may have since
+            self._fence(attempt, lost)
+        unfenced = {name: why for name, (_, _, why) in self._unfenced.items()}
+        self._unfenced = {}
         if unfenced:
             named = "; ".join(f"attempt {attempt} ({why})" for attempt, why in unfenced.items())
             raise RunError(
@@ -344,10 +350,12 @@ class BatchBackend:
         assert request is not None
         try:
             attempt.job = self._batch.jobs.submit(request)
-        except SchedulerError:  # submitted or not: looked for by its tag, never submitted again
-            # from when it had no answer: a call may take longer than the time between looks
+        except SchedulerError as exc:
+            # submitted or not: looked for by its tag, never submitted again. From when it had
+            # no answer: a call may take longer than the time between looks
             self._unanswered = attempt.since = time.monotonic()
             attempt.looked = 0
+            attempt.unanswered = str(exc)
             return
         self._unanswered = None
         self._rehandle(attempt)
@@ -718,7 +726,7 @@ class BatchBackend:
         except FileExistsError:  # it has an outcome: given up already, or ended
             pass
         except OSError as exc:
-            self._unfenced[spec.attempt] = exc.strerror or str(exc)
+            self._unfenced[spec.attempt] = (attempt, lost, exc.strerror or str(exc))
 
     def close_workspace(self, workspace: str) -> None:
         self._roots.pop(workspace, None)
@@ -758,9 +766,10 @@ one it did not find: the job's Python, after the recipe."""
 
 def _uncertain(attempt: _Attempt, what: str) -> str:
     spec = attempt.spec
+    why = f" ({attempt.unanswered})" if attempt.unanswered else ""
     return (
-        f"{spec.task.id.label}: the submission of attempt {spec.attempt} had no answer, and its "
-        f"job {what}"
+        f"{spec.task.id.label}: the submission of attempt {spec.attempt} had no answer{why}, "
+        f"and its job {what}"
     )
 
 

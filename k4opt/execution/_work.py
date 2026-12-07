@@ -354,17 +354,23 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
             gone.add(made.artifact.path)
         elif look == "changed":
             changed.append(artifact.ref)
-    given = {f"its input {name}": path for name, path in _inputs(spec, root).items()}
-    for role, items in spec.roles.items():  # what each role of a combined evaluator reads
-        for item in items:
-            for name, artifact in item.artifacts.items():
-                given[f"its input {role}/{name}"] = local_artifact(artifact, root).path
     looked: set[Path] = set()
-    for name, path in given.items():
+    for name, path in _given(spec, root).items():
         if path not in gone and path not in looked and not exists(path):
             missing.append(f"{name} ({path})")
         looked.add(path)
     return missing, changed
+
+
+def _given(spec: TaskSpec, root: Path | None) -> dict[str, Path]:
+    """The files a task is given to read, each named as a message names it: its inputs (made
+    by a task, or supplied) and, for a combined evaluator, what each of its roles reads."""
+    given = {f"its input {name}": path for name, path in _inputs(spec, root).items()}
+    for role, items in spec.roles.items():
+        for item in items:
+            for name, artifact in item.artifacts.items():
+                given[f"its input {role}/{name}"] = local_artifact(artifact, root).path
+    return given
 
 
 def missing_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
@@ -593,7 +599,9 @@ def _evaluation(
     changed = watched()
     if changed:
         return ended(EvaluationResult.failed(_changed_before(changed)))
-    made_as = {local_artifact(a, root).path: a.sha256 for a in spec.watched}
+    # every file it is given to read, with the SHA-256 of those a task made
+    made_as: dict[Path, str | None] = dict.fromkeys(_given(spec, root).values())
+    made_as |= {local_artifact(a, root).path: a.sha256 for a in spec.watched}
     try:
         error = collection_error(bound.implementation, request, context.listed, made_as)
     except LostError as exc:  # its stage's file cannot be looked into here, for now
