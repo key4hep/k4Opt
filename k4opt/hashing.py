@@ -31,11 +31,15 @@ session checks every file it identified before each candidate, so a bound smalle
 would hash each of them every time; an entry is a few hundred bytes per version of a file."""
 
 
-def stat_of(path: str | os.PathLike[str]) -> Stat | None:
-    """The :data:`Stat` of the file at ``path`` (links followed); ``None`` if there is none."""
+def stat_of(path: str | os.PathLike[str], strict: bool = False) -> Stat | None:
+    """The :data:`Stat` of the file at ``path`` (links followed); ``None`` if there is none. With
+    ``strict``, raises the :class:`OSError` of a filesystem that cannot say
+    (:func:`k4opt.errors.is_io_failure`), which is otherwise taken for no file."""
     try:
         status = os.stat(path)
-    except OSError:
+    except OSError as exc:
+        if strict and is_io_failure(exc):
+            raise
         return None
     return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
 

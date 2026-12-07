@@ -534,7 +534,7 @@ def test_a_job_the_batch_system_cannot_say_anything_of_is_lost_after_its_patienc
     assert not jobs.live()
 
 
-@pytest.mark.parametrize("damage", ["incomplete", "unreadable"])
+@pytest.mark.parametrize("damage", ["incomplete", "unreadable", "unresolved"])
 def test_an_outcome_that_is_incomplete_or_cannot_be_read_loses_its_attempt(
     tmp_path: Path,
     problem: Path,
@@ -544,11 +544,24 @@ def test_an_outcome_that_is_incomplete_or_cannot_be_read_loses_its_attempt(
     damage: str,
 ) -> None:
     # its JSON and its identity hold, but not all an outcome holds; or the filesystem fails as
-    # it is read: neither says anything of the candidate, whose task runs again
+    # it is read, or as where its files lead is looked at: none says anything of the
+    # candidate, whose task runs again (an unresolved one used to end the candidate's trial)
     stack.install(monkeypatch)
     probe(monkeypatch)
     if damage == "incomplete":
         jobs.faults = {"geometry": [{"incomplete": True}]}
+    elif damage == "unresolved":
+        from k4opt.execution import _attempts
+
+        resolve, unresolved = _attempts.realpath, []
+
+        def realpath(path: Any) -> str:
+            if "geometry" in Path(path).parts and not unresolved:
+                unresolved.append(path)
+                raise OSError(errno.EIO, "Input/output error")
+            return resolve(path)
+
+        monkeypatch.setattr(_attempts, "realpath", realpath)
     else:
         real, failed = Path.read_bytes, []
 
@@ -850,6 +863,30 @@ def test_a_batch_system_that_answers_again_stops_the_clock_of_what_it_answers_fo
     assert backend._poll() == []
     clock.now += 1.0
     assert len(backend._poll()) == 1  # a patience after the second outage began
+
+
+def test_a_job_the_batch_system_lost_sight_of_for_a_moment_leaves_its_outcome_its_grace(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # the job is missing from one answer (the batch system rolling its history over), then runs
+    # on for long: once it ended, its outcome still has its grace to be seen. It used to be lost
+    # at once, the grace counted from the moment it went missing
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    (job,) = system.known
+    info = system.known.pop(job)
+    assert backend._poll() == []  # missing: its outcome is awaited from now
+    clock.now += 10.0
+    system.known[job] = info  # running again
+    assert backend._poll() == []
+    clock.now += 1000.0
+    system.known[job] = _batch.JobInfo(job, info.tags, JobState.ENDED, exit_code=0)
+    assert backend._poll() == []  # ended: its outcome may take a while to be seen
+    clock.now += 10.0
+    assert backend._poll() == []
+    clock.now += 10.0
+    ((_, lost, _),) = backend._poll()  # none after its grace: lost
+    assert isinstance(lost, LostError)
 
 
 def test_the_jobs_of_attempts_given_up_are_looked_for_with_one_search_however_many(

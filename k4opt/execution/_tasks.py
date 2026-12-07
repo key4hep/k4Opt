@@ -111,7 +111,7 @@ class SessionContext:
     # the collection names of each stage file, by path and stat, so that a file several
     # evaluations read is listed once; a cache of this process, never part of a description,
     # which keeps the files of the last few candidates only
-    listed: dict[tuple[Path, Stat | None], tuple[str, ...] | str] = field(
+    listed: dict[tuple[Path, Stat], tuple[str, ...] | str] = field(
         default_factory=dict, compare=False
     )
     observe: Observation = "none"

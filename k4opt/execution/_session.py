@@ -29,8 +29,9 @@ from collections.abc import Callable, Collection, Generator, Iterable, Iterator,
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
+from typing import Any
 
-from k4opt.errors import is_io_failure, realpath
+from k4opt.errors import is_dir, is_file, is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
@@ -129,7 +130,14 @@ def _supplied(
         if stage not in STAGE_TYPES:
             raise RunError(f"input {label!r}: unknown stage; use {', '.join(STAGE_TYPES)}")
         path = Path(os.path.abspath(Path(given).expanduser()))
-        if not path.is_file():
+        try:
+            there = is_file(path)
+        except OSError as exc:  # the filesystem cannot say: no verdict on the file
+            raise RunError(
+                f"input {label}={os.fspath(given)}: {path} cannot be looked at now "
+                f"({exc.strerror or exc}); evaluate once it can"
+            ) from exc
+        if not there:
             raise RunError(f"input {label}={os.fspath(given)}: {path} is not a file")
         supplied[stage_task(stage, sample)] = path
     return supplied
@@ -148,7 +156,7 @@ def _named(binding: _Binding, supplied: Mapping[TaskId, Path]) -> dict[str, Path
     for evaluator, data in binding.data.items():  # what evaluators read beyond the stages
         for name, path in data.items():
             label = f"evaluators.{evaluator}.data.{name}"
-            if path.is_dir():
+            if is_dir(path):  # a filesystem that cannot say raises: nothing came or went
                 named |= {f"{label}/{inner}": file for inner, file in job_files(path).items()}
             else:
                 named[label] = path
@@ -259,6 +267,23 @@ class Evaluations:
         self.close()
 
 
+def _kept_record(run: Path) -> Mapping[str, Any]:
+    """The record of ``run``, a trial the resumed study kept (:meth:`EvaluationSession.reuse`).
+    Raises :class:`~k4opt.execution.RunError` if it cannot be read now, or holds no record: a
+    trial left out would leave what it read unchecked, and unwatched from now on."""
+    try:
+        summary = json.loads((run / SUMMARY_NAME).read_bytes())
+    except OSError as exc:
+        raise RunError(
+            f"the record in {run} cannot be read now ({exc.strerror or exc}); resume once it can"
+        ) from exc
+    except ValueError:
+        summary = None
+    if not isinstance(summary, Mapping):
+        raise RunError(f"{run / SUMMARY_NAME} holds no record of a trial of the study it resumes")
+    return summary
+
+
 def _study_inputs(
     runs: Iterable[Path], local: Sequence[Local]
 ) -> tuple[dict[str, Json], set[tuple[str, str]], set[str]]:
@@ -275,12 +300,7 @@ def _study_inputs(
     made: set[str] = set()
     checked: set[Path] = set()  # a footprint many trials reused is read once
     for run in runs:
-        try:
-            summary = json.loads((run / SUMMARY_NAME).read_bytes())
-        except (OSError, ValueError):
-            continue  # a record that cannot be read reuses nothing either
-        if not isinstance(summary, Mapping):
-            continue
+        summary = _kept_record(run)
         for stage, (file, sha256) in recorded_footprints(summary).items():
             # relative to the run: its own, or that of a trial of the study whose output it
             # reused; an absolute file is the one another study made
@@ -331,11 +351,8 @@ def _study_geometry(
     externals: dict[str, tuple[Mapping[str, Json], str]] = {}
     added: dict[str, tuple[str, str]] = {}
     for run in runs:
-        try:  # read and checked as the study opened
-            summary = json.loads((run / SUMMARY_NAME).read_bytes())
-        except (OSError, ValueError):
-            continue
-        geometry = summary.get("geometry") if isinstance(summary, Mapping) else None
+        summary = _kept_record(run)
+        geometry = summary.get("geometry")
         if not isinstance(geometry, Mapping) or geometry.get("status") != DONE:
             continue  # a geometry that was not made read nothing
         reads, files = geometry.get("candidate_externals"), geometry.get("candidate_files")
@@ -744,7 +761,14 @@ class EvaluationSession:
         runs: list[Path] = []
         for given in directories:
             path = Path(os.path.abspath(Path(given).expanduser()))
-            if not path.is_dir():
+            try:
+                there = is_dir(path)
+            except OSError as exc:  # the filesystem cannot say: no verdict on the directory
+                raise RunError(
+                    f"reuse {os.fspath(given)}: {path} cannot be looked at now "
+                    f"({exc.strerror or exc}); try again once it can"
+                ) from exc
+            if not there:
                 raise RunError(f"reuse {os.fspath(given)}: {path} is no directory")
             if not resumed:
                 runs += run_directories(path)

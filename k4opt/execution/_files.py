@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from k4opt.errors import is_dir, is_io_failure
+from k4opt.errors import is_dir, is_io_failure, realpath
 from k4opt.evaluation import (
     Artifact,
     EvaluationContractError,
@@ -222,7 +222,8 @@ def portable(path: Path, root: Path | None) -> Path:
     except ValueError:
         pass
     try:
-        return Path(os.path.realpath(path)).relative_to(os.path.realpath(root))
+        # a filesystem that cannot say where a link leads raises: never an absolute path for one
+        return Path(realpath(path)).relative_to(realpath(root))
     except ValueError:
         return absolute
 

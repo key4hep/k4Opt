@@ -645,7 +645,7 @@ def _roles(spec: TaskSpec, root: Path | None) -> dict[str, tuple[RoleInput, ...]
 def collection_error(
     evaluator: object,
     request: EvaluationRequest,
-    listed: dict[tuple[Path, Stat | None], tuple[str, ...] | str],
+    listed: dict[tuple[Path, Stat], tuple[str, ...] | str],
     made_as: Mapping[Path, str | None] | None = None,
 ) -> str | None:
     """Why the file of the evaluator's stage lacks a collection it declares, or holds it with
@@ -664,15 +664,23 @@ def collection_error(
         return None
     path = request.inputs[stage]
     sha256 = (made_as or {}).get(path)
-    key = (path, stat_of(path))
-    if key not in listed:
-        if len(listed) >= _LISTED:  # those of earlier candidates' files, named nowhere any more
-            del listed[next(iter(listed))]
+    try:
+        status = stat_of(path, strict=True)
+    except OSError as exc:  # the filesystem cannot say which file is there: nothing is listed
+        raise InfrastructureLossError(
+            f"{path} cannot be looked at now: {exc.strerror or exc}"
+        ) from None
+    # a file not there is listed again each time: it is no version of one
+    available = None if status is None else listed.get((path, status))
+    if available is None:
         try:
-            listed[key] = inspected(path, available_collections, sha256)
+            available = inspected(path, available_collections, sha256)
         except EvaluationFailed as exc:
-            listed[key] = str(exc)
-    available = listed[key]
+            available = str(exc)
+        if status is not None:
+            if len(listed) >= _LISTED:  # earlier candidates' files, named nowhere any more
+                del listed[next(iter(listed))]
+            listed[(path, status)] = available
     if isinstance(available, str):
         return available
     names = {role: request.collections[role] for role in declared}

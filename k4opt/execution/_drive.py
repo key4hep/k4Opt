@@ -645,18 +645,23 @@ def _left(
             raise RunError(
                 f"{task.id.label}: the outcome its attempt wrote is not what came back"
             ) from None
+        if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
+            return unresolved, Observations()
         run.ran[task.id] = _where(held)
         if isinstance(taken, TaskOutcome):
-            check_resolved(taken, spec, root)
             run.outcomes[task.id] = sha256
         return taken, seen
-    run.ran[task.id] = _where(encoded)
     if isinstance(ended, Exception):
+        run.ran[task.id] = _where(encoded)
         return _refusal_lost(ended), observed
     taken, seen = decode(encoded, spec)
     if isinstance(taken, Exception) or not same_outcome(encode(spec, taken, seen, here()), encoded):
         raise RunError(f"{task.id.label}: its outcome does not hold what the task returned")
-    check_resolved(taken, spec, root)
+    unresolved = _unresolved(taken, spec, root)
+    if unresolved is not None:
+        del run.outcomes[task.id]  # an outcome never taken, as one that cannot be read
+        return unresolved, Observations()
+    run.ran[task.id] = _where(encoded)
     return taken, seen
 
 
@@ -684,11 +689,25 @@ def _taken(
         except OSError as exc:
             return _unfenced(task, spec, lost, exc), Observations()
         return lost, Observations()
+    if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
+        return unresolved, Observations()
     run.ran[task.id] = _where(held)
     if isinstance(taken, TaskOutcome):
-        check_resolved(taken, spec, root)
         run.outcomes[task.id] = sha256
     return taken, seen
+
+
+def _unresolved(outcome: TaskOutcome, spec: TaskSpec, root: Path) -> InfrastructureLossError | None:
+    """The loss of the attempt ``spec`` whose ``outcome`` names files the filesystem cannot say
+    where they lead now (:func:`~k4opt.execution._attempts.check_resolved`): never taken, and
+    run again as a lost attempt is, not the end of its candidate. ``None`` once each leads into
+    the attempt's own directory; one that leads out of it raises
+    :class:`~k4opt.execution.RunError`."""
+    try:
+        check_resolved(outcome, spec, root)
+    except InfrastructureLossError as exc:
+        return exc
+    return None
 
 
 def _unfenced(task: Task, spec: TaskSpec, lost: LostError, error: OSError) -> UnfencedLossError:

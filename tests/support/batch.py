@@ -53,6 +53,7 @@ NODE = {
     "_CONDOR_SLOT": "slot1_1",
     "_CONDOR_SCRATCH_DIR": "/pool/condor/dir_1234",
     "BATCH_SYSTEM": "fake",
+    "LOGNAME": "k4opt-slot",  # a slot's own login name (or none): who runs, not what
     "OMP_NUM_THREADS": "7",
     "PYTHON_CPU_COUNT": "1",
     "KRB5CCNAME": f"FILE:/tmp/krb5cc_{SECRET}",

@@ -448,9 +448,11 @@ def test_a_claim_or_an_owner_file_that_cannot_be_written_is_the_filesystems_and_
     owner = Owner(tmp_path / "run", WORKSPACE)
     with monkeypatch.context() as patched:
         patched.setattr(_attempts.os, "fdopen", opening)
-        with pytest.raises(UnfencedLossError, match=r"cannot write.*No space left"):
+        with pytest.raises(UnfencedLossError, match=r"cannot create.*No space left"):
             owner.acquire(again=False)
     assert not (tmp_path / "run" / "owner.json").exists()
+    assert os.listdir(tmp_path / "run") == []  # nor the file it was written in first
+    owner.acquire(again=True)  # nothing kept it: owned once the disk has room
 
 
 def test_the_coordinator_names_the_accepted_attempt(tmp_path: Path) -> None:

@@ -499,6 +499,74 @@ def test_an_evaluator_log_that_cannot_be_opened_is_the_machine_s_and_an_error_in
     assert (tmp_path / _worker.LOG_NAME).read_text() == "printed\n"
 
 
+def test_what_an_evaluator_printed_that_cannot_be_kept_in_its_log_is_the_machine_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the disk fills as what Python still buffers is written out: the log is not all there
+    class Full:
+        def flush(self) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_worker.sys, "stdout", Full())
+        with (
+            pytest.raises(InfrastructureLossError, match="could not be written: No space left"),
+            _worker._logged(tmp_path),
+        ):
+            pass
+        own = pytest.raises(FileNotFoundError, match="the evaluator's own")  # passes through
+        with own, _worker._logged(tmp_path):
+            raise FileNotFoundError("the evaluator's own")
+
+
+def test_a_file_of_a_workspace_reached_through_a_link_is_never_named_absolute_for_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /eos/user/... through a link in one's home: a link the filesystem cannot read now made the
+    # artifact's path absolute, which its attempt then refused as another's, for good
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    assert _files.portable(real / "made.root", alias) == Path("made.root")
+    lstat = os.lstat
+
+    def failing(path: Any, *args: Any, **more: Any) -> Any:
+        if os.fspath(path) == str(alias):
+            raise OSError(errno.EIO, "Input/output error", os.fspath(path))
+        return lstat(path, *args, **more)
+
+    monkeypatch.setattr(os, "lstat", failing)
+    with pytest.raises(OSError, match="Input/output error"):
+        _files.portable(real / "made.root", alias)
+
+
+def test_an_evaluator_s_data_directory_the_filesystem_cannot_look_at_is_no_file_in_its_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # it was named as a file, so the files the stages read "changed": the candidate's trial
+    # ended for good, where nothing is known to have changed
+    from types import SimpleNamespace
+
+    from k4opt.execution import _session
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "table.txt").write_text("1\n")
+    binding: Any = SimpleNamespace(contexts={}, targets={}, data={"cells": {"table": data}})
+    assert set(_session._named(binding, {})) == {"evaluators.cells.data.table/table.txt"}
+    stat = os.stat
+
+    def failing(path: Any, *args: Any, **more: Any) -> Any:
+        if os.fspath(path) == str(data):
+            raise OSError(errno.ESTALE, "Stale file handle", os.fspath(path))
+        return stat(path, *args, **more)
+
+    monkeypatch.setattr(os, "stat", failing)
+    with pytest.raises(OSError, match="Stale file handle"):
+        _session._named(binding, {})
+
+
 def failing_twice(
     monkeypatch: pytest.MonkeyPatch, where: Any, name: str, *errors: Exception
 ) -> list[int]:

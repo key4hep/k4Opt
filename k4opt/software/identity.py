@@ -49,6 +49,7 @@ IGNORED = (
     "MOTD_SHOWN",
     # session, login
     "USER",
+    "LOGNAME",
     "HOSTNAME",
     "TMPDIR",
     "SSH_*",

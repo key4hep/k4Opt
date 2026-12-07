@@ -189,6 +189,12 @@ def test_an_exported_shell_function_is_code_and_compared() -> None:
     assert first.differences(second) == ["the environment differs in BASH_FUNC_myhelper%%"]
 
 
+@pytest.mark.parametrize("name", ["USER", "LOGNAME", "HOSTNAME", "TMPDIR"])
+def test_who_and_where_a_job_runs_is_not_compared(name: str) -> None:
+    # a batch slot runs as a login of its own, or none: the same software all the same
+    assert software(**{name: "one"}).id == software(**{name: "two"}).id == software().id
+
+
 def test_what_a_listed_prefix_leaves_out_is_only_what_it_starts() -> None:
     assert "SSH_*" in IGNORED
     assert software(SSHFS_OPTIONS="one").id != software(SSHFS_OPTIONS="two").id

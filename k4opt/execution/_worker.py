@@ -291,13 +291,23 @@ class Session:
         return ("done", outcome, observed)
 
 
-def _flush() -> None:
-    """Write out what Python and C (ROOT's ``printf``) still buffer for standard output."""
+def _flush() -> OSError | None:
+    """Write out what Python and C (ROOT's ``printf``) still buffer for standard output: the
+    first :class:`OSError` of doing so (a full disk, a quota), if any, returned, not raised."""
+    failed: OSError | None = None
     for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(Exception):
+        try:
             stream.flush()
+        except OSError as exc:
+            failed = failed or exc
+        except Exception:  # a stream replaced by one that cannot flush: nothing to write out
+            pass
     with contextlib.suppress(Exception):
-        ctypes.CDLL(None).fflush(None)
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.fflush(None) != 0:
+            code = ctypes.get_errno()
+            failed = failed or OSError(code, os.strerror(code))
+    return failed
 
 
 @contextlib.contextmanager
@@ -331,14 +341,17 @@ def _logged(workdir: Path) -> Iterator[None]:
             yield
             returned = True
         finally:
-            _flush()
+            unflushed = _flush()
             os.dup2(saved[0], 1)
             os.dup2(saved[1], 2)
             try:
                 log.close()
-            except OSError as exc:  # what it printed is not all there (a full disk, a quota)
-                if returned:  # otherwise what the evaluator raised is what is said
-                    raise unkept("could not be written", exc) from None
+            except OSError as exc:
+                unflushed = unflushed or exc
+            # what it printed is not all there (a full disk, a quota); unless it returned, what
+            # the evaluator raised is what is said
+            if returned and unflushed is not None:
+                raise unkept("could not be written", unflushed) from None
     finally:
         os.close(saved[0])
         os.close(saved[1])

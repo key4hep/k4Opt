@@ -366,6 +366,7 @@ class BatchBackend:
         else:
             info = known.get(attempt.job) or self._found(attempt)
         if info is not None and info.state in (JobState.QUEUED, JobState.RUNNING):
+            attempt.since = None  # a job the batch system lost sight of for a moment, back
             limit = spec.timeout
             if (
                 info.state is JobState.RUNNING

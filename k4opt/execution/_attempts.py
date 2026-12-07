@@ -307,7 +307,9 @@ class Owner:
         try:
             if again and self._may_take_over(authority):
                 self.path.unlink(missing_ok=True)
-            descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            # written whole before it appears: a coordinator killed while writing it leaves no
+            # owner.json nobody can read, which no authority could take over
+            publish(self.path, who)
         except FileExistsError:
             raise OwnedError(
                 f"output {self.root} is in use: {self.path} names {_owner(self.path)}. Once "
@@ -315,18 +317,6 @@ class Owner:
             ) from None
         except OSError as exc:
             raise UnfencedLossError(f"cannot create {self.path}: {exc.strerror or exc}") from None
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(who)
-        except BaseException as exc:
-            # an owner file without its owner would refuse every later evaluation there
-            with contextlib.suppress(OSError):
-                self.path.unlink(missing_ok=True)
-            if isinstance(exc, OSError):  # created, not written: the filesystem's failure
-                raise UnfencedLossError(
-                    f"cannot write {self.path}: {exc.strerror or exc}"
-                ) from None
-            raise
         self._held = who
 
     def _may_take_over(self, authority: Authority | None) -> bool:
