@@ -63,7 +63,8 @@ def test_the_quickstart_runs_and_reads_back(workspace: Path, tmp_path: Path) -> 
 
     csv_file = tmp_path / "q.csv"
     run("study", "export", tmp_path / "quickstart", "--format", "csv", "--output", csv_file)
-    rows = list(csv.DictReader(csv_file.open()))
+    with csv_file.open() as exported:
+        rows = list(csv.DictReader(exported))
     assert [row["status"] for row in rows] == ["valid", "valid"]
 
 

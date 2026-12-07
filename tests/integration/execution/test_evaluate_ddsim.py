@@ -293,12 +293,11 @@ def test_two_samples_are_simulated_on_one_geometry_and_measured_each_on_its_own(
     from podio.reading import get_reader
 
     run_dir = Path(two_samples["run_dir"])
+    # each sample's simulation ran in an attempt of its own task (samples/<sample>/simulation)
     assert sorted(
-        p.parent.parent.name for p in run_dir.glob("samples/*/simulation/ddsim.json")
-    ) == [
-        "gamma_10gev",
-        "gamma_50gev",
-    ]
+        p.relative_to(run_dir).parts[1]
+        for p in run_dir.glob("samples/*/simulation/attempts/*/ddsim.json")
+    ) == ["gamma_10gev", "gamma_50gev"]
     assert len(list(run_dir.glob("**/k4opt-manifest.json"))) == 1  # one geometry for both
     for sample, energy in ((SAMPLE, 10.0), ("gamma_50gev", 50.0)):
         part = two_samples["samples"][sample]
