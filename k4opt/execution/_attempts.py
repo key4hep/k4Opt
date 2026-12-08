@@ -60,6 +60,7 @@ where they differ (:meth:`k4opt.execution._files.Made.changed`).
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -143,7 +144,12 @@ def publish_outcome(root: Path, directory: str, attempt: str, outcome: Mapping[s
     another; its SHA-256. Raises :class:`FileExistsError` if the attempt has one already."""
     text = _text(outcome)
     path = _entry(root, directory, attempt, ".outcome.json")
-    make_dirs(path.parent)
+    try:
+        make_dirs(path.parent)
+    except FileExistsError as exc:
+        # something in the way of its directory, as far as can be seen: no outcome of the
+        # attempt, which only the file itself says
+        raise NotADirectoryError(errno.ENOTDIR, "is no directory", str(path.parent)) from exc
     publish(path, text)
     return hashlib.sha256(text.encode()).hexdigest()
 

@@ -574,6 +574,37 @@ def test_a_file_named_in_a_ddsim_option_is_passed_absolute_and_recorded(
     }
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_ddsim_option_file_not_there_where_the_stage_runs_is_lost_never_a_failed_stage(
+    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    # there when the session checked it: not seen where the stage runs (before ddsim reads it,
+    # or after it did), it used to fail the stage, a verdict on the candidate
+    simulation.install(monkeypatch)
+    table = tmp_path / "particles.tbl"
+    table.write_bytes(b"pdg table")
+    simulate = stages_module.simulate
+
+    def lapsing(**kwargs: Any) -> Any:
+        run = simulate(**kwargs)
+        table.unlink()
+        return run
+
+    if when == "after":
+        monkeypatch.setattr(stages_module, "simulate", lapsing)
+    sim = Stage("simulation", executor="ddsim", events=3, options={"physics.pdgfile": table.name})
+    ctx = dataclasses.replace(with_stages(spec, simulation=sim), root=tmp_path)
+    if when == "before":
+        table.unlink()
+    with pytest.raises(InfrastructureLossError, match=r"physics.pdgfile \(.*\) is not there"):
+        run_stage(
+            ctx,
+            "simulation",
+            inputs={"geometry": geometry},
+            workdir=tmp_path / "run" / "simulation",
+        )
+
+
 def test_a_ddsim_option_file_that_changes_during_the_run_fails_the_stage(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

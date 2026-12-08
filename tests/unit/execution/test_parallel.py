@@ -521,24 +521,50 @@ def test_a_file_not_there_as_the_record_is_written_is_lost_never_changed(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
-def test_a_footprint_not_seen_as_the_record_is_written_is_waited_for_then_lost(
+def test_a_footprint_not_seen_as_the_record_is_written_is_read_again_then_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # made where its stage ran: read at once where the record is written, a miss stopped the
-    # study ("its footprint is not there as recorded")
-    footprint, looks = tmp_path / "footprint.json.gz", []
+    # study ("its footprint is not there as recorded"); and a look that finds it says nothing
+    # of the read after it, so the read itself is what is tried again
+    from k4opt.execution._baseline import FootprintGoneError, recorded_footprint
 
-    def seen_late(pause: float) -> None:
-        looks.append(pause)
-        if len(looks) == 3:
-            footprint.write_bytes(b"made")
+    footprint = tmp_path / "footprint.json.gz"
+    with pytest.raises(FootprintGoneError, match="cannot be read"):
+        recorded_footprint(footprint, "0" * 64, "gamma/simulation", "advice")
+    footprint.write_bytes(b"other bytes")
+    with pytest.raises(ProvenanceError, match="is not the file its record names") as other:
+        recorded_footprint(footprint, "0" * 64, "gamma/simulation", "advice")
+    assert not isinstance(other.value, FootprintGoneError)
 
-    monkeypatch.setattr(_publish.time, "sleep", seen_late)
-    _publish._seen(footprint, "gamma/simulation")
-    assert looks == list(_files.GONE_LOOKS[:3])
-    footprint.unlink()
+    monkeypatch.setattr(_files.time, "sleep", lambda pause: None)
+    reads: list[Path] = []
+
+    def late(path: Path, sha256: object, stage: str, advice: str) -> Any:
+        reads.append(path)
+        if len(reads) < 3:
+            raise FootprintGoneError("not there")
+        return "the footprint"
+
+    monkeypatch.setattr(_publish, "recorded_footprint", late)
+    assert _publish._seen(footprint, "0" * 64, "gamma/simulation") == "the footprint"
+    assert len(reads) == 3
+
+    def never(path: Path, sha256: object, stage: str, advice: str) -> Any:
+        reads.append(path)
+        raise FootprintGoneError("not there")
+
+    monkeypatch.setattr(_publish, "recorded_footprint", never)
     with pytest.raises(InfrastructureLossError, match=r"its footprint .* is not there"):
-        _publish._seen(footprint, "gamma/simulation")
+        _publish._seen(footprint, "0" * 64, "gamma/simulation")
+    assert len(reads) == 3 + len(_files.GONE_LOOKS)
+
+    def another(path: Path, sha256: object, stage: str, advice: str) -> Any:
+        raise ProvenanceError("is not the file its record names")
+
+    monkeypatch.setattr(_publish, "recorded_footprint", another)
+    with pytest.raises(ProvenanceError, match="not the file"):  # other bytes: at once
+        _publish._seen(footprint, "0" * 64, "gamma/simulation")
 
 
 def test_an_outcome_that_says_its_job_could_not_write_is_run_again(

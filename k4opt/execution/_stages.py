@@ -52,6 +52,7 @@ from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_ev
 from k4opt.execution._conditions import StageContext, StageOutcome, _program, provided_provenance
 from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
+    _all_there,
     _check_reconstruction,
     _inspect_reconstruction,
     _job,
@@ -144,6 +145,7 @@ def _run_simulation(
     particle_gun, input_file = _primaries(context, inputs.get("generation"))
     files = _option_files(context, stage.options)
     read = {key: readable_identity(path) for key, path in files.items()}  # before ddsim does
+    _all_there("simulation", {key: files[key] for key, identity in read.items() if not identity})
     run = simulate(
         compact=inputs["geometry"],
         workdir=workdir,
@@ -170,7 +172,10 @@ def _run_simulation(
         for key, path in files.items():
             identity = read[key]
             recorded[key] = {"path": str(path), **(identity or {})}
-            if identity is not None and readable_identity(path) != identity:
+            now = readable_identity(path)
+            if now is None:
+                _all_there("simulation", {key: path})
+            if now != identity:
                 changed = f"{key}: {path} changed while ddsim ran; the record cannot say which"
                 error = changed if error is None else f"{error}\n{changed}"
         provenance["files"] = recorded
@@ -194,7 +199,10 @@ def _inspect_simulation(
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the simulation stage."""
     try:
-        count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
+        # k4opt's own look: an unread file is no verdict, and one given to it (identified
+        # just before) is known to be there
+        given = "simulation" in context.supplied or context.files().get("simulation") is not None
+        count = inspected(path, count_events, given=given)
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}

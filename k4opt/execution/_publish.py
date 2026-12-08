@@ -18,9 +18,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from k4opt.errors import exists, make_dirs
+from k4opt.errors import make_dirs
 from k4opt.execution._baseline import (
     Baseline,
+    FootprintGoneError,
     candidate_added,
     candidate_reads,
     plain,
@@ -43,7 +44,7 @@ from k4opt.program import TRACE
 from k4opt.record.assess import Assessment, assess
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.write import SUMMARY_NAME, assemble
-from k4opt.software import Local
+from k4opt.software import Footprint, Local
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,28 +125,32 @@ def looked_for(
             held = observed.get("footprint")
             at = local(result.artifacts["footprint"], run_dir)
             sha256 = held.get("sha256") if isinstance(held, Mapping) else None
-            _seen(at, result.id.label)
+            found = _seen(at, sha256, result.id.label)
         elif isinstance(source, Mapping):
             at, sha256 = resolved(run_dir, str(source.get("path"))), source.get("sha256")
+            found = recorded_footprint(at, sha256, result.id.label, _ADVICE)
         else:
             continue  # not observed at the files level, or its output reused from none
-        found = recorded_footprint(
-            at, sha256, result.id.label, "the record could not say what the stage looked for"
-        )
         looked |= found.looked(local_entries)
         made.update(found.made)
     return looked, made
 
 
-def _seen(path: Path, stage: str) -> None:
-    """Wait for the footprint ``stage`` of this candidate just made at ``path`` to be seen here
-    (looked for as :data:`~k4opt.execution._files.GONE_LOOKS` says): made where the stage ran,
-    it may not be seen at once where the record is written, which says nothing of it. Raises
+_ADVICE = "the record could not say what the stage looked for"
+
+
+def _seen(path: Path, sha256: object, stage: str) -> Footprint:
+    """The footprint ``stage`` of this candidate just made at ``path``
+    (:func:`~k4opt.execution._baseline.recorded_footprint`), read again while it is not there
+    (as :data:`~k4opt.execution._files.GONE_LOOKS` says): made where the stage ran, it may not
+    be seen at once where the record is written, which says nothing of it. Raises
     :class:`~k4opt.execution.errors.InfrastructureLossError` if it never is."""
     for pause in GONE_LOOKS:
         time.sleep(pause)
-        if exists(path):
-            return
+        try:
+            return recorded_footprint(path, sha256, stage, _ADVICE)
+        except FootprintGoneError:
+            continue
     raise InfrastructureLossError(
         f"{stage}: its footprint {path} is not there where the candidate's record is written"
     )
