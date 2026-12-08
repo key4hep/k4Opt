@@ -43,17 +43,6 @@ source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
 source setup.sh
 ```
 
-A tagged Key4hep release never changes, so a study can be set up again on it later
-(`ls /cvmfs/sw.hsf.org/key4hep/releases` lists them):
-
-```bash
-source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08
-source setup.sh
-```
-
-A release holds the software of its date: 2026-04-08 has CLD up to `CLD_o2_v08`, not the
-`CLD_o2_v09` of the examples, and no Optuna (a grid or a strategy of your own still runs).
-
 ## Without CVMFS
 
 Reading results, explaining studies and plotting work in any Python 3.13.4+ environment:
