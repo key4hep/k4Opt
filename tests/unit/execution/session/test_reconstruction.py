@@ -270,6 +270,14 @@ def test_a_job_s_directory_that_cannot_be_listed_after_it_ran_is_lost(
     with pytest.raises(InfrastructureLossError, match="cannot be listed as before"):
         evaluate(reco_file, tmp_path / "again")
 
+    # and before k4run runs: listed when the session opened, not where the stage begins
+    def unlisted(context: Any, stage: Any) -> Any:
+        raise _reconstruction.k4run.K4runError("PandoraSettingsCLD is an empty directory")
+
+    monkeypatch.setattr(_reconstruction, "_job_files", unlisted)
+    with pytest.raises(InfrastructureLossError, match="cannot be listed as before"):
+        _reconstruction._listed(None, None)  # type: ignore[arg-type]
+
 
 def test_a_file_given_as_a_stage_is_known_to_be_there_when_its_events_are_counted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

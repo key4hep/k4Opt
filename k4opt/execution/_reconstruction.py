@@ -124,13 +124,26 @@ def _all_there(stage: str, missing: Mapping[str, Path]) -> None:
         raise InfrastructureLossError(f"{stage}: {named} is not there where it was read")
 
 
+def _listed(context: StageContext, stage: Stage) -> dict[str, Path]:
+    """The files of the job of ``stage`` (:func:`_job_files`) where it runs. They could be
+    listed when the session opened: where they cannot be now (a directory with no file in it,
+    a link that leads nowhere), not all of them are seen here, an
+    :class:`~k4opt.execution.errors.InfrastructureLossError`."""
+    try:
+        return _job_files(context, stage)
+    except k4run.K4runError as exc:
+        raise InfrastructureLossError(
+            f"reconstruction: the files of its job cannot be listed as before: {exc}"
+        ) from None
+
+
 def _run_reconstruction(
     context: StageContext, inputs: Mapping[str, Path], workdir: Path | None
 ) -> StageOutcome:
     stage = context.stages["reconstruction"]
     assert workdir is not None  # checked by check_run_inputs
     files, directory = _job(context, stage)
-    before = _job_files(context, stage)
+    before = _listed(context, stage)
     read = {label: readable_identity(path) for label, path in before.items()}
     # listed, and not there to read: not seen where it runs, which says nothing of the file
     _all_there("reconstruction", {label: before[label] for label in read if read[label] is None})
@@ -164,12 +177,7 @@ def _run_reconstruction(
     # says nothing of the file, nor of the candidate (whether or not its directory lists it)
     after = {label: readable_identity(path) for label, path in before.items()}
     _all_there("reconstruction", {label: before[label] for label in after if after[label] is None})
-    try:
-        listed = _job_files(context, stage)
-    except k4run.K4runError as exc:  # it could be listed before: what changed it is not known
-        raise InfrastructureLossError(
-            f"reconstruction: the files of its job cannot be listed as before: {exc}"
-        ) from None
+    listed = _listed(context, stage)
     _all_there("reconstruction", {label: before[label] for label in before if label not in listed})
     for label, path in listed.items():
         identity = read.get(label)
