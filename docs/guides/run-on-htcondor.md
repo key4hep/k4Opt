@@ -14,6 +14,7 @@ study in locally.
 ## What you need
 
 - **The Key4hep stack set up in your shell**, as for a local study.
+- **A valid Kerberos ticket** (`klist`; `kinit` for a new one).
 - **An output directory on EOS or AFS.** Jobs run on other machines and write their results
   there; a directory on a local disk (`/tmp`, a local `/home`) is refused.
 - **The study must fit between two updates of the software.** A study stops when its software
@@ -25,12 +26,18 @@ and runs from the copy. You can keep editing your checkout while the study runs.
 
 ## Start the study
 
-Start it inside `tmux` or `screen`: the command has to keep running until the study ends.
+The command has to keep running until the study ends, also after you log out. On lxplus, start
+`tmux` through `systemd-run`: a `tmux` started on its own is ended when you log out.
 
 ```bash
-tmux new -s my-study
+kinit                                              # a fresh Kerberos ticket
+systemd-run --scope --user tmux new -s my-study
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
+
+The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and AFS and to
+submit jobs. A ticket lasts about a day (`klist` shows when it expires): for a longer study, run
+`kinit` again on the same machine before it does.
 
 k4opt asks one question, because nothing in a study says it:
 

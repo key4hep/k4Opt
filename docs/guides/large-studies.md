@@ -75,8 +75,14 @@ study has ended.
 
 ## Run in the background
 
-On lxplus, run long studies inside `tmux` or `screen` so that they survive a closed connection,
-and put the output on a disk with enough space: each trial of the
+On lxplus, run long studies inside `tmux`, started through `systemd-run` so that it survives your
+logout (a `tmux` started on its own is ended with your session):
+
+```bash
+systemd-run --scope --user tmux new -s my-study
+```
+
+Put the output on a disk with enough space: each trial of the
 [first study](../getting-started/first-study.md) (1000 photons of 10 GeV in CLD) takes about
 40 MB, and nothing in a study directory is deleted.
 
