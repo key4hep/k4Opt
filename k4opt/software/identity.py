@@ -77,6 +77,7 @@ IGNORED = (
     # (k4opt.execution._restart): a coordinator's alone, which no task reads
     "NO_COLOR",
     "K4OPT_UNDER_RECIPE",
+    "K4OPT_LAUNCH",
     "K4OPT_PROFILES",
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",

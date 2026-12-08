@@ -8,62 +8,20 @@ are the same as on one machine: where a task ran is noted, and nothing else chan
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
 
-`condor` is the name of an *execution profile*: a few lines that say how jobs are submitted and
-how the software is set up where they run.
+Nothing has to be set up first: start it from your checkout, in the shell you would run the
+study in locally.
 
-## Before you start
+## What you need
 
-Jobs run on other machines, and read and write the same paths as the machine you start from.
+- **The Key4hep stack set up in your shell**, as for a local study.
+- **An output directory on EOS or AFS.** Jobs run on other machines and write their results
+  there; a directory on a local disk (`/tmp`, a local `/home`) is refused.
+- **The study must fit between two updates of the software.** A study stops when its software
+  changes, and a nightly stack changes when it is rebuilt.
 
-- **Everything the study uses is on a shared filesystem** (EOS or AFS): the checkout of your
-  workspace, its Python environment, k4opt itself, and the output directory. A directory on a
-  local disk (`/tmp`, a local `/home`) is refused when the study starts.
-- **One small directory on AFS** for what HTCondor writes about each job. CERN's schedulers do
-  not write job logs to EOS.
-- **The study fits between two updates of the software.** A study stops when its software
-  changes; a nightly stack changes when it is rebuilt.
-
-## Write a profile
-
-Profiles live in `~/.config/k4opt/profiles.yaml`:
-
-```yaml
-schema_version: k4opt.profiles/v1alpha1
-profiles:
-  condor:
-    backend: htcondor
-    jobs: 60
-    environment:
-      - source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
-      - source /eos/user/j/jdoe/my-workspace/py-venv/bin/activate
-    resources: {memory: 4GB, disk: 10GB}
-    htcondor:
-      flavour: workday
-      directory: /afs/cern.ch/work/j/jdoe/k4opt-jobs
-```
-
-`environment`
-:   The commands you would type in a new shell to set up the software, in order. Every job runs
-    them in an empty environment, so nothing of your login shell reaches a job. A job refuses to
-    run if what they set up is not the software the study started with.
-
-`jobs`
-:   How many jobs are queued or running at once. `--jobs N` overrides it.
-
-`resources`
-:   Memory and scratch disk each job asks for. A job that HTCondor stops for memory is run once
-    more with twice as much; if that is not enough, the study stops and tells you to raise it.
-
-`htcondor.flavour`
-:   How long a job may run: `espresso` (20 min), `microcentury` (1 h), `longlunch` (2 h),
-    `workday` (8 h), `tomorrow` (1 day), `testmatch` (3 days), `nextweek` (1 week). Choose one
-    that holds your longest simulation. A job that runs out of time stops the study, which you
-    resume after choosing a longer flavour.
-
-`htcondor.directory`
-:   The directory on AFS for job logs and the files k4opt gives its jobs. It stays small.
-
-All keys are listed in the [profiles reference](../reference/profiles.md).
+Your checkout can stay where it is. If it is on a disk the batch machines do not see, k4opt
+copies what the study runs (the workspace's files and your Python packages) next to the output
+and runs from the copy. You can keep editing your checkout while the study runs.
 
 ## Start the study
 
@@ -74,14 +32,43 @@ tmux new -s my-study
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
 
-With `--on`, k4opt first restarts itself in the environment the profile sets up, so that the
-command and its jobs run on the same software whatever your shell holds. It then:
+k4opt asks one question, because nothing in a study says it:
 
-1. checks that the paths it uses are on a shared filesystem, and that every task with a `timeout`
-   fits in the flavour;
+```
+How long may one job run? A simulation or evaluation that needs longer is stopped,
+and the study with it.
+  1) 20 min   2) 1 h   3) 2 h   4) 8 h   5) 1 day   6) 3 days   7) 1 week
+Choice [1-7], or a duration such as 6h:
+```
+
+Choose a time that holds your longest simulation; a shorter limit usually starts sooner.
+`--runtime 8h` answers it on the command line, which a script needs.
+
+It then prints what it will use, before anything is submitted:
+
+```
+k4opt: running on HTCondor (profile condor, built in)
+  jobs       up to 100 at once, each for at most 8 h (--jobs, --runtime)
+  software   source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh
+             export PYTHONPATH=/eos/user/j/jdoe/runs/.k4opt/snapshots/python-3f9c2a71d0e4b6a8"${PYTHONPATH:+:$PYTHONPATH}"
+  code       /home/j/jdoe/my-workspace (214 files, 1 MB) is used from /eos/user/j/jdoe/runs/.k4opt/snapshots/workspace-8a1b0c2d3e4f5a6b
+             its Python packages (5120 files, 95 MB) from /eos/user/j/jdoe/runs/.k4opt/snapshots/python-3f9c2a71d0e4b6a8
+  job logs   /afs/cern.ch/user/j/jdoe/.cache/k4opt/htcondor
+```
+
+**Read the `software` lines.** They are exactly what every job runs to set up its software,
+starting from an empty environment: the stack your shell has set up, and your Python packages.
+Anything else you did by hand in your shell (a local build you added, a variable you exported)
+is not in them, and so is not used. If your study needs such a step, write it in a
+[profile](#write-a-profile).
+
+k4opt then:
+
+1. restarts itself in that environment, so that the command and its jobs run on the same
+   software;
 2. submits one short job that checks, on a machine of the batch system, that the software can be
    set up there and that the study's directories can be read and written;
-3. submits the tasks, at most `jobs` at once.
+3. submits the tasks, at most 100 at once (`--jobs N` to change).
 
 While it runs, the progress line shows the trials and the jobs:
 
@@ -91,7 +78,7 @@ While it runs, the progress line shows the trials and the jobs:
 
 Waiting in the queue is not a failure: a study waits as long as HTCondor takes to start its jobs.
 
-One candidate runs the same way, which is a good first test of a profile:
+One candidate runs the same way, which is a good first test:
 
 ```bash
 k4opt evaluate STUDY --on condor --output /eos/user/j/jdoe/runs/one-candidate
@@ -106,9 +93,49 @@ command and `--resume`:
 k4opt optimize STUDY --on condor --resume --output /eos/user/j/jdoe/runs/my-study
 ```
 
+A resumed study runs on what it was started with: the same environment and, if the code was
+copied, the same copy. If you changed your checkout meanwhile, k4opt says how many files differ
+and does not use them; start a new study for changed code. The run time is not part of the
+study: `--runtime` may be different on a resume.
+
 If the command was killed or its machine went down, its jobs may still be in the queue. The next
 `--resume` removes them before it submits anything, also when you resume on another profile or
 without one. What a removed job had not finished is run again; nothing is counted twice.
+
+## Write a profile
+
+A profile is only needed when the automatic settings do not fit: your software needs more set-up
+steps, your site is not CERN, or you want other defaults. Profiles live in
+`~/.config/k4opt/profiles.yaml`; one named `condor` replaces the built-in one.
+
+```yaml
+schema_version: k4opt.profiles/v1alpha1
+profiles:
+  condor:
+    backend: htcondor
+    jobs: 60
+    environment:
+      - source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
+      - cd /eos/user/j/jdoe/k4geo && k4_local_repo
+      - source /eos/user/j/jdoe/my-workspace/py-venv/bin/activate
+    resources: {memory: 4GB, disk: 10GB}
+    htcondor: {flavour: workday}
+```
+
+`environment`
+:   The commands you would type in a new shell to set up the software, in order. With your own
+    `environment`, your Python packages are not copied: the lines must set them up from a
+    filesystem the batch machines see.
+
+`resources`
+:   Memory and scratch disk each job asks for. A job that HTCondor stops for memory is run once
+    more with twice as much; if that is not enough, the study stops and tells you to raise it.
+
+`htcondor.flavour`
+:   How long a job may run, as a CERN job flavour, so that it is not asked for.
+
+Every key can be left out, and all are listed in the
+[profiles reference](../reference/profiles.md).
 
 ## When something goes wrong
 
@@ -118,7 +145,11 @@ every job that was lost for it.
 
 | Message | What to do |
 | --- | --- |
-| `... lies on ..., a disk of this machine that the batch system's machines do not see` | Move the checkout, the Python environment or the output to EOS or AFS. |
+| `... give an --output on a filesystem they see` | Choose an output directory on EOS or AFS. |
+| `say how long one job may run: --runtime ...` | There is no terminal to ask at (a script): add `--runtime 8h`. |
+| `no Key4hep stack is set up in this shell` | Source the stack first, as for a local study. |
+| `the workspace holds ... GB, more than ... k4opt copies` | Keep data outside the workspace, on EOS, and name it by its absolute path. |
+| `... lies on ..., a disk of this machine that the batch system's machines do not see` | A file your problem names by absolute path is on a local disk: move it to EOS or AFS. |
 | `the environment of profile ... cannot be set up here: line N of the recipe failed` | Line N of `environment` fails in an empty shell. Try the lines in `env -i bash --noprofile --norc`. |
 | `... gives a python that cannot run k4opt` | Add the line that activates the Python environment k4opt is installed in. |
 | `jobs cannot run on HOST ...` | The check job found a problem on a batch machine: a path it cannot read or write, or other software. The message names it and the job's log. |

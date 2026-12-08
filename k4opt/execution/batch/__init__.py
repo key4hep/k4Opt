@@ -169,6 +169,11 @@ class JobManager(Protocol):
     def close(self) -> None: ...
 
 
+LAUNCH_NAME = "launch.json"
+"""The file of a study's directory that holds what the command that started it settled to run
+on a batch system (its environment, where its code was copied): operational, no part of the
+study, read by a resume so that it runs on what the study was started with."""
+
 SCHEDULERS_NAME = "schedulers.json"
 """The file of a study's directory that says which batch systems it submitted jobs to
 (:mod:`k4opt.execution.batch._schedulers`): operational, no part of the study."""
@@ -269,7 +274,10 @@ class Batch:
     execution profile it was made from, if any, for a record to say. With ``preflight``, one
     short job checks where the jobs run before any task is submitted (the recipe, the software,
     the paths the session reads and writes): what the machine that submits cannot see of the
-    machines that run. None of it is part of what is evaluated."""
+    machines that run. ``staging`` says how what a job runs and makes reaches it and comes back
+    (``shared``: on a filesystem this machine and the batch system's share), and ``launch`` what
+    a command line settled to make the batch (its environment, where its code is), which a
+    study keeps to be resumed as it was started. None of it is part of what is evaluated."""
 
     jobs: JobManager
     recipe: Recipe
@@ -281,6 +289,8 @@ class Batch:
     disk: int | None = None
     profile: str | None = None
     preflight: bool = True
+    staging: str = "shared"
+    launch: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.capacity, bool) or not isinstance(self.capacity, int):

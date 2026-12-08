@@ -36,7 +36,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,6 +58,23 @@ whatever the recipe made of ``HOME``."""
 
 LOCAL = "local"
 """The profile that is always there: this machine."""
+
+CONDOR = "condor"
+"""The HTCondor profile that is there unless the file defines one of that name: what it does not
+say (the environment, where HTCondor writes, how long a job may run) is settled when it is used
+(:mod:`k4opt.execution._placement`)."""
+
+BUILT_IN = "built in"
+"""Where a profile no file defines comes from, as a message says it."""
+
+STAGINGS = ("shared",)
+"""How what a job runs and what it makes reach it and come back (a profile's ``staging``):
+``shared``, on a filesystem the machines of the batch system and this one mount at the same
+paths. The only way for now; a key of its own, so that another (a batch system's own file
+transfer) is a value more, not another kind of profile."""
+
+DEFAULT_JOBS = 100
+"""How many jobs the built-in batch profile submits at once."""
 
 SESSIONS = "sessions"
 """Where, in a batch profile's directory, k4opt keeps what its sessions give their jobs (the
@@ -86,6 +103,7 @@ _PROFILE = (
     "retries",
     "poll",
     "patience",
+    "staging",
     "htcondor",
 )
 _RESOURCES = ("memory", "disk")
@@ -120,7 +138,14 @@ class Profile:
     the ``environment`` its recipe is made of, ``memory`` and ``disk`` per job in bytes,
     ``retries`` of a lost attempt, the ``poll`` and ``patience`` of its clocks (``None``:
     :class:`~k4opt.execution.batch.Timing`'s own), and ``htcondor``, the settings of its
-    :class:`~k4opt.execution.batch.htcondor.HTCondorSettings` as keywords."""
+    :class:`~k4opt.execution.batch.htcondor.HTCondorSettings` as keywords.
+
+    A batch profile may leave its ``environment``, the ``directory`` of its ``htcondor`` and how
+    long a job may run unsaid: it is :attr:`complete` once they were settled
+    (:mod:`k4opt.execution._placement`). ``runtime`` (seconds) is how long a job may run where
+    the command line said it, before what ``htcondor`` says. ``staging`` is one of
+    :data:`STAGINGS`, and ``source`` where the profile comes from (its file, or
+    :data:`BUILT_IN`)."""
 
     name: str
     backend: Literal["local", "htcondor"] = "local"
@@ -133,10 +158,24 @@ class Profile:
     poll: float | None = None
     patience: float | None = None
     htcondor: Mapping[str, Any] | None = None
+    runtime: int | None = None
+    staging: str = "shared"
+    source: str = BUILT_IN
 
     @property
     def batch(self) -> bool:
         return self.backend != "local"
+
+    @property
+    def limited(self) -> bool:
+        """Whether a batch profile says how long a job may run."""
+        settings = self.htcondor or {}
+        return self.runtime is not None or "flavour" in settings or "max_runtime" in settings
+
+    @property
+    def complete(self) -> bool:
+        """Whether a batch profile says all a batch of its jobs needs."""
+        return bool(self.environment) and "directory" in (self.htcondor or {}) and self.limited
 
     @property
     def recipe(self) -> Recipe:
@@ -169,7 +208,7 @@ def load_profiles(path: str | os.PathLike[str] | None = None) -> dict[str, Profi
     a file cannot define otherwise); without a file, that one alone. Raises
     :class:`ProfileError` for a file that cannot be read or is no profiles file."""
     file = profiles_file(path)
-    found = {LOCAL: Profile(LOCAL)}
+    found = {LOCAL: Profile(LOCAL), CONDOR: Profile(CONDOR, "htcondor", jobs=DEFAULT_JOBS)}
     try:
         text = file.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -191,7 +230,7 @@ def load_profiles(path: str | os.PathLike[str] | None = None) -> dict[str, Profi
                 raise _fail(where, "a profile's name holds letters, digits, '_', '.' and '-'")
             if name == LOCAL:
                 raise _fail(where, f"{LOCAL!r} is this machine, always; name a profile otherwise")
-            found[name] = _profile(name, entry, where)
+            found[name] = replace(_profile(name, entry, where), source=str(file))
     except ProfileError as exc:
         raise ProfileError(f"{file}: {exc}") from None
     return found
@@ -210,17 +249,23 @@ def _profile(name: str, entry: object, where: str) -> Profile:
         return Profile(name, "local", workers)
     if "workers" in given:
         raise _fail(join(where, "workers"), "is a local profile's; a batch profile has jobs")
-    for key in ("environment", "htcondor"):
-        if key not in given:
-            hint = f"\n{suggested_environment()}" if key == "environment" else ""
-            raise _fail(where, f"a profile of {backend} needs {key!r}{hint}")
-    lines = _FIELDS.sequence(given["environment"], join(where, "environment"))
+    lines = _FIELDS.sequence(given.get("environment", []), join(where, "environment"))
     environment = tuple(
         _FIELDS.text(line, f"{join(where, 'environment')}[{index}]")
         for index, line in enumerate(lines)
     )
-    if not environment:
-        raise _fail(join(where, "environment"), f"is empty\n{suggested_environment()}")
+    if "environment" in given and not environment:
+        raise _fail(
+            join(where, "environment"),
+            "is empty; leave it out for the environment of the shell k4opt is started in",
+        )
+    staging = given.get("staging", STAGINGS[0])
+    if staging not in STAGINGS:
+        raise _fail(
+            join(where, "staging"),
+            f"{staging!r} is not supported yet; the only one is {STAGINGS[0]!r} (a filesystem "
+            "the batch system's machines share with this one)",
+        )
     resources = _FIELDS.mapping(given.get("resources", {}), join(where, "resources"), _RESOURCES)
     jobs = given.get("jobs")
     return Profile(
@@ -233,7 +278,8 @@ def _profile(name: str, entry: object, where: str) -> Profile:
         retries=_FIELDS.integer(given.get("retries", 2), join(where, "retries"), minimum=0),
         poll=_seconds(given.get("poll"), join(where, "poll")),
         patience=_seconds(given.get("patience"), join(where, "patience")),
-        htcondor=_htcondor(given["htcondor"], join(where, "htcondor")),
+        htcondor=_htcondor(given.get("htcondor", {}), join(where, "htcondor")),
+        staging=staging,
     )
 
 
@@ -265,18 +311,18 @@ def _size(value: object, where: str) -> int | None:
 def _htcondor(value: object, where: str) -> dict[str, Any]:
     """The keywords of an :class:`~k4opt.execution.batch.htcondor.HTCondorSettings`, as far as
     this file can check them: the settings check the rest when they are made."""
-    given = _FIELDS.mapping(value, where, _HTCONDOR, required=("directory",))
+    given = _FIELDS.mapping(value, where, _HTCONDOR)
     settings: dict[str, Any] = {}
-    text = _FIELDS.text(given["directory"], join(where, "directory"))
-    directory = Path(os.path.abspath(Path(text).expanduser()))
-    for form in (str(directory), os.path.realpath(directory)):
-        if form == "/eos" or form.startswith("/eos/"):
+    if "directory" in given:
+        text = _FIELDS.text(given["directory"], join(where, "directory"))
+        directory = Path(os.path.abspath(Path(text).expanduser()))
+        if on_eos(directory):
             raise _fail(
                 join(where, "directory"),
                 f"{text} is on EOS, where CERN's schedds refuse a job's log; give a directory "
                 "on AFS (it holds small files only)",
             )
-    settings["directory"] = directory
+        settings["directory"] = directory
     for key in ("flavour", "schedd", "pool", "python"):
         if key in given:
             settings[key] = _FIELDS.text(given[key], join(where, key))
@@ -297,6 +343,49 @@ def _htcondor(value: object, where: str) -> dict[str, Any]:
             for key, text in submit.items()
         }
     return settings
+
+
+def on_eos(directory: Path) -> bool:
+    """Whether ``directory`` is on EOS, as written or where its links lead."""
+    return any(
+        form == "/eos" or form.startswith("/eos/")
+        for form in (str(directory), os.path.realpath(directory))
+    )
+
+
+_DURATION = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*(s|m|min|h|d|w)?\s*")
+_SECONDS = {None: 1, "s": 1, "m": 60, "min": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
+
+
+def runtime_seconds(text: str) -> int:
+    """How long a job may run as ``--runtime`` says it, in seconds: a duration (``20m``, ``8h``,
+    ``2d``, ``1w``; a number alone is seconds) or the name of one of CERN's job flavours, which
+    stands for its duration (``workday``: 8 h). :class:`ValueError` otherwise."""
+    from k4opt.execution.batch.htcondor import FLAVOURS
+
+    if text.strip() in FLAVOURS:
+        return FLAVOURS[text.strip()]
+    match = _DURATION.fullmatch(text)
+    seconds = round(float(match.group(1)) * _SECONDS[match.group(2)]) if match else 0
+    if seconds < 1:
+        raise ValueError(
+            f"{text!r} is no run time: give a duration such as 20m, 8h or 2d, or one of "
+            f"{', '.join(FLAVOURS)}"
+        )
+    return seconds
+
+
+def duration(seconds: float) -> str:
+    """``seconds`` as a person says a run time: ``20 min``, ``8 h``, ``1 day``, ``3 days``."""
+    for size, one, many in ((7 * 86400, "week", "weeks"), (86400, "day", "days")):
+        if seconds >= size and seconds % size == 0:
+            count = int(seconds // size)
+            return f"{count} {one if count == 1 else many}"
+    if seconds >= 3600 and seconds % 3600 == 0:
+        return f"{int(seconds // 3600)} h"
+    if seconds >= 60 and seconds % 60 == 0:
+        return f"{int(seconds // 60)} min"
+    return f"{seconds:g} s"
 
 
 def suggested_environment() -> str:
@@ -365,13 +454,30 @@ def resolve(
         )
     if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
         raise ProfileError(f"--jobs must be a positive number, got {capacity!r}")
-    return _batch(profile, capacity)
+    if not profile.complete:
+        from k4opt.execution._placement import settled
+
+        profile = settled(profile)  # what it leaves unsaid, from this process's environment
+        if not profile.limited:
+            raise ProfileError(
+                f"profile {profile.name!r} does not say how long a job may run; say it in the "
+                "profile (htcondor: flavour or max_runtime), or run the study from the command "
+                "line, which asks (--runtime)"
+            )
+    return batch_of(profile, capacity)
 
 
-def _batch(profile: Profile, capacity: int) -> Batch:
+def batch_of(profile: Profile, capacity: int, launch: Mapping[str, Any] | None = None) -> Batch:
+    """The batch of ``capacity`` jobs at once of the :attr:`~Profile.complete` batch profile
+    ``profile``; ``launch`` is what a command line settled to make it, which a study keeps."""
     from k4opt.execution.batch.htcondor import HTCondorJobs, HTCondorSettings
 
     assert profile.htcondor is not None
+    assert profile.complete
+    settings = dict(profile.htcondor)
+    if profile.runtime is not None:  # as the command line said it, before the profile's own
+        settings.pop("flavour", None)
+        settings["max_runtime"] = profile.runtime
     timing = Timing()
     if profile.poll is not None or profile.patience is not None:
         timing = Timing(
@@ -381,7 +487,7 @@ def _batch(profile: Profile, capacity: int) -> Batch:
             overrun=timing.overrun,
         )
     return Batch(
-        HTCondorJobs(HTCondorSettings(**profile.htcondor)),
+        HTCondorJobs(HTCondorSettings(**settings)),
         profile.recipe,
         capacity,
         profile.directory,
@@ -390,4 +496,6 @@ def _batch(profile: Profile, capacity: int) -> Batch:
         memory=profile.memory,
         disk=profile.disk,
         profile=profile.name,
+        staging=profile.staging,
+        launch=launch,
     )

@@ -9,8 +9,8 @@ k4opt runs inside the Key4hep stack, which `source setup.sh` sets up ([Installat
 | `K4OPT_DASHBOARD_DATA` | The publication the dashboard shows: a directory or an HTTP(S) URL. |
 | `NO_COLOR` | Turns colored terminal output off. |
 | `XDG_CONFIG_HOME` | Where `k4opt/profiles.yaml` is read from ([execution profiles](profiles.md)). Default `~/.config`. |
-| `K4OPT_PROFILES` | A profiles file to read instead. Set by k4opt when `--on` restarts it in a profile's environment. |
-| `K4OPT_UNDER_RECIPE` | Set by k4opt in that restarted process; not for you to set. |
+| `K4OPT_PROFILES` | A profiles file to read instead. |
+| `K4OPT_UNDER_RECIPE`, `K4OPT_LAUNCH` | Set by k4opt in that restarted process; not for you to set. |
 
 Environment variables can be used in data paths of a problem (`$CLDCONFIG/share/CLDConfig`).
 

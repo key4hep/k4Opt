@@ -24,8 +24,9 @@ from typing import Any, Literal
 
 from k4opt.errors import ConfigError, make_dirs
 from k4opt.execution import Activity, EvaluationSession, Implementations
-from k4opt.execution.batch import SCHEDULERS_NAME, Batch
+from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME, Batch
 from k4opt.frozen import same_json
+from k4opt.jsonio import write_json
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._evaluate import terminate_as_interrupt
@@ -205,6 +206,7 @@ def optimize(
             progress=progress,
             activity=activity,
             status=status,
+            launch=workers.launch if isinstance(workers, Batch) else None,
         )
 
 
@@ -248,6 +250,7 @@ def _run_study(
     progress: Progress,
     activity: Watch | None,
     status: Callable[[str], None] | None = None,
+    launch: Mapping[str, Any] | None = None,
 ) -> StudyResults:
     # everything that can be checked before a file is created
     session.check_limits()  # the problem's time limits can be kept where the trials run
@@ -286,7 +289,7 @@ def _run_study(
         chosen = node_record(level, scope, custom)
         document = new_document(scope, identity, chosen)
         total = _total(trials, study)  # before anything is created
-        _refuse_used(directory, SCHEDULERS_NAME)
+        _refuse_used(directory, SCHEDULERS_NAME, LAUNCH_NAME)
         if custom is not None:  # made before anything is created: a bad setting creates nothing
             made = open_strategy(chosen, scope, study=document["id"], custom=custom)
         try:
@@ -309,13 +312,15 @@ def _run_study(
         else:
             # again, now that no one else can start here; what a start that came to nothing
             # left of where its jobs were is no study
-            _refuse_used(directory, LOCK_NAME, SCHEDULERS_NAME)
+            _refuse_used(directory, LOCK_NAME, SCHEDULERS_NAME, LAUNCH_NAME)
         roots = [root for root in (study.problem_root, study.root) if root is not None]
         held.enter_context(
             session.owned(lock, document["id"], read=roots, write=directory, status=status)
         )
         if not resume:
             write_study(directory, document)
+            if launch is not None:  # what a resume runs on: as the study was started
+                write_json(directory / LAUNCH_NAME, dict(launch))
         keeper = Keeper(directory, warn)
         tree = Tree(
             session,

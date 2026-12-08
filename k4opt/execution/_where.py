@@ -68,6 +68,7 @@ def recorded(where: Where) -> Mapping[str, Json]:
             "jobs": where.jobs.name,
             "capacity": where.capacity,
             "recipe": where.recipe.sha256,
+            "staging": where.staging,
             "where": FrozenMap(dict(where.jobs.where)),
         }
         said |= {

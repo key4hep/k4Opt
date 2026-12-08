@@ -9,11 +9,12 @@ the launcher its jobs run through: an emptied environment, the recipe, then k4op
 coordinator and its jobs run on is then the same by construction, whatever the shell held.
 
 The process so started knows it by :data:`UNDER`, which holds the SHA-256 of the recipe it was
-started under, and finds the profiles file it was started with by
-:data:`~k4opt.execution.profiles.PROFILES`: the launcher keeps neither ``XDG_CONFIG_HOME`` nor,
-if the recipe sets another, ``HOME``. Both are set after the recipe ran (by ``env``, between the
-recipe and k4opt), so no recipe changes them, and a job, whose launcher is given neither, has
-neither.
+started under, and reads what was settled for it (its profile, complete, and where its code was
+copied) from the file :data:`~k4opt.execution._placement.LAUNCH` names: it settles nothing
+again, since its environment is no longer the shell's, and reads no profiles file (the launcher
+keeps neither ``XDG_CONFIG_HOME`` nor, if the recipe sets another, ``HOME``). Both are set after
+the recipe ran (by ``env``, between the recipe and k4opt), so no recipe changes them, and a job,
+whose launcher is given neither, has neither.
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from k4opt.execution._placement import LAUNCH
 from k4opt.execution.errors import RunError
-from k4opt.execution.profiles import PROFILES, Profile, ProfileError
+from k4opt.execution.profiles import Profile, ProfileError
 from k4opt.software.recipe import RECIPE_FAILED, launcher
 
 UNDER = "K4OPT_UNDER_RECIPE"
@@ -46,36 +48,37 @@ _PROBE_TIMEOUT = 600.0  # seconds a recipe may take here, as for the session's p
 
 def under(profile: Profile) -> bool:
     """Whether this process was started under the recipe of ``profile``. Raises
-    :class:`~k4opt.execution.profiles.ProfileError` if it was started under another: the profile
-    changed since, and a second restart would only hide that."""
+    :class:`~k4opt.execution.profiles.ProfileError` if it was started under another: what it
+    was started with changed since, and a second restart would only hide that."""
     held = os.environ.get(UNDER)
     if held is None:
         return False
     if held != profile.recipe.sha256:
         raise ProfileError(
             f"the environment of profile {profile.name!r} is not the one this k4opt was started "
-            "under (the profiles file changed meanwhile, or another profile is asked for from "
-            "within a study): start k4opt again"
+            "under: start k4opt again"
         )
     return True
 
 
-def command(profile: Profile, argv: Sequence[str], profiles: Path) -> list[str]:
-    """The command that runs ``k4opt ARGV`` under the recipe of ``profile``, whose file is
-    written into the profile's directory first."""
+def command(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> list[str]:
+    """The command that runs ``k4opt ARGV`` in ``cwd`` under the recipe of ``profile``, whose
+    file is written into the profile's directory first; ``launch`` is the file that holds what
+    was settled, which the command reads in place of settling it again."""
     recipe = profile.recipe.write(profile.directory)
     kept = [f"{name}={os.environ[name]}" for name in TERMINAL if name in os.environ]
-    assigned = [f"{UNDER}={profile.recipe.sha256}", f"{PROFILES}={profiles}", *kept]
-    return launcher(recipe, Path.cwd(), [ENV, *assigned, PYTHON, "-P", "-m", "k4opt", *argv])
+    assigned = [f"{UNDER}={profile.recipe.sha256}", f"{LAUNCH}={launch}", *kept]
+    return launcher(recipe, cwd, [ENV, *assigned, PYTHON, "-P", "-m", "k4opt", *argv])
 
 
-def check(profile: Profile) -> None:
-    """Check that the recipe of ``profile`` runs here and makes a Python that has k4opt, while
-    this process can still say what is wrong: :class:`~k4opt.execution.RunError` otherwise."""
+def check(profile: Profile, cwd: Path) -> None:
+    """Check that the recipe of ``profile`` runs here, in ``cwd``, and makes a Python that has
+    k4opt, while this process can still say what is wrong:
+    :class:`~k4opt.execution.RunError` otherwise."""
     recipe = profile.recipe.write(profile.directory)
     try:
         done = subprocess.run(
-            launcher(recipe, Path.cwd(), [PYTHON, "-P", "-c", "import k4opt"]),
+            launcher(recipe, cwd, [PYTHON, "-P", "-c", "import k4opt"]),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -102,13 +105,13 @@ def check(profile: Profile) -> None:
     )
 
 
-def restart(profile: Profile, argv: Sequence[str], profiles: Path) -> None:
-    """Become ``k4opt ARGV`` under the recipe of ``profile``, unless this process is that
-    already (:func:`under`); it returns only then."""
+def restart(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> None:
+    """Become ``k4opt ARGV`` in ``cwd`` under the recipe of ``profile``, unless this process is
+    that already (:func:`under`); it returns only then."""
     if under(profile):
         return
-    check(profile)
-    started = command(profile, argv, profiles)
+    check(profile, cwd)
+    started = command(profile, argv, launch, cwd)
     for stream in (sys.stdout, sys.stderr):
         stream.flush()
     os.execv(started[0], started)

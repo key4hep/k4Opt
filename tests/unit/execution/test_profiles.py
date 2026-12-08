@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.execution import _restart
+from k4opt.execution import _placement, _restart
 from k4opt.execution.batch import Batch, htcondor
 from k4opt.execution.batch.htcondor import HTCondorJobs
 from k4opt.execution.errors import RunError
@@ -69,18 +69,18 @@ def test_the_profiles_file_is_the_one_named_then_the_user_s_configuration(
 
 
 def test_local_is_always_there_and_no_file_defines_it(tmp_path: Path) -> None:
-    assert list(load_profiles(tmp_path / "none.yaml")) == ["local"]
+    assert list(load_profiles(tmp_path / "none.yaml")) == ["local", "condor"]
     assert resolve(None, path=tmp_path / "none.yaml") == "inline"
     assert resolve("local", workers=4, path=tmp_path / "none.yaml") == 4
     assert resolve(None, default=1, path=tmp_path / "none.yaml") == 1
     path = written(tmp_path, {"local": {"backend": "local"}})
     with pytest.raises(ProfileError, match="'local' is this machine, always"):
         load_profiles(path)
-    with pytest.raises(ProfileError, match=r"no execution profile 'condor'; there is no .*none"):
-        profile_named("condor", tmp_path / "none.yaml")
+    with pytest.raises(ProfileError, match=r"no execution profile 'slurm'; there is no .*none"):
+        profile_named("slurm", tmp_path / "none.yaml")
     path = written(tmp_path, {"big": {"backend": "local", "workers": 32}})
-    with pytest.raises(ProfileError, match=r"no execution profile 'condor'; .* has big, local"):
-        profile_named("condor", path)
+    with pytest.raises(ProfileError, match=r"no execution profile 'slurm'; .* has big, condor,"):
+        profile_named("slurm", path)
 
 
 def test_a_local_profile_gives_its_workers_unless_the_command_line_does(tmp_path: Path) -> None:
@@ -134,7 +134,7 @@ def test_a_batch_profile_becomes_a_batch_of_its_jobs_recipe_and_requests(tmp_pat
         ({"resources": {"cores": "4GB"}}, r"resources: unknown key\(s\) \['cores'\]"),
         ({"retries": -1}, "profiles.condor.retries: must be >= 0"),
         ({"patience": 0}, "profiles.condor.patience: must be a positive number of seconds"),
-        ({"htcondor": {}}, r"htcondor: missing required key\(s\) \['directory'\]"),
+        ({"staging": "transfer"}, "staging: 'transfer' is not supported yet"),
         ({"htcondor": {"directory": "/a", "queue": "x"}}, r"htcondor: unknown key\(s\)"),
         ({"htcondor": {"directory": "/a", "credential": "yes"}}, "credential: must be true or"),
         ({"htcondor": {"directory": "/a", "max_runtime": 0}}, "max_runtime: must be >= 1"),
@@ -170,16 +170,49 @@ def test_a_file_that_is_no_profiles_file_says_so(tmp_path: Path) -> None:
         load_profiles(written(tmp_path, {"big": {"backend": "local", "jobs": 3}}))
 
 
-def test_a_batch_profile_without_its_environment_is_shown_this_shell_s(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/2026/setup.sh")
-    monkeypatch.setenv("VIRTUAL_ENV", "/shared/venv")
-    path = written(tmp_path, {"condor": {k: v for k, v in CONDOR.items() if k != "environment"}})
-    with pytest.raises(ProfileError, match="needs 'environment'") as raised:
-        load_profiles(path)
-    assert "- source /cvmfs/key4hep/2026/setup.sh" in str(raised.value)
-    assert "- source /shared/venv/bin/activate" in str(raised.value)
+def test_condor_is_there_without_a_file_and_a_file_s_own_wins(tmp_path: Path) -> None:
+    built_in = profile_named("condor", tmp_path / "none.yaml")
+    assert (built_in.backend, built_in.jobs, built_in.source) == ("htcondor", 100, "built in")
+    assert built_in.staging == "shared"
+    # what it does not say is settled when it is used: it is no batch yet
+    assert not built_in.environment and not built_in.limited and not built_in.complete
+    path = written(tmp_path, {"condor": CONDOR})
+    own = profile_named("condor", path)
+    assert (own.jobs, own.source, own.complete) == (60, str(path), True)
+    # a profile of a file may leave the same unsaid
+    bare = written(tmp_path, {"mine": {"backend": "htcondor", "jobs": 5}})
+    mine = profile_named("mine", bare)
+    assert mine.jobs == 5 and not mine.environment and not mine.complete
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("20m", 1200),
+        ("8h", 28800),
+        ("2d", 172800),
+        ("1w", 604800),
+        ("90 min", 5400),
+        ("3600", 3600),
+        ("1.5h", 5400),
+        ("workday", 28800),
+        ("espresso", 1200),
+    ],
+)
+def test_a_run_time_is_a_duration_or_a_flavour_s(text: str, seconds: int) -> None:
+    from k4opt.execution.profiles import runtime_seconds
+
+    assert runtime_seconds(text) == seconds
+
+
+def test_a_run_time_that_is_none_is_refused_and_one_is_said_as_a_person_would() -> None:
+    from k4opt.execution.profiles import duration, runtime_seconds
+
+    for text in ("", "soon", "0", "-1h", "8 hours"):
+        with pytest.raises(ValueError, match="is no run time"):
+            runtime_seconds(text)
+    said = [duration(seconds) for seconds in (1200, 3600, 28800, 86400, 259200, 604800, 90)]
+    assert said == ["20 min", "1 h", "8 h", "1 day", "3 days", "1 week", "90 s"]
 
 
 def test_the_directory_of_a_batch_profile_is_never_on_eos(tmp_path: Path) -> None:
@@ -203,10 +236,18 @@ def test_what_the_settings_of_htcondor_refuse_is_refused_as_the_profile_is_used(
     path = written(tmp_path, {"condor": CONDOR | {"htcondor": both}})
     with pytest.raises(RunError, match="give a flavour or a max_runtime, not both"):
         resolve("condor", path=path)
-    submit = {"directory": "/shared/jobs", "submit": {"executable": "/bin/evil"}}
+    submit = {
+        "directory": "/shared/jobs",
+        "flavour": "workday",
+        "submit": {"executable": "/bin/evil"},
+    }
     path = written(tmp_path, {"condor": CONDOR | {"htcondor": submit}})
     with pytest.raises(RunError, match="is not for a profile to set"):
         resolve("condor", path=path)
+    # nothing says how long a job may run: asked on the command line, required here
+    timeless = written(tmp_path, {"condor": CONDOR | {"htcondor": {"directory": "/shared/jobs"}}})
+    with pytest.raises(ProfileError, match="does not say how long a job may run"):
+        resolve("condor", path=timeless)
 
 
 # --- a k4opt started again under a profile's recipe
@@ -221,40 +262,45 @@ def profile(tmp_path: Path, *environment: str) -> Any:
 
 
 def test_what_a_restarted_k4opt_is_told_is_never_compared() -> None:
-    told = {_restart.UNDER: "0" * 64, PROFILES: "/a/profiles.yaml", "NO_COLOR": "1"}
+    told = {
+        _restart.UNDER: "0" * 64,
+        _placement.LAUNCH: "/a/launch.json",
+        PROFILES: "/a/profiles.yaml",
+        "NO_COLOR": "1",
+    }
     assert compared_variables(told) == {}
 
 
 def test_k4opt_is_started_again_under_the_recipe_with_its_arguments_to_the_letter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the launcher empties the environment and the recipe sets another HOME: the profiles file
-    # the command was started with is named to the new process, which also learns that it runs
-    # under the recipe, after the recipe ran (a recipe changes neither)
+    # the launcher empties the environment and the recipe sets another HOME: what was settled
+    # for the command is named to the new process, which also learns that it runs under the
+    # recipe, after the recipe ran (a recipe changes neither)
     home = tmp_path / "afs-home"
     home.mkdir()
     made, path = profile(
         tmp_path,
         f"export HOME={home}",
-        f"export {_restart.UNDER}=forged {PROFILES}=forged MARKER=made",
+        f"export {_restart.UNDER}=forged {_placement.LAUNCH}=forged MARKER=made",
     )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("EDITOR", "vi")  # a login shell's, which no job has
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setattr(_restart, "PYTHON", sys.executable)
     argv = ["optimize", "a study.yaml", "--output", "runs/$(Cluster)", "--on", "condor"]
-    command = _restart.command(made, argv, path)
+    command = _restart.command(made, argv, path, tmp_path)
     assert command[-len(argv) - 4 :] == [sys.executable, "-P", "-m", "k4opt", *argv]
     show = (
         "import json, os, sys; print(json.dumps([sys.argv[1:], "
         "{k: os.environ.get(k) for k in ('HOME', 'EDITOR', 'XDG_CONFIG_HOME', 'MARKER', 'TERM', "
-        f"{_restart.UNDER!r}, {PROFILES!r})}}]))"
+        f"{_restart.UNDER!r}, {_placement.LAUNCH!r})}}, os.getcwd()]))"
     )
     index = command.index("-P")
     probe = [*command[:index], "-c", show, *argv]
     done = subprocess.run(probe, capture_output=True, text=True, check=True)
-    arguments, environment = json.loads(done.stdout)
-    assert arguments == argv
+    arguments, environment, cwd = json.loads(done.stdout)
+    assert arguments == argv and cwd == str(tmp_path)
     assert environment == {
         "HOME": str(home),
         "EDITOR": None,
@@ -262,7 +308,7 @@ def test_k4opt_is_started_again_under_the_recipe_with_its_arguments_to_the_lette
         "MARKER": "made",
         "TERM": "xterm-256color",
         _restart.UNDER: made.recipe.sha256,
-        PROFILES: str(path),
+        _placement.LAUNCH: str(path),
     }
     assert (tmp_path / "ops" / "sessions" / f"recipe-{made.recipe.sha256[:16]}.sh").is_file()
 
@@ -275,15 +321,15 @@ def test_a_k4opt_under_its_recipe_does_not_start_again_and_another_recipe_s_is_r
     monkeypatch.setattr(os, "execv", lambda program, argv: started.append(argv))
     monkeypatch.setattr(_restart, "PYTHON", sys.executable)
     monkeypatch.setenv(_restart.UNDER, made.recipe.sha256)
-    _restart.restart(made, ["evaluate", "s.yaml"], path)
+    _restart.restart(made, ["evaluate", "s.yaml"], path, tmp_path)
     assert not started
     # the profiles file changed since: a second restart would hide that, and never end
     monkeypatch.setenv(_restart.UNDER, "0" * 64)
     with pytest.raises(ProfileError, match="is not the one this k4opt was started under"):
-        _restart.restart(made, ["evaluate", "s.yaml"], path)
+        _restart.restart(made, ["evaluate", "s.yaml"], path, tmp_path)
     assert not started
     monkeypatch.delenv(_restart.UNDER)
-    _restart.restart(made, ["evaluate", "s.yaml"], path)
+    _restart.restart(made, ["evaluate", "s.yaml"], path, tmp_path)
     (argv,) = started
     assert argv[-2:] == ["evaluate", "s.yaml"]
 
@@ -295,10 +341,10 @@ def test_a_recipe_that_fails_or_has_no_k4opt_is_said_before_anything_is_replaced
     monkeypatch.setattr(os, "execv", lambda program, argv: started.append(argv))
     failing, path = profile(tmp_path, "true", "source /nowhere/setup.sh")
     with pytest.raises(RunError, match="cannot be set up here: line 2 of the recipe failed"):
-        _restart.restart(failing, ["evaluate", "s.yaml"], path)
+        _restart.restart(failing, ["evaluate", "s.yaml"], path, tmp_path)
     # a python without k4opt: the system's own, which the recipe leaves first on its PATH
     lonely, path = profile(tmp_path, "true")
     monkeypatch.setattr(_restart, "PYTHON", "python3")
     with pytest.raises(RunError, match="gives a python that cannot run k4opt"):
-        _restart.restart(lonely, ["evaluate", "s.yaml"], path)
+        _restart.restart(lonely, ["evaluate", "s.yaml"], path, tmp_path)
     assert not started

@@ -6,13 +6,18 @@ execution component registers no command of its own."""
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
-from typing import Literal
+import os
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Literal, TextIO
 
 from k4opt.evaluation import EvaluationContractError, EvaluatorProtocol, load_evaluator
 from k4opt.execution._where import Workers
-from k4opt.execution.batch import Batch
+from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.execution.errors import RunError
+from k4opt.workspace import find_root
 
 
 def evaluator_reference(text: str) -> tuple[str, str]:
@@ -65,28 +70,213 @@ def add_placement(parser: argparse.ArgumentParser, local: str) -> None:
         metavar="N",
         help="on a batch profile, submit up to N jobs at once (default: the profile's jobs)",
     )
+    parser.add_argument(
+        "--runtime",
+        type=runtime,
+        metavar="TIME",
+        help=(
+            "on a batch profile, how long one job may run: a duration (20m, 8h, 2d) or one of "
+            "CERN's job flavours (workday). A task that needs longer is stopped, and the study "
+            "with it. Asked for at the terminal if neither this nor the profile says"
+        ),
+    )
 
 
-def placed(args: argparse.Namespace, default: int | Literal["auto", "inline"]) -> Workers:
+def placed(
+    args: argparse.Namespace,
+    default: int | Literal["auto", "inline"],
+    err: TextIO | None = None,
+    stdin: TextIO | None = None,
+) -> Workers:
     """Where the tasks of the command ``args`` was read for run: its profile (``--on``), with
-    ``--workers`` or ``--jobs``; ``default`` is the workers of this machine when nothing says.
+    ``--workers``, or ``--jobs`` and ``--runtime``; ``default`` is the workers of this machine
+    when nothing says.
 
-    For a batch profile, this process first becomes the same command run in the environment the
-    profile's recipe makes (:mod:`k4opt.execution._restart`), unless it is that already: it
-    returns only in that process. Raises :class:`~k4opt.execution.profiles.ProfileError` for a
-    profile that is not there or options that do not fit it, and
-    :class:`~k4opt.execution.RunError` for a profile whose directory the machines of its batch
-    system would not see."""
-    from k4opt.execution import _restart
-    from k4opt.execution.profiles import profile_named, profiles_file, resolve
+    For a batch profile, what the profile leaves unsaid is settled first
+    (:mod:`k4opt.execution._placement`): its environment, how long a job may run (asked at
+    ``stdin`` if no option says), and a copy of the code where the batch system's machines would
+    not see it. What will be used is printed on ``err``. This process then becomes the same
+    command run in that environment (:mod:`k4opt.execution._restart`): it returns only in that
+    process, which reads what was settled and settles nothing again. Raises
+    :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
+    that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
+    from k4opt.execution import _placement, _restart
+    from k4opt.execution.profiles import ProfileError, batch_of, profile_named, resolve
 
-    where = resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
-    if isinstance(where, Batch):
-        unseen = where.jobs.unreachable([where.directory])
-        if unseen:
-            raise RunError("; ".join(unseen))
-        _restart.restart(profile_named(args.on), args.argv, profiles_file())
-    return where
+    err, stdin = err or sys.stderr, stdin or sys.stdin
+    runtime = getattr(args, "runtime", None)
+    told = os.environ.get(_placement.LAUNCH)
+    if told and os.environ.get(_restart.UNDER):  # started again: all of it was settled
+        launch = _placement.read_launch(Path(told))
+        if launch is None:
+            raise RunError(f"{told}, which says what this k4opt was started with, is gone")
+        profile = _placement.profile_of(launch)
+        _restart.under(profile)  # the recipe it says, or this is another's launch
+        return batch_of(profile, args.jobs or int(launch["jobs"]), launch)
+    profile = profile_named(args.on)
+    if not profile.batch:
+        if runtime is not None:
+            raise ProfileError(
+                f"--runtime is for a batch profile; {profile.name!r} runs on this machine"
+            )
+        return resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
+    if args.workers is not None:
+        raise ProfileError(
+            f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
+        )
+    capacity = args.jobs or profile.jobs
+    if capacity is None:
+        raise ProfileError(
+            f"profile {profile.name!r} does not say how many jobs to submit at once; give "
+            "jobs: in the profile, or --jobs"
+        )
+    unreachable = _unreachable(profile)
+    output = Path(os.path.abspath(Path(args.output).expanduser()))
+    recorded = (
+        _placement.read_launch(output / LAUNCH_NAME) if getattr(args, "resume", False) else None
+    )
+    copy: _placement.Copied | None
+    if recorded is not None:  # as the study was started: its environment, its code
+        profile = replace(
+            _placement.profile_of(recorded),
+            runtime=runtime if runtime is not None else recorded.get("runtime"),
+        )
+        copy = _recorded_copy(recorded, err)
+    else:
+        if runtime is not None:
+            profile = replace(profile, runtime=runtime)
+        elif not profile.limited:
+            profile = replace(profile, runtime=_placement.asked_runtime(stdin, err))
+        workspace = find_root(args.study)
+        copy = _placement.copied(workspace, output, unreachable, python=not profile.environment)
+        profile = _placement.settled(
+            profile,
+            unreachable=unreachable,
+            python=None if copy is None else copy.python,
+            root=None if copy is None else copy.root,
+        )
+    unseen = unreachable([profile.directory])
+    if unseen:
+        raise RunError("; ".join(unseen))
+    print(_placement.described(profile, capacity, copy, recorded is not None), file=err)
+    launch = _placement.launch_of(profile, capacity, copy)
+    path = _placement.write_launch(launch, profile.directory)
+    here = Path.cwd()
+    there = _placement.moved(here, copy)
+    if there == here and unreachable([here]):
+        there = output.parent  # given from outside the workspace: nothing is read from here
+    _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
+    return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+
+
+def _unreachable(profile: Any) -> Callable[[Sequence[Path]], list[str]]:
+    """What says why the machines of the batch system of ``profile`` would not see paths."""
+    from k4opt.execution.batch.htcondor import HTCondorJobs
+
+    def unreachable(paths: Sequence[Path]) -> list[str]:
+        return HTCondorJobs.unreachable(None, list(paths))  # type: ignore[arg-type]
+
+    return unreachable
+
+
+def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
+    """The copy of its code a study was started with, as its launch says, which must still be
+    there; says on ``err`` if the workspace it was taken from changed since."""
+    from k4opt.execution import _placement, _snapshot
+
+    said = launch.get("snapshot")
+    if said is None:
+        return None
+    root = Path(said["root"])
+    origin = None if said["origin"] is None else Path(said["origin"])
+    counts: dict[str, tuple[int, int]] = {}
+    for kind in ("workspace", "python"):
+        if said[kind] is not None:
+            _snapshot.recorded(root / said[kind])  # still there, whole
+    if said["workspace"] is not None and origin is not None and origin.is_dir():
+        differ = _snapshot.changed(root / said["workspace"], _snapshot.workspace_files(origin))
+        if differ:
+            print(
+                f"k4opt: resuming with the code the study was started with; {differ} file(s) "
+                f"of {origin} changed since, and are not used",
+                file=err,
+            )
+    return _placement.Copied(root, said["workspace"], said["python"], origin, counts)
+
+
+def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:
+    """``args`` for the same command given elsewhere: its paths absolute (they were relative to
+    ``cwd``), and the study and the evaluators' files where the ``copy`` of the workspace holds
+    them, if one was made."""
+    from k4opt.execution._placement import moved
+
+    def absolute(text: str) -> Path:
+        return Path(os.path.abspath(cwd / Path(text).expanduser()))
+
+    there = argparse.Namespace(**vars(args))
+    there.study = str(moved(absolute(args.study), copy))
+    if getattr(args, "output", None) is not None:
+        there.output = str(absolute(args.output))
+    there.reuse = [str(absolute(each)) for each in getattr(args, "reuse", None) or []]
+    inputs = []
+    for assignment in getattr(args, "input", None) or []:
+        label, separator, text = assignment.partition("=")
+        inputs.append(f"{label}={absolute(text)}" if separator and text else assignment)
+    if hasattr(args, "input"):
+        there.input = inputs
+    evaluators = []
+    for binding, reference in getattr(args, "evaluator", None) or []:
+        file, colon, name = reference.rpartition(":")
+        if colon and file.endswith(".py"):
+            reference = f"{moved(absolute(file), copy)}:{name}"
+        evaluators.append((binding, reference))
+    there.evaluator = evaluators
+    return there
+
+
+def argv_of(args: argparse.Namespace) -> list[str]:
+    """The command line that is read as ``args``: the command, its positional arguments, then
+    each option that was given, as ``--option=value``."""
+    from k4opt.cli import build_parser
+
+    commands = next(
+        action
+        for action in build_parser()._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    parser = commands.choices[args.command]
+    positional: list[str] = []
+    options: list[str] = []
+    for action in parser._actions:
+        if isinstance(action, argparse._HelpAction):
+            continue
+        value = getattr(args, action.dest, None)
+        if not action.option_strings:
+            positional.append(_text(value))
+        elif isinstance(action, argparse._StoreTrueAction):
+            options += [action.option_strings[-1]] if value else []
+        elif isinstance(action, argparse._AppendAction):
+            options += [f"{action.option_strings[-1]}={_text(each)}" for each in value or []]
+        elif value is not None and value != action.default:
+            options.append(f"{action.option_strings[-1]}={_text(value)}")
+    return [args.command, *positional, *options]
+
+
+def _text(value: object) -> str:
+    """An argument's value as it is written: a pair as ``A=B`` (``--evaluator``)."""
+    if isinstance(value, tuple):
+        return "=".join(str(part) for part in value)
+    return str(value)
+
+
+def runtime(text: str) -> int:
+    """``--runtime``: how long one job may run, in seconds."""
+    from k4opt.execution.profiles import runtime_seconds
+
+    try:
+        return runtime_seconds(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def jobs(text: str) -> int:

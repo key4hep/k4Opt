@@ -24,7 +24,11 @@ profiles:
     workers: 32
 ```
 
-The profile `local` always exists and cannot be redefined: this machine, with `--workers`.
+Two profiles exist without a file:
+
+- `local`: this machine, with `--workers`. It cannot be redefined.
+- `condor`: HTCondor, with everything below settled automatically. A profile named `condor` in
+  the file replaces it.
 
 ## Local profiles
 
@@ -38,14 +42,15 @@ The profile `local` always exists and cannot be redefined: this machine, with `-
 | Key | Meaning |
 | --- | --- |
 | `backend: htcondor` | Each task runs as one HTCondor job. |
-| `jobs` | Jobs queued or running at once. `--jobs` overrides it; one of the two is required. |
-| `environment` | Required. Shell commands that set up the software where a job runs, in order, starting from an empty environment. Each must succeed. Never put a password or token here. |
+| `jobs` | Jobs queued or running at once. `--jobs` overrides it. Built-in `condor`: 100. |
+| `environment` | Shell commands that set up the software where a job runs, in order, starting from an empty environment. Each must succeed. Never put a password or token here. Left out: the Key4hep stack your shell has set up, then your Python packages (see below). |
 | `resources.memory`, `resources.disk` | What each job asks for, with a unit: `MB`, `GB`, `TB` (powers of 1000) or `MiB`, `GiB`, `TiB` (powers of 1024). `disk` is the scratch space of the machine that runs the job. Default: what the batch system gives. |
 | `retries` | How many times a task whose job was lost is run again. Default 2. |
 | `poll` | Seconds between two looks at the jobs. Default 30. |
 | `patience` | Seconds the scheduler may be unreachable before the jobs under way are given up and run again. Default 1800. |
-| `htcondor.directory` | Required. A directory the scheduler can write and every machine reads, for job logs and the files k4opt gives its jobs; not on EOS. |
-| `htcondor.flavour` | CERN job flavour: `espresso`, `microcentury`, `longlunch`, `workday`, `tomorrow`, `testmatch`, `nextweek`. |
+| `staging` | How code and results reach a job: `shared`, a filesystem the batch machines share with this one. The only value for now. |
+| `htcondor.directory` | A directory the scheduler can write and every machine reads, for job logs and the files k4opt gives its jobs; not on EOS. Left out: `~/.cache/k4opt/htcondor` in your home on the shared filesystem. |
+| `htcondor.flavour` | How long a job may run, as a CERN job flavour: `espresso` (20 min), `microcentury` (1 h), `longlunch` (2 h), `workday` (8 h), `tomorrow` (1 day), `testmatch` (3 days), `nextweek` (1 week). |
 | `htcondor.max_runtime` | Seconds a job may run, instead of a flavour. |
 | `htcondor.schedd`, `htcondor.pool` | The scheduler and collector to use. Default: the machine's own. |
 | `htcondor.python` | The Python that has HTCondor's bindings (`htcondor2`). Default `/usr/bin/python3`. |
@@ -53,16 +58,40 @@ The profile `local` always exists and cannot be redefined: this machine, with `-
 | `htcondor.credential` | Whether each job is given your Kerberos credential (for AFS and EOS). Default `true`. |
 | `htcondor.submit` | Further submit commands of your site: custom attributes (`+Name` or `MY.Name`), `accounting_group`, `accounting_group_user`, `requirements`. What a job runs, its files, transfers, retries and limits are set by k4opt and cannot be changed here. |
 
+## How long a job may run
+
+Nothing in a study says it, so it is never assumed. In order: `--runtime` (a duration such as
+`20m`, `8h`, `2d`, or a flavour name), the profile's `flavour` or `max_runtime`, and otherwise a
+question at the terminal. Without a terminal, `--runtime` is required.
+
+## What is settled automatically
+
+When a batch profile leaves it out, `k4opt optimize` and `k4opt evaluate` settle, print, and then
+use:
+
+| What | From |
+| --- | --- |
+| The stack | `source $KEY4HEP_STACK`: the build your shell has set up. |
+| Your Python packages | The virtual environment that is active, if the batch machines see it. Otherwise a copy of its packages and of k4opt, put on `PYTHONPATH`. |
+| `HOME` | Yours, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). |
+| The workspace | Used where it is, if the batch machines see it. Otherwise a copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. At most 1 GB. |
+
+Copies go to `.k4opt/snapshots/` in the directory that holds the output. Each is named by a hash
+of its content, so identical code is stored once however many studies run it, and deleting that
+directory removes them. A study records what it was started with in `launch.json` and resumes on
+exactly that.
+
 ## What `--on` checks and does
 
 For an HTCondor profile, `k4opt optimize` and `k4opt evaluate`:
 
-1. restart themselves in the environment the profile's `environment` sets up (once);
-2. refuse paths on a disk of this machine, an `htcondor.directory` on EOS, and a task whose
+1. settle and print the above, and ask for the run time if nothing says it;
+2. restart themselves in the environment that was printed (once);
+3. refuse paths on a disk of this machine, an `htcondor.directory` on EOS, and a task whose
    `timeout` does not fit in the job's run time;
-3. remove jobs an earlier session of the study left in any scheduler it used;
-4. run one short job that checks the software and the study's directories on a batch machine;
-5. submit the tasks.
+4. remove jobs an earlier session of the study left in any scheduler it used;
+5. run one short job that checks the software and the study's directories on a batch machine;
+6. submit the tasks.
 
-A study directory holds `schedulers.json`, the schedulers the study submitted to. It is used to
-find leftover jobs on a resume and is not part of the results.
+A study directory holds `schedulers.json` (the schedulers the study submitted to, used to find
+leftover jobs on a resume) and `launch.json`. Neither is part of the results.

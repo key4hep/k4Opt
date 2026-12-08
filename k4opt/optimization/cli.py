@@ -332,7 +332,8 @@ def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
 
 
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    where = placed(args, 1)  # first: on a batch profile, the rest runs where its software is
+    # first: on a batch profile, the rest runs where its software is
+    where = placed(args, 1, err)
     implementations = given_classes(args.evaluator)
     study = load_study(args.study)
     if not study.optimizes:  # before anything is planned
@@ -438,7 +439,9 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print("k4opt evaluate: give exactly one of --output DIR and --dry-run", file=err)
         return 2
     told = [
-        name for name in ("on", "workers", "jobs", "observe") if getattr(args, name) is not None
+        name
+        for name in ("on", "workers", "jobs", "runtime", "observe")
+        if getattr(args, name) is not None
     ]
     if args.dry_run and told:
         print(
@@ -447,7 +450,7 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
         return 2
-    where = None if args.dry_run else placed(args, "inline")
+    where = None if args.dry_run else placed(args, "inline", err)
     implementations = given_classes(args.evaluator)
     study = _evaluated(args.study)
     values = parse_candidate(study.problem, args.param)
