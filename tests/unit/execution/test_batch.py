@@ -676,6 +676,35 @@ def test_a_loss_that_cannot_be_given_up_in_its_outcome_file_stays_a_loss(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
+def test_an_outcome_that_is_there_and_never_found_is_a_loss_after_a_few_looks(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # no outcome to read, and one there as the attempt is given up: a view of a shared
+    # filesystem that stays stale. It was looked for without end (a RecursionError)
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.faults = {"geometry": [{"lose": True}]}
+    asked = []
+
+    def there(root: Path, spec: Any, lost: LostError) -> None:
+        asked.append(spec.attempt)
+        raise FileExistsError(errno.EEXIST, "File exists")
+
+    monkeypatch.setattr(_drive, "abandon", there)
+    monkeypatch.setattr(_drive, "OUTCOME_LOOKS", (0.0, 0.0, 0.0))
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    # given up as its job was lost, then looked for three times, and run as a new attempt, as
+    # any loss is
+    assert len(asked) == 4 and len(set(asked)) == 1
+    assert outcome.candidate.status == "valid"
+    (lost,) = verified(outcome)["geometry"]["lost"]
+    assert "is there, and cannot be found" in json.dumps(lost)
+
+
 def test_an_outcome_file_the_filesystem_cannot_say_is_there_is_looked_for_again(
     tmp_path: Path,
     problem: Path,

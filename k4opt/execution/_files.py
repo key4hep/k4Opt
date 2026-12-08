@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import stat as modes
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -221,13 +222,42 @@ NOTHING = Observed()
 
 
 def changed_files(observed: Mapping[TaskId, Observed]) -> list[str]:
-    """The files the tasks ``observed`` made that changed since: the reference of each, or for a
-    tree its path below the task (``geometry/compact/ECalBarrel.xml``)."""
-    found = []
+    """The files the tasks ``observed`` made that changed since, or went: the reference of each,
+    or for a tree its path below the task (``geometry/compact/ECalBarrel.xml``)."""
+    return list(file_looks(observed))
+
+
+def file_looks(observed: Mapping[TaskId, Observed]) -> dict[str, Look]:
+    """The files the tasks ``observed`` made that are not as they were, named as
+    :func:`changed_files` names them, each as one look finds it: ``gone`` or ``changed``. Raises
+    :class:`OSError` if the filesystem cannot say."""
+    found: dict[str, Look] = {}
     for task, watched in observed.items():
         if watched.tree is not None:
-            found += [f"{task.label}/{name}" for name in watched.tree.changed()]
-        found += [made.artifact.ref for made in watched.made.values() if made.changed()]
+            found |= {f"{task.label}/{name}": look for name, look in watched.tree.looks().items()}
+        for made in watched.made.values():
+            look = made.look()
+            if look != "same":
+                found[made.artifact.ref] = look
+    return found
+
+
+GONE_LOOKS = (0.0, 0.1, 0.5, 2.0)
+"""How long before each look at the files a candidate's tasks made, while one of them is not
+there, in seconds: a file another machine made may not be seen at once where its record is
+written."""
+
+
+def settled_looks(observed: Mapping[TaskId, Observed]) -> dict[str, Look]:
+    """As :func:`file_looks`, looked at again (:data:`GONE_LOOKS`) while a file is ``gone`` and
+    none ``changed``: a file that changed did, wherever it is looked at, and one that is not
+    there may only not be seen yet."""
+    found: dict[str, Look] = {}
+    for pause in GONE_LOOKS:
+        time.sleep(pause)
+        found = file_looks(observed)
+        if "gone" not in found.values() or "changed" in found.values():
+            break
     return found
 
 
@@ -376,10 +406,17 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
             raise InfrastructureLossError(
                 f"{where}: {path} cannot be read: {cause.strerror or cause}"
             ) from None
+        given = path in made_as or any(parent in made_as for parent in path.parents)
+        if given and isinstance(cause, _NOT_THERE):
+            # the reader itself found none: there before it ran, so gone where it read, even
+            # if it is seen again now
+            raise InfrastructureLossError(
+                f"{where}: {path} is not there where it was read"
+            ) from None
         try:
             held = read_sha256(path)
         except _NOT_THERE:
-            if path not in made_as and not any(parent in made_as for parent in path.parents):
+            if not given:
                 return  # a file of the evaluator's own choosing: its verdict is its own
             # a file it was given went as it was read (where it ran, at least): the reader's
             # failure is no verdict, whether or not the file is seen again afterwards

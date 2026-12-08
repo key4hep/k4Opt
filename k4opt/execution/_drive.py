@@ -689,30 +689,49 @@ def _left(
     return taken, seen
 
 
+OUTCOME_LOOKS = (0.0, 0.1, 0.5, 2.0)
+"""How long before each look for an outcome that is there (it cannot be written again) and not
+found (it cannot be read), in seconds: a shared filesystem may show a file to one call before
+another."""
+
+
 def _taken(
     run: _Run, task: Task, spec: TaskSpec, root: Path, directory: str
 ) -> tuple[TaskOutcome | Exception, Observations]:
     """The outcome the attempt of ``task`` of ``run`` wrote, read from its file: an
     :class:`~k4opt.execution.errors.InfrastructureLossError` if it cannot be read, or if there is
-    none (the attempt is then given up, unless it wrote one meanwhile)."""
+    none (the attempt is then given up, unless it wrote one meanwhile: looked for again, as
+    often as :data:`OUTCOME_LOOKS` says, then lost too)."""
     assert spec.attempt is not None
-    try:
-        held, sha256 = read_outcome(root, directory, spec.attempt)
-        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
-    except InfrastructureLossError as exc:
-        # unreadable or incomplete: never taken, and its file keeps any other from being written
-        return exc, Observations()
-    except FileNotFoundError:
-        lost = InfrastructureLossError(
-            f"{task.id.label}: its attempt {spec.attempt} left no outcome"
-        )
+    for pause in OUTCOME_LOOKS:
+        time.sleep(pause)
         try:
-            abandon(root, spec, lost)
-        except FileExistsError:  # written just now
-            return _taken(run, task, spec, root, directory)
-        except OSError as exc:
-            return _unfenced(task, spec, lost, exc), Observations()
-        return lost, Observations()
+            held, sha256 = read_outcome(root, directory, spec.attempt)
+            taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+        except InfrastructureLossError as exc:
+            # unreadable or incomplete: never taken, and its file keeps any other from being
+            # written
+            return exc, Observations()
+        except FileNotFoundError:
+            lost = InfrastructureLossError(
+                f"{task.id.label}: its attempt {spec.attempt} left no outcome"
+            )
+            try:
+                abandon(root, spec, lost)
+            except FileExistsError:  # written just now, or there and not seen here yet
+                continue
+            except OSError as exc:
+                return _unfenced(task, spec, lost, exc), Observations()
+            return lost, Observations()
+        break
+    else:
+        # there for whoever writes it, never for this reader: the file keeps any other outcome
+        # from being written, and the attempt is run as a new one
+        unseen = InfrastructureLossError(
+            f"{task.id.label}: the outcome of attempt {spec.attempt} is there, and cannot be "
+            f"found in {root / directory}"
+        )
+        return unseen, Observations()
     if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
         return unresolved, Observations()
     run.ran[task.id] = _where(held)

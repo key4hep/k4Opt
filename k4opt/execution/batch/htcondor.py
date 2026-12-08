@@ -214,6 +214,8 @@ class HTCondorSettings:
             or self.timeout <= 0
         ):
             raise RunError("htcondor: timeout must be a positive number of seconds")
+        # as given from where k4opt runs: the schedd and the helper read it from elsewhere
+        object.__setattr__(self, "directory", Path(os.path.abspath(self.directory)))
         extras(self.submit)  # refused now, not at the first submission
 
 
@@ -429,8 +431,13 @@ class HTCondorJobs:
                 f"(ClusterId == {cluster} && ProcId == {proc})"
                 for cluster, proc in (wanted[job] for job in missing)
             )
-            # twice as many as are looked for: a job may be in the history more than once
-            history = self._history(f"{self._mine()} && ({ids_})", missing, 2 * len(missing))
+            try:
+                # twice as many as are looked for: a job may be in the history more than once
+                history = self._history(f"{self._mine()} && ({ids_})", missing, 2 * len(missing))
+            except SchedulerError:
+                # what the queue said of the others stands; these are unknown, as jobs neither
+                # the queue nor the history has (what they left decides, or the next look)
+                return known
             known |= {job: history[job] for job in missing if job in history}
         return known
 
@@ -453,7 +460,13 @@ class HTCondorJobs:
             ]
         found = dict(queued)
         key = f"attempt:{attempt}"
-        for job, info in self._history(constraint, [key], 2, owner).items():
+        try:
+            past = self._history(constraint, [key], 2, owner)
+        except SchedulerError:
+            if not any(info.tags.attempt == attempt for info in queued.values()):
+                raise  # in neither, as far as is known: never "no job of it"
+            past = {}  # the queue has it: what it says stands
+        for job, info in past.items():
             found.setdefault(job, info)
         jobs = [info for info in found.values() if info.tags.attempt == attempt]
         for info in jobs:

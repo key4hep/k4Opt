@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from k4opt import hashing
+from k4opt.execution import _files
 from k4opt.execution._files import Made, Observed, Tree, changed_files, snapshot
 from k4opt.execution._reuse import Reuse, Source, reused
 from k4opt.hashing import file_identity, stat_of
@@ -83,6 +84,50 @@ def test_the_changed_files_are_those_of_the_tasks_observed(tmp_path: Path) -> No
     }
     rewritten.write_bytes(b"more events")
     assert changed_files(observed) == ["pion/simulation#events"]
+
+
+def test_a_file_that_is_not_there_is_looked_at_again_and_never_taken_for_one_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # where the record is written is not always where the file was made: one not seen there yet
+    # is not one with other bytes, and is looked at again before it is said to be gone
+    (tmp_path / "geometry").mkdir()
+    xml, events = tmp_path / "geometry" / "a.xml", tmp_path / "events.root"
+    xml.write_text("<a/>")
+    events.write_bytes(b"events")
+    observed = {
+        GEOMETRY: Observed(tree=Tree.of(tmp_path / "geometry")),
+        SIMULATION: Observed({"events": Made.file(SIMULATION, "events", events, hashed=True)}),
+    }
+    looks: list[float] = []
+    late = [True]
+
+    def seen_late(pause: float) -> None:
+        looks.append(pause)
+        if len(looks) == 3 and late:
+            late.clear()
+            xml.write_text("<a/>")
+            events.write_bytes(b"events")
+
+    monkeypatch.setattr(_files.time, "sleep", seen_late)
+    xml.unlink()
+    events.unlink()
+    assert _files.file_looks(observed) == {
+        "geometry/a.xml": "gone",
+        "gamma/simulation#events": "gone",
+    }
+    assert _files.settled_looks(observed) == {} and looks == list(_files.GONE_LOOKS[:3])
+    events.unlink()
+    looks.clear()
+    assert _files.settled_looks(observed) == {"gamma/simulation#events": "gone"}
+    assert looks == list(_files.GONE_LOOKS)
+    xml.write_text("<a>edited</a>")  # changed, wherever it is looked at: not waited for
+    looks.clear()
+    assert _files.settled_looks(observed) == {
+        "geometry/a.xml": "changed",
+        "gamma/simulation#events": "gone",
+    }
+    assert looks == [0.0]
 
 
 def test_a_tree_is_changed_by_any_file_in_it_that_changes_goes_or_is_added(

@@ -112,7 +112,8 @@ def serve(
                     constraint=request["constraint"],
                     projection=projection,
                     match=request["match"],
-                    since=request["since"],
+                    # as an expression: bindings before 25.0.8 take a string for a job id
+                    since=classad2.ExprTree(request["since"]),
                 )
                 answer = [_ad(ad, projection, classad2) for ad in ads]
             elif op == "remove":

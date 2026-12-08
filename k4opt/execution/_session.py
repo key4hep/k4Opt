@@ -939,10 +939,12 @@ class EvaluationSession:
         self._authority, self._owner = authority, owner
         try:
             yield
-        except BaseException:
+        except BaseException as stopped:
             if batch is not None:
-                with contextlib.suppress(Exception):  # what stopped it is what is said
+                try:
                     batch.disown()
+                except Exception as exc:  # what stopped it is what is said, with this
+                    stopped.add_note(f"and {exc}")
             raise
         else:
             if batch is not None:  # every job of the owner removed before its lock is released

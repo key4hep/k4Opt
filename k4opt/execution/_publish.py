@@ -26,7 +26,7 @@ from k4opt.execution._baseline import (
     recorded_footprint,
 )
 from k4opt.execution._drive import _finish_plan, _Run
-from k4opt.execution._files import changed_files, local
+from k4opt.execution._files import local, settled_looks
 from k4opt.execution._reuse import REUSED, resolved
 from k4opt.execution._work import candidate_externals
 from k4opt.execution.errors import (
@@ -138,7 +138,8 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     checked and written into its run directory; ``execution`` says how its tasks ran.
 
     Nothing is published, and nothing is remembered of the candidate, if what the session
-    verifies changed while it ran, a file a task made is no longer what its record says, or a
+    verifies changed while it ran, a file a task made is no longer what its record says (one
+    that is not there is an :class:`~k4opt.execution.errors.InfrastructureLossError`), or a
     reference only its geometry names reads other files than for a candidate recorded meanwhile
     (or a file below the geometry's root only it reaches is another), or a stage would now find a
     path one of its stages, or of a candidate recorded before, looked for in vain, which no stage
@@ -160,16 +161,22 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         # in plan order, what is watched of the files each task that ran made
         watched = {t.id: run.observed[t.id] for t in record.plan.tasks if t.id in run.observed}
         try:
-            changed = changed_files(watched)
+            looks = settled_looks(watched)
         except OSError as exc:  # the filesystem cannot say: no change of any file, no verdict
             raise InfrastructureLossError(
                 f"what the candidate's tasks made cannot be checked: {exc.strerror or exc}"
                 + (f" ({exc.filename})" if exc.filename else "")
             ) from None
+        changed = [name for name, look in looks.items() if look == "changed"]
         if changed:
             raise ProvenanceError(
                 f"{', '.join(changed)} changed after it was made, so the record could not "
                 "say what it holds"
+            )
+        if looks:  # gone, each of them: not seen here, which says nothing of what was made
+            raise InfrastructureLossError(
+                f"{', '.join(looks)} is not there where the candidate's record is written, so "
+                "the record could not say what it holds"
             )
         built = run.specs.get(GEOMETRY)  # the geometry's attempt's own directory
         own = GEOMETRY.name if built is None or built.own is None else built.own

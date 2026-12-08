@@ -418,6 +418,51 @@ def test_jobs_gone_from_the_queue_are_read_from_a_bounded_history_by_their_ids(
     assert before - HISTORY_MARGIN - 1 <= cutoff <= time.time() - HISTORY_MARGIN
 
 
+def test_a_history_that_cannot_be_read_leaves_what_the_queue_said(
+    jobs: HTCondorJobs, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # the queue answers, the history does not: every job was "unreached", so one that visibly
+    # ran was lost after patience, and what a finished one left was never looked at
+    helper = Helper(jobs, monkeypatch)
+    helper.answers["submit"] = [{"cluster": 12}, {"cluster": 13}]
+    jobs.settings = HTCondorSettings(tmp_path / "ops", credential=False)
+    jobs.submit(request(tmp_path))
+    jobs.submit(request(tmp_path))
+    helper.answers["query"] = [[ad(2)], []]
+    helper.answers["history"] = [SchedulerError("no answer"), SchedulerError("no answer")]
+    found = jobs.query(["12.0", "13.0"])
+    assert list(found) == ["12.0"] and found["12.0"].state is JobState.RUNNING
+    assert jobs.query(["12.0", "13.0"]) == {}  # unknown, each of them: never ended
+    assert [op for op, _ in helper.asked[2:]] == ["query", "history", "query", "history"]
+
+
+def test_an_attempt_the_queue_has_is_found_whatever_the_history_says(
+    jobs: HTCondorJobs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    helper = Helper(jobs, monkeypatch)
+    helper.answers["query"] = [[ad(2)], []]
+    helper.answers["history"] = [SchedulerError("no answer"), SchedulerError("no answer")]
+    (found,) = jobs.find(TAGS.owner, TAGS.attempt)
+    assert found.id == "12.0" and found.state is JobState.RUNNING
+    # in neither, as far as is known: that is no "never submitted"
+    with pytest.raises(SchedulerError, match="no answer"):
+        jobs.find(TAGS.owner, TAGS.attempt)
+
+
+def test_the_directory_of_a_job_s_logs_is_absolute_however_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the schedd reads it from the job's initialdir and the helper from /: as given from where
+    # k4opt runs, it named other directories to each
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)
+    settings = HTCondorSettings(Path("ops"))
+    assert settings.directory == tmp_path / "ops"
+    described = HTCondorJobs(settings).description(request(tmp_path))
+    assert described["initialdir"] == str(tmp_path / "ops" / "jobs" / TAGS.owner)
+    assert described["log"].startswith(described["initialdir"] + "/")
+
+
 def test_a_job_this_manager_did_not_submit_is_looked_for_no_further_back_than_it_began(
     jobs: HTCondorJobs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -716,6 +761,10 @@ class FakeBindings:
         def eval(self, name: str) -> Any:
             return self[name]
 
+    class ExprTree:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
     def __init__(self) -> None:
         self.submitted: list[dict[str, str]] = []
         self.removed: list[Any] = []
@@ -750,7 +799,9 @@ class FakeBindings:
                 ]
 
             def history(self, **given: Any) -> list[Any]:
-                assert given["since"].startswith("EnteredCurrentStatus <")
+                # an expression: bindings before 25.0.8 take a string for "CLUSTER.PROC" only
+                assert isinstance(given["since"], FakeBindings.ExprTree)
+                assert given["since"].text.startswith("EnteredCurrentStatus <")
                 return [FakeBindings.ClassAd(ClusterId=2, JobStatus=4)]
 
             def act(self, action: Any, ids: list[str], reason: Any) -> Any:
@@ -773,7 +824,13 @@ class FakeBindings:
             },
         )
         self.classad2 = type(
-            "classad2", (), {"ClassAd": FakeBindings.ClassAd, "Value": FakeBindings.Value}
+            "classad2",
+            (),
+            {
+                "ClassAd": FakeBindings.ClassAd,
+                "Value": FakeBindings.Value,
+                "ExprTree": FakeBindings.ExprTree,
+            },
         )
         self.schedd = Schedd()
 

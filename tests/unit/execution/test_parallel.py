@@ -42,6 +42,7 @@ from k4opt.execution import (
     Wait,
     _backends,
     _drive,
+    _files,
     _process,
     _publish,
     _session,
@@ -50,7 +51,11 @@ from k4opt.execution import (
 from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
 from k4opt.execution._tasks import TaskSpec
-from k4opt.execution.errors import UnexplainedLossError, UnfencedLossError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    UnexplainedLossError,
+    UnfencedLossError,
+)
 from k4opt.frozen import FrozenMap
 from k4opt.problem import CandidateError, Criteria, Objective, Statistics, load_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
@@ -494,6 +499,25 @@ def test_a_file_changed_after_the_last_task_keeps_the_record_from_being_written(
     monkeypatch.setattr(_session, "publish", publishing)
     with pytest.raises(RunError, match=rf"^{named} changed after it was made, so the record"):
         evaluated(session_of(workers), {RADIUS: 300.0}, tmp_path / "a")
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_a_file_not_there_as_the_record_is_written_is_lost_never_changed(
+    tmp_path: Path, session_of: Opener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # every task found it; where the record is written it is not seen: that says nothing of
+    # what was made, and used to stop a study as a file that changed does
+    stack.install(monkeypatch)
+    monkeypatch.setattr(_files, "GONE_LOOKS", (0.0, 0.0))
+    publish = _session.publish
+
+    def publishing(run: Any, *rest: Any) -> Any:
+        run.results[stage_task("simulation", "gamma")].output.unlink()
+        return publish(run, *rest)
+
+    monkeypatch.setattr(_session, "publish", publishing)
+    with pytest.raises(InfrastructureLossError, match="gamma/simulation#events is not there"):
+        evaluated(session_of("inline"), {RADIUS: 300.0}, tmp_path / "a")
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
