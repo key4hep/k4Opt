@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from k4opt.errors import is_dir
+from k4opt.errors import exists, is_dir
 from k4opt.evaluation import (
     Artifact,
     CandidateRejected,
@@ -330,6 +330,67 @@ def changed_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list
     return changed
 
 
+def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[str], list[str]]:
+    """The files the task reads that are not there where it runs, and those that changed since
+    they were made, named as :func:`changed_reads` names them: one look at each file decides
+    which (:meth:`~k4opt.execution._files.Made.look`), so that a file which goes between two
+    looks is never taken for one that changed. Where a task runs is not always where its files
+    were made (a job of a batch system, on a filesystem its machine shares): a file that machine
+    does not see, yet or at all, says nothing about the file, and nothing about the candidate.
+    The files it is given to read (``spec.inputs``: made by a task, or supplied) count too.
+    Raises :class:`OSError` if the filesystem cannot say."""
+    missing: list[str] = []
+    changed: list[str] = []
+    if spec.tree is not None and seen.tree is not None:
+        tree = Tree(local(spec.tree, root), seen.tree, seen.hashes)
+        for name, look in tree.looks().items():
+            (missing if look == "gone" else changed).append(f"{GEOMETRY.label}/{name}")
+    gone: set[Path] = set()
+    for artifact in spec.watched:
+        made = Made(local_artifact(artifact, root), seen.made[artifact.ref])
+        look = made.look()
+        if look == "gone":
+            missing.append(artifact.ref)
+            gone.add(made.artifact.path)
+        elif look == "changed":
+            changed.append(artifact.ref)
+    for name, path in _given(spec, root):
+        if path not in gone and not exists(path):
+            missing.append(f"{name} ({path})")
+    return missing, changed
+
+
+def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
+    """What a task is given to read, each named as a message names it: its inputs (made by a
+    task, or supplied); for a combined evaluator, what every item of each of its roles reads
+    (several samples may fill one role); and the data its problem gives an evaluator (files,
+    or directories of them). Each of them once, however many times it is given."""
+    given = [(f"its input {name}", path) for name, path in _inputs(spec, root).items()]
+    for role, items in spec.roles.items():
+        for item in items:
+            for name, artifact in item.artifacts.items():
+                who = "/".join(part for part in (role, item.sample, item.binding, name) if part)
+                given.append((f"its input {who}", local_artifact(artifact, root).path))
+    if spec.request is not None:
+        given += [(f"its data {name}", path) for name, path in spec.request.data.items()]
+    once: dict[Path, str] = {}
+    for name, path in given:
+        once.setdefault(path, name)
+    return [(name, path) for path, name in once.items()]
+
+
+def missing_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
+    """The files the task reads that are not there where it runs (:func:`reads`)."""
+    return reads(spec, root, seen)[0]
+
+
+def _not_there(label: str, refs: Sequence[str]) -> InfrastructureLossError:
+    return InfrastructureLossError(
+        f"{label}: {', '.join(refs)} not there where the task ran (a filesystem that did not "
+        "show what was made on another machine): no verdict on the candidate"
+    )
+
+
 def _changed_before(refs: Sequence[str]) -> str:
     return f"not run: {', '.join(refs)} changed after it was made"
 
@@ -402,7 +463,9 @@ def _stage(
 ) -> tuple[TaskOutcome, Observations]:
     task, own = spec.task.id, _own(spec, root)
     assert task.sample is not None
-    changed = changed_reads(spec, root, seen)
+    missing, changed = reads(spec, root, seen)
+    if missing:
+        raise _not_there(task.label, missing)
     if changed:
         return TaskOutcome(task, Status.FAILED, _changed_before(changed)), Observations()
     # as its candidate configures them, the program it runs stopped at the task's time limit
@@ -472,7 +535,9 @@ def _stage(
         else:
             made[name] = portable_artifact(file.artifact, root)
             stats[file.artifact.ref] = file.stat
-    changed = changed_reads(spec, root, seen)
+    missing, changed = reads(spec, root, seen)
+    if missing:  # no longer seen where it ran: no saying what it read, and no verdict
+        raise _not_there(task.label, missing)
     if changed and error is None:
         error, main, made, stats = _changed_during(changed), None, {}, {}
     return TaskOutcome(
@@ -521,22 +586,28 @@ def _evaluation(
         ), Observations()
 
     def watched() -> list[str]:
-        """The files it reads that changed (:func:`changed_reads`); a filesystem that cannot
-        say is no change of them, and no failure of an evaluator that is not running."""
+        """The files it reads that changed (:func:`reads`); one that is not there where it
+        runs, or a filesystem that cannot say, is no change of them, and no failure of an
+        evaluator."""
         try:
-            return changed_reads(spec, root, seen)
+            missing, changed = reads(spec, root, seen)
         except OSError as exc:
             raise InfrastructureLossError(
                 f"{task.label}: the files it reads cannot be checked: {exc.strerror or exc}"
                 + (f" ({exc.filename})" if exc.filename else "")
             ) from None
+        if missing:
+            raise _not_there(task.label, missing)
+        return changed
 
     if spec.declined is not None:  # a diagnostic whose check() rejected the candidate
         return ended(EvaluationResult.invalid(declined(spec.declined)))
     changed = watched()
     if changed:
         return ended(EvaluationResult.failed(_changed_before(changed)))
-    made_as = {local_artifact(a, root).path: a.sha256 for a in spec.watched}
+    # every file it is given to read, with the SHA-256 of those a task made
+    made_as: dict[Path, str | None] = {path: None for _, path in _given(spec, root)}
+    made_as |= {local_artifact(a, root).path: a.sha256 for a in spec.watched}
     try:
         error = collection_error(bound.implementation, request, context.listed, made_as)
     except LostError as exc:  # its stage's file cannot be looked into here, for now
@@ -642,6 +713,20 @@ def _roles(spec: TaskSpec, root: Path | None) -> dict[str, tuple[RoleInput, ...]
     }
 
 
+def _unless_gone(path: Path) -> None:
+    """Raise an :class:`~k4opt.execution.errors.InfrastructureLossError` if ``path``, a file an
+    evaluation reads (there when its look began), is not there now: a reader that failed on a
+    file that went as it read says nothing of the file."""
+    try:
+        there = exists(path)
+    except OSError as exc:
+        raise InfrastructureLossError(
+            f"{path} cannot be looked at now: {exc.strerror or exc}"
+        ) from None
+    if not there:
+        raise InfrastructureLossError(f"{path} is not there where it is read")
+
+
 def collection_error(
     evaluator: object,
     request: EvaluationRequest,
@@ -670,17 +755,20 @@ def collection_error(
         raise InfrastructureLossError(
             f"{path} cannot be looked at now: {exc.strerror or exc}"
         ) from None
-    # a file not there is listed again each time: it is no version of one
-    available = None if status is None else listed.get((path, status))
+    if status is None:
+        # its stage made it, or it was supplied and there when the session opened: not there
+        # where this evaluation runs says nothing of the file, and nothing of the candidate
+        raise InfrastructureLossError(f"{path} is not there where it is read")
+    available = listed.get((path, status))
     if available is None:
         try:
-            available = inspected(path, available_collections, sha256)
+            available = inspected(path, available_collections, sha256, given=True)
         except EvaluationFailed as exc:
+            _unless_gone(path)
             available = str(exc)
-        if status is not None:
-            if len(listed) >= _LISTED:  # earlier candidates' files, named nowhere any more
-                del listed[next(iter(listed))]
-            listed[(path, status)] = available
+        if len(listed) >= _LISTED:  # earlier candidates' files, named nowhere any more
+            del listed[next(iter(listed))]
+        listed[(path, status)] = available
     if isinstance(available, str):
         return available
     names = {role: request.collections[role] for role in declared}
@@ -689,8 +777,11 @@ def collection_error(
             listing = ", ".join(available) or "no collections"
             return f"collection {name!r} ({role}) is not in {path.name}, which holds: {listing}"
     try:
-        types = inspected(path, lambda file: collection_types(file, names.values()), sha256)
+        types = inspected(
+            path, lambda file: collection_types(file, names.values()), sha256, given=True
+        )
     except EvaluationFailed as exc:
+        _unless_gone(path)
         return str(exc)
     for role, collection in declared.items():
         name, held = names[role], types.get(names[role])

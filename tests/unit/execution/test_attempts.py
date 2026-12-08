@@ -175,9 +175,22 @@ def test_an_exception_is_raised_again_as_the_k4opt_error_it_was(
     assert "Traceback" in str(raised.__cause__) and observed == Observations()
 
 
+def test_something_in_the_way_of_an_attempt_s_directory_is_no_outcome_of_it(
+    tmp_path: Path,
+) -> None:
+    # FileExistsError says the attempt has an outcome: one raised for its directory (a file in
+    # the way, or a directory a stale view does not show) was read so, and the attempt, taken
+    # for fenced, was left without a fence
+    (tmp_path / DIRECTORY).mkdir(parents=True)
+    (tmp_path / DIRECTORY / "attempts").write_text("in the way")
+    with pytest.raises(NotADirectoryError) as raised:
+        publish_outcome(tmp_path, DIRECTORY, f"{7:016x}", {})
+    assert not isinstance(raised.value, FileExistsError)
+
+
 def test_an_outcome_imports_no_code_but_k4opt_s_own_errors() -> None:
     encoded = encode(STAGE_SPEC, RunError("x"), Observations())
-    for named in ("os.system", "k4opt.execution._job.run_job", "subprocess.Popen"):
+    for named in ("os.system", "k4opt.execution.batch._job.run_job", "subprocess.Popen"):
         encoded["error"]["type"] = named
         raised, _ = decode(encoded, STAGE_SPEC)
         assert type(raised) is TaskError and named in str(raised)
@@ -424,11 +437,14 @@ def test_a_claim_or_an_owner_file_that_cannot_be_written_is_the_filesystems_and_
     def full(*args: Any, **more: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
 
+    from k4opt import jsonio
+
     with monkeypatch.context() as patched:
-        patched.setattr(_attempts.json, "dump", full)
+        patched.setattr(jsonio.os, "fsync", full)
         with pytest.raises(UnfencedLossError, match=r"cannot be claimed.*No space left"):
             claim(tmp_path, DIRECTORY, "a" * 16)
     assert not (tmp_path / DIRECTORY / "attempts" / f"{'a' * 16}.claim").exists()
+    assert os.listdir(tmp_path / DIRECTORY / "attempts") == []  # nor its staged file
     claim(tmp_path, DIRECTORY, "a" * 16)  # nothing kept it: claimed once the disk has room
 
     class Full:

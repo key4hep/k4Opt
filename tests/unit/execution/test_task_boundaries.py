@@ -436,15 +436,15 @@ def test_files_an_evaluation_reads_that_cannot_be_checked_are_lost_never_changed
 ) -> None:
     # "changed after it was made" fails an evaluation that was never called: a filesystem that
     # cannot say whether a file changed says no such thing
-    real, failed = _work.changed_reads, []
+    real, failed = _work.reads, []
 
-    def unsure(spec: Any, root: Any, seen: Any) -> list[str]:
+    def unsure(spec: Any, root: Any, seen: Any) -> tuple[list[str], list[str]]:
         if spec.task.id.kind.value == "evaluator" and not failed:
             failed.append(1)
             raise OSError(errno.EIO, "Input/output error", "events.edm4hep.root")
         return real(spec, root, seen)
 
-    monkeypatch.setattr(_work, "changed_reads", unsure)
+    monkeypatch.setattr(_work, "reads", unsure)
     with pytest.raises(InfrastructureLossError, match=r"cannot be checked: Input/output error"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert failed and not (tmp_path / "a" / SUMMARY_NAME).exists()
@@ -785,8 +785,29 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
     own.__context__ = ReaderUnavailable("podio is not available")
     with pytest.raises(EnvironmentLossError, match="podio is not available"):
         _files.unless_read_lost(own, "p", made_as)
-    path.unlink()  # went while it was read: what changed is checked as for any read file
-    _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)
+    # the reader itself found none of a file it was given, which is there again now: gone
+    # where it was read, never the file's (it used to stand as the evaluator's verdict)
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        _files.unless_read_lost(reader(FileNotFoundError(errno.ENOENT, "none")), "p", made_as)
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        _files.unless_read_lost(
+            reader(FileNotFoundError(errno.ENOENT, "none")), "p", {path.parent: None}
+        )
+    _files.unless_read_lost(reader(FileNotFoundError(errno.ENOENT, "none")), "p", {})  # its own
+
+    # k4opt's own look alike: a reader that finds none of a file that is there to be hashed
+    def none_there(file: Path) -> int:
+        raise reader(FileNotFoundError(errno.ENOENT, "none"))
+
+    with pytest.raises(InfrastructureLossError, match="not there where it is read"):
+        _files.inspected(path, none_there, given=True)
+    with pytest.raises(InfrastructureLossError, match="not there where it is read"):
+        _files.inspected(path, none_there, made_as[path])
+    with pytest.raises(EvaluationFailed):  # its stage's own output, made here: the stage's
+        _files.inspected(path, none_there)
+    path.unlink()  # went while it was read: the filesystem's, where it ran, never a verdict
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)
 
 
 def test_a_file_unread_keeps_its_path_where_it_is_sent() -> None:

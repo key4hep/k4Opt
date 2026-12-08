@@ -145,7 +145,7 @@ def test_a_recipe_reads_its_relative_paths_from_the_session_s_directory_wherever
     monkeypatch.chdir(session)  # where the coordinator runs: the batch directory named as it is
     recipe = Recipe(("source ./setup.sh", "cd /", "export LATE=ok")).write(Path("batch"))
     command = launcher(recipe, Path("."), SHOW)  # what the coordinator hands its batch system
-    assert Path(command[5]).is_absolute() and Path(command[6]) == session
+    assert Path(command[4]).is_absolute() and Path(command[5]) == session
     done = subprocess.run(
         command, cwd=scratch, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
     )
@@ -155,3 +155,87 @@ def test_a_recipe_reads_its_relative_paths_from_the_session_s_directory_wherever
     missing = launcher(recipe, tmp_path / "gone", SHOW)
     failed = subprocess.run(missing, cwd=scratch, capture_output=True, text=True, check=False)
     assert failed.returncode == RECIPE_FAILED and "cannot enter" in failed.stderr
+
+
+def test_the_launcher_is_a_file_and_no_argument_of_it_has_more_than_one_line(
+    tmp_path: Path,
+) -> None:
+    # a batch system's job arguments hold no program of several lines (HTCondor's cannot)
+    recipe = Recipe(("export EXAMPLE=ok",)).write(tmp_path / "batch")
+    command = launcher(recipe, tmp_path, SHOW)
+    program = Path(command[3])
+    assert program.parent == recipe.parent and program.name.startswith("launcher-")
+    assert program.stat().st_mode & 0o077 == 0
+    assert not any("\n" in arg for arg in command[:8])  # the launcher's own; SHOW is the test's
+    assert launcher(recipe, tmp_path, SHOW)[3] == command[3]  # written once
+
+
+def test_a_job_s_output_goes_to_its_log_and_a_log_that_cannot_be_opened_ends_it(
+    tmp_path: Path,
+) -> None:
+    from k4opt.software.recipe import LOG_UNWRITABLE
+
+    recipe = Recipe(("export EXAMPLE=ok", "echo from-the-recipe")).write(tmp_path / "batch")
+    log = tmp_path / "attempt.log"
+    done = subprocess.run(
+        launcher(recipe, tmp_path, SHOW, log), capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 7 and done.stdout == "" and done.stderr == ""
+    said = log.read_text()
+    assert "from-the-recipe" in said and "ran EXAMPLE=ok" in said
+    assert log.stat().st_mode & 0o077 == 0
+    # the run directory is not there where the job runs: said where the job was started, and
+    # no failure of the recipe (which says nothing of the software)
+    gone = subprocess.run(
+        launcher(recipe, tmp_path, SHOW, tmp_path / "gone" / "attempt.log"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gone.returncode == LOG_UNWRITABLE != RECIPE_FAILED
+    assert "cannot open the job's log" in gone.stderr and "ran" not in gone.stdout
+
+
+def test_the_launcher_s_file_is_looked_at_once_by_a_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # every job's command names it: no write, link or read of it on the shared filesystem for
+    # each, which a busy one may fail. It used to be published again for every job
+    from k4opt.software import recipe as module
+
+    recipe = Recipe(("true",)).write(tmp_path / "batch")
+    first = launcher(recipe, tmp_path, SHOW)
+    published: list[Path] = []
+    monkeypatch.setattr(module, "publish", lambda path, *a, **k: published.append(path))
+    monkeypatch.setattr(Path, "read_text", lambda *a, **k: pytest.fail("read again"))
+    assert launcher(recipe, tmp_path, SHOW)[3] == first[3] and published == []
+
+
+def test_what_a_job_writes_to_its_errors_goes_to_its_log_too(tmp_path: Path) -> None:
+    recipe = Recipe(("echo to-errors >&2",)).write(tmp_path / "batch")
+    log = tmp_path / "attempt.log"
+    command = launcher(recipe, tmp_path, ["/bin/sh", "-c", "echo out; echo err >&2"], log)
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and done.stdout == "" and done.stderr == ""
+    assert log.read_text().splitlines() == ["to-errors", "out", "err"]
+    # started with its output closed (a batch system that gives it none): the log all the same
+    closed = subprocess.run(
+        ["/bin/sh", "-c", 'exec "$@" >&- 2>&-', "sh", *command], capture_output=True, check=False
+    )
+    assert closed.returncode == 0
+    assert log.read_text().splitlines()[3:] == ["to-errors", "out", "err"]
+
+
+def test_a_launcher_whose_directory_was_made_again_is_written_again(tmp_path: Path) -> None:
+    # the same path, emptied and made again (a later session of the process, a test's
+    # directory): the file is not there, whatever this process remembers of it
+    import shutil
+
+    recipe = Recipe(("true",)).write(tmp_path / "batch")
+    program = Path(launcher(recipe, tmp_path, SHOW)[3])
+    shutil.rmtree(tmp_path / "batch")
+    recipe = Recipe(("true",)).write(tmp_path / "batch")
+    again = launcher(recipe, tmp_path, SHOW)
+    assert Path(again[3]) == program and program.is_file()
+    done = subprocess.run(again, capture_output=True, text=True, check=False)
+    assert done.returncode == 7, done.stderr

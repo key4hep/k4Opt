@@ -23,7 +23,7 @@ from k4opt.errors import exists, is_dir, is_file
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
-from k4opt.execution.errors import RunError
+from k4opt.execution.errors import InfrastructureLossError, RunError
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
@@ -114,13 +114,39 @@ def _check_reconstruction(context: StageContext, provided: Collection[str]) -> N
         raise EvaluationContractError(f"{where}: {exc}") from exc
 
 
+def _all_there(stage: str, missing: Mapping[str, Path]) -> None:
+    """Raise the :class:`~k4opt.execution.errors.InfrastructureLossError` of files ``stage``
+    reads, by what names each, that are not there where it runs (``missing``), if any: each was
+    there when the session checked it, or when the stage began, so one not seen now says
+    nothing of the file, nor of the candidate."""
+    if missing:
+        named = ", ".join(f"{label} ({path})" for label, path in missing.items())
+        raise InfrastructureLossError(f"{stage}: {named} is not there where it was read")
+
+
+def _listed(context: StageContext, stage: Stage) -> dict[str, Path]:
+    """The files of the job of ``stage`` (:func:`_job_files`) where it runs. They could be
+    listed when the session opened: where they cannot be now (a directory with no file in it,
+    a link that leads nowhere), not all of them are seen here, an
+    :class:`~k4opt.execution.errors.InfrastructureLossError`."""
+    try:
+        return _job_files(context, stage)
+    except k4run.K4runError as exc:
+        raise InfrastructureLossError(
+            f"reconstruction: the files of its job cannot be listed as before: {exc}"
+        ) from None
+
+
 def _run_reconstruction(
     context: StageContext, inputs: Mapping[str, Path], workdir: Path | None
 ) -> StageOutcome:
     stage = context.stages["reconstruction"]
     assert workdir is not None  # checked by check_run_inputs
     files, directory = _job(context, stage)
-    read = {label: readable_identity(path) for label, path in _job_files(context, stage).items()}
+    before = _listed(context, stage)
+    read = {label: readable_identity(path) for label, path in before.items()}
+    # listed, and not there to read: not seen where it runs, which says nothing of the file
+    _all_there("reconstruction", {label: before[label] for label in read if read[label] is None})
     run = k4run.reconstruct(
         files=files,
         directory=directory,
@@ -147,14 +173,17 @@ def _run_reconstruction(
     error = run.error
     recorded: dict[str, Json] = {}
     changed = []
-    for label, path in _job_files(context, stage).items():
+    # each file read before k4run ran, first: one not there now is not seen where it ran, which
+    # says nothing of the file, nor of the candidate (whether or not its directory lists it)
+    after = {label: readable_identity(path) for label, path in before.items()}
+    _all_there("reconstruction", {label: before[label] for label in after if after[label] is None})
+    listed = _listed(context, stage)
+    _all_there("reconstruction", {label: before[label] for label in before if label not in listed})
+    for label, path in listed.items():
         identity = read.get(label)
         recorded[label] = {"path": str(path), **(identity or {})}
-        if identity is None:  # none there to read before it ran (the filesystem's failure raises)
-            changed.append(f"{label}: {path} was no file")
-        elif readable_identity(path) != identity:
+        if identity is not None and after[label] != identity:
             changed.append(f"{label}: {path}")
-    changed.extend(f"{label}: gone" for label in sorted(read.keys() - recorded.keys()))
     changed.extend(f"{label}: appeared" for label in sorted(recorded.keys() - read.keys()))
     if changed:
         note = (
@@ -184,6 +213,11 @@ def _run_reconstruction(
     )
 
 
+def _given(context: StageContext, stage: str) -> bool:
+    """Whether ``stage`` is a file given to the task (supplied, or the problem's), not made."""
+    return stage in context.supplied or context.files().get(stage) is not None
+
+
 def _inspect_reconstruction(
     context: StageContext, path: Path, inputs: Mapping[str, Path]
 ) -> tuple[dict[str, Json], str | None]:
@@ -192,9 +226,12 @@ def _inspect_reconstruction(
     supplies holds as many events as the study evaluates of the sample, if it says (a
     simulation the problem runs: never sliced, every event of it is read)."""
     try:
-        count = inspected(path, count_events)  # k4opt's own look: an unread file is no verdict
+        # k4opt's own look: an unread file is no verdict, and one given to it (identified
+        # just before) is known to be there
+        count = inspected(path, count_events, given=_given(context, "reconstruction"))
         simulated = inputs.get("simulation")
-        read = None if simulated is None else inspected(simulated, count_events)
+        # the simulation it read was given to it: gone as it is counted is no verdict
+        read = None if simulated is None else inspected(simulated, count_events, given=True)
     except EvaluationFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}

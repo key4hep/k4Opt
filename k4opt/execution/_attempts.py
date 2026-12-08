@@ -60,6 +60,7 @@ where they differ (:meth:`k4opt.execution._files.Made.changed`).
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -80,6 +81,7 @@ from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     OwnedError,
+    ResourceLossError,
     RunError,
     UnexplainedLossError,
     UnfencedLossError,
@@ -117,30 +119,20 @@ class ClaimedError(RunError):
 
 def claim(root: Path, directory: str, attempt: str) -> None:
     """Claim ``attempt`` of the task whose directory is ``directory`` in the run directory
-    ``root``, before anything of it is written: its claim is created exclusively, with who
-    claimed it. Raises :class:`ClaimedError` if it exists: the attempt is another execution's, and
-    this one must write nothing."""
+    ``root``, before anything of it is written: its claim is published exclusively
+    (:func:`k4opt.jsonio.publish`, exclusive across machines), with who claimed it. Raises
+    :class:`ClaimedError` if it exists: the attempt is another execution's, and this one must
+    write nothing."""
     path = _entry(root, directory, attempt, ".claim")
     who = {"attempt": attempt, "host": socket.gethostname(), "pid": os.getpid(), "at": time.time()}
     try:
         make_dirs(path.parent)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        publish(path, json.dumps(who) + "\n")
     except FileExistsError:
         raise ClaimedError(
             f"attempt {attempt} of {directory} was claimed already ({path})"
         ) from None
     except OSError as exc:  # where the run directory cannot be: none of the attempt is made
-        raise UnfencedLossError(
-            f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
-            f"{exc.strerror or exc}"
-        ) from None
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(who, handle)
-            handle.write("\n")
-    except OSError as exc:  # created, not written (a full disk): no claim is left half made
-        with contextlib.suppress(OSError):
-            path.unlink()
         raise UnfencedLossError(
             f"attempt {attempt} of {directory} cannot be claimed in {path.parent}: "
             f"{exc.strerror or exc}"
@@ -152,7 +144,12 @@ def publish_outcome(root: Path, directory: str, attempt: str, outcome: Mapping[s
     another; its SHA-256. Raises :class:`FileExistsError` if the attempt has one already."""
     text = _text(outcome)
     path = _entry(root, directory, attempt, ".outcome.json")
-    make_dirs(path.parent)
+    try:
+        make_dirs(path.parent)
+    except FileExistsError as exc:
+        # something in the way of its directory, as far as can be seen: no outcome of the
+        # attempt, which only the file itself says
+        raise NotADirectoryError(errno.ENOTDIR, "is no directory", str(path.parent)) from exc
     publish(path, text)
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -577,7 +574,12 @@ def same_outcome(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 
 def _lost(cause: str, message: str) -> LostError:
     """The :class:`~k4opt.execution.errors.LostError` of ``cause`` with ``message``."""
-    for kind in (InfrastructureLossError, UnexplainedLossError, EnvironmentLossError):
+    for kind in (
+        ResourceLossError,
+        InfrastructureLossError,
+        UnexplainedLossError,
+        EnvironmentLossError,
+    ):
         if kind.cause == cause:
             return kind(message)
     return LostError(message)

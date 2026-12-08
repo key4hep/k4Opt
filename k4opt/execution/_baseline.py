@@ -549,13 +549,21 @@ class Baseline:
             )
 
 
+class FootprintGoneError(ProvenanceError):
+    """The footprint a record names is not there (:func:`recorded_footprint`): a
+    :class:`ProvenanceError` for a record kept, and what a caller that reads one just made, on
+    another machine, may look for again."""
+
+
 def recorded_footprint(path: Path | None, sha256: object, stage: str, advice: str) -> Footprint:
     """The footprint a record names for ``stage``, the file it is at with the SHA-256 the record
-    holds. Raises :class:`ProvenanceError` if it is not there or is another file: what the stage
+    holds. Raises :class:`ProvenanceError` if it is not there (a :class:`FootprintGoneError`) or
+    is another file: what the stage
     looked for could not be checked, which ``advice`` says what to do of. A filesystem that
     cannot give it (:func:`k4opt.errors.is_io_failure`) raises its :class:`OSError`: that says
     nothing of the footprint, and the caller's boundary takes it for the machine's failure."""
     why = "its record names none where one may be"
+    kind: type[ProvenanceError] = ProvenanceError
     if path is not None:
         try:
             if sha256_of(path) != sha256:
@@ -566,9 +574,10 @@ def recorded_footprint(path: Path | None, sha256: object, stage: str, advice: st
             if is_io_failure(exc):
                 raise
             why = f"{path} cannot be read ({exc.strerror or exc})"
+            kind = FootprintGoneError
         except SoftwareError as exc:
             why = str(exc)
-    raise ProvenanceError(
+    raise kind(
         f"{stage}: what it looked for cannot be checked, since its footprint is not there as "
         f"recorded: {why}; {advice}"
     )

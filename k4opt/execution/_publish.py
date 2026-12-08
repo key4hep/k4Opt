@@ -13,6 +13,7 @@ constraints (:mod:`k4opt.record.assess`), its record assembled from its task res
 from __future__ import annotations
 
 import shutil
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,13 +21,14 @@ from pathlib import Path
 from k4opt.errors import make_dirs
 from k4opt.execution._baseline import (
     Baseline,
+    FootprintGoneError,
     candidate_added,
     candidate_reads,
     plain,
     recorded_footprint,
 )
 from k4opt.execution._drive import _finish_plan, _Run
-from k4opt.execution._files import changed_files, local
+from k4opt.execution._files import GONE_LOOKS, local, settled_looks
 from k4opt.execution._reuse import REUSED, resolved
 from k4opt.execution._work import candidate_externals
 from k4opt.execution.errors import (
@@ -42,7 +44,7 @@ from k4opt.program import TRACE
 from k4opt.record.assess import Assessment, assess
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.write import SUMMARY_NAME, assemble
-from k4opt.software import Local
+from k4opt.software import Footprint, Local
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +113,9 @@ def looked_for(
     and the paths they made, as the footprint each depends on says: its own, kept in the run
     directory ``run_dir``, or that of the stage whose output it reused. Raises
     :class:`ProvenanceError` if one is not there as its stage's provenance says: what the stage
-    looked for could not be checked."""
+    looked for could not be checked; an
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if the candidate's own stage made
+    one that is not seen here (:func:`_seen`)."""
     looked: set[tuple[str, str]] = set()
     made: set[str] = set()
     for result in results:
@@ -121,16 +125,35 @@ def looked_for(
             held = observed.get("footprint")
             at = local(result.artifacts["footprint"], run_dir)
             sha256 = held.get("sha256") if isinstance(held, Mapping) else None
+            found = _seen(at, sha256, result.id.label)
         elif isinstance(source, Mapping):
             at, sha256 = resolved(run_dir, str(source.get("path"))), source.get("sha256")
+            found = recorded_footprint(at, sha256, result.id.label, _ADVICE)
         else:
             continue  # not observed at the files level, or its output reused from none
-        found = recorded_footprint(
-            at, sha256, result.id.label, "the record could not say what the stage looked for"
-        )
         looked |= found.looked(local_entries)
         made.update(found.made)
     return looked, made
+
+
+_ADVICE = "the record could not say what the stage looked for"
+
+
+def _seen(path: Path, sha256: object, stage: str) -> Footprint:
+    """The footprint ``stage`` of this candidate just made at ``path``
+    (:func:`~k4opt.execution._baseline.recorded_footprint`), read again while it is not there
+    (as :data:`~k4opt.execution._files.GONE_LOOKS` says): made where the stage ran, it may not
+    be seen at once where the record is written, which says nothing of it. Raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if it never is."""
+    for pause in GONE_LOOKS:
+        time.sleep(pause)
+        try:
+            return recorded_footprint(path, sha256, stage, _ADVICE)
+        except FootprintGoneError:
+            continue
+    raise InfrastructureLossError(
+        f"{stage}: its footprint {path} is not there where the candidate's record is written"
+    )
 
 
 def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> RunOutcome:
@@ -138,7 +161,8 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     checked and written into its run directory; ``execution`` says how its tasks ran.
 
     Nothing is published, and nothing is remembered of the candidate, if what the session
-    verifies changed while it ran, a file a task made is no longer what its record says, or a
+    verifies changed while it ran, a file a task made is no longer what its record says (one
+    that is not there is an :class:`~k4opt.execution.errors.InfrastructureLossError`), or a
     reference only its geometry names reads other files than for a candidate recorded meanwhile
     (or a file below the geometry's root only it reaches is another), or a stage would now find a
     path one of its stages, or of a candidate recorded before, looked for in vain, which no stage
@@ -160,16 +184,22 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         # in plan order, what is watched of the files each task that ran made
         watched = {t.id: run.observed[t.id] for t in record.plan.tasks if t.id in run.observed}
         try:
-            changed = changed_files(watched)
+            looks = settled_looks(watched)
         except OSError as exc:  # the filesystem cannot say: no change of any file, no verdict
             raise InfrastructureLossError(
                 f"what the candidate's tasks made cannot be checked: {exc.strerror or exc}"
                 + (f" ({exc.filename})" if exc.filename else "")
             ) from None
+        changed = [name for name, look in looks.items() if look == "changed"]
         if changed:
             raise ProvenanceError(
                 f"{', '.join(changed)} changed after it was made, so the record could not "
                 "say what it holds"
+            )
+        if looks:  # gone, each of them: not seen here, which says nothing of what was made
+            raise InfrastructureLossError(
+                f"{', '.join(looks)} is not there where the candidate's record is written, so "
+                "the record could not say what it holds"
             )
         built = run.specs.get(GEOMETRY)  # the geometry's attempt's own directory
         own = GEOMETRY.name if built is None or built.own is None else built.own

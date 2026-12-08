@@ -186,6 +186,137 @@ def test_a_job_that_read_another_geometry_fails_its_candidate(
     assert "that k4opt passed as --compactFile" in message
 
 
+def test_a_file_of_the_job_not_seen_after_it_ran_is_lost_never_a_failed_reconstruction(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # read before k4run ran, not seen where it ran afterwards: a filesystem's lapse, which
+    # used to fail the stage ("the job's files changed") and so judge the candidate
+    from k4opt.execution import _reconstruction
+    from k4opt.execution.errors import InfrastructureLossError
+
+    real, asked = _reconstruction.readable_identity, []
+
+    def lapsing(path: Path) -> Any:
+        if path.name == "Likelihood.xml":
+            asked.append(path)
+            if len(asked) == 2:
+                return None
+        return real(path)
+
+    monkeypatch.setattr(_reconstruction, "readable_identity", lapsing)
+    with pytest.raises(InfrastructureLossError, match=r"Likelihood.xml\) is not there where"):
+        evaluate(reco_file, tmp_path / "run")
+    assert not (tmp_path / "run" / SUMMARY_NAME).exists()
+
+
+def test_a_file_of_the_job_not_listed_after_it_ran_is_lost_too(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reco_file: Path,
+    job: Path,
+    fake: simulation.FakeDdsim,
+) -> None:
+    # the directory listed again after k4run ran lacks a file read before: "gone" used to
+    # fail the stage as a file that changed does
+    from k4opt.execution import _reconstruction
+    from k4opt.execution.errors import InfrastructureLossError
+
+    real = _reconstruction.k4run.reconstruct
+    (job / "PandoraSettingsCLD" / "Photons.xml").write_text("<data/>\n")
+
+    def reconstructing(**given: Any) -> Any:
+        run = real(**given)
+        (job / "PandoraSettingsCLD" / "Photons.xml").unlink()
+        return run
+
+    monkeypatch.setattr(_reconstruction.k4run, "reconstruct", reconstructing)
+    with pytest.raises(InfrastructureLossError, match="is not there where it was read"):
+        evaluate(reco_file, tmp_path / "run")
+    assert not (tmp_path / "run" / SUMMARY_NAME).exists()
+
+
+def test_a_job_s_directory_that_cannot_be_listed_after_it_ran_is_lost(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reco_file: Path,
+    job: Path,
+    fake: simulation.FakeDdsim,
+) -> None:
+    # the only file of a directory of the job is not seen after k4run ran: listed again, the
+    # directory is an empty one, which is refused as a job's is when a session opens, and that
+    # error ended the study
+    from k4opt.execution import _reconstruction
+    from k4opt.execution.errors import InfrastructureLossError
+
+    real = _reconstruction.k4run.reconstruct
+
+    def reconstructing(**given: Any) -> Any:
+        run = real(**given)
+        (job / "PandoraSettingsCLD" / "Likelihood.xml").unlink()
+        return run
+
+    monkeypatch.setattr(_reconstruction.k4run, "reconstruct", reconstructing)
+    with pytest.raises(InfrastructureLossError, match="is not there where it was read"):
+        evaluate(reco_file, tmp_path / "run")
+
+    def emptied(**given: Any) -> Any:
+        run = real(**given)
+        (job / "PandoraSettingsCLD" / "Likelihood.xml").unlink(missing_ok=True)
+        monkeypatch.setattr(_reconstruction, "readable_identity", lambda path: {"bytes": 0})
+        return run
+
+    (job / "PandoraSettingsCLD" / "Likelihood.xml").write_text("<data/>\n")
+    monkeypatch.setattr(_reconstruction.k4run, "reconstruct", emptied)
+    with pytest.raises(InfrastructureLossError, match="cannot be listed as before"):
+        evaluate(reco_file, tmp_path / "again")
+
+    # and before k4run runs: listed when the session opened, not where the stage begins
+    def unlisted(context: Any, stage: Any) -> Any:
+        raise _reconstruction.k4run.K4runError("PandoraSettingsCLD is an empty directory")
+
+    monkeypatch.setattr(_reconstruction, "_job_files", unlisted)
+    with pytest.raises(InfrastructureLossError, match="cannot be listed as before"):
+        _reconstruction._listed(None, None)  # type: ignore[arg-type]
+
+
+def test_a_file_given_as_a_stage_is_known_to_be_there_when_its_events_are_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # supplied, or the problem's file: identified just before, so a reader that finds none of
+    # it says nothing of the file; a stage's own output may not have been written at all
+    from types import SimpleNamespace
+
+    from k4opt.execution import _reconstruction, _stages
+
+    asked: list[bool] = []
+
+    def looked(path: Path, read: Any, sha256: Any = None, given: bool = False) -> int:
+        asked.append(given)
+        return 3
+
+    monkeypatch.setattr(_stages, "inspected", looked)
+    monkeypatch.setattr(_reconstruction, "inspected", looked)
+    path = tmp_path / "events.edm4hep.root"
+
+    def context(supplied: set[str], files: dict[str, Path]) -> Any:
+        return SimpleNamespace(
+            supplied=frozenset(supplied),
+            files=lambda: files,
+            conditions=lambda stage: (None, None),
+            sample="gamma",
+        )
+
+    for stage, inspect in (
+        ("simulation", _stages._inspect_simulation),
+        ("reconstruction", _reconstruction._inspect_reconstruction),
+    ):
+        asked.clear()
+        inspect(context({stage}, {}), path, {})
+        inspect(context(set(), {stage: path}), path, {})
+        inspect(context(set(), {}), path, {})
+        assert asked == [True, True, False], stage
+
+
 def test_a_reconstruction_that_lost_events_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:

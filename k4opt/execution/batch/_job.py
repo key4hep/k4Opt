@@ -48,12 +48,18 @@ from pathlib import Path
 
 import k4opt
 from k4opt.errors import K4OptError
-from k4opt.execution._attempts import ClaimedError, encode, has_outcome, publish_outcome
+from k4opt.execution._attempts import (
+    ClaimedError,
+    claim,
+    encode,
+    has_outcome,
+    publish_outcome,
+)
 from k4opt.execution._backends import Left
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._worker import Session, SessionSpec
-from k4opt.execution.errors import RunError
+from k4opt.execution.errors import RunError, UnfencedLossError
 from k4opt.jsonio import publish
 from k4opt.program import unobservable
 
@@ -77,6 +83,11 @@ SESSION_UNREAD = 7
 """The exit status of a job that could not read the session's file, or read another than its job
 file names: nothing of it ran, and it wrote no outcome."""
 
+UNCLAIMED = 8
+"""The exit status of a job that could not claim its attempt (the filesystem failed it): whether
+another execution holds the claim cannot be said, so nothing of it ran and it wrote no outcome,
+which is the claim holder's alone to write."""
+
 UNOBSERVABLE = 6
 """The exit status of :func:`probe` where the session's software is set up, but its stages
 cannot be observed as the session observes them (no ``strace``, or tracing forbidden)."""
@@ -94,7 +105,7 @@ _HOME = Path(k4opt.__file__).resolve().parents[1]  # the directory this very k4o
 
 _MAIN = (
     "import sys; sys.path.insert(0, sys.argv[1]); "
-    "from k4opt.execution._job import main; sys.exit(main(sys.argv[2:]))"
+    "from k4opt.execution.batch._job import main; sys.exit(main(sys.argv[2:]))"
 )
 
 _POLL = 1.0  # seconds between looks at the worker while the task runs
@@ -186,19 +197,37 @@ def run_job(path: Path) -> int:
     # its task started; without it, Python would end here and leave them running
     previous = signal.signal(signal.SIGTERM, _terminate)
     try:
-        backend = ProcessBackend(session, 1)
+        # the claim, then the look for its outcome again, then a worker: an attempt given up
+        # while this execution read its session is seen given up before anything of it starts
+        try:
+            claim(job.root, directory, attempt)
+        except ClaimedError:
+            return CLAIMED
+        except UnfencedLossError as exc:
+            # not claimed, and not known to be another's: this execution holds nothing of the
+            # attempt, so it writes nothing of it either
+            print(f"attempt {attempt} of {directory}: {exc}", file=sys.stderr)
+            return UNCLAIMED
+        try:
+            if has_outcome(job.root, directory, attempt):
+                return FENCED
+        except OSError as exc:
+            print(
+                f"attempt {attempt} of {directory}: cannot look for its outcome: {exc}",
+                file=sys.stderr,
+            )
+            return UNSEEN
+        backend = ProcessBackend(session, 1, claims=False)  # claimed above
         ended: TaskOutcome | BaseException
         observed = Observations()
         try:
             backend.open(Workspace(spec.workspace, job.root))
-            backend.submit(spec, job.seen)  # claims the attempt before a worker is taken for it
+            backend.submit(spec, job.seen)
             while not (completions := backend.wait(_POLL)):
                 pass
             ((_, left, observed),) = completions
             assert not isinstance(left, Left)  # a worker of this process sends what it left
             ended = left
-        except ClaimedError:
-            return CLAIMED
         except _Terminated:
             return TERMINATED
         except Exception as exc:  # a worker that refused the session, one that could not be reached
@@ -211,13 +240,15 @@ def run_job(path: Path) -> int:
         except FileExistsError:  # given up by the coordinator, which wrote so first
             return FENCED
         return 0
+    except _Terminated:  # before its worker was started
+        return TERMINATED
     finally:
         signal.signal(signal.SIGTERM, previous)
 
 
 _PROBE = (
     "import sys; sys.path.insert(0, sys.argv[1]); "
-    "from k4opt.execution._job import probe; sys.exit(probe(*sys.argv[2:4]))"
+    "from k4opt.execution.batch._job import probe; sys.exit(probe(*sys.argv[2:4]))"
 )
 
 

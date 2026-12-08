@@ -1,0 +1,243 @@
+"""What k4opt needs of a batch system, whichever it is (HTCondor, Slurm): a :class:`JobManager`.
+
+A session given a :class:`Batch` (``EvaluationSession.open(workers=Batch(...))``) runs each task
+that writes files as a job (:class:`~k4opt.execution.batch._backend.BatchBackend`): the same
+portable job a worker process could run (:mod:`k4opt.execution.batch._job`), started by the batch
+system in an environment its :class:`~k4opt.software.recipe.Recipe` makes, which every job checks
+against the session's software before it runs anything. The coordinator alone decides which task
+runs when, which attempt of a task is accepted, and what becomes of a candidate: a batch system
+only runs jobs, and says what became of them.
+
+A job manager does four things, each within its own bounded time, or raises
+:class:`SchedulerError` (a call that cannot be answered in time is stopped, its client process
+killed: none is left waiting):
+
+* :meth:`JobManager.submit` a job, tagged with what it runs (:class:`JobTags`): its owner (the
+  study), the workspace and task of the candidate, and its attempt, so that it can be found by
+  them alone. A submission that raises may have created the job all the same (an answer that
+  never came): nothing is known, and the backend finds out by the attempt's tag;
+* :meth:`JobManager.query` what became of jobs, by id: from the queue, then, for those no longer
+  in it, from the history;
+* :meth:`JobManager.find` the live jobs of an owner (queued, running or held: the queue alone;
+  one being removed is live until the batch system no longer lists it, since what it runs may
+  not have stopped yet), or every job of one attempt of it, in the queue and the history;
+* :meth:`JobManager.remove` jobs, as often as asked.
+
+A job neither the queue nor the history knows is unknown, never ended: the backend waits for it
+as for a batch system that cannot be reached.
+
+Its requests are the resources a job needs to run, never anything of what it computes: the
+processors its task keeps busy (:attr:`~k4opt.execution._tasks.TaskSpec.cpus`, which the stage's
+own definition, part of its signature, says), and the memory and scratch disk of a
+:class:`Batch`. A batch system's own limits and its environment never reach a result: a job that
+does not end as its task does is lost (:class:`~k4opt.execution.errors.LostError`), run again as
+a new attempt or, where the same would happen again (a limit the job exceeded,
+:attr:`JobInfo.exceeded`), stops what evaluates the candidate until a person changed the limit:
+never a verdict on the candidate.
+
+Which batch system a manager submits to is :attr:`JobManager.where`, which
+:func:`manager_for` turns into a manager again: a study keeps where it submitted, so that a
+session that resumes it elsewhere removes the jobs a coordinator that died left there first.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Literal, Protocol
+
+from k4opt.execution.errors import RunError
+from k4opt.software.recipe import Recipe
+
+
+class SchedulerError(RunError):
+    """The batch system could not be reached, or did not answer in time, or answered so that
+    nothing is known of what was asked: whether a job was submitted, what became of one, or
+    whether it was removed."""
+
+
+@dataclass(frozen=True, slots=True)
+class JobTags:
+    """What a job runs, by which it is found: its ``owner`` (a study's id, or a session's), the
+    ``workspace`` (the candidate's evaluation) and ``task`` (its label) it runs an attempt of, and
+    that ``attempt``, unique. Ids alone: no path, no value of anything."""
+
+    owner: str
+    workspace: str
+    task: str
+    attempt: str
+
+
+@dataclass(frozen=True, slots=True)
+class JobRequest:
+    """A job to submit: its ``tags``, the ``command`` it runs (which names files and programs, never
+    a value of an environment variable), where its output and errors go (``log``: the command
+    writes it itself, in the attempt's directory), how many processors it keeps busy (``cpus``),
+    and the ``memory`` and scratch ``disk`` it asks for, in bytes (``None``: what the batch system
+    gives by default)."""
+
+    tags: JobTags
+    command: tuple[str, ...]
+    log: Path
+    cpus: int = 1
+    memory: int | None = None
+    disk: int | None = None
+
+
+class JobState(Enum):
+    """Where a job is: ``QUEUED`` to run, ``RUNNING``, ``HELD`` (it will not run until someone
+    releases it), ``ENDED`` (its command ended, with ``exit_code``), or ``REMOVED`` (by someone, or
+    the batch system)."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    HELD = "held"
+    ENDED = "ended"
+    REMOVED = "removed"
+
+
+type Exceeded = Literal["memory", "disk", "runtime"]
+"""A limit of the batch system a job went beyond: its memory, its scratch disk, its run time."""
+
+
+@dataclass(frozen=True, slots=True)
+class JobInfo:
+    """A job as the batch system says it is: its ``id``, ``tags`` and ``state``, the exit status of
+    an ended one (``exit_code``, ``None`` if it was killed by a signal or is not known), how many
+    times it started (``starts``: more than once after an eviction), when it last started
+    (``started``, seconds since the epoch, ``None`` if never), why it is held or was removed
+    (``reason``), the machine it runs or last ran on (``host``), the memory it was given and the
+    most it used (``memory``, ``peak``, bytes), and which of its limits the batch system says it
+    exceeded, if it held or removed it for that (``exceeded``: from the batch system's own codes,
+    never guessed from how the job ended)."""
+
+    id: str
+    tags: JobTags
+    state: JobState
+    exit_code: int | None = None
+    starts: int = 0
+    started: float | None = None
+    reason: str | None = None
+    host: str | None = None
+    memory: int | None = None
+    peak: int | None = None
+    exceeded: Exceeded | None = None
+
+
+class JobManager(Protocol):
+    """A batch system, as k4opt uses it. Each call returns in a bounded time, or raises
+    :class:`SchedulerError`.
+
+    ``where`` says which batch system it is (its ``kind`` and what reaches it again: its scheduler,
+    the user): :func:`manager_for` makes a manager of it. ``runtime`` is the most a job may run
+    there, in seconds (``None``: no limit k4opt knows of). :meth:`unreachable` says why the
+    machines that run its jobs would not see paths this machine sees (a filesystem of this
+    machine's own), if they would not. :meth:`close` ends what it keeps open; a later call opens it
+    again."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def where(self) -> Mapping[str, str]: ...
+
+    @property
+    def runtime(self) -> float | None: ...
+
+    def submit(self, request: JobRequest) -> str: ...
+
+    def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]: ...
+
+    def find(self, owner: str, attempt: str | None = None) -> list[JobInfo]: ...
+
+    def remove(self, ids: Collection[str]) -> None: ...
+
+    def unreachable(self, paths: Collection[Path]) -> list[str]: ...
+
+    def close(self) -> None: ...
+
+
+type Factory = Callable[[Mapping[str, str]], JobManager]
+"""What makes a job manager of the batch system a :attr:`JobManager.where` names."""
+
+_FACTORIES: dict[str, Factory] = {}
+
+_KNOWN = {"htcondor": "k4opt.execution.batch.htcondor"}
+"""The modules that register the kinds of batch system k4opt knows, imported when first needed:
+none of them is imported with k4opt."""
+
+
+def register_manager(kind: str, factory: Factory) -> None:
+    """Make :func:`manager_for` turn a ``where`` of ``kind`` into a manager with ``factory``."""
+    _FACTORIES[kind] = factory
+
+
+def manager_for(where: Mapping[str, str]) -> JobManager:
+    """A job manager of the batch system ``where`` names (:attr:`JobManager.where`);
+    :class:`SchedulerError` for a kind k4opt does not know."""
+    kind = where.get("kind", "")
+    if kind not in _FACTORIES and kind in _KNOWN:
+        importlib.import_module(_KNOWN[kind])
+    factory = _FACTORIES.get(kind)
+    if factory is None:
+        raise SchedulerError(f"no batch system of kind {kind!r} is known to this k4opt")
+    return factory(where)
+
+
+@dataclass(frozen=True, slots=True)
+class Timing:
+    """The clocks of a batch backend, in seconds, kept apart from each other and from those of a
+    task (the problem's ``timeout``, enforced in the job; the setup of its worker):
+
+    * ``poll``: between two looks at the jobs;
+    * ``patience``: how long the batch system may be unreachable before the jobs under way are
+      given up (lost, and run again);
+    * ``grace``: how long an ended job's outcome may take to be seen, and a submission whose answer
+      never came to be found by its tag, before the attempt is given up; and how long the batch
+      system may take to reflect the removal of the owner's jobs, as a session starts or ends;
+    * ``overrun``: how long a job may run beyond its task's own time limit (which it enforces
+      itself) before it is removed, as one that hangs outside its task (a stalled filesystem).
+
+    How long a job waits in the queue is not limited: waiting is no failure."""
+
+    poll: float = 30.0
+    patience: float = 1800.0
+    grace: float = 60.0
+    overrun: float = 600.0
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    """Where a session runs its tasks: as jobs of ``jobs``, at most ``capacity`` at once, each in
+    the environment ``recipe`` makes. ``directory`` holds what the session keeps for its jobs
+    (the recipe's file, the probe of the session), readable by its owner alone. A lost attempt
+    runs again as a new attempt ``retries`` times. Each job asks for ``memory`` and scratch
+    ``disk`` (bytes; ``None``: the batch system's default); a task whose job exceeded its memory
+    runs again asking for twice ``memory``, once, if ``memory`` is given. None of it is part of
+    what is evaluated."""
+
+    jobs: JobManager
+    recipe: Recipe
+    capacity: int
+    directory: Path
+    retries: int = 2
+    timing: Timing = field(default_factory=Timing)
+    memory: int | None = None
+    disk: int | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.capacity, bool) or not isinstance(self.capacity, int):
+            raise RunError(f"a batch's capacity must be a positive integer, got {self.capacity!r}")
+        if self.capacity < 1 or self.retries < 0:
+            raise RunError(
+                f"a batch's capacity must be positive and its retries at least 0, got "
+                f"{self.capacity} and {self.retries}"
+            )
+        for name, size in (("memory", self.memory), ("disk", self.disk)):
+            if size is not None and (
+                isinstance(size, bool) or not isinstance(size, int) or size < 1
+            ):
+                raise RunError(f"a batch's {name} must be a positive number of bytes, got {size!r}")

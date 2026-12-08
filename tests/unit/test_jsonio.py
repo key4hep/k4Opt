@@ -160,3 +160,86 @@ def test_a_directory_sync_fails_only_for_what_may_not_be_durable(
         jsonio.sync_directory(tmp_path)
     with pytest.raises(FileNotFoundError):  # a directory that cannot be opened is no sync
         jsonio.sync_directory(tmp_path / "missing")
+
+
+def test_a_link_that_answers_eio_is_decided_by_what_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # EOS may answer the link that loses a race with EIO instead of EEXIST (measured on CERN's
+    # batch nodes), and might answer one that made it the same way: what is there decides
+    import errno
+    import os
+
+    link = os.link
+
+    def made_then_eio(source: Any, destination: Any) -> None:
+        link(source, destination)
+        raise OSError(errno.EIO, "Input/output error")
+
+    def eio(source: Any, destination: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "link", made_then_eio)
+    jsonio.publish(tmp_path / "ours", "mine\n")  # it made it: published
+    assert (tmp_path / "ours").read_text() == "mine\n"
+    (tmp_path / "theirs").write_text("another's\n")
+    monkeypatch.setattr(os, "link", eio)
+    with pytest.raises(FileExistsError):  # another's is there: the link lost
+        jsonio.publish(tmp_path / "theirs", "mine\n")
+    assert (tmp_path / "theirs").read_text() == "another's\n"
+    with pytest.raises(OSError, match="Input/output error") as raised:  # nothing is there
+        jsonio.publish(tmp_path / "none", "mine\n")
+    assert raised.value.errno == errno.EIO and not isinstance(raised.value, FileExistsError)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["ours", "theirs"]
+
+
+def test_equal_bytes_of_another_writer_are_no_link_that_made_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # two writers of the same bytes: the one whose link answered EIO did not publish, whatever
+    # the file holds. It used to be told it had
+    import errno
+    import os
+
+    def eio(source: Any, destination: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    (tmp_path / "claim").write_text("same\n")
+    monkeypatch.setattr(os, "link", eio)
+    with pytest.raises(FileExistsError):
+        jsonio.publish(tmp_path / "claim", "same\n")
+
+
+def test_a_staged_file_that_cannot_be_removed_fails_nothing_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the link made it: the file is published, and a lock or a claim held, whatever becomes of
+    # the hidden file it was staged in
+    import errno
+
+    def stale(self: Path, missing_ok: bool = False) -> None:
+        raise OSError(errno.ESTALE, "Stale file handle")
+
+    monkeypatch.setattr(Path, "unlink", stale)
+    jsonio.publish(tmp_path / "lock", "held\n")
+    jsonio.replace(tmp_path / "state", "new\n")
+    monkeypatch.undo()
+    assert (tmp_path / "lock").read_text() == "held\n"
+    assert (tmp_path / "state").read_text() == "new\n"
+
+
+def test_a_link_to_the_staged_file_is_no_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the destination is a symbolic link to the staged file: looked at through the link it
+    # would be "the same file", and be gone with the staged one
+    import errno
+    import os
+
+    def linked_elsewhere(source: Any, destination: Any) -> None:
+        os.symlink(source, destination)
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "link", linked_elsewhere)
+    with pytest.raises(FileExistsError):
+        jsonio.publish(tmp_path / "claim", "mine\n")

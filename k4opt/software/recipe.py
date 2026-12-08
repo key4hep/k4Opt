@@ -9,9 +9,16 @@ environment, the variables a study sets), run in an environment emptied first. W
 made is then checked against the session's software as every worker checks it
 (:class:`~k4opt.software.Software`): a recipe that does not make it, there, refuses the job.
 
-:func:`launcher` is the command that does it, a small program of the system's own Python
-(``/usr/bin/python3 -I -S``), so that nothing of the inherited environment runs before it is
-emptied:
+:func:`launcher` is the command that does it, a small program run by the system's own Python
+(``/usr/bin/python3 -I -S``), kept in a file beside the recipe's (a batch system's job arguments
+hold no program of several lines), so that nothing of the inherited environment runs before it
+is emptied:
+
+0. given a log, it sends its output and errors there first, and everything it runs after it: a
+   job's log lies in its attempt's directory, written by the job itself, wherever the batch
+   system would put a job's output. A log that cannot be opened (the filesystem of the run
+   directory is not there) ends the job with :data:`LOG_UNWRITABLE`, said on the output it was
+   started with;
 
 1. the new environment holds what a job needs of the machine and nothing else: the credentials
    it was given (:func:`~k4opt.software.identity.is_credential`: a Kerberos cache, a token),
@@ -59,6 +66,10 @@ RECIPE_FAILED = 98
 """The exit status of a job whose recipe failed (a line of it, or entering its working directory,
 before the recipe or after it): nothing of the job ran."""
 
+LOG_UNWRITABLE = 97
+"""The exit status of a job whose log could not be opened where it runs: nothing of the job ran,
+and the filesystem of its run directory, not its software, is why."""
+
 PASSED = ("HOME", "USER", "LOGNAME", "TMPDIR")
 """What a job's environment takes of the machine's, besides its credentials: who and where it
 runs. ``HOME`` is compared as any variable is (a ``~/.rootrc`` changes what ROOT does): a recipe
@@ -94,12 +105,30 @@ _SCRIPT = (
 )
 
 # the launcher, run by the system's Python (3.6 or later), with nothing of k4opt; static: only
-# the names it keeps and the pattern of credential names are filled in
+# the names it keeps and the pattern of credential names are filled in. Its arguments: the
+# recipe's file, the working directory, the log ("" for none), "--", the command
 _LAUNCHER = f"""\
 import os, re, sys
 names = set({json.dumps(sorted({*PASSED, *CREDENTIALS}))})
 credential = re.compile({json.dumps(CREDENTIAL_NAME)}, re.IGNORECASE)
-recipe, cwd, argv = sys.argv[1], sys.argv[2], sys.argv[4:]
+recipe, cwd, log, argv = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[5:]
+if log:
+    try:
+        out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError as exc:
+        if sys.stderr is not None:  # none, started with its errors closed
+            sys.stderr.write("k4opt: cannot open the job's log %s: %s\\n" % (log, exc))
+        sys.exit({LOG_UNWRITABLE})
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.flush()
+    for descriptor in (1, 2):
+        if out != descriptor:
+            os.dup2(out, descriptor)
+        else:
+            os.set_inheritable(out, True)
+    if out > 2:
+        os.close(out)
 env = dict((k, v) for k, v in os.environ.items() if k in names or credential.search(k))
 env["PATH"] = {json.dumps(BASE_PATH)}
 script = {json.dumps(_SCRIPT)}
@@ -163,11 +192,37 @@ class Recipe:
         return path
 
 
-def launcher(recipe: Path, cwd: Path, argv: Sequence[str]) -> list[str]:
+def launcher(recipe: Path, cwd: Path, argv: Sequence[str], log: Path | None = None) -> list[str]:
     """The command that runs ``argv`` in the working directory ``cwd`` in an environment made by
     the recipe in the file ``recipe`` (:meth:`Recipe.write`), from nothing but the machine's
-    credentials and :data:`PASSED`. It names files and the command alone: no value of any
-    variable."""
+    credentials and :data:`PASSED`, its output and errors in ``log`` if given (otherwise where
+    whoever starts it sends them). It names files and the command alone: no value of any
+    variable, and no argument of more than one line. The launcher's program is written beside
+    the recipe, once (``launcher-<the first 16 digits of its sha256>.py``)."""
     # absolute: what runs it starts wherever its batch system starts it
     recipe_, cwd_ = os.path.abspath(recipe), os.path.abspath(cwd)
-    return [PYTHON, "-I", "-S", "-c", _LAUNCHER, recipe_, cwd_, "--", *argv]
+    program = _program(Path(recipe_).parent)
+    log_ = os.path.abspath(log) if log is not None else ""
+    return [PYTHON, "-I", "-S", str(program), recipe_, cwd_, log_, "--", *argv]
+
+
+_PROGRAMS: set[Path] = set()
+"""The launcher files this process wrote, or found to be the launcher: looked at once each."""
+
+
+def _program(directory: Path) -> Path:
+    """The launcher's program in a file of ``directory``, readable by its owner alone, written
+    once: one already there with that name is that program. This process reads it once: a
+    command for a later job only looks whether it is still there (a directory removed and made
+    again has it written again), and writes nothing."""
+    sha256 = hashlib.sha256(_LAUNCHER.encode()).hexdigest()
+    path = directory / f"launcher-{sha256[:16]}.py"
+    if path in _PROGRAMS and os.path.exists(path):  # one look; written again if it went
+        return path
+    try:
+        publish(path, _LAUNCHER, private=True)
+    except FileExistsError:
+        if path.read_text(encoding="utf-8") != _LAUNCHER:
+            raise SoftwareError(f"{path} is not the launcher it is named after") from None
+    _PROGRAMS.add(path)
+    return path

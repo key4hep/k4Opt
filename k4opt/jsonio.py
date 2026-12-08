@@ -4,6 +4,7 @@ directory durable (:func:`sync_directory`)."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -40,7 +41,8 @@ def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
     except BaseException:
-        staged.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # what failed the write is what is said
+            staged.unlink(missing_ok=True)
         raise
     return staged
 
@@ -57,12 +59,44 @@ def publish(path: Path, text: str | bytes, private: bool = False) -> None:
     destination's directory, since AFS and EOS refuse hard links between directories, and gets
     the permissions of an ordinary new file, or only its owner's if ``private``. Filesystem errors
     propagate to the caller.
+
+    It is the one way k4opt creates a file that only one process may create, from whichever
+    machine (a claim, a lock, an outcome): the link is exclusive across machines on AFS and EOS
+    alike, where ``O_EXCL`` is not on AFS (measured on CERN's batch nodes: every one of seven
+    machines created the same file). EOS may answer the link that loses with ``EIO`` instead of
+    ``EEXIST``: an ``EIO`` is then decided by what is there (:func:`_linked`).
     """
     staged = _staged(path, text, private)
     try:
-        os.link(staged, path)
+        try:
+            os.link(staged, path)
+        except OSError as exc:
+            if exc.errno != errno.EIO or not _linked(staged, path, exc):
+                raise
     finally:
+        _discard(staged)
+
+
+def _discard(staged: Path) -> None:
+    """Remove the staged file, if it can be: one left behind is a hidden file nobody reads, and
+    never a reason to say that what was published, or replaced, was not."""
+    with contextlib.suppress(OSError):
         staged.unlink(missing_ok=True)
+
+
+def _linked(staged: Path, path: Path, error: OSError) -> bool:
+    """Whether a link of ``staged`` to ``path`` that answered ``error`` (``EIO``) made it after
+    all: ``path`` is the very file ``staged`` is (EOS and AFS give both names of a hard link one
+    inode). :class:`FileExistsError` if ``path`` is any other file, whatever it holds: the link
+    lost, and equal bytes are another writer's all the same. ``error`` again if nothing can be
+    said (``path`` is not there, or cannot be looked at)."""
+    try:
+        made, ours = os.lstat(path), os.lstat(staged)  # a link to it is another's
+    except OSError:
+        raise error from None
+    if (made.st_dev, made.st_ino) == (ours.st_dev, ours.st_ino):
+        return True
+    raise FileExistsError(errno.EEXIST, "published by another", str(path)) from error
 
 
 def replace(path: Path, text: str | bytes, private: bool = False) -> None:
@@ -79,7 +113,7 @@ def replace(path: Path, text: str | bytes, private: bool = False) -> None:
     try:
         os.replace(staged, path)
     finally:
-        staged.unlink(missing_ok=True)
+        _discard(staged)
 
 
 UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})

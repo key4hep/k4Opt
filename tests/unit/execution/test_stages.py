@@ -574,6 +574,37 @@ def test_a_file_named_in_a_ddsim_option_is_passed_absolute_and_recorded(
     }
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_ddsim_option_file_not_there_where_the_stage_runs_is_lost_never_a_failed_stage(
+    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    # there when the session checked it: not seen where the stage runs (before ddsim reads it,
+    # or after it did), it used to fail the stage, a verdict on the candidate
+    simulation.install(monkeypatch)
+    table = tmp_path / "particles.tbl"
+    table.write_bytes(b"pdg table")
+    simulate = stages_module.simulate
+
+    def lapsing(**kwargs: Any) -> Any:
+        run = simulate(**kwargs)
+        table.unlink()
+        return run
+
+    if when == "after":
+        monkeypatch.setattr(stages_module, "simulate", lapsing)
+    sim = Stage("simulation", executor="ddsim", events=3, options={"physics.pdgfile": table.name})
+    ctx = dataclasses.replace(with_stages(spec, simulation=sim), root=tmp_path)
+    if when == "before":
+        table.unlink()
+    with pytest.raises(InfrastructureLossError, match=r"physics.pdgfile \(.*\) is not there"):
+        run_stage(
+            ctx,
+            "simulation",
+            inputs={"geometry": geometry},
+            workdir=tmp_path / "run" / "simulation",
+        )
+
+
 def test_a_ddsim_option_file_that_changes_during_the_run_fails_the_stage(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1535,3 +1566,190 @@ def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_
     )
     # a variable the session did not take is left as written, never read now
     assert opened.path("$K4OPT_TEST_OTHER/x", variables=True) == tmp_path / "$K4OPT_TEST_OTHER/x"
+
+
+def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
+    doc: dict[str, Any], geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a task reads what another made, on a machine that does not see it (a batch node whose
+    # filesystem lags, or lacks it): that says nothing about the file, and nothing about the
+    # candidate. It used to fail the evaluation ("changed after it was made"), a verdict
+    simulation.install(monkeypatch)
+    doc["evaluators"]["later"] = doc["evaluators"][SHOWER]
+    calls: list[str] = []
+
+    class Removing(Reader):
+        """The file it reads is gone once it was called the first time."""
+
+        def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
+            result = super().evaluate(request)
+            calls.append("called")
+            if len(calls) == 1:
+                request.inputs["simulation"].unlink()
+            return result
+
+    with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
+        evaluate_candidate(
+            parse_problem(doc),
+            {CELL: 6},
+            {SHOWER: Removing, "later": Removing},
+            inputs={"geometry": geometry},
+            workdir=tmp_path,
+        )
+    assert calls == ["called"]  # the one that read it was called; no later one was
+
+
+def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # before a task runs: a file made by another task, the geometry, and a file it is given to
+    # read (supplied, which no task made) that are not there are named missing, never changed
+    from k4opt.evaluation import Artifact
+    from k4opt.execution import _work
+    from k4opt.execution._files import Made, Tree
+    from k4opt.execution._tasks import Observations, TaskSpec
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import stage_task
+
+    run = tmp_path / "run"
+    (run / "geometry").mkdir(parents=True)
+    (run / "geometry" / "a.xml").write_text("a")
+    (run / "geometry" / "b.xml").write_text("b")
+    tree = Tree.of(run / "geometry")
+    events = run / "events.root"
+    events.write_bytes(b"events")
+    simulation = stage_task("simulation", "gamma")
+    made = Made.file(simulation, "events", events, hashed=True)
+    supplied = tmp_path / "supplied.root"
+    supplied.write_bytes(b"given")
+    seen = Observations({made.artifact.ref: made.stat}, tree.stats, tree.hashes)
+    spec = TaskSpec(
+        "w",
+        Planned(stage_task("reconstruction", "gamma"), (), "samples/gamma/reconstruction"),
+        attempt="0" * 16,
+        tree=Path("geometry"),
+        watched=(Artifact(made.artifact.ref, Path("events.root"), 6, made.artifact.sha256),),
+        inputs={"simulation": Path("events.root"), "given": supplied},
+    )
+    assert _work.reads(spec, run, seen) == ([], [])
+    events.unlink()
+    (run / "geometry" / "a.xml").unlink()
+    (run / "geometry" / "b.xml").write_text("other")
+    supplied.unlink()
+    missing, changed = _work.reads(spec, run, seen)
+    assert missing == ["geometry/a.xml", made.artifact.ref, f"its input given ({supplied})"]
+    assert changed == ["geometry/b.xml"]
+    # and the stage that would read them ends as a loss, before it runs anything
+    with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
+        _work._stage(None, spec, run, seen, 0.0)  # type: ignore[arg-type]
+
+
+def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: Path) -> None:
+    # read by the evaluator's own reader, by k4opt's look at its collections, or as the file of
+    # a role of a combined evaluator: not there where it is read is the filesystem's, whether
+    # a task made the file or it was supplied, and whether or not it is seen again afterwards
+    from k4opt.evaluation import Artifact, EvaluationFailed, EvaluationRequest, RoleInput
+    from k4opt.evaluation.errors import FileUnread
+    from k4opt.execution import _work
+    from k4opt.execution._files import unless_read_lost
+    from k4opt.execution._tasks import Observations, TaskSpec
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import evaluator_task
+
+    gone = tmp_path / "events.root"
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        unless_read_lost(FileUnread("cannot open", path=gone), "gamma/eval", {gone: "0" * 64})
+    with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+        unless_read_lost(
+            FileUnread("cannot open", path=gone), "gamma/eval", {gone: None}
+        )  # supplied
+    # a file of the evaluator's own choosing, which it was never given: its verdict is its own
+    unless_read_lost(FileUnread("cannot open", path=tmp_path / "mine.root"), "gamma/eval", {})
+
+    # k4opt's own look: the file is there when it begins, and goes as its collections are read
+    supplied = tmp_path / "supplied.root"
+    supplied.write_bytes(b"events")
+
+    class Reading:
+        stage = "simulation"
+        collections = {"hits": object()}
+
+    def vanishing(path: Path, read: Any, sha256: str | None = None, given: bool = False) -> Any:
+        supplied.unlink()
+        raise EvaluationFailed("cannot open the file")
+
+    request = EvaluationRequest.__new__(EvaluationRequest)
+    object.__setattr__(request, "inputs", {"simulation": supplied})
+    object.__setattr__(request, "collections", {"hits": "ECalBarrelCollection"})
+    patched = pytest.MonkeyPatch()
+    patched.setattr(_work, "inspected", vanishing)
+    patched.setattr(_work, "declared_collections", lambda evaluator: {"hits": object()})
+    try:
+        listed: dict[Any, Any] = {}
+        with pytest.raises(InfrastructureLossError, match="not there where it is read"):
+            _work.collection_error(Reading(), request, listed, {})
+        assert listed == {}  # nothing kept of a look that says nothing
+    finally:
+        patched.undo()
+
+    # the files of the roles of a combined evaluator are what it is given to read
+    role_file = tmp_path / "run" / "sim.root"
+    role_file.parent.mkdir()
+    role_file.write_bytes(b"events")
+    item = RoleInput.__new__(RoleInput)
+    object.__setattr__(
+        item,
+        "artifacts",
+        {"events": Artifact("gamma/simulation#events", Path("sim.root"), 6, None)},
+    )
+    spec = TaskSpec(
+        "w",
+        Planned(evaluator_task("combined"), (), "evaluators/combined"),
+        attempt="0" * 16,
+        roles={"signal": (item,)},
+    )
+    # several samples fill one role, each with a file of the same name; and the data the
+    # problem gives the evaluator: every one of them is what it was given. All but the last
+    # item of a role used to be forgotten, and the data never counted
+    other = tmp_path / "run" / "other.root"
+    other.write_bytes(b"events")
+    second = RoleInput.__new__(RoleInput)
+    again = Artifact("zz/simulation#events", Path("other.root"), 6, None)
+    object.__setattr__(second, "artifacts", {"events": again})
+    for each, sample in ((item, "gamma"), (second, "zz")):
+        object.__setattr__(each, "sample", sample)
+        object.__setattr__(each, "binding", None)
+    data = tmp_path / "calibration.root"
+    data.write_bytes(b"constants")
+    folder = tmp_path / "tables"
+    folder.mkdir()
+    asked = EvaluationRequest.__new__(EvaluationRequest)
+    object.__setattr__(asked, "data", {"calibration": data, "tables": folder})
+    spec = TaskSpec(
+        "w",
+        Planned(evaluator_task("combined"), (), "evaluators/combined"),
+        attempt="0" * 16,
+        roles={"signal": (item, second)},
+        request=asked,
+    )
+    assert _work.reads(spec, tmp_path / "run", Observations()) == ([], [])
+    assert {path for _, path in _work._given(spec, tmp_path / "run")} == {
+        role_file,
+        other,
+        data,
+        folder,
+    }
+    role_file.unlink()
+    data.unlink()
+    missing, changed = _work.reads(spec, tmp_path / "run", Observations())
+    assert missing == [
+        f"its input signal/gamma/events ({role_file})",
+        f"its data calibration ({data})",
+    ]
+    assert changed == []
+    # read by the evaluator's reader: the first item's file, the data file, and a file below
+    # a directory it was given are the filesystem's when they are not there
+    made_as = {path: None for _, path in _work._given(spec, tmp_path / "run")}
+    for lost in (role_file, data, folder / "table.root"):
+        with pytest.raises(InfrastructureLossError, match="not there where it was read"):
+            unless_read_lost(FileUnread("cannot open", path=lost), "combined", made_as)

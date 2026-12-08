@@ -78,6 +78,7 @@ from k4opt.execution.errors import (
     EnvironmentLossError,
     InfrastructureLossError,
     LostError,
+    ResourceLossError,
     RunError,
     UnfencedLossError,
     as_loss,
@@ -569,7 +570,11 @@ def _retried(
     as often as ``backend`` allows (the lost one kept in ``run.lost``, which its record names);
     otherwise the loss that stops its candidate, which says how many attempts were lost. Not
     ``again``: a new attempt would be lost the same way (a worker of this machine refused the
-    session: so would the next), and the candidate stops now, however many retries remain."""
+    session: so would the next; a job went beyond a limit of its batch system, and the next would
+    ask for no more, :class:`~k4opt.execution.errors.ResourceLossError`), and the candidate stops
+    now, however many retries remain."""
+    if isinstance(lost, ResourceLossError) and not lost.retry:
+        again = False
     spec = run.specs[task]
     tried = run.lost.setdefault(task, [])
     if again and len(tried) < backend.retries:
@@ -577,7 +582,10 @@ def _retried(
         return None
     if not tried:
         return lost
-    return type(lost)(f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)")
+    said = f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)"
+    if isinstance(lost, ResourceLossError):  # whether another attempt may fit stays said
+        return ResourceLossError(said, retry=lost.retry)
+    return type(lost)(said)
 
 
 def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:
@@ -681,30 +689,55 @@ def _left(
     return taken, seen
 
 
+OUTCOME_LOOKS = (0.0, 0.1, 0.5, 2.0)
+"""How long before each look for an outcome that is there (it cannot be written again) and not
+found (it cannot be read), in seconds: a shared filesystem may show a file to one call before
+another."""
+
+
 def _taken(
     run: _Run, task: Task, spec: TaskSpec, root: Path, directory: str
 ) -> tuple[TaskOutcome | Exception, Observations]:
     """The outcome the attempt of ``task`` of ``run`` wrote, read from its file: an
     :class:`~k4opt.execution.errors.InfrastructureLossError` if it cannot be read, or if there is
-    none (the attempt is then given up, unless it wrote one meanwhile)."""
+    none (the attempt is then given up, unless it wrote one meanwhile: looked for again, as
+    often as :data:`OUTCOME_LOOKS` says, then lost too)."""
     assert spec.attempt is not None
-    try:
-        held, sha256 = read_outcome(root, directory, spec.attempt)
-        taken, seen = decode(held, spec)  # of this attempt, its files in its directory
-    except InfrastructureLossError as exc:
-        # unreadable or incomplete: never taken, and its file keeps any other from being written
-        return exc, Observations()
-    except FileNotFoundError:
-        lost = InfrastructureLossError(
-            f"{task.id.label}: its attempt {spec.attempt} left no outcome"
-        )
+    for pause in OUTCOME_LOOKS:
+        time.sleep(pause)
         try:
-            abandon(root, spec, lost)
-        except FileExistsError:  # written just now
-            return _taken(run, task, spec, root, directory)
-        except OSError as exc:
-            return _unfenced(task, spec, lost, exc), Observations()
-        return lost, Observations()
+            held, sha256 = read_outcome(root, directory, spec.attempt)
+            taken, seen = decode(held, spec)  # of this attempt, its files in its directory
+        except InfrastructureLossError as exc:
+            # unreadable or incomplete: never taken, and its file keeps any other from being
+            # written
+            return exc, Observations()
+        except FileNotFoundError:
+            lost = InfrastructureLossError(
+                f"{task.id.label}: its attempt {spec.attempt} left no outcome"
+            )
+            try:
+                abandon(root, spec, lost)
+            except FileExistsError:  # written just now, or there and not seen here yet
+                continue
+            except OSError as exc:
+                return _unfenced(task, spec, lost, exc), Observations()
+            return lost, Observations()
+        break
+    else:
+        # there for whoever writes it, never for this reader: the file keeps any other outcome
+        # from being written, and the attempt is run as a new one
+        unseen = InfrastructureLossError(
+            f"{task.id.label}: the outcome of attempt {spec.attempt} is there, and cannot be "
+            f"found in {root / directory}"
+        )
+        return unseen, Observations()
+    if isinstance(taken, UnfencedLossError):
+        # what its job could not write where it ran, said in the outcome it wrote there: the
+        # run directory can be written, and another attempt may run where it can be
+        cause = taken.__cause__
+        taken = InfrastructureLossError(str(taken))
+        taken.__cause__ = cause
     if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
         return unresolved, Observations()
     run.ran[task.id] = _where(held)

@@ -48,7 +48,6 @@ from k4opt.execution._baseline import (
     candidate_reads,
     recorded_footprint,
 )
-from k4opt.execution._batch import BatchBackend
 from k4opt.execution._binding import (
     Implementations,
     _bind_problem,
@@ -67,10 +66,12 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
+from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     ProvenanceError,
+    ResourceLossError,
     RunError,
     UnfencedLossError,
     as_loss,
@@ -938,10 +939,12 @@ class EvaluationSession:
         self._authority, self._owner = authority, owner
         try:
             yield
-        except BaseException:
+        except BaseException as stopped:
             if batch is not None:
-                with contextlib.suppress(Exception):  # what stopped it is what is said
+                try:
                     batch.disown()
+                except Exception as exc:  # what stopped it is what is said, with this
+                    stopped.add_note(f"and {exc}")
             raise
         else:
             if batch is not None:  # every job of the owner removed before its lock is released
@@ -1064,11 +1067,14 @@ class EvaluationSession:
         gone = [record for record in missing if record in lost]
         if gone:
             first = lost[gone[0]]
-            raise type(first)(
+            said = (
                 f"a stage reused the output of the candidate(s) {', '.join(gone)}, whose "
                 f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (in "
                 f"{run.workspace.root}, which has no {SUMMARY_NAME})"
             )
+            if isinstance(first, ResourceLossError):  # whether it runs again stays said
+                raise ResourceLossError(said, retry=first.retry)
+            raise type(first)(said)
         if missing:
             raise ProvenanceError(
                 f"a stage reused the output of the candidate(s) {', '.join(missing)}, which were "

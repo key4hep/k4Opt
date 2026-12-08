@@ -22,14 +22,14 @@ from k4opt.execution import (
     RunError,
     RunOutcome,
     RunRequest,
-    _batch,
     _drive,
     _session,
 )
 from k4opt.execution._backends import LEFT, Handle, InlineBackend
-from k4opt.execution._job import FENCED, job_command
 from k4opt.execution._tasks import Observations
 from k4opt.execution.batch import Batch, JobRequest, JobState, JobTags, Timing
+from k4opt.execution.batch import _backend as _batch
+from k4opt.execution.batch._job import FENCED, job_command
 from k4opt.execution.errors import LostError, UnexplainedLossError, UnfencedLossError
 from k4opt.record import SUMMARY_NAME
 from k4opt.software.recipe import Recipe
@@ -174,7 +174,7 @@ def evaluate_with(
 @pytest.mark.parametrize(
     ("label", "fault", "says"),
     [
-        ("gamma/simulation", {"evict": 0.0, "restart": True}, "started again after an eviction"),
+        ("gamma/simulation", {"evict": 0.0, "restart": True}, "was evicted"),
         ("gamma/simulation", {"evict": 0.0}, "was removed (evicted)"),
         ("gamma/p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
         ("gamma/simulation", {"kill": True}, "without an outcome"),
@@ -560,9 +560,11 @@ def test_a_job_the_batch_system_cannot_say_anything_of_is_lost_after_its_patienc
     timing = Timing(poll=0.05, patience=0.5, grace=0.2, overrun=60.0)
     outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    (lost,) = _task(verified(outcome), "gamma/simulation")["lost"]
-    assert "could not say what became of its job" in lost["message"]
-    assert lost["cause"] == "infrastructure"
+    # while the searches fail nothing more is asked in a look, so the attempt that follows may
+    # wait out its own patience too: the first is the one whose job could not be found
+    lost = _task(verified(outcome), "gamma/simulation")["lost"]
+    assert "could not say what became of its job" in lost[0]["message"]
+    assert all(each["cause"] == "infrastructure" for each in lost)
     assert not jobs.live()
 
 
@@ -674,6 +676,35 @@ def test_a_loss_that_cannot_be_given_up_in_its_outcome_file_stays_a_loss(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
+def test_an_outcome_that_is_there_and_never_found_is_a_loss_after_a_few_looks(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # no outcome to read, and one there as the attempt is given up: a view of a shared
+    # filesystem that stays stale. It was looked for without end (a RecursionError)
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    jobs.faults = {"geometry": [{"lose": True}]}
+    asked = []
+
+    def there(root: Path, spec: Any, lost: LostError) -> None:
+        asked.append(spec.attempt)
+        raise FileExistsError(errno.EEXIST, "File exists")
+
+    monkeypatch.setattr(_drive, "abandon", there)
+    monkeypatch.setattr(_drive, "OUTCOME_LOOKS", (0.0, 0.0, 0.0))
+    outcome = evaluate_with(tmp_path, problem, jobs, sessions)
+    # given up as its job was lost, then looked for three times, and run as a new attempt, as
+    # any loss is
+    assert len(asked) == 4 and len(set(asked)) == 1
+    assert outcome.candidate.status == "valid"
+    (lost,) = verified(outcome)["geometry"]["lost"]
+    assert "is there, and cannot be found" in json.dumps(lost)
+
+
 def test_an_outcome_file_the_filesystem_cannot_say_is_there_is_looked_for_again(
     tmp_path: Path,
     problem: Path,
@@ -768,12 +799,21 @@ class Scripted:
     and answers as the test says (``down``: it cannot be reached)."""
 
     name = "scripted"
+    where = {"kind": "scripted"}
+    runtime: float | None = 3600.0
 
     def __init__(self) -> None:
         self.down = False
         self.asked: list[tuple[str, Any]] = []
         self.known: dict[str, _batch.JobInfo] = {}
         self.removed: list[str] = []
+        self.requests: list[JobRequest] = []
+
+    def unreachable(self, paths: Any) -> list[str]:
+        return []
+
+    def close(self) -> None:
+        pass
 
     def _ask(self, call: str, of: Any) -> None:
         self.asked.append((call, of))
@@ -781,7 +821,8 @@ class Scripted:
             raise _batch.SchedulerError("the batch system cannot be reached")
 
     def submit(self, request: JobRequest) -> str:
-        job = str(len(self.known) + 1)
+        self.requests.append(request)
+        job = str(len(self.requests))  # never one given before
         self.known[job] = _batch.JobInfo(job, request.tags, JobState.RUNNING)
         return job
 
@@ -822,15 +863,19 @@ class Clock:
 
 
 @pytest.fixture
-def scripted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Scripted, Clock]:
+def scripted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> tuple[Any, Scripted, Clock]:
     """A batch backend over a :class:`Scripted` batch system, owned, on a clock of its own, with
-    the workspace ``w`` open in ``tmp_path/run``."""
+    the workspace ``w`` open in ``tmp_path/run``; its jobs ask for the memory the test's parameter
+    gives (``indirect``), if any."""
     from k4opt.execution._tasks import Workspace
 
     clock, system = Clock(), Scripted()
     monkeypatch.setattr(_batch, "time", clock)
     timing = Timing(poll=10.0, patience=100.0, grace=20.0, overrun=600.0)
-    batch = Batch(system, Recipe(("true",)), 4, tmp_path / "batch", timing=timing)
+    memory = getattr(request, "param", None)
+    batch = Batch(system, Recipe(("true",)), 4, tmp_path / "batch", timing=timing, memory=memory)
     backend = _batch.BatchBackend("session", batch, None, {})  # type: ignore[arg-type]
     backend.own(OWNER)
     backend.open(Workspace("w", tmp_path / "run"))
@@ -1182,3 +1227,434 @@ def test_an_outcome_the_filesystem_cannot_look_for_waits_for_patience_not_grace(
         ((ended, lost, _),) = backend._poll()
     assert ended == other and "could not be seen for 100 s" in str(lost)
     assert "Stale file handle" in str(lost)
+
+
+def _left(tmp_path: Path, number: int) -> None:
+    """Leave the outcome file of attempt ``number`` (:func:`_attempt`), as a job that ended does."""
+    path = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"{number:016x}.outcome.json").write_text("{}")
+
+
+@pytest.mark.parametrize("state", [JobState.RUNNING, JobState.QUEUED])
+def test_a_job_started_again_after_an_eviction_is_removed_and_its_attempt_runs_anew(
+    scripted: tuple[Any, Scripted, Clock], state: JobState
+) -> None:
+    # HTCondor starts an evicted job again under the same id, or queues it to: the backend
+    # removes it at its first look, whether it already runs again or still waits, and the task
+    # runs as a new attempt; the claim of the attempt forbids a second execution anyway
+    backend, system, _ = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    starts = 2 if state is JobState.RUNNING else 1
+    system.known["1"] = replace(system.known["1"], state=state, starts=starts, host="node7")
+    ((ended, lost, _),) = backend._poll()
+    assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
+    assert "was evicted on node7" in str(lost)
+    backend._tidy()
+    assert "1" in system.removed
+
+
+def test_a_job_started_again_that_left_an_outcome_leaves_it(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    # one execution of it ran to its end, before or after an eviction: what it left is the
+    # attempt's outcome, as of any job
+    backend, system, _ = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    system.known["1"] = replace(system.known["1"], state=JobState.ENDED, exit_code=0, starts=2)
+    _left(tmp_path, 1)
+    assert backend._poll() == [(handle, LEFT, Observations())]
+
+
+def test_a_job_neither_queue_nor_history_knows_is_lost_only_after_its_patience(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    # the batch system answers every look, and knows the job no more: that is no end of it. The
+    # attempt waits for its patience, which a look that answers without the job does not reset,
+    # and is lost then; an outcome the job left before is its outcome all the same
+    backend, system, clock = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    del system.known["1"]
+    for _ in range(9):
+        assert backend._poll() == []
+        clock.now += 10.0
+    assert backend._poll() == []  # 90 s: within its patience
+    clock.now += 10.0
+    ((ended, lost, _),) = backend._poll()
+    assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
+    assert "neither the queue nor the history" in str(lost) and "for 100 s" in str(lost)
+    other = backend.submit(_attempt(2), Observations())
+    del system.known["2"]
+    assert backend._poll() == []
+    _left(tmp_path, 2)
+    clock.now += 10.0
+    assert backend._poll() == [(other, LEFT, Observations())]
+
+
+@pytest.mark.parametrize("scripted", [3 * 10**9], indirect=True)
+def test_a_job_beyond_its_memory_runs_again_asking_for_twice_once(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # held for its memory (the batch system says so): the task of that candidate runs again,
+    # asking for twice the profile's memory, and keeps asking for it after an eviction; held for
+    # it again, nothing more is tried. Other tasks ask for the profile's memory
+    from k4opt.execution.errors import ResourceLossError
+
+    backend, system, _ = scripted
+    backend.submit(_attempt(1), Observations())
+    held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9, "peak": 4 * 10**9}
+    system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and lost.retry and lost.cause == "resources"
+    assert "used 4.0 GB of 3.0 GB" in str(lost) and "asking for 6.0 GB" in str(lost)
+    backend.submit(_attempt(2), Observations())
+    assert system.requests[-1].memory == 6 * 10**9
+    system.known["2"] = replace(system.known["2"], state=JobState.QUEUED, starts=1)  # evicted
+    ((_, lost, _),) = backend._poll()
+    assert not isinstance(lost, ResourceLossError)
+    backend.submit(_attempt(3), Observations())
+    assert system.requests[-1].memory == 6 * 10**9  # still twice
+    system.known["3"] = replace(system.known["3"], **held)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and not lost.retry
+    assert "again" in str(lost) and "resources: memory" in str(lost)
+    other = replace(_attempt(4), workspace="w")
+    from k4opt.problem.plan import Task as Planned
+    from k4opt.problem.plan import stage_task
+
+    other = replace(other, task=Planned(stage_task("simulation", "e"), (), "samples/e/sim"))
+    backend.submit(other, Observations())
+    assert system.requests[-1].memory == 3 * 10**9  # another task: the profile's memory
+
+
+@pytest.mark.parametrize(
+    ("exceeded", "says"),
+    [
+        ("memory", "the batch system's default"),
+        ("disk", "resources: disk"),
+        ("runtime", "longer than the batch system allows of 3600 s"),
+    ],
+)
+def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
+    scripted: tuple[Any, Scripted, Clock], exceeded: str, says: str
+) -> None:
+    from k4opt.execution.errors import ResourceLossError
+
+    backend, system, _ = scripted
+    backend.submit(_attempt(1), Observations())
+    state = JobState.HELD if exceeded != "runtime" else JobState.REMOVED
+    system.known["1"] = replace(system.known["1"], state=state, exceeded=exceeded)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and not lost.retry and says in str(lost)
+
+
+def test_the_jobs_under_way_are_counted_by_where_they_are(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    backend, system, _ = scripted
+    for number in range(1, 5):
+        backend.submit(_attempt(number), Observations())
+    system.known["1"] = replace(system.known["1"], state=JobState.QUEUED)
+    system.known["2"] = replace(system.known["2"], state=JobState.QUEUED)
+    assert backend._poll() == []
+    assert backend.counts() == {"queued": 2, "running": 2, "held": 0}
+
+
+def test_a_submission_that_takes_long_to_fail_still_defers_the_next(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a call may take the batch system's whole timeout, longer than the time between looks:
+    # the next submissions wait for a look from when it failed, not from when it was asked.
+    # They used to be asked at once, each taking as long, before anything was looked at
+    backend, system, clock = scripted
+    asked: list[str] = []
+
+    def slow(request: JobRequest) -> str:
+        asked.append(request.tags.attempt)
+        clock.now += 60.0  # six times the poll of 10 s
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = slow  # type: ignore[method-assign]
+    for number in range(1, 5):
+        backend.submit(_attempt(number), Observations())
+    assert asked == [_attempt(1).attempt]
+
+
+def test_several_submissions_without_an_answer_cost_one_failed_search_per_look(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # each search may take the whole timeout to fail: once one did, the others of the look
+    # are not asked. Each used to be
+    backend, system, clock = scripted
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    for number in range(1, 4):
+        backend.submit(_attempt(number), Observations())
+        clock.now += 10.0
+        backend._submit_deferred(clock.now, asking=True)
+    assert sum(1 for attempt in backend._attempts.values() if attempt.job is None) == 3
+    system.submit = submit  # type: ignore[method-assign]
+    system.down = True
+    system.asked.clear()
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked].count("find") == 1
+
+
+@pytest.mark.parametrize("scripted", [3 * 10**9], indirect=True)
+def test_a_task_evaluated_again_in_its_run_directory_keeps_asking_for_twice_the_memory(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    # the candidate is evaluated again after its retries ran out (a new workspace, the same
+    # run directory): its task asks for twice the memory from the start, as it had to
+    from k4opt.execution._tasks import Workspace
+
+    backend, system, _ = scripted
+    backend.submit(_attempt(1), Observations())
+    held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9}
+    system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
+    assert len(backend._poll()) == 1
+    backend.close_workspace("w")
+    backend.open(Workspace("again", tmp_path / "run"))
+    backend.submit(replace(_attempt(2), workspace="again"), Observations())
+    assert system.requests[-1].memory == 6 * 10**9
+    backend.open(Workspace("other", tmp_path / "other-run"))  # another candidate
+    backend.submit(replace(_attempt(3), workspace="other"), Observations())
+    assert system.requests[-1].memory == 3 * 10**9
+
+
+def test_a_failed_search_is_the_only_one_of_its_look_whoever_asks(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a job the queue no longer lists (searched among the owner's) and a submission without an
+    # answer (searched by its tag) in one look: one failed search, where each used to make its
+    # own, a whole timeout apart; and a search the sweep failed is not followed by any other
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    del system.known["1"]  # gone from the answer to query: looked for among the owner's jobs
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())
+    system.submit = submit  # type: ignore[method-assign]
+    find = system.find
+
+    def failing(owner: str, attempt: str | None = None) -> list[_batch.JobInfo]:
+        system.asked.append(("find", attempt))
+        raise _batch.SchedulerError("the batch system cannot be reached")
+
+    system.find = failing  # type: ignore[method-assign]
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert system.count("find") == 1
+    # the sweep's search fails first: neither the jobs' states nor any tag are asked after it
+    backend._sweep.add("0" * 16)
+    backend._swept = 0.0
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked] == ["find"]
+    system.find = find  # type: ignore[method-assign]
+
+
+def test_a_submission_without_an_answer_is_given_up_in_its_run_directory_or_said(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # its job may appear after the owner's jobs were removed: what stops it then is its
+    # attempt given up in its run directory. The backend writes that itself, and a cleanup
+    # that could not says so; it used to end as if nothing could still run
+    backend, system, clock = scripted
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    handle = backend.submit(_attempt(1), Observations())
+    backend.cancel([handle])
+    attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    fence = json.loads((attempts / f"{1:016x}.outcome.json").read_text())
+    assert "abandoned" in fence
+    backend.disown()  # given up: nothing of it can run
+    backend.own(OWNER)
+    clock.now += 10.0  # a look later: asked of the batch system, not deferred
+    other = backend.submit(_attempt(2), Observations())
+    assert backend._attempts[other].request is None  # asked, without an answer
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(_batch, "abandon", failing)
+    backend.cancel([other])
+    with pytest.raises(RunError, match=rf"may still appear and run.*attempt {2:016x}"):
+        backend.disown()
+
+
+def test_nothing_is_removed_in_a_look_whose_search_failed(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # each call may take the whole timeout to fail: a removal after a failed search, or a
+    # query after a failed removal, spent another
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    backend._sweep.add("0" * 16)
+    backend._remove.add("77")
+    system.down = True
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked] == ["find"]
+    backend._sweep.clear()
+    system.asked.clear()
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert [call for call, _ in system.asked] == ["remove"]  # failed: no query after it
+    system.down = False
+    clock.now += 10.0
+    assert backend._poll() == [] and "77" in system.removed
+
+
+def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_too(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # never found for its grace: lost, and its coordinator may never hear of it (its candidate
+    # stopped in the same look). The backend gives it up itself, as the loss it is, and says so
+    # at cleanup if it could not; only a cancelled one used to be
+    backend, system, clock = scripted
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    backend.submit(_attempt(1), Observations())
+    lost: list[Any] = []
+    for _ in range(4):
+        clock.now += 10.0
+        lost += backend._poll()
+    ((_, error, _),) = lost
+    assert "was never found" in str(error)
+    assert "had no answer (no answer)" in str(error)  # as the batch system said it
+    attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    fence = json.loads((attempts / f"{1:016x}.outcome.json").read_text())
+    assert fence["abandoned"]["message"] == str(error)  # what the coordinator would write
+    backend.disown()
+    backend.own(OWNER)
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_batch, "abandon", failing)
+        for _ in range(4):
+            clock.now += 10.0
+            backend._poll()
+        with pytest.raises(RunError, match=rf"may still appear and run.*attempt {2:016x}"):
+            backend.disown()
+        # a fence that could be written since (the filesystem is back): nothing to say
+        backend.own(OWNER)
+        clock.now += 10.0
+        backend.submit(_attempt(3), Observations())
+        for _ in range(4):
+            clock.now += 10.0
+            backend._poll()
+        assert f"{3:016x}" in backend._unfenced
+    backend.disown()
+    assert (attempts / f"{3:016x}.outcome.json").exists()
+
+
+def test_a_search_or_a_removal_that_failed_ends_what_is_asked_until_the_next_look(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    backend, system, clock = scripted
+    # a cancel whose search of the owner's jobs fails asks for no removal after it
+    handle = backend.submit(_attempt(1), Observations())
+    backend._sweep.add("0" * 16)
+    backend._swept = 0.0
+    system.down = True
+    system.asked.clear()
+    backend.cancel([handle])
+    assert [call for call, _ in system.asked] == ["find"]
+    # a look whose removal fails submits nothing that was deferred
+    system.down = False
+    submit = system.submit
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("no answer")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())  # no answer: the next is deferred
+    backend.submit(_attempt(3), Observations())
+    system.submit = submit  # type: ignore[method-assign]
+    remove = system.remove
+
+    def failing(ids: Any) -> None:
+        system.asked.append(("remove", sorted(ids)))
+        raise _batch.SchedulerError("the batch system cannot be reached")
+
+    system.remove = failing  # type: ignore[method-assign]
+    backend._sweep.clear()
+    # only the deferred one is left: nothing else of the look says the batch system is down
+    unanswered_one = next(h for h, a in backend._attempts.items() if a.request is None)
+    backend._attempts.pop(unanswered_one)
+    backend._remove.add("77")
+    system.asked.clear()
+    clock.now += 10.0
+    backend._poll()
+    assert [call for call, _ in system.asked] == ["remove"] and len(system.requests) == 1
+    # closing asks again, whatever the last look could not reach
+    system.remove = remove  # type: ignore[method-assign]
+    system.asked.clear()
+    backend.close()
+    assert system.count("remove") == 1
+
+
+def test_fences_are_tried_again_whether_or_not_the_batch_system_answers(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the filesystem is back, the batch system is not: the attempt is given up in its run
+    # directory all the same, before the cleanup says what it could not remove
+    backend, system, clock = scripted
+
+    def unanswered(request: JobRequest) -> str:
+        raise _batch.SchedulerError("the credential service was not found")
+
+    system.submit = unanswered  # type: ignore[method-assign]
+    handle = backend.submit(_attempt(1), Observations())
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_batch, "abandon", failing)
+        backend.cancel([handle])
+    assert f"{1:016x}" in backend._unfenced
+    system.down = True
+    with pytest.raises(RunError, match="could not all be removed"):
+        backend.disown()
+    attempts = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    assert (attempts / f"{1:016x}.outcome.json").exists() and backend._unfenced == {}
+    # and an attempt lost while nothing could be asked says why its submission had no answer
+    system.down = False
+    backend.own(OWNER)
+    clock.now += 10.0
+    backend.submit(_attempt(2), Observations())
+    system.submit = Scripted.submit.__get__(system)  # type: ignore[method-assign]
+    clock.now += 10.0
+    backend.submit(_attempt(3), Observations())  # a job that is known: its state is asked
+    system.down = True
+    lost: list[Any] = []
+    for _ in range(12):
+        clock.now += 10.0
+        lost += backend._poll()
+    said = {str(error) for _, error, _ in lost}
+    assert any("the credential service was not found" in each for each in said)

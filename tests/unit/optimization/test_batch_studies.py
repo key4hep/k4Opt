@@ -34,9 +34,9 @@ def jobs(tmp_path: Path) -> Iterator[FakeJobs]:
     fake.shutdown()
 
 
-def batch(jobs: FakeJobs, capacity: int = 2) -> Batch:
+def batch(jobs: FakeJobs, capacity: int = 2, **more: Any) -> Batch:
     return Batch(
-        jobs, recipe_for_this_process(), capacity, jobs.schedd.parent / "batch", timing=FAST
+        jobs, recipe_for_this_process(), capacity, jobs.schedd.parent / "batch", timing=FAST, **more
     )
 
 
@@ -297,3 +297,96 @@ def test_a_coordinator_killed_anywhere_resumes_with_one_result_per_trial_and_no_
     for path in output.rglob("accepted.json"):
         named = json.loads(path.read_text())
         assert all(named["attempt"] != job.tags.attempt for job in stray)
+
+
+@pytest.mark.parametrize("exceeded", ["runtime", "disk", "memory"])
+def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    told: Told,
+    exceeded: str,
+) -> None:
+    # every new attempt would meet the same limit (a run time, a scratch disk, a memory the
+    # profile leaves to the batch system): one job, no retry, no new evaluation of the trial,
+    # nothing told; the study stops with the trial still to be evaluated, and a resume with a
+    # profile that allows more makes it the study its workers run
+    from k4opt.optimization import OptimizationError
+
+    problem = write_problem()
+    grid = {RADIUS: GRID}
+    optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
+    first = len(told.told)
+    jobs.faults = {"test.trade_off": [{"hold": 0.0, "exceeded": exceeded}]}
+    with pytest.raises(OptimizationError, match="beyond a limit of the batch system"):
+        optimize_problem(
+            problem, [trade_off()], tmp_path / "there", grid=grid, workers=batch(jobs, 1)
+        )
+    assert [r.tags.task for r in jobs.submitted].count("test.trade_off") == 1
+    assert told_by_trial(told, first) == {}  # no strategy was told anything of any trial
+    jobs.faults = {}
+    optimize_problem(
+        problem, [trade_off()], tmp_path / "there", grid=grid, workers=batch(jobs), resume=True
+    )
+    assert records(tmp_path / "here") == records(tmp_path / "there")
+    assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
+    assert not jobs.live()
+
+
+@pytest.mark.parametrize(
+    ("retries", "before"),
+    [
+        (2, []),
+        (0, []),
+        (1, [{"evict": 0.0}]),  # its one retry spent on an eviction, then beyond its memory
+    ],
+)
+def test_a_job_beyond_the_profile_s_memory_runs_again_with_twice_and_the_study_goes_on(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    told: Told,
+    retries: int,
+    before: list[dict[str, Any]],
+) -> None:
+    # the profile gives its jobs a memory: the task runs again asking for twice, as a new
+    # attempt, or (no retry left) as a new evaluation of its trial, which asks for twice from
+    # its start. No strategy hears of it, and the study is the one its workers run
+    problem = write_problem()
+    grid = {RADIUS: GRID}
+    optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
+    first = len(told.told)
+    jobs.faults = {"test.trade_off": [*before, {"hold": 0.0, "exceeded": "memory"}]}
+    given = batch(jobs, 1, memory=10**9, retries=retries)
+    optimize_problem(problem, [trade_off()], tmp_path / "there", grid=grid, workers=given)
+    asked = [r.memory for r in jobs.submitted if r.tags.task == "test.trade_off"]
+    lost = len(before) + 1
+    # as the profile says until the job beyond its memory, then twice, then other trials
+    assert asked[: lost + 1] == [10**9] * lost + [2 * 10**9]
+    assert set(asked[lost + 1 :]) <= {10**9}
+    assert records(tmp_path / "here") == records(tmp_path / "there")
+    assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
+    assert told_by_trial(told, first) == told_by_trial(told, 0, first)
+    assert not jobs.live()
+
+
+def test_a_loss_passed_on_to_a_candidate_that_relied_on_it_keeps_whether_it_runs_again() -> None:
+    # candidate B reused a stage of candidate A, whose evaluation was lost to its memory and
+    # runs again with twice: B's is lost with it, and runs again too. It used to be passed on
+    # as a loss no attempt could meet, which stopped the study
+    from types import SimpleNamespace
+
+    from k4opt.execution import EvaluationSession
+    from k4opt.execution.errors import InfrastructureLossError, ResourceLossError
+
+    session = SimpleNamespace(_reuse=SimpleNamespace(is_published=lambda record: False))
+    run = SimpleNamespace(relies={"a"}, workspace=SimpleNamespace(root=Path("/run/b")))
+    for first in (ResourceLossError("beyond its memory", retry=True), ResourceLossError("again")):
+        with pytest.raises(ResourceLossError) as raised:
+            EvaluationSession._check_relied(session, run, {"a": first})  # type: ignore[arg-type]
+        assert raised.value.retry is first.retry
+    with pytest.raises(InfrastructureLossError) as other:
+        EvaluationSession._check_relied(  # type: ignore[arg-type]
+            session, run, {"a": InfrastructureLossError("evicted")}
+        )
+    assert type(other.value) is InfrastructureLossError

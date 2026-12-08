@@ -16,7 +16,7 @@ which the session identified by its content. The ``stat`` of a file (its size, t
 tells a rewritten file apart only on the filesystem that took it: it is an
 :class:`Observations`, handed along with the description by an executor that shares the
 filesystem, never part of what a task returns (:class:`TaskOutcome`). A job
-(:mod:`k4opt.execution._job`) therefore runs where it sees the run directory on the
+(:mod:`k4opt.execution.batch._job`) therefore runs where it sees the run directory on the
 coordinator's filesystem. Its machine may still see it with other times or inodes (another
 client of a shared filesystem): a stat that differs decides nothing by itself, the bytes do,
 by the SHA-256 kept with each file a task made and each file of the geometry. A job whose files

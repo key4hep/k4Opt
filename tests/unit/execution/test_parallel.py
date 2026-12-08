@@ -42,6 +42,7 @@ from k4opt.execution import (
     Wait,
     _backends,
     _drive,
+    _files,
     _process,
     _publish,
     _session,
@@ -50,7 +51,11 @@ from k4opt.execution import (
 from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
 from k4opt.execution._tasks import TaskSpec
-from k4opt.execution.errors import UnexplainedLossError, UnfencedLossError
+from k4opt.execution.errors import (
+    InfrastructureLossError,
+    UnexplainedLossError,
+    UnfencedLossError,
+)
 from k4opt.frozen import FrozenMap
 from k4opt.problem import CandidateError, Criteria, Objective, Statistics, load_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
@@ -495,6 +500,89 @@ def test_a_file_changed_after_the_last_task_keeps_the_record_from_being_written(
     with pytest.raises(RunError, match=rf"^{named} changed after it was made, so the record"):
         evaluated(session_of(workers), {RADIUS: 300.0}, tmp_path / "a")
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_a_file_not_there_as_the_record_is_written_is_lost_never_changed(
+    tmp_path: Path, session_of: Opener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # every task found it; where the record is written it is not seen: that says nothing of
+    # what was made, and used to stop a study as a file that changed does
+    stack.install(monkeypatch)
+    monkeypatch.setattr(_files, "GONE_LOOKS", (0.0, 0.0))
+    publish = _session.publish
+
+    def publishing(run: Any, *rest: Any) -> Any:
+        run.results[stage_task("simulation", "gamma")].output.unlink()
+        return publish(run, *rest)
+
+    monkeypatch.setattr(_session, "publish", publishing)
+    with pytest.raises(InfrastructureLossError, match="gamma/simulation#events is not there"):
+        evaluated(session_of("inline"), {RADIUS: 300.0}, tmp_path / "a")
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_a_footprint_not_seen_as_the_record_is_written_is_read_again_then_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # made where its stage ran: read at once where the record is written, a miss stopped the
+    # study ("its footprint is not there as recorded"); and a look that finds it says nothing
+    # of the read after it, so the read itself is what is tried again
+    from k4opt.execution._baseline import FootprintGoneError, recorded_footprint
+
+    footprint = tmp_path / "footprint.json.gz"
+    with pytest.raises(FootprintGoneError, match="cannot be read"):
+        recorded_footprint(footprint, "0" * 64, "gamma/simulation", "advice")
+    footprint.write_bytes(b"other bytes")
+    with pytest.raises(ProvenanceError, match="is not the file its record names") as other:
+        recorded_footprint(footprint, "0" * 64, "gamma/simulation", "advice")
+    assert not isinstance(other.value, FootprintGoneError)
+
+    monkeypatch.setattr(_files.time, "sleep", lambda pause: None)
+    reads: list[Path] = []
+
+    def late(path: Path, sha256: object, stage: str, advice: str) -> Any:
+        reads.append(path)
+        if len(reads) < 3:
+            raise FootprintGoneError("not there")
+        return "the footprint"
+
+    monkeypatch.setattr(_publish, "recorded_footprint", late)
+    assert _publish._seen(footprint, "0" * 64, "gamma/simulation") == "the footprint"
+    assert len(reads) == 3
+
+    def never(path: Path, sha256: object, stage: str, advice: str) -> Any:
+        reads.append(path)
+        raise FootprintGoneError("not there")
+
+    monkeypatch.setattr(_publish, "recorded_footprint", never)
+    with pytest.raises(InfrastructureLossError, match=r"its footprint .* is not there"):
+        _publish._seen(footprint, "0" * 64, "gamma/simulation")
+    assert len(reads) == 3 + len(_files.GONE_LOOKS)
+
+    def another(path: Path, sha256: object, stage: str, advice: str) -> Any:
+        raise ProvenanceError("is not the file its record names")
+
+    monkeypatch.setattr(_publish, "recorded_footprint", another)
+    with pytest.raises(ProvenanceError, match="not the file"):  # other bytes: at once
+        _publish._seen(footprint, "0" * 64, "gamma/simulation")
+
+
+def test_an_outcome_that_says_its_job_could_not_write_is_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a job that could not make its evaluator's directory where it ran wrote that into its
+    # outcome, in the run directory: it can be written, so the attempt is run again, and no
+    # study stops for it
+    from types import SimpleNamespace
+
+    said = UnfencedLossError("gamma/test: cannot create evaluator directory: Input/output error")
+    monkeypatch.setattr(_drive, "read_outcome", lambda *given: ({}, "0" * 64))
+    monkeypatch.setattr(_drive, "decode", lambda held, spec: (said, None))
+    task = SimpleNamespace(id=stage_task("simulation", "gamma"))
+    spec = SimpleNamespace(attempt="0" * 16)
+    taken, _ = _drive._taken(SimpleNamespace(ran={}), task, spec, tmp_path, "samples")  # type: ignore[arg-type]
+    assert isinstance(taken, InfrastructureLossError)
+    assert not isinstance(taken, UnfencedLossError) and str(taken) == str(said)
 
 
 def threaded(path: Path, threads: int) -> Path:

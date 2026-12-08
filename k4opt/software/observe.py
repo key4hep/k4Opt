@@ -54,6 +54,7 @@ from typing import cast
 from k4opt.errors import is_io_failure
 from k4opt.frozen import Json
 from k4opt.hashing import read_sha256, sha256_of
+from k4opt.jsonio import replace
 from k4opt.program import Observation
 from k4opt.software.errors import SoftwareError
 from k4opt.software.overlays import _BESIDE, _LIBRARY, _MODULES, ROLES, SITE, Local, _recent
@@ -968,7 +969,9 @@ def observe(
     path = directory / FOOTPRINT
     summary = found.summary(local)
     try:
-        path.write_bytes(compressed)
+        # on disk before it is there under its name: the coordinator reads it as soon as the
+        # stage's outcome names it, from another machine, where bytes not synced read as none
+        replace(path, compressed)
     except OSError as exc:
         if is_io_failure(exc):  # the stage's own directory cannot be written: the machine's
             raise

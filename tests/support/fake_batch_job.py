@@ -4,7 +4,8 @@ it, as a batch system's jobs are from the coordinator.
 
 It reads its job (``SCHEDD/jobs/ID.job.json``: the command, the node's environment, the faults to
 inject), waits in the queue as long as it is told, then runs the command in a session of its own
-with the node's environment, its output in the job's log, and says what happens in
+with the node's environment (the command sends its output to the job's log itself; what it says
+before that is kept in ``SCHEDD/jobs/ID.out``), and says what happens in
 ``SCHEDD/jobs/ID.run.json`` (written whole, atomically): ``running`` with its pid and start, then
 ``ended`` with the exit status (``null`` if a signal ended it), ``held`` or ``removed`` with a
 reason. SIGTERM (the fake's ``remove``) stops the command's process group, as a batch system's
@@ -22,6 +23,7 @@ import contextlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -31,11 +33,12 @@ schedd, job_id = Path(sys.argv[1]), sys.argv[2]
 jobs = schedd / "jobs"
 job = json.loads((jobs / f"{job_id}.job.json").read_text())
 faults = job.get("faults", {})
-command, env, log = job["command"], job["env"], Path(job["log"])
+command, env = job["command"], job["env"]
+said = jobs / f"{job_id}.out"
 outcome = Path(command[-1]).with_suffix(".outcome.json")  # the job file is the last argument
 claim = Path(command[-1]).with_suffix(".claim")
 running: list[subprocess.Popen] = []
-state = {"pid": os.getpid(), "starts": 0, "started": None}
+state = {"pid": os.getpid(), "starts": 0, "started": None, "host": socket.gethostname()}
 
 
 def say(**what):
@@ -95,7 +98,9 @@ time.sleep(faults.get("delay", 0))
 def start():
     state["starts"] += 1
     say(state="running", started=time.time(), starts=state["starts"])
-    with log.open("ab") as out:
+    # what the command says before its launcher sends its output to the job's log, as a batch
+    # system keeps a job's output: beside the job, never in the run directory
+    with said.open("ab") as out:
         process = subprocess.Popen(
             command,
             env=env,
@@ -106,7 +111,7 @@ def start():
         )
     running[:] = [process]
     if faults.get("duplicate"):
-        with log.open("ab") as out:
+        with said.open("ab") as out:
             running.append(
                 subprocess.Popen(
                     command,

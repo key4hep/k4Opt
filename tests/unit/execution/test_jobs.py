@@ -20,7 +20,10 @@ from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import new_attempt
 from k4opt.execution._backends import LEFT, Completion, Handle
-from k4opt.execution._job import (
+from k4opt.execution._process import ProcessBackend
+from k4opt.execution._tasks import Observations, TaskSpec, Workspace
+from k4opt.execution._worker import RemoteTraceback, SessionSpec
+from k4opt.execution.batch._job import (
     FENCED,
     TERMINATED,
     Job,
@@ -28,9 +31,6 @@ from k4opt.execution._job import (
     write_job,
     write_session,
 )
-from k4opt.execution._process import ProcessBackend
-from k4opt.execution._tasks import Observations, TaskSpec, Workspace
-from k4opt.execution._worker import RemoteTraceback, SessionSpec
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import accepted, scientific, tree_digest
@@ -345,3 +345,93 @@ def test_a_job_sent_sigterm_stops_what_its_task_started_and_writes_no_outcome(
     assert not (attempts / f"{attempt}.outcome.json").exists()  # and left no outcome
     left = json.loads((attempts / f"{given_up.spec.attempt}.outcome.json").read_text())
     assert "abandoned" in left  # the one given up, which no job can run or write any more
+
+
+def _again(path: Path, directory: Path) -> tuple[Path, Job]:
+    """The job in ``path`` as a new attempt of its task, in a file of its own."""
+    job = pickle.loads(path.read_bytes())
+    fresh = replace(job, spec=replace(job.spec, attempt=new_attempt()))
+    made = directory / f"{fresh.spec.attempt}.job"
+    write_job(made, fresh)
+    return made, fresh
+
+
+def _outcome(job: Job) -> Path:
+    assert job.spec.task.directory is not None
+    return job.root / job.spec.task.directory / "attempts" / f"{job.spec.attempt}.outcome.json"
+
+
+def _no_worker(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every worker a :class:`ProcessBackend` would start, starting none."""
+    started: list[str] = []
+
+    def spawn(self: ProcessBackend) -> Any:
+        started.append("worker")
+        raise OSError("no worker is started in this test")
+
+    monkeypatch.setattr(ProcessBackend, "_spawn", spawn)
+    return started
+
+
+def test_a_job_that_cannot_claim_its_attempt_writes_nothing(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the filesystem fails the claim (EOS answers a link with EIO, and cannot be looked at):
+    # another execution may hold it. This one holds nothing of the attempt, so it must not
+    # write its outcome either: it used to, giving up the attempt of the execution that ran
+    from k4opt.execution.batch import _job
+    from k4opt.execution.batch._job import UNCLAIMED, run_job
+    from k4opt.execution.errors import UnfencedLossError
+
+    stack.install(monkeypatch)
+    session = opened(problem, sessions)
+    jobs = as_jobs(session, tmp_path / "jobs")
+    evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    path, job = _again(jobs.files[-1], tmp_path / "jobs")
+
+    def failing(*args: Any, **more: Any) -> None:
+        raise UnfencedLossError("the attempt cannot be claimed: Input/output error")
+
+    monkeypatch.setattr(_job, "claim", failing)
+    started = _no_worker(monkeypatch)
+    assert run_job(path) == UNCLAIMED
+    assert not _outcome(job).exists() and started == []
+
+
+def test_a_job_whose_attempt_is_given_up_as_it_starts_runs_nothing(
+    tmp_path: Path,
+    problem: Path,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the coordinator gives the attempt up after the job looked for its outcome and before it
+    # claimed (it was reading the session's file): the job looks again once the claim is its
+    # own, and stops. It used to run the task for nothing
+    from k4opt.execution._attempts import abandon
+    from k4opt.execution.batch import _job
+    from k4opt.execution.errors import LostError
+
+    stack.install(monkeypatch)
+    session = opened(problem, sessions)
+    jobs = as_jobs(session, tmp_path / "jobs")
+    evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    path, job = _again(jobs.files[-1], tmp_path / "jobs")
+    read = _job.read_session
+
+    def slowly(file: Path, sha256: str) -> Any:
+        abandon(job.root, job.spec, LostError("given up meanwhile"))
+        return read(file, sha256)
+
+    monkeypatch.setattr(_job, "read_session", slowly)
+    started = _no_worker(monkeypatch)
+    assert _job.run_job(path) == FENCED
+    assert "abandoned" in json.loads(_outcome(job).read_text())  # the coordinator's, alone
+    # no worker was started, and nothing of the attempt was made but its claim
+    assert started == []
+    assert job.spec.task.directory is not None
+    attempts = job.root / job.spec.task.directory / "attempts"
+    assert not (attempts / str(job.spec.attempt)).exists()
+    assert (attempts / f"{job.spec.attempt}.claim").exists()

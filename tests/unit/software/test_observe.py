@@ -730,12 +730,25 @@ def test_the_libraries_level_says_what_was_loaded_and_no_more(tmp_path: Path) ->
     assert found.summary([])["undeclared"] == {}
 
 
-def test_observe_keeps_the_footprint_and_removes_the_traces(tmp_path: Path) -> None:
+def test_observe_keeps_the_footprint_and_removes_the_traces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     file = tmp_path / "input"
     file.write_text("x")
     raw = traces(tmp_path / "raw", opened(file))
+    # synced before it has its name: read from another machine as soon as the stage's outcome
+    # names it, bytes that were only written read as an empty file on EOS (another footprint)
+    synced, sync = [], os.fsync
+
+    def syncing(descriptor: int) -> None:
+        synced.append((tmp_path / FOOTPRINT).exists())
+        sync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", syncing)
     summary, path, _ = observe(raw, "files", directory=tmp_path, own=[])
+    assert synced and not synced[0]
     assert path == tmp_path / FOOTPRINT and not raw.exists()
+    assert sorted(each.name for each in tmp_path.iterdir()) == [FOOTPRINT, "input"]
     data = path.read_bytes()
     assert summary["footprint"] == {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     assert load(path).read == {str(file): identity(str(file))}
@@ -788,10 +801,12 @@ def test_a_footprint_the_filesystem_cannot_write_is_the_machine_s(
 ) -> None:
     raw = traces(tmp_path / "raw", opened("/usr/bin/true"))
 
-    def full(self: Path, data: bytes) -> int:
+    from k4opt.software import observe as observing
+
+    def full(path: Path, data: bytes) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(Path, "write_bytes", full)
+    monkeypatch.setattr(observing, "replace", full)
     with pytest.raises(OSError, match="No space left on device"):
         observe(raw, "files", directory=tmp_path, own=[])
 

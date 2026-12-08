@@ -100,6 +100,7 @@ def spec(doc: dict[str, Any]) -> ProblemSpec:
 def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) -> None:
     toy = Toy()
     geometry = tmp_path / "compact.xml"
+    geometry.write_text("<lccdd/>")  # what it is given to read is there
     record = evaluate_one(spec, {CELL: 6}, toy, inputs={"geometry": geometry}, workdir=tmp_path)
     assert len(toy.calls) == 1
     request = toy.calls[0]
