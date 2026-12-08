@@ -300,12 +300,12 @@ def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
     again = Terminal()
     assert _placement.asked_runtime(Terminal("9\n\nsoon\n2d\n"), again) == 2 * 86400
     said = again.getvalue()
-    assert said.count("✘ pick a number from 1 to 7, or a duration with its unit (6h)") == 2
-    assert "✘ 'soon' is no run time: pick a number from 1 to 7" in said
+    assert said.count("✘ pick a number from 1 to 7, or a duration such as 6h") == 2
+    assert "✘ 'soon' is not understood: pick a number from 1 to 7" in said
     assert "each job may run for 2 days   next time: --runtime 2d" in said
-    with pytest.raises(ProfileError, match="no run time was chosen"):
+    with pytest.raises(ProfileError, match="nothing was chosen; give --runtime"):
         _placement.asked_runtime(Terminal(""), Terminal())
-    with pytest.raises(ProfileError, match=r"--runtime with a duration such as 20m, 1h, 2h, 8h"):
+    with pytest.raises(ProfileError, match=r"say it with --runtime: .* \(such as 20m, 1h, 2h, 8h"):
         _placement.asked_runtime(io.StringIO("4\n"), Terminal())  # no terminal: never assumed
     # on a terminal that shows color, what is asked stands out from what explains it
     monkeypatch.delenv("NO_COLOR")
@@ -314,6 +314,28 @@ def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
     _placement.asked_runtime(Terminal("1\n"), styled)
     assert "\x1b[1mHow long may one job run?\x1b[0m" in styled.getvalue()
     assert "\x1b[36m4\x1b[0m   8 h      \x1b[2mworkday\x1b[0m" in styled.getvalue()
+
+
+def test_how_much_memory_a_job_may_use_is_asked_as_its_run_time_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from k4opt.execution.profiles import memory_bytes
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    err = Terminal()
+    assert _placement.asked_memory(Terminal("3\n"), err) == 8 * 10**9
+    said = err.getvalue()
+    assert "? How much memory may one job use?" in said
+    assert "      3   8 GB" in said and "      5   32 GB" in said
+    assert "✔ each job may use 8 GB   next time: --memory 8GB" in said
+    assert _placement.asked_memory(Terminal("6GB\n"), Terminal()) == 6 * 10**9
+    with pytest.raises(ProfileError, match=r"say it with --memory: .*such as 2GB, 4GB, 8GB"):
+        _placement.asked_memory(io.StringIO("3\n"), Terminal())
+    assert memory_bytes("6") == memory_bytes("6GB") == 6 * 10**9
+    assert memory_bytes("512 MiB") == 512 * 2**20
+    for text in ("lots", "0GB", "-2GB"):
+        with pytest.raises(ValueError, match="is no memory"):
+            memory_bytes(text)
 
 
 # --- the copy beside the output, and the launch
@@ -382,7 +404,10 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
         _placement.profile_of({"schema": "k4opt.launch/0"})
     said = _placement.described(profile, 60, copy).splitlines()
     assert said[0] == "k4opt: running on HTCondor (profile condor, built in)"
-    assert said[1] == "  jobs       up to 60 at once, each for at most 8 h (--jobs, --runtime)"
+    assert said[1] == (
+        "  jobs       up to 60 at once, each for at most 8 h with 4 GB of memory "
+        "(--jobs, --runtime, --memory)"
+    )
     # the lines of the recipe as they are: what is printed is what runs
     assert [line[13:] for line in said[2:4]] == list(profile.environment)
     assert said[2].startswith("  software   ")

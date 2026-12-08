@@ -39,6 +39,7 @@ def profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "backend": "htcondor",
         "jobs": 3,
         "environment": ["export MARKER=made"],
+        "resources": {"memory": "4GB"},
         "htcondor": {"directory": str(tmp_path / "ops"), "flavour": "workday"},
     }
     document = {
@@ -350,6 +351,8 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
         "condor",
         "--runtime",
         "8h",
+        "--memory",
+        "8GB",
     ]
     with pytest.raises(RestartedError):
         main(argv, stdout=out, stderr=err)
@@ -382,7 +385,8 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     # said before anything is submitted, with the recipe's lines as they are
     said = err.getvalue()
     assert "k4opt: running on HTCondor (profile condor, built in)" in said
-    assert "up to 100 at once, each for at most 8 h" in said
+    assert "up to 100 at once, each for at most 8 h with 8 GB of memory" in said
+    assert profile.memory == 8 * 10**9
     for line in profile.environment:
         assert line in said
     assert f"{workspace} (4 files, 1 kB) is used from {copy}" in said
@@ -397,17 +401,23 @@ def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
     output = unset / "shared" / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
     code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
-    assert code == 1 and "say how long one job may run: --runtime" in err
+    assert code == 1 and "say it with --runtime: how long may one job run" in err
     assert "20m, 1h, 2h, 8h, 1d, 3d, 7d" in err
+    code, err = run(
+        "optimize", str(study), "--output", str(output), "--on", "condor", "--runtime", "8h"
+    )
+    assert code == 1 and "say it with --memory: how much memory may one job use" in err
     assert not restarts and not (output.parent / ".k4opt").exists()
     code, err = run("optimize", str(study), "--output", str(output), "--runtime", "8h")
     assert code == 1 and "--runtime is for a batch profile" in err
+    code, err = run("optimize", str(study), "--output", str(output), "--memory", "8GB")
+    assert code == 1 and "--memory is for a batch profile" in err
     with pytest.raises(SystemExit):
         run("optimize", str(study), "--output", str(output), "--on", "condor", "--runtime", "soon")
     # an output the jobs would not see: there is nowhere to put the copy
     code, err = run(
         "optimize", str(study), "--output", str(unset / "local" / "runs" / "s"), "--on", "condor",
-        "--runtime", "8h",
+        "--runtime", "8h", "--memory", "8GB",
     )  # fmt: skip
     assert code == 1 and "give an --output on a filesystem they see" in err
 
@@ -423,7 +433,7 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     output.parent.mkdir(parents=True)
     argv = ["optimize", str(study), "--output", str(output), "--on", "condor"]
     with pytest.raises(RestartedError):
-        run(*argv, "--runtime", "8h")
+        run(*argv, "--runtime", "8h", "--memory", "4GB")
     (started, _, launch, _) = restarts.pop()
     output.mkdir()  # as the study keeps it, beside its study.json
     (output / "launch.json").write_text(launch.read_text())
@@ -431,9 +441,10 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/another/setup.sh")  # another shell
     out, err = io.StringIO(), io.StringIO()
     with pytest.raises(RestartedError):
-        main([*argv, "--resume"], stdout=out, stderr=err)  # no run time asked again
+        main([*argv, "--resume"], stdout=out, stderr=err)  # nothing asked again
     ((resumed, again, _, cwd),) = restarts
     assert resumed.environment == started.environment and resumed.runtime == 8 * 3600
+    assert resumed.memory == 4 * 10**9
     (copy,) = (output.parent / ".k4opt" / "snapshots").glob("workspace-*")  # no second copy
     # given from outside the workspace, where the jobs see: the command stays where it was
     assert cwd == Path.cwd()
@@ -444,8 +455,9 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     # the run time is no part of what is evaluated: another may be given
     restarts.clear()
     with pytest.raises(RestartedError):
-        run(*argv, "--resume", "--runtime", "1d")
-    assert restarts[0][0].runtime == 86400
+        run(*argv, "--resume", "--runtime", "1d", "--memory", "9GB")
+    # nor is the memory: a job that ran out of it is evaluated again with more
+    assert (restarts[0][0].runtime, restarts[0][0].memory) == (86400, 9 * 10**9)
     # the copy is gone: nothing else is run in its place
     shutil.rmtree(copy)
     code, err_text = run(*argv, "--resume")
@@ -502,6 +514,7 @@ def test_every_option_of_a_command_is_given_again_as_it_was_read(command: str) -
         "--workers": "auto",
         "--jobs": "12",
         "--runtime": "8h",
+        "--memory": "8GB",
         "--observe": "libraries",
         "--output": "/runs/out",
         "--on": "condor",

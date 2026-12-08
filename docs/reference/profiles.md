@@ -58,11 +58,16 @@ Two profiles exist without a file:
 | `htcondor.credential` | Whether each job is given your Kerberos credential (for AFS and EOS). Default `true`. |
 | `htcondor.submit` | Further submit commands of your site: custom attributes (`+Name` or `MY.Name`), `accounting_group`, `accounting_group_user`, `requirements`. What a job runs, its files, transfers, retries and limits are set by k4opt and cannot be changed here. |
 
-## How long a job may run
+## How long a job may run, and how much memory it may use
 
-Nothing in a study says it, so it is never assumed. In order: `--runtime` (a duration such as
-`20m`, `8h`, `2d`, or a flavour name), the profile's `flavour` or `max_runtime`, and otherwise a
-question at the terminal. Without a terminal, `--runtime` is required.
+Nothing in a study says either, so neither is assumed. The run time: `--runtime` (a duration
+such as `20m`, `8h`, `2d`, or a flavour name), else the profile's `flavour` or `max_runtime`. The
+memory: `--memory` (`8GB`), else the profile's `resources.memory`. Otherwise each is asked at the
+terminal; without a terminal, the option is required.
+
+A job that goes beyond either is stopped, and the study with it; the message says what it used
+and the option to resume with. k4opt never raises either by itself. A resume may give other
+values, since neither is part of the study.
 
 ## What is settled automatically
 

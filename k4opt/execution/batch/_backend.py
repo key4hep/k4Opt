@@ -166,10 +166,6 @@ class BatchBackend:
         # their later attempts ask for twice the batch's memory, also when the candidate is
         # evaluated again in that directory
         self._bumped: set[tuple[Path, TaskId]] = set()
-        # what each kind of task (a stage, an evaluator) was found to need of memory: asked for
-        # by every later job of it, so that one too small a guess fails one job, not every job
-        self._learned: dict[str, int] = {}
-        self._tries: dict[tuple[Path, TaskId], int] = {}  # memory losses, by task
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
         # run directory: a job of one that appears late would run
@@ -433,7 +429,7 @@ class BatchBackend:
             self._ended.append((handle, lost, Observations()))
             return handle
         log = attempts / f"{spec.attempt}.log"  # the job writes it itself
-        memory = max(self._batch.memory or 0, self._learned.get(spec.task.id.name, 0)) or None
+        memory = self._batch.memory
         request = JobRequest(
             JobTags(self._owner, spec.workspace, spec.task.id.label, spec.attempt),
             tuple(launcher(self._recipe, self._cwd, job_command(path), log)),
@@ -691,30 +687,21 @@ class BatchBackend:
         that). Otherwise every attempt would meet the same limit: the loss stops the
         candidate, and the message says what to change."""
         spec, batch = attempt.spec, self._batch
-        label, key = spec.task.id.label, (attempt.root, spec.task.id)
+        label = spec.task.id.label
         where = f" on {info.host}" if info.host else ""
         said = f"{label}: its job {info.id}{where}"
         if info.exceeded == "memory":
+            # how much a job may use is the person's to say, for the whole study: nothing is
+            # raised behind their back. What it used says how much to say
             given = info.memory or batch.memory
             used = f"used {_size(info.peak)} of {_size(given)}" if info.peak else "ran out"
-            # what it needs, with room to spare, and never less than twice what it had: asked
-            # for by this task again and by every later job of its kind
-            asked = max(int((info.peak or 0) * MEMORY_MARGIN), 2 * (given or 0), MEMORY_STEP)
-            asked = -(-asked // MEMORY_STEP) * MEMORY_STEP  # whole gigabytes
-            tries = self._tries[key] = self._tries.get(key, 0) + 1
-            if tries > MEMORY_TRIES or asked > MAX_MEMORY:
-                return ResourceLossError(
-                    f"{said} went beyond its memory ({used}) {tries} time(s), and k4opt asks for "
-                    f"no more than {_size(MAX_MEMORY)}; give the execution profile the memory it "
-                    "needs (resources: memory)"
-                )
-            kind = spec.task.id.name
-            self._learned[kind] = max(self._learned.get(kind, 0), asked)
-            self._bumped.add(key)
+            what = "" if batch.memory is not None else ", the batch system's default"
+            enough = max(int((info.peak or 0) * MEMORY_MARGIN), 2 * (given or 0), MEMORY_STEP)
+            enough = -(-enough // MEMORY_STEP)  # whole gigabytes
             return ResourceLossError(
-                f"{said} went beyond its memory ({used}); it runs again asking for "
-                f"{_size(asked)}, as every later {kind} job does",
-                retry=True,
+                f"{said} went beyond its memory ({used}{what}); give every job more: "
+                f"k4opt optimize --resume --memory {enough}GB (or k4opt evaluate --memory "
+                f"{enough}GB), or resources: memory in the execution profile"
             )
         if info.exceeded == "disk":
             disk = _size(batch.disk) if batch.disk else "the batch system's default"
@@ -937,17 +924,10 @@ _TOLD_EVERY = 300.0  # seconds between two lines about a job that still waits
 
 
 MEMORY_MARGIN = 1.5
-"""How much more than a job was seen to use a task's next job asks for."""
+"""How much more than a job was seen to use the memory a message suggests is."""
 
 MEMORY_STEP = 10**9
-"""What memory is asked for in: whole gigabytes."""
-
-MEMORY_TRIES = 3
-"""How many times one task may run out of memory before the study stops for it."""
-
-MAX_MEMORY = 64 * 10**9
-"""The most memory k4opt asks for by itself; a task that needs more needs a profile that says
-so."""
+"""What a suggested memory is said in: whole gigabytes."""
 
 
 def _elapsed(seconds: float) -> str:

@@ -307,7 +307,7 @@ def test_a_coordinator_killed_anywhere_resumes_with_one_result_per_trial_and_no_
         assert all(named["attempt"] != job.tags.attempt for job in stray)
 
 
-@pytest.mark.parametrize("exceeded", ["runtime", "disk"])
+@pytest.mark.parametrize("exceeded", ["runtime", "disk", "memory"])
 def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     tmp_path: Path,
     write_problem: Callable[..., Path],
@@ -315,8 +315,8 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     told: Told,
     exceeded: str,
 ) -> None:
-    # every new attempt would meet the same limit (a run time, a scratch disk): one job, no
-    # retry, no new evaluation of the trial,
+    # every new attempt would meet the same limit (a run time, a scratch disk, a memory): one
+    # job, no retry, no new evaluation of the trial,
     # nothing told; the study stops with the trial still to be evaluated, and a resume with a
     # profile that allows more makes it the study its workers run
     from k4opt.optimization import OptimizationError
@@ -339,155 +339,3 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     assert records(tmp_path / "here") == records(tmp_path / "there")
     assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
     assert not jobs.live()
-
-
-@pytest.mark.parametrize(
-    ("retries", "before"),
-    [
-        (2, []),
-        (0, []),
-        (1, [{"evict": 0.0}]),  # its one retry spent on an eviction, then beyond its memory
-    ],
-)
-def test_a_job_beyond_its_memory_runs_again_with_more_as_does_every_later_one_of_its_kind(
-    tmp_path: Path,
-    write_problem: Callable[..., Path],
-    jobs: FakeJobs,
-    told: Told,
-    retries: int,
-    before: list[dict[str, Any]],
-) -> None:
-    # the task runs again asking for more (twice, here: nothing says what it used), as a new
-    # attempt, or (no retry left) as a new evaluation of its trial; every later job of that
-    # evaluator, of any trial, asks for as much. No strategy hears of it, and the study is the
-    # one its workers run
-    problem = write_problem()
-    grid = {RADIUS: GRID}
-    optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
-    first = len(told.told)
-    jobs.faults = {"test.trade_off": [*before, {"hold": 0.0, "exceeded": "memory"}]}
-    given = batch(jobs, 1, memory=10**9, retries=retries)
-    optimize_problem(problem, [trade_off()], tmp_path / "there", grid=grid, workers=given)
-    asked = [r.memory for r in jobs.submitted if r.tags.task == "test.trade_off"]
-    lost = len(before) + 1
-    # as the profile says until the job beyond its memory, then twice, also for other trials
-    assert asked[: lost + 1] == [10**9] * lost + [2 * 10**9]
-    assert set(asked[lost + 1 :]) == {2 * 10**9}
-    assert records(tmp_path / "here") == records(tmp_path / "there")
-    assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
-    assert told_by_trial(told, first) == told_by_trial(told, 0, first)
-    assert not jobs.live()
-
-
-def test_a_loss_passed_on_to_a_candidate_that_relied_on_it_keeps_whether_it_runs_again() -> None:
-    # candidate B reused a stage of candidate A, whose evaluation was lost to its memory and
-    # runs again with twice: B's is lost with it, and runs again too. It used to be passed on
-    # as a loss no attempt could meet, which stopped the study
-    from types import SimpleNamespace
-
-    from k4opt.execution import EvaluationSession
-    from k4opt.execution.errors import InfrastructureLossError, ResourceLossError
-
-    session = SimpleNamespace(_reuse=SimpleNamespace(is_published=lambda record: False))
-    run = SimpleNamespace(relies={"a"}, workspace=SimpleNamespace(root=Path("/run/b")))
-    for first in (ResourceLossError("beyond its memory", retry=True), ResourceLossError("again")):
-        with pytest.raises(ResourceLossError) as raised:
-            EvaluationSession._check_relied(session, run, {"a": first})  # type: ignore[arg-type]
-        assert raised.value.retry is first.retry
-    with pytest.raises(InfrastructureLossError) as other:
-        EvaluationSession._check_relied(  # type: ignore[arg-type]
-            session, run, {"a": InfrastructureLossError("evicted")}
-        )
-    assert type(other.value) is InfrastructureLossError
-
-
-def test_a_study_on_a_batch_system_checks_where_its_jobs_run_and_keeps_where_it_submitted(
-    tmp_path: Path,
-    write_problem: Callable[..., Path],
-    jobs: FakeJobs,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # the session owns the study once the directory was found new (or the resume right): what
-    # it writes there first, and the job that checks where the jobs run, come after that
-    from k4opt.execution.batch import SCHEDULERS_NAME
-    from k4opt.optimization.errors import OptimizationError
-
-    stack.install(monkeypatch)
-    problem, output = write_problem(), tmp_path / "s"
-    grid = {RADIUS: GRID[:2]}
-    said: list[str] = []
-    study = optimize_problem(
-        problem,
-        [trade_off()],
-        output,
-        grid=grid,
-        workers=batch(jobs, preflight=True),
-        status=said.append,
-    )
-    assert len(study.trials) == 2
-    assert jobs.submitted[0].tags.task == "preflight"
-    assert {request.tags.owner for request in jobs.submitted} == {
-        json.loads((output / "study.json").read_text())["id"]
-    }
-    assert any("checking where jobs run: job" in line for line in said)
-    kept = json.loads((output / SCHEDULERS_NAME).read_text())
-    assert kept["schedulers"] == [{"where": jobs.where, "state": "cleared"}]
-    # a resume that is not this study's is refused before the batch system is asked anything
-    submitted = len(jobs.submitted)
-    with pytest.raises(OptimizationError):
-        optimize_problem(
-            problem,
-            [trade_off()],
-            output,
-            grid={RADIUS: GRID},
-            workers=batch(jobs, preflight=True),
-            resume=True,
-        )
-    assert len(jobs.submitted) == submitted
-
-
-def test_a_study_whose_jobs_could_not_run_leaves_a_directory_a_new_study_starts_in(
-    tmp_path: Path,
-    write_problem: Callable[..., Path],
-    jobs: FakeJobs,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from k4opt.execution import RunError
-
-    stack.install(monkeypatch)
-    problem, output = write_problem(), tmp_path / "s"
-    jobs.faults = {"preflight": [{"node": {"HOME": "/nowhere"}}]}
-    with pytest.raises(RunError, match="jobs cannot run on"):
-        optimize_problem(
-            problem,
-            [trade_off()],
-            output,
-            grid={RADIUS: GRID[:1]},
-            workers=batch(jobs, preflight=True),
-        )
-    assert [request.tags.task for request in jobs.submitted] == ["preflight"]
-    assert not (output / "study.json").exists() and not jobs.live()
-    # nothing of a study is there: the same command starts it, once the profile is right
-    study = optimize_problem(
-        problem, [trade_off()], output, grid={RADIUS: GRID[:1]}, workers=batch(jobs, preflight=True)
-    )
-    assert len(study.trials) == 1
-
-
-def test_a_job_beyond_the_batch_system_s_default_memory_runs_again_and_the_study_goes_on(
-    tmp_path: Path,
-    write_problem: Callable[..., Path],
-    jobs: FakeJobs,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # nothing set up by hand: the profile says no memory, a simulation needs more than the
-    # batch system gives by default. It used to stop the study, to be resumed with a profile
-    stack.install(monkeypatch)
-    problem = write_problem()
-    jobs.faults = {"test.trade_off": [{"hold": 0.0, "exceeded": "memory"}]}
-    study = optimize_problem(
-        problem, [trade_off()], tmp_path / "s", grid={RADIUS: GRID[:2]}, workers=batch(jobs, 1)
-    )
-    assert len(study.trials) == 2 and all(t.status == "valid" for t in study.trials)
-    asked = [r.memory for r in jobs.submitted if r.tags.task == "test.trade_off"]
-    assert asked[0] is None and set(asked[1:]) == {10**9}  # a gigabyte, the least it asks for

@@ -82,6 +82,7 @@ recipe's file, the launcher, each session's description): named by their content
 every study of the profile."""
 
 _UNITS = {
+    "B": 1,
     "kB": 10**3,
     "MB": 10**6,
     "GB": 10**9,
@@ -174,7 +175,8 @@ class Profile:
 
     @property
     def complete(self) -> bool:
-        """Whether a batch profile says all a batch of its jobs needs."""
+        """Whether a batch profile says all a batch of its jobs needs (but its memory, which a
+        study's own option may give: :attr:`memory` ``None`` is the batch system's default)."""
         return bool(self.environment) and "directory" in (self.htcondor or {}) and self.limited
 
     @property
@@ -305,6 +307,25 @@ def _size(value: object, where: str) -> int | None:
     size = round(float(match.group(1)) * _UNITS[match.group(2)])
     if size < 1:
         raise _fail(where, f"must be a positive size, got {value!r}")
+    return size
+
+
+def memory_bytes(text: str) -> int:
+    """The memory ``--memory`` says (``8GB``, ``500MiB``; a number alone is GB), in bytes.
+    :class:`ValueError` otherwise."""
+    given = text.strip()
+    if given.replace(".", "", 1).isdigit():
+        given += "GB"
+    match = _SIZE.fullmatch(given)
+    size = (
+        round(float(match.group(1)) * _UNITS[match.group(2)])
+        if match and match.group(2) in _UNITS
+        else 0
+    )
+    if size < 1:
+        raise ValueError(
+            f"{text!r} is no memory: give a size such as 4GB or 8GB ({', '.join(_UNITS)})"
+        )
     return size
 
 

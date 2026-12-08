@@ -39,23 +39,39 @@ The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and
 submit jobs. A ticket lasts about a day (`klist` shows when it expires): for a longer study, run
 `kinit` again on the same machine before it does.
 
-k4opt asks one question, because nothing in a study says it:
+k4opt asks two questions, because nothing in a study says them:
 
 ```
-How long may one job run? A simulation or evaluation that needs longer is stopped,
-and the study with it.
-  1) 20 min   2) 1 h   3) 2 h   4) 8 h   5) 1 day   6) 3 days   7) 1 week
-Choice [1-7], or a duration such as 6h:
+  ? How long may one job run?
+    A simulation or evaluation that needs longer is stopped,
+    and the study with it.
+
+      1   20 min   espresso
+      2   1 h      microcentury
+      3   2 h      longlunch
+      4   8 h      workday
+      5   1 day    tomorrow
+      6   3 days   testmatch
+      7   1 week   nextweek
+
+  > Pick 1-7, or type a duration such as 6h: 4
+  ✔ each job may run for 8 h   next time: --runtime 8h
 ```
 
-Choose a time that holds your longest simulation; a shorter limit usually starts sooner.
-`--runtime 8h` answers it on the command line, which a script needs.
+and, the same way, how much memory one job may use (2, 4, 8, 16 or 32 GB, or a size you type).
+Choose a time that holds your longest simulation and a memory that holds your largest; a shorter
+or smaller limit usually starts sooner. `--runtime 8h --memory 8GB` answers both on the command
+line, which a script needs.
+
+A job that needs more of either is stopped, and the study with it, with a message that says how
+much it used and what to give: resume with more, for example `--resume --memory 9GB`. Neither is
+part of the study, so a resume may change them; nothing is raised behind your back.
 
 It then prints what it will use, before anything is submitted:
 
 ```
 k4opt: running on HTCondor (profile condor, built in)
-  jobs       up to 100 at once, each for at most 8 h (--jobs, --runtime)
+  jobs       up to 100 at once, each for at most 8 h with 8 GB of memory (--jobs, --runtime, --memory)
   software   source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh
              export PYTHONPATH=/eos/user/j/jdoe/runs/.k4opt/snapshots/python-3f9c2a71d0e4b6a8"${PYTHONPATH:+:$PYTHONPATH}"
   code       /home/j/jdoe/my-workspace (214 files, 1 MB) is used from /eos/user/j/jdoe/runs/.k4opt/snapshots/workspace-8a1b0c2d3e4f5a6b
@@ -135,8 +151,7 @@ profiles:
     filesystem the batch machines see.
 
 `resources`
-:   Memory and scratch disk each job asks for. A job that HTCondor stops for memory is run once
-    more with twice as much; if that is not enough, the study stops and tells you to raise it.
+:   Memory and scratch disk each job asks for, so that the memory is not asked for.
 
 `htcondor.flavour`
 :   How long a job may run, as a CERN job flavour, so that it is not asked for.
@@ -162,7 +177,7 @@ every job that was lost for it.
 | `jobs cannot run on HOST ...` | The check job found a problem on a batch machine: a path it cannot read or write, or other software. The message names it and the job's log. |
 | `... may run for N s (its timeout) ... but a job of the execution profile may run for M s` | Choose a longer `flavour`. |
 | `... ran longer than the batch system allows` | The same, for a task without a `timeout`. Resume after changing the profile. |
-| `... went beyond its memory ...; give the execution profile more memory` | Raise `resources.memory`, then resume. |
+| `... went beyond its memory (used 6.0 GB of 3.0 GB ...); give every job more: k4opt optimize --resume --memory 9GB` | Run the command it gives. |
 | `the study submitted jobs to ..., which cannot be reached from here` | Resume from a machine that reaches that scheduler, or remove the jobs with the `condor_rm` command the message prints. |
 
 Each job writes its log beside its task, in the trial's directory

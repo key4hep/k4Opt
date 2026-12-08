@@ -81,6 +81,16 @@ def add_placement(parser: argparse.ArgumentParser, local: str) -> None:
             "with it. Asked for at the terminal if neither this nor the profile says"
         ),
     )
+    parser.add_argument(
+        "--memory",
+        type=memory,
+        metavar="SIZE",
+        help=(
+            "on a batch profile, how much memory every job may use (8GB). A job that uses more "
+            "is stopped, and the study with it, saying what it used. Asked for at the terminal "
+            "if neither this nor the profile says"
+        ),
+    )
 
 
 def placed(
@@ -106,6 +116,7 @@ def placed(
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
     runtime = getattr(args, "runtime", None)
+    memory = getattr(args, "memory", None)
     told = os.environ.get(_placement.LAUNCH)
     if told and os.environ.get(_restart.UNDER):  # started again: all of it was settled
         launch = _placement.read_launch(Path(told))
@@ -118,10 +129,11 @@ def placed(
         return batch_of(profile, args.jobs or int(launch["jobs"]), launch)
     profile = profile_named(args.on)
     if not profile.batch:
-        if runtime is not None:
-            raise ProfileError(
-                f"--runtime is for a batch profile; {profile.name!r} runs on this machine"
-            )
+        for given, name in ((runtime, "--runtime"), (memory, "--memory")):
+            if given is not None:
+                raise ProfileError(
+                    f"{name} is for a batch profile; {profile.name!r} runs on this machine"
+                )
         return resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
     if args.workers is not None:
         raise ProfileError(
@@ -159,9 +171,12 @@ def placed(
     )
     copy: _placement.Copied | None
     if recorded is not None:  # as the study was started: its environment, its code
+        # neither is part of what is evaluated: a resume may give the jobs more of either
+        before = _placement.profile_of(recorded)
         profile = replace(
-            _placement.profile_of(recorded),
-            runtime=runtime if runtime is not None else recorded.get("runtime"),
+            before,
+            runtime=runtime if runtime is not None else before.runtime,
+            memory=memory if memory is not None else before.memory,
         )
         copy = _recorded_copy(recorded, err)
     else:
@@ -169,6 +184,10 @@ def placed(
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
             profile = replace(profile, runtime=_placement.asked_runtime(stdin, err))
+        if memory is not None:
+            profile = replace(profile, memory=memory)
+        elif profile.memory is None:
+            profile = replace(profile, memory=_placement.asked_memory(stdin, err))
         workspace = find_root(args.study)
         copy = _placement.copied(
             workspace,
@@ -297,7 +316,9 @@ def argv_of(args: argparse.Namespace) -> list[str]:
         elif isinstance(action, argparse._AppendAction):
             options += [f"{action.option_strings[-1]}={_text(each)}" for each in value or []]
         elif value is not None and value != action.default:
-            options.append(f"{action.option_strings[-1]}={_text(value)}")
+            # a memory as it was read, in bytes: a number alone would be read as gigabytes
+            text = f"{value}B" if action.dest == "memory" else _text(value)
+            options.append(f"{action.option_strings[-1]}={text}")
     return [args.command, *positional, *options]
 
 
@@ -306,6 +327,16 @@ def _text(value: object) -> str:
     if isinstance(value, tuple):
         return "=".join(str(part) for part in value)
     return str(value)
+
+
+def memory(text: str) -> int:
+    """``--memory``: how much memory every job may use, in bytes."""
+    from k4opt.execution.profiles import memory_bytes
+
+    try:
+        return memory_bytes(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def runtime(text: str) -> int:

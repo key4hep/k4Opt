@@ -440,7 +440,7 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         return 2
     told = [
         name
-        for name in ("on", "workers", "jobs", "runtime", "observe")
+        for name in ("on", "workers", "jobs", "runtime", "memory", "observe")
         if getattr(args, name) is not None
     ]
     if args.dry_run and told:

@@ -435,57 +435,110 @@ def asked_runtime(stdin: TextIO, err: TextIO) -> int:
     """How long one job may run, in seconds, as the person at the terminal chooses it from a
     short list (or types it). Raises :class:`~k4opt.execution.profiles.ProfileError` without a
     terminal to ask at: the option says it then."""
+    return _asked(
+        stdin,
+        err,
+        option="--runtime",
+        question="How long may one job run?",
+        meaning=(
+            "A simulation or evaluation that needs longer is stopped,",
+            "and the study with it.",
+        ),
+        choices=[(seconds, duration(seconds), _FLAVOUR.get(seconds, "")) for seconds in CHOICES],
+        typed="a duration such as 6h",
+        parse=runtime_seconds,
+        written=_option,
+        said=lambda seconds: f"each job may run for {duration(seconds)}",
+    )
+
+
+MEMORIES = (2 * 10**9, 4 * 10**9, 8 * 10**9, 16 * 10**9, 32 * 10**9)
+"""The memories a person is offered for each job, in bytes."""
+
+
+def asked_memory(stdin: TextIO, err: TextIO) -> int:
+    """How much memory each job may use, in bytes, as the person at the terminal chooses it.
+    Raises :class:`~k4opt.execution.profiles.ProfileError` without a terminal to ask at."""
+    from k4opt.execution.profiles import memory_bytes
+
+    return _asked(
+        stdin,
+        err,
+        option="--memory",
+        question="How much memory may one job use?",
+        meaning=(
+            "A job that uses more is stopped, and the study with it, saying what it used.",
+            "Simulating a large detector can take several GB (ALLEGRO's ECAL: 6 GB).",
+        ),
+        choices=[(size, f"{size // 10**9} GB", "") for size in MEMORIES],
+        typed="a size such as 6GB",
+        parse=memory_bytes,
+        written=lambda size: f"{size / 10**9:g}GB",
+        said=lambda size: f"each job may use {size / 10**9:g} GB",
+    )
+
+
+def _asked(
+    stdin: TextIO,
+    err: TextIO,
+    *,
+    option: str,
+    question: str,
+    meaning: tuple[str, ...],
+    choices: Sequence[tuple[int, str, str]],
+    typed: str,
+    parse: Callable[[str], int],
+    written: Callable[[int], str],
+    said: Callable[[int], str],
+) -> int:
+    """One question at the terminal, answered by picking one of ``choices`` (value, how it
+    reads, a note) or typing a value ``parse`` reads; the ``option`` that says the same is shown
+    with the answer. :class:`~k4opt.execution.profiles.ProfileError` without a terminal."""
     if not (stdin.isatty() and err.isatty()):
+        examples = ", ".join(written(value) for value, _, _ in choices)
         raise ProfileError(
-            "say how long one job may run: --runtime with a duration such as "
-            f"{', '.join(_option(seconds) for seconds in CHOICES)} (a task that needs longer is "
-            "stopped, and the study with it)"
+            f"say it with {option}: {question.lower().rstrip('?')} (such as {examples}); "
+            f"{' '.join(meaning)}"
         )
     style = Style(color(err))
-    width = max(len(duration(seconds)) for seconds in CHOICES)
-    lines = [
-        "",
-        f"  {style.cyan('?')} {style.bold('How long may one job run?')}",
-        "    " + style.dim("A simulation or evaluation that needs longer is stopped,"),
-        "    " + style.dim("and the study with it."),
-        "",
-    ]
-    for index, seconds in enumerate(CHOICES, 1):
-        name = style.dim(_FLAVOUR.get(seconds, ""))
-        lines.append(f"      {style.cyan(str(index))}   {duration(seconds):<{width}}   {name}")
+    width = max(len(text) for _, text, _ in choices)
+    lines = ["", f"  {style.cyan('?')} {style.bold(question)}"]
+    lines += ["    " + style.dim(line) for line in meaning]
+    lines.append("")
+    for index, (_, text, note) in enumerate(choices, 1):
+        lines.append(f"      {style.cyan(str(index))}   {text:<{width}}   {style.dim(note)}")
     print("\n".join(line.rstrip() for line in lines) + "\n", file=err)
-    ask = f"  {style.cyan('>')} Pick 1-{len(CHOICES)}, or type a duration such as 6h: "
+    count = len(choices)
+    ask = f"  {style.cyan('>')} Pick 1-{count}, or type {typed}: "
     while True:
         print(ask, end="", file=err, flush=True)
         answer = stdin.readline()
         if not answer:
-            raise ProfileError("no run time was chosen; give --runtime")
+            raise ProfileError(f"nothing was chosen; give {option}")
         answer = answer.strip()
         problem: str | None = None
-        seconds = 0
-        if answer.isdigit() and 1 <= int(answer) <= len(CHOICES):
-            seconds = CHOICES[int(answer) - 1]
+        value = 0
+        if answer.isdigit() and 1 <= int(answer) <= count:
+            value = choices[int(answer) - 1][0]
         elif answer.isdigit() or not answer:
-            # no choice, and a bare number of seconds is no answer to this question
-            problem = f"pick a number from 1 to {len(CHOICES)}, or a duration with its unit (6h)"
+            problem = f"pick a number from 1 to {count}, or {typed}"
         else:
             try:
-                seconds = runtime_seconds(answer)
+                value = parse(answer)
             except ValueError:
                 problem = (
-                    f"{answer!r} is no run time: pick a number from 1 to {len(CHOICES)}, or a "
-                    "duration with its unit (20m, 6h, 2d)"
+                    f"{answer!r} is not understood: pick a number from 1 to {count}, or {typed}"
                 )
         if problem is not None:
             print(f"  {style.red('✘')} {problem}", file=err)
             continue
         print(
-            f"  {style.green('✔')} each job may run for {style.bold(duration(seconds))}   "
-            + style.dim(f"next time: --runtime {_option(seconds)}")
+            f"  {style.green('✔')} {style.bold(said(value))}   "
+            + style.dim(f"next time: {option} {written(value)}")
             + "\n",
             file=err,
         )
-        return seconds
+        return value
 
 
 _FLAVOUR = {
@@ -746,8 +799,13 @@ def described(
         style.bold("k4opt: running on HTCondor")
         + style.dim(f" (profile {profile.name}, {whence})"),
         label("jobs")
-        + f"up to {jobs} at once, each {how_long}"
-        + style.dim(" (--jobs, --runtime)"),
+        + f"up to {jobs} at once, each {how_long} with "
+        + (
+            "the batch system's default memory"
+            if profile.memory is None
+            else f"{profile.memory / 10**9:g} GB of memory"
+        )
+        + style.dim(" (--jobs, --runtime, --memory)"),
     ]
     for index, line in enumerate(profile.environment):
         lines.append((blank if index else label("software")) + line)
