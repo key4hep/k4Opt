@@ -46,6 +46,7 @@ from typing import Literal
 from k4opt.evaluation import Scalar
 from k4opt.execution import Activity, Implementations, Rejected, RunOutcome
 from k4opt.execution.batch import Batch
+from k4opt.execution.profiles import resolve
 from k4opt.optimization import _evaluate, _run
 from k4opt.optimization._config import SCHEMA_VERSION, load_study, parse_study
 from k4opt.optimization._custom import load_strategy
@@ -108,12 +109,15 @@ def optimize(
     trials: int | None = None,
     implementations: Implementations = (),
     resume: bool = False,
-    workers: int | Literal["auto", "inline"] | Batch = "inline",
+    workers: int | Literal["auto", "inline"] | Batch | None = None,
+    on: str | None = None,
+    jobs: int | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     warn: Callable[[str], None] | None = None,
     progress: Callable[[TrialResult], None] | None = None,
     activity: Callable[[Activity], None] | None = None,
+    status: Callable[[str], None] | None = None,
 ) -> StudyResults:
     """Run ``study`` in ``output`` until it has ``trials`` trials in all (the study's own total
     without it, or a grid's every point), or its strategy has nothing more to propose.
@@ -136,11 +140,15 @@ def optimize(
     strategy never hears of it; a trial lost three times in a session stops the study, still
     running, for a resume. Each trial of a study with levels below its top stands for
     a study of the level below, in ``output/inner``. ``workers`` says
-    where the tasks run, as for :meth:`~k4opt.execution.EvaluationSession.open`: ``"inline"``,
-    one after another in this process (an evaluator that crashes the process ends the study,
-    which ``resume`` continues), or that many worker processes, of one trial and of several
-    (``k4opt optimize`` runs one by default); the strategy is asked for a candidate only when a
-    slot would otherwise be idle, and told each trial as it ends. It is not part of the study. A
+    where the tasks run, as for :meth:`~k4opt.execution.EvaluationSession.open`: ``"inline"``
+    (the default), one after another in this process (an evaluator that crashes the process ends
+    the study, which ``resume`` continues), or that many worker processes, of one trial and of
+    several (``k4opt optimize`` runs one by default); the strategy is asked for a candidate only
+    when a slot would otherwise be idle, and told each trial as it ends. ``on`` names an
+    execution profile instead (:mod:`k4opt.execution.profiles`: ``workers`` for one of this
+    machine, ``jobs`` at once for one of a batch system, whose jobs must find this process's
+    software: start it in the environment the profile's recipe makes, as ``k4opt optimize --on``
+    does by itself). None of it is part of the study. A
     trial a stage or an evaluation of which runs longer than the problem's ``timeout`` for it
     fails, and the study goes on. A stage of a trial is not run again when a stage with its
     signature made its output already (the same definition, inputs, geometry, files, programs,
@@ -151,8 +159,10 @@ def optimize(
     study reuses an output only if its stage was watched at the ``files`` level.
 
     ``warn`` is called with each warning, ``progress`` with each trial as it ends, the trials a
-    resume finishes first (``recovered``), and ``activity`` with what runs whenever that changes
-    (:class:`~k4opt.execution.Activity`: trials under way, busy slots); each trial is given as
+    resume finishes first (``recovered``), ``activity`` with what runs whenever that changes
+    (:class:`~k4opt.execution.Activity`: trials under way, busy slots), and ``status`` with what
+    is waited for before the first trial on a batch system (jobs an earlier session left being
+    removed, the job that checks where the jobs run); each trial is given as
     :func:`load_results` reads it back, and so is the study once the trials ended. Invalid and
     failed candidates, those an evaluator rejects and proposals that are no candidate end their
     trial, and the study goes on. Raises :class:`OptimizationError` for a study that cannot start
@@ -170,12 +180,13 @@ def optimize(
         trials=trials,
         implementations=implementations,
         resume=resume,
-        workers=workers,
+        workers=resolve(on, workers=workers, jobs=jobs),
         reuse=reuse,
         observe=observe,
         warn=warn or (lambda message: None),
         progress=progress or (lambda trial: None),
         activity=activity,
+        status=status,
     )
 
 
@@ -187,10 +198,13 @@ def evaluate(
     replicate: int = 0,
     implementations: Implementations = (),
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
-    workers: int | Literal["auto", "inline"] = "inline",
+    workers: int | Literal["auto", "inline"] | Batch | None = None,
+    on: str | None = None,
+    jobs: int | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     warn: Callable[[str], None] | None = None,
+    status: Callable[[str], None] | None = None,
 ) -> RunOutcome | Rejected:
     """Evaluate the one candidate of ``study``, a study that searches nothing (no
     ``optimization``), into ``output``, which must not exist: ``k4opt evaluate``.
@@ -204,8 +218,10 @@ def evaluate(
     ``implementations``, ``inputs`` (``{"SAMPLE/STAGE": file}``, a file that stands in for a
     stage: it must hold as many events as the study evaluates of the sample, and no seed is
     claimed for it), ``workers`` and ``observe`` are those of
-    :meth:`~k4opt.execution.EvaluationSession.open`, ``reuse`` the runs and studies whose stages a
-    stage with the same signature reuses. ``warn`` is called with each warning. An evaluator's
+    :meth:`~k4opt.execution.EvaluationSession.open` (``on`` and ``jobs`` as for
+    :func:`optimize`), ``reuse`` the runs and studies whose stages a
+    stage with the same signature reuses. ``warn`` is called with each warning, ``status`` with
+    what is waited for before the candidate runs on a batch system. An evaluator's
     ``check`` may reject the candidate (:class:`~k4opt.execution.Rejected`, nothing created).
     Raises :class:`OptimizationError` for a study that searches something, and a
     :class:`~k4opt.errors.K4OptError` for an invalid study, problem, candidate or evaluator,
@@ -219,10 +235,11 @@ def evaluate(
         replicate=replicate,
         implementations=implementations,
         inputs=inputs,
-        workers=workers,
+        workers=resolve(on, workers=workers, jobs=jobs),
         reuse=reuse,
         observe=observe,
         warn=warn,
+        status=status,
     )
 
 

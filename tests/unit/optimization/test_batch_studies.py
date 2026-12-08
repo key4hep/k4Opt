@@ -36,7 +36,12 @@ def jobs(tmp_path: Path) -> Iterator[FakeJobs]:
 
 def batch(jobs: FakeJobs, capacity: int = 2, **more: Any) -> Batch:
     return Batch(
-        jobs, recipe_for_this_process(), capacity, jobs.schedd.parent / "batch", timing=FAST, **more
+        jobs,
+        recipe_for_this_process(),
+        capacity,
+        jobs.schedd.parent / "batch",
+        timing=FAST,
+        **{"preflight": False} | more,  # no job but those of the tasks, unless a test asks
     )
 
 
@@ -244,7 +249,10 @@ if where == "proposed":  # right after the ledger kept a proposal, before its di
 else:  # before a submission reaches the batch system, or once it did
     setattr(jobs, where, crash)
 timing = Timing(poll=0.05, patience=5.0, grace=0.5, overrun=120.0)
-batch = Batch(jobs, recipe_for_this_process(), 2, Path(schedd).parent / "batch", timing=timing)
+batch = Batch(
+    jobs, recipe_for_this_process(), 2, Path(schedd).parent / "batch", timing=timing,
+    preflight=False,
+)
 optimize_problem(Path(problem), [trade_off()], Path(output), grid={"radius": %s}, workers=batch)
 """
 
@@ -390,3 +398,76 @@ def test_a_loss_passed_on_to_a_candidate_that_relied_on_it_keeps_whether_it_runs
             session, run, {"a": InfrastructureLossError("evicted")}
         )
     assert type(other.value) is InfrastructureLossError
+
+
+def test_a_study_on_a_batch_system_checks_where_its_jobs_run_and_keeps_where_it_submitted(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the session owns the study once the directory was found new (or the resume right): what
+    # it writes there first, and the job that checks where the jobs run, come after that
+    from k4opt.execution.batch import SCHEDULERS_NAME
+    from k4opt.optimization.errors import OptimizationError
+
+    stack.install(monkeypatch)
+    problem, output = write_problem(), tmp_path / "s"
+    grid = {RADIUS: GRID[:2]}
+    said: list[str] = []
+    study = optimize_problem(
+        problem,
+        [trade_off()],
+        output,
+        grid=grid,
+        workers=batch(jobs, preflight=True),
+        status=said.append,
+    )
+    assert len(study.trials) == 2
+    assert jobs.submitted[0].tags.task == "preflight"
+    assert {request.tags.owner for request in jobs.submitted} == {
+        json.loads((output / "study.json").read_text())["id"]
+    }
+    assert any("checking where jobs run: job" in line for line in said)
+    kept = json.loads((output / SCHEDULERS_NAME).read_text())
+    assert kept["schedulers"] == [{"where": jobs.where, "state": "cleared"}]
+    # a resume that is not this study's is refused before the batch system is asked anything
+    submitted = len(jobs.submitted)
+    with pytest.raises(OptimizationError):
+        optimize_problem(
+            problem,
+            [trade_off()],
+            output,
+            grid={RADIUS: GRID},
+            workers=batch(jobs, preflight=True),
+            resume=True,
+        )
+    assert len(jobs.submitted) == submitted
+
+
+def test_a_study_whose_jobs_could_not_run_leaves_a_directory_a_new_study_starts_in(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from k4opt.execution import RunError
+
+    stack.install(monkeypatch)
+    problem, output = write_problem(), tmp_path / "s"
+    jobs.faults = {"preflight": [{"node": {"HOME": "/nowhere"}}]}
+    with pytest.raises(RunError, match="jobs cannot run on"):
+        optimize_problem(
+            problem,
+            [trade_off()],
+            output,
+            grid={RADIUS: GRID[:1]},
+            workers=batch(jobs, preflight=True),
+        )
+    assert [request.tags.task for request in jobs.submitted] == ["preflight"]
+    assert not (output / "study.json").exists() and not jobs.live()
+    # nothing of a study is there: the same command starts it, once the profile is right
+    study = optimize_problem(
+        problem, [trade_off()], output, grid={RADIUS: GRID[:1]}, workers=batch(jobs, preflight=True)
+    )
+    assert len(study.trials) == 1

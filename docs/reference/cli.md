@@ -70,7 +70,7 @@ k4opt problem resolve [-h] problem
 Evaluate the one candidate of a study that searches nothing (no optimization): the values it fixes and the problem's defaults, with the study's events and seed. Generate the candidate's geometry, run the stages of each sample of the problem on it once (ddsim, k4run) and measure the result with every evaluator of the problem. Needs the Key4hep environment.
 
 ```text
-k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--replicate N] [--input SAMPLE/STAGE=FILE] [--reuse DIR] [--workers N|auto|inline] [--observe {files,libraries,none}] [--output OUTPUT] [--dry-run] STUDY
+k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--replicate N] [--input SAMPLE/STAGE=FILE] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--observe {files,libraries,none}] [--output OUTPUT] [--dry-run] STUDY
 ```
 
 | Argument | Meaning |
@@ -81,7 +81,9 @@ k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--
 | `--replicate N` | evaluate the candidate on other events: every stage's seed another of its stream, derived from the study's seed and N, the same on every machine (default 0: the study's own); for samples that make their events from random numbers, without --input |
 | `--input SAMPLE/STAGE=FILE` | use FILE as the output of STAGE of SAMPLE instead of running it, e.g. gamma/simulation=events.root (repeatable) |
 | `--reuse DIR` | a run or a study whose identical stages this candidate reuses (repeatable) |
-| `--workers N\|auto\|inline` | run up to N tasks at once, in worker processes; 'auto': one per usable core (default inline: one after another, in this process) |
+| `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
+| `--workers N\|auto\|inline` | on this machine, run up to N tasks at once, in worker processes; 'auto': one per usable core; 'inline': in this process, one after another (default inline) |
+| `--jobs N` | on a batch profile, submit up to N jobs at once (default: the profile's jobs) |
 | `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and the summary says how each stage was watched (one of `files`, `libraries`, `none`) |
 | `--output OUTPUT` | new directory for the geometry, simulation and summary |
 | `--dry-run` | check the candidate as an evaluation would before it simulates (its values, the options of its stages, every evaluator's settings and check()) and show what each parameter sets: in the geometry, the stages and the evaluators. Nothing is simulated and no output is written, so no --output is needed; it does not show that the simulation or the evaluation will succeed |
@@ -91,7 +93,7 @@ k4opt evaluate [-h] [--evaluator BINDING=FILE.py:Class] [--param NAME=VALUE] [--
 Run a study: a strategy (Optuna's TPE sampler, a grid, or one of your own) proposes candidates, and each is evaluated as k4opt evaluate evaluates one, into a trial directory of the study. Needs the Key4hep environment, and Optuna for its strategy.
 
 ```text
-k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class] [--resume] [--reuse DIR] [--workers N|auto|inline] [--observe {files,libraries,none}] STUDY
+k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class] [--resume] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N] [--observe {files,libraries,none}] STUDY
 ```
 
 | Argument | Meaning |
@@ -102,7 +104,9 @@ k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class
 | `--evaluator BINDING=FILE.py:Class` | the class of an evaluator binding whose entry in the problem names no implementation, as for k4opt evaluate (repeatable) |
 | `--resume` | continue the study in DIR: the same problem, files, code, optimization and strategy (a seed the study file leaves out is the one drawn) |
 | `--reuse DIR` | a run or a study whose identical stages the trials reuse (repeatable) |
-| `--workers N\|auto\|inline` | run up to N tasks at once, of one trial or several; 'auto': one per usable core; 'inline': in this process, to debug (default 1) |
+| `--on PROFILE` | the execution profile the tasks run on (~/.config/k4opt/profiles.yaml): 'local', this machine (default), or one of the file's, such as a batch system. It is not part of the study: the same study gives the same records on every profile |
+| `--workers N\|auto\|inline` | on this machine, run up to N tasks at once, in worker processes; 'auto': one per usable core; 'inline': in this process, one after another (default 1; tasks of one trial or of several) |
+| `--jobs N` | on a batch profile, submit up to N jobs at once (default: the profile's jobs) |
 | `--observe OBSERVE` | how closely the program of each stage is watched as it runs: 'files' (default) records every file it read, under strace, which another study needs to reuse its output; 'libraries' only the libraries it loaded; 'none' nothing. Where strace cannot run, the next level that works is taken, with a warning. It changes no output and is not part of the study (one of `files`, `libraries`, `none`) |
 
 ## `k4opt explain`

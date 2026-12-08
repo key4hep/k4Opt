@@ -86,7 +86,12 @@ and put the output on a disk with enough space: each trial of the
 its own. A candidate that exceeds it ends as `failed`, and the study goes on. Time limits need
 worker processes.
 
-!!! info "Planned"
+## Use a batch system
 
-    Running studies on HTCondor and other batch systems is being developed; today all tasks run
-    on the machine where `k4opt optimize` runs. See the [Roadmap](../roadmap.md).
+When one machine is not enough, the same study runs its tasks as HTCondor jobs:
+
+```bash
+k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
+```
+
+See [Run on HTCondor](run-on-htcondor.md).

@@ -58,7 +58,10 @@ that owner the backend did not submit is removed first, and every job of it when
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -79,6 +82,8 @@ from k4opt.execution.batch import (
     JobState,
     JobTags,
     SchedulerError,
+    Timing,
+    remove_owned,
 )
 from k4opt.execution.batch._job import (
     CLAIMED,
@@ -90,8 +95,10 @@ from k4opt.execution.batch._job import (
     UNSEEN,
     Job,
     job_command,
+    preflight_command,
     probe_command,
     write_job,
+    write_preflight,
     write_session,
 )
 from k4opt.execution.errors import (
@@ -176,6 +183,22 @@ class BatchBackend:
         return self._batch.capacity
 
     @property
+    def timing(self) -> Timing:
+        return self._batch.timing
+
+    @property
+    def where(self) -> Mapping[str, str]:
+        """Which batch system the jobs are submitted to (:attr:`JobManager.where
+        <k4opt.execution.batch.JobManager.where>`): complete once it was asked something
+        (:meth:`own`), since a manager may learn its scheduler's name only then."""
+        return self._batch.jobs.where
+
+    def unreachable(self, paths: Collection[Path]) -> list[str]:
+        """Why the machines that run the jobs would not see each of ``paths``, if they would not
+        (:meth:`JobManager.unreachable <k4opt.execution.batch.JobManager.unreachable>`)."""
+        return self._batch.jobs.unreachable(list(paths))
+
+    @property
     def retries(self) -> int:
         return self._batch.retries
 
@@ -237,6 +260,100 @@ class BatchBackend:
             ) from exc
         self._owner = owner
 
+    def preflight(
+        self,
+        read: Collection[Path] = (),
+        write: Path | None = None,
+        status: Callable[[str], None] | None = None,
+    ) -> None:
+        """Check, with one short job of the owner, where the jobs run: that the recipe makes the
+        session's software there and its stages can be observed, that each of ``read`` is seen
+        there, and that files can be made in ``write`` as k4opt makes them. Nothing for a batch
+        without :attr:`~k4opt.execution.batch.Batch.preflight`. It waits as long as its job is
+        queued (``status`` is told where it is), and for
+        :attr:`~k4opt.execution.batch.Timing.patience` at most while the batch system cannot
+        say. Raises :class:`~k4opt.execution.RunError` naming what failed, the machine and the
+        job's log: no task is submitted where its jobs could not run."""
+        if not self._batch.preflight:
+            return
+        if self._owner is None:
+            raise RunError("a batch backend submits only for an owner (EvaluationSession.owned)")
+        jobs, timing = self._batch.jobs, self._batch.timing
+        name = f"preflight-{secrets.token_hex(8)}"
+        asked, report = self._directory / f"{name}.request.json", self._directory / f"{name}.json"
+        log = self._directory / f"{name}.log"
+        try:
+            write_preflight(asked, self._session, self._sha256, list(read), write, report)
+        except OSError as exc:
+            raise RunError(
+                f"cannot write in {self._directory}, which holds what the session gives its "
+                f"jobs: {exc.strerror or exc}"
+            ) from None
+        request = JobRequest(
+            JobTags(self._owner, "preflight", "preflight", name.removeprefix("preflight-")),
+            tuple(launcher(self._recipe, self._cwd, preflight_command(asked), log)),
+            log,
+            runtime=PREFLIGHT_RUNTIME,
+        )
+        try:
+            job = jobs.submit(request)
+        except SchedulerError as exc:
+            # submitted or not: it is the owner's, removed with its other jobs when it is disowned
+            raise RunError(
+                f"the job that checks where the jobs run could not be submitted: {exc}"
+            ) from None
+        began = time.monotonic()
+        unknown: float | None = None
+        ended: float | None = None
+        told: tuple[JobState, float] | None = None  # the state last said, and when
+        while True:
+            if exists(report):
+                said = json.loads(report.read_text(encoding="utf-8"))
+                failed, host = said.get("failed") or [], said.get("host", "an unnamed machine")
+                if failed:
+                    raise RunError(
+                        f"jobs cannot run on {host}, where job {job} checked: "
+                        f"{'; '.join(failed)} (its log: {log})"
+                    )
+                return
+            now = time.monotonic()
+            try:
+                info = jobs.query([job]).get(job)
+                problem: str | None = None
+            except SchedulerError as exc:
+                info, problem = None, str(exc)
+            if info is not None and info.state in (JobState.QUEUED, JobState.RUNNING):
+                unknown = ended = None
+                # said as it changes, and now and then while it waits: no line for every look
+                if status is not None and (
+                    told is None or told[0] is not info.state or now - told[1] >= _TOLD_EVERY
+                ):
+                    told = (info.state, now)
+                    status(
+                        f"checking where jobs run: job {job}, {info.state.value} "
+                        f"{_elapsed(now - began)}"
+                    )
+            elif info is not None and info.state is JobState.HELD:
+                with contextlib.suppress(SchedulerError):
+                    jobs.remove([job])
+                raise RunError(
+                    f"the job that checks where the jobs run, {job}, was held: "
+                    f"{info.reason or 'no reason given'}"
+                )
+            elif info is not None:  # ended or removed: its answer may take a moment to be seen
+                ended = now if ended is None else ended
+                if now - ended >= timing.grace:
+                    raise RunError(_unchecked(job, info, log))
+            else:  # the batch system cannot say, or knows no such job, for now
+                unknown = now if unknown is None else unknown
+                if now - unknown >= timing.patience:
+                    raise RunError(
+                        f"the batch system could not say what became of job {job}, which checks "
+                        f"where the jobs run, for {timing.patience:g} s"
+                        + (f": {problem}" if problem else "")
+                    )
+            time.sleep(timing.poll)
+
     def disown(self) -> None:
         """Submit no more jobs, and remove every job of the owner, under way or left by a
         cancelled or lost attempt. Raises :class:`~k4opt.execution.RunError` if that cannot be
@@ -274,28 +391,8 @@ class BatchBackend:
         :attr:`~k4opt.execution.batch.Timing.grace` at least, since a batch system reflects a
         removal (and answers at all) only after a while. Raises :class:`SchedulerError` if one is
         still there after that, or the batch system could not be asked."""
-        jobs, timing = self._batch.jobs, self._batch.timing
-        deadline, looked = time.monotonic() + timing.grace, 0
-        while True:
-            try:
-                live = [
-                    job.id for job in jobs.find(owner) if job.id not in keep and job.state in _LIVE
-                ]
-                if not live:
-                    self._remove.clear()
-                    return
-                jobs.remove(live)
-                asked: SchedulerError | None = None
-            except SchedulerError as exc:
-                asked = exc
-            looked += 1
-            if looked >= 3 and time.monotonic() >= deadline:
-                if asked is not None:
-                    raise asked
-                raise SchedulerError(
-                    f"jobs of {owner} are still there {timing.grace:g} s after they were removed"
-                )
-            time.sleep(min(timing.poll, 1.0))
+        remove_owned(self._batch.jobs, owner, self._batch.timing, keep, time)
+        self._remove.clear()
 
     def open(self, workspace: Workspace) -> None:
         self._roots[workspace.id] = workspace.root
@@ -360,6 +457,7 @@ class BatchBackend:
             attempt.unanswered = str(exc)
             return
         self._unanswered = None
+        self._states[attempt.handle] = JobState.QUEUED  # until the batch system says otherwise
         self._rehandle(attempt)
 
     def wait(self, timeout: float) -> list[Completion]:
@@ -805,6 +903,39 @@ def _unresolved(attempt: _Attempt, patience: float, error: Exception) -> LostErr
     return InfrastructureLossError(
         f"{label}: the batch system could not say what became of its job {attempt.job} for "
         f"{patience:g} s: {error}"
+    )
+
+
+PREFLIGHT_RUNTIME = 600.0
+"""The most the job that checks where the jobs run needs, in seconds: a recipe and one look."""
+
+
+_TOLD_EVERY = 300.0  # seconds between two lines about a job that still waits
+
+
+def _elapsed(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _unchecked(job: str, info: JobInfo, log: Path) -> str:
+    """Why the job that checks where the jobs run, ended as ``info`` says, gave no answer."""
+    if info.state is JobState.REMOVED:
+        how = f"it was removed ({info.reason or 'no reason given'})"
+    elif info.exit_code == RECIPE_FAILED:
+        how = "the environment of the profile cannot be set up where it ran"
+    elif info.exit_code == LOG_UNWRITABLE:
+        how = f"it could not open its log where it ran ({log.parent} is not seen there)"
+    elif info.exit_code in _NOT_RUN:
+        how = (
+            f"it could not run k4opt where it ran (exit status {info.exit_code}): a job runs "
+            f"the coordinator's Python, {sys.executable}, which must be there at that path"
+        )
+    else:
+        how = "killed" if info.exit_code is None else f"exit status {info.exit_code}"
+    where = f" on {info.host}" if info.host else ""
+    return (
+        f"the job that checks where the jobs run, {job}, ended{where} without an answer: {how} "
+        f"(its log: {log})"
     )
 
 

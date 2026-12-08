@@ -92,6 +92,7 @@ def on_batch(
         batch.pop("capacity", 2),
         jobs.schedd.parent / "batch",
         timing=batch.pop("timing", FAST),
+        preflight=batch.pop("preflight", False),  # no job but the tasks', unless a test asks
         **batch,
     )
     session = EvaluationSession.open(
@@ -373,7 +374,9 @@ def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens
     strace.chmod(0o755)
     monkeypatch.setenv("PATH", f"{forbidden}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(_session, "_observation", lambda asked: (asked, None))
-    given = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
+    given = Batch(
+        jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST, preflight=False
+    )
     with pytest.raises(RunError, match=r"Operation not permitted.*--observe libraries"):
         sessions.append(
             EvaluationSession.open(
@@ -812,6 +815,9 @@ class Scripted:
     def unreachable(self, paths: Any) -> list[str]:
         return []
 
+    def longer(self, seconds: float) -> str | None:
+        return None
+
     def close(self) -> None:
         pass
 
@@ -875,7 +881,15 @@ def scripted(
     monkeypatch.setattr(_batch, "time", clock)
     timing = Timing(poll=10.0, patience=100.0, grace=20.0, overrun=600.0)
     memory = getattr(request, "param", None)
-    batch = Batch(system, Recipe(("true",)), 4, tmp_path / "batch", timing=timing, memory=memory)
+    batch = Batch(
+        system,
+        Recipe(("true",)),
+        4,
+        tmp_path / "batch",
+        timing=timing,
+        memory=memory,
+        preflight=False,
+    )
     backend = _batch.BatchBackend("session", batch, None, {})  # type: ignore[arg-type]
     backend.own(OWNER)
     backend.open(Workspace("w", tmp_path / "run"))

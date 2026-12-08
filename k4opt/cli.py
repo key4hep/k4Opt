@@ -42,6 +42,8 @@ def main(
     out = stdout or sys.stdout
     err = stderr or sys.stderr
     args = build_parser().parse_args(argv)
+    # as it was given: what a command that starts itself again elsewhere runs again
+    args.argv = list(sys.argv[1:] if argv is None else argv)
     try:
         return int(args.func(args, out, err))
     except K4OptError as exc:

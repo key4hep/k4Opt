@@ -38,9 +38,14 @@ the SHA-256 the job file names.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
+import os
 import pickle
+import secrets
 import signal
+import socket
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -60,7 +65,7 @@ from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._worker import Session, SessionSpec
 from k4opt.execution.errors import RunError, UnfencedLossError
-from k4opt.jsonio import publish
+from k4opt.jsonio import publish, replace
 from k4opt.program import unobservable
 
 CLAIMED = 3
@@ -263,20 +268,112 @@ def probe(path: str, sha256: str) -> int:
     """Set up the session in the file ``path`` as a job's worker would, and say why it cannot run
     here, if it cannot: 0 if it can, 1 (and why, on standard error) if not, and
     :data:`UNOBSERVABLE` if its stages could not be observed as the session observes them."""
+    code, why = _probed(path, sha256)
+    if why is not None:
+        print(why, file=sys.stderr)
+    return code
+
+
+def _probed(path: str, sha256: str) -> tuple[int, str | None]:
+    """The status :func:`probe` ends with, and why it is not 0."""
     try:
         opened = Session.of(read_session(Path(path), sha256))
     except Exception as exc:
-        print(
-            str(exc) if isinstance(exc, K4OptError) else f"{type(exc).__name__}: {exc}",
-            file=sys.stderr,
-        )
-        return 1
+        return 1, str(exc) if isinstance(exc, K4OptError) else f"{type(exc).__name__}: {exc}"
     level = opened.context.observe
     why = unobservable(level)
     if why is not None:
-        print(f"stages cannot be observed at the {level} level: {why}", file=sys.stderr)
-        return UNOBSERVABLE
-    return 0
+        return UNOBSERVABLE, f"stages cannot be observed at the {level} level: {why}"
+    return 0, None
+
+
+_PREFLIGHT = (
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "from k4opt.execution.batch._job import preflight; sys.exit(preflight(sys.argv[2]))"
+)
+
+
+def preflight_command(request: Path) -> list[str]:
+    """The command that checks, where it runs, what the file ``request``
+    (:func:`write_preflight`) asks: as :func:`job_command` would run a job there."""
+    return [sys.executable, "-P", "-c", _PREFLIGHT, str(_HOME), str(request)]
+
+
+def write_preflight(
+    path: Path,
+    session: Path,
+    sha256: str,
+    read: Sequence[Path],
+    write: Path | None,
+    report: Path,
+) -> None:
+    """Write what a preflight job checks into the new file ``path``: that the session in
+    ``session`` (with ``sha256``) can run where the job does, that each of ``read`` is seen
+    there, and that files can be made in ``write`` as k4opt makes them (``None``: nowhere to
+    try); its answer goes to ``report``."""
+    asked = {
+        "session": str(session),
+        "sha256": sha256,
+        "read": [str(each) for each in read],
+        "write": None if write is None else str(write),
+        "report": str(report),
+    }
+    publish(path, json.dumps(asked) + "\n", private=True)
+
+
+def preflight(request: str) -> int:
+    """Check, where this runs, what the file ``request`` asks (:func:`write_preflight`), and
+    publish the answer where it says: the machine's name and each check that failed, in words.
+    0 if none did, 1 otherwise; an answer that cannot be written ends it with 1 too, said on
+    standard error (the job's log)."""
+    asked = json.loads(Path(request).read_text(encoding="utf-8"))
+    failed: list[str] = []
+    _, why = _probed(asked["session"], asked["sha256"])
+    if why is not None:
+        failed.append(why)
+    for root in asked["read"]:
+        try:
+            os.stat(root)
+            if os.path.isdir(root):
+                os.listdir(root)
+        except OSError as exc:
+            failed.append(f"{root} cannot be read here: {exc.strerror or exc}")
+    if asked["write"] is not None:
+        why = _unwritable(Path(asked["write"]))
+        if why is not None:
+            failed.append(why)
+    report = {"host": socket.gethostname(), "failed": failed}
+    for line in failed:
+        print(line, file=sys.stderr)
+    try:
+        publish(Path(asked["report"]), json.dumps(report) + "\n", private=True)
+    except OSError as exc:
+        print(f"the answer cannot be written to {asked['report']}: {exc}", file=sys.stderr)
+        return 1
+    return 1 if failed else 0
+
+
+def _unwritable(directory: Path) -> str | None:
+    """Why files cannot be made in ``directory`` as k4opt makes them, where this runs: created
+    exclusively (a second one refused), replaced, read back and removed. ``None`` if they can."""
+    scratch = directory / f".k4opt-preflight-{secrets.token_hex(8)}"
+    try:
+        publish(scratch, "first\n")
+        try:
+            publish(scratch, "second\n")
+        except FileExistsError:
+            pass
+        else:
+            return f"a file in {directory} was made twice here: it is not made exclusively"
+        replace(scratch, "replaced\n")
+        if scratch.read_text(encoding="utf-8") != "replaced\n":
+            return f"a file replaced in {directory} reads as another here"
+    except OSError as exc:
+        return f"{directory} cannot be written here: {exc.strerror or exc}"
+    finally:
+        with contextlib.suppress(OSError):
+            scratch.unlink()
+    return None
 
 
 def main(argv: Sequence[str]) -> int:

@@ -193,11 +193,14 @@ def _declaration(prepared: _Prepared, task: TaskId) -> Declaration:
 class Activity:
     """What runs at a moment of :meth:`~k4opt.execution.EvaluationSession.evaluate_each`: the
     ``candidates`` under way, and the ``busy`` of the ``capacity`` job slots their running tasks
-    hold (a simulation on several threads holds as many)."""
+    hold (a simulation on several threads holds as many). On a batch system, ``jobs`` says how
+    many of its jobs are ``queued``, ``running`` and ``held``, as the batch system last said
+    (``None`` where tasks run on this machine)."""
 
     candidates: int
     busy: int
     capacity: int
+    jobs: Mapping[str, int] | None = None
 
 
 type Check = Callable[[_Run, TaskOutcome | None, TaskResult], None]
@@ -299,7 +302,9 @@ def _drive(
 
     def tell() -> None:
         nonlocal told
-        now = Activity(len(runs), scheduler.busy, scheduler.capacity)
+        counts = getattr(backend, "counts", None)  # a batch system's alone
+        jobs = None if counts is None else FrozenMap(counts())
+        now = Activity(len(runs), scheduler.busy, scheduler.capacity, jobs)
         if activity is not None and now != told:
             told = now
             activity(now)

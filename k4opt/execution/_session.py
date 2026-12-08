@@ -66,6 +66,7 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
+from k4opt.execution.batch import Batch, Timing, _schedulers
 from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import (
     InfrastructureLossError,
@@ -438,10 +439,10 @@ class EvaluationSession:
         "_binding",
         "_context",
         "_dry_runs",
-        "_execution",
         "_inputs",
         "_open",
         "_owner",
+        "_placed",
         "_reuse",
         "_warnings",
     )
@@ -470,7 +471,7 @@ class EvaluationSession:
             observe=observe,
             local=baseline.software.local,
         )
-        self._execution = _where.recorded(workers)
+        self._placed = workers  # where its tasks run, which a record says as it is written
         self._open: Evaluations | None = None
         # who the session works for (:meth:`owned`), and over which run directories
         self._authority: Authority | None = None
@@ -484,6 +485,16 @@ class EvaluationSession:
             described = session_spec(
                 self._context, binding.evaluations, environment, baseline.software
             )
+            # before anything is written for them: what its jobs would not see, where they run
+            roots = [problem.root, problem.source.root]
+            files = [file for file, _ in baseline.files.values()]
+            unseen = (
+                workers.jobs.unreachable(_where.paths(workers, files, roots))
+                if isinstance(workers, Batch)
+                else []
+            )
+            if unseen:
+                raise RunError("; ".join(unseen))
             backend = self._backend = _where.started(workers, described, self._context, binding)
             weakref.finalize(self, backend.close)  # a backstop: close() stops the workers
 
@@ -592,7 +603,11 @@ class EvaluationSession:
             runs.close()
             raise
         # of how the session runs, or what it is given: no summary keeps these
-        crowded = _where.crowding(binding, where)
+        try:
+            crowded = [*_where.crowding(binding, where), *_where.fitting(binding, spec, where)]
+        except BaseException:
+            runs.close()
+            raise
         if supplied:
             crowded.append(
                 f"supplied {', '.join(sorted(task.label for task in supplied))}: each file is "
@@ -921,21 +936,72 @@ class EvaluationSession:
         return evaluations
 
     @contextlib.contextmanager
-    def owned(self, authority: Authority | None, owner: str) -> Iterator[None]:
+    def owned(
+        self,
+        authority: Authority | None,
+        owner: str,
+        *,
+        read: Collection[Path] = (),
+        write: Path | None = None,
+        status: Callable[[str], None] | None = None,
+    ) -> Iterator[None]:
         """Evaluate, while the context lasts, for ``owner`` (a study's id), under ``authority``
         (the study's lock, held): the one coordinator of the run directories below
         ``authority.directory``, which takes over one that a coordinator of this host that no
         longer runs left owned (:class:`~k4opt.execution._attempts.Owner`). Nothing else gives a
         session that right: a request ``again`` only evaluates into a directory an earlier
         evaluation left. Raises :class:`RunError` for an authority not held, or a session owned
-        already."""
+        already.
+
+        Before anything is evaluated, no job of the owner is left that this session does not
+        watch: on the batch system the session submits to, and, under an authority, on every one
+        its directory says the owner submitted to before (``schedulers.json``,
+        :mod:`k4opt.execution.batch._schedulers`), whatever the session runs on now. Then one
+        short job checks where the jobs run (:meth:`BatchBackend.preflight
+        <k4opt.execution.batch._backend.BatchBackend.preflight>`): that each of ``read`` is seen
+        there and files can be made in ``write``, besides the session's own paths. ``status`` is
+        told what is waited for. :class:`RunError` if a batch system cannot be cleaned, or its
+        machines could not run the jobs: nothing is evaluated then."""
         if authority is not None and not authority.held:
             raise RunError(f"{authority.directory} is not held: the session cannot own it")
         if self._owner is not None:
             raise RunError("the session is owned already")
         batch = self._backend if isinstance(self._backend, BatchBackend) else None
+        kept = None if authority is None else authority.directory  # where its schedulers are
+        timing = Timing() if batch is None else batch.timing
         if batch is not None:  # the jobs a dead coordinator of the owner left: removed first
+            self._unseen([*read, *([] if write is None else [write])])
             batch.own(owner)
+
+        def cleared() -> None:
+            """No job of the owner is left on the session's batch system: said, if kept."""
+            if batch is not None and kept is not None:
+                with contextlib.suppress(OSError):  # still active: cleaned again next time
+                    _schedulers.mark(kept, batch.where, "cleared")
+
+        try:
+            if kept is not None:
+                _schedulers.clean(
+                    kept, owner, None if batch is None else batch.where, timing, status
+                )
+                if batch is not None:
+                    try:  # before the first job is submitted there
+                        _schedulers.mark(kept, batch.where, "active")
+                    except OSError as exc:
+                        raise RunError(
+                            f"cannot write in {kept}, which must say where the study's jobs "
+                            f"are before any is submitted: {exc.strerror or exc}"
+                        ) from None
+            if batch is not None:
+                batch.preflight(read, write, status)
+        except BaseException as stopped:
+            if batch is not None:
+                try:
+                    batch.disown()
+                    cleared()
+                except Exception as exc:
+                    stopped.add_note(f"and {exc}")
+            raise
         self._authority, self._owner = authority, owner
         try:
             yield
@@ -943,14 +1009,36 @@ class EvaluationSession:
             if batch is not None:
                 try:
                     batch.disown()
+                    cleared()
                 except Exception as exc:  # what stopped it is what is said, with this
                     stopped.add_note(f"and {exc}")
             raise
         else:
             if batch is not None:  # every job of the owner removed before its lock is released
                 batch.disown()
+                cleared()
         finally:
             self._authority = self._owner = None
+
+    @property
+    def _execution(self) -> Mapping[str, Json]:
+        """What a record says of how its tasks ran, as it is now: a batch system's manager may
+        learn its scheduler's name only once it asked it something."""
+        return _where.recorded(self._placed)
+
+    def check_output(self, output: str | os.PathLike[str]) -> None:
+        """Raise :class:`RunError` unless ``output`` can be a candidate's own new run directory,
+        as :meth:`evaluate` checks it: for a caller that has something to wait for before it
+        evaluates (a batch system's check of where its jobs run), and would not wait in vain."""
+        _check_output(Path(os.path.abspath(Path(output).expanduser())), [])
+
+    def _unseen(self, paths: Collection[Path]) -> None:
+        """Raise :class:`RunError` if the machines that run the session's jobs would not see one
+        of ``paths``, as far as this machine can tell."""
+        assert isinstance(self._backend, BatchBackend)
+        unseen = self._backend.unreachable(paths)
+        if unseen:
+            raise RunError("; ".join(unseen))
 
     def close(self) -> None:
         """Stop whatever an open :meth:`evaluate_each` still runs, and the session's worker

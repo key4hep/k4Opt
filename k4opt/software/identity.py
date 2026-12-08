@@ -73,6 +73,11 @@ IGNORED = (
     "GIT_EDITOR",
     "GIT_ASKPASS",
     "PYTEST_*",
+    # how a terminal is drawn on, and what a k4opt started under a profile's recipe is told
+    # (k4opt.execution._restart): a coordinator's alone, which no task reads
+    "NO_COLOR",
+    "K4OPT_UNDER_RECIPE",
+    "K4OPT_PROFILES",
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",
     "CPPYY_NO_ROOT_FILTER",

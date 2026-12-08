@@ -97,14 +97,9 @@ def _hits(run: Path, stage: dict[str, Any]) -> list[list[Any]]:
     return [sorted((hit.getCellID(), hit.getEnergy()) for hit in hits) for hits in events]
 
 
-def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
-    study: Path, jobs: FakeJobs, tmp_path: Path
-) -> None:
-    here, there = tmp_path / "here", tmp_path / "there"
-    optimize(study, here, workers=2)
-    timing = Timing(poll=1.0, patience=120.0, grace=20.0, overrun=600.0)
-    batch = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=timing)
-    optimize(study, there, workers=batch)
+def same_study(here: Path, there: Path, system: str, capacity: int) -> None:
+    """Assert that the study in ``there``, run as jobs of the batch system named ``system``
+    (``capacity`` at once), is the one two local workers ran in ``here``, at levels A to D."""
     local, remote = load_results(here), load_results(there)
     documents = [json.loads((output / "study.json").read_text()) for output in (here, there)]
     # A: what was evaluated: the study, its candidates, the software and each stage's signature
@@ -138,8 +133,8 @@ def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
         execution = b["environment"]["observed"]["execution"]
         assert (execution["backend"], execution["jobs"], execution["capacity"]) == (
             "batch",
-            "fake",
-            2,
+            system,
+            capacity,
         )
         assert stages[1]["ran"]["job"] and stages[1]["ran"]["host"]
         assert "job" not in stages[0]["ran"] and "lost" not in stages[1]
@@ -148,6 +143,53 @@ def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
     ]
     assert [t.objectives for t in local.trials] == [t.objectives for t in remote.trials]
     assert local.pareto == remote.pareto
+
+
+def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
+    study: Path, jobs: FakeJobs, tmp_path: Path
+) -> None:
+    here, there = tmp_path / "here", tmp_path / "there"
+    optimize(study, here, workers=2)
+    timing = Timing(poll=1.0, patience=120.0, grace=20.0, overrun=600.0)
+    batch = Batch(
+        jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=timing, preflight=False
+    )
+    optimize(study, there, workers=batch)
+    same_study(here, there, "fake", 2)
     # every simulation ran as a job that ended, in an environment no node variable reached
     simulated = [request for request in jobs.submitted if request.tags.task.endswith("simulation")]
     assert len(simulated) == len(SIZES) and not jobs.live() and not jobs.poisoned.exists()
+
+
+@pytest.mark.htcondor
+def test_a_cld_study_run_on_htcondor_is_the_study_its_workers_run(
+    study: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The same comparison with real HTCondor jobs, through the command line (``--on``), which
+    starts k4opt again in the profile's environment. Opt-in: ``K4OPT_HTCONDOR_PROFILE`` names a
+    batch profile of the user's profiles file, and ``K4OPT_HTCONDOR_DIR`` a directory on a
+    shared filesystem for the workspace and the two studies; this checkout and its Python
+    environment must be on one too. Run with ``-m "integration and htcondor"``."""
+    import subprocess
+    import sys
+    import uuid
+
+    profile, shared = os.environ.get("K4OPT_HTCONDOR_PROFILE"), os.environ.get("K4OPT_HTCONDOR_DIR")
+    if not profile or not shared:
+        pytest.skip("K4OPT_HTCONDOR_PROFILE and K4OPT_HTCONDOR_DIR are required")
+    root = Path(shared) / f"k4opt-test-{uuid.uuid4().hex[:8]}"
+    workspace = copy_workspace(root / "workspace")
+    shutil.copy(study, workspace / "studies" / study.name)
+    there_study = workspace / "studies" / study.name
+    here, there = root / "here", root / "there"
+    optimize(there_study, here, workers=2)
+    command = [sys.executable, "-m", "k4opt", "optimize", str(there_study), "--on", profile]
+    done = subprocess.run(
+        [*command, "--jobs", "2", "--output", str(there)], cwd=workspace, check=False
+    )
+    assert done.returncode == 0
+    same_study(here, there, "htcondor", 2)
+    summary = summaries(there)[0]
+    where = summary["environment"]["observed"]["execution"]["where"]
+    assert where["kind"] == "htcondor" and where["schedd"]
+    assert summary["environment"]["observed"]["execution"]["profile"] == profile

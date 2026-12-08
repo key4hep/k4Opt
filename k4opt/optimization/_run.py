@@ -18,19 +18,17 @@ from __future__ import annotations
 
 import contextlib
 import os
-import signal
-import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import FrameType
 from typing import Any, Literal
 
 from k4opt.errors import ConfigError, make_dirs
 from k4opt.execution import Activity, EvaluationSession, Implementations
-from k4opt.execution.batch import Batch
+from k4opt.execution.batch import SCHEDULERS_NAME, Batch
 from k4opt.frozen import same_json
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
+from k4opt.optimization._evaluate import terminate_as_interrupt
 from k4opt.optimization._identity import (
     differences,
     digest,
@@ -62,24 +60,6 @@ from k4opt.program import Observation
 from k4opt.workspace import check_belongs
 
 type Watch = Callable[[Activity], None]
-
-
-@contextlib.contextmanager
-def _terminate_as_interrupt() -> Iterator[None]:
-    """SIGTERM (a batch system ending the job) stops the study as Ctrl-C does, so the trial is
-    closed and the lock removed; in the main thread only, where signals are handled."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def interrupt(signum: int, frame: FrameType | None) -> None:
-        raise KeyboardInterrupt(f"signal {signum}")
-
-    previous = signal.signal(signal.SIGTERM, interrupt)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)
 
 
 def _run_trials(tree: Tree, session: EvaluationSession, activity: Watch | None = None) -> None:
@@ -175,6 +155,7 @@ def optimize(
     warn: Warn,
     progress: Progress,
     activity: Watch | None = None,
+    status: Callable[[str], None] | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     implementations: Implementations = (),
@@ -223,6 +204,7 @@ def optimize(
             warn=warn,
             progress=progress,
             activity=activity,
+            status=status,
         )
 
 
@@ -265,6 +247,7 @@ def _run_study(
     warn: Warn,
     progress: Progress,
     activity: Watch | None,
+    status: Callable[[str], None] | None = None,
 ) -> StudyResults:
     # everything that can be checked before a file is created
     session.check_limits()  # the problem's time limits can be kept where the trials run
@@ -303,7 +286,7 @@ def _run_study(
         chosen = node_record(level, scope, custom)
         document = new_document(scope, identity, chosen)
         total = _total(trials, study)  # before anything is created
-        _refuse_used(directory)
+        _refuse_used(directory, SCHEDULERS_NAME)
         if custom is not None:  # made before anything is created: a bad setting creates nothing
             made = open_strategy(chosen, scope, study=document["id"], custom=custom)
         try:
@@ -315,12 +298,23 @@ def _run_study(
         check_resume(document, identity, scope, _silent, customs)  # warned of at the top
 
     # the lock first: the session owns the study's run directories and batch jobs under it
-    with _terminate_as_interrupt(), Lock(directory) as lock, session.owned(lock, document["id"]):
+    with contextlib.ExitStack() as held:
+        held.enter_context(terminate_as_interrupt())
+        lock = held.enter_context(Lock(directory))
+        # what refuses the study, before the session owns it: a batch system is asked nothing
+        # for a study that does not start
         if resume:
             check_resume(document, identity, scope, warn, customs)
             recorded_scope(document)  # it holds together, and names its study and strategy
         else:
-            _refuse_used(directory, LOCK_NAME)  # again, now that no one else can start here
+            # again, now that no one else can start here; what a start that came to nothing
+            # left of where its jobs were is no study
+            _refuse_used(directory, LOCK_NAME, SCHEDULERS_NAME)
+        roots = [root for root in (study.problem_root, study.root) if root is not None]
+        held.enter_context(
+            session.owned(lock, document["id"], read=roots, write=directory, status=status)
+        )
+        if not resume:
             write_study(directory, document)
         keeper = Keeper(directory, warn)
         tree = Tree(

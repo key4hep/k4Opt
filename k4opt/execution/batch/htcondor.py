@@ -344,6 +344,15 @@ class HTCondorJobs:
 
         return local_paths(paths)
 
+    def longer(self, seconds: float) -> str | None:
+        if self.settings.flavour is None:
+            return f"give the profile a longer one (htcondor: max_runtime: {math.ceil(seconds)})"
+        fits = [name for name, most in FLAVOURS.items() if most >= seconds]
+        if not fits:
+            longest = max(FLAVOURS, key=FLAVOURS.__getitem__)
+            return f"no flavour allows that much ({longest}: {FLAVOURS[longest]} s)"
+        return f"choose a longer one in the profile (htcondor: flavour: {fits[0]})"
+
     # the batch system's calls
 
     def submit(self, request: JobRequest) -> str:
@@ -403,10 +412,20 @@ class HTCondorJobs:
             description["request_disk"] = str(math.ceil(request.disk / 1024))  # KiB
         if settings.credential:
             description["MY.SendCredential"] = "true"
-        if settings.flavour is not None:
-            description["MY.JobFlavour"] = quoted(settings.flavour)
-        if settings.max_runtime is not None:
-            description["MY.MaxRuntime"] = str(settings.max_runtime)
+        flavour, max_runtime = settings.flavour, settings.max_runtime
+        if request.runtime is not None:
+            # a job known to be short asks for no more: where run times are flavours, the
+            # shortest that holds it, never a longer one than the settings give
+            needed = math.ceil(request.runtime)
+            if flavour is not None:
+                fits = [name for name, most in FLAVOURS.items() if most >= needed]
+                flavour = min([*fits[:1], flavour], key=FLAVOURS.__getitem__)
+            else:
+                max_runtime = needed if max_runtime is None else min(max_runtime, needed)
+        if flavour is not None:
+            description["MY.JobFlavour"] = quoted(flavour)
+        if max_runtime is not None:
+            description["MY.MaxRuntime"] = str(max_runtime)
         for key, value in extras(settings.submit).items():
             if key == "requirements" and "requirements" in description:
                 value = f"({description['requirements']}) && ({value})"

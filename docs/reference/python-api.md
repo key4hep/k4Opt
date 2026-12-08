@@ -13,11 +13,17 @@ results = optimize(study, "runs/cell-size-scan", workers=4)
 results.pareto  # trial numbers on the Pareto front
 ```
 
-`optimize(study, output, *, trials=None, workers="inline", resume=False, reuse=(),
+`optimize(study, output, *, trials=None, workers=None, on=None, jobs=None, resume=False, reuse=(),
 implementations=(), warn=None, progress=None)`: `study` is a `StudySpec` or a path;
 `implementations` gives evaluator classes defined in a notebook (`{"calo.photon": CaloPhoton}`);
 `progress` is called with each `TrialResult` as it ends. `evaluate(study, output, *, values=None,
-replicate=0, workers="inline")` evaluates the single candidate of a study without `optimization`.
+replicate=0, workers=None, on=None, jobs=None)` evaluates the single candidate of a study without
+`optimization`.
+
+`workers` is a number, `"auto"` or `"inline"` (the default). `on` names an
+[execution profile](profiles.md) instead, with `jobs` at once for a batch profile. For a batch
+profile, start Python in the environment the profile sets up: the command line does that by
+itself, the Python API does not.
 
 ## Read results
 

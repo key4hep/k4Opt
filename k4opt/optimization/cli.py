@@ -2,10 +2,12 @@
 ``k4opt explain`` and ``k4opt study``.
 
     k4opt evaluate STUDY [--param NAME=VALUE ...] [--evaluator BINDING=FILE.py:Class ...]
-        [--input SAMPLE/STAGE=FILE ...] [--replicate N] [--reuse DIR] [--workers N|auto|inline]
-        [--observe files|libraries|none] (--output DIR | --dry-run)
+        [--input SAMPLE/STAGE=FILE ...] [--replicate N] [--reuse DIR] [--on PROFILE]
+        [--workers N|auto|inline] [--jobs N] [--observe files|libraries|none]
+        (--output DIR | --dry-run)
     k4opt optimize STUDY --output DIR [--trials N] [--evaluator BINDING=FILE.py:Class ...]
-        [--resume] [--reuse DIR] [--workers N|auto|inline] [--observe files|libraries|none]
+        [--resume] [--reuse DIR] [--on PROFILE] [--workers N|auto|inline] [--jobs N]
+        [--observe files|libraries|none]
     k4opt explain STUDY|PROBLEM [--trials N]
     k4opt study show DIR [--needs]
     k4opt study trial DIR NUMBER
@@ -37,7 +39,7 @@ from typing import TextIO
 
 from k4opt.evaluation import CandidateRejected, Status
 from k4opt.execution import Rejected
-from k4opt.execution.cli import evaluator_class, given_classes, workers
+from k4opt.execution.cli import add_placement, evaluator_reference, given_classes, placed
 from k4opt.optimization import (
     OptimizationError,
     StudyResults,
@@ -101,7 +103,7 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         action="append",
         default=[],
         metavar="BINDING=FILE.py:Class",
-        type=evaluator_class,
+        type=evaluator_reference,
         help=(
             "the class of an evaluator binding the problem names no implementation for; FILE is "
             "relative to the current directory (repeatable)"
@@ -146,15 +148,7 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         metavar="DIR",
         help="a run or a study whose identical stages this candidate reuses (repeatable)",
     )
-    evaluate.add_argument(
-        "--workers",
-        type=workers,
-        metavar="N|auto|inline",
-        help=(
-            "run up to N tasks at once, in worker processes; 'auto': one per usable core "
-            "(default inline: one after another, in this process)"
-        ),
-    )
+    add_placement(evaluate, "default inline")
     evaluate.add_argument(
         "--observe",
         choices=OBSERVATIONS,
@@ -214,7 +208,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         action="append",
         default=[],
         metavar="BINDING=FILE.py:Class",
-        type=evaluator_class,
+        type=evaluator_reference,
         help=(
             "the class of an evaluator binding whose entry in the problem names no "
             "implementation, as for k4opt evaluate (repeatable)"
@@ -235,16 +229,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         metavar="DIR",
         help="a run or a study whose identical stages the trials reuse (repeatable)",
     )
-    parser.add_argument(
-        "--workers",
-        type=workers,
-        default=1,
-        metavar="N|auto|inline",
-        help=(
-            "run up to N tasks at once, of one trial or several; 'auto': one per usable core; "
-            "'inline': in this process, to debug (default 1)"
-        ),
-    )
+    add_placement(parser, "default 1; tasks of one trial or of several")
     parser.add_argument(
         "--observe",
         choices=OBSERVATIONS,
@@ -347,6 +332,7 @@ def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
 
 
 def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    where = placed(args, 1)  # first: on a batch profile, the rest runs where its software is
     implementations = given_classes(args.evaluator)
     study = load_study(args.study)
     if not study.optimizes:  # before anything is planned
@@ -369,12 +355,13 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 trials=args.trials,
                 implementations=implementations,
                 resume=args.resume,
-                workers=args.workers,
+                workers=where,
                 reuse=args.reuse,
                 observe=args.observe,
                 warn=progress.warning,
                 progress=progress.trial,
                 activity=progress.activity,
+                status=progress.status,
             )
     except KeyboardInterrupt:
         print(
@@ -450,7 +437,9 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if (args.output is None) != args.dry_run:
         print("k4opt evaluate: give exactly one of --output DIR and --dry-run", file=err)
         return 2
-    told = [name for name in ("workers", "observe") if getattr(args, name) is not None]
+    told = [
+        name for name in ("on", "workers", "jobs", "observe") if getattr(args, name) is not None
+    ]
     if args.dry_run and told:
         print(
             f"k4opt evaluate: --{told[0]} says how a candidate runs, and --dry-run runs none; "
@@ -458,6 +447,7 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
         return 2
+    where = None if args.dry_run else placed(args, "inline")
     implementations = given_classes(args.evaluator)
     study = _evaluated(args.study)
     values = parse_candidate(study.problem, args.param)
@@ -477,18 +467,23 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             return 1
         render_preview(shown, out)
         return 0
-    outcome = evaluate(
-        study,
-        args.output,
-        values=values,
-        implementations=implementations,
-        inputs=inputs,
-        workers="inline" if args.workers is None else args.workers,
-        reuse=args.reuse,
-        observe=args.observe or "files",
-        warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
-        replicate=args.replicate,
-    )
+    try:
+        outcome = evaluate(
+            study,
+            args.output,
+            values=values,
+            implementations=implementations,
+            inputs=inputs,
+            workers=where,
+            reuse=args.reuse,
+            observe=args.observe or "files",
+            warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
+            status=lambda message: print(f"k4opt: {message}", file=err, flush=True),
+            replicate=args.replicate,
+        )
+    except KeyboardInterrupt:
+        print(f"k4opt: interrupted; {args.output} holds no record of the candidate", file=err)
+        return 1
     if isinstance(outcome, Rejected):
         print(f"k4opt: candidate {outcome}; nothing was created", file=err)
         return 1

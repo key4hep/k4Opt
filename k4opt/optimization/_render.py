@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import TracebackType
 from typing import Any, TextIO
 
@@ -148,6 +148,7 @@ class Progress:
         self.ended = 0  # new trials that ended
         self.running = 0  # trials under way, as the last activity said
         self.busy, self.capacity = 0, 1  # slots
+        self.jobs: Mapping[str, int] | None = None  # a batch system's jobs, by state
         self._style = Style(color)
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -195,10 +196,16 @@ class Progress:
         with self._lock:
             self.running, self.busy = activity.candidates, activity.busy
             self.capacity = activity.capacity
+            self.jobs = activity.jobs
 
     def warning(self, message: str) -> None:
         with self._lock:
             self._print(f"k4opt: warning: {printable(message)}", self.err)
+
+    def status(self, message: str) -> None:
+        """Print what the study waits for before its trials run."""
+        with self._lock:
+            self._print(f"k4opt: {printable(message)}", self.err)
 
     @property
     def per_trial(self) -> float | None:
@@ -256,7 +263,14 @@ class Progress:
         if self._ended is None:
             left = "--:-- left" if self.left is None else f"~{_duration(self.left)} left"
             parts.append((7, left, style.bold(left)))
-        if self.capacity > 1:
+        if self.jobs is not None:  # on a batch system: its jobs, by what the system says of them
+            running = f"{self.running} trials running"
+            parts.append((5, running, style.cyan(running)))
+            states = ", ".join(
+                f"{count} {state}" for state, count in self.jobs.items() if count or state != "held"
+            )
+            parts.append((4, f"jobs: {states}", style.dim(f"jobs: {states}")))
+        elif self.capacity > 1:
             running = f"{self.running} running"
             parts.append((5, running, style.cyan(running)))
             slots = f"{self.busy}/{self.capacity} slots"
