@@ -428,3 +428,19 @@ def test_a_k4opt_started_again_reads_what_was_settled_and_settles_nothing(
     with pytest.raises(ProfileError, match="is not the one this k4opt was started under"):
         cli.placed(args, 1)
     assert profile_named("condor", tmp_path / "none.yaml").source == "built in"
+
+
+def test_a_directory_that_cannot_be_written_says_why_and_on_afs_what_to_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # without an AFS token, a Kerberos ticket alone leaves AFS unwritable: that ended in a
+    # traceback after the code was copied
+    def refused(self: Path, *args: Any, **more: Any) -> None:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", refused)
+    with pytest.raises(RunError, match="run kinit and then aklog"):
+        _placement.writable(Path("/afs/cern.ch/user/s/someone/.cache/k4opt/htcondor/sessions"))
+    with pytest.raises(RunError, match="cannot be written: Permission denied") as raised:
+        _placement.write_launch({}, tmp_path / "elsewhere")
+    assert "aklog" not in str(raised.value)

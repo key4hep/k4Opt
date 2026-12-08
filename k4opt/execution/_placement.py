@@ -194,23 +194,40 @@ def container() -> str | None:
     return None
 
 
+_PROBE = (
+    "import importlib.util, sys\n"
+    "if importlib.util.find_spec('htcondor2') is None: sys.exit(3)\n"
+    "import htcondor2\n"
+)
+
+
 def check_submitter(python: str) -> None:
-    """Raise :class:`RunError` unless ``python`` has HTCondor's bindings here: asked before
-    anything else is, since nothing can be submitted without them. A shell inside a container is
-    the usual reason, and is said."""
+    """Raise :class:`RunError` unless HTCondor can be used from here with ``python``: asked
+    before anything else is, since nothing can be submitted otherwise. Says which it is: no
+    bindings (the usual reason is a shell inside a container), or bindings that cannot read
+    HTCondor's configuration, which at CERN needs a valid Kerberos ticket."""
     try:
         done = subprocess.run(
-            [python, "-I", "-c", "import htcondor2"],
+            [python, "-I", "-c", _PROBE],
             stdin=subprocess.DEVNULL,
             capture_output=True,
+            text=True,
             timeout=60,
             check=False,
         )
-        missing = done.returncode != 0
-    except (OSError, subprocess.TimeoutExpired):
-        missing = True
-    if not missing:
+        code, said = done.returncode, done.stderr.strip().splitlines()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        code, said = 3, [str(exc)]
+    if code == 0:
         return
+    if code != 3:  # the bindings are there, and could not be loaded
+        why = next((line.strip() for line in said if "ERROR" in line), said[-1] if said else "")
+        ticket = (
+            "; you have no valid Kerberos ticket (klist): run kinit, then start k4opt again"
+            if _no_ticket()
+            else ""
+        )
+        raise RunError(f"HTCondor cannot be used from here: {why or 'it did not say why'}{ticket}")
     inside = container()
     if inside is not None:
         raise RunError(
@@ -223,6 +240,15 @@ def check_submitter(python: str) -> None:
         "(htcondor2); start k4opt on a machine that submits to HTCondor (at CERN: lxplus), or "
         "name the Python that has them in a profile (htcondor: {python: ...})"
     )
+
+
+def _no_ticket() -> bool:
+    """Whether Kerberos is used here and holds no valid ticket (``klist -s``); ``False`` where
+    there is no Kerberos to ask."""
+    try:
+        return subprocess.run(["klist", "-s"], check=False, timeout=30).returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 # --- how long a job may run
@@ -413,11 +439,34 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
 
 def write_launch(launch: Mapping[str, Any], directory: Path) -> Path:
     """Write ``launch`` into a new file of ``directory`` (what the profile's sessions give their
-    jobs), readable by its owner alone; its path."""
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    jobs), readable by its owner alone; its path. Raises :class:`RunError` if it cannot be
+    written (:func:`writable` says why)."""
+    writable(directory)
     path = directory / f"launch-{secrets.token_hex(8)}.json"
-    publish(path, json.dumps(launch, indent=1, sort_keys=True) + "\n", private=True)
+    try:
+        publish(path, json.dumps(launch, indent=1, sort_keys=True) + "\n", private=True)
+    except OSError as exc:
+        raise RunError(_unwritable(directory, exc)) from None
     return path
+
+
+def writable(directory: Path) -> None:
+    """Make ``directory`` (where k4opt and HTCondor keep what they write of the jobs), or raise
+    :class:`RunError` saying why it cannot be: on AFS, most often a missing token."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise RunError(_unwritable(directory, exc)) from None
+
+
+def _unwritable(directory: Path, error: OSError) -> str:
+    said = f"{directory} cannot be written: {error.strerror or error}"
+    if str(directory).startswith("/afs/") and isinstance(error, PermissionError):
+        said += (
+            "; writing to AFS needs an AFS token as well as a Kerberos ticket (tokens shows "
+            "none?): run kinit and then aklog, and start k4opt again"
+        )
+    return said
 
 
 def read_launch(path: Path) -> dict[str, Any] | None:

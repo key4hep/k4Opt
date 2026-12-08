@@ -131,8 +131,17 @@ def placed(
             f"profile {profile.name!r} does not say how many jobs to submit at once; give "
             "jobs: in the profile, or --jobs"
         )
-    # before anything is asked or copied: whether jobs can be submitted from here at all
+    # before anything is asked or copied: whether jobs can be submitted from here at all, and
+    # where what is kept of them goes can be written
     _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
+    unreachable = _unreachable(profile)
+    early = profile
+    if not profile.environment or "directory" not in (profile.htcondor or {}):
+        early = _placement.settled(profile, unreachable=unreachable)
+    unseen = unreachable([_placement.directory_of(early)])
+    if unseen:
+        raise RunError("; ".join(unseen))
+    _placement.writable(_placement.directory_of(early))
     unreachable = _unreachable(profile)
     output = Path(os.path.abspath(Path(args.output).expanduser()))
     recorded = (

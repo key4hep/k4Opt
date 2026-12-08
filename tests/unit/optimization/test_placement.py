@@ -527,13 +527,35 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     monkeypatch.delenv("APPTAINER_CONTAINER", raising=False)
     monkeypatch.delenv("SINGULARITY_CONTAINER", raising=False)
     _placement.check_submitter("/bin/true")
+    bare = tmp_path / "bare-python"
+    bare.write_text("#!/bin/sh\nexit 3\n")
+    bare.chmod(0o755)
     with pytest.raises(RunError, match=r"has no HTCondor bindings .*at CERN: lxplus"):
-        _placement.check_submitter("/bin/false")
+        _placement.check_submitter(str(bare))
     with pytest.raises(RunError, match="has no HTCondor bindings"):
         _placement.check_submitter(str(tmp_path / "no-python"))
+    # bindings that are there and cannot be loaded are not "no bindings": at CERN HTCondor's
+    # configuration is read with a Kerberos ticket, and without one that was said as if the
+    # machine could not submit at all
+    broken = tmp_path / "python"
+    broken.write_text(
+        "#!/bin/sh\necho '2026/12/08 ERROR: Unauthorized 401 - do you have authentication "
+        "tokens?' >&2\necho 'Configuration Error Line 0' >&2\nexit 1\n"
+    )
+    broken.chmod(0o755)
+    monkeypatch.setattr(_placement, "_no_ticket", lambda: True)
+    with pytest.raises(RunError) as raised:
+        _placement.check_submitter(str(broken))
+    assert "HTCondor cannot be used from here" in str(raised.value)
+    assert "Unauthorized 401" in str(raised.value) and "run kinit" in str(raised.value)
+    assert "no HTCondor bindings" not in str(raised.value)
+    monkeypatch.setattr(_placement, "_no_ticket", lambda: False)
+    with pytest.raises(RunError, match="Unauthorized 401") as raised:
+        _placement.check_submitter(str(broken))
+    assert "kinit" not in str(raised.value)
     monkeypatch.setenv("APPTAINER_CONTAINER", "/cvmfs/unpacked.cern.ch/some/image")
     with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*leave the container"):
-        _placement.check_submitter("/bin/false")
+        _placement.check_submitter(str(bare))
     _placement.check_submitter("/bin/true")  # a container that can submit is none of its concern
     # the command says it first: no question, nothing copied
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
