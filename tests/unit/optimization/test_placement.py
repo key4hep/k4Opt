@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from k4opt.cli import main
-from k4opt.execution import RunOutcome, _restart
+from k4opt.execution import RunError, RunOutcome, _placement, _restart
 from k4opt.execution.batch import Batch, Timing, htcondor
 from k4opt.execution.batch.htcondor import HTCondorJobs
 from k4opt.execution.profiles import PROFILES, SCHEMA_VERSION
@@ -51,6 +51,7 @@ def profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(htcondor, "_user", lambda: "someone")
     # a test's directories are this machine's own: here they stand for shared ones
     monkeypatch.setattr(HTCondorJobs, "unreachable", lambda self, paths: [])
+    monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     return path
 
 
@@ -272,7 +273,7 @@ def test_an_interrupted_evaluation_leaves_no_job_behind(
 def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """No profiles file; a shell with a stack set up, whose home and workspace (below
     ``tmp_path/local``) are disks of this machine, and a home the jobs have; its path."""
-    from k4opt.execution import _placement, _snapshot
+    from k4opt.execution import _snapshot
 
     local, shared = tmp_path / "local", tmp_path / "shared"
     home = shared / "afs" / "s" / "someone"
@@ -291,6 +292,7 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     monkeypatch.setattr(_placement, "HOMES", (str(shared / "afs" / "{initial}" / "{user}"),))
     monkeypatch.setattr(_placement, "local_python", lambda: [local / "venv"])
+    monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     monkeypatch.setattr(
         _snapshot, "python_files", lambda: {"k4opt/__init__.py": Path(_snapshot.__file__)}
     )
@@ -515,3 +517,32 @@ def test_every_option_of_a_command_is_given_again_as_it_was_read(command: str) -
     assert vars(again) == vars(given)
     bare = [command, "s.yaml", "--output", "o"]
     assert argv_of(parser.parse_args(bare)) == [command, "s.yaml", "--output=o"]
+
+
+def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # inside a container there are no HTCondor bindings, and EOS is often not mounted: the run
+    # time was asked for and the output then refused as "on a disk of this machine"
+    monkeypatch.delenv("APPTAINER_CONTAINER", raising=False)
+    monkeypatch.delenv("SINGULARITY_CONTAINER", raising=False)
+    _placement.check_submitter("/bin/true")
+    with pytest.raises(RunError, match=r"has no HTCondor bindings .*at CERN: lxplus"):
+        _placement.check_submitter("/bin/false")
+    with pytest.raises(RunError, match="has no HTCondor bindings"):
+        _placement.check_submitter(str(tmp_path / "no-python"))
+    monkeypatch.setenv("APPTAINER_CONTAINER", "/cvmfs/unpacked.cern.ch/some/image")
+    with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*leave the container"):
+        _placement.check_submitter("/bin/false")
+    _placement.check_submitter("/bin/true")  # a container that can submit is none of its concern
+    # the command says it first: no question, nothing copied
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv(PROFILES, raising=False)
+    monkeypatch.delenv(_restart.UNDER, raising=False)
+    monkeypatch.setattr(_placement, "check_submitter", lambda python: _placement_refused())
+    code, err = run("optimize", "s.yaml", "--output", str(tmp_path / "s"), "--on", "condor")
+    assert code == 1 and "inside a container" in err and "How long" not in err
+
+
+def _placement_refused() -> None:
+    raise RunError("this shell runs inside a container (Apptainer)")

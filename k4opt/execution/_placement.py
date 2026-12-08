@@ -30,6 +30,7 @@ import os
 import pwd
 import secrets
 import shlex
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -48,6 +49,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
+from k4opt.terminal import Style, color
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -177,46 +179,122 @@ def derived_environment(home: Path | None, python: str | None, root: Path | None
     return lines
 
 
+# --- where jobs are submitted from
+
+
+def container() -> str | None:
+    """The name of the container this process runs in, if its environment says it runs in one
+    (Apptainer, Singularity)."""
+    for kind, name in (
+        ("Apptainer", "APPTAINER_CONTAINER"),
+        ("Singularity", "SINGULARITY_CONTAINER"),
+    ):
+        if os.environ.get(name):
+            return kind
+    return None
+
+
+def check_submitter(python: str) -> None:
+    """Raise :class:`RunError` unless ``python`` has HTCondor's bindings here: asked before
+    anything else is, since nothing can be submitted without them. A shell inside a container is
+    the usual reason, and is said."""
+    try:
+        done = subprocess.run(
+            [python, "-I", "-c", "import htcondor2"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        missing = done.returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        missing = True
+    if not missing:
+        return
+    inside = container()
+    if inside is not None:
+        raise RunError(
+            f"this shell runs inside a container ({inside}), from which HTCondor jobs cannot be "
+            f"submitted ({python} has no HTCondor bindings there, and EOS and AFS may not be "
+            "mounted); leave the container and start k4opt on the machine itself"
+        )
+    raise RunError(
+        f"HTCondor jobs cannot be submitted from here: {python} has no HTCondor bindings "
+        "(htcondor2); start k4opt on a machine that submits to HTCondor (at CERN: lxplus), or "
+        "name the Python that has them in a profile (htcondor: {python: ...})"
+    )
+
+
 # --- how long a job may run
 
 
 def asked_runtime(stdin: TextIO, err: TextIO) -> int:
-    """How long one job may run, in seconds, as the person at the terminal chooses it. Raises
-    :class:`~k4opt.execution.profiles.ProfileError` without a terminal to ask at: the option
-    says it then."""
-    listed = "   ".join(f"{index}) {duration(seconds)}" for index, seconds in enumerate(CHOICES, 1))
+    """How long one job may run, in seconds, as the person at the terminal chooses it from a
+    short list (or types it). Raises :class:`~k4opt.execution.profiles.ProfileError` without a
+    terminal to ask at: the option says it then."""
     if not (stdin.isatty() and err.isatty()):
         raise ProfileError(
             "say how long one job may run: --runtime with a duration such as "
             f"{', '.join(_option(seconds) for seconds in CHOICES)} (a task that needs longer is "
             "stopped, and the study with it)"
         )
-    print(
-        "How long may one job run? A simulation or evaluation that needs longer is stopped,\n"
-        f"and the study with it.\n  {listed}",
-        file=err,
-    )
+    style = Style(color(err))
+    width = max(len(duration(seconds)) for seconds in CHOICES)
+    lines = [
+        "",
+        f"  {style.cyan('?')} {style.bold('How long may one job run?')}",
+        "    " + style.dim("A simulation or evaluation that needs longer is stopped,"),
+        "    " + style.dim("and the study with it."),
+        "",
+    ]
+    for index, seconds in enumerate(CHOICES, 1):
+        name = style.dim(_FLAVOUR.get(seconds, ""))
+        lines.append(f"      {style.cyan(str(index))}   {duration(seconds):<{width}}   {name}")
+    print("\n".join(line.rstrip() for line in lines) + "\n", file=err)
+    ask = f"  {style.cyan('>')} Pick 1-{len(CHOICES)}, or type a duration such as 6h: "
     while True:
-        print(
-            f"Choice [1-{len(CHOICES)}], or a duration such as 6h: ", end="", file=err, flush=True
-        )
+        print(ask, end="", file=err, flush=True)
         answer = stdin.readline()
         if not answer:
             raise ProfileError("no run time was chosen; give --runtime")
         answer = answer.strip()
+        problem: str | None = None
+        seconds = 0
         if answer.isdigit() and 1 <= int(answer) <= len(CHOICES):
             seconds = CHOICES[int(answer) - 1]
-        elif answer.isdigit():  # no choice, and a number of seconds is no answer to this
-            print(f"  {answer} is no run time: a choice, or a duration with its unit", file=err)
-            continue
+        elif answer.isdigit() or not answer:
+            # no choice, and a bare number of seconds is no answer to this question
+            problem = f"pick a number from 1 to {len(CHOICES)}, or a duration with its unit (6h)"
         else:
             try:
                 seconds = runtime_seconds(answer)
-            except ValueError as exc:
-                print(f"  {exc}", file=err)
-                continue
-        print(f"  (the same without being asked: --runtime {_option(seconds)})", file=err)
+            except ValueError:
+                problem = (
+                    f"{answer!r} is no run time: pick a number from 1 to {len(CHOICES)}, or a "
+                    "duration with its unit (20m, 6h, 2d)"
+                )
+        if problem is not None:
+            print(f"  {style.red('✘')} {problem}", file=err)
+            continue
+        print(
+            f"  {style.green('✔')} each job may run for {style.bold(duration(seconds))}   "
+            + style.dim(f"next time: --runtime {_option(seconds)}")
+            + "\n",
+            file=err,
+        )
         return seconds
+
+
+_FLAVOUR = {
+    20 * 60: "espresso",
+    3600: "microcentury",
+    2 * 3600: "longlunch",
+    8 * 3600: "workday",
+    86400: "tomorrow",
+    3 * 86400: "testmatch",
+    7 * 86400: "nextweek",
+}
+"""CERN's name for each run time that is offered: shown beside it, and taken by ``--runtime``."""
 
 
 def _option(seconds: int) -> str:
@@ -365,10 +443,17 @@ def directory_of(profile: Profile) -> Path:
 # --- said before anything is submitted
 
 
-def described(profile: Profile, jobs: int, copy: Copied | None, reused: bool = False) -> str:
+def described(
+    profile: Profile,
+    jobs: int,
+    copy: Copied | None,
+    reused: bool = False,
+    style: Style | None = None,
+) -> str:
     """What a command on the complete batch ``profile`` uses, for a person to read before
     anything is submitted: the recipe's lines as they are, where the code was copied, where
-    HTCondor writes."""
+    HTCondor writes. With ``style``, what each line is about stands out from what it says."""
+    style = style or Style(False)
     whence = BUILT_IN if profile.source == BUILT_IN else f"from {profile.source}"
     how_long = "as long as HTCondor lets it"
     assert profile.htcondor is not None
@@ -378,26 +463,32 @@ def described(profile: Profile, jobs: int, copy: Copied | None, reused: bool = F
         how_long = f"for at most {duration(profile.htcondor['max_runtime'])}"
     elif "flavour" in profile.htcondor:
         how_long = f"for at most the {profile.htcondor['flavour']} flavour allows"
+
+    def label(text: str) -> str:
+        return "  " + style.cyan(f"{text:<11}")
+
+    blank = " " * 13
     lines = [
-        f"k4opt: running on HTCondor (profile {profile.name}, {whence})",
-        f"  jobs       up to {jobs} at once, each {how_long} (--jobs, --runtime)",
+        style.bold("k4opt: running on HTCondor")
+        + style.dim(f" (profile {profile.name}, {whence})"),
+        label("jobs")
+        + f"up to {jobs} at once, each {how_long}"
+        + style.dim(" (--jobs, --runtime)"),
     ]
-    label = "  software   "
-    for line in profile.environment:
-        lines.append(label + line)
-        label = " " * len(label)
+    for index, line in enumerate(profile.environment):
+        lines.append((blank if index else label("software")) + line)
     if reused:
-        lines.append(f"{label}(as the study was started: it resumes on what it ran)")
+        lines.append(blank + style.dim("(as the study was started: it resumes on what it ran)"))
     if copy is not None:
-        label = "  code       "
+        first = label("code")
         if copy.workspace is not None:
-            said = _counted(copy.counts.get("workspace"))
-            lines.append(f"{label}{copy.origin}{said} is used from {copy.root / copy.workspace}")
-            label = " " * len(label)
+            said = style.dim(_counted(copy.counts.get("workspace")))
+            lines.append(f"{first}{copy.origin}{said} is used from {copy.root / copy.workspace}")
+            first = blank
         if copy.python is not None:
-            said = _counted(copy.counts.get("python"))
-            lines.append(f"{label}its Python packages{said} from {copy.root / copy.python}")
-    lines.append(f"  job logs   {profile.htcondor['directory']}")
+            said = style.dim(_counted(copy.counts.get("python")))
+            lines.append(f"{first}its Python packages{said} from {copy.root / copy.python}")
+    lines.append(label("job logs") + str(profile.htcondor["directory"]))
     return "\n".join(lines)
 
 

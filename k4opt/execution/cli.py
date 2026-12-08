@@ -17,6 +17,7 @@ from k4opt.evaluation import EvaluationContractError, EvaluatorProtocol, load_ev
 from k4opt.execution._where import Workers
 from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.execution.errors import RunError
+from k4opt.terminal import Style, color
 from k4opt.workspace import find_root
 
 
@@ -130,6 +131,8 @@ def placed(
             f"profile {profile.name!r} does not say how many jobs to submit at once; give "
             "jobs: in the profile, or --jobs"
         )
+    # before anything is asked or copied: whether jobs can be submitted from here at all
+    _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
     unreachable = _unreachable(profile)
     output = Path(os.path.abspath(Path(args.output).expanduser()))
     recorded = (
@@ -158,7 +161,8 @@ def placed(
     unseen = unreachable([profile.directory])
     if unseen:
         raise RunError("; ".join(unseen))
-    print(_placement.described(profile, capacity, copy, recorded is not None), file=err)
+    shown = _placement.described(profile, capacity, copy, recorded is not None, Style(color(err)))
+    print(f"\n{shown}\n", file=err)
     launch = _placement.launch_of(profile, capacity, copy)
     path = _placement.write_launch(launch, profile.directory)
     here = Path.cwd()

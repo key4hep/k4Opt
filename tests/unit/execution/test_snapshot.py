@@ -264,20 +264,50 @@ class Terminal(io.StringIO):
         return True
 
 
-def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one() -> None:
+def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
     err = Terminal()
     assert _placement.asked_runtime(Terminal("4\n"), err) == 8 * 3600
-    said = err.getvalue()
-    assert "How long may one job run?" in said and "4) 8 h" in said and "7) 1 week" in said
-    assert "--runtime 8h" in said  # how to say the same without being asked
+    assert err.getvalue() == (
+        "\n"
+        "  ? How long may one job run?\n"
+        "    A simulation or evaluation that needs longer is stopped,\n"
+        "    and the study with it.\n"
+        "\n"
+        "      1   20 min   espresso\n"
+        "      2   1 h      microcentury\n"
+        "      3   2 h      longlunch\n"
+        "      4   8 h      workday\n"
+        "      5   1 day    tomorrow\n"
+        "      6   3 days   testmatch\n"
+        "      7   1 week   nextweek\n"
+        "\n"
+        "  > Pick 1-7, or type a duration such as 6h: "
+        "  ✔ each job may run for 8 h   next time: --runtime 8h\n"
+        "\n"
+    )
     assert _placement.asked_runtime(Terminal("6h\n"), Terminal()) == 6 * 3600
+    assert _placement.asked_runtime(Terminal("workday\n"), Terminal()) == 8 * 3600
+    # what is no answer is said, and asked again: a bare number is a choice, never seconds
     again = Terminal()
-    assert _placement.asked_runtime(Terminal("9\nsoon\n2d\n"), again) == 2 * 86400
-    assert again.getvalue().count("is no run time") == 2
+    assert _placement.asked_runtime(Terminal("9\n\nsoon\n2d\n"), again) == 2 * 86400
+    said = again.getvalue()
+    assert said.count("✘ pick a number from 1 to 7, or a duration with its unit (6h)") == 2
+    assert "✘ 'soon' is no run time: pick a number from 1 to 7" in said
+    assert "each job may run for 2 days   next time: --runtime 2d" in said
     with pytest.raises(ProfileError, match="no run time was chosen"):
         _placement.asked_runtime(Terminal(""), Terminal())
     with pytest.raises(ProfileError, match=r"--runtime with a duration such as 20m, 1h, 2h, 8h"):
         _placement.asked_runtime(io.StringIO("4\n"), Terminal())  # no terminal: never assumed
+    # on a terminal that shows color, what is asked stands out from what explains it
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    styled = Terminal()
+    _placement.asked_runtime(Terminal("1\n"), styled)
+    assert "\x1b[1mHow long may one job run?\x1b[0m" in styled.getvalue()
+    assert "\x1b[36m4\x1b[0m   8 h      \x1b[2mworkday\x1b[0m" in styled.getvalue()
 
 
 # --- the copy beside the output, and the launch
