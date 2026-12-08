@@ -354,8 +354,8 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     home = unset / "shared" / "afs" / "s" / "someone"
     # the environment of the shell, with a home the jobs have and the copied packages
     assert profile.environment == (
-        "source /cvmfs/key4hep/setup.sh",
         f"export HOME={home}",
+        "source /cvmfs/key4hep/setup.sh",
         f'export PYTHONPATH={python}"${{PYTHONPATH:+:$PYTHONPATH}}"',
     )
     assert profile.runtime == 8 * 3600 and profile.source == "built in"

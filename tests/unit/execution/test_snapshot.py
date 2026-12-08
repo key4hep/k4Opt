@@ -252,7 +252,8 @@ def test_a_home_on_a_disk_of_this_machine_is_replaced_by_one_the_jobs_have(
     )
     monkeypatch.setattr(_placement, "HOMES", (str(tmp_path / "afs" / "{initial}" / "{user}"),))
     made = _placement.settled(Profile("condor", "htcondor"), unreachable=seen(tmp_path / "home"))
-    assert made.environment == ("source /cvmfs/key4hep/setup.sh", f"export HOME={shared}")
+    # HOME first: what the stack sets up from it (JULIA_PROJECT=$HOME/.julia/...) reads this one
+    assert made.environment == (f"export HOME={shared}", "source /cvmfs/key4hep/setup.sh")
     assert made.htcondor == {"directory": shared / ".cache" / "k4opt" / "htcondor"}
     shared.rmdir()
     with pytest.raises(ProfileError, match="found no home of yours on a filesystem"):
@@ -444,3 +445,77 @@ def test_a_directory_that_cannot_be_written_says_why_and_on_afs_what_to_run(
     with pytest.raises(RunError, match="cannot be written: Permission denied") as raised:
         _placement.write_launch({}, tmp_path / "elsewhere")
     assert "aklog" not in str(raised.value)
+
+
+def test_a_derived_environment_makes_the_same_software_whatever_home_it_starts_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the Key4hep stack sets JULIA_PROJECT=$HOME/.julia/... as it is sourced: sourced before
+    # HOME was set, the coordinator (started from this machine's HOME) and its jobs and probe
+    # (started from the one the recipe sets) set up different software, and every job was refused
+    stack = tmp_path / "setup.sh"
+    stack.write_text('export JULIA_PROJECT="$HOME/.julia/environments/v1.13/"\n')
+    shared = tmp_path / "afs-home"
+    shared.mkdir()
+    monkeypatch.setenv("KEY4HEP_STACK", str(stack))
+    lines = _placement.derived_environment(shared, None, None)
+    recipe = Recipe(tuple(lines)).write(tmp_path / "ops")
+    seen = []
+    for home in (tmp_path / "local-home", shared):  # where the coordinator, then a job, starts
+        home.mkdir(exist_ok=True)
+        done = subprocess.run(
+            launcher(recipe, tmp_path, ["/bin/sh", "-c", "echo $JULIA_PROJECT"]),
+            env={**os.environ, "HOME": str(home)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        seen.append(done.stdout.strip())
+    assert seen == [f"{shared}/.julia/environments/v1.13/"] * 2
+
+
+def test_the_copy_is_made_in_parallel_says_how_far_it_got_and_leaves_installers_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {}
+    for index in range(40):
+        path = tmp_path / "src" / f"m{index}.py"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"x = {index}\n")
+        files[f"pkg/m{index}.py"] = path
+    told: list[tuple[int, int]] = []
+    part = _snapshot.make("python", files, tmp_path / "shared", progress=lambda *a: told.append(a))
+    assert told[-1] == (40, 40) and len(told) == 40 and part.files == 40
+    assert (tmp_path / "shared" / part.name / "pkg" / "m39.py").read_text() == "x = 39\n"
+    again = _snapshot.make("python", files, tmp_path / "shared", progress=lambda *a: told.append(a))
+    assert again.name == part.name and len(told) == 40  # there already: nothing copied or said
+    for top in (
+        "pip",
+        "setuptools",
+        "wheel",
+        "_distutils_hack",
+        "distutils-precedence.pth",
+        "pip-26.3.dist-info",
+        "setuptools-84.2.1.dist-info",
+    ):
+        assert _snapshot._installer(top), top
+    for top in ("optuna", "optuna-5.1.0.dist-info", "pipx", "yaml"):
+        assert not _snapshot._installer(top), top
+    # a terminal sees one bar redrawn in place, anything else a line at its start and its end
+    lines = io.StringIO()
+    show = _placement.progress_bar(lines, tmp_path / "shared")("the Python packages")
+    for done in range(1, 41):
+        show(done, 40)
+    said = lines.getvalue().splitlines()
+    assert said == [
+        f"k4opt: copying the Python packages to {tmp_path / 'shared'} (1/40 files)",
+        f"k4opt: copied the Python packages to {tmp_path / 'shared'} (40/40 files)",
+    ]
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "xterm")
+    drawn = Terminal()
+    show = _placement.progress_bar(drawn, tmp_path / "shared")("the Python packages")
+    for done in range(1, 41):
+        show(done, 40)
+    assert drawn.getvalue().count("\r") == 40 and drawn.getvalue().endswith("40/40 files\n")
+    assert "✔ copying the Python packages where the jobs see it" in drawn.getvalue()

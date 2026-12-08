@@ -160,7 +160,13 @@ def placed(
         elif not profile.limited:
             profile = replace(profile, runtime=_placement.asked_runtime(stdin, err))
         workspace = find_root(args.study)
-        copy = _placement.copied(workspace, output, unreachable, python=not profile.environment)
+        copy = _placement.copied(
+            workspace,
+            output,
+            unreachable,
+            python=not profile.environment,
+            bar=_placement.progress_bar(err, output.parent / _placement.SNAPSHOTS),
+        )
         profile = _placement.settled(
             profile,
             unreachable=unreachable,

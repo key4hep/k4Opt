@@ -32,7 +32,8 @@ import shutil
 import site
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -126,7 +127,7 @@ def python_files() -> dict[str, Path]:
             root = Path(directory)
             for name in _walked(root):
                 top = name.split("/", 1)[0]
-                if top.endswith(".pyc") or top == "k4opt":
+                if top.endswith(".pyc") or top == "k4opt" or _installer(top):
                     continue
                 if top.startswith("__editable__") or top.endswith(".egg-link"):
                     if "k4opt" in top:
@@ -144,6 +145,17 @@ def python_files() -> dict[str, Path]:
     return dict(sorted(found.items()))
 
 
+UNUSED = ("pip", "setuptools", "wheel", "_distutils_hack", "distutils-precedence.pth")
+"""What a virtual environment holds to install packages, which nothing a study runs imports:
+never copied (a third of an environment's files)."""
+
+
+def _installer(top: str) -> bool:
+    """Whether ``top``, an entry of ``site-packages``, is one of :data:`UNUSED` or its metadata."""
+    name = top.split("-", 1)[0] if top.endswith(".dist-info") else top
+    return name in UNUSED
+
+
 def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
     """What names the part that holds ``files``: the SHA-256 over each file's path in the part,
     whether it can be executed and its own SHA-256; with those, by path, and the files' size."""
@@ -158,10 +170,22 @@ def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
     return whole.hexdigest(), hashes, size
 
 
-def make(kind: str, files: Mapping[str, Path], into: Path, limit: int | None = None) -> Part:
+COPIERS = 16
+"""How many files are copied at once: a shared filesystem (EOS) answers each file after a round
+trip, so copying one after another is bound by its latency, not its bandwidth."""
+
+
+def make(
+    kind: str,
+    files: Mapping[str, Path],
+    into: Path,
+    limit: int | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> Part:
     """The part of ``kind`` (``workspace``, ``python``) that holds ``files``, in the directory
     ``into``: made now, or the one already there under its name. It appears whole or not at all
-    (written aside, then renamed), also when two processes make it at once. Raises
+    (written aside, then renamed), also when two processes make it at once. ``progress`` is told
+    how many of the files were copied, and of how many, as they are. Raises
     :class:`~k4opt.execution.RunError` if ``files`` take more than ``limit`` bytes, or the part
     cannot be written."""
     digest, hashes, size = digest_of(files)
@@ -174,12 +198,18 @@ def make(kind: str, files: Mapping[str, Path], into: Path, limit: int | None = N
         return part
     aside = into / f".{name}.{secrets.token_hex(4)}"
     try:
-        for relative, path in files.items():
-            copy = aside / relative
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, copy)
-            if path.stat().st_mode & 0o100:
-                copy.chmod(copy.stat().st_mode | 0o111)
+        for directory in sorted({(aside / relative).parent for relative in files}):
+            directory.mkdir(parents=True, exist_ok=True)  # first, one by one: no two at once
+        done = 0
+        with ThreadPoolExecutor(COPIERS) as pool:
+            copies = [
+                pool.submit(_copy, path, aside / relative) for relative, path in files.items()
+            ]
+            for copied in as_completed(copies):
+                copied.result()  # the first error stops the copy
+                done += 1
+                if progress is not None:
+                    progress(done, len(files))
         manifest = {"schema": SCHEMA, "kind": kind, "sha256": digest, "files": hashes}
         replace(aside / MANIFEST, json.dumps(manifest, sort_keys=True) + "\n")
         try:
@@ -195,6 +225,12 @@ def make(kind: str, files: Mapping[str, Path], into: Path, limit: int | None = N
     finally:
         shutil.rmtree(aside, ignore_errors=True)
     return part
+
+
+def _copy(path: Path, copy: Path) -> None:
+    shutil.copyfile(path, copy)
+    if path.stat().st_mode & 0o100:
+        copy.chmod(copy.stat().st_mode | 0o111)
 
 
 def _is(target: Path, digest: str) -> bool:

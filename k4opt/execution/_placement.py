@@ -49,7 +49,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
-from k4opt.terminal import Style, color
+from k4opt.terminal import Style, color, interactive
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -168,9 +168,10 @@ def derived_environment(home: Path | None, python: str | None, root: Path | None
             "cannot tell what the jobs should set up: source the stack first, or say it in a "
             "profile (environment: [...])"
         )
-    lines = [f"source {shlex.quote(stack)}"]
-    if home is not None:
+    lines = []
+    if home is not None:  # first: what the stack sets up from HOME (JULIA_PROJECT) reads this one
         lines.append(f"export HOME={shlex.quote(str(home))}")
+    lines.append(f"source {shlex.quote(stack)}")
     if python is not None:
         assert root is not None
         lines += _snapshot.environment(root, python)
@@ -335,7 +336,12 @@ def _option(seconds: int) -> str:
 
 
 def copied(
-    workspace: Path, output: Path, unreachable: Unreachable, *, python: bool
+    workspace: Path,
+    output: Path,
+    unreachable: Unreachable,
+    *,
+    python: bool,
+    bar: Callable[[str], Callable[[int, int], None]] | None = None,
 ) -> Copied | None:
     """The copy of what a study of ``workspace`` whose output is ``output`` runs, made now where
     the batch system's machines would not see it where it is: the workspace, and (if ``python``:
@@ -360,11 +366,20 @@ def copied(
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     if takes_workspace:
         part = _snapshot.make(
-            "workspace", _snapshot.workspace_files(workspace), into, _snapshot.LIMIT
+            "workspace",
+            _snapshot.workspace_files(workspace),
+            into,
+            _snapshot.LIMIT,
+            None if bar is None else bar("the workspace"),
         )
         names["workspace"], counts["workspace"] = part.name, (part.files, part.size)
     if takes_python:
-        part = _snapshot.make("python", _snapshot.python_files(), into)
+        part = _snapshot.make(
+            "python",
+            _snapshot.python_files(),
+            into,
+            progress=None if bar is None else bar("the Python packages"),
+        )
         names["python"], counts["python"] = part.name, (part.files, part.size)
     return Copied(
         into, names["workspace"], names["python"], workspace if takes_workspace else None, counts
@@ -382,6 +397,40 @@ def moved(path: Path, copy: Copied | None) -> Path:
         except ValueError:
             continue
     return path
+
+
+def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int], None]]:
+    """What draws, on ``err``, the copy of each part into ``into`` as it goes: a bar redrawn in
+    place on a terminal, a line at its start and end otherwise."""
+    drawn = interactive(err)
+    style = Style(color(err))
+
+    def of(what: str) -> Callable[[int, int], None]:
+        told = [-1]
+
+        def show(done: int, total: int) -> None:
+            if not drawn:
+                if done == 1 or done == total:
+                    word = "copied" if done == total else "copying"
+                    print(f"k4opt: {word} {what} to {into} ({done}/{total} files)", file=err)
+                return
+            percent = done * 100 // max(total, 1)
+            if percent == told[0] and done != total:
+                return
+            told[0] = percent
+            cells = 30 * done // max(total, 1)
+            line = style.cyan("━" * cells) + style.dim("━" * (30 - cells))
+            mark = style.green("✔") if done == total else style.cyan("⠿")
+            print(
+                f"\r  {mark} copying {what} where the jobs see it  {line}  {done}/{total} files",
+                end="\n" if done == total else "",
+                file=err,
+                flush=True,
+            )
+
+        return show
+
+    return of
 
 
 # --- the launch

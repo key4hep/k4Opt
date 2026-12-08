@@ -240,9 +240,17 @@ class BatchBackend:
                 "libraries)"
             )
         if done.returncode != 0:
+            why = said[-1] if said else f"exit status {done.returncode}"
+            hint = ""
+            if "environment differs in" in why:
+                hint = (
+                    "; the variables named are set by the environment's lines to other values "
+                    "than in this session, from something that differs between them (a script "
+                    "that reads HOME before a later line sets it: set HOME first)"
+                )
             raise RefusedError(
                 "the batch recipe does not make the session's software, so every job would be "
-                f"refused: {said[-1] if said else f'exit status {done.returncode}'}"
+                f"refused: {why}{hint}"
             )
 
     def own(self, owner: str) -> None:
