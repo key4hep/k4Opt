@@ -481,7 +481,11 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             reuse=args.reuse,
             observe=args.observe or "files",
             warn=lambda message: print(f"k4opt: warning: {message}", file=err, flush=True),
-            status=lambda message: print(f"k4opt: {message}", file=err, flush=True),
+            status=(
+                (lambda message: print(f"k4opt: {message}", file=err, flush=True))
+                if interactive(err)
+                else None
+            ),
             replicate=args.replicate,
         )
     except KeyboardInterrupt:

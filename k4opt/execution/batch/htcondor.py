@@ -193,8 +193,11 @@ class HTCondorSettings:
     timeout: float = 60.0
     submit: Mapping[str, str] = field(default_factory=dict)
     credential: bool = True
+    same_platform: bool | str | None = True
 
     def __post_init__(self) -> None:
+        if self.same_platform is True:  # as this machine is, once: what every job asks for
+            object.__setattr__(self, "same_platform", platform_requirement())
         if self.flavour is not None and self.max_runtime is not None:
             raise RunError("htcondor: give a flavour or a max_runtime, not both")
         if self.flavour is not None and self.flavour not in FLAVOURS:
@@ -285,6 +288,25 @@ def arguments(argv: Collection[str]) -> str:
             word = f"'{word}'"
         words.append(word)
     return '"' + " ".join(words) + '"'
+
+
+def platform_requirement() -> str | None:
+    """What a job's machine must be for the software set up here to be set up there alike: the
+    same architecture and major version of the system (``/etc/os-release``), in HTCondor's
+    words; ``None`` where this machine does not say."""
+    import platform
+
+    arch = {"x86_64": "X86_64", "aarch64": "aarch64", "ppc64le": "ppc64le"}.get(platform.machine())
+    major = None
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            if line.startswith("VERSION_ID="):
+                major = line.split("=", 1)[1].strip().strip('"').split(".")[0]
+    except OSError:
+        pass
+    if arch is None or major is None or not major.isdigit():
+        return None
+    return f'(Arch == "{arch}") && (OpSysMajorVer == {major})'
 
 
 def _tag(value: str) -> str:
@@ -406,6 +428,10 @@ class HTCondorJobs:
             "MY.K4OptTask": quoted(_tag(tags.task)),
             "MY.K4OptAttempt": quoted(attempt),
         }
+        if isinstance(settings.same_platform, str):
+            # where the stack this machine set up is the one it sets up: another system's
+            # machines would set up other software, and every job there would be refused
+            description["requirements"] = settings.same_platform
         if request.memory is not None:
             description["request_memory"] = str(math.ceil(request.memory / 1024**2))  # MiB
         if request.disk is not None:

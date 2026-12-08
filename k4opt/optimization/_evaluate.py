@@ -203,6 +203,8 @@ def evaluate(
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
     with contextlib.ExitStack() as stack:
+        if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
+            status("opening the study: its problem, its geometry, the software it runs on")
         session = stack.enter_context(_open(study, implementations, inputs, workers, observe))
         session.reuse(reuse)
         # a wrong candidate is reported before the warnings

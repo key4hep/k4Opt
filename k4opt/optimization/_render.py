@@ -203,7 +203,11 @@ class Progress:
             self._print(f"k4opt: warning: {printable(message)}", self.err)
 
     def status(self, message: str) -> None:
-        """Print what the study waits for before its trials run."""
+        """Print what the study waits for before its trials run, where a person watches (a
+        terminal, under the bar that shows the time pass): a log holds what was done, not what
+        was being waited for."""
+        if not self.bar:
+            return
         with self._lock:
             self._print(f"k4opt: {printable(message)}", self.err)
 

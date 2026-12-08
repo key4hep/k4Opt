@@ -114,6 +114,12 @@ def _walked(root: Path) -> list[str]:
     return found
 
 
+PACKAGES = "site-packages"
+"""Where in the ``python`` part the packages are: named as an environment's own, so that what
+keeps a study's software records them as the installed distributions they are (name and
+version: public), not file by file."""
+
+
 def python_files() -> dict[str, Path]:
     """The Python packages this process runs with that a stack does not bring: those of its
     virtual environment, if it runs in one, and k4opt from where it was imported; by path below
@@ -137,11 +143,11 @@ def python_files() -> dict[str, Path]:
                         "copied for the batch system's machines; install it normally, or put "
                         "its checkout and this environment on a filesystem they see"
                     )
-                found[name] = root / name
+                found[f"{PACKAGES}/{name}"] = root / name
     package = Path(k4opt.__file__).resolve().parent
     for name in _walked(package):
         if not name.endswith(".pyc"):
-            found[f"k4opt/{name}"] = package / name
+            found[f"{PACKAGES}/k4opt/{name}"] = package / name
     return dict(sorted(found.items()))
 
 
@@ -270,7 +276,7 @@ def environment(root: Path | str, python: str | None) -> list[str]:
     packages. None for a snapshot without one."""
     if python is None:
         return []
-    path = shlex.quote(os.path.join(os.fspath(root), python))
+    path = shlex.quote(os.path.join(os.fspath(root), python, PACKAGES))
     return [f'export PYTHONPATH={path}"${{PYTHONPATH:+:$PYTHONPATH}}"']
 
 

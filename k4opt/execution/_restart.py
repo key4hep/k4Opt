@@ -110,6 +110,7 @@ def restart(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> N
     that already (:func:`under`); it returns only then."""
     if under(profile):
         return
+    print("k4opt: setting up that environment here, to start in it", file=sys.stderr, flush=True)
     check(profile, cwd)
     started = command(profile, argv, launch, cwd)
     for stream in (sys.stdout, sys.stderr):

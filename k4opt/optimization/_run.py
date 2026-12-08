@@ -180,6 +180,8 @@ def optimize(
     customs = _customs(study)
     directory = Path(os.path.abspath(Path(output).expanduser()))
 
+    if status is not None:  # minutes, on a shared filesystem: said, so that nothing looks stuck
+        status("opening the study: its problem, its geometry, the software it runs on")
     # its workers stop with the study however it ends
     with EvaluationSession.open(
         study.problem_path,
@@ -321,6 +323,8 @@ def _run_study(
             write_study(directory, document)
             if launch is not None:  # what a resume runs on: as the study was started
                 write_json(directory / LAUNCH_NAME, dict(launch))
+        if status is not None:
+            status("keeping, in the study, what it runs that is not public")
         keeper = Keeper(directory, warn)
         tree = Tree(
             session,

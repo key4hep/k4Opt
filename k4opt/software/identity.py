@@ -78,6 +78,7 @@ IGNORED = (
     "NO_COLOR",
     "K4OPT_UNDER_RECIPE",
     "K4OPT_LAUNCH",
+    "K4OPT_CONTEXT",
     "K4OPT_PROFILES",
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",
@@ -119,8 +120,26 @@ def is_credential(name: str) -> bool:
     return name in CREDENTIALS or names_credential(name)
 
 
-def _compared(name: str) -> bool:
-    return name not in _NAMES and not name.startswith(_PREFIXES) and not is_credential(name)
+CONTEXT = "K4OPT_CONTEXT"
+"""The environment variable that names, separated by spaces, the variables whose value the
+environment's own setup derives from where it runs (``JULIA_PROJECT`` from ``HOME``), as k4opt
+found them by setting the environment up in two places
+(:func:`k4opt.execution._placement.context_variables`): set by that environment's recipe, so
+that the coordinator and its jobs leave the same ones out. They say where a program runs, not
+what it runs; every other variable is compared."""
+
+
+def _context(variables: Mapping[str, str]) -> frozenset[str]:
+    return frozenset(variables.get(CONTEXT, "").split())
+
+
+def _compared(name: str, context: frozenset[str] = frozenset()) -> bool:
+    return (
+        name not in _NAMES
+        and name not in context
+        and not name.startswith(_PREFIXES)
+        and not is_credential(name)
+    )
 
 
 def compared_variables(environment: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -128,7 +147,8 @@ def compared_variables(environment: Mapping[str, str] | None = None) -> dict[str
     are: what a process can change of what it runs on without touching a file, which is far cheaper
     to look at than :meth:`Software.now`."""
     variables = os.environ if environment is None else environment
-    return {name: value for name, value in variables.items() if _compared(name)}
+    context = _context(variables)
+    return {name: value for name, value in variables.items() if _compared(name, context)}
 
 
 def _sha256(data: bytes) -> str:
@@ -334,11 +354,12 @@ class Software:
         of the interpreter's ``site`` directories (:func:`~k4opt.software.overlays.sites` if
         ``None``)."""
         variables = os.environ if environment is None else environment
+        context = _context(variables)
         digests: dict[str, str] = {}
         local: list[Local] = []
         seen: Seen = {}
         for name, value in sorted(variables.items()):
-            if _compared(name):
+            if _compared(name, context):
                 text, found = identified(name, value, seen)
                 digests[name] = _sha256(os.fsencode(text))
                 local += found

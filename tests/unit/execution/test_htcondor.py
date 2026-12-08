@@ -201,13 +201,13 @@ def test_a_profile_adds_custom_attributes_an_accounting_group_and_requirements(
 ) -> None:
     monkeypatch.setattr(htcondor, "_user", lambda: USER)
     submit = {"+WantOS": '"el9"', "accounting_group": "group_u_X", "requirements": "Arch == 1"}
-    jobs = HTCondorJobs(HTCondorSettings(tmp_path, max_runtime=600, submit=submit))
-    described = jobs.description(request(tmp_path))
+    settings = HTCondorSettings(tmp_path, max_runtime=600, submit=submit, same_platform=None)
+    described = HTCondorJobs(settings).description(request(tmp_path))
     assert described["MY.WantOS"] == '"el9"'
     assert described["accounting_group"] == "group_u_X"
     assert described["requirements"] == "Arch == 1"
     assert described["MY.MaxRuntime"] == "600" and "MY.JobFlavour" not in described
-    assert jobs.runtime == 600.0
+    assert HTCondorJobs(settings).runtime == 600.0
 
 
 def test_closing_never_leaves_a_helper_that_does_not_end(tmp_path: Path) -> None:

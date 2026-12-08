@@ -30,8 +30,11 @@ import os
 import pwd
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -250,6 +253,179 @@ def _no_ticket() -> bool:
         return subprocess.run(["klist", "-s"], check=False, timeout=30).returncode != 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+# --- what the environment derives from where it runs
+
+
+def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
+    """The variables whose value the environment ``lines`` sets up from where it runs: those that
+    differ when it is set up twice, from another ``HOME``, temporary directory and working
+    directory (each a new directory below ``scratch``). A job runs where those differ from the
+    coordinator's (its own scratch directory, the home of the batch system's machines), and a
+    setup that reads them (the Key4hep stack sets ``JULIA_PROJECT=$HOME/...``) would set up, by
+    their value alone, what would refuse every job. Raises :class:`RunError` if ``lines`` fail."""
+    from k4opt.software.identity import compared_variables
+    from k4opt.software.recipe import Recipe, launcher
+
+    recipe = Recipe(tuple(lines)).write(scratch)
+    found: list[dict[str, str]] = []
+    for side in ("a", "b"):
+        place = scratch / f"context-{side}-{secrets.token_hex(4)}"
+        for directory in ("home", "tmp", "cwd"):
+            (place / directory).mkdir(parents=True)
+        env = {
+            **{name: value for name, value in os.environ.items() if name != "HOME"},
+            "HOME": str(place / "home"),
+            "TMPDIR": str(place / "tmp"),
+        }
+        try:
+            done = subprocess.run(
+                launcher(recipe, place / "cwd", ["/usr/bin/env", "-0"]),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RunError("the environment takes more than 600 s to set up here") from None
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+        if done.returncode != 0:
+            said = done.stderr.decode(errors="replace").strip().splitlines()
+            raise RunError(
+                "the environment cannot be set up here: "
+                + (said[-1].removeprefix("k4opt: ") if said else f"exit {done.returncode}")
+            )
+        pairs = (item.partition("=") for item in done.stdout.decode(errors="replace").split("\0"))
+        found.append(compared_variables({name: value for name, _, value in pairs if name}))
+    first, second = found
+    return sorted(name for name in {*first, *second} if first.get(name) != second.get(name))
+
+
+def with_context(lines: Sequence[str], scratch: Path) -> tuple[str, ...]:
+    """``lines`` with, at their end, the line that names the variables they derive from where
+    they run (:func:`context_variables`), if any: the coordinator and its jobs then leave the
+    same ones out of what they compare."""
+    from k4opt.software.identity import CONTEXT
+
+    kept = [line for line in lines if not line.startswith(f"export {CONTEXT}=")]
+    names = context_variables(kept, scratch)  # found anew, not as an earlier finding left it
+    if not names:
+        return tuple(kept)
+    return (*kept, f"export {CONTEXT}={shlex.quote(' '.join(names))}")
+
+
+# --- credentials and the session the command runs in
+
+
+def _run(command: Sequence[str]) -> int | None:
+    """The exit status of ``command``, ``None`` if it is not there or does not end in time."""
+    try:
+        return subprocess.run(
+            list(command), stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def kerberos() -> bool | None:
+    """Whether this machine uses Kerberos and holds a valid ticket (``None``: no Kerberos)."""
+    status = _run(["klist", "-s"])
+    return None if status is None else status == 0
+
+
+def ensure_credentials(afs: bool) -> None:
+    """Have what the jobs and their files need of the user's credentials: a valid Kerberos ticket
+    (only a person can make one: :class:`RunError` asks for ``kinit``) and, where k4opt writes on
+    AFS, a token for it, made from the ticket (``aklog``) if there is none."""
+    if kerberos() is False:
+        raise RunError(
+            "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "
+            "(it asks for your password), then the same command again"
+        )
+    if afs and _run(["tokens"]) is not None and not _has_token():
+        _run(["aklog"])  # an AFS token from the ticket: nothing to type
+
+
+def _has_token() -> bool:
+    try:
+        done = subprocess.run(["tokens"], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # cannot say: what writes on AFS says it then
+    return "AFS ID" in done.stdout or "tokens for afs" in done.stdout.lower()
+
+
+RENEW_EVERY = 4 * 3600.0
+"""Seconds between two renewals of the credentials of a running study."""
+
+
+def keep_credentials(warn: Callable[[str], None], every: float = RENEW_EVERY) -> threading.Thread:
+    """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
+    may be renewed) and the AFS token made from it, so that a study that runs longer than a
+    ticket lasts goes on; ``warn`` is told once a day before the ticket can no longer be."""
+
+    def renew() -> None:
+        warned = False
+        while True:
+            time.sleep(every)
+            _run(["kinit", "-R"])
+            _run(["aklog"])
+            left = _seconds_left()
+            if left is not None and left < 86400 and not warned:
+                warned = True
+                warn(
+                    "your Kerberos ticket can be renewed only until "
+                    f"{time.strftime('%d %b %H:%M', time.localtime(time.time() + left))}: run "
+                    "kinit on this machine before then, or the study stops"
+                )
+
+    thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
+    thread.start()
+    return thread
+
+
+def _seconds_left() -> float | None:
+    """Seconds until the Kerberos ticket can no longer be renewed, if ``klist`` says."""
+    try:
+        done = subprocess.run(["klist"], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in done.stdout.splitlines():
+        if "renew until" in line:
+            text = line.split("renew until", 1)[1].strip()
+            for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
+                try:
+                    return time.mktime(time.strptime(text, form)) - time.time()
+                except ValueError:
+                    continue
+    return None
+
+
+def ends_with_logout() -> bool:
+    """Whether this process belongs to a login session that ends its processes when the person
+    logs out (systemd: ``KillUserProcesses``), as a command started in a plain terminal or a
+    plain ``tmux`` does."""
+    try:
+        cgroup = Path("/proc/self/cgroup").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if "/session-" not in cgroup:
+        return False
+    for path in (
+        "/etc/systemd/logind.conf",
+        *sorted(map(str, Path("/etc/systemd/logind.conf.d").glob("*.conf"))),
+    ):
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "KillUserProcesses" and value.strip().lower() in ("yes", "true", "1"):
+                return True
+    return False
 
 
 # --- how long a job may run

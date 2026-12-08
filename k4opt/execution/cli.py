@@ -113,6 +113,8 @@ def placed(
             raise RunError(f"{told}, which says what this k4opt was started with, is gone")
         profile = _placement.profile_of(launch)
         _restart.under(profile)  # the recipe it says, or this is another's launch
+        # a study may run longer than a ticket lasts: renewed while this process runs
+        _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
         return batch_of(profile, args.jobs or int(launch["jobs"]), launch)
     profile = profile_named(args.on)
     if not profile.batch:
@@ -133,15 +135,23 @@ def placed(
         )
     # before anything is asked or copied: whether jobs can be submitted from here at all, and
     # where what is kept of them goes can be written
-    _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
     unreachable = _unreachable(profile)
     early = profile
     if not profile.environment or "directory" not in (profile.htcondor or {}):
         early = _placement.settled(profile, unreachable=unreachable)
-    unseen = unreachable([_placement.directory_of(early)])
+    directory = _placement.directory_of(early)
+    _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
+    _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
+    unseen = unreachable([directory])
     if unseen:
         raise RunError("; ".join(unseen))
-    _placement.writable(_placement.directory_of(early))
+    _placement.writable(directory)
+    if _placement.ends_with_logout():
+        print(
+            "k4opt: warning: this command ends when you log out; for a study that runs on, "
+            "start it in: systemd-run --scope --user tmux new -s study",
+            file=err,
+        )
     unreachable = _unreachable(profile)
     output = Path(os.path.abspath(Path(args.output).expanduser()))
     recorded = (
@@ -173,6 +183,11 @@ def placed(
             python=None if copy is None else copy.python,
             root=None if copy is None else copy.root,
         )
+        # what the environment derives from where it runs: found here, left out everywhere
+        say(err, "checking the environment the jobs will set up (set up twice, from two homes)")
+        profile = replace(
+            profile, environment=_placement.with_context(profile.environment, profile.directory)
+        )
     unseen = unreachable([profile.directory])
     if unseen:
         raise RunError("; ".join(unseen))
@@ -186,6 +201,11 @@ def placed(
         there = output.parent  # given from outside the workspace: nothing is read from here
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+
+
+def say(err: TextIO, message: str) -> None:
+    """Say on ``err`` what is done now that may take a while, so that nothing looks stuck."""
+    print(f"k4opt: {message}", file=err, flush=True)
 
 
 def _unreachable(profile: Any) -> Callable[[Sequence[Path]], list[str]]:

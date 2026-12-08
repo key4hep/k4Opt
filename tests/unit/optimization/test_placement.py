@@ -52,6 +52,7 @@ def profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # a test's directories are this machine's own: here they stand for shared ones
     monkeypatch.setattr(HTCondorJobs, "unreachable", lambda self, paths: [])
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
+    monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
     return path
 
 
@@ -144,7 +145,9 @@ def test_a_batch_profile_starts_the_command_again_before_any_of_its_code_is_load
     assert {**vars(read), "func": None} == {**vars(given), "func": None}
     kept = json.loads(launch.read_text())
     assert kept["profile"] == "condor" and kept["jobs"] == 7 and kept["staging"] == "shared"
-    assert kept["environment"] == ["export MARKER=made"] and kept["snapshot"] is None
+    # what it derives from where it runs is named with it (HOME, which it does not set)
+    assert kept["environment"] == ["export MARKER=made", "export K4OPT_CONTEXT=HOME"]
+    assert kept["snapshot"] is None
     assert launch.parent == tmp_path / "ops" / "sessions"
 
 
@@ -293,6 +296,9 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(_placement, "HOMES", (str(shared / "afs" / "{initial}" / "{user}"),))
     monkeypatch.setattr(_placement, "local_python", lambda: [local / "venv"])
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
+    monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
+    # no stack to set up here: what it would derive from where it runs is tested on its own
+    monkeypatch.setattr(_placement, "with_context", lambda lines, scratch: tuple(lines))
     monkeypatch.setattr(
         _snapshot, "python_files", lambda: {"k4opt/__init__.py": Path(_snapshot.__file__)}
     )
@@ -356,7 +362,7 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     assert profile.environment == (
         f"export HOME={home}",
         "source /cvmfs/key4hep/setup.sh",
-        f'export PYTHONPATH={python}"${{PYTHONPATH:+:$PYTHONPATH}}"',
+        f'export PYTHONPATH={python}/site-packages"${{PYTHONPATH:+:$PYTHONPATH}}"',
     )
     assert profile.runtime == 8 * 3600 and profile.source == "built in"
     assert profile.htcondor["directory"] == home / ".cache" / "k4opt" / "htcondor"
@@ -562,6 +568,7 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     monkeypatch.delenv(PROFILES, raising=False)
     monkeypatch.delenv(_restart.UNDER, raising=False)
     monkeypatch.setattr(_placement, "check_submitter", lambda python: _placement_refused())
+    monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)
     code, err = run("optimize", "s.yaml", "--output", str(tmp_path / "s"), "--on", "condor")
     assert code == 1 and "inside a container" in err and "How long" not in err
 
