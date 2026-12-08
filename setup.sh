@@ -9,22 +9,28 @@
 #
 # The stack is Key4hep's current build: the LCG nightly view (devkey-head) on AlmaLinux 9 and 10.
 # Its weekday slot holds a new build every week, so it cannot be pinned; k4opt records the build
-# every run ran on. To use another stack, source it before this script: a weekday's nightly, or a
-# tagged release, which never changes and so can be pinned:
+# every run ran on. To use another weekday's build, source it before this script:
 #
-#   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri          # or
-#   source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08
+#   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
 #   source setup.sh
 
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export K4OPT_REPO
 
 if [ -z "$KEY4HEP_STACK" ]; then
-    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
-    if [ -z "$KEY4HEP_STACK" ]; then
+    # The stack's own setup only advertises its other variants: its output is shown when it fails.
+    _stack_log="$(mktemp)"
+    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}"
+    if [ -z "${KEY4HEP_STACK:-}" ]; then
+        cat "${_stack_log}"
+        rm -f "${_stack_log}"
+        unset _stack_log
         echo "❌ Sourcing the Key4hep stack failed."
         return 1
     fi
+    rm -f "${_stack_log}"
+    unset _stack_log
+    echo "✅ Key4hep stack: ${KEY4HEP_STACK%/setup.sh}"
 else
     echo "✅ KEY4HEP_STACK is already set. Skipping Key4HEP environment setup."
 fi
@@ -59,8 +65,11 @@ fi
 # by pip: they come from the Key4hep stack, and resolving them would make pip
 # parse the metadata of every installed package (some are broken on CVMFS).
 # --ignore-installed keeps pip from even looking at the stack's copies.
+# k4opt is built with the stack's setuptools, whose plugins (pbr) warn about their own
+# deprecations at every build: PYTHONWARNINGS keeps those out of the terminal, errors still show.
 pip install --quiet --no-dependencies --ignore-installed -r "${K4OPT_REPO}/requirements.txt" || return 1
-pip install --quiet --no-build-isolation --no-deps --ignore-installed -e "${K4OPT_REPO}" || return 1
+PYTHONWARNINGS=ignore pip install --quiet --no-build-isolation --no-deps --ignore-installed \
+    -e "${K4OPT_REPO}" || return 1
 
 # Some nightlies ship an unusable pytest package; fill the gap, again without
 # dependency resolution.

@@ -2,7 +2,8 @@
 // See https://github.com/key4hep/key4hep-images/ for available images
 // Requires the host have
 // a) CernVM-FS installed (see https://cvmfs.readthedocs.io/en/stable/cpt-quickstart.html for instructions)
-// b) The necessary repositories mounted on the host machine; sudo mount -t cvmfs sw.hsf.org /cvmfs/sw.hsf.org
+// b) The necessary repositories mounted on the host machine (sw-nightlies.hsf.org and
+//    sft-nightlies.cern.ch); sudo mount -t cvmfs sw-nightlies.hsf.org /cvmfs/sw-nightlies.hsf.org
 {
   "name": "Key4HEP Dev",
   "image": "ghcr.io/key4hep/key4hep-images/alma9-cvmfs:latest",
