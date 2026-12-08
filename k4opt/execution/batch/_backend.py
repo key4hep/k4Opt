@@ -723,6 +723,15 @@ class BatchBackend:
             "in the execution profile (htcondor: flavour)"
         )
 
+    def states(self) -> dict[Handle, str]:
+        """What the last look found of the job of each attempt under way: ``queued``,
+        ``running`` or ``held``; ``queued`` for one submitted and not looked at yet."""
+        return {
+            # one deferred (not submitted yet, to space submissions) waits all the same
+            handle: (self._states.get(handle) or JobState.QUEUED).value
+            for handle in self._attempts
+        }
+
     def counts(self) -> dict[str, int]:
         """How many of the jobs under way the last look found queued, running or held."""
         found = {JobState.QUEUED: 0, JobState.RUNNING: 0, JobState.HELD: 0}

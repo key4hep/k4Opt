@@ -412,3 +412,36 @@ def test_what_runs_says_how_many_jobs_wait_and_run(
         list(evaluations)
     assert seen and all(activity.jobs is None for activity in seen)
     assert JobState.QUEUED.value == "queued" and FAST.poll < 1.0
+
+
+def test_what_runs_says_how_far_each_kind_of_task_got_and_where_it_waits(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from k4opt.execution import RunRequest
+    from tests.support.problems import statistics
+
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    told: list[Any] = []
+    session = on_batch(problem, jobs, sessions)
+    request = RunRequest({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    with (
+        session.owned(None, OWNER),
+        session.evaluate_each([request], activity=told.append) as evaluations,
+    ):
+        list(evaluations)
+    first, last = next(a.stages for a in told if a.stages), told[-1].stages
+    assert first[0].name == "geometry"
+    assert all(stage.done == 0 for stage in first) and first[0].total == 1
+    assert all(stage.done == stage.total for stage in last)  # everything ran
+    assert {stage.name for stage in last} >= {"geometry", "simulation"}
+    # the geometry was waiting as a job, and said so, before anything else of it ran
+    assert any(
+        stage.name == "geometry" and stage.queued + stage.running == 1
+        for activity in told
+        for stage in activity.stages
+    )

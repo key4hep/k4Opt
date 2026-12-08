@@ -33,8 +33,21 @@ class Terminal(io.StringIO):
 
 
 def screen(text: str) -> list[str]:
-    """The lines a terminal shows for ``text``: a cleared line is gone, colors are left out."""
-    return [line.rsplit("\r\x1b[2K", 1)[-1] for line in ANSI.sub("", text).split("\n")]
+    """The lines a terminal shows for ``text``: a cleared line is gone (also one the cursor went
+    up to), colors are left out."""
+    rows, row = [""], 0
+    for token in re.split(r"(\r|\n|\x1b\[2K|\x1b\[1A)", ANSI.sub("", text)):
+        if token == "\n":
+            row += 1
+            if row == len(rows):
+                rows.append("")
+        elif token == "\x1b[2K":
+            rows[row] = ""
+        elif token == "\x1b[1A":
+            row = max(row - 1, 0)
+        elif token != "\r":
+            rows[row] += token
+    return rows
 
 
 def assessed(feasible: bool | None, **values: float) -> Assessment:
@@ -268,7 +281,8 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
     assert code == 0 and "\x1b[32mvalid" in text
     lines = screen(text)
     assert lines[4].startswith("✔ ") and "100%  2/2 trials" in lines[4]  # after the outline
-    assert lines[5].startswith("study:    trade-")
+    assert lines[5].startswith("  geometry 2/2 · ")  # how far each kind of task got
+    assert lines[6].startswith("study:    trade-")
 
     out, err = Terminal(), io.StringIO()  # a study that cannot start: its error, and no bar
     study = write_study(problem, seed=1)
@@ -364,3 +378,36 @@ def test_what_a_rerun_needs_is_counted_by_kind_and_what_is_lost_listed() -> None
     assert lines[0] == "3: 1 base, 2 input (each listed with --needs)"
     assert lines[1].startswith("input       libgone.so: sha256 0; gone: a stat")
     assert not any("libGL" in line for line in lines)
+
+
+def test_under_the_bar_each_kind_of_task_says_how_far_it_got() -> None:
+    # 0/6 trials for hours, while geometries and simulations ran and waited, looked stuck
+    from k4opt.execution import StageCount
+
+    out = Terminal()
+    shown = progress(6, Clock(), out)
+    assert shown.stage_line(200) == ""  # nothing taken yet: no second line
+    stages = (
+        StageCount("geometry", 6, 6),
+        StageCount("simulation", 12, 48, running=18, queued=18),
+        StageCount("calo.layer_energies", 4, 48, running=2),
+        StageCount("calo.energy_resolution", 0, 6),
+    )
+    shown.activity(Activity(6, 20, 100, {"queued": 18, "running": 20, "held": 0}, stages))
+    assert shown.stage_line(200) == (
+        "  geometry 6/6 · simulation 12/48 (18 running, 18 queued) · "
+        "calo.layer_energies 4/48 (2 running) · calo.energy_resolution 0/6"
+    )
+    assert "jobs: 18 queued, 20 running" in shown.line(200)
+    assert shown.stage_line(80) == "  geometry 6/6 · simulation 12/48 (18 running, 18 queued) · …"
+    # drawn as two lines, both cleared before a line is printed above them
+    with shown:
+        shown.trial(trial(0))
+    drawn = out.getvalue()
+    assert "\n  geometry 6/6" in drawn and "\x1b[1A\x1b[2K" in drawn
+    *_, bar, under, last = screen(drawn)
+    assert bar.startswith("✔ ") and under.startswith("  geometry 6/6 · ") and last == ""
+    assert ANSI.sub("", shown.stage_line(200)) == shown.stage_line(200)  # plain without color
+    colored = progress(6, Clock(), color=True)
+    colored.activity(Activity(6, 0, 100, None, stages))
+    assert ANSI.sub("", colored.stage_line(200)) == shown.stage_line(200)

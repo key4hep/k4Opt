@@ -26,7 +26,7 @@ Typical use::
 """
 
 from k4opt.execution._binding import Implementations
-from k4opt.execution._drive import WAIT, Activity, Wait
+from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.execution._session import Evaluations, EvaluationSession, RunRequest
@@ -46,6 +46,7 @@ __all__ = [
     "RunError",
     "RunOutcome",
     "RunRequest",
+    "StageCount",
     "Wait",
     "Workers",
 ]

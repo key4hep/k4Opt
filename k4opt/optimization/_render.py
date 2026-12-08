@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from types import TracebackType
 from typing import Any, TextIO
 
-from k4opt.execution import Activity
+from k4opt.execution import Activity, StageCount
 from k4opt.optimization._results import OUTCOMES, StudyResults, TrialResult
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
@@ -149,6 +149,8 @@ class Progress:
         self.running = 0  # trials under way, as the last activity said
         self.busy, self.capacity = 0, 1  # slots
         self.jobs: Mapping[str, int] | None = None  # a batch system's jobs, by state
+        self.stages: tuple[StageCount, ...] = ()  # how far each kind of task got
+        self._drawn = 0  # lines the bar takes now
         self._style = Style(color)
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -174,11 +176,11 @@ class Progress:
             self._ticker.join()
             with self._lock:
                 self._ended = kind is None
-                if kind is None or self.ended:
+                if kind is None or self.ended or self.stages:
                     self._draw()
                     self.out.write("\n")
                 else:  # nothing ran that the bar could tell of: the error alone says why
-                    self.out.write("\r\x1b[2K")
+                    self._clear()
                 self.out.flush()
 
     def trial(self, trial: TrialResult) -> None:
@@ -197,6 +199,7 @@ class Progress:
             self.running, self.busy = activity.candidates, activity.busy
             self.capacity = activity.capacity
             self.jobs = activity.jobs
+            self.stages = activity.stages
 
     def warning(self, message: str) -> None:
         with self._lock:
@@ -224,9 +227,14 @@ class Progress:
             return None if self.per_trial is None else 0.0
         return max(remaining * self.per_trial - (self.clock() - self._last), 0.0)
 
+    def _clear(self) -> None:
+        """Remove the bar's lines, the cursor at the start of the first."""
+        self.out.write("\r\x1b[2K" + "\x1b[1A\x1b[2K" * max(self._drawn - 1, 0))
+        self._drawn = 0
+
     def _print(self, text: str, stream: TextIO) -> None:
         if self.bar:
-            self.out.write("\r\x1b[2K")
+            self._clear()
             self.out.flush()
         print(text, file=stream, flush=True)
         if self.bar:
@@ -238,8 +246,48 @@ class Progress:
                 self._draw()
 
     def _draw(self) -> None:
-        self.out.write("\r\x1b[2K" + self.line(width(self.out)))
+        columns = width(self.out)
+        lines = [self.line(columns)]
+        below = self.stage_line(columns)
+        if below:
+            lines.append(below)
+        self._clear()
+        self.out.write("\n".join(lines))
+        self._drawn = len(lines)
         self.out.flush()
+
+    def stage_line(self, columns: int | None) -> str:
+        """How far each kind of task got, under the bar: ``geometry 6/6 · simulation 12/48 (18
+        running, 18 queued)``; empty before any candidate was taken. Cut to ``columns``."""
+        style = self._style
+        parts = []
+        for stage in self.stages:
+            count = f"{stage.done}/{stage.total}"
+            text = f"{stage.name} {count}"
+            painted = f"{stage.name} " + (
+                style.green(count) if stage.done == stage.total else style.bold(count)
+            )
+            busy = [
+                f"{number} {word}"
+                for number, word in ((stage.running, "running"), (stage.queued, "queued"))
+                if number
+            ]
+            if busy:
+                text += f" ({', '.join(busy)})"
+                painted += style.dim(f" ({', '.join(busy)})")
+            parts.append((text, painted))
+        if not parts:
+            return ""
+        room = (columns or 120) - 3
+        shown: list[str] = []
+        used = 0
+        for text, painted in parts:
+            if used + len(text) + 3 > room and shown:
+                shown.append(style.dim("…"))
+                break
+            shown.append(painted)
+            used += len(text) + 3
+        return "  " + style.dim(" · ").join(shown)
 
     def _cells(self, cells: int, fraction: float) -> str:
         """The bar in ``cells`` characters, to half a cell."""
