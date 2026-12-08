@@ -186,6 +186,29 @@ def test_a_job_that_read_another_geometry_fails_its_candidate(
     assert "that k4opt passed as --compactFile" in message
 
 
+def test_a_file_of_the_job_not_seen_after_it_ran_is_lost_never_a_failed_reconstruction(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    # read before k4run ran, not seen where it ran afterwards: a filesystem's lapse, which
+    # used to fail the stage ("the job's files changed") and so judge the candidate
+    from k4opt.execution import _reconstruction
+    from k4opt.execution.errors import InfrastructureLossError
+
+    real, asked = _reconstruction.readable_identity, []
+
+    def lapsing(path: Path) -> Any:
+        if path.name == "Likelihood.xml":
+            asked.append(path)
+            if len(asked) == 2:
+                return None
+        return real(path)
+
+    monkeypatch.setattr(_reconstruction, "readable_identity", lapsing)
+    with pytest.raises(InfrastructureLossError, match=r"Likelihood.xml\) is not there where"):
+        evaluate(reco_file, tmp_path / "run")
+    assert not (tmp_path / "run" / SUMMARY_NAME).exists()
+
+
 def test_a_reconstruction_that_lost_events_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:

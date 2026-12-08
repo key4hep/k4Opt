@@ -732,6 +732,12 @@ def _taken(
             f"found in {root / directory}"
         )
         return unseen, Observations()
+    if isinstance(taken, UnfencedLossError):
+        # what its job could not write where it ran, said in the outcome it wrote there: the
+        # run directory can be written, and another attempt may run where it can be
+        cause = taken.__cause__
+        taken = InfrastructureLossError(str(taken))
+        taken.__cause__ = cause
     if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
         return unresolved, Observations()
     run.ran[task.id] = _where(held)

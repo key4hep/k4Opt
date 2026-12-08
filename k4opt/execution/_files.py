@@ -351,16 +351,17 @@ def inspected[T](
     filesystem failed; where it does, the file is looked into once more, classified alike, and a
     reader that fails again says the file is unusable. A file that is not there is its stage's,
     as ever."""
+    known = sha256 is not None or given  # a task made it, or it was given to read
     try:
         return read(path)
     except EvaluationFailed as failed:
-        _unless_lost(path, failed)
+        _unless_lost(path, failed, known)
         try:
             held = read_sha256(path)
         except _NOT_THERE:
             # a task made it, or it was given to read (``given``): gone since, which is no
             # verdict, whether or not it is seen again a moment later
-            if sha256 is not None or given:
+            if known:
                 raise InfrastructureLossError(f"{path} is not there where it is read") from None
             raise failed from None
         except OSError as exc:
@@ -373,7 +374,7 @@ def inspected[T](
     try:
         return read(path)
     except EvaluationFailed as failed:
-        _unless_lost(path, failed)
+        _unless_lost(path, failed, known)
         raise
 
 
@@ -452,11 +453,14 @@ def _chain(error: BaseException) -> list[BaseException]:
 _CHAIN = 32  # links of an exception's chain looked at: far more than any evaluator makes
 
 
-def _unless_lost(path: Path, failed: EvaluationFailed) -> None:
+def _unless_lost(path: Path, failed: EvaluationFailed, known: bool) -> None:
     """Raise the loss that ``failed``, raised by a reader of ``path``, stands for, if it stands
-    for one: the reader cannot be loaded here, or the filesystem failed it."""
+    for one: the reader cannot be loaded here, the filesystem failed it, or it found none of a
+    file ``known`` to be there (a task made it, or it was given to read)."""
     if isinstance(failed, ReaderUnavailable):
         raise EnvironmentLossError(f"{path.name} cannot be looked into here: {failed}") from None
     cause = failed.__cause__
     if isinstance(cause, OSError) and is_io_failure(cause):
         raise InfrastructureLossError(f"{path} cannot be read: {cause.strerror or cause}") from None
+    if known and isinstance(cause, _NOT_THERE):
+        raise InfrastructureLossError(f"{path} is not there where it is read") from None

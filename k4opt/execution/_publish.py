@@ -13,11 +13,12 @@ constraints (:mod:`k4opt.record.assess`), its record assembled from its task res
 from __future__ import annotations
 
 import shutil
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from k4opt.errors import make_dirs
+from k4opt.errors import exists, make_dirs
 from k4opt.execution._baseline import (
     Baseline,
     candidate_added,
@@ -26,7 +27,7 @@ from k4opt.execution._baseline import (
     recorded_footprint,
 )
 from k4opt.execution._drive import _finish_plan, _Run
-from k4opt.execution._files import local, settled_looks
+from k4opt.execution._files import GONE_LOOKS, local, settled_looks
 from k4opt.execution._reuse import REUSED, resolved
 from k4opt.execution._work import candidate_externals
 from k4opt.execution.errors import (
@@ -111,7 +112,9 @@ def looked_for(
     and the paths they made, as the footprint each depends on says: its own, kept in the run
     directory ``run_dir``, or that of the stage whose output it reused. Raises
     :class:`ProvenanceError` if one is not there as its stage's provenance says: what the stage
-    looked for could not be checked."""
+    looked for could not be checked; an
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if the candidate's own stage made
+    one that is not seen here (:func:`_seen`)."""
     looked: set[tuple[str, str]] = set()
     made: set[str] = set()
     for result in results:
@@ -121,6 +124,7 @@ def looked_for(
             held = observed.get("footprint")
             at = local(result.artifacts["footprint"], run_dir)
             sha256 = held.get("sha256") if isinstance(held, Mapping) else None
+            _seen(at, result.id.label)
         elif isinstance(source, Mapping):
             at, sha256 = resolved(run_dir, str(source.get("path"))), source.get("sha256")
         else:
@@ -131,6 +135,20 @@ def looked_for(
         looked |= found.looked(local_entries)
         made.update(found.made)
     return looked, made
+
+
+def _seen(path: Path, stage: str) -> None:
+    """Wait for the footprint ``stage`` of this candidate just made at ``path`` to be seen here
+    (looked for as :data:`~k4opt.execution._files.GONE_LOOKS` says): made where the stage ran,
+    it may not be seen at once where the record is written, which says nothing of it. Raises
+    :class:`~k4opt.execution.errors.InfrastructureLossError` if it never is."""
+    for pause in GONE_LOOKS:
+        time.sleep(pause)
+        if exists(path):
+            return
+    raise InfrastructureLossError(
+        f"{stage}: its footprint {path} is not there where the candidate's record is written"
+    )
 
 
 def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> RunOutcome:

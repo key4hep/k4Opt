@@ -23,7 +23,7 @@ from k4opt.errors import exists, is_dir, is_file
 from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
-from k4opt.execution.errors import RunError
+from k4opt.execution.errors import InfrastructureLossError, RunError
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
 from k4opt.problem.candidate import configure
@@ -152,8 +152,16 @@ def _run_reconstruction(
         recorded[label] = {"path": str(path), **(identity or {})}
         if identity is None:  # none there to read before it ran (the filesystem's failure raises)
             changed.append(f"{label}: {path} was no file")
-        elif readable_identity(path) != identity:
-            changed.append(f"{label}: {path}")
+        else:
+            now = readable_identity(path)
+            if now is None:
+                # read before k4run ran, and not there now: not seen where it ran, which says
+                # nothing of the file, nor of the candidate
+                raise InfrastructureLossError(
+                    f"reconstruction: {label} ({path}) is not there where it was read"
+                )
+            if now != identity:
+                changed.append(f"{label}: {path}")
     changed.extend(f"{label}: gone" for label in sorted(read.keys() - recorded.keys()))
     changed.extend(f"{label}: appeared" for label in sorted(recorded.keys() - read.keys()))
     if changed:

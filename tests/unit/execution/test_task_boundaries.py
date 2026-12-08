@@ -794,6 +794,17 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
             reader(FileNotFoundError(errno.ENOENT, "none")), "p", {path.parent: None}
         )
     _files.unless_read_lost(reader(FileNotFoundError(errno.ENOENT, "none")), "p", {})  # its own
+
+    # k4opt's own look alike: a reader that finds none of a file that is there to be hashed
+    def none_there(file: Path) -> int:
+        raise reader(FileNotFoundError(errno.ENOENT, "none"))
+
+    with pytest.raises(InfrastructureLossError, match="not there where it is read"):
+        _files.inspected(path, none_there, given=True)
+    with pytest.raises(InfrastructureLossError, match="not there where it is read"):
+        _files.inspected(path, none_there, made_as[path])
+    with pytest.raises(EvaluationFailed):  # its stage's own output, made here: the stage's
+        _files.inspected(path, none_there)
     path.unlink()  # went while it was read: the filesystem's, where it ran, never a verdict
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
         _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)

@@ -521,6 +521,44 @@ def test_a_file_not_there_as_the_record_is_written_is_lost_never_changed(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
+def test_a_footprint_not_seen_as_the_record_is_written_is_waited_for_then_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # made where its stage ran: read at once where the record is written, a miss stopped the
+    # study ("its footprint is not there as recorded")
+    footprint, looks = tmp_path / "footprint.json.gz", []
+
+    def seen_late(pause: float) -> None:
+        looks.append(pause)
+        if len(looks) == 3:
+            footprint.write_bytes(b"made")
+
+    monkeypatch.setattr(_publish.time, "sleep", seen_late)
+    _publish._seen(footprint, "gamma/simulation")
+    assert looks == list(_files.GONE_LOOKS[:3])
+    footprint.unlink()
+    with pytest.raises(InfrastructureLossError, match=r"its footprint .* is not there"):
+        _publish._seen(footprint, "gamma/simulation")
+
+
+def test_an_outcome_that_says_its_job_could_not_write_is_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a job that could not make its evaluator's directory where it ran wrote that into its
+    # outcome, in the run directory: it can be written, so the attempt is run again, and no
+    # study stops for it
+    from types import SimpleNamespace
+
+    said = UnfencedLossError("gamma/test: cannot create evaluator directory: Input/output error")
+    monkeypatch.setattr(_drive, "read_outcome", lambda *given: ({}, "0" * 64))
+    monkeypatch.setattr(_drive, "decode", lambda held, spec: (said, None))
+    task = SimpleNamespace(id=stage_task("simulation", "gamma"))
+    spec = SimpleNamespace(attempt="0" * 16)
+    taken, _ = _drive._taken(SimpleNamespace(ran={}), task, spec, tmp_path, "samples")  # type: ignore[arg-type]
+    assert isinstance(taken, InfrastructureLossError)
+    assert not isinstance(taken, UnfencedLossError) and str(taken) == str(said)
+
+
 def threaded(path: Path, threads: int) -> Path:
     """``path``'s problem with the gamma simulation run on ``threads`` threads."""
     document = yaml.safe_load(path.read_text())
