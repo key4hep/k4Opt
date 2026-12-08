@@ -307,7 +307,7 @@ def test_a_coordinator_killed_anywhere_resumes_with_one_result_per_trial_and_no_
         assert all(named["attempt"] != job.tags.attempt for job in stray)
 
 
-@pytest.mark.parametrize("exceeded", ["runtime", "disk", "memory"])
+@pytest.mark.parametrize("exceeded", ["runtime", "disk"])
 def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     tmp_path: Path,
     write_problem: Callable[..., Path],
@@ -315,8 +315,8 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     told: Told,
     exceeded: str,
 ) -> None:
-    # every new attempt would meet the same limit (a run time, a scratch disk, a memory the
-    # profile leaves to the batch system): one job, no retry, no new evaluation of the trial,
+    # every new attempt would meet the same limit (a run time, a scratch disk): one job, no
+    # retry, no new evaluation of the trial,
     # nothing told; the study stops with the trial still to be evaluated, and a resume with a
     # profile that allows more makes it the study its workers run
     from k4opt.optimization import OptimizationError
@@ -349,7 +349,7 @@ def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
         (1, [{"evict": 0.0}]),  # its one retry spent on an eviction, then beyond its memory
     ],
 )
-def test_a_job_beyond_the_profile_s_memory_runs_again_with_twice_and_the_study_goes_on(
+def test_a_job_beyond_its_memory_runs_again_with_more_as_does_every_later_one_of_its_kind(
     tmp_path: Path,
     write_problem: Callable[..., Path],
     jobs: FakeJobs,
@@ -357,9 +357,10 @@ def test_a_job_beyond_the_profile_s_memory_runs_again_with_twice_and_the_study_g
     retries: int,
     before: list[dict[str, Any]],
 ) -> None:
-    # the profile gives its jobs a memory: the task runs again asking for twice, as a new
-    # attempt, or (no retry left) as a new evaluation of its trial, which asks for twice from
-    # its start. No strategy hears of it, and the study is the one its workers run
+    # the task runs again asking for more (twice, here: nothing says what it used), as a new
+    # attempt, or (no retry left) as a new evaluation of its trial; every later job of that
+    # evaluator, of any trial, asks for as much. No strategy hears of it, and the study is the
+    # one its workers run
     problem = write_problem()
     grid = {RADIUS: GRID}
     optimize_problem(problem, [trade_off()], tmp_path / "here", grid=grid, workers=2)
@@ -369,9 +370,9 @@ def test_a_job_beyond_the_profile_s_memory_runs_again_with_twice_and_the_study_g
     optimize_problem(problem, [trade_off()], tmp_path / "there", grid=grid, workers=given)
     asked = [r.memory for r in jobs.submitted if r.tags.task == "test.trade_off"]
     lost = len(before) + 1
-    # as the profile says until the job beyond its memory, then twice, then other trials
+    # as the profile says until the job beyond its memory, then twice, also for other trials
     assert asked[: lost + 1] == [10**9] * lost + [2 * 10**9]
-    assert set(asked[lost + 1 :]) <= {10**9}
+    assert set(asked[lost + 1 :]) == {2 * 10**9}
     assert records(tmp_path / "here") == records(tmp_path / "there")
     assert outcomes(tmp_path / "here") == outcomes(tmp_path / "there")
     assert told_by_trial(told, first) == told_by_trial(told, 0, first)
@@ -471,3 +472,22 @@ def test_a_study_whose_jobs_could_not_run_leaves_a_directory_a_new_study_starts_
         problem, [trade_off()], output, grid={RADIUS: GRID[:1]}, workers=batch(jobs, preflight=True)
     )
     assert len(study.trials) == 1
+
+
+def test_a_job_beyond_the_batch_system_s_default_memory_runs_again_and_the_study_goes_on(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # nothing set up by hand: the profile says no memory, a simulation needs more than the
+    # batch system gives by default. It used to stop the study, to be resumed with a profile
+    stack.install(monkeypatch)
+    problem = write_problem()
+    jobs.faults = {"test.trade_off": [{"hold": 0.0, "exceeded": "memory"}]}
+    study = optimize_problem(
+        problem, [trade_off()], tmp_path / "s", grid={RADIUS: GRID[:2]}, workers=batch(jobs, 1)
+    )
+    assert len(study.trials) == 2 and all(t.status == "valid" for t in study.trials)
+    asked = [r.memory for r in jobs.submitted if r.tags.task == "test.trade_off"]
+    assert asked[0] is None and set(asked[1:]) == {10**9}  # a gigabyte, the least it asks for

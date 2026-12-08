@@ -1305,46 +1305,50 @@ def test_a_job_neither_queue_nor_history_knows_is_lost_only_after_its_patience(
     assert backend._poll() == [(other, LEFT, Observations())]
 
 
-@pytest.mark.parametrize("scripted", [3 * 10**9], indirect=True)
-def test_a_job_beyond_its_memory_runs_again_asking_for_twice_once(
+@pytest.mark.parametrize("scripted", [None, 3 * 10**9], indirect=True)
+def test_a_job_beyond_its_memory_runs_again_with_what_it_needs_as_do_the_others_of_its_kind(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:
-    # held for its memory (the batch system says so): the task of that candidate runs again,
-    # asking for twice the profile's memory, and keeps asking for it after an eviction; held for
-    # it again, nothing more is tried. Other tasks ask for the profile's memory
+    # an ALLEGRO simulation needed 6 GB where CERN gives 3 by default: the study stopped, and
+    # was to be resumed with a profile written by hand. It runs again with half as much again
+    # as it used (in whole GB, at least twice what it had), and every later job of its kind
+    # (another sample's simulation) asks for that from the start; after three times, or
+    # beyond what k4opt asks for by itself, it stops
     from k4opt.execution.errors import ResourceLossError
-
-    backend, system, _ = scripted
-    backend.submit(_attempt(1), Observations())
-    held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9, "peak": 4 * 10**9}
-    system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
-    ((_, lost, _),) = backend._poll()
-    assert isinstance(lost, ResourceLossError) and lost.retry and lost.cause == "resources"
-    assert "used 4.0 GB of 3.0 GB" in str(lost) and "asking for 6.0 GB" in str(lost)
-    backend.submit(_attempt(2), Observations())
-    assert system.requests[-1].memory == 6 * 10**9
-    system.known["2"] = replace(system.known["2"], state=JobState.QUEUED, starts=1)  # evicted
-    ((_, lost, _),) = backend._poll()
-    assert not isinstance(lost, ResourceLossError)
-    backend.submit(_attempt(3), Observations())
-    assert system.requests[-1].memory == 6 * 10**9  # still twice
-    system.known["3"] = replace(system.known["3"], **held)  # type: ignore[arg-type]
-    ((_, lost, _),) = backend._poll()
-    assert isinstance(lost, ResourceLossError) and not lost.retry
-    assert "again" in str(lost) and "resources: memory" in str(lost)
-    other = replace(_attempt(4), workspace="w")
     from k4opt.problem.plan import Task as Planned
     from k4opt.problem.plan import stage_task
 
-    other = replace(other, task=Planned(stage_task("simulation", "e"), (), "samples/e/sim"))
+    backend, system, _ = scripted
+    profile = backend._batch.memory
+    backend.submit(_attempt(1), Observations())
+    assert system.requests[-1].memory == profile
+    held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9, "peak": 6 * 10**9}
+    system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
+    ((_, lost, _),) = backend._poll()
+    assert isinstance(lost, ResourceLossError) and lost.retry and lost.cause == "resources"
+    assert "used 6.0 GB of 3.0 GB" in str(lost) and "asking for 9.0 GB" in str(lost)
+    other = replace(_attempt(4), task=Planned(stage_task("simulation", "e"), (), "samples/e/sim"))
     backend.submit(other, Observations())
-    assert system.requests[-1].memory == 3 * 10**9  # another task: the profile's memory
+    assert system.requests[-1].memory == 9 * 10**9  # another simulation: what it was found to need
+    for number in (2, 3):
+        backend.submit(_attempt(number), Observations())
+        assert system.requests[-1].memory == (9 if number == 2 else 18) * 10**9
+        bigger = {**held, "memory": system.requests[-1].memory, "peak": None}
+        system.known[str(number)] = replace(system.known[str(number)], **bigger)  # type: ignore[arg-type]
+        polled = backend._poll()
+        lost = next(each[1] for each in polled if isinstance(each[1], ResourceLossError))
+        assert lost.retry  # twice what it had, without a measure of what it used
+    backend.submit(replace(_attempt(5), attempt=f"{5:016x}"), Observations())
+    system.known["5"] = replace(system.known["5"], **{**held, "memory": 54 * 10**9})  # type: ignore[arg-type]
+    polled = backend._poll()
+    lost = next(each[1] for each in polled if isinstance(each[1], ResourceLossError))
+    assert not lost.retry and "k4opt asks for no more than 64.0 GB" in str(lost)
+    assert "resources: memory" in str(lost)
 
 
 @pytest.mark.parametrize(
     ("exceeded", "says"),
     [
-        ("memory", "the batch system's default"),
         ("disk", "resources: disk"),
         ("runtime", "longer than the batch system allows of 3600 s"),
     ],
@@ -1419,11 +1423,11 @@ def test_several_submissions_without_an_answer_cost_one_failed_search_per_look(
 
 
 @pytest.mark.parametrize("scripted", [3 * 10**9], indirect=True)
-def test_a_task_evaluated_again_in_its_run_directory_keeps_asking_for_twice_the_memory(
+def test_a_task_evaluated_again_in_its_run_directory_keeps_asking_for_what_it_needed(
     scripted: tuple[Any, Scripted, Clock], tmp_path: Path
 ) -> None:
     # the candidate is evaluated again after its retries ran out (a new workspace, the same
-    # run directory): its task asks for twice the memory from the start, as it had to
+    # run directory), and another candidate's same task: both ask for what it was found to need
     from k4opt.execution._tasks import Workspace
 
     backend, system, _ = scripted
@@ -1437,7 +1441,7 @@ def test_a_task_evaluated_again_in_its_run_directory_keeps_asking_for_twice_the_
     assert system.requests[-1].memory == 6 * 10**9
     backend.open(Workspace("other", tmp_path / "other-run"))  # another candidate
     backend.submit(replace(_attempt(3), workspace="other"), Observations())
-    assert system.requests[-1].memory == 3 * 10**9
+    assert system.requests[-1].memory == 6 * 10**9
 
 
 def test_a_failed_search_is_the_only_one_of_its_look_whoever_asks(

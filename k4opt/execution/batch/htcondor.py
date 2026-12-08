@@ -799,6 +799,11 @@ SYSTEM_PERIODIC_REMOVE due to wall time exceeded allowed max." (seen 2026-12-07,
 removed 20 min 11 s after it started)."""
 
 
+_MEASURED = re.compile(r"Last measured usage: ([0-9]+) megabytes")
+"""How the starter says what a job held for its memory used last: "Job has gone over cgroup
+memory limit of 3000 megabytes. Last measured usage: 5980 megabytes." (seen 2026-12-08)."""
+
+
 def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
     """The job an ad of the schedd describes; ``None`` if it is not one of ``user``'s k4opt
     jobs or lacks what its state needs (then it is unknown, never ended)."""
@@ -833,6 +838,12 @@ def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
         code_, sub = ad.get("HoldReasonCode"), ad.get("HoldReasonSubCode")
         if code_ == 34 and sub == 102:
             exceeded = "memory"
+            measured = _MEASURED.search(reason or "")
+            if measured is not None:  # the starter's own, at the moment it stopped the job:
+                # MemoryUsage is updated only now and then, and lags far behind a sudden rise
+                said_peak = int(measured.group(1)) * 1024**2
+                peak_ = _number(ad, "MemoryUsage")
+                ad = {**ad, "MemoryUsage": max(said_peak / 1024**2, peak_ or 0)}
         elif code_ == 34 and sub == 104:
             exceeded = "disk"
         elif code_ in (46, 47):

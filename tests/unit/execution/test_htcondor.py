@@ -1117,3 +1117,26 @@ def test_a_path_is_looked_at_as_it_is_written(tmp_path: Path) -> None:
     assert local_paths([shared / "b" / "here"], info)
     (shared / "b" / "near").symlink_to("./.././b")
     assert local_paths([shared / "b" / "near"], info) == []
+
+
+def test_a_job_held_for_its_memory_used_what_the_starter_measured_last() -> None:
+    # MemoryUsage lags: it said 1.2 GB where the starter stopped the job at 5980 MB, and the
+    # study was told the job used 1.3 GB of 3.1 GB
+    reason = (
+        "Error from slot1_3@b9p08p1817.cern.ch: Job has gone over cgroup memory limit of 3000 "
+        "megabytes. Last measured usage: 5980 megabytes.  Consider resubmitting with a higher "
+        "request_memory."
+    )
+    info = htcondor._info(
+        ad(
+            5,
+            HoldReasonCode=34,
+            HoldReasonSubCode=102,
+            HoldReason=reason,
+            MemoryUsage=1200,
+            RequestMemory=3000,
+        ),
+        USER,
+    )
+    assert info is not None and info.exceeded == "memory"
+    assert info.peak == 5980 * 1024**2 and info.memory == 3000 * 1024**2

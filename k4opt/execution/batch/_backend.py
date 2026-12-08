@@ -166,6 +166,10 @@ class BatchBackend:
         # their later attempts ask for twice the batch's memory, also when the candidate is
         # evaluated again in that directory
         self._bumped: set[tuple[Path, TaskId]] = set()
+        # what each kind of task (a stage, an evaluator) was found to need of memory: asked for
+        # by every later job of it, so that one too small a guess fails one job, not every job
+        self._learned: dict[str, int] = {}
+        self._tries: dict[tuple[Path, TaskId], int] = {}  # memory losses, by task
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
         # run directory: a job of one that appears late would run
@@ -429,9 +433,7 @@ class BatchBackend:
             self._ended.append((handle, lost, Observations()))
             return handle
         log = attempts / f"{spec.attempt}.log"  # the job writes it itself
-        memory = self._batch.memory
-        if memory is not None and (root, spec.task.id) in self._bumped:
-            memory *= 2
+        memory = max(self._batch.memory or 0, self._learned.get(spec.task.id.name, 0)) or None
         request = JobRequest(
             JobTags(self._owner, spec.workspace, spec.task.id.label, spec.attempt),
             tuple(launcher(self._recipe, self._cwd, job_command(path), log)),
@@ -693,27 +695,31 @@ class BatchBackend:
         where = f" on {info.host}" if info.host else ""
         said = f"{label}: its job {info.id}{where}"
         if info.exceeded == "memory":
-            used = f"used {_size(info.peak)} of {_size(info.memory)}" if info.peak else "ran out"
-            if batch.memory is None:
+            given = info.memory or batch.memory
+            used = f"used {_size(info.peak)} of {_size(given)}" if info.peak else "ran out"
+            # what it needs, with room to spare, and never less than twice what it had: asked
+            # for by this task again and by every later job of its kind
+            asked = max(int((info.peak or 0) * MEMORY_MARGIN), 2 * (given or 0), MEMORY_STEP)
+            asked = -(-asked // MEMORY_STEP) * MEMORY_STEP  # whole gigabytes
+            tries = self._tries[key] = self._tries.get(key, 0) + 1
+            if tries > MEMORY_TRIES or asked > MAX_MEMORY:
                 return ResourceLossError(
-                    f"{said} went beyond its memory ({used}, the batch system's default); give "
-                    "the execution profile more memory (resources: memory)"
+                    f"{said} went beyond its memory ({used}) {tries} time(s), and k4opt asks for "
+                    f"no more than {_size(MAX_MEMORY)}; give the execution profile the memory it "
+                    "needs (resources: memory)"
                 )
-            if key not in self._bumped:
-                self._bumped.add(key)
-                return ResourceLossError(
-                    f"{said} went beyond its memory ({used}); the task runs again asking for "
-                    f"{_size(2 * batch.memory)}",
-                    retry=True,
-                )
+            kind = spec.task.id.name
+            self._learned[kind] = max(self._learned.get(kind, 0), asked)
+            self._bumped.add(key)
             return ResourceLossError(
-                f"{said} went beyond its memory again ({used}, twice the profile's memory); give "
-                "the execution profile more memory (resources: memory)"
+                f"{said} went beyond its memory ({used}); it runs again asking for "
+                f"{_size(asked)}, as every later {kind} job does",
+                retry=True,
             )
         if info.exceeded == "disk":
-            given = _size(batch.disk) if batch.disk else "the batch system's default"
+            disk = _size(batch.disk) if batch.disk else "the batch system's default"
             return ResourceLossError(
-                f"{said} went beyond its scratch disk ({given}); give the execution profile more "
+                f"{said} went beyond its scratch disk ({disk}); give the execution profile more "
                 "(resources: disk)"
             )
         limit = batch.jobs.runtime
@@ -928,6 +934,20 @@ PREFLIGHT_RUNTIME = 600.0
 
 
 _TOLD_EVERY = 300.0  # seconds between two lines about a job that still waits
+
+
+MEMORY_MARGIN = 1.5
+"""How much more than a job was seen to use a task's next job asks for."""
+
+MEMORY_STEP = 10**9
+"""What memory is asked for in: whole gigabytes."""
+
+MEMORY_TRIES = 3
+"""How many times one task may run out of memory before the study stops for it."""
+
+MAX_MEMORY = 64 * 10**9
+"""The most memory k4opt asks for by itself; a task that needs more needs a profile that says
+so."""
 
 
 def _elapsed(seconds: float) -> str:
