@@ -96,7 +96,12 @@ jobs:
 
       - run: mkdir site && tar -xf artifact.tar -C site
 
+      # the 404 page links by absolute paths below the site's URL (/k4Opt/...), as it is served at
+      # any path: they are taken from the site's own root
       - uses: lycheeverse/lychee-action@v2
         with:
-          args: --no-progress --root-dir "${{ github.workspace }}/site" "site/**/*.html"
+          args: >-
+            --no-progress --root-dir "${{ github.workspace }}/site"
+            --remap '^file://(.*)/site/k4Opt(/.*)?$ file://$1/site$2'
+            "site/**/*.html"
           fail: true
