@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -330,7 +331,9 @@ def test_study_show_trial_and_export_read_a_study_and_change_nothing(
 
     code, every, err = study("show", str(output), "--needs")
     assert (code, err) == (0, "")
-    assert every.startswith(out[: out.index("needs:")])
+    # the same, but for when availability was checked: each command checks it anew
+    checked = re.compile(r"\(checked [^)]*\)")
+    assert checked.sub("", every).startswith(checked.sub("", out[: out.index("needs:")]))
     needs = every[every.index("needs:") :]
     assert "base        Key4hep LCG devkey-head" in needs and "evaluator   test.trade_off" in needs
 

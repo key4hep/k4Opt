@@ -91,10 +91,14 @@ include a parameter switches to, as an external one) is failed for each."""
 
 def _site() -> str:
     """The lines of k4opt (through pathlib, os.path, shutil, k4opt's helpers) whose calls look
-    now, innermost first; ``?`` for a look k4opt did not take."""
+    now, innermost first; ``?`` for a look k4opt did not take. A look of coverage's (under
+    ``--cov``, which reads a file of k4opt's as its code first runs, once a process) is not
+    k4opt's, though k4opt's line is on the stack."""
     frame = sys._getframe(2)
     lines: list[str] = []
     while frame is not None and len(lines) < _DEPTH:
+        if not lines and frame.f_globals.get("__name__", "").startswith("coverage."):
+            return "?"
         name = frame.f_code.co_filename
         if name.startswith(_K4OPT) and name not in _HELPERS:
             lines.append(f"{os.path.relpath(name, _K4OPT)}:{frame.f_lineno}")
