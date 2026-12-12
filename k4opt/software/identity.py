@@ -129,13 +129,14 @@ that the coordinator and its jobs leave the same ones out. They say where a prog
 what it runs; every other variable is compared."""
 
 
-CONTEXTUAL = frozenset({"HOME", "JULIA_PROJECT"})
+CONTEXTUAL = frozenset({"JULIA_PROJECT"})
 """The variables :data:`CONTEXT` may name: those an environment's setup may derive from where it
-runs that are known not to change what a program of a study computes. ``HOME`` says where the
-process runs; the Key4hep stack sets ``JULIA_PROJECT`` from it, and no program k4opt runs is
-Julia's. Measured on the stack: the only two that differ from one home to another. Any other is
-compared whatever a recipe says (a calibration file named from ``HOME`` is the user's choice of
-data), and a setup that derives one from where it runs is refused
+runs that are known not to change what a program of a study computes. The Key4hep stack sets
+``JULIA_PROJECT`` from ``HOME``, and no program k4opt runs is Julia's. ``HOME`` itself is not
+one: a program reads files from it (``~/.rootrc``), so a batch profile's recipe sets it, to the
+home the jobs have (:func:`k4opt.execution._placement.settled`). Any other is compared whatever
+a recipe says (a calibration file named from ``HOME`` is the user's choice of data), and a setup
+that derives one from where it runs is refused
 (:func:`k4opt.execution._placement.context_variables`)."""
 
 

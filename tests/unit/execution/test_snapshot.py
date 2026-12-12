@@ -90,6 +90,19 @@ def test_in_a_checkout_what_git_ignores_is_left_out_and_an_untracked_file_taken(
         subprocess.run(["git", "-C", str(root), *command], check=True, env=env)
     # the evaluator was never added: a study runs it all the same
     assert list(_snapshot.workspace_files(root)) == [".gitignore", *KEPT]
+    # what k4opt wrote there, which git does not ignore: an output inside the workspace, with
+    # the copies beside it, is never copied into the next copy (each start would hold the last)
+    for name in (
+        "runs/new/study.json",
+        "runs/new/trial-000000/summary.json",
+        ".k4opt/snapshots/workspace-0123456789abcdef/studies/scan.yaml",
+        "other-venv/pyvenv.cfg",
+        "other-venv/lib/x.py",
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("{}")
+    (root / ".gitignore").write_text("__pycache__/\n")  # neither runs/ nor py-venv/ ignored
+    assert list(_snapshot.workspace_files(root)) == [".gitignore", *KEPT]
 
 
 def test_a_part_names_no_place_and_is_whole_or_not_there(
@@ -272,7 +285,10 @@ def test_the_environment_is_the_stack_of_the_shell_and_its_python_packages(
     monkeypatch.setenv("VIRTUAL_ENV", "/shared/my venv")
     bare = Profile("condor", "htcondor", jobs=100)
     made = _placement.settled(bare, unreachable=seen())
+    # HOME first, also where the jobs have this one: the coordinator and its jobs read the same
+    # files from it, whatever HOME their machine gives them
     assert made.environment == (
+        f"export HOME={home}",
         "source /cvmfs/key4hep/2026-12-08/setup.sh",
         "source '/shared/my venv/bin/activate'",
     )
@@ -282,15 +298,17 @@ def test_the_environment_is_the_stack_of_the_shell_and_its_python_packages(
     copy = _placement.settled(
         bare, unreachable=seen(), python="python-0123456789abcdef", root=Path("/eos/runs/.k4opt")
     )
-    assert copy.environment[1] == (
+    assert copy.environment[2] == (
         "export PYTHONPATH=/eos/runs/.k4opt/python-0123456789abcdef/site-packages"
         '"${PYTHONPATH:+:$PYTHONPATH}"'
     )
-    # what a profile says stands
+    # what a profile says stands, after the HOME it does not set
     said = Profile(
         "mine", "htcondor", environment=("source x.sh",), htcondor={"directory": Path("/afs/d")}
     )
-    assert _placement.settled(said, unreachable=seen()) == said
+    homed = _placement.settled(said, unreachable=seen())
+    assert homed.environment == (f"export HOME={home}", "source x.sh")
+    assert _placement.settled(homed, unreachable=seen()) == homed  # said once
     monkeypatch.delenv("KEY4HEP_STACK")
     with pytest.raises(ProfileError, match="no Key4hep stack is set up in this shell"):
         _placement.settled(bare, unreachable=seen())
@@ -616,37 +634,31 @@ def test_the_copy_is_made_in_parallel_says_how_far_it_got_and_leaves_installers_
 def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_compared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the stack sets JULIA_PROJECT from HOME: by that value alone it refused every job. Found by
+    # a setup may derive JULIA_PROJECT from where it runs (the stack does, from HOME): found by
     # setting it up twice, and left out of what is compared, by the coordinator and its jobs
-    # alike; every other variable still is
+    # alike; every other variable still is, HOME included, which the recipe must set
     from k4opt.software.identity import CONTEXT, Software, compared_variables
 
     setup = tmp_path / "setup.sh"
-    setup.write_text('export JULIA_PROJECT="$HOME/.julia"\nexport STACK_BUILD=gcc16\n')
-    lines = (f"source {setup}",)
-    # HOME too, where the lines do not set it: the jobs' is another (a recipe that sets it, as
-    # the derived one does, makes it the same everywhere)
-    assert _placement.context_variables(lines, tmp_path / "ops", cwd=tmp_path) == [
-        "HOME",
-        "JULIA_PROJECT",
-    ]
+    setup.write_text('export JULIA_PROJECT="$TMPDIR/.julia"\nexport STACK_BUILD=gcc16\n')
+    lines = ("export HOME=/afs/someone", f"source {setup}")
+    assert _placement.context_variables(lines, tmp_path / "ops", cwd=tmp_path) == ["JULIA_PROJECT"]
     made = _placement.with_context(lines, tmp_path / "ops", cwd=tmp_path)
-    assert made == (*lines, f"export {CONTEXT}='HOME JULIA_PROJECT'")
-    homed = ("export HOME=/afs/someone", *lines)
-    assert _placement.context_variables(homed, tmp_path / "ops", cwd=tmp_path) == []
-    assert (
-        _placement.with_context(made, tmp_path / "ops", cwd=tmp_path) == made
-    )  # said once, never twice
+    assert made == (*lines, f"export {CONTEXT}=JULIA_PROJECT")
+    assert _placement.with_context(made, tmp_path / "ops", cwd=tmp_path) == made  # said once
     steady = ("export HOME=/afs/someone", "export STACK_BUILD=gcc16")
-    assert (
-        _placement.with_context(steady, tmp_path / "ops", cwd=tmp_path) == steady
-    )  # nothing to name
+    assert _placement.with_context(steady, tmp_path / "ops", cwd=tmp_path) == steady
+    # a recipe that leaves HOME as each machine has it: the jobs would read other files there
+    with pytest.raises(RunError, match="sets up HOME from where it runs"):
+        _placement.context_variables(lines[1:], tmp_path / "ops", cwd=tmp_path)
     here = {CONTEXT: "JULIA_PROJECT", "JULIA_PROJECT": "/home/a/.julia", "STACK_BUILD": "gcc16"}
     there = {**here, "JULIA_PROJECT": "/afs/b/.julia"}
     assert compared_variables(here) == compared_variables(there) == {"STACK_BUILD": "gcc16"}
     assert not Software.now(here, site=[]).differences(Software.now(there, site=[]))
     other = {**there, "STACK_BUILD": "gcc15"}  # what the software is: still refused
     assert Software.now(here, site=[]).differences(Software.now(other, site=[]))
+    told = {CONTEXT: "HOME", "HOME": "/home/a"}  # never left out, whatever a recipe says
+    assert compared_variables(told) == {"HOME": "/home/a"}
     with pytest.raises(RunError, match="cannot be set up here"):
         _placement.context_variables(("source /nowhere/setup.sh",), tmp_path / "ops", cwd=tmp_path)
     # set up where the command and its jobs set it up: a relative path is read from there, and
@@ -676,7 +688,7 @@ def test_any_other_variable_set_up_from_where_it_runs_is_refused_and_always_comp
     from k4opt.software.identity import CONTEXT, compared_variables
 
     lines = (f'export {name}="{value}"',)
-    with pytest.raises(RunError, match=f"sets up {name} from where it runs"):
+    with pytest.raises(RunError, match=f"sets up .*{name}.* from where it runs"):
         _placement.context_variables(lines, tmp_path / "ops", cwd=tmp_path)
     told = {CONTEXT: f"JULIA_PROJECT {name}", name: "/home/a/x", "JULIA_PROJECT": "/home/a"}
     assert compared_variables(told) == {name: "/home/a/x"}
@@ -795,3 +807,39 @@ def test_copied_packages_are_kept_as_the_distributions_they_are_not_file_by_file
     (found,) = origins([entry], None)
     assert found.kind == "environment" and found.distributions == ("optuna==5.1.0",)
     assert not found.files
+
+
+def test_a_resume_runs_what_the_study_ran_and_gives_its_jobs_what_is_asked_now() -> None:
+    # what the jobs run is the study's; what they are given (memory, disk, run time) and where
+    # they are submitted is not part of what is computed: a job that ran out of scratch disk is
+    # given more by the profile's resources: disk, as one out of memory by --memory
+    before = Profile(
+        "condor",
+        "htcondor",
+        jobs=10,
+        environment=("export HOME=/afs/a", "source setup.sh"),
+        memory=4 * 10**9,
+        disk=10 * 10**9,
+        htcondor={"directory": Path("/afs/a/ops"), "flavour": "workday"},
+    )
+    now = Profile(
+        "bigger",
+        "htcondor",
+        jobs=50,
+        environment=("source other.sh",),
+        memory=1 * 10**9,
+        disk=40 * 10**9,
+        htcondor={"directory": Path("/afs/a/ops2"), "schedd": "bigbird99", "flavour": "espresso"},
+    )
+    resumed = _placement.resumed(before, now, memory=8 * 10**9)
+    assert resumed.environment == before.environment and resumed.name == "bigger"
+    assert (resumed.memory, resumed.disk) == (8 * 10**9, 40 * 10**9)
+    assert resumed.htcondor == {
+        "directory": Path("/afs/a/ops2"),
+        "schedd": "bigbird99",
+        "flavour": "workday",
+    }
+    unsaid = _placement.resumed(
+        before, Profile("c", "htcondor", htcondor={"directory": Path("/d")})
+    )
+    assert (unsaid.memory, unsaid.disk) == (before.memory, before.disk)  # as it was started

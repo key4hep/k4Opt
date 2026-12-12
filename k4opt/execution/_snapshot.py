@@ -49,7 +49,16 @@ LIMIT = 1024**3
 """The most a workspace's files may take to be copied, in bytes: data that large belongs outside
 the workspace, on a filesystem the batch system's machines see, named by its absolute path."""
 
-_SKIPPED = {".git", ".hg", ".svn", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+_SKIPPED = {
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".k4opt",  # the copies k4opt makes beside an output (k4opt.execution._placement.SNAPSHOTS)
+}
 _WRITTEN = ("study.json", "summary.json")  # what a directory k4opt wrote holds
 
 
@@ -65,11 +74,35 @@ class Part:
 
 
 def workspace_files(root: Path) -> dict[str, Path]:
-    """The files of the workspace ``root`` a snapshot takes, by path relative to it."""
+    """The files of the workspace ``root`` a snapshot takes, by path relative to it: never what
+    k4opt wrote there (a study's or a candidate's directory, the copies in ``.k4opt``) nor a
+    virtual environment, also where git does not ignore them, so that an output inside the
+    workspace is not copied into the next copy of it."""
     listed = _git_files(root)
     if listed is None:
         listed = _walked(root)
+    else:
+        none: dict[str, bool] = {}
+        listed = [name for name in listed if not _generated(root, name, none)]
     return {name: root / name for name in sorted(listed) if (root / name).is_file()}
+
+
+def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
+    """Whether the file ``name`` of the workspace ``root`` lies in a directory that is none of
+    it (:func:`_walked` leaves out the same); ``none`` keeps what was found of each directory."""
+    parts = name.split("/")[:-1]
+    for depth in range(1, len(parts) + 1):
+        directory = "/".join(parts[:depth])
+        if directory not in none:
+            here = root / directory
+            none[directory] = (
+                parts[depth - 1] in _SKIPPED
+                or (here / "pyvenv.cfg").exists()
+                or any((here / written).exists() for written in _WRITTEN)
+            )
+        if none[directory]:
+            return True
+    return False
 
 
 def _git_files(root: Path) -> list[str] | None:

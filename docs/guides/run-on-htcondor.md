@@ -125,8 +125,8 @@ k4opt optimize STUDY --on condor --resume --output /eos/user/j/jdoe/runs/my-stud
 A resumed study runs on what it was started with: the same environment and, if the code was
 copied, the same copy. The stack does not have to be set up in the shell you resume from. If you
 changed your checkout meanwhile, k4opt says how many files differ and does not use them; start a
-new study for changed code. The run time and the memory are not part of the study: `--runtime`
-and `--memory` may be different on a resume. So may the profile: `--on` another HTCondor profile
+new study for changed code. The run time, the memory and the scratch disk are not part of the
+study: `--runtime`, `--memory` and the profile's `resources: disk` may be different on a resume. So may the profile: `--on` another HTCondor profile
 submits the jobs where that profile says, and `--on local` runs the rest of the study on this
 machine, still with the environment and the copy the study was started with.
 

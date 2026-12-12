@@ -154,8 +154,8 @@ def test_a_batch_profile_starts_the_command_again_before_any_of_its_code_is_load
         "study": None,
     }
     assert kept["profile"] == "condor" and kept["jobs"] == 7 and kept["staging"] == "shared"
-    # what it derives from where it runs is named with it (HOME, which it does not set)
-    assert kept["environment"] == ["export MARKER=made", "export K4OPT_CONTEXT=HOME"]
+    # HOME first, as the jobs have it: nothing is derived from where it runs
+    assert kept["environment"] == [f"export HOME={Path.home()}", "export MARKER=made"]
     assert kept["snapshot"]["python"] is None  # the profile's environment sets up its own
     assert launch.parent == tmp_path / "ops" / "sessions"
 

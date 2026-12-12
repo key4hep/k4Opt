@@ -166,13 +166,19 @@ def test_a_cld_study_run_on_htcondor_is_the_study_its_workers_run(
     study: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """The same comparison with real HTCondor jobs, through the command line (``--on``), which
-    starts k4opt again in the profile's environment. Opt-in: ``K4OPT_HTCONDOR_PROFILE`` names a
-    batch profile of the user's profiles file, and ``K4OPT_HTCONDOR_DIR`` a directory on a
-    shared filesystem for the workspace and the two studies; this checkout and its Python
-    environment must be on one too. Run with ``-m "integration and htcondor"``."""
+    starts k4opt again in the profile's environment, from a copy of the workspace and of the
+    Python packages. Two local workers then run the same study under that environment, from
+    that copy (as the batch study's launch.json says them): what is compared is where it ran,
+    nothing else. Opt-in: ``K4OPT_HTCONDOR_PROFILE`` names a batch profile (``condor``: the
+    built-in one), and ``K4OPT_HTCONDOR_DIR`` a directory on a shared filesystem for the
+    workspace and the two studies. Run with ``-m "integration and htcondor"``."""
     import subprocess
     import sys
     import uuid
+
+    from k4opt.execution import _placement
+    from k4opt.execution.batch import LAUNCH_NAME
+    from k4opt.software.recipe import launcher
 
     profile, shared = os.environ.get("K4OPT_HTCONDOR_PROFILE"), os.environ.get("K4OPT_HTCONDOR_DIR")
     if not profile or not shared:
@@ -182,12 +188,18 @@ def test_a_cld_study_run_on_htcondor_is_the_study_its_workers_run(
     shutil.copy(study, workspace / "studies" / study.name)
     there_study = workspace / "studies" / study.name
     here, there = root / "here", root / "there"
-    optimize(there_study, here, workers=2)
     command = [sys.executable, "-m", "k4opt", "optimize", str(there_study), "--on", profile]
-    done = subprocess.run(
-        [*command, "--jobs", "2", "--output", str(there)], cwd=workspace, check=False
-    )
+    options = ["--jobs", "2", "--runtime", "2h", "--memory", "4GB", "--output", str(there)]
+    done = subprocess.run([*command, *options], cwd=workspace, stdin=subprocess.DEVNULL)
     assert done.returncode == 0
+    # the reference: the same study on two local workers, in the environment and from the copy
+    # the batch study ran in
+    launch = json.loads((there / LAUNCH_NAME).read_text())
+    recipe = _placement.profile_of(launch).recipe.write(root / "recipe")
+    copy = Path(launch["snapshot"]["root"]) / launch["snapshot"]["workspace"]
+    local = ["python", "-P", "-m", "k4opt", "optimize", str(copy / "studies" / study.name)]
+    reference = launcher(recipe, copy, [*local, "--workers", "2", "--output", str(here)])
+    assert subprocess.run(reference, stdin=subprocess.DEVNULL).returncode == 0
     same_study(here, there, "htcondor", 2)
     summary = summaries(there)[0]
     where = summary["environment"]["observed"]["execution"]["where"]

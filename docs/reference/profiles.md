@@ -78,7 +78,7 @@ use:
 | --- | --- |
 | The stack | `source $KEY4HEP_STACK`: the build your shell has set up. |
 | Your Python packages | A copy of the packages of the virtual environment that is active and of k4opt, put on `PYTHONPATH`. |
-| `HOME` | Yours, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). |
+| `HOME` | Yours, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. |
 | The workspace | A copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. At most 1 GB. |
 
 Both are copied wherever they are, so that you can edit them while a study runs. Copies go to

@@ -708,7 +708,7 @@ class BatchBackend:
             disk = _size(batch.disk) if batch.disk else "the batch system's default"
             return ResourceLossError(
                 f"{said} went beyond its scratch disk ({disk}); give the execution profile more "
-                "(resources: disk)"
+                "(resources: disk) and resume"
             )
         limit = batch.jobs.runtime
         allowed = f" of {limit:g} s" if limit is not None else ""

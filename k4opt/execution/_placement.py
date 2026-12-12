@@ -136,19 +136,24 @@ def settled(
 ) -> Profile:
     """``profile`` with what it leaves unsaid settled from this process's environment: its
     ``environment`` (with the ``python`` part of the snapshot in ``root``, if one was made, in
-    place of the virtual environment) and the directory HTCondor writes in. How long a job may
-    run is not settled here. Raises :class:`~k4opt.execution.profiles.ProfileError` where the
-    environment says too little."""
+    place of the virtual environment) and the directory HTCondor writes in; and, first, ``HOME``,
+    where its lines do not set it: the home the jobs have, so that the coordinator and every
+    job read the same files from it (``~/.rootrc``, what a program finds there). How long a job
+    may run is not settled here. Raises :class:`~k4opt.execution.profiles.ProfileError` where
+    the environment says too little."""
     if unreachable is None:
         from k4opt.execution.batch._mounts import local_paths
 
         unreachable = local_paths
     settings = dict(profile.htcondor or {})
     environment = list(profile.environment)
-    if not environment or "directory" not in settings:
-        home, said = shared_home(unreachable)
+    homed = any(line.startswith("export HOME=") for line in environment)
+    if not environment or "directory" not in settings or not homed:
+        home, _ = shared_home(unreachable)
         if not environment:
-            environment = derived_environment(home if said else None, python, root)
+            environment = derived_environment(home, python, root)
+        elif not homed:
+            environment = [f"export HOME={shlex.quote(str(home))}", *environment]
         if "directory" not in settings:
             directory = home / ".cache" / "k4opt" / "htcondor"
             if on_eos(directory):
@@ -170,7 +175,8 @@ def resumed(
     """The profile a study started on ``before`` resumes on, asked to run on ``now`` (settled):
     what its jobs run as it was started (the environment, the copy of its code) and what they
     are given (memory, disk, how long one may run) as then, but the ``runtime`` and ``memory``
-    the command line gives now, which a resume may raise; where and how they are submitted (the
+    the command line gives now and the disk ``now`` gives, which a resume may raise (none is
+    part of what is computed); where and how they are submitted (the
     schedd, the directory, the site's submit commands, retries and clocks) as ``now`` says. The
     jobs left on the batch system the study submitted to before are found by the study's own
     record (``schedulers.json``), whatever it runs on now."""
@@ -183,7 +189,7 @@ def resumed(
         environment=before.environment,
         staging=before.staging,
         memory=memory if memory is not None else before.memory,
-        disk=before.disk,
+        disk=now.disk if now.disk is not None else before.disk,
         runtime=runtime if runtime is not None else before.runtime,
         htcondor=settings,
     )
