@@ -87,7 +87,7 @@ def test_one_short_job_checks_where_the_jobs_run_before_any_task_is_submitted(
 ) -> None:
     stack.install(monkeypatch)
     probe(monkeypatch)
-    session = on_batch(problem, jobs, sessions, preflight=True)
+    session = on_batch(problem, jobs, sessions, preflight=True, memory=3 * 10**9, disk=10**10)
     said: list[str] = []
     (tmp_path / "out").mkdir()
     with session.owned(
@@ -96,6 +96,8 @@ def test_one_short_job_checks_where_the_jobs_run_before_any_task_is_submitted(
         (first,) = jobs.submitted  # before anything of a candidate
         assert first.tags.task == "preflight" and first.tags.owner == OWNER
         assert first.runtime == _batch.PREFLIGHT_RUNTIME and first.cpus == 1
+        # it opens the session as a job does: it asks what a job is given
+        assert (first.memory, first.disk) == (3 * 10**9, 10**10)
         outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
     assert jobs.submitted[0].tags.task == "preflight"

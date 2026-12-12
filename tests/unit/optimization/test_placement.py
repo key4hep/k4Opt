@@ -523,6 +523,15 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     said = err.getvalue()
     assert "resuming with the code the study was started with; 1 file(s) of" in said
     assert "as the study was started: it resumes on what it ran" in said
+    # the study file given may be gone since: the study runs from its copy
+    moved_away = study.with_suffix(".moved")
+    study.rename(moved_away)
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume")
+    study_given = restarts[0][1][1]
+    assert study_given == str(copy / "studies" / "scan.yaml")
+    moved_away.rename(study)
     # given from elsewhere: its recipe runs where it ran, which a relative path is read from
     started_in = Path.cwd()
     monkeypatch.chdir(unset)

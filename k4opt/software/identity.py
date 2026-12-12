@@ -80,6 +80,9 @@ IGNORED = (
     "K4OPT_LAUNCH",
     "K4OPT_CONTEXT",
     "K4OPT_PROFILES",
+    # which HTCondor a coordinator's client talks to, as its shell said
+    # (k4opt.execution.batch.htcondor.CLIENT_SETTINGS): none of a task's concern
+    "K4OPT_HTCONDOR_CLIENT",
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",
     "CPPYY_NO_ROOT_FILTER",

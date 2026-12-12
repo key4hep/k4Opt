@@ -919,3 +919,22 @@ def test_a_resume_runs_what_the_study_ran_and_gives_its_jobs_what_is_asked_now()
         before, Profile("c", "htcondor", htcondor={"directory": Path("/d")})
     )
     assert (unsaid.memory, unsaid.disk) == (before.memory, before.disk)  # as it was started
+
+
+def test_a_private_file_is_never_readable_by_others_while_it_is_copied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # it was written with the umask's permissions (0644) and made private only once written
+    source = tmp_path / "secret.yaml"
+    source.write_text("token: x\n")
+    source.chmod(0o600)
+    seen: list[int] = []
+    real = os.fdopen
+
+    def watching(handle: int, *args: Any, **kwargs: Any) -> Any:
+        seen.append(os.fstat(handle).st_mode & 0o777)
+        return real(handle, *args, **kwargs)
+
+    monkeypatch.setattr(_snapshot.os, "fdopen", watching)
+    _snapshot._copy(source, tmp_path / "copy.yaml")
+    assert seen == [0o600] and (tmp_path / "copy.yaml").stat().st_mode & 0o777 == 0o600

@@ -115,8 +115,15 @@ def placed(
     from k4opt.execution.profiles import ProfileError, batch_of, profile_named, resolve
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
-    study = getattr(args, "study", None)
-    if study is not None and not Path(study).expanduser().is_file():  # before anything else
+    study, given = getattr(args, "study", None), getattr(args, "output", None)
+    # a resume of a study started with a launch runs from its copy: the study file given may be
+    # gone, moved or renamed since
+    copied = (
+        isinstance(given, str)
+        and getattr(args, "resume", False)
+        and (Path(given).expanduser() / LAUNCH_NAME).is_file()
+    )
+    if study is not None and not copied and not Path(study).expanduser().is_file():
         given_in = homed(os.getcwd())
         raise RunError(f"{study}: no such study file (in {given_in}, where the command was given)")
     steps = Steps(err)

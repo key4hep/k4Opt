@@ -348,3 +348,33 @@ def test_a_recipe_that_fails_or_has_no_k4opt_is_said_before_anything_is_replaced
     with pytest.raises(RunError, match="gives a python that cannot run k4opt"):
         _restart.restart(lonely, ["evaluate", "s.yaml"], path, tmp_path)
     assert not started
+
+
+def test_the_restarted_coordinator_talks_to_the_htcondor_its_shell_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the restart empties the environment: a CONDOR_CONFIG of the shell was lost, and the
+    # coordinator could talk to another schedd than the one its submission was checked with
+    from k4opt.software.identity import compared_variables
+
+    made, path = profile(tmp_path, "export MARKER=made")
+    monkeypatch.setenv("CONDOR_CONFIG", "/afs/cern.ch/my/condor_config")
+    monkeypatch.setenv("_CONDOR_SCHEDD_HOST", "bigbird99.cern.ch")
+    import json
+
+    from k4opt.execution.batch import htcondor
+
+    command = _restart.command(made, ["evaluate", "s.yaml"], path, tmp_path)
+    (given,) = [each for each in command if each.startswith(f"{htcondor.CLIENT_SETTINGS}=")]
+    settings = json.loads(given.partition("=")[2])
+    assert settings == {
+        "CONDOR_CONFIG": "/afs/cern.ch/my/condor_config",
+        "_CONDOR_SCHEDD_HOST": "bigbird99.cern.ch",
+    }
+    # the restarted k4opt's helper is given them, and nothing compares them as software
+    monkeypatch.delenv("CONDOR_CONFIG")
+    monkeypatch.delenv("_CONDOR_SCHEDD_HOST")
+    monkeypatch.setenv(htcondor.CLIENT_SETTINGS, json.dumps(settings))
+    assert htcondor._environment()["CONDOR_CONFIG"] == "/afs/cern.ch/my/condor_config"
+    told = {htcondor.CLIENT_SETTINGS: json.dumps(settings), "MARKER": "made"}
+    assert compared_variables(told) == {"MARKER": "made"}

@@ -778,15 +778,34 @@ def _kill(helper: subprocess.Popen[bytes]) -> None:
                 pipe.close()
 
 
+CLIENT_SETTINGS = "K4OPT_HTCONDOR_CLIENT"
+"""The environment variable that holds, as JSON, the settings of HTCondor's client
+(``CONDOR_CONFIG``, ``_CONDOR_*``) of the shell a k4opt was started in, for one started again
+under a profile's recipe (:mod:`k4opt.execution._restart`), whose environment the recipe made
+anew: its helper talks to the HTCondor that shell named. Never compared as a variable of the
+software, and no job is given it."""
+
+
+def client_settings(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The settings of HTCondor's client in ``environ`` (``os.environ`` if ``None``)."""
+    environ = os.environ if environ is None else environ
+    return {
+        name: value
+        for name, value in environ.items()
+        if name == "CONDOR_CONFIG" or name.startswith("_CONDOR_")
+    }
+
+
 def _environment() -> dict[str, str]:
     """What the helper is given of this process's environment: who runs it, the credentials,
-    HTCondor's own configuration, the system's ``PATH``; nothing of a software stack."""
-    keep = {"HOME", "USER", "LOGNAME", "CONDOR_CONFIG", "TMPDIR"}
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if name in keep or name.startswith("_CONDOR_") or is_credential(name)
-    }
+    HTCondor's own configuration (also as the shell a restarted k4opt came from said it,
+    (:data:`CLIENT_SETTINGS`), the system's ``PATH``; nothing of a software stack."""
+    keep = {"HOME", "USER", "LOGNAME", "TMPDIR"}
+    env = {name: value for name, value in os.environ.items() if name in keep or is_credential(name)}
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        told = json.loads(os.environ.get(CLIENT_SETTINGS, "{}"))
+        env.update(client_settings({str(k): str(v) for k, v in told.items()}))
+    env.update(client_settings())
     env["PATH"] = "/usr/bin:/bin"
     return env
 

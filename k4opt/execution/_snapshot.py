@@ -348,7 +348,9 @@ def _copy(path: Path, copy: Path, link: str | None = None) -> str:
         os.symlink(link, copy)
         return read_sha256(path)  # what it leads to (in the copy, maybe not copied yet)
     digest = hashlib.sha256()
-    with path.open("rb") as source, copy.open("wb") as target_:
+    # made private: readable by none but its owner while it is written, then as the original
+    handle = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with path.open("rb") as source, os.fdopen(handle, "wb") as target_:
         for block in iter(lambda: source.read(1 << 20), b""):
             digest.update(block)
             target_.write(block)
