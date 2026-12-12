@@ -170,13 +170,9 @@ def placed(
         _placement.read_launch(output / LAUNCH_NAME) if getattr(args, "resume", False) else None
     )
     copy: _placement.Copied | None
-    if recorded is not None:  # as the study was started: its environment, its code
-        # neither is part of what is evaluated: a resume may give the jobs more of either
-        before = _placement.profile_of(recorded)
-        profile = replace(
-            before,
-            runtime=runtime if runtime is not None else before.runtime,
-            memory=memory if memory is not None else before.memory,
+    if recorded is not None:  # what the jobs run as the study was started; where, as asked now
+        profile = _placement.resumed(
+            _placement.profile_of(recorded), early, runtime=runtime, memory=memory
         )
         copy = _recorded_copy(recorded, err)
     else:
@@ -250,7 +246,7 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     counts: dict[str, tuple[int, int]] = {}
     for kind in ("workspace", "python"):
         if said[kind] is not None:
-            _snapshot.recorded(root / said[kind])  # still there, whole
+            _snapshot.verified(root / said[kind])  # still there, whole, unchanged
     if said["workspace"] is not None and origin is not None and origin.is_dir():
         differ = _snapshot.changed(root / said["workspace"], _snapshot.workspace_files(origin))
         if differ:

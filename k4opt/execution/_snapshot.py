@@ -143,6 +143,13 @@ def python_files() -> dict[str, Path]:
                         "copied for the batch system's machines; install it normally, or put "
                         "its checkout and this environment on a filesystem they see"
                     )
+                if top.endswith(".pth"):
+                    raise RunError(
+                        f"{root / top}: Python reads a .pth file only in a site directory, and "
+                        "the copy for the batch system's machines goes on PYTHONPATH, where it "
+                        "would be ignored; install the package that made it without one, or put "
+                        "this environment on a filesystem they see"
+                    )
                 found[f"{PACKAGES}/{name}"] = root / name
     package = Path(k4opt.__file__).resolve().parent
     for name in _walked(package):
@@ -151,9 +158,18 @@ def python_files() -> dict[str, Path]:
     return dict(sorted(found.items()))
 
 
-UNUSED = ("pip", "setuptools", "wheel", "_distutils_hack", "distutils-precedence.pth")
+UNUSED = (
+    "pip",
+    "setuptools",
+    "wheel",
+    "_distutils_hack",
+    "distutils-precedence.pth",
+    "_virtualenv.py",
+    "_virtualenv.pth",
+)
 """What a virtual environment holds to install packages, which nothing a study runs imports:
-never copied (a third of an environment's files)."""
+never copied (a third of an environment's files). Its scripts (``bin``) are not copied either:
+a job runs Python modules, from its interpreter."""
 
 
 def _installer(top: str) -> bool:
@@ -165,14 +181,19 @@ def _installer(top: str) -> bool:
 def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
     """What names the part that holds ``files``: the SHA-256 over each file's path in the part,
     whether it can be executed and its own SHA-256; with those, by path, and the files' size."""
+
+    def read(path: Path) -> tuple[str, int, bool]:
+        status = path.stat()
+        return read_sha256(path), status.st_size, bool(status.st_mode & 0o100)
+
+    with ThreadPoolExecutor(COPIERS) as pool:  # on a shared filesystem, one at a time is slow
+        read_ = dict(zip(files, pool.map(read, files.values()), strict=True))
     hashes: dict[str, str] = {}
     whole, size = hashlib.sha256(), 0
-    for name, path in sorted(files.items()):
-        status = path.stat()
-        hashes[name] = read_sha256(path)
-        size += status.st_size
-        mode = "x" if status.st_mode & 0o100 else "-"
-        whole.update(f"{name}\0{mode}\0{hashes[name]}\n".encode())
+    for name in sorted(files):
+        hashes[name], bytes_, executable = read_[name]
+        size += bytes_
+        whole.update(f"{name}\0{'x' if executable else '-'}\0{hashes[name]}\n".encode())
     return whole.hexdigest(), hashes, size
 
 
@@ -208,11 +229,17 @@ def make(
             directory.mkdir(parents=True, exist_ok=True)  # first, one by one: no two at once
         done = 0
         with ThreadPoolExecutor(COPIERS) as pool:
-            copies = [
-                pool.submit(_copy, path, aside / relative) for relative, path in files.items()
-            ]
+            copies = {
+                pool.submit(_copy, path, aside / relative): (relative, path)
+                for relative, path in files.items()
+            }
             for copied in as_completed(copies):
-                copied.result()  # the first error stops the copy
+                relative, path = copies[copied]
+                if copied.result() != hashes[relative]:  # the first error stops the copy
+                    raise RunError(
+                        f"{path} changed while it was copied for the batch system's machines; "
+                        "start again once nothing writes it"
+                    )
                 done += 1
                 if progress is not None:
                     progress(done, len(files))
@@ -233,33 +260,79 @@ def make(
     return part
 
 
-def _copy(path: Path, copy: Path) -> None:
-    shutil.copyfile(path, copy)
+def _copy(path: Path, copy: Path) -> str:
+    """Copy the file ``path`` to ``copy``; the SHA-256 of what was copied, as it was read."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source, copy.open("wb") as target:
+        for block in iter(lambda: source.read(1 << 20), b""):
+            digest.update(block)
+            target.write(block)
     if path.stat().st_mode & 0o100:
         copy.chmod(copy.stat().st_mode | 0o111)
+    return digest.hexdigest()
 
 
 def _is(target: Path, digest: str) -> bool:
-    """Whether ``target`` is the part ``digest`` names, whole."""
+    """Whether ``target`` is the part ``digest`` names, whole and as it was made."""
     try:
-        return bool(json.loads((target / MANIFEST).read_text(encoding="utf-8"))["sha256"] == digest)
+        if json.loads((target / MANIFEST).read_text(encoding="utf-8"))["sha256"] != digest:
+            return False
     except (OSError, ValueError, KeyError, TypeError):
         return False
+    verified(target)  # another's part, or one changed since: not taken
+    return True
 
 
-def recorded(part: Path) -> dict[str, str]:
-    """The SHA-256 of each file of the part in the directory ``part``, by its path there. Raises
-    :class:`~k4opt.execution.RunError` if it is no part (gone, or never whole)."""
+def _manifest(part: Path) -> tuple[str, dict[str, str]]:
     try:
         manifest = json.loads((part / MANIFEST).read_text(encoding="utf-8"))
-        files = manifest["files"]
+        files, digest = manifest["files"], manifest["sha256"]
         if manifest["schema"] != SCHEMA or not isinstance(files, dict):
             raise ValueError(manifest.get("schema"))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RunError(
             f"{part} is not the copy of the code a study was started with: {exc}"
         ) from None
-    return {str(name): str(sha256) for name, sha256 in files.items()}
+    return str(digest), {str(name): str(sha256) for name, sha256 in files.items()}
+
+
+def recorded(part: Path) -> dict[str, str]:
+    """The SHA-256 of each file of the part in the directory ``part``, by its path there, as its
+    manifest says. Raises :class:`~k4opt.execution.RunError` if it is no part (gone, or never
+    whole)."""
+    return _manifest(part)[1]
+
+
+def verified(part: Path) -> dict[str, str]:
+    """:func:`recorded`, once the files of the part in ``part`` were found to be those its
+    manifest names, with their content and whether they can be executed: no file changed, gone
+    or added since it was made (but ``__pycache__``, which Python writes as it imports). Raises
+    :class:`~k4opt.execution.RunError` otherwise."""
+    digest, then = _manifest(part)
+    there: dict[str, Path] = {}
+    try:
+        for directory, names, files in os.walk(part, onerror=_raise):
+            names[:] = [name for name in names if name != "__pycache__"]
+            here = Path(directory)
+            for name in files:
+                relative = (here / name).relative_to(part).as_posix()
+                if relative != MANIFEST:
+                    there[relative] = here / name
+        found, now, _ = digest_of(there)
+    except OSError as exc:
+        raise RunError(f"{part} cannot be read: {exc.strerror or exc}") from None
+    if found != digest:
+        differ = sorted(name for name in {*then, *now} if then.get(name) != now.get(name))
+        named = ", ".join(differ[:3]) or "whether files can be executed"
+        raise RunError(
+            f"{part} was changed since it was made ({named}{', ...' if len(differ) > 3 else ''})"
+            ": remove it, and start the study again"
+        )
+    return then
+
+
+def _raise(error: OSError) -> None:
+    raise error
 
 
 def changed(part: Path, files: Mapping[str, Path]) -> int:

@@ -160,6 +160,35 @@ def settled(
     return replace(profile, environment=tuple(environment), htcondor=settings)
 
 
+LIMITS = ("flavour", "max_runtime")
+"""What of a profile's ``htcondor`` says how long a job may run."""
+
+
+def resumed(
+    before: Profile, now: Profile, *, runtime: int | None = None, memory: int | None = None
+) -> Profile:
+    """The profile a study started on ``before`` resumes on, asked to run on ``now`` (settled):
+    what its jobs run as it was started (the environment, the copy of its code) and what they
+    are given (memory, disk, how long one may run) as then, but the ``runtime`` and ``memory``
+    the command line gives now, which a resume may raise; where and how they are submitted (the
+    schedd, the directory, the site's submit commands, retries and clocks) as ``now`` says. The
+    jobs left on the batch system the study submitted to before are found by the study's own
+    record (``schedulers.json``), whatever it runs on now."""
+    assert before.htcondor is not None
+    assert now.htcondor is not None
+    settings = {key: value for key, value in now.htcondor.items() if key not in LIMITS}
+    settings |= {key: value for key, value in before.htcondor.items() if key in LIMITS}
+    return replace(
+        now,
+        environment=before.environment,
+        staging=before.staging,
+        memory=memory if memory is not None else before.memory,
+        disk=before.disk,
+        runtime=runtime if runtime is not None else before.runtime,
+        htcondor=settings,
+    )
+
+
 def derived_environment(home: Path | None, python: str | None, root: Path | None) -> list[str]:
     """The lines that set up, from nothing, the software this shell runs: the Key4hep stack it
     set up; ``home`` as ``HOME``, if given; then the ``python`` part of the snapshot in
@@ -264,8 +293,11 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
     directory (each a new directory below ``scratch``). A job runs where those differ from the
     coordinator's (its own scratch directory, the home of the batch system's machines), and a
     setup that reads them (the Key4hep stack sets ``JULIA_PROJECT=$HOME/...``) would set up, by
-    their value alone, what would refuse every job. Raises :class:`RunError` if ``lines`` fail."""
+    their value alone, what would refuse every job. Raises :class:`RunError` if ``lines`` fail,
+    or if one of them is a variable code is loaded through
+    (:data:`~k4opt.software.overlays.ROLES`): left out, the code would not be compared."""
     from k4opt.software.identity import compared_variables
+    from k4opt.software.overlays import ROLES
     from k4opt.software.recipe import Recipe, launcher
 
     recipe = Recipe(tuple(lines)).write(scratch)
@@ -301,7 +333,15 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
         pairs = (item.partition("=") for item in done.stdout.decode(errors="replace").split("\0"))
         found.append(compared_variables({name: value for name, _, value in pairs if name}))
     first, second = found
-    return sorted(name for name in {*first, *second} if first.get(name) != second.get(name))
+    names = sorted(name for name in {*first, *second} if first.get(name) != second.get(name))
+    loading = [name for name in names if name in ROLES]
+    if loading:  # left out, what a job loads through it would be compared no more
+        raise RunError(
+            f"the environment sets up {', '.join(loading)} from where it runs (HOME, the "
+            "temporary or the working directory), so the jobs would load other code than this "
+            "machine; set it up from absolute paths, in a profile (environment: [...])"
+        )
+    return names
 
 
 def with_context(lines: Sequence[str], scratch: Path) -> tuple[str, ...]:

@@ -31,7 +31,7 @@ from typing import Literal, cast
 from k4opt.credentials import names_credential
 from k4opt.frozen import FrozenMap
 from k4opt.software.errors import SoftwareError
-from k4opt.software.overlays import SITE, Local, Seen, identified, site_identified, sites
+from k4opt.software.overlays import ROLES, SITE, Local, Seen, identified, site_identified, sites
 
 type Kind = Literal["lcg", "unrecognized"]
 
@@ -130,7 +130,9 @@ what it runs; every other variable is compared."""
 
 
 def _context(variables: Mapping[str, str]) -> frozenset[str]:
-    return frozenset(variables.get(CONTEXT, "").split())
+    """What :data:`CONTEXT` names in ``variables``, but a variable code is loaded through
+    (:data:`~k4opt.software.overlays.ROLES`): that one is compared whatever a recipe says."""
+    return frozenset(variables.get(CONTEXT, "").split()) - ROLES.keys()
 
 
 def _compared(name: str, context: frozenset[str] = frozenset()) -> bool:

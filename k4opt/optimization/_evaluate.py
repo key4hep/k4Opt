@@ -32,6 +32,7 @@ from k4opt.execution import (
 )
 from k4opt.execution.batch import Batch
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.optimization._lock import Lock
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import ProblemSpec, Statistics
@@ -137,6 +138,19 @@ def _made_in(output: str | os.PathLike[str]) -> Path:
     return path
 
 
+def _claimed(output: str | os.PathLike[str]) -> Lock:
+    """The lock of the evaluation into ``output``, held: ``.NAME.evaluating`` beside it, which
+    makes the directory it is in if needed."""
+    path = Path(os.path.abspath(Path(output).expanduser()))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OptimizationError(f"cannot create {path.parent}: {exc}") from exc
+    lock = Lock(path.parent, f".{path.name}.evaluating", f"the evaluation into {path}")
+    lock.acquire()
+    return lock
+
+
 def evaluation_owner(output: str | os.PathLike[str]) -> str:
     """Whose the batch jobs of the evaluation into ``output`` are: the output's, by its path."""
     path = os.path.abspath(Path(output).expanduser())
@@ -216,6 +230,9 @@ def evaluate(
             if (notice := session.notice()) is not None:
                 warn(notice)
         if isinstance(workers, Batch):  # nothing is submitted for a candidate that is none
+            # one evaluation into an output at a time, until its jobs are removed: another
+            # would own the same jobs (evaluation_owner), and remove them
+            stack.callback(_claimed(output).release)
             session.check_output(output)  # nor for an output that cannot be the candidate's
             roots = [root for root in (study.problem_root, study.root) if root is not None]
             stack.enter_context(terminate_as_interrupt())

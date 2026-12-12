@@ -268,6 +268,36 @@ def test_an_interrupted_evaluation_leaves_no_job_behind(
             workers=batch,
         )
     assert jobs.submitted and not jobs.live()
+    assert not (tmp_path / ".s.evaluating").exists()  # given back as the jobs are removed
+
+
+def test_an_evaluation_into_an_output_another_evaluates_into_touches_none_of_its_jobs(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # both would own the jobs of the output (evaluation_owner): the second would remove the
+    # first's before it submits its own, while the output is not there yet
+    from k4opt.optimization.errors import OptimizationError
+
+    stack.install(monkeypatch)
+    study = one_candidate(write_problem())
+    batch = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
+    claim = tmp_path / ".there.evaluating"
+    claim.write_text(json.dumps({"host": "elsewhere", "pid": 4242, "started": "now"}))
+    looked: list[str] = []
+    monkeypatch.setattr(jobs, "find", lambda owner, attempt=None: looked.append(owner) or [])
+    with pytest.raises(OptimizationError, match=r"the evaluation into .*there is in use"):
+        evaluate(
+            study,
+            tmp_path / "there",
+            values={RADIUS: 300.0},
+            implementations=[trade_off()],
+            workers=batch,
+        )
+    assert not looked and not jobs.submitted and claim.exists()  # the other's, as it was
+    assert not (tmp_path / "there").exists()
 
 
 # --- nothing set up by hand: the built-in profile, from a workspace the jobs do not see
@@ -458,6 +488,33 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
         run(*argv, "--resume", "--runtime", "1d", "--memory", "9GB")
     # nor is the memory: a job that ran out of it is evaluated again with more
     assert (restarts[0][0].runtime, restarts[0][0].memory) == (86400, 9 * 10**9)
+    # on another batch profile: submitted where it says, running what the study was started with
+    elsewhere = {
+        "backend": "htcondor",
+        "jobs": 7,
+        "environment": ["export MARKER=other"],
+        "resources": {"memory": "1GB"},
+        "htcondor": {
+            "directory": str(unset / "shared" / "afs" / "ops"),
+            "schedd": "bigbird99.cern.ch",
+            "flavour": "espresso",
+        },
+    }
+    path = unset / "shared" / "profiles.yaml"
+    document = {"schema_version": SCHEMA_VERSION, "profiles": {"elsewhere": elsewhere}}
+    path.write_text(yaml.safe_dump(document))
+    monkeypatch.setenv(PROFILES, str(path))
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv[:-1], "elsewhere", "--resume")
+    ((moved, _, written, _),) = restarts
+    assert moved.name == "elsewhere" and moved.htcondor["schedd"] == "bigbird99.cern.ch"
+    assert moved.directory == unset / "shared" / "afs" / "ops" / "sessions"
+    assert written.is_relative_to(moved.directory)
+    assert moved.environment == started.environment  # not the profile's MARKER=other
+    assert (moved.runtime, moved.memory) == (8 * 3600, 4 * 10**9)  # not espresso, nor 1GB
+    assert "flavour" not in moved.htcondor
+    monkeypatch.delenv(PROFILES)
     # the copy is gone: nothing else is run in its place
     shutil.rmtree(copy)
     code, err_text = run(*argv, "--resume")

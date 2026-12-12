@@ -102,19 +102,63 @@ def test_a_part_names_no_place_and_is_whole_or_not_there(
     assert str(tmp_path) not in manifest and json.loads(manifest)["schema"] == "k4opt.snapshot/1"
     # a copy that fails midway leaves nothing under the part's name
     (root / "problems/p.yaml").write_text("name: other\n")
-    real = shutil.copyfile
+    real = _snapshot._copy
 
-    def failing(source: Any, target: Any) -> Any:
+    def failing(source: Path, target: Path) -> str:
         if str(source).endswith("scan.yaml"):
             raise OSError(28, "No space left on device", str(target))
         return real(source, target)
 
-    monkeypatch.setattr(shutil, "copyfile", failing)
+    monkeypatch.setattr(_snapshot, "_copy", failing)
     with pytest.raises(RunError, match=r"cannot be copied to .*: No space left on device"):
         _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
     assert [p.name for p in (tmp_path / "shared").iterdir()] == [part.name]
     with pytest.raises(RunError, match="is not the copy of the code a study was started with"):
         _snapshot.recorded(tmp_path / "shared" / "workspace-0000000000000000")
+
+
+def test_a_part_is_what_its_manifest_says_or_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a file written while it is copied, or a part changed after it was made, would run other
+    # code under the name of the files it was made of, in every study that takes it
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    files = _snapshot.workspace_files(root)
+    real = _snapshot._copy
+
+    def written_meanwhile(source: Path, target: Path) -> str:
+        if source.name == "measure.py":
+            source.write_text("class Measure:\n    scale = 3\n")
+        return real(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_snapshot, "_copy", written_meanwhile)
+        with pytest.raises(RunError, match=r"measure\.py changed while it was copied"):
+            _snapshot.make("workspace", files, tmp_path / "shared")
+    assert list((tmp_path / "shared").iterdir()) == []  # nothing under a name it does not hold
+    files = _snapshot.workspace_files(root)
+    part = _snapshot.make("workspace", files, tmp_path / "shared")
+    copy = tmp_path / "shared" / part.name
+    assert _snapshot.verified(copy) == part.hashes
+    (copy / "evaluators/__pycache__").mkdir()  # what Python writes as it imports: no change
+    (copy / "evaluators/__pycache__/measure.cpython-314.pyc").write_text("cache")
+    assert _snapshot.verified(copy) == part.hashes
+    (copy / "problems/p.yaml").write_text("name: edited\n")  # snapshot.json as it was
+    for refused in (
+        lambda: _snapshot.verified(copy),
+        lambda: _snapshot.make("workspace", files, tmp_path / "shared"),
+    ):
+        with pytest.raises(RunError, match=r"was changed since it was made \(problems/p.yaml\)"):
+            refused()
+    (copy / "problems/p.yaml").write_text("name: p\n")
+    (copy / "evaluators/added.py").write_text("")
+    with pytest.raises(RunError, match=r"\(evaluators/added.py\)"):
+        _snapshot.verified(copy)
+    (copy / "evaluators/added.py").unlink()
+    (copy / "studies/scan.yaml").unlink()
+    with pytest.raises(RunError, match=r"\(studies/scan.yaml\)"):
+        _snapshot.verified(copy)
 
 
 def test_a_workspace_that_holds_data_is_refused_with_where_it_is(tmp_path: Path) -> None:
@@ -158,6 +202,15 @@ def test_the_python_part_holds_k4opt_from_where_it_runs_and_refuses_another_in_p
     assert not [name for name in files if name.startswith("__editable__") or "pycache" in name]
     (packages / "__editable__.mytool-1.0.pth").write_text("/somewhere/mytool\n")
     with pytest.raises(RunError, match=r"mytool.*installed in place"):
+        _snapshot.python_files()
+    (packages / "__editable__.mytool-1.0.pth").unlink()
+    # what installs packages leaves its own .pth: none of what runs; another's would be lost on
+    # PYTHONPATH, where Python never reads one
+    for name in ("distutils-precedence.pth", "_virtualenv.pth", "_virtualenv.py"):
+        (packages / name).write_text("import os\n")
+    assert not [name for name in _snapshot.python_files() if "distutils" in name or "_virt" in name]
+    (packages / "protobuf-3.20.0-py3.9-nspkg.pth").write_text("import sys, types, os\n")
+    with pytest.raises(RunError, match=r"nspkg.pth: Python reads a .pth file only in a site"):
         _snapshot.python_files()
 
 
@@ -589,6 +642,21 @@ def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_comp
     assert Software.now(here, site=[]).differences(Software.now(other, site=[]))
     with pytest.raises(RunError, match="cannot be set up here"):
         _placement.context_variables(("source /nowhere/setup.sh",), tmp_path / "ops")
+
+
+@pytest.mark.parametrize("name", ["PYTHONPATH", "LD_LIBRARY_PATH", "LD_PRELOAD"])
+def test_a_variable_code_is_loaded_through_is_compared_wherever_its_setup_runs(
+    tmp_path: Path, name: str
+) -> None:
+    # left out of what is compared, the code a job loads through it would differ unseen: such a
+    # setup is refused, and a recipe that names one as context has it compared all the same
+    from k4opt.software.identity import CONTEXT, compared_variables
+
+    lines = ("export HOME=/afs/someone", f'export {name}="$TMPDIR/lib"')
+    with pytest.raises(RunError, match=f"sets up {name} from where it runs"):
+        _placement.context_variables(lines, tmp_path / "ops")
+    told = {CONTEXT: f"JULIA_PROJECT {name}", name: "/home/a/lib", "JULIA_PROJECT": "/home/a"}
+    assert compared_variables(told) == {name: "/home/a/lib"}
 
 
 def test_jobs_go_only_to_machines_of_this_one_s_system_and_architecture(
