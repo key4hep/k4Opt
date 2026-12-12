@@ -99,7 +99,13 @@ def homed(text: str) -> str:
     return text.replace(home + "/", "~/") if home not in ("/", "") else text
 
 
-STEP_WIDTH = 46
+def _wrapped(text: str, most: int) -> list[str]:
+    """``text`` in lines of at most ``most`` characters, broken between words only: a path is
+    never cut at a hyphen or in the middle (one longer than a line has a line of its own)."""
+    return textwrap.wrap(text, most, break_on_hyphens=False, break_long_words=False)
+
+
+STEP_WIDTH = 48
 """The column at which how long a step took is said: the steps of a command line up."""
 
 
@@ -135,13 +141,16 @@ class Steps:
         self._draw(step, detail)
 
     def warn(self, message: str) -> None:
-        """Say ``message`` as a warning, above the step under way."""
+        """Say ``message`` as a warning, above the step under way; a line after its first (a
+        command to type) is set apart below it."""
         if not self.live:
-            print(f"k4opt: warning: {printable(message)}", file=self.stream, flush=True)
+            said = " ".join(part.strip() for part in message.split("\n"))
+            print(f"k4opt: warning: {printable(said)}", file=self.stream, flush=True)
             return
         self.stream.write("\r\x1b[2K")
-        text = homed(printable(message))
-        lines = textwrap.wrap(text, max((width(self.stream) or 100) - 6, 40))
+        first, *rest = homed(message).split("\n")
+        lines = _wrapped(printable(first), max((width(self.stream) or 100) - 6, 40))
+        lines += [f"  {printable(line.strip())}" for line in rest]
         print(f"  {self.style.yellow('!')} " + "\n    ".join(lines), file=self.stream)
         if self._step is not None:
             self._draw(self._step, "")
@@ -180,12 +189,12 @@ def error_text(message: str, stream: TextIO) -> str:
     style = Style(color(stream))
     most = max((width(stream) or 100) - 6, 40)
     first, *rest = homed(message).split("\n")
-    head = textwrap.wrap(first, most) or [""]
+    head = _wrapped(first, most) or [""]
     lines = [f"  {style.red('✘')} {style.bold(head[0])}", *(f"    {line}" for line in head[1:])]
     if rest:
         lines.append("")
     for line in rest:
         indent = len(line) - len(line.lstrip())
-        wrapped = textwrap.wrap(line.strip(), most - indent) or [""]
+        wrapped = _wrapped(line.strip(), most - indent) or [""]
         lines += [f"    {' ' * indent}{part}" for part in wrapped]
     return "\n" + "\n".join(lines) + "\n"

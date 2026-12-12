@@ -95,11 +95,13 @@ It then prints what it will use, before anything is submitted:
 ```
 Running on HTCondor (profile condor, built in)
   jobs       up to 100 at once, at most 8 h and 8 GB each (--jobs, --runtime, --memory)
+  output     /eos/user/j/jdoe/runs/my-study  (results, and each task's log)
   software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
              your Python packages (5120 files, 95 MB), copied
+  k4opt      ~/k4Opt (commit 1a2b3c4)
   code       ~/my-workspace (214 files, 1 MB), copied
   copies     /eos/user/j/jdoe/runs/.k4opt/snapshots
-  job logs   /afs/cern.ch/user/j/jdoe/.cache/k4opt/htcondor
+  job logs   /afs/cern.ch/user/j/jdoe/.cache/k4opt/htcondor  (what HTCondor writes of each job)
 ```
 
 **Read the `software` lines.** They are what every job sets up, starting from an empty

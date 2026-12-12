@@ -841,9 +841,11 @@ def described(
     copy: Copied | None,
     reused: bool = False,
     style: Style | None = None,
+    output: Path | None = None,
 ) -> str:
     """What a command on the complete batch ``profile`` uses, for a person to read before
-    anything is submitted, in a few short lines: how many jobs and what each may use, the
+    anything is submitted, in a few short lines: how many jobs and what each may use, where the
+    results go (``output``, with each task's log), the
     software (the stack by its build, the lines of a profile's own environment as they are, but
     those k4opt adds itself), the code and where it was copied, where HTCondor writes. With
     ``style``, what each line is about stands out from what it says."""
@@ -873,6 +875,10 @@ def described(
         + f"up to {jobs} at once, {' and '.join(limits)} each"
         + style.dim(" (--jobs, --runtime, --memory)"),
     ]
+    if output is not None:
+        lines.append(
+            label("output") + homed(str(output)) + style.dim("  (results, and each task's log)")
+        )
     software = _software(profile.environment, copy, style)
     for index, line in enumerate(software):
         lines.append((blank if index else label("software")) + line)
@@ -884,7 +890,11 @@ def described(
             said = style.dim(_counted(copy.counts.get("workspace")))
             lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
         lines.append(label("copies") + homed(str(copy.root)))
-    lines.append(label("job logs") + homed(str(profile.htcondor["directory"])))
+    lines.append(
+        label("job logs")
+        + homed(str(profile.htcondor["directory"]))
+        + style.dim("  (what HTCondor writes of each job)")
+    )
     return "\n".join(lines)
 
 

@@ -17,7 +17,7 @@ from k4opt.evaluation import EvaluationContractError, EvaluatorProtocol, load_ev
 from k4opt.execution._where import Workers
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
 from k4opt.execution.errors import RunError
-from k4opt.terminal import Steps, Style, color
+from k4opt.terminal import Steps, Style, color, homed
 from k4opt.workspace import find_root
 
 
@@ -115,6 +115,10 @@ def placed(
     from k4opt.execution.profiles import ProfileError, batch_of, profile_named, resolve
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
+    study = getattr(args, "study", None)
+    if study is not None and not Path(study).expanduser().is_file():  # before anything else
+        given_in = homed(os.getcwd())
+        raise RunError(f"{study}: no such study file (in {given_in}, where the command was given)")
     steps = Steps(err)
     runtime = getattr(args, "runtime", None)
     memory = getattr(args, "memory", None)
@@ -147,6 +151,8 @@ def placed(
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
+    if steps.live:  # what k4opt says, apart from the command it was given
+        print(file=err)
     capacity = args.jobs or profile.jobs
     if capacity is None:
         raise ProfileError(
@@ -175,7 +181,7 @@ def placed(
     _placement.writable(directory)
     if _placement.ends_with_logout():
         steps.warn(
-            "stops when you log out; to keep it running, start it in: "
+            "This stops when you log out. To keep it running, start it inside tmux:\n"
             "systemd-run --scope --user tmux new -s study"
         )
     unreachable = _unreachable(profile)
@@ -218,7 +224,9 @@ def placed(
     unseen = unreachable([profile.directory])
     if unseen:
         raise RunError("; ".join(unseen))
-    shown = _placement.described(profile, capacity, copy, recorded is not None, Style(color(err)))
+    shown = _placement.described(
+        profile, capacity, copy, recorded is not None, Style(color(err)), output
+    )
     print(f"\n{shown}\n", file=err)
     here, there = _run_from(copy, output, unreachable)
     if recorded is not None and recorded.get("cwd"):  # where its recipe ran, wherever given now

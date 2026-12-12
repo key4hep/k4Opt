@@ -107,3 +107,24 @@ def test_a_step_is_cut_to_the_terminal_before_it_is_colored(
     plain = re.sub(r"\x1b\[[0-9;]*m", "", drawn)
     assert len(plain) <= 39 and plain.endswith("…")
     assert drawn.endswith("\x1b[0m")  # every color closed
+
+
+def test_a_path_in_an_error_is_never_cut_at_a_hyphen(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = "/eos/user/j/jdoe/k4opt-runs/.k4opt/snapshots/workspace-a561dce2964d4228/check.yaml"
+    shown = error_text(f"{path}: no such study file", Terminal())
+    assert path in shown.replace("\n    ", " ") or path in shown
+    assert not any(line.rstrip().endswith("-") for line in shown.splitlines())
+
+
+def test_a_warning_with_a_command_sets_the_command_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    stream = Terminal()
+    Steps(stream).warn("This stops when you log out. To keep it running:\ntmux new -s study")
+    assert screen(stream.getvalue()) == [
+        "  ! This stops when you log out. To keep it running:",
+        "      tmux new -s study",
+    ]
+    piped = io.StringIO()
+    Steps(piped).warn("This stops when you log out. To keep it running:\ntmux new -s study")
+    assert piped.getvalue() == (
+        "k4opt: warning: This stops when you log out. To keep it running: tmux new -s study\n"
+    )

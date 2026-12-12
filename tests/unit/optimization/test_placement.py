@@ -124,7 +124,9 @@ def test_a_batch_profile_starts_the_command_again_before_any_of_its_code_is_load
     command: str,
 ) -> None:
     # in the shell the command is given in, the stack may not be set up: neither the study nor
-    # an evaluator's file is read there (it used to be imported as the arguments were parsed)
+    # an evaluator's file is read there (it used to be imported as the arguments were parsed);
+    # the study is only found to be there (empty, it would not be read as one)
+    (tmp_path / "no-study.yaml").write_text("")
     argv = [
         command,
         str(tmp_path / "no-study.yaml"),
@@ -207,7 +209,9 @@ def test_a_profile_directory_the_jobs_would_not_see_is_refused_before_it_is_writ
         "unreachable",
         lambda self, paths: [f"{path} lies on /tmp" for path in paths if "ops" in str(path)],
     )
-    code, err = run(command, "s.yaml", "--output", str(tmp_path / "s"), "--on", "condor")
+    study = tmp_path / "s.yaml"
+    study.write_text("")
+    code, err = run(command, str(study), "--output", str(tmp_path / "s"), "--on", "condor")
     assert code == 1 and f"{tmp_path / 'ops' / 'sessions'} lies on /tmp" in err
     assert not restarts and not (tmp_path / "ops").exists()
 
@@ -431,6 +435,7 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     assert f"code       {workspace} (4 files, 1 kB), copied" in said
     assert f"copies     {copy.parent}" in said
     assert f"job logs   {home / '.cache' / 'k4opt' / 'htcondor'}" in said
+    assert f"output     {output}  (results, and each task's log)" in said
     assert "export HOME" not in said and "PYTHONPATH" not in said
     assert not output.exists()
 
@@ -470,6 +475,21 @@ def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
     (output / "schedulers.json").write_text("{}")  # what a killed start left: a new study's
     code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
     assert code == 1 and "say it with --runtime" in err
+
+
+def test_a_study_that_is_not_there_is_refused_before_anything_is_copied_or_started(
+    unset: Path, restarts: list[tuple[Any, list[str], Path, Path]]
+) -> None:
+    # given from another directory than the one it is in, it was found missing only after the
+    # code was copied and the environment set up, under the path of the copy
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    code, err = run(
+        "optimize", "elsewhere/studies/htcondor-check.yaml", "--output", str(output),
+        "--on", "condor", "--runtime", "20m", "--memory", "4GB",
+    )  # fmt: skip
+    assert code == 1 and "elsewhere/studies/htcondor-check.yaml: no such study" in err
+    assert not restarts and not (output.parent / ".k4opt").exists()
 
 
 def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_since(
@@ -683,7 +703,10 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     monkeypatch.delenv(_restart.UNDER, raising=False)
     monkeypatch.setattr(_placement, "check_submitter", lambda python: _placement_refused())
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)
-    code, err = run("optimize", "s.yaml", "--output", str(tmp_path / "s"), "--on", "condor")
+    (tmp_path / "s.yaml").write_text("")
+    code, err = run(
+        "optimize", str(tmp_path / "s.yaml"), "--output", str(tmp_path / "s"), "--on", "condor"
+    )
     assert code == 1 and "inside a container" in err and "How long" not in err
 
 
