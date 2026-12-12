@@ -193,8 +193,11 @@ class HTCondorSettings:
     timeout: float = 60.0
     submit: Mapping[str, str] = field(default_factory=dict)
     credential: bool = True
+    same_platform: bool | str | None = True
 
     def __post_init__(self) -> None:
+        if self.same_platform is True:  # as this machine is, once: what every job asks for
+            object.__setattr__(self, "same_platform", platform_requirement())
         if self.flavour is not None and self.max_runtime is not None:
             raise RunError("htcondor: give a flavour or a max_runtime, not both")
         if self.flavour is not None and self.flavour not in FLAVOURS:
@@ -287,6 +290,31 @@ def arguments(argv: Collection[str]) -> str:
     return '"' + " ".join(words) + '"'
 
 
+def platform_requirement() -> str | None:
+    """What a job's machine must be for the software set up here to be set up there alike: the
+    same architecture and major version of the system (``/etc/os-release``), in HTCondor's
+    words; ``None`` where this machine does not say."""
+    import platform
+
+    arch = {"x86_64": "X86_64", "aarch64": "aarch64", "ppc64le": "ppc64le"}.get(platform.machine())
+    major = None
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            if line.startswith("VERSION_ID="):
+                major = line.split("=", 1)[1].strip().strip('"').split(".")[0]
+    except OSError:
+        pass
+    if arch is None or major is None or not major.isdigit():
+        return None
+    return f'(Arch == "{arch}") && (OpSysMajorVer == {major})'
+
+
+def _batch_name(name: str) -> str:
+    """``name`` as a batch name ``condor_q`` shows: ``k4opt-`` and its letters, digits, ``.``,
+    ``_`` and ``-``, the rest ``_``, at most 64 characters."""
+    return "k4opt-" + re.sub(r"[^A-Za-z0-9._-]", "_", name)[:58]
+
+
 def _tag(value: str) -> str:
     if not _TAG.fullmatch(value):
         raise ValueError(f"{value!r} is no tag k4opt gives a job")
@@ -306,8 +334,11 @@ class HTCondorJobs:
 
     name = "htcondor"
 
-    def __init__(self, settings: HTCondorSettings) -> None:
+    def __init__(self, settings: HTCondorSettings, name: str | None = None) -> None:
+        """Jobs submitted with ``settings``; ``name`` is what ``condor_q`` shows them under (its
+        batch name), so that a person sees the jobs of a study as one line."""
         self.settings = settings
+        self.batch_name = None if name is None else _batch_name(name)
         self._user = _user()
         self._schedd: str | None = settings.schedd  # once the first helper said it
         self._helper: subprocess.Popen[bytes] | None = None
@@ -343,6 +374,15 @@ class HTCondorJobs:
         from k4opt.execution.batch._mounts import local_paths
 
         return local_paths(paths)
+
+    def longer(self, seconds: float) -> str | None:
+        if self.settings.flavour is None:
+            return f"give the profile a longer one (htcondor: max_runtime: {math.ceil(seconds)})"
+        fits = [name for name, most in FLAVOURS.items() if most >= seconds]
+        if not fits:
+            longest = max(FLAVOURS, key=FLAVOURS.__getitem__)
+            return f"no flavour allows that much ({longest}: {FLAVOURS[longest]} s)"
+        return f"choose a longer one in the profile (htcondor: flavour: {fits[0]})"
 
     # the batch system's calls
 
@@ -397,16 +437,32 @@ class HTCondorJobs:
             "MY.K4OptTask": quoted(_tag(tags.task)),
             "MY.K4OptAttempt": quoted(attempt),
         }
+        if self.batch_name is not None:  # one line in condor_q for all of them, with counts
+            description["batch_name"] = self.batch_name
+        if isinstance(settings.same_platform, str):
+            # where the stack this machine set up is the one it sets up: another system's
+            # machines would set up other software, and every job there would be refused
+            description["requirements"] = settings.same_platform
         if request.memory is not None:
             description["request_memory"] = str(math.ceil(request.memory / 1024**2))  # MiB
         if request.disk is not None:
             description["request_disk"] = str(math.ceil(request.disk / 1024))  # KiB
         if settings.credential:
             description["MY.SendCredential"] = "true"
-        if settings.flavour is not None:
-            description["MY.JobFlavour"] = quoted(settings.flavour)
-        if settings.max_runtime is not None:
-            description["MY.MaxRuntime"] = str(settings.max_runtime)
+        flavour, max_runtime = settings.flavour, settings.max_runtime
+        if request.runtime is not None:
+            # a job known to be short asks for no more: where run times are flavours, the
+            # shortest that holds it, never a longer one than the settings give
+            needed = math.ceil(request.runtime)
+            if flavour is not None:
+                fits = [name for name, most in FLAVOURS.items() if most >= needed]
+                flavour = min([*fits[:1], flavour], key=FLAVOURS.__getitem__)
+            else:
+                max_runtime = needed if max_runtime is None else min(max_runtime, needed)
+        if flavour is not None:
+            description["MY.JobFlavour"] = quoted(flavour)
+        if max_runtime is not None:
+            description["MY.MaxRuntime"] = str(max_runtime)
         for key, value in extras(settings.submit).items():
             if key == "requirements" and "requirements" in description:
                 value = f"({description['requirements']}) && ({value})"
@@ -722,15 +778,34 @@ def _kill(helper: subprocess.Popen[bytes]) -> None:
                 pipe.close()
 
 
+CLIENT_SETTINGS = "K4OPT_HTCONDOR_CLIENT"
+"""The environment variable that holds, as JSON, the settings of HTCondor's client
+(``CONDOR_CONFIG``, ``_CONDOR_*``) of the shell a k4opt was started in, for one started again
+under a profile's recipe (:mod:`k4opt.execution._restart`), whose environment the recipe made
+anew: its helper talks to the HTCondor that shell named. Never compared as a variable of the
+software, and no job is given it."""
+
+
+def client_settings(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The settings of HTCondor's client in ``environ`` (``os.environ`` if ``None``)."""
+    environ = os.environ if environ is None else environ
+    return {
+        name: value
+        for name, value in environ.items()
+        if name == "CONDOR_CONFIG" or name.startswith("_CONDOR_")
+    }
+
+
 def _environment() -> dict[str, str]:
     """What the helper is given of this process's environment: who runs it, the credentials,
-    HTCondor's own configuration, the system's ``PATH``; nothing of a software stack."""
-    keep = {"HOME", "USER", "LOGNAME", "CONDOR_CONFIG", "TMPDIR"}
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if name in keep or name.startswith("_CONDOR_") or is_credential(name)
-    }
+    HTCondor's own configuration (also as the shell a restarted k4opt came from said it,
+    (:data:`CLIENT_SETTINGS`), the system's ``PATH``; nothing of a software stack."""
+    keep = {"HOME", "USER", "LOGNAME", "TMPDIR"}
+    env = {name: value for name, value in os.environ.items() if name in keep or is_credential(name)}
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        told = json.loads(os.environ.get(CLIENT_SETTINGS, "{}"))
+        env.update(client_settings({str(k): str(v) for k, v in told.items()}))
+    env.update(client_settings())
     env["PATH"] = "/usr/bin:/bin"
     return env
 
@@ -752,6 +827,11 @@ RUNTIME_REMOVAL = re.compile(r"removed by SYSTEM_PERIODIC_REMOVE due to wall ?ti
 """What the reason of a removal by CERN's runtime policy holds: "Job removed by
 SYSTEM_PERIODIC_REMOVE due to wall time exceeded allowed max." (seen 2026-12-07, an espresso job
 removed 20 min 11 s after it started)."""
+
+
+_MEASURED = re.compile(r"Last measured usage: ([0-9]+) megabytes")
+"""How the starter says what a job held for its memory used last: "Job has gone over cgroup
+memory limit of 3000 megabytes. Last measured usage: 5980 megabytes." (seen 2026-12-08)."""
 
 
 def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
@@ -788,6 +868,12 @@ def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
         code_, sub = ad.get("HoldReasonCode"), ad.get("HoldReasonSubCode")
         if code_ == 34 and sub == 102:
             exceeded = "memory"
+            measured = _MEASURED.search(reason or "")
+            if measured is not None:  # the starter's own, at the moment it stopped the job:
+                # MemoryUsage is updated only now and then, and lags far behind a sudden rise
+                said_peak = int(measured.group(1)) * 1024**2
+                peak_ = _number(ad, "MemoryUsage")
+                ad = {**ad, "MemoryUsage": max(said_peak / 1024**2, peak_ or 0)}
         elif code_ == 34 and sub == 104:
             exceeded = "disk"
         elif code_ in (46, 47):
@@ -819,7 +905,14 @@ def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
 
 def _from_where(where: Mapping[str, str]) -> HTCondorJobs:
     """A manager of the schedd ``where`` names (:attr:`HTCondorJobs.where`), to remove the jobs
-    a study left there: its files go to k4opt's cache."""
+    a study left there: its files go to k4opt's cache. Raises :class:`RunError` where another
+    user submitted them: this one's search would find none of them, and say they are gone."""
+    user = where.get("user")
+    if user is not None and user != _user():
+        raise RunError(
+            f"the jobs were submitted by {user}, not by {_user()}: only they can remove them, "
+            "or resume the study"
+        )
     directory = Path(os.path.expanduser("~/.cache/k4opt/htcondor"))
     settings = HTCondorSettings(
         directory,

@@ -73,6 +73,16 @@ IGNORED = (
     "GIT_EDITOR",
     "GIT_ASKPASS",
     "PYTEST_*",
+    # how a terminal is drawn on, and what a k4opt started under a profile's recipe is told
+    # (k4opt.execution._restart): a coordinator's alone, which no task reads
+    "NO_COLOR",
+    "K4OPT_UNDER_RECIPE",
+    "K4OPT_LAUNCH",
+    "K4OPT_CONTEXT",
+    "K4OPT_PROFILES",
+    # which HTCondor a coordinator's client talks to, as its shell said
+    # (k4opt.execution.batch.htcondor.CLIENT_SETTINGS): none of a task's concern
+    "K4OPT_HTCONDOR_CLIENT",
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",
     "CPPYY_NO_ROOT_FILTER",
@@ -113,8 +123,38 @@ def is_credential(name: str) -> bool:
     return name in CREDENTIALS or names_credential(name)
 
 
-def _compared(name: str) -> bool:
-    return name not in _NAMES and not name.startswith(_PREFIXES) and not is_credential(name)
+CONTEXT = "K4OPT_CONTEXT"
+"""The environment variable that names, separated by spaces, the variables whose value the
+environment's own setup derives from where it runs (``JULIA_PROJECT`` from ``HOME``), as k4opt
+found them by setting the environment up in two places
+(:func:`k4opt.execution._placement.context_variables`): set by that environment's recipe, so
+that the coordinator and its jobs leave the same ones out. They say where a program runs, not
+what it runs; every other variable is compared."""
+
+
+CONTEXTUAL = frozenset({"JULIA_PROJECT"})
+"""The variables :data:`CONTEXT` may name: those an environment's setup may derive from where it
+runs that are known not to change what a program of a study computes. The Key4hep stack sets
+``JULIA_PROJECT`` from ``HOME``, and no program k4opt runs is Julia's. ``HOME`` itself is not
+one: a program reads files from it (``~/.rootrc``), so a batch profile's recipe sets it, to the
+home the jobs have (:func:`k4opt.execution._placement.settled`). Any other is compared whatever
+a recipe says (a calibration file named from ``HOME`` is the user's choice of data), and a setup
+that derives one from where it runs is refused
+(:func:`k4opt.execution._placement.context_variables`)."""
+
+
+def _context(variables: Mapping[str, str]) -> frozenset[str]:
+    """What :data:`CONTEXT` names in ``variables`` of :data:`CONTEXTUAL`."""
+    return frozenset(variables.get(CONTEXT, "").split()) & CONTEXTUAL
+
+
+def _compared(name: str, context: frozenset[str] = frozenset()) -> bool:
+    return (
+        name not in _NAMES
+        and name not in context
+        and not name.startswith(_PREFIXES)
+        and not is_credential(name)
+    )
 
 
 def compared_variables(environment: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -122,7 +162,8 @@ def compared_variables(environment: Mapping[str, str] | None = None) -> dict[str
     are: what a process can change of what it runs on without touching a file, which is far cheaper
     to look at than :meth:`Software.now`."""
     variables = os.environ if environment is None else environment
-    return {name: value for name, value in variables.items() if _compared(name)}
+    context = _context(variables)
+    return {name: value for name, value in variables.items() if _compared(name, context)}
 
 
 def _sha256(data: bytes) -> str:
@@ -244,8 +285,12 @@ def _lcg(path: Path, setup: bytes) -> Build | None:
 
 @dataclass(frozen=True, slots=True)
 class System:
-    """What of the machine a program depends on: the ``os`` with its major version, the ``glibc``
-    version and the ``architecture``, each ``None`` where the system does not say."""
+    """What of the machine a program depends on: the ``os``, the ``glibc`` version and the
+    ``architecture``, each ``None`` where the system does not say. The ``os`` is the platform it
+    is built for, as ``/etc/os-release`` names it (``PLATFORM_ID``: ``el9`` for RHEL, AlmaLinux
+    and Rocky Linux 9 alike, which run the same builds: Key4hep's are named by it), or else its
+    name and major version (``ubuntu 24``). lxplus runs RHEL 9 and CERN's batch machines
+    AlmaLinux 9: one system."""
 
     os: str | None
     glibc: str | None
@@ -259,15 +304,16 @@ class System:
         except OSError:
             name = None
         else:
+            platform_id = release.get("PLATFORM_ID", "").removeprefix("platform:").strip()
             major = release.get("VERSION_ID", "").split(".")[0]
-            name = " ".join(filter(None, (release.get("ID"), major))) or None
+            name = platform_id or " ".join(filter(None, (release.get("ID"), major))) or None
         library, version = platform.libc_ver()
         glibc = version if library == "glibc" and version else None
         return cls(name, glibc, platform.machine() or None)
 
     @property
     def label(self) -> str:
-        """The system for a person: ``rhel 9, glibc 2.34, x86_64``."""
+        """The system for a person: ``el9, glibc 2.34, x86_64``."""
         glibc = None if self.glibc is None else f"glibc {self.glibc}"
         return ", ".join(part for part in (self.os, glibc, self.architecture) if part) or "unknown"
 
@@ -328,11 +374,12 @@ class Software:
         of the interpreter's ``site`` directories (:func:`~k4opt.software.overlays.sites` if
         ``None``)."""
         variables = os.environ if environment is None else environment
+        context = _context(variables)
         digests: dict[str, str] = {}
         local: list[Local] = []
         seen: Seen = {}
         for name, value in sorted(variables.items()):
-            if _compared(name):
+            if _compared(name, context):
                 text, found = identified(name, value, seen)
                 digests[name] = _sha256(os.fsencode(text))
                 local += found

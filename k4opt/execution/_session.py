@@ -58,7 +58,7 @@ from k4opt.execution._binding import (
 from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
-from k4opt.execution._publish import RunOutcome, publish
+from k4opt.execution._publish import RunOutcome, publish, seen_here
 from k4opt.execution._reconstruction import DryRuns, try_reconstruction
 from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_directories
 from k4opt.execution._schedule import Scheduler
@@ -66,6 +66,7 @@ from k4opt.execution._stages import Resolved, input_files
 from k4opt.execution._tasks import GeometryWork, TaskOutcome, Workspace
 from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
+from k4opt.execution.batch import Batch, Timing, _schedulers
 from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import (
     InfrastructureLossError,
@@ -109,7 +110,7 @@ from k4opt.record.signature import (
 )
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
 from k4opt.software import Local
-from k4opt.software.observe import changed_inputs, differing
+from k4opt.software.observe import changed_inputs, changes
 
 
 def _supplied(
@@ -285,6 +286,26 @@ def _kept_record(run: Path) -> Mapping[str, Any]:
     return summary
 
 
+def _on_batch(summary: Mapping[str, Any]) -> bool:
+    """Whether the tasks of a record ran as a batch system's jobs, as it says."""
+    entry: object = summary
+    for key in ("environment", "observed", "execution", "backend"):
+        entry = entry.get(key) if isinstance(entry, Mapping) else None
+    return entry == "batch"
+
+
+def _ran(summary: Mapping[str, Any], stage: str) -> object:
+    """Where the stage labeled ``stage`` (``sample/name``) of a record ran, as it says."""
+    sample, _, name = stage.partition("/")
+    entry: object = summary
+    for key in ("samples", sample, "stages", name):
+        entry = entry.get(key) if isinstance(entry, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return None
+    reused = entry.get("reused")  # a stage that reused an output: where that one's stage ran
+    return entry.get("ran") or (reused.get("ran") if isinstance(reused, Mapping) else None)
+
+
 def _study_inputs(
     runs: Iterable[Path], local: Sequence[Local]
 ) -> tuple[dict[str, Json], set[tuple[str, str]], set[str]]:
@@ -313,7 +334,9 @@ def _study_inputs(
             assert at is not None  # recorded_footprint refused a record that names none
             checked.add(at)
             made.update(found.made)  # only what the checks need is kept, not the footprint
-            missed = found.looked(local)
+            missed = seen_here(
+                found.looked(local), _ran(summary, stage), elsewhere=_on_batch(summary)
+            )
             unfound |= missed
             looked.append((f"{run.name}/{stage}", missed))
         for path, (then, (stage, *_)) in recorded_inputs(summary).items():
@@ -330,12 +353,13 @@ def _study_inputs(
             "trials made from other inputs; restore it as it was, or start a new study"
         )
     for stage, there in looked:
-        appeared = differing(there, made)
+        appeared = changes(there, made)
         if appeared:
+            listed = "\n".join(f"  - {line}" for line in appeared)
             raise ProvenanceError(
-                f"{', '.join(appeared)}, which {stage} looked for, would be found otherwise now "
-                "(there, gone or refused): a resume would add trials made from other inputs; "
-                "restore it as it was, or start a new study"
+                f"files {stage} looked for changed since it ran\n{listed}\n"
+                "Resumed, the study would add trials that read other files. Restore them as "
+                "they were, or start a new study."
             )
     return {path: then for path, (then, _) in held.items()}, unfound, made
 
@@ -438,10 +462,10 @@ class EvaluationSession:
         "_binding",
         "_context",
         "_dry_runs",
-        "_execution",
         "_inputs",
         "_open",
         "_owner",
+        "_placed",
         "_reuse",
         "_warnings",
     )
@@ -470,7 +494,7 @@ class EvaluationSession:
             observe=observe,
             local=baseline.software.local,
         )
-        self._execution = _where.recorded(workers)
+        self._placed = workers  # where its tasks run, which a record says as it is written
         self._open: Evaluations | None = None
         # who the session works for (:meth:`owned`), and over which run directories
         self._authority: Authority | None = None
@@ -484,6 +508,16 @@ class EvaluationSession:
             described = session_spec(
                 self._context, binding.evaluations, environment, baseline.software
             )
+            # before anything is written for them: what its jobs would not see, where they run
+            roots = [problem.root, problem.source.root]
+            files = [file for file, _ in baseline.files.values()]
+            unseen = (
+                workers.jobs.unreachable(_where.paths(workers, files, roots))
+                if isinstance(workers, Batch)
+                else []
+            )
+            if unseen:
+                raise RunError("; ".join(unseen))
             backend = self._backend = _where.started(workers, described, self._context, binding)
             weakref.finalize(self, backend.close)  # a backstop: close() stops the workers
 
@@ -592,7 +626,11 @@ class EvaluationSession:
             runs.close()
             raise
         # of how the session runs, or what it is given: no summary keeps these
-        crowded = _where.crowding(binding, where)
+        try:
+            crowded = [*_where.crowding(binding, where), *_where.fitting(binding, spec, where)]
+        except BaseException:
+            runs.close()
+            raise
         if supplied:
             crowded.append(
                 f"supplied {', '.join(sorted(task.label for task in supplied))}: each file is "
@@ -852,10 +890,11 @@ class EvaluationSession:
         run: Mapping[str, Json] | None = None,
         replicate: int = 0,
         judging: Judging | None = None,
+        activity: Callable[[Activity], None] | None = None,
     ) -> RunOutcome | Rejected:
         """Evaluate ``candidate`` into the new directory ``output`` with ``statistics`` and write
         its summary there; :class:`Rejected`, with nothing created, if an evaluator's ``check``
-        rejects it.
+        rejects it. ``activity`` is told what runs, as :meth:`evaluate_each` tells it.
 
         ``candidate`` maps the name of each parameter to its value. ``statistics`` say how many
         events of each sample it is evaluated on and the seed every stage's derives from
@@ -878,7 +917,7 @@ class EvaluationSession:
         say which files or code the candidate was evaluated with.
         """
         request = RunRequest(candidate, output, statistics, run, replicate, judging)
-        with self.evaluate_each([request]) as evaluations:
+        with self.evaluate_each([request], activity=activity) as evaluations:
             for _, result in evaluations:
                 if isinstance(result, Exception):
                     raise result
@@ -921,21 +960,72 @@ class EvaluationSession:
         return evaluations
 
     @contextlib.contextmanager
-    def owned(self, authority: Authority | None, owner: str) -> Iterator[None]:
+    def owned(
+        self,
+        authority: Authority | None,
+        owner: str,
+        *,
+        read: Collection[Path] = (),
+        write: Path | None = None,
+        status: Callable[[str], None] | None = None,
+    ) -> Iterator[None]:
         """Evaluate, while the context lasts, for ``owner`` (a study's id), under ``authority``
         (the study's lock, held): the one coordinator of the run directories below
         ``authority.directory``, which takes over one that a coordinator of this host that no
         longer runs left owned (:class:`~k4opt.execution._attempts.Owner`). Nothing else gives a
         session that right: a request ``again`` only evaluates into a directory an earlier
         evaluation left. Raises :class:`RunError` for an authority not held, or a session owned
-        already."""
+        already.
+
+        Before anything is evaluated, no job of the owner is left that this session does not
+        watch: on the batch system the session submits to, and, under an authority, on every one
+        its directory says the owner submitted to before (``schedulers.json``,
+        :mod:`k4opt.execution.batch._schedulers`), whatever the session runs on now. Then one
+        short job checks where the jobs run (:meth:`BatchBackend.preflight
+        <k4opt.execution.batch._backend.BatchBackend.preflight>`): that each of ``read`` is seen
+        there and files can be made in ``write``, besides the session's own paths. ``status`` is
+        told what is waited for. :class:`RunError` if a batch system cannot be cleaned, or its
+        machines could not run the jobs: nothing is evaluated then."""
         if authority is not None and not authority.held:
             raise RunError(f"{authority.directory} is not held: the session cannot own it")
         if self._owner is not None:
             raise RunError("the session is owned already")
         batch = self._backend if isinstance(self._backend, BatchBackend) else None
+        kept = None if authority is None else authority.directory  # where its schedulers are
+        timing = Timing() if batch is None else batch.timing
         if batch is not None:  # the jobs a dead coordinator of the owner left: removed first
+            self._unseen([*read, *([] if write is None else [write])])
             batch.own(owner)
+
+        def cleared() -> None:
+            """No job of the owner is left on the session's batch system: said, if kept."""
+            if batch is not None and kept is not None:
+                with contextlib.suppress(OSError):  # still active: cleaned again next time
+                    _schedulers.mark(kept, batch.where, "cleared", owner)
+
+        try:
+            if kept is not None:
+                _schedulers.clean(
+                    kept, owner, None if batch is None else batch.where, timing, status
+                )
+                if batch is not None:
+                    try:  # before the first job is submitted there
+                        _schedulers.mark(kept, batch.where, "active", owner)
+                    except OSError as exc:
+                        raise RunError(
+                            f"cannot write in {kept}, which must say where the study's jobs "
+                            f"are before any is submitted: {exc.strerror or exc}"
+                        ) from None
+            if batch is not None:
+                batch.preflight(read, write, status)
+        except BaseException as stopped:
+            if batch is not None:
+                try:
+                    batch.disown()
+                    cleared()
+                except Exception as exc:
+                    stopped.add_note(f"and {exc}")
+            raise
         self._authority, self._owner = authority, owner
         try:
             yield
@@ -943,14 +1033,36 @@ class EvaluationSession:
             if batch is not None:
                 try:
                     batch.disown()
+                    cleared()
                 except Exception as exc:  # what stopped it is what is said, with this
                     stopped.add_note(f"and {exc}")
             raise
         else:
             if batch is not None:  # every job of the owner removed before its lock is released
                 batch.disown()
+                cleared()
         finally:
             self._authority = self._owner = None
+
+    @property
+    def _execution(self) -> Mapping[str, Json]:
+        """What a record says of how its tasks ran, as it is now: a batch system's manager may
+        learn its scheduler's name only once it asked it something."""
+        return _where.recorded(self._placed)
+
+    def check_output(self, output: str | os.PathLike[str]) -> None:
+        """Raise :class:`RunError` unless ``output`` can be a candidate's own new run directory,
+        as :meth:`evaluate` checks it: for a caller that has something to wait for before it
+        evaluates (a batch system's check of where its jobs run), and would not wait in vain."""
+        _check_output(Path(os.path.abspath(Path(output).expanduser())), [])
+
+    def _unseen(self, paths: Collection[Path]) -> None:
+        """Raise :class:`RunError` if the machines that run the session's jobs would not see one
+        of ``paths``, as far as this machine can tell."""
+        assert isinstance(self._backend, BatchBackend)
+        unseen = self._backend.unreachable(paths)
+        if unseen:
+            raise RunError("; ".join(unseen))
 
     def close(self) -> None:
         """Stop whatever an open :meth:`evaluate_each` still runs, and the session's worker
@@ -1069,8 +1181,8 @@ class EvaluationSession:
             first = lost[gone[0]]
             said = (
                 f"a stage reused the output of the candidate(s) {', '.join(gone)}, whose "
-                f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (in "
-                f"{run.workspace.root}, which has no {SUMMARY_NAME})"
+                f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (the "
+                f"candidate in {run.workspace.root} was not recorded)"
             )
             if isinstance(first, ResourceLossError):  # whether it runs again stays said
                 raise ResourceLossError(said, retry=first.retry)
@@ -1078,8 +1190,8 @@ class EvaluationSession:
         if missing:
             raise ProvenanceError(
                 f"a stage reused the output of the candidate(s) {', '.join(missing)}, which were "
-                f"not published, so the record could not say where it comes from (in "
-                f"{run.workspace.root}, which has no {SUMMARY_NAME})"
+                f"not published, so the record could not say where it comes from (the "
+                f"candidate in {run.workspace.root} was not recorded)"
             )
 
     def _start(self, request: RunRequest, under_way: Collection[Path | None] = ()) -> _Run:
@@ -1140,7 +1252,7 @@ class EvaluationSession:
                 self._baseline.check_edits(result, run.prepared.configuration)
             except RunError as exc:
                 run_dir = run.workspace.root
-                raise type(exc)(f"{exc} (in {run_dir}, which has no {SUMMARY_NAME})") from None
+                raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None
             return
         if result.id != GEOMETRY or result.status != DONE or outcome is None:
             return
@@ -1151,7 +1263,7 @@ class EvaluationSession:
             self._baseline.check_read(candidate_reads(result), candidate_added(result))
         except RunError as exc:  # of the kind it is: a ProvenanceError stays one
             run_dir = run.workspace.root
-            raise type(exc)(f"{exc} (in {run_dir}, which has no {SUMMARY_NAME})") from None
+            raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None
 
     def _sign(
         self, run: _Run, task: Task, results: Mapping[TaskId, TaskResult]

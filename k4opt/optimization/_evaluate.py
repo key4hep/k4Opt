@@ -11,14 +11,29 @@ stops there. No criteria judge it: every evaluation is required, and none is ass
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import os
-from collections.abc import Callable, Mapping, Sequence
+import signal
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from pathlib import Path
+from types import FrameType
 
 from k4opt.evaluation import Scalar
-from k4opt.execution import EvaluationSession, Implementations, Rejected, Resolved, RunOutcome
+from k4opt.execution import (
+    Activity,
+    EvaluationSession,
+    Implementations,
+    Rejected,
+    Resolved,
+    RunOutcome,
+    Workers,
+)
+from k4opt.execution.batch import Batch
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.optimization._lock import Lock
 from k4opt.optimization._spec import StudySpec
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import ProblemSpec, Statistics
@@ -72,11 +87,30 @@ def candidate_of(study: StudySpec, values: Mapping[str, Scalar] | None) -> dict[
     return {name: merged[name] for name in [*names, *merged] if name in merged}
 
 
+@contextlib.contextmanager
+def terminate_as_interrupt() -> Iterator[None]:
+    """SIGTERM (a batch system ending the job) stops what runs as Ctrl-C does, so that what it
+    holds is given back (a study's lock, the jobs it submitted); in the main thread only, where
+    signals are handled."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def interrupt(signum: int, frame: FrameType | None) -> None:
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def _open(
     study: StudySpec,
     implementations: Implementations,
     inputs: Mapping[str, str | os.PathLike[str]] | None,
-    workers: int | Literal["auto", "inline"],
+    workers: Workers,
     observe: Observation,
 ) -> EvaluationSession:
     study.check_statistics()  # a study made in Python too, before anything is created
@@ -95,6 +129,33 @@ def _open(
         workers=workers,
         observe=observe,
     )
+
+
+def _made_in(output: str | os.PathLike[str]) -> Path:
+    """The directory the new ``output`` is made in: the nearest one above it that is there."""
+    path = Path(os.path.abspath(Path(output).expanduser())).parent
+    while not path.is_dir() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _claimed(output: str | os.PathLike[str]) -> Lock:
+    """The lock of the evaluation into ``output``, held: ``.NAME.evaluating`` beside it, which
+    makes the directory it is in if needed."""
+    path = Path(os.path.abspath(Path(output).expanduser()))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OptimizationError(f"cannot create {path.parent}: {exc}") from exc
+    lock = Lock(path.parent, f".{path.name}.evaluating", f"the evaluation into {path}")
+    lock.acquire()
+    return lock
+
+
+def evaluation_owner(output: str | os.PathLike[str]) -> str:
+    """Whose the batch jobs of the evaluation into ``output`` are: the output's, by its path."""
+    path = os.path.abspath(Path(output).expanduser())
+    return f"evaluate-{hashlib.sha256(os.fsencode(path)).hexdigest()[:16]}"
 
 
 def preview(
@@ -139,18 +200,31 @@ def evaluate(
     replicate: int = 0,
     implementations: Implementations = (),
     inputs: Mapping[str, str | os.PathLike[str]] | None = None,
-    workers: int | Literal["auto", "inline"] = "inline",
+    workers: Workers = "inline",
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     warn: Callable[[str], None] | None = None,
+    status: Callable[[str], None] | None = None,
+    activity: Callable[[Activity], None] | None = None,
 ) -> RunOutcome | Rejected:
     """Evaluate the one candidate of ``study`` (:func:`candidate_of`) into ``output``, which
     must not exist, with the study's statistics; an evaluator's ``check`` may reject it instead
     (:class:`~k4opt.execution.Rejected`), with nothing created. ``warn`` is called with each of
     the session's warnings once the candidate is known to be valid, before anything is created,
-    and with its notice of diagnostics; the warnings are also kept in the summary."""
+    and with its notice of diagnostics; the warnings are also kept in the summary.
+
+    On a batch system (``workers`` a :class:`~k4opt.execution.batch.Batch`), its jobs are those
+    of the output: tagged with it, and removed when the evaluation ends, however it ends (Ctrl-C
+    and SIGTERM included). One short job first checks where the jobs run (``status`` is told
+    what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
-    with _open(study, implementations, inputs, workers, observe) as session:
+    with contextlib.ExitStack() as stack:
+        # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
+        # given back (the claim of its output, its jobs, the worker processes of this machine)
+        stack.enter_context(terminate_as_interrupt())
+        if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
+            status("opening the study: its problem, its geometry, the software it runs on")
+        session = stack.enter_context(_open(study, implementations, inputs, workers, observe))
         session.reuse(reuse)
         # a wrong candidate is reported before the warnings
         complete = with_defaults(session.spec, candidate, session.defaults, session.unsettled)
@@ -160,4 +234,23 @@ def evaluate(
                 warn(warning)
             if (notice := session.notice()) is not None:
                 warn(notice)
-        return session.evaluate(checked, output, study.statistics, replicate=replicate)
+        if isinstance(workers, Batch):  # nothing is submitted for a candidate that is none
+            # nor for an output that cannot be the candidate's: said before anything is made
+            session.check_output(output)
+            # one evaluation into an output at a time, until its jobs are removed: another
+            # would own the same jobs (evaluation_owner), and remove them
+            stack.callback(_claimed(output).release)
+            session.check_output(output)  # again, now that no other evaluation can make it
+            roots = [root for root in (study.problem_root, study.root) if root is not None]
+            stack.enter_context(
+                session.owned(
+                    None,
+                    evaluation_owner(output),
+                    read=roots,
+                    write=_made_in(output),
+                    status=status,
+                )
+            )
+        return session.evaluate(
+            checked, output, study.statistics, replicate=replicate, activity=activity
+        )

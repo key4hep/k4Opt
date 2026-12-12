@@ -58,6 +58,7 @@ def test_a_candidate_whose_simulation_was_made_already_reuses_it(
         "bytes": events["bytes"],
         "sha256": events["sha256"],
         "by_footprint": False,  # of this session: no footprint needed
+        "ran": made["ran"],  # where a's stage ran: what it found, it found there
     }
     assert reused["signature"] == made["signature"]
     assert reused["outputs"] == {} and reused["logs"] == {}

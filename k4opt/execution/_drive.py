@@ -193,11 +193,28 @@ def _declaration(prepared: _Prepared, task: TaskId) -> Declaration:
 class Activity:
     """What runs at a moment of :meth:`~k4opt.execution.EvaluationSession.evaluate_each`: the
     ``candidates`` under way, and the ``busy`` of the ``capacity`` job slots their running tasks
-    hold (a simulation on several threads holds as many)."""
+    hold (a simulation on several threads holds as many). On a batch system, ``jobs`` says how
+    many of its jobs are ``queued``, ``running`` and ``held``, as the batch system last said
+    (``None`` where tasks run on this machine)."""
 
     candidates: int
     busy: int
     capacity: int
+    jobs: Mapping[str, int] | None = None
+    stages: tuple[StageCount, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class StageCount:
+    """How far the tasks of one kind (the geometry, a stage such as ``simulation``, an
+    evaluator's binding) of the candidates taken so far have got: ``done`` of ``total``, and of
+    the others, how many ``running`` and, on a batch system, ``queued`` (waiting to start)."""
+
+    name: str
+    done: int
+    total: int
+    running: int = 0
+    queued: int = 0
 
 
 type Check = Callable[[_Run, TaskOutcome | None, TaskResult], None]
@@ -268,6 +285,10 @@ def _drive(
     pulling = True
     paused = False  # the source waits for a candidate to end before it gives another
     told: Activity | None = None
+    # how far each kind of task got, over every candidate taken, in the order kinds were met
+    done: dict[str, int] = {}
+    total: dict[str, int] = {}
+    finished: dict[str, set[TaskId]] = {}  # by candidate, the tasks counted done
     ended: list[_Run] = []
     held: list[_Run] = []  # ended, but relying on a candidate not yet yielded
     # the signatures whose stage ended or stopped, with stages perhaps parked on them
@@ -299,13 +320,33 @@ def _drive(
 
     def tell() -> None:
         nonlocal told
-        now = Activity(len(runs), scheduler.busy, scheduler.capacity)
+        counts = getattr(backend, "counts", None)  # a batch system's alone
+        jobs = None if counts is None else FrozenMap(counts())
+        states = getattr(backend, "states", None)  # by handle, where a batch system says
+        state = {} if states is None else states()
+        running: dict[str, int] = {}
+        queued: dict[str, int] = {}
+        for run in runs.values():
+            for task, handle in run.handles.items():
+                waits = state.get(handle) in ("queued", "held")
+                into = queued if waits else running
+                into[_kind(task)] = into.get(_kind(task), 0) + 1
+        stages = tuple(
+            StageCount(name, done.get(name, 0), count, running.get(name, 0), queued.get(name, 0))
+            for name, count in total.items()
+        )
+        now = Activity(len(runs), scheduler.busy, scheduler.capacity, jobs, stages)
         if activity is not None and now != told:
             told = now
             activity(now)
 
     def stop(run: _Run, error: Exception) -> None:
         run.error = error
+        if run.prepared is not None:  # what it will not do is no longer to be done
+            counted = finished.pop(run.workspace.id, set())
+            for task in run.prepared.plan.tasks:
+                if task.id not in counted and _kind(task.id) in total:
+                    total[_kind(task.id)] -= 1
         key = run.workspace.id
         running = scheduler.drop(key)  # its parked stages too, which were never handed out
         _give_up(run, running, backend)
@@ -447,12 +488,15 @@ def _drive(
         except Exception as exc:  # the coordinator's checks of it, and its acceptance
             stop(run, as_loss(exc, task.id.label))  # which ends the stages it ran for others
             return
+        done[_kind(task.id)] = done.get(_kind(task.id), 0) + 1
+        finished.setdefault(key, set()).add(task.id)
         if signature is not None and reuse is not None and REUSED not in result.provenance:
             # taken from a candidate under way: its output stands in for others until it stops
             digest = str(signature["sha256"])
             reuse.ended(digest, key, made(task, result, key, run.workspace.root))
             settling.append(digest)
         if scheduler.done(key):
+            finished.pop(key, None)
             run.results = scheduler.remove(key)
             backend.close_workspace(key)
             del runs[key]
@@ -522,6 +566,8 @@ def _drive(
                     order[pulled.workspace.id] = len(order)
                     backend.open(pulled.workspace)
                     plan, contexts = pulled.prepared.plan, pulled.prepared.contexts
+                    for task in plan.tasks:
+                        total[_kind(task.id)] = total.get(_kind(task.id), 0) + 1
                     costs = {t.id: backend.cost(task_cpus(contexts, t)) for t in plan.tasks}
                     scheduler.add(pulled.workspace.id, plan, costs)
                 continue
@@ -693,6 +739,12 @@ OUTCOME_LOOKS = (0.0, 0.1, 0.5, 2.0)
 """How long before each look for an outcome that is there (it cannot be written again) and not
 found (it cannot be read), in seconds: a shared filesystem may show a file to one call before
 another."""
+
+
+def _kind(task: TaskId) -> str:
+    """The kind of task ``task`` is, as progress counts it: the geometry, a stage, an evaluator's
+    binding."""
+    return task.name
 
 
 def _taken(

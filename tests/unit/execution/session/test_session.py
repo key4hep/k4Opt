@@ -1223,7 +1223,7 @@ def test_what_changes_while_a_candidate_runs_leaves_it_without_a_record(
         "external file": r"geometry: \$\{DD4hepINSTALL\}/.*detector_types\.xml does not read",
         "k4opt code": "k4opt's code changed on disk",
     }[change]
-    with pytest.raises(RunError, match=rf"{message}.*while the candidate in .*/a ran"):
+    with pytest.raises(RunError, match=rf"{message}.*the candidate in .*/a was not recorded"):
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     simulated = tmp_path / "a" / "samples" / "gamma" / "simulation"
     assert simulated.is_dir() and len(fake.calls) == 1
@@ -1285,7 +1285,7 @@ def test_a_candidate_records_and_checks_the_external_files_its_values_name(
 
         monkeypatch.setattr(program, "execute", changing)
         message = r"\$\{CAD\}/b\.stl does not read the files it read when the candidate started"
-    with pytest.raises(RunError, match=rf"geometry: {message}.*which has no {SUMMARY_NAME}"):
+    with pytest.raises(RunError, match=rf"geometry: {message}.*was not recorded"):
         session.evaluate(
             {RADIUS: 500.0, "support": "${CAD}/b.stl"}, tmp_path / "c", statistics(session.spec)
         )

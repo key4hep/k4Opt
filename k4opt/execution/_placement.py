@@ -1,0 +1,966 @@
+"""Internal: what a command settles before it runs on a batch profile, so that nothing has to be
+set up by hand.
+
+A batch profile may say nothing but that it is one (the built-in ``condor``). What a batch of
+its jobs needs is then settled from where the command is given, said, and kept:
+
+* the **environment** its jobs set their software up with: the Key4hep stack this shell set up
+  (``source $KEY4HEP_STACK``, the very build), then the Python packages of its virtual
+  environment; and a ``HOME`` the batch system's machines have, where this machine's is a disk of
+  its own;
+* **where HTCondor writes** what it keeps of each job: a directory of k4opt's own below that
+  ``HOME``;
+* **how long a job may run**, which nothing can tell from a study: asked for
+  (:func:`asked_runtime`), never assumed;
+* **a copy of the code** (:mod:`k4opt.execution._snapshot`), where the workspace of the study or
+  the Python packages lie on a disk the batch system's machines do not see: beside the study's
+  output, which they must see anyway.
+
+All of it is printed before anything is submitted (:func:`described`): what runs is what the
+lines say. It is written down as a *launch* (:func:`write_launch`), which the command started
+again under the recipe reads in place of settling anything again (the environment it would
+settle from is no longer the shell's), and which a study keeps (``launch.json``), so that a
+resume runs on what the study was started with.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, TextIO
+
+from k4opt.execution import _snapshot
+from k4opt.execution.errors import RunError
+from k4opt.execution.profiles import (
+    BUILT_IN,
+    SESSIONS,
+    Profile,
+    ProfileError,
+    duration,
+    on_eos,
+    runtime_seconds,
+)
+from k4opt.jsonio import publish
+from k4opt.terminal import Style, color, homed, interactive, step_done
+
+LAUNCH = "K4OPT_LAUNCH"
+"""The environment variable that names the launch of a k4opt started again under a recipe."""
+
+SCHEMA = "k4opt.launch/1"
+
+SNAPSHOTS = Path(".k4opt") / "snapshots"
+"""Where the copies of what studies run are kept, below the directory their outputs are in."""
+
+HOMES = ("/afs/cern.ch/user/{initial}/{user}",)
+"""Where sites keep a user's home on a filesystem every machine mounts, tried where this
+machine's own is a disk of its own: ``{user}`` is the account, ``{initial}`` its first letter."""
+
+CHOICES = (20 * 60, 3600, 2 * 3600, 8 * 3600, 86400, 3 * 86400, 7 * 86400)
+"""The run times a person is offered, in seconds (CERN's job flavours)."""
+
+type Unreachable = Callable[[Sequence[Path]], list[str]]
+"""What says why the machines of a batch system would not see paths this machine sees."""
+
+
+@dataclass(frozen=True, slots=True)
+class Copied:
+    """The copy of what a study runs: the directory ``root`` its parts are in, the names of its
+    ``workspace`` and ``python`` parts (``None``: not copied, used where it is), the workspace
+    it was taken from (``origin``), and how many files and bytes each part holds."""
+
+    root: Path
+    workspace: str | None
+    python: str | None
+    origin: Path | None
+    counts: Mapping[str, tuple[int, int]]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "root": str(self.root),
+            "workspace": self.workspace,
+            "python": self.python,
+            "origin": None if self.origin is None else str(self.origin),
+        }
+
+
+# --- what a profile leaves unsaid
+
+
+def local_python() -> list[Path]:
+    """Where this process's Python packages that no stack brings lie: its virtual environment
+    and k4opt."""
+    import k4opt
+
+    found = [Path(k4opt.__file__).resolve().parent]
+    if sys.prefix != sys.base_prefix:
+        found.append(Path(sys.prefix))
+    return found
+
+
+def shared_home(unreachable: Unreachable) -> tuple[Path, bool]:
+    """The home directory the jobs have, and whether a recipe must say it: this process's, if the
+    batch system's machines see it; otherwise the first there is of the sites' conventions
+    (:data:`HOMES`). Raises :class:`~k4opt.execution.profiles.ProfileError` if none is found."""
+    home = Path(os.path.expanduser("~"))
+    if not unreachable([home]):
+        return home, False
+    user = pwd.getpwuid(os.getuid()).pw_name
+    for pattern in HOMES:
+        candidate = Path(pattern.format(user=user, initial=user[:1]))
+        if candidate.is_dir() and not unreachable([candidate]):
+            return candidate, True
+    raise ProfileError(
+        f"your home directory, {home}, is on a disk of this machine, and k4opt found no home of "
+        "yours on a filesystem the batch system's machines see; say it in a profile "
+        "(environment: [export HOME=...], htcondor: {directory: ...})"
+    )
+
+
+def settled(
+    profile: Profile,
+    *,
+    unreachable: Unreachable | None = None,
+    python: str | None = None,
+    root: Path | None = None,
+) -> Profile:
+    """``profile`` with what it leaves unsaid settled from this process's environment: its
+    ``environment`` (with the ``python`` part of the snapshot in ``root``, if one was made, in
+    place of the virtual environment) and the directory HTCondor writes in; and, first, ``HOME``,
+    where its lines do not set it: the home the jobs have, so that the coordinator and every
+    job read the same files from it (``~/.rootrc``, what a program finds there). How long a job
+    may run is not settled here. Raises :class:`~k4opt.execution.profiles.ProfileError` where
+    the environment says too little."""
+    if unreachable is None:
+        from k4opt.execution.batch._mounts import local_paths
+
+        unreachable = local_paths
+    settings = dict(profile.htcondor or {})
+    environment = list(profile.environment)
+    homed = any(line.startswith("export HOME=") for line in environment)
+    if not environment or "directory" not in settings or not homed:
+        home, _ = shared_home(unreachable)
+        if not environment:
+            environment = derived_environment(home, python, root)
+        elif not homed:
+            environment = [f"export HOME={shlex.quote(str(home))}", *environment]
+        if "directory" not in settings:
+            directory = home / ".cache" / "k4opt" / "htcondor"
+            if on_eos(directory):
+                raise ProfileError(
+                    f"{directory} is on EOS, where CERN's schedds refuse a job's log; say where "
+                    "HTCondor may write in a profile (htcondor: {directory: ...})"
+                )
+            settings["directory"] = directory
+    return replace(profile, environment=tuple(environment), htcondor=settings)
+
+
+LIMITS = ("flavour", "max_runtime")
+"""What of a profile's ``htcondor`` says how long a job may run."""
+
+
+def resumed(
+    before: Profile, now: Profile, *, runtime: int | None = None, memory: int | None = None
+) -> Profile:
+    """The profile a study started on ``before`` resumes on, asked to run on ``now`` (settled):
+    what its jobs run as it was started (the environment, the copy of its code) and what they
+    are given (memory, disk, how long one may run) as then, but the ``runtime`` and ``memory``
+    the command line gives now and the disk ``now`` gives, which a resume may raise (none is
+    part of what is computed); where and how they are submitted (the
+    schedd, the directory, the site's submit commands, retries and clocks) as ``now`` says. The
+    jobs left on the batch system the study submitted to before are found by the study's own
+    record (``schedulers.json``), whatever it runs on now."""
+    assert before.htcondor is not None
+    assert now.htcondor is not None
+    settings = {key: value for key, value in now.htcondor.items() if key not in LIMITS}
+    settings |= {key: value for key, value in before.htcondor.items() if key in LIMITS}
+    return replace(
+        now,
+        environment=before.environment,
+        staging=before.staging,
+        memory=memory if memory is not None else before.memory,
+        disk=now.disk if now.disk is not None else before.disk,
+        runtime=runtime if runtime is not None else before.runtime,
+        htcondor=settings,
+    )
+
+
+def derived_environment(home: Path | None, python: str | None, root: Path | None) -> list[str]:
+    """The lines that set up, from nothing, the software this shell runs: the Key4hep stack it
+    set up; ``home`` as ``HOME``, if given; then the ``python`` part of the snapshot in
+    ``root``, or the virtual environment that is active."""
+    stack = os.environ.get("KEY4HEP_STACK")
+    if not stack:
+        raise ProfileError(
+            "no Key4hep stack is set up in this shell (KEY4HEP_STACK is not set), so k4opt "
+            "cannot tell what the jobs should set up: source the stack first, or say it in a "
+            "profile (environment: [...])"
+        )
+    lines = []
+    if home is not None:  # first: what the stack sets up from HOME (JULIA_PROJECT) reads this one
+        lines.append(f"export HOME={shlex.quote(str(home))}")
+    lines.append(f"source {shlex.quote(stack)}")
+    if python is not None:
+        assert root is not None
+        lines += _snapshot.environment(root, python)
+    elif os.environ.get("VIRTUAL_ENV"):
+        lines.append(f"source {shlex.quote(os.environ['VIRTUAL_ENV'] + '/bin/activate')}")
+    return lines
+
+
+# --- where jobs are submitted from
+
+
+def container() -> str | None:
+    """The name of the container this process runs in, if its environment says it runs in one
+    (Apptainer, Singularity)."""
+    for kind, name in (
+        ("Apptainer", "APPTAINER_CONTAINER"),
+        ("Singularity", "SINGULARITY_CONTAINER"),
+    ):
+        if os.environ.get(name):
+            return kind
+    return None
+
+
+_PROBE = (
+    "import importlib.util, sys\n"
+    "if importlib.util.find_spec('htcondor2') is None: sys.exit(3)\n"
+    "import htcondor2\n"
+)
+
+
+def check_submitter(python: str) -> None:
+    """Raise :class:`RunError` unless HTCondor can be used from here with ``python``: asked
+    before anything else is, since nothing can be submitted otherwise. Says which it is: no
+    bindings (the usual reason is a shell inside a container), or bindings that cannot read
+    HTCondor's configuration, which at CERN needs a valid Kerberos ticket."""
+    try:
+        done = subprocess.run(
+            [python, "-I", "-c", _PROBE],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        code, said = done.returncode, done.stderr.strip().splitlines()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        code, said = 3, [str(exc)]
+    if code == 0:
+        return
+    if code != 3:  # the bindings are there, and could not be loaded
+        why = next((line.strip() for line in said if "ERROR" in line), said[-1] if said else "")
+        ticket = (
+            "; you have no valid Kerberos ticket (klist): run kinit, then start k4opt again"
+            if _no_ticket()
+            else ""
+        )
+        raise RunError(f"HTCondor cannot be used from here: {why or 'it did not say why'}{ticket}")
+    inside = container()
+    if inside is not None:
+        raise RunError(
+            f"this shell runs inside a container ({inside}), from which HTCondor jobs cannot be "
+            f"submitted ({python} has no HTCondor bindings there, and EOS and AFS may not be "
+            "mounted); leave the container and start k4opt on the machine itself"
+        )
+    raise RunError(
+        f"HTCondor jobs cannot be submitted from here: {python} has no HTCondor bindings "
+        "(htcondor2); start k4opt on a machine that submits to HTCondor (at CERN: lxplus), or "
+        "name the Python that has them in a profile (htcondor: {python: ...})"
+    )
+
+
+def _no_ticket() -> bool:
+    """Whether Kerberos is used here and holds no valid ticket (``klist -s``); ``False`` where
+    there is no Kerberos to ask."""
+    try:
+        return subprocess.run(["klist", "-s"], check=False, timeout=30).returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# --- what the environment derives from where it runs
+
+
+def context_variables(lines: Sequence[str], scratch: Path, *, cwd: Path) -> list[str]:
+    """The variables whose value the environment ``lines`` sets up from where it runs: those that
+    differ when it is set up twice in the working directory ``cwd``, where the command and its
+    jobs set it up (a relative path of a line is read from there), from another ``HOME`` and
+    temporary directory (each a new directory below ``scratch``). A job runs where those differ
+    from the coordinator's (its own scratch directory, the home of the batch system's machines),
+    and a setup that reads them (the Key4hep stack sets ``JULIA_PROJECT=$HOME/...``) would set
+    up, by their value alone, what would refuse every job. Raises :class:`RunError` if
+    ``lines`` fail, or if one of them is not known to leave what a study computes as it is
+    (:data:`~k4opt.software.identity.CONTEXTUAL`): left out, it would not be compared."""
+    from k4opt.software.identity import CONTEXTUAL, compared_variables
+    from k4opt.software.recipe import Recipe, launcher
+
+    recipe = Recipe(tuple(lines)).write(scratch)
+    found: list[dict[str, str]] = []
+    for side in ("a", "b"):
+        place = scratch / f"context-{side}-{secrets.token_hex(4)}"
+        for directory in ("home", "tmp"):
+            (place / directory).mkdir(parents=True)
+        env = {
+            **{name: value for name, value in os.environ.items() if name != "HOME"},
+            "HOME": str(place / "home"),
+            "TMPDIR": str(place / "tmp"),
+        }
+        try:
+            done = subprocess.run(
+                launcher(recipe, cwd, ["/usr/bin/env", "-0"]),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RunError("the environment takes more than 600 s to set up here") from None
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+        if done.returncode != 0:
+            said = done.stderr.decode(errors="replace").strip().splitlines()
+            raise RunError(
+                "the environment cannot be set up here: "
+                + (said[-1].removeprefix("k4opt: ") if said else f"exit {done.returncode}")
+            )
+        pairs = (item.partition("=") for item in done.stdout.decode(errors="replace").split("\0"))
+        found.append(compared_variables({name: value for name, _, value in pairs if name}))
+    first, second = found
+    names = sorted(name for name in {*first, *second} if first.get(name) != second.get(name))
+    unknown = [name for name in names if name not in CONTEXTUAL]
+    if unknown:  # left out, what a job reads through it would be compared no more
+        raise RunError(
+            f"the environment sets up {', '.join(unknown)} from where it runs (HOME or the "
+            "temporary directory), so the jobs could read other code or data "
+            "than this machine; set it up from absolute paths, in a profile (environment: [...])"
+        )
+    return names
+
+
+def with_context(lines: Sequence[str], scratch: Path, *, cwd: Path) -> tuple[str, ...]:
+    """``lines`` with, at their end, the line that names the variables they derive from where
+    they run (:func:`context_variables`, set up in ``cwd``), if any: the coordinator and its
+    jobs then leave the same ones out of what they compare."""
+    from k4opt.software.identity import CONTEXT
+
+    kept = [line for line in lines if not line.startswith(f"export {CONTEXT}=")]
+    names = context_variables(
+        kept, scratch, cwd=cwd
+    )  # found anew, not as an earlier finding left it
+    if not names:
+        return tuple(kept)
+    return (*kept, f"export {CONTEXT}={shlex.quote(' '.join(names))}")
+
+
+# --- credentials and the session the command runs in
+
+
+def _run(command: Sequence[str]) -> int | None:
+    """The exit status of ``command``, ``None`` if it is not there or does not end in time."""
+    try:
+        return subprocess.run(
+            list(command), stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def kerberos() -> bool | None:
+    """Whether this machine uses Kerberos and holds a valid ticket (``None``: no Kerberos)."""
+    status = _run(["klist", "-s"])
+    return None if status is None else status == 0
+
+
+def ensure_credentials(afs: bool) -> None:
+    """Have what the jobs and their files need of the user's credentials: a valid Kerberos ticket
+    (only a person can make one: :class:`RunError` asks for ``kinit``) and, where k4opt writes on
+    AFS, a token for it, made from the ticket (``aklog``) if there is none."""
+    if kerberos() is False:
+        raise RunError(
+            "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "
+            "(it asks for your password), then the same command again"
+        )
+    if afs and _run(["tokens"]) is not None and not _has_token():
+        _run(["aklog"])  # an AFS token from the ticket: nothing to type
+
+
+def _has_token() -> bool:
+    try:
+        done = subprocess.run(["tokens"], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # cannot say: what writes on AFS says it then
+    # a token that expired is listed too, "[>> Expired <<]": none
+    return any(
+        ("AFS ID" in line or "tokens for afs" in line.lower()) and "expired" not in line.lower()
+        for line in done.stdout.splitlines()
+    )
+
+
+RENEW_EVERY = 4 * 3600.0
+"""Seconds between two renewals of the credentials of a running study."""
+
+
+def keep_credentials(warn: Callable[[str], None], every: float = RENEW_EVERY) -> threading.Thread:
+    """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
+    may be renewed) and the AFS token made from it, so that a study that runs longer than a
+    ticket lasts goes on; ``warn`` is told once a day before the ticket can no longer be."""
+
+    def renew() -> None:
+        warned = False
+        first = True
+        while True:
+            if not first:  # at once first: a ticket with less than ``every`` left is renewed
+                time.sleep(every)
+            first = False
+            _run(["kinit", "-R"])
+            _run(["aklog"])
+            left = _seconds_left()
+            if left is not None and left < 86400 and not warned:
+                warned = True
+                warn(
+                    "your Kerberos ticket can be renewed only until "
+                    f"{time.strftime('%d %b %H:%M', time.localtime(time.time() + left))}: run "
+                    "kinit on this machine before then, or the study stops"
+                )
+
+    thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
+    thread.start()
+    return thread
+
+
+def _seconds_left() -> float | None:
+    """Seconds until the Kerberos ticket can no longer be renewed, if ``klist`` says."""
+    try:
+        done = subprocess.run(
+            ["klist"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},  # its dates as they are parsed below
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in done.stdout.splitlines():
+        if "renew until" in line:
+            text = line.split("renew until", 1)[1].strip()
+            for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
+                try:
+                    return time.mktime(time.strptime(text, form)) - time.time()
+                except ValueError:
+                    continue
+    return None
+
+
+def ends_with_logout() -> bool:
+    """Whether this process belongs to a login session that ends its processes when the person
+    logs out (systemd: ``KillUserProcesses``), as a command started in a plain terminal or a
+    plain ``tmux`` does."""
+    try:
+        cgroup = Path("/proc/self/cgroup").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if "/session-" not in cgroup:
+        return False
+    for path in (
+        "/etc/systemd/logind.conf",
+        *sorted(map(str, Path("/etc/systemd/logind.conf.d").glob("*.conf"))),
+    ):
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "KillUserProcesses" and value.strip().lower() in ("yes", "true", "1"):
+                return True
+    return False
+
+
+# --- how long a job may run
+
+
+def asked_runtime(stdin: TextIO, err: TextIO) -> int:
+    """How long one job may run, in seconds, as the person at the terminal chooses it from a
+    short list (or types it). Raises :class:`~k4opt.execution.profiles.ProfileError` without a
+    terminal to ask at: the option says it then."""
+    return _asked(
+        stdin,
+        err,
+        option="--runtime",
+        question="How long may one job run?",
+        meaning=(
+            "A simulation or evaluation that needs longer is stopped,",
+            "and the study with it.",
+        ),
+        choices=[(seconds, duration(seconds), _FLAVOUR.get(seconds, "")) for seconds in CHOICES],
+        typed="a duration such as 6h",
+        parse=runtime_seconds,
+        written=_option,
+        said=lambda seconds: f"each job may run for {duration(seconds)}",
+    )
+
+
+MEMORIES = (2 * 10**9, 4 * 10**9, 8 * 10**9, 16 * 10**9, 32 * 10**9)
+"""The memories a person is offered for each job, in bytes."""
+
+
+def asked_memory(stdin: TextIO, err: TextIO) -> int:
+    """How much memory each job may use, in bytes, as the person at the terminal chooses it.
+    Raises :class:`~k4opt.execution.profiles.ProfileError` without a terminal to ask at."""
+    from k4opt.execution.profiles import memory_bytes
+
+    return _asked(
+        stdin,
+        err,
+        option="--memory",
+        question="How much memory may one job use?",
+        meaning=(
+            "A job that uses more is stopped, and the study with it, saying what it used.",
+            "Simulating a large detector can take several GB (ALLEGRO's ECAL: 6 GB).",
+        ),
+        choices=[(size, f"{size // 10**9} GB", "") for size in MEMORIES],
+        typed="a size such as 6GB",
+        parse=memory_bytes,
+        written=lambda size: f"{size / 10**9:g}GB",
+        said=lambda size: f"each job may use {size / 10**9:g} GB",
+    )
+
+
+def _asked(
+    stdin: TextIO,
+    err: TextIO,
+    *,
+    option: str,
+    question: str,
+    meaning: tuple[str, ...],
+    choices: Sequence[tuple[int, str, str]],
+    typed: str,
+    parse: Callable[[str], int],
+    written: Callable[[int], str],
+    said: Callable[[int], str],
+) -> int:
+    """One question at the terminal, answered by picking one of ``choices`` (value, how it
+    reads, a note) or typing a value ``parse`` reads; the ``option`` that says the same is shown
+    with the answer. :class:`~k4opt.execution.profiles.ProfileError` without a terminal."""
+    if not (stdin.isatty() and err.isatty()):
+        examples = ", ".join(written(value) for value, _, _ in choices)
+        raise ProfileError(
+            f"say it with {option}: {question.lower().rstrip('?')} (such as {examples}); "
+            f"{' '.join(meaning)}"
+        )
+    style = Style(color(err))
+    width = max(len(text) for _, text, _ in choices)
+    lines = ["", f"  {style.cyan('?')} {style.bold(question)}"]
+    lines += ["    " + style.dim(line) for line in meaning]
+    lines.append("")
+    for index, (_, text, note) in enumerate(choices, 1):
+        lines.append(f"      {style.cyan(str(index))}   {text:<{width}}   {style.dim(note)}")
+    print("\n".join(line.rstrip() for line in lines) + "\n", file=err)
+    count = len(choices)
+    ask = f"  {style.cyan('>')} Pick 1-{count}, or type {typed}: "
+    while True:
+        print(ask, end="", file=err, flush=True)
+        answer = stdin.readline()
+        if not answer:
+            raise ProfileError(f"nothing was chosen; give {option}")
+        answer = answer.strip()
+        problem: str | None = None
+        value = 0
+        if answer.isdigit() and 1 <= int(answer) <= count:
+            value = choices[int(answer) - 1][0]
+        elif answer.isdigit() or not answer:
+            problem = f"pick a number from 1 to {count}, or {typed}"
+        else:
+            try:
+                value = parse(answer)
+            except ValueError:
+                problem = (
+                    f"{answer!r} is not understood: pick a number from 1 to {count}, or {typed}"
+                )
+        if problem is not None:
+            print(f"  {style.red('✘')} {problem}", file=err)
+            continue
+        print(
+            f"  {style.green('✔')} {style.bold(said(value))}   "
+            + style.dim(f"next time: {option} {written(value)}")
+            + "\n",
+            file=err,
+        )
+        return value
+
+
+_FLAVOUR = {
+    20 * 60: "espresso",
+    3600: "microcentury",
+    2 * 3600: "longlunch",
+    8 * 3600: "workday",
+    86400: "tomorrow",
+    3 * 86400: "testmatch",
+    7 * 86400: "nextweek",
+}
+"""CERN's name for each run time that is offered: shown beside it, and taken by ``--runtime``."""
+
+
+def _option(seconds: int) -> str:
+    """``seconds`` as ``--runtime`` takes it, in the largest unit that holds it whole."""
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if seconds % size == 0:
+            return f"{seconds // size}{unit}"
+    return f"{seconds}s"
+
+
+# --- the copy of what a study runs
+
+
+def copied(
+    workspace: Path,
+    output: Path,
+    unreachable: Unreachable,
+    *,
+    python: bool,
+    bar: Callable[[str], Callable[[int, int], None]] | None = None,
+) -> Copied | None:
+    """The copy of what a study of ``workspace`` whose output is ``output`` runs, made now: the
+    workspace, and (if ``python``: where the environment is settled from this process's) its
+    Python packages. Made also where the batch system's machines would see them as they are: a
+    study runs what it was started with, whatever is edited meanwhile, and a file changed under
+    a running study would stop it. Beside the output, which they must see: :class:`RunError`
+    otherwise."""
+    into = output.parent / SNAPSHOTS
+    takes_workspace, takes_python = True, python
+    unseen = unreachable([output.parent])
+    if unseen:
+        raise RunError(
+            f"{unseen[0]}; give an --output on a filesystem they see: the code they run is "
+            "copied beside it"
+        )
+    counts: dict[str, tuple[int, int]] = {}
+    names: dict[str, str | None] = {"workspace": None, "python": None}
+    try:
+        into.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
+    if takes_workspace:
+        files = _snapshot.workspace_files(workspace)
+        _seen_through(files, unreachable)
+        part = _snapshot.make(
+            "workspace",
+            files,
+            into,
+            _snapshot.LIMIT,
+            None if bar is None else bar("the workspace"),
+        )
+        names["workspace"], counts["workspace"] = part.name, (part.files, part.size)
+    if takes_python:
+        packages = _snapshot.python_files()
+        _seen_through(packages, unreachable)
+        part = _snapshot.make(
+            "python",
+            packages,
+            into,
+            progress=None if bar is None else bar("the Python packages"),
+        )
+        names["python"], counts["python"] = part.name, (part.files, part.size)
+    return Copied(into, names["workspace"], names["python"], workspace, counts)
+
+
+def _seen_through(files: Mapping[str, Path], unreachable: Unreachable) -> None:
+    """Raise :class:`RunError` for a link among ``files`` that the copy keeps as a link to a file
+    it does not hold (outside the workspace, or one of it the copy leaves out, git ignores) and
+    the batch machines do not see: read where it leads, their jobs would find nothing."""
+    for name, leads in _snapshot.links_of(files).items():
+        if os.path.isabs(leads) and unreachable([Path(leads)]):
+            raise RunError(
+                f"{files[name]} is a link to {leads}, which the copy does not hold and the batch "
+                "machines do not see; put what it leads to on EOS or AFS, or into the workspace "
+                "(where git does not ignore it)"
+            )
+
+
+def moved(path: Path, copy: Copied | None) -> Path:
+    """``path`` (absolute) where the copy holds it, if it lies in the workspace that was copied;
+    itself otherwise."""
+    if copy is None or copy.workspace is None or copy.origin is None:
+        return path
+    for form in (path, Path(os.path.realpath(path))):
+        try:
+            return copy.root / copy.workspace / form.relative_to(copy.origin)
+        except ValueError:
+            continue
+    return path
+
+
+def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int], None]]:
+    """What draws, on ``err``, the copy of each part into ``into`` as it goes: on a terminal, a
+    step redrawn in place with how many files were copied, done (``✔``) with how many and how long
+    it took (:func:`~k4opt.terminal.step_done`); a line at its start and end otherwise."""
+    drawn = interactive(err)
+    style = Style(color(err))
+
+    def of(what: str) -> Callable[[int, int], None]:
+        told = [-1]
+        began = time.monotonic()
+
+        def show(done: int, total: int) -> None:
+            if not drawn:
+                if done == 1 or done == total:
+                    word = "copied" if done == total else "copying"
+                    print(f"k4opt: {word} {what} to {into} ({done}/{total} files)", file=err)
+                return
+            percent = done * 100 // max(total, 1)
+            if percent == told[0] and done != total:
+                return
+            told[0] = percent
+            if done == total:
+                line = step_done(f"copying {what} ({total} files)", time.monotonic() - began, style)
+                print(f"\r\x1b[2K{line}", file=err, flush=True)
+                return
+            counted = style.gray(f"{done}/{total} files")
+            print(f"\r\x1b[2K  {style.cyan('…')} copying {what}  {counted}", end="", file=err)
+            err.flush()
+
+        return show
+
+    return of
+
+
+# --- the launch
+
+
+LOCAL = "local"
+"""The key of a launch that resumes a batch study on this machine: its ``workers``. Written only
+for the process started again under the study's recipe, never into the study."""
+
+
+def launch_of(
+    profile: Profile, jobs: int, copy: Copied | None, cwd: Path | None = None
+) -> dict[str, Any]:
+    """What was settled for a command on the :attr:`~Profile.complete` batch ``profile``, as it
+    is written down; ``cwd`` is the directory its recipe runs in, from which a line reads a
+    relative path (``source ./setup.sh``): a resume runs it there again, wherever it is given."""
+    settings = {
+        key: str(value) if isinstance(value, Path) else value
+        for key, value in (profile.htcondor or {}).items()
+    }
+    return {
+        "schema": SCHEMA,
+        "profile": profile.name,
+        "source": profile.source,
+        "staging": profile.staging,
+        "environment": list(profile.environment),
+        "jobs": jobs,
+        "runtime": profile.runtime,
+        "resources": {"memory": profile.memory, "disk": profile.disk},
+        "retries": profile.retries,
+        "poll": profile.poll,
+        "patience": profile.patience,
+        "htcondor": settings,
+        "snapshot": None if copy is None else copy.to_dict(),
+        "cwd": None if cwd is None else str(cwd),
+    }
+
+
+def profile_of(launch: Mapping[str, Any]) -> Profile:
+    """The complete profile a launch holds. Raises :class:`RunError` for what is none."""
+    try:
+        if launch["schema"] != SCHEMA:
+            raise ValueError(f"schema {launch['schema']!r}, not {SCHEMA!r}")
+        settings = dict(launch["htcondor"])
+        settings["directory"] = Path(settings["directory"])
+        return Profile(
+            str(launch["profile"]),
+            "htcondor",
+            jobs=int(launch["jobs"]),
+            environment=tuple(str(line) for line in launch["environment"]),
+            memory=launch["resources"]["memory"],
+            disk=launch["resources"]["disk"],
+            retries=int(launch["retries"]),
+            poll=launch["poll"],
+            patience=launch["patience"],
+            htcondor=settings,
+            runtime=launch["runtime"],
+            staging=str(launch["staging"]),
+            source=str(launch["source"]),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RunError(f"what a command was started with cannot be read: {exc!r}") from None
+
+
+def write_launch(launch: Mapping[str, Any], directory: Path) -> Path:
+    """Write ``launch`` into a new file of ``directory`` (what the profile's sessions give their
+    jobs), readable by its owner alone; its path. Raises :class:`RunError` if it cannot be
+    written (:func:`writable` says why)."""
+    writable(directory)
+    path = directory / f"launch-{secrets.token_hex(8)}.json"
+    try:
+        publish(path, json.dumps(launch, indent=1, sort_keys=True) + "\n", private=True)
+    except OSError as exc:
+        raise RunError(_unwritable(directory, exc)) from None
+    return path
+
+
+def writable(directory: Path) -> None:
+    """Make ``directory`` (where k4opt and HTCondor keep what they write of the jobs), or raise
+    :class:`RunError` saying why it cannot be: on AFS, most often a missing token."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise RunError(_unwritable(directory, exc)) from None
+
+
+def _unwritable(directory: Path, error: OSError) -> str:
+    said = f"{directory} cannot be written: {error.strerror or error}"
+    if str(directory).startswith("/afs/") and isinstance(error, PermissionError):
+        said += (
+            "; writing to AFS needs an AFS token as well as a Kerberos ticket (tokens shows "
+            "none?): run kinit and then aklog, and start k4opt again"
+        )
+    return said
+
+
+def read_launch(path: Path) -> dict[str, Any] | None:
+    """The launch in the file ``path``, ``None`` if there is no such file. Raises
+    :class:`RunError` for a file that holds none."""
+    try:
+        launch = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise RunError(f"{path} cannot be read: {exc}") from None
+    if not isinstance(launch, dict):
+        raise RunError(f"{path} holds no launch")
+    return launch
+
+
+def directory_of(profile: Profile) -> Path:
+    """Where a complete batch profile keeps what its sessions give their jobs."""
+    assert profile.htcondor is not None
+    return Path(profile.htcondor["directory"]) / SESSIONS
+
+
+# --- said before anything is submitted
+
+
+def described(
+    profile: Profile,
+    jobs: int,
+    copy: Copied | None,
+    reused: bool = False,
+    style: Style | None = None,
+    output: Path | None = None,
+) -> str:
+    """What a command on the complete batch ``profile`` uses, for a person to read before
+    anything is submitted, in a few short lines: how many jobs and what each may use, where the
+    results go (``output``, with each task's log), the
+    software (the stack by its build, the lines of a profile's own environment as they are, but
+    those k4opt adds itself), the code and where it was copied, where HTCondor writes. With
+    ``style``, what each line is about stands out from what it says."""
+    style = style or Style(False)
+    whence = BUILT_IN if profile.source == BUILT_IN else f"from {homed(profile.source)}"
+    assert profile.htcondor is not None
+    limits = []
+    if profile.runtime is not None:
+        limits.append(f"at most {duration(profile.runtime)}")
+    elif "max_runtime" in profile.htcondor:
+        limits.append(f"at most {duration(profile.htcondor['max_runtime'])}")
+    elif "flavour" in profile.htcondor:
+        limits.append(f"as long as the {profile.htcondor['flavour']} flavour allows")
+    limits.append(
+        "the batch system's default memory"
+        if profile.memory is None
+        else f"{profile.memory / 10**9:g} GB"
+    )
+
+    def label(text: str) -> str:
+        return "  " + style.cyan(f"{text:<11}")
+
+    blank = " " * 13
+    lines = [
+        style.bold("Running on HTCondor") + style.dim(f" (profile {profile.name}, {whence})"),
+        label("jobs")
+        + f"up to {jobs} at once, {' and '.join(limits)} each"
+        + style.dim(" (--jobs, --runtime, --memory)"),
+    ]
+    if output is not None:
+        lines.append(
+            label("output") + homed(str(output)) + style.dim("  (results, and each task's log)")
+        )
+    software = _software(profile.environment, copy, style)
+    for index, line in enumerate(software):
+        lines.append((blank if index else label("software")) + line)
+    if reused:
+        lines.append(blank + style.dim("(as the study was started: it resumes on what it ran)"))
+    lines.append(label("k4opt") + k4opt_origin())
+    if copy is not None:
+        if copy.workspace is not None and copy.origin is not None:
+            said = style.dim(_counted(copy.counts.get("workspace")))
+            lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
+        lines.append(label("copies") + homed(str(copy.root)))
+    lines.append(
+        label("job logs")
+        + homed(str(profile.htcondor["directory"]))
+        + style.dim("  (what HTCondor writes of each job)")
+    )
+    return "\n".join(lines)
+
+
+def k4opt_origin() -> str:
+    """Which k4opt this process runs, for a person: where it is and, in a git checkout, its
+    commit (``~/k4Opt (commit 8ad0133, with changes)``), else its version."""
+    import k4opt
+    from k4opt.revision import tracked_revision
+
+    package = Path(k4opt.__file__).resolve().parent
+    git = tracked_revision(package)
+    where = homed(str(package.parent))
+    if git is None:
+        return f"{where} (version {k4opt.__version__})"
+    return f"{where} (commit {git.commit[:7]}{', with changes' if git.dirty else ''})"
+
+
+_VIEW = re.compile(r"^source\s+'?(/cvmfs/[^ ']*/views/([^ ']+))/setup\.sh'?$")
+"""A line that sets up an LCG view of the Key4hep stack: its release, slot and platform."""
+
+
+def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> list[str]:
+    """The lines of ``environment`` as a person reads them: the stack by its build, the copy of
+    the Python packages by what it is; ``HOME`` and the variables k4opt names itself left out."""
+    from k4opt.software.identity import CONTEXT
+
+    python = None if copy is None or copy.python is None else str(copy.root / copy.python)
+    shown = []
+    for line in environment:
+        view = _VIEW.match(line)
+        if line.startswith(("export HOME=", f"export {CONTEXT}=")):
+            continue
+        if view is not None:
+            shown.append(f"Key4hep {view.group(2)}")
+        elif python is not None and python in line:
+            said = style.dim(_counted(copy.counts.get("python") if copy else None))
+            shown.append(f"your Python packages{said}, copied")
+        else:
+            shown.append(homed(line))
+    return shown
+
+
+def _counted(count: tuple[int, int] | None) -> str:
+    if count is None:
+        return ""
+    files, size = count
+    amount = f"{size / 1024**2:.0f} MB" if size >= 1024**2 else f"{max(size // 1024, 1)} kB"
+    return f" ({files} files, {amount})"

@@ -17,20 +17,20 @@ idle, and told each trial as it ends (:mod:`._tree`).
 from __future__ import annotations
 
 import contextlib
+import json
 import os
-import signal
-import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import FrameType
 from typing import Any, Literal
 
 from k4opt.errors import ConfigError, make_dirs
 from k4opt.execution import Activity, EvaluationSession, Implementations
-from k4opt.execution.batch import Batch
+from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME, Batch
 from k4opt.frozen import same_json
+from k4opt.jsonio import replace
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
+from k4opt.optimization._evaluate import terminate_as_interrupt
 from k4opt.optimization._identity import (
     differences,
     digest,
@@ -62,24 +62,6 @@ from k4opt.program import Observation
 from k4opt.workspace import check_belongs
 
 type Watch = Callable[[Activity], None]
-
-
-@contextlib.contextmanager
-def _terminate_as_interrupt() -> Iterator[None]:
-    """SIGTERM (a batch system ending the job) stops the study as Ctrl-C does, so the trial is
-    closed and the lock removed; in the main thread only, where signals are handled."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def interrupt(signum: int, frame: FrameType | None) -> None:
-        raise KeyboardInterrupt(f"signal {signum}")
-
-    previous = signal.signal(signal.SIGTERM, interrupt)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)
 
 
 def _run_trials(tree: Tree, session: EvaluationSession, activity: Watch | None = None) -> None:
@@ -175,6 +157,7 @@ def optimize(
     warn: Warn,
     progress: Progress,
     activity: Watch | None = None,
+    status: Callable[[str], None] | None = None,
     reuse: Sequence[str | os.PathLike[str]] = (),
     observe: Observation = "files",
     implementations: Implementations = (),
@@ -198,6 +181,8 @@ def optimize(
     customs = _customs(study)
     directory = Path(os.path.abspath(Path(output).expanduser()))
 
+    if status is not None:  # minutes, on a shared filesystem: said, so that nothing looks stuck
+        status("opening the study: its problem, its geometry, the software it runs on")
     # its workers stop with the study however it ends
     with EvaluationSession.open(
         study.problem_path,
@@ -223,6 +208,8 @@ def optimize(
             warn=warn,
             progress=progress,
             activity=activity,
+            status=status,
+            launch=workers.launch if isinstance(workers, Batch) else None,
         )
 
 
@@ -265,6 +252,8 @@ def _run_study(
     warn: Warn,
     progress: Progress,
     activity: Watch | None,
+    status: Callable[[str], None] | None = None,
+    launch: Mapping[str, Any] | None = None,
 ) -> StudyResults:
     # everything that can be checked before a file is created
     session.check_limits()  # the problem's time limits can be kept where the trials run
@@ -303,7 +292,7 @@ def _run_study(
         chosen = node_record(level, scope, custom)
         document = new_document(scope, identity, chosen)
         total = _total(trials, study)  # before anything is created
-        _refuse_used(directory)
+        _refuse_used(directory, SCHEDULERS_NAME, LAUNCH_NAME)
         if custom is not None:  # made before anything is created: a bad setting creates nothing
             made = open_strategy(chosen, scope, study=document["id"], custom=custom)
         try:
@@ -315,13 +304,37 @@ def _run_study(
         check_resume(document, identity, scope, _silent, customs)  # warned of at the top
 
     # the lock first: the session owns the study's run directories and batch jobs under it
-    with _terminate_as_interrupt(), Lock(directory) as lock, session.owned(lock, document["id"]):
+    with contextlib.ExitStack() as held:
+        held.enter_context(terminate_as_interrupt())
+        lock = held.enter_context(Lock(directory))
+        # what refuses the study, before the session owns it: a batch system is asked nothing
+        # for a study that does not start
         if resume:
             check_resume(document, identity, scope, warn, customs)
             recorded_scope(document)  # it holds together, and names its study and strategy
         else:
-            _refuse_used(directory, LOCK_NAME)  # again, now that no one else can start here
+            # again, now that no one else can start here; what a start that came to nothing
+            # left of where its jobs were is no study
+            _refuse_used(directory, LOCK_NAME, SCHEDULERS_NAME, LAUNCH_NAME)
+        roots = [root for root in (study.problem_root, study.root) if root is not None]
+        held.enter_context(
+            session.owned(lock, document["id"], read=roots, write=directory, status=status)
+        )
+        if not resume:
+            # what a resume runs on first: a study it found without it could not be resumed
+            # as it was started (a start killed between the two leaves a launch alone, which a
+            # new start takes over)
+            try:
+                if launch is not None:  # one a killed start left is taken over
+                    text = json.dumps(dict(launch), indent=2, allow_nan=False) + "\n"
+                    replace(directory / LAUNCH_NAME, text)
+                else:  # started on this machine: no other start's launch may stay to be resumed
+                    (directory / LAUNCH_NAME).unlink(missing_ok=True)
+            except OSError as exc:
+                raise OptimizationError(f"cannot write {directory / LAUNCH_NAME}: {exc}") from exc
             write_study(directory, document)
+        if status is not None:
+            status("keeping, in the study, what it runs that is not public")
         keeper = Keeper(directory, warn)
         tree = Tree(
             session,

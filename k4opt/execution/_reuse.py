@@ -59,6 +59,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import socket
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -80,6 +81,31 @@ from k4opt.software.observe import load
 
 REUSED = "reused"
 """Where a reused stage's provenance says where its output comes from."""
+
+
+def checkable_here(ran: object, mountinfo: str | None = None) -> Callable[[str], bool] | None:
+    """What of the paths a stage that ran where ``ran`` says (its provenance, a host) looked
+    at can be checked on this machine: ``None`` (all of them) for one that ran here, or says no
+    host; for one that ran on another, a test that keeps what both machines see alike: neither
+    the system's files (another release of the system may hold others) nor a disk of this
+    machine's own."""
+    host = ran.get("host") if isinstance(ran, Mapping) else None
+    if not isinstance(host, str) or host == socket.gethostname():
+        return None
+    from k4opt.execution.batch._mounts import local_paths
+    from k4opt.software.observe import undeclared
+
+    if mountinfo is None:
+        try:
+            mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+        except OSError:
+            mountinfo = ""
+    told = mountinfo
+
+    def here(path: str) -> bool:
+        return undeclared(path) and not (told and local_paths([Path(path)], told))
+
+    return here
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +130,7 @@ class Source:
     recorded: bool = False
     across: bool = False
     unverified: tuple[str, ...] = ()
+    ran: Json = None  # where its stage ran, as its record says (its host)
 
     def refused(self) -> str | None:
         """Why this output may not stand in for a stage now, ``None`` if it may: an output of an
@@ -123,7 +150,9 @@ class Source:
         try:
             if sha256_of(path) != sha256:
                 return f"its footprint {path} is not the file its record names"
-            changes = load(path).changes()
+            # what its stage read where it ran: on another machine, what lies on its own disks
+            # and its system's files are that machine's, not to be found the same here
+            changes = load(path).changes(where=checkable_here(self.ran))
         except (OSError, SoftwareError) as exc:
             return f"its footprint cannot be read: {exc}"
         if changes:
@@ -153,6 +182,8 @@ class Source:
         undeclared = self.observed.get("undeclared") if isinstance(self.observed, Mapping) else None
         if undeclared:  # what the output depends on: watched as what a stage of the session read
             reused["undeclared"] = undeclared
+        if isinstance(self.ran, Mapping):  # where its stage ran: what it found was found there
+            reused["ran"] = self.ran
         if self.footprint is not None:  # what its stage found, for a resume to check again
             path, sha256 = self.footprint
             reused["footprint"] = FrozenMap({"path": self._named(path, at), "sha256": sha256})
@@ -425,6 +456,7 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
         footprint,
         recorded=True,
         unverified=unverified(stage.get("edited")),
+        ran=stage.get("ran"),
     )
     return str(sha256), source
 
@@ -453,6 +485,7 @@ def made(task: Task, result: TaskResult, record: str, run_dir: Path | None) -> S
         run_dir,
         events,
         unverified=unverified(result.provenance.get("edited")),
+        ran=result.provenance.get("ran"),
     )
 
 

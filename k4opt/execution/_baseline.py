@@ -44,7 +44,7 @@ from k4opt.program import identify
 from k4opt.record.results import TaskResult
 from k4opt.revision import code_identity, code_unchanged
 from k4opt.software import Build, Footprint, Software, SoftwareError, System, compared_variables
-from k4opt.software.observe import changed_inputs, differing, load
+from k4opt.software.observe import changed_inputs, changes, load
 from k4opt.usercode import changed_code, source_of
 
 
@@ -405,12 +405,15 @@ class Baseline:
         ``made`` made it, or one it found gone or no longer granting what was asked of it, made by
         the study or not. A candidate evaluated now would not be evaluated as the one that looked
         for it."""
-        otherwise = differing(looked, {*self._made, *made})
+        looked = list(looked)
+        otherwise = changes(looked, {*self._made, *made})
         if otherwise:
+            found = "\n".join(f"  - {line}" for line in otherwise)
             raise ProvenanceError(
-                f"{', '.join(otherwise)}, which a stage of this session looked for, would be found "
-                "otherwise now (there, gone or refused); the candidates of a session read the "
-                "same files"
+                "files the simulation or reconstruction looked for changed while this ran\n"
+                f"{found}\n"
+                "A candidate evaluated now could read other files than the ones before it, so "
+                "this one is not kept. Restore them as they were, or start with a new --output."
             )
 
     def remember_looked(self, looked: Iterable[tuple[str, str]], made: Iterable[str]) -> None:

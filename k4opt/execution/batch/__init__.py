@@ -43,11 +43,12 @@ session that resumes it elsewhere removes the jobs a coordinator that died left 
 from __future__ import annotations
 
 import importlib
+import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from k4opt.execution.errors import RunError
 from k4opt.software.recipe import Recipe
@@ -77,7 +78,9 @@ class JobRequest:
     a value of an environment variable), where its output and errors go (``log``: the command
     writes it itself, in the attempt's directory), how many processors it keeps busy (``cpus``),
     and the ``memory`` and scratch ``disk`` it asks for, in bytes (``None``: what the batch system
-    gives by default)."""
+    gives by default). ``runtime`` is the most it needs to run, in seconds, where that is known to
+    be short (a check, not a task): a batch system may start such a job sooner; ``None`` for the
+    run time the batch system's settings give every job."""
 
     tags: JobTags
     command: tuple[str, ...]
@@ -85,6 +88,7 @@ class JobRequest:
     cpus: int = 1
     memory: int | None = None
     disk: int | None = None
+    runtime: float | None = None
 
 
 class JobState(Enum):
@@ -157,7 +161,57 @@ class JobManager(Protocol):
 
     def unreachable(self, paths: Collection[Path]) -> list[str]: ...
 
+    def longer(self, seconds: float) -> str | None:
+        """How its settings give a job ``seconds`` to run, in words for a message (which run
+        time to choose), ``None`` if it cannot say."""
+        ...
+
     def close(self) -> None: ...
+
+
+LAUNCH_NAME = "launch.json"
+"""The file of a study's directory that holds what the command that started it settled to run
+on a batch system (its environment, where its code was copied): operational, no part of the
+study, read by a resume so that it runs on what the study was started with."""
+
+SCHEDULERS_NAME = "schedulers.json"
+"""The file of a study's directory that says which batch systems it submitted jobs to
+(:mod:`k4opt.execution.batch._schedulers`): operational, no part of the study."""
+
+_LIVE = (JobState.QUEUED, JobState.RUNNING, JobState.HELD)
+
+
+def remove_owned(
+    jobs: JobManager,
+    owner: str,
+    timing: Timing,
+    keep: Collection[str | None] = (),
+    clock: Any = time,
+) -> None:
+    """Remove every job of ``owner`` on ``jobs`` but those of ``keep`` still queued, running or
+    held, and confirm that none is any more: looked for again, at least three times, and for
+    :attr:`Timing.grace` at least, since a batch system reflects a removal (and answers at all)
+    only after a while. Raises :class:`SchedulerError` if one is still there after that, or the
+    batch system could not be asked. ``clock`` is what it reads the time from and waits with
+    (``monotonic``, ``sleep``): the caller's, where the caller keeps one of its own."""
+    deadline, looked = clock.monotonic() + timing.grace, 0
+    while True:
+        try:
+            live = [job.id for job in jobs.find(owner) if job.id not in keep and job.state in _LIVE]
+            if not live:
+                return
+            jobs.remove(live)
+            asked: SchedulerError | None = None
+        except SchedulerError as exc:
+            asked = exc
+        looked += 1
+        if looked >= 3 and clock.monotonic() >= deadline:
+            if asked is not None:
+                raise asked
+            raise SchedulerError(
+                f"jobs of {owner} are still there {timing.grace:g} s after they were removed"
+            )
+        clock.sleep(min(timing.poll, 1.0))
 
 
 type Factory = Callable[[Mapping[str, str]], JobManager]
@@ -215,9 +269,15 @@ class Batch:
     the environment ``recipe`` makes. ``directory`` holds what the session keeps for its jobs
     (the recipe's file, the probe of the session), readable by its owner alone. A lost attempt
     runs again as a new attempt ``retries`` times. Each job asks for ``memory`` and scratch
-    ``disk`` (bytes; ``None``: the batch system's default); a task whose job exceeded its memory
-    runs again asking for twice ``memory``, once, if ``memory`` is given. None of it is part of
-    what is evaluated."""
+    ``disk`` (bytes; ``None``: the batch system's default); a task whose job exceeded one of them
+    stops its candidate, saying what to give (the person decides, never k4opt). ``profile`` names
+    the execution profile it was made from, if any, for a record to say. With ``preflight``, one
+    short job checks where the jobs run before any task is submitted (the recipe, the software,
+    the paths the session reads and writes): what the machine that submits cannot see of the
+    machines that run. ``staging`` says how what a job runs and makes reaches it and comes back
+    (``shared``: on a filesystem this machine and the batch system's share), and ``launch`` what
+    a command line settled to make the batch (its environment, where its code is), which a
+    study keeps to be resumed as it was started. None of it is part of what is evaluated."""
 
     jobs: JobManager
     recipe: Recipe
@@ -227,6 +287,10 @@ class Batch:
     timing: Timing = field(default_factory=Timing)
     memory: int | None = None
     disk: int | None = None
+    profile: str | None = None
+    preflight: bool = True
+    staging: str = "shared"
+    launch: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.capacity, bool) or not isinstance(self.capacity, int):

@@ -21,11 +21,10 @@ done with k4Opt teach.
 
 ## In progress
 
-**Distributed execution.** Running a study's simulations and reconstructions on HTCondor and other
-batch systems, with the study still steered from one place and every result recorded as today.
-Each task already runs in an isolated attempt directory, is retried as a new attempt when its
-process is lost, and can run as a batch job checked against the study's software; the HTCondor
-connection follows. Splitting a large simulation into parallel parts comes after.
+**Distributed execution.** A study can run its simulations, reconstructions and evaluations as
+[HTCondor jobs](guides/run-on-htcondor.md), steered from one place and recorded as on one machine.
+Next: studies that keep running after you log out, other batch systems, and splitting a large
+simulation into parallel parts.
 
 ## Directions
 

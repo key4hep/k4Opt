@@ -89,6 +89,7 @@ filterwarnings = ["error"]
 tmp_path_retention_policy = "failed"
 markers = [
     "integration: needs a k4geo tree (K4GEO from the Key4hep stack, or K4GEO_DIR)",
+    "htcondor: submits real HTCondor jobs (K4OPT_HTCONDOR_PROFILE, K4OPT_HTCONDOR_DIR); opt-in",
 ]
 
 [tool.coverage.run]

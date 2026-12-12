@@ -41,5 +41,5 @@ once. No trial counts towards `--trials` until it has a result.
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. `k4opt evaluate`: the candidate is valid. `k4opt optimize`: every trial asked for ended, whatever its status. |
-| 1 | An error k4opt reports (`k4opt: error: ...`), an invalid or failed candidate of `k4opt evaluate`, or an interrupted study. |
+| 1 | An error k4opt reports (`✘ ...` in a terminal, `k4opt: error: ...` in a log), an invalid or failed candidate of `k4opt evaluate`, or an interrupted study. |
 | 2 | A usage error on the command line. |

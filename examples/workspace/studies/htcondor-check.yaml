@@ -1,0 +1,23 @@
+# htcondor-check: does a study run on HTCondor from here? Three cell sizes of the CLD ECAL barrel,
+# 50 photons each: every step a real study takes (the copy of the code, the job that checks where
+# jobs run, the geometry and the simulation as jobs, the results back). Each job takes about a
+# minute and ddsim under 2 GB; the rest is waiting in HTCondor's queue.
+#
+#   k4opt optimize examples/workspace/studies/htcondor-check.yaml --on condor --runtime 20m \
+#       --memory 4GB --output /eos/user/j/jdoe/k4opt-runs/htcondor-check
+#
+# To check that a stopped study goes on where it was: start it, press Ctrl-C while its jobs run
+# (condor_q shows none of them left), then give the same command with --resume.
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/cld-ecal-granularity.yaml
+
+seed: 42
+events: {gamma_10gev: 50}
+
+optimization:
+  parameters: {ecal_cell_size: {values: [5.0, 10.0, 20.0]}}
+  objectives:
+    - {stage: simulation, metric: ecal_barrel.angular_residual, direction: minimize}
+    - {stage: simulation, metric: ecal_barrel.fired_cells, direction: minimize}
+  strategy: {name: grid}

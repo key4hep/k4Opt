@@ -10,18 +10,23 @@ what is evaluated: a candidate's record is the same wherever its tasks ran.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import os
+import sys
+from collections.abc import Collection, Mapping
+from pathlib import Path
 from typing import Literal
 
+import k4opt
 from k4opt.execution._binding import _Binding, task_cpus
 from k4opt.execution._cpus import AUTO, INLINE, usable_cpus, usable_memory
 from k4opt.execution._process import ProcessBackend
-from k4opt.execution._tasks import SessionContext
+from k4opt.execution._tasks import GEOMETRY_TIMEOUT, SessionContext
 from k4opt.execution._worker import SessionSpec
 from k4opt.execution.batch import Batch
 from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
+from k4opt.problem.models import ProblemSpec
 from k4opt.problem.plan import Kind
 
 type Workers = int | Literal["auto", "inline"] | Batch
@@ -56,14 +61,26 @@ def recorded(where: Where) -> Mapping[str, Json]:
     """What a record says of how its tasks ran (its ``execution``): provenance, which no identity
     or comparison of records reads."""
     if isinstance(where, Batch):
-        return FrozenMap(
-            {
-                "backend": "batch",
-                "jobs": where.jobs.name,
-                "capacity": where.capacity,
-                "recipe": where.recipe.sha256,
-            }
-        )
+        # as it is when a record is written: a manager may learn its scheduler's name only once
+        # it asked it something
+        said: dict[str, Json] = {
+            "backend": "batch",
+            "jobs": where.jobs.name,
+            "capacity": where.capacity,
+            "recipe": where.recipe.sha256,
+            "staging": where.staging,
+            "where": FrozenMap(dict(where.jobs.where)),
+        }
+        said |= {
+            key: value
+            for key, value in (
+                ("profile", where.profile),
+                ("memory", where.memory),
+                ("disk", where.disk),
+            )
+            if value is not None
+        }
+        return FrozenMap(said)
     if where is not None:
         return FrozenMap({"backend": "process", "workers": where})
     return FrozenMap({"backend": "inline"})
@@ -120,6 +137,58 @@ def crowding(binding: _Binding, where: Where) -> list[str]:
             "will share processors"
         )
     return crowded + _memory(binding, count)
+
+
+def paths(where: Where, baseline_files: Collection[Path], roots: Collection[Path]) -> list[Path]:
+    """What the jobs of a batch system must see of this machine, at the same paths: the Python
+    that runs k4opt and what it is installed in, k4opt itself, what the session keeps for its
+    jobs, where it was started, and the session's own ``roots`` and files. None for a session
+    that runs here."""
+    if not isinstance(where, Batch):
+        return []
+    here = [
+        Path(sys.executable),
+        Path(sys.prefix),
+        Path(k4opt.__file__).resolve().parent,
+        Path(os.path.abspath(where.directory)),
+        Path.cwd(),
+    ]
+    return list(dict.fromkeys([*here, *roots, *baseline_files]))
+
+
+def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
+    """What a batch system's run time makes of the session's time limits: :class:`RunError` for
+    a task that may run longer than a job may (its ``timeout`` and what a job is left beyond
+    it, :attr:`~k4opt.execution.batch.Timing.overrun`: it would be removed before its limit
+    stopped it, which no record could tell from the batch system failing). A task without a
+    limit of its own is bounded by the run time of its job, which the person chose: nothing to
+    warn of. Nothing where jobs run as long as they need, or for a session that runs here."""
+    most = where.jobs.runtime if isinstance(where, Batch) else None
+    if not isinstance(where, Batch) or most is None:
+        return []
+    overrun, default = where.timing.overrun, binding.timeout
+    limits: list[tuple[str, float | None]] = [("the geometry", GEOMETRY_TIMEOUT)]
+    for task in binding.plan.of(Kind.STAGE):
+        if task.given is None and task.id.sample is not None:
+            stage = binding.contexts[task.id.sample].stages[task.id.name]
+            limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
+    limits += [
+        (f"evaluator {entry.binding}", default if entry.timeout is None else entry.timeout)
+        for entry in spec.evaluators
+    ]
+    late = [
+        (label, limit) for label, limit in limits if limit is not None and limit + overrun > most
+    ]
+    if late:
+        label, limit = max(late, key=lambda each: each[1])
+        longer = where.jobs.longer(limit + overrun)
+        raise RunError(
+            f"{label} may run for {limit:g} s (its timeout), and its job {overrun:g} s beyond "
+            f"that, but a job of the execution profile may run for {most:g} s: the batch system "
+            "would remove it first"
+            + (f"; {longer}" if longer else "; give the profile a longer run time")
+        )
+    return []
 
 
 def _memory(binding: _Binding, workers: int | None) -> list[str]:

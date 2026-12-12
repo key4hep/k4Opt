@@ -102,6 +102,9 @@ class FakeJobs:
     def unreachable(self, paths: Collection[Path]) -> list[str]:
         return [self.unreachable_paths[path] for path in paths if path in self.unreachable_paths]
 
+    def longer(self, seconds: float) -> str | None:
+        return None
+
     def close(self) -> None:
         self.closed += 1
 

@@ -87,6 +87,7 @@ nav:
       - Write a performance metric: guides/write-an-evaluator.md
       - Combine samples: guides/combine-samples.md
       - Run large studies: guides/large-studies.md
+      - Run on HTCondor: guides/run-on-htcondor.md
       - Inspect and compare results: guides/inspect-results.md
       - Share and reproduce: guides/share-and-reproduce.md
       - Write a search strategy: guides/custom-strategy.md
@@ -124,6 +125,7 @@ nav:
       - Study file: reference/study.md
       - Workspaces and includes: reference/workspaces.md
       - Executors: reference/executors.md
+      - Execution profiles: reference/profiles.md
       - Evaluator API: reference/evaluator-api.md
       - Strategy API: reference/strategy-api.md
       - Python API: reference/python-api.md

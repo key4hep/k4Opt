@@ -9,6 +9,7 @@ Complete and precise descriptions of every command, file and interface.
 | [Study file](study.md) | events, seed, search domains, objectives, constraints, strategies, nested levels |
 | [Workspaces and includes](workspaces.md) | `.k4opt-root`, `!include`, `!join` |
 | [Executors](executors.md) | the particle gun, ddsim and k4run options |
+| [Execution profiles](profiles.md) | where tasks run: this machine, HTCondor |
 | [Evaluator API](evaluator-api.md) | what an evaluator declares, receives and returns |
 | [Strategy API](strategy-api.md) | what a search strategy implements |
 | [Python API](python-api.md) | running studies, reading results, figures |

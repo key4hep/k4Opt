@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -50,3 +51,28 @@ def test_module_entry_point_and_version() -> None:
     )
     assert version_run.returncode == 0
     assert version_run.stdout.strip() == f"k4opt {__version__}"
+
+
+def test_a_k4opt_installed_for_the_account_that_shadows_the_environment_s_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # k4Opt's setup.sh, with a virtual environment made elsewhere, installed k4opt into ~/.local:
+    # every command then ran that copy, as it was installed, in place of the checkout's
+    import os
+    import sys
+
+    import k4opt
+    from k4opt.cli import shadowing_install
+
+    user = tmp_path / ".local" / "lib" / "site-packages"
+    monkeypatch.setattr(k4opt, "__file__", str(user / "k4opt" / "__init__.py"))
+    monkeypatch.setattr("site.getusersitepackages", lambda: str(user))
+    monkeypatch.setattr(sys, "prefix", "/home/me/hub/py-venv")
+    monkeypatch.setattr(sys, "base_prefix", "/cvmfs/stack")
+    said = shadowing_install()
+    assert said is not None and str(user / "k4opt") in said and "pip uninstall k4opt" in said
+    monkeypatch.setattr(sys, "base_prefix", sys.prefix)  # no environment active: nothing to say
+    assert shadowing_install() is None
+    monkeypatch.setattr(sys, "base_prefix", "/cvmfs/stack")
+    monkeypatch.setattr(k4opt, "__file__", os.path.join(str(tmp_path), "k4Opt", "k4opt", "x.py"))
+    assert shadowing_install() is None  # the environment's own, or a checkout's

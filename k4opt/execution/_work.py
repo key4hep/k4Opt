@@ -76,7 +76,6 @@ from k4opt.problem.stages import stage_output
 from k4opt.program import crashed
 from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
-from k4opt.record.write import SUMMARY_NAME
 from k4opt.software.observe import observe
 
 
@@ -269,7 +268,7 @@ def _geometry(
             source.compact, snapshot.output_root, refs, context.externals
         )
     except RunError as exc:
-        raise RunError(f"{exc} (in {root}, which has no {SUMMARY_NAME})") from None
+        raise RunError(f"{exc} (the candidate in {root} was not recorded)") from None
     provenance: dict[str, Json] = {
         "fingerprint": snapshot.fingerprint,
         "compact": portable(snapshot.compact_path, root).as_posix(),

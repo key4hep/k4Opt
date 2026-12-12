@@ -25,9 +25,12 @@ class Lock:
     that such a process left are removed before anything is submitted.
     """
 
-    def __init__(self, directory: Path) -> None:
-        self.path = directory / LOCK_NAME
+    def __init__(self, directory: Path, name: str = LOCK_NAME, subject: str | None = None) -> None:
+        """The lock ``name`` in ``directory``; ``subject`` names what it keeps to one process
+        where it is in use (``None``: the study, whose resume removes the jobs it left)."""
+        self.path = directory / name
         self._directory = directory
+        self._subject = subject
         self._held = False
 
     @property
@@ -44,7 +47,7 @@ class Lock:
             # whole, and exclusive across machines (O_EXCL is not, on AFS)
             publish(self.path, json.dumps(owner) + "\n")
         except FileExistsError:
-            raise OptimizationError(_in_use(self.path)) from None
+            raise OptimizationError(_in_use(self.path, self._subject)) from None
         except OSError as exc:
             raise OptimizationError(f"cannot create {self.path}: {exc}") from exc
         self._held = True
@@ -77,7 +80,7 @@ def _running(pid: int) -> bool:
     return True
 
 
-def _in_use(path: Path) -> str:
+def _in_use(path: Path, subject: str | None = None) -> str:
     try:
         owner = json.loads(path.read_text(encoding="utf-8"))
         host, pid, started = owner["host"], owner["pid"], owner["started"]
@@ -87,6 +90,11 @@ def _in_use(path: Path) -> str:
         who, state = f"process {pid} on {host}, since {started}", ""
         if host == socket.gethostname() and isinstance(pid, int) and not isinstance(pid, bool):
             state = ", which is still running" if _running(pid) else ", which no longer runs"
+    if subject is not None:
+        return (
+            f"{subject} is in use: {path} names {who}{state}. Once nothing works on it any "
+            f"more, remove {path} and start again"
+        )
     return (
         f"the study is in use: {path} names {who}{state}. Once nothing works on the study any "
         f"more, remove {path} and start again (a resume removes the batch jobs the study still "

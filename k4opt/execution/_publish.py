@@ -13,6 +13,7 @@ constraints (:mod:`k4opt.record.assess`), its record assembled from its task res
 from __future__ import annotations
 
 import shutil
+import socket
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -106,7 +107,10 @@ def observed_inputs(results: Iterable[TaskResult]) -> dict[str, Json]:
 
 
 def looked_for(
-    results: Iterable[TaskResult], local_entries: Sequence[Local], run_dir: Path
+    results: Iterable[TaskResult],
+    local_entries: Sequence[Local],
+    run_dir: Path,
+    elsewhere: bool = False,
 ) -> tuple[set[tuple[str, str]], set[str]]:
     """The paths the stages looked for in vain outside the stack and the software
     (``local_entries``), each with every way it failed (:meth:`k4opt.software.Footprint.looked`),
@@ -115,7 +119,9 @@ def looked_for(
     :class:`ProvenanceError` if one is not there as its stage's provenance says: what the stage
     looked for could not be checked; an
     :class:`~k4opt.execution.errors.InfrastructureLossError` if the candidate's own stage made
-    one that is not seen here (:func:`_seen`)."""
+    one that is not seen here (:func:`_seen`). ``elsewhere``: the session ran its tasks on
+    other machines, which a stage that reused an output, and says no host, is taken to have
+    (:func:`seen_here`)."""
     looked: set[tuple[str, str]] = set()
     made: set[str] = set()
     for result in results:
@@ -131,9 +137,40 @@ def looked_for(
             found = recorded_footprint(at, sha256, result.id.label, _ADVICE)
         else:
             continue  # not observed at the files level, or its output reused from none
-        looked |= found.looked(local_entries)
+        # where it ran: its own stage's, or that of the stage whose output it reused
+        ran = result.provenance.get("ran") or (
+            reused.get("ran") if isinstance(reused, Mapping) else None
+        )
+        looked |= seen_here(found.looked(local_entries), ran, elsewhere=elsewhere)
         made.update(found.made)
     return looked, made
+
+
+def seen_here(
+    looked: set[tuple[str, str]],
+    ran: object,
+    mountinfo: str | None = None,
+    *,
+    elsewhere: bool = False,
+) -> set[tuple[str, str]]:
+    """What of ``looked`` (paths a stage looked for, :meth:`k4opt.software.Footprint.looked`)
+    this process can check: all of it for a stage that ran on this machine; for one that ran on
+    another (``ran``, its provenance, names the host: a batch system's job), what lies where
+    both machines see the same files (a shared filesystem, CVMFS), never on a disk of this
+    machine's own (``/opt``, ``/tmp``), which holds other files than that machine's did, by
+    this machine's ``mountinfo`` (``/proc/self/mountinfo`` if ``None``)."""
+    host = ran.get("host") if isinstance(ran, Mapping) else None
+    if host == socket.gethostname() or (not isinstance(host, str) and not elsewhere):
+        return looked  # this machine's, or one of a session that ran here: all of it
+    # (a stage that reused an output says no host: elsewhere, if its session ran elsewhere)
+    from k4opt.execution.batch._mounts import local_paths
+
+    if mountinfo is None:
+        try:
+            mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+        except OSError:
+            return looked  # where it cannot be told: all of it, as on one machine
+    return {(path, how) for path, how in looked if not local_paths([Path(path)], mountinfo)}
 
 
 _ADVICE = "the record could not say what the stage looked for"
@@ -179,7 +216,10 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     geometry = record.results[GEOMETRY]
     externals, added = candidate_reads(geometry), candidate_added(geometry)
     try:
-        looked, made = looked_for(record.results.values(), baseline.software.local, run_dir)
+        elsewhere = execution.get("backend") == "batch"
+        looked, made = looked_for(
+            record.results.values(), baseline.software.local, run_dir, elsewhere
+        )
         baseline.verify(made=made)  # the record names what the stages and evaluators read
         # in plan order, what is watched of the files each task that ran made
         watched = {t.id: run.observed[t.id] for t in record.plan.tasks if t.id in run.observed}
@@ -217,9 +257,9 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         baseline.check_observed(inputs)
         baseline.check_looked(looked, made)
     except RunError as exc:  # of the kind it is: a ProvenanceError stays one
-        raise type(exc)(
-            f"{exc} (while the candidate in {run_dir} ran, which has no {SUMMARY_NAME})"
-        ) from None
+        said = str(exc)
+        where = f"(the candidate in {run_dir} was not recorded)"
+        raise type(exc)(f"{said}\n{where}" if "\n" in said else f"{said} {where}") from None
     criteria = None if run.judging is None else run.judging.criteria
     assessment = None if criteria is None else assess(criteria, record)
     summary = assemble(

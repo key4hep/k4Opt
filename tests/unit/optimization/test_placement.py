@@ -1,0 +1,770 @@
+"""Where a command's tasks run: ``--on PROFILE``, ``--workers`` and ``--jobs`` of ``k4opt
+evaluate`` and ``k4opt optimize``, and one candidate evaluated as jobs of a batch system."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from k4opt.cli import main
+from k4opt.execution import RunError, RunOutcome, _placement, _restart
+from k4opt.execution.batch import Batch, Timing, htcondor
+from k4opt.execution.batch.htcondor import HTCondorJobs
+from k4opt.execution.profiles import PROFILES, SCHEMA_VERSION
+from k4opt.optimization import evaluate
+from k4opt.optimization._evaluate import evaluation_owner
+from tests.support import stack
+from tests.support.batch import FakeJobs, recipe_for_this_process
+from tests.support.evaluators import TRADE_OFF, trade_off
+from tests.support.studies import evaluation_study, write_study
+from tests.unit.optimization.conftest import RADIUS
+
+FAST = Timing(poll=0.05, patience=5.0, grace=0.5, overrun=120.0)
+GIVEN = f"test.trade_off={TRADE_OFF}"
+
+
+@pytest.fixture
+def profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A profiles file with a batch profile ``condor`` and a local one ``big``, the user's."""
+    path = tmp_path / "config" / "profiles.yaml"
+    path.parent.mkdir()
+    condor = {
+        "backend": "htcondor",
+        "jobs": 3,
+        "environment": ["export MARKER=made"],
+        "resources": {"memory": "4GB"},
+        "htcondor": {"directory": str(tmp_path / "ops"), "flavour": "workday"},
+    }
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "profiles": {"condor": condor, "big": {"backend": "local", "workers": 2}},
+    }
+    path.write_text(yaml.safe_dump(document))
+    monkeypatch.setenv(PROFILES, str(path))
+    monkeypatch.delenv(_restart.UNDER, raising=False)
+    monkeypatch.setattr(htcondor, "_user", lambda: "someone")
+    # a test's directories are this machine's own: here they stand for shared ones
+    monkeypatch.setattr(HTCondorJobs, "unreachable", lambda self, paths: [])
+    monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
+    monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
+    return path
+
+
+def one_candidate(problem: Path) -> Path:
+    """A study that evaluates one candidate of the one-document study in ``problem``."""
+    write_study(problem)  # its problem, written beside it
+    return evaluation_study(problem.with_name(f"{problem.stem}.problem.yaml"))
+
+
+def run(*argv: str) -> tuple[int, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = main(list(argv), stdout=out, stderr=err)
+    return code, err.getvalue()
+
+
+class RestartedError(Exception):
+    """Raised in place of becoming another process."""
+
+
+@pytest.fixture
+def restarts(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, list[str], Path, Path]]:
+    asked: list[tuple[Any, list[str], Path, Path]] = []
+
+    def restart(profile: Any, argv: list[str], launch: Path, cwd: Path) -> None:
+        asked.append((profile, list(argv), launch, cwd))
+        raise RestartedError
+
+    monkeypatch.setattr(_restart, "restart", restart)
+    monkeypatch.setattr(_restart, "check", lambda profile, cwd: None)  # no recipe runs here
+    return asked
+
+
+@pytest.mark.parametrize("command", ["optimize", "evaluate"])
+def test_options_that_do_not_fit_the_profile_are_refused_before_anything_runs(
+    tmp_path: Path, write_problem: Callable[..., Path], profiles: Path, command: str
+) -> None:
+    problem = write_problem()
+    study = write_study(problem) if command == "optimize" else one_candidate(problem)
+    argv = [command, str(study), "--evaluator", GIVEN, "--output", str(tmp_path / "s")]
+    code, err = run(*argv, "--on", "nowhere")
+    assert code == 1 and "no execution profile 'nowhere'" in err and "big, condor, local" in err
+    code, err = run(*argv, "--on", "big", "--jobs", "4")
+    assert code == 1 and "--jobs is for a batch profile" in err
+    code, err = run(*argv, "--jobs", "4")  # no profile: this machine
+    assert code == 1 and "--jobs is for a batch profile" in err
+    code, err = run(*argv, "--on", "condor", "--workers", "4")
+    assert code == 1 and "--workers is for this machine" in err
+    with pytest.raises(SystemExit):  # no number of jobs
+        run(*argv, "--on", "condor", "--jobs", "0")
+    assert not (tmp_path / "s").exists() and not (tmp_path / "ops").exists()
+
+
+def test_a_dry_run_runs_nowhere(
+    tmp_path: Path, write_problem: Callable[..., Path], profiles: Path
+) -> None:
+    study = one_candidate(write_problem())
+    for told in (["--on", "condor"], ["--jobs", "2"], ["--workers", "2"]):
+        code, err = run("evaluate", str(study), "--evaluator", GIVEN, "--dry-run", *told)
+        assert code == 2 and f"--{told[0][2:]} says how a candidate runs" in err
+
+
+@pytest.mark.parametrize("command", ["optimize", "evaluate"])
+def test_a_batch_profile_starts_the_command_again_before_any_of_its_code_is_loaded(
+    tmp_path: Path,
+    profiles: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    command: str,
+) -> None:
+    # in the shell the command is given in, the stack may not be set up: neither the study nor
+    # an evaluator's file is read there (it used to be imported as the arguments were parsed);
+    # the study is only found to be there (empty, it would not be read as one)
+    (tmp_path / "no-study.yaml").write_text("")
+    argv = [
+        command,
+        str(tmp_path / "no-study.yaml"),
+        "--evaluator",
+        "test.trade_off=/nowhere/evaluator.py:Class",
+        "--output",
+        str(tmp_path / "s"),
+        "--on",
+        "condor",
+        "--jobs",
+        "7",
+    ]
+    with pytest.raises(RestartedError):
+        run(*argv)
+    ((profile, again, launch, cwd),) = restarts
+    assert profile.name == "condor" and profile.complete and cwd == Path.cwd()
+    # the same command, its paths absolute: read again, it is the one that was given
+    from k4opt.cli import build_parser
+
+    given, read = build_parser().parse_args(argv), build_parser().parse_args(again)
+    kept = json.loads(launch.read_text())
+    # but the study, read from the copy of the workspace: its code may change while it runs
+    copy = Path(kept["snapshot"]["root"]) / kept["snapshot"]["workspace"]
+    assert read.study == str(copy / "no-study.yaml")
+    assert {**vars(read), "func": None, "study": None} == {
+        **vars(given),
+        "func": None,
+        "study": None,
+    }
+    assert kept["profile"] == "condor" and kept["jobs"] == 7 and kept["staging"] == "shared"
+    # HOME first, as the jobs have it: nothing is derived from where it runs
+    assert kept["environment"] == [f"export HOME={Path.home()}", "export MARKER=made"]
+    assert kept["snapshot"]["python"] is None  # the profile's environment sets up its own
+    assert launch.parent == tmp_path / "ops" / "sessions"
+
+
+def test_a_local_profile_and_no_profile_start_nothing_again(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    profiles: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    study = one_candidate(write_problem())
+    for name, told in (
+        ("a", []),
+        ("b", ["--on", "big"]),
+        ("c", ["--on", "local", "--workers", "2"]),
+    ):
+        output = tmp_path / name
+        code, err = run(
+            "evaluate",
+            str(study),
+            "--evaluator",
+            GIVEN,
+            "--param",
+            f"{RADIUS}=300",
+            "--output",
+            str(output),
+            *told,
+        )
+        assert code == 0, err
+        summary = json.loads((output / "summary.json").read_text())
+        execution = summary["environment"]["observed"]["execution"]
+        assert execution["backend"] == ("inline" if name == "a" else "process"), execution
+    assert not restarts
+
+
+@pytest.mark.parametrize("command", ["optimize", "evaluate"])
+def test_a_profile_directory_the_jobs_would_not_see_is_refused_before_it_is_written(
+    tmp_path: Path,
+    profiles: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    monkeypatch.setattr(
+        HTCondorJobs,
+        "unreachable",
+        lambda self, paths: [f"{path} lies on /tmp" for path in paths if "ops" in str(path)],
+    )
+    study = tmp_path / "s.yaml"
+    study.write_text("")
+    code, err = run(command, str(study), "--output", str(tmp_path / "s"), "--on", "condor")
+    assert code == 1 and f"{tmp_path / 'ops' / 'sessions'} lies on /tmp" in err
+    assert not restarts and not (tmp_path / "ops").exists()
+
+
+# --- one candidate, evaluated as jobs
+
+
+@pytest.fixture
+def jobs(tmp_path: Path) -> Iterator[FakeJobs]:
+    fake = FakeJobs(tmp_path / "schedd")
+    yield fake
+    fake.shutdown()
+
+
+def test_a_candidate_is_evaluated_as_jobs_of_its_output_which_are_gone_when_it_ends(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stack.install(monkeypatch)
+    study = one_candidate(write_problem())
+    batch = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
+    here = evaluate(study, tmp_path / "here", values={RADIUS: 300.0}, implementations=[trade_off()])
+    there = evaluate(
+        study,
+        tmp_path / "there",
+        values={RADIUS: 300.0},
+        implementations=[trade_off()],
+        workers=batch,
+    )
+    assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
+    assert there.candidate.status == here.candidate.status == "valid"
+    summary = json.loads((tmp_path / "there" / "summary.json").read_text())
+    assert summary["environment"]["observed"]["execution"]["backend"] == "batch"
+    owner = evaluation_owner(tmp_path / "there")
+    assert owner.startswith("evaluate-") and len(owner) == len("evaluate-") + 16
+    assert jobs.submitted and {request.tags.owner for request in jobs.submitted} == {owner}
+    assert not jobs.live()
+
+
+def test_an_interrupted_evaluation_leaves_no_job_behind(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Ctrl-C while its jobs wait: they are removed before the command ends (an evaluation used
+    # to own nothing, so nothing was its to remove)
+    stack.install(monkeypatch)
+    study = one_candidate(write_problem())
+    jobs.faults = {"geometry": [{"delay": 30.0}]}
+    batch = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
+    real = jobs.submit
+
+    def interrupting(request: Any) -> str:
+        job = real(request)
+        raise KeyboardInterrupt(job)
+
+    monkeypatch.setattr(jobs, "submit", interrupting)
+    with pytest.raises(KeyboardInterrupt):
+        evaluate(
+            study,
+            tmp_path / "s",
+            values={RADIUS: 300.0},
+            implementations=[trade_off()],
+            workers=batch,
+        )
+    assert jobs.submitted and not jobs.live()
+    assert not (tmp_path / ".s.evaluating").exists()  # given back as the jobs are removed
+
+
+def test_an_evaluation_into_an_output_another_evaluates_into_touches_none_of_its_jobs(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # both would own the jobs of the output (evaluation_owner): the second would remove the
+    # first's before it submits its own, while the output is not there yet
+    from k4opt.optimization.errors import OptimizationError
+
+    stack.install(monkeypatch)
+    study = one_candidate(write_problem())
+    batch = Batch(jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST)
+    claim = tmp_path / ".there.evaluating"
+    claim.write_text(json.dumps({"host": "elsewhere", "pid": 4242, "started": "now"}))
+    looked: list[str] = []
+    monkeypatch.setattr(jobs, "find", lambda owner, attempt=None: looked.append(owner) or [])
+    with pytest.raises(OptimizationError, match=r"the evaluation into .*there is in use"):
+        evaluate(
+            study,
+            tmp_path / "there",
+            values={RADIUS: 300.0},
+            implementations=[trade_off()],
+            workers=batch,
+        )
+    assert not looked and not jobs.submitted and claim.exists()  # the other's, as it was
+    assert not (tmp_path / "there").exists()
+
+
+# --- nothing set up by hand: the built-in profile, from a workspace the jobs do not see
+
+
+@pytest.fixture
+def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No profiles file; a shell with a stack set up, whose home and workspace (below
+    ``tmp_path/local``) are disks of this machine, and a home the jobs have; its path."""
+    from k4opt.execution import _snapshot
+
+    local, shared = tmp_path / "local", tmp_path / "shared"
+    home = shared / "afs" / "s" / "someone"
+    (local / "home").mkdir(parents=True)
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(local / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(local / "home" / ".config"))
+    monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/setup.sh")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.delenv(PROFILES, raising=False)
+    monkeypatch.delenv(_restart.UNDER, raising=False)
+    monkeypatch.delenv(_placement.LAUNCH, raising=False)
+    monkeypatch.setattr(htcondor, "_user", lambda: "someone")
+    monkeypatch.setattr(
+        _placement.pwd, "getpwuid", lambda uid: type("P", (), {"pw_name": "someone"})
+    )
+    monkeypatch.setattr(_placement, "HOMES", (str(shared / "afs" / "{initial}" / "{user}"),))
+    monkeypatch.setattr(_placement, "local_python", lambda: [local / "venv"])
+    monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
+    monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
+    # no stack to set up here: what it would derive from where it runs is tested on its own
+    monkeypatch.setattr(_placement, "with_context", lambda lines, scratch, cwd: tuple(lines))
+    monkeypatch.setattr(
+        _snapshot, "python_files", lambda: {"k4opt/__init__.py": Path(_snapshot.__file__)}
+    )
+    monkeypatch.setattr(
+        HTCondorJobs,
+        "unreachable",
+        lambda self, paths: [
+            f"{path} lies on a disk of this machine"
+            for path in paths
+            if local in Path(path).parents
+        ],
+    )
+    return tmp_path
+
+
+def local_study(root: Path) -> Path:
+    for name, text in {
+        ".k4opt-root": "",
+        "studies/scan.yaml": "problem: problems/p.yaml\n",
+        "problems/p.yaml": "name: p\n",
+        "evaluators/measure.py": "class Measure: ...\n",
+    }.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    return root / "studies" / "scan.yaml"
+
+
+def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = unset / "local" / "hub"
+    local_study(workspace)
+    monkeypatch.chdir(workspace)
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    out, err = io.StringIO(), io.StringIO()
+    argv = [
+        "optimize",
+        "studies/scan.yaml",
+        "--evaluator",
+        "calo.x=evaluators/measure.py:Measure",
+        "--reuse",
+        "../earlier",
+        "--output",
+        str(output),
+        "--on",
+        "condor",
+        "--runtime",
+        "8h",
+        "--memory",
+        "8GB",
+    ]
+    with pytest.raises(RestartedError):
+        main(argv, stdout=out, stderr=err)
+    ((profile, again, launch, cwd),) = restarts
+    snapshots = output.parent / ".k4opt" / "snapshots"
+    (copy,) = snapshots.glob("workspace-*")
+    (python,) = snapshots.glob("python-*")
+    home = unset / "shared" / "afs" / "s" / "someone"
+    # the environment of the shell, with a home the jobs have and the copied packages
+    assert profile.environment == (
+        f"export HOME={home}",
+        "source /cvmfs/key4hep/setup.sh",
+        f'export PYTHONPATH={python}/site-packages"${{PYTHONPATH:+:$PYTHONPATH}}"',
+    )
+    assert profile.runtime == 8 * 3600 and profile.source == "built in"
+    assert profile.htcondor["directory"] == home / ".cache" / "k4opt" / "htcondor"
+    # the same command, given in the copy: the study and the evaluator's file from there
+    assert cwd == copy
+    assert again[:2] == ["optimize", str(copy / "studies" / "scan.yaml")]
+    assert f"--evaluator=calo.x={copy / 'evaluators' / 'measure.py'}:Measure" in again
+    assert f"--reuse={unset / 'local' / 'earlier'}" in again and f"--output={output}" in again
+    assert (copy / "evaluators" / "measure.py").read_text() == "class Measure: ...\n"
+    kept = json.loads(launch.read_text())
+    assert kept["snapshot"] == {
+        "root": str(snapshots),
+        "workspace": copy.name,
+        "python": python.name,
+        "origin": str(workspace),
+    }
+    # said before anything is submitted, in a few short lines
+    said = err.getvalue()
+    assert "Running on HTCondor (profile condor, built in)" in said
+    assert "up to 100 at once, at most 8 h and 8 GB each" in said
+    assert profile.memory == 8 * 10**9
+    assert "software   source /cvmfs/key4hep/setup.sh" in said  # no view: the line as it is
+    assert re.search(r"your Python packages \(1 files, \d+ kB\), copied", said)
+    assert f"code       {workspace} (4 files, 1 kB), copied" in said
+    assert f"copies     {copy.parent}" in said
+    assert f"job logs   {home / '.cache' / 'k4opt' / 'htcondor'}" in said
+    assert f"output     {output}  (results, and each task's log)" in said
+    assert "export HOME" not in said and "PYTHONPATH" not in said
+    assert not output.exists()
+
+
+def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
+    unset: Path, restarts: list[tuple[Any, list[str], Path, Path]]
+) -> None:
+    study = local_study(unset / "local" / "hub")
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "say it with --runtime: how long may one job run" in err
+    assert "20m, 1h, 2h, 8h, 1d, 3d, 7d" in err
+    code, err = run(
+        "optimize", str(study), "--output", str(output), "--on", "condor", "--runtime", "8h"
+    )
+    assert code == 1 and "say it with --memory: how much memory may one job use" in err
+    assert not restarts and not (output.parent / ".k4opt").exists()
+    code, err = run("optimize", str(study), "--output", str(output), "--runtime", "8h")
+    assert code == 1 and "--runtime is for a batch profile" in err
+    code, err = run("optimize", str(study), "--output", str(output), "--memory", "8GB")
+    assert code == 1 and "--memory is for a batch profile" in err
+    with pytest.raises(SystemExit):
+        run("optimize", str(study), "--output", str(output), "--on", "condor", "--runtime", "soon")
+    # an output the jobs would not see, or one that is taken: refused before anything is asked
+    # (no --runtime, no --memory: the refusal comes first)
+    local = str(unset / "local" / "runs" / "s")
+    code, err = run("optimize", str(study), "--output", local, "--on", "condor")
+    assert code == 1 and "is on a disk of this machine" in err and "--output on EOS" in err
+    output.mkdir()
+    (output / "study.json").write_text("{}")
+    code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "exists already: give another --output or --resume the study" in err
+    code, err = run("evaluate", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "exists already: give another --output" in err and "--resume" not in err
+    (output / "study.json").unlink()
+    (output / "schedulers.json").write_text("{}")  # what a killed start left: a new study's
+    code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "say it with --runtime" in err
+
+
+def test_a_study_that_is_not_there_is_refused_before_anything_is_copied_or_started(
+    unset: Path, restarts: list[tuple[Any, list[str], Path, Path]]
+) -> None:
+    # given from another directory than the one it is in, it was found missing only after the
+    # code was copied and the environment set up, under the path of the copy
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    code, err = run(
+        "optimize", "elsewhere/studies/htcondor-check.yaml", "--output", str(output),
+        "--on", "condor", "--runtime", "20m", "--memory", "4GB",
+    )  # fmt: skip
+    assert code == 1 and "elsewhere/studies/htcondor-check.yaml: no such study" in err
+    assert not restarts and not (output.parent / ".k4opt").exists()
+
+
+def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_since(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = unset / "local" / "hub"
+    study = local_study(workspace)
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    argv = ["optimize", str(study), "--output", str(output), "--on", "condor"]
+    with pytest.raises(RestartedError):
+        run(*argv, "--runtime", "8h", "--memory", "4GB")
+    (started, _, launch, _) = restarts.pop()
+    output.mkdir()  # as the study keeps it, beside its study.json
+    (output / "launch.json").write_text(launch.read_text())
+    (workspace / "evaluators" / "measure.py").write_text("class Measure:\n    scale = 2\n")
+    monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/another/setup.sh")  # another shell
+    out, err = io.StringIO(), io.StringIO()
+    with pytest.raises(RestartedError):
+        main([*argv, "--resume"], stdout=out, stderr=err)  # nothing asked again
+    ((resumed, again, _, cwd),) = restarts
+    assert resumed.environment == started.environment and resumed.runtime == 8 * 3600
+    assert resumed.memory == 4 * 10**9
+    (copy,) = (output.parent / ".k4opt" / "snapshots").glob("workspace-*")  # no second copy
+    # given from outside the workspace, where the jobs see: the command stays where it was
+    assert cwd == Path.cwd()
+    assert json.loads(launch.read_text())["cwd"] == str(Path.cwd())  # where its recipe ran
+    assert again[1] == str(copy / "studies" / "scan.yaml") and "--resume" in again
+    said = err.getvalue()
+    assert "resuming with the code the study was started with; 1 file(s) of" in said
+    assert "as the study was started: it resumes on what it ran" in said
+    # the study file given may be gone since: the study runs from its copy
+    moved_away = study.with_suffix(".moved")
+    study.rename(moved_away)
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume")
+    study_given = restarts[0][1][1]
+    assert study_given == str(copy / "studies" / "scan.yaml")
+    moved_away.rename(study)
+    # given from elsewhere: its recipe runs where it ran, which a relative path is read from
+    started_in = Path.cwd()
+    monkeypatch.chdir(unset)
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume")
+    assert restarts[0][3] == started_in
+    monkeypatch.chdir(started_in)
+    # the run time is no part of what is evaluated: another may be given
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume", "--runtime", "1d", "--memory", "9GB")
+    # nor is the memory: a job that ran out of it is evaluated again with more
+    assert (restarts[0][0].runtime, restarts[0][0].memory) == (86400, 9 * 10**9)
+    # from a login shell with no stack: the study's environment is its own, nothing of the shell
+    monkeypatch.delenv("KEY4HEP_STACK")
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume")
+    assert restarts[0][0].environment == started.environment
+    monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/another/setup.sh")
+    # on another batch profile: submitted where it says, running what the study was started with
+    elsewhere = {
+        "backend": "htcondor",
+        "jobs": 7,
+        "environment": ["export MARKER=other"],
+        "resources": {"memory": "1GB"},
+        "htcondor": {
+            "directory": str(unset / "shared" / "afs" / "ops"),
+            "schedd": "bigbird99.cern.ch",
+            "flavour": "espresso",
+        },
+    }
+    path = unset / "shared" / "profiles.yaml"
+    document = {"schema_version": SCHEMA_VERSION, "profiles": {"elsewhere": elsewhere}}
+    path.write_text(yaml.safe_dump(document))
+    monkeypatch.setenv(PROFILES, str(path))
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv[:-1], "elsewhere", "--resume")
+    ((moved, _, written, _),) = restarts
+    assert moved.name == "elsewhere" and moved.htcondor["schedd"] == "bigbird99.cern.ch"
+    assert moved.directory == unset / "shared" / "afs" / "ops" / "sessions"
+    assert written.is_relative_to(moved.directory)
+    assert moved.environment == started.environment  # not the profile's MARKER=other
+    assert (moved.runtime, moved.memory) == (8 * 3600, 4 * 10**9)  # not espresso, nor 1GB
+    assert "flavour" not in moved.htcondor
+    monkeypatch.delenv(PROFILES)
+    # on this machine: the rest of the study runs here, still under what it was started with
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv[:-2], "--on", "local", "--workers", "2", "--resume")
+    ((here, again, told, _),) = restarts
+    assert here.environment == started.environment and here.name == started.name
+    assert again[1] == str(copy / "studies" / "scan.yaml")
+    assert json.loads(told.read_text())[_placement.LOCAL] == {"workers": 2}
+    # the copy is gone: nothing else is run in its place
+    shutil.rmtree(copy)
+    code, err_text = run(*argv, "--resume")
+    assert code == 1 and "is not the copy of the code a study was started with" in err_text
+
+
+def test_a_study_keeps_what_it_was_started_with(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    jobs: FakeJobs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from k4opt.execution.batch import LAUNCH_NAME
+    from k4opt.optimization import _run
+    from tests.support.studies import optimize_problem
+
+    stack.install(monkeypatch)
+    # what a resume runs on is written first: a start killed between the two leaves a launch
+    # alone, which a new start takes over, never a study a resume cannot set up
+    real = _run.write_study
+    found: list[bool] = []
+
+    def writing(directory: Path, document: Any) -> None:
+        found.append((directory / LAUNCH_NAME).is_file())
+        real(directory, document)
+
+    monkeypatch.setattr(_run, "write_study", writing)
+    launch = {"schema": "k4opt.launch/1", "environment": ["source setup.sh"], "runtime": 3600}
+    batch = Batch(
+        jobs,
+        recipe_for_this_process(),
+        2,
+        tmp_path / "batch",
+        timing=FAST,
+        preflight=False,
+        launch=launch,
+    )
+    # a start killed after it wrote its launch left one: taken over, never a crash
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / LAUNCH_NAME).write_text('{"schema": "k4opt.launch/1", "left": true}')
+    study = optimize_problem(
+        write_problem(), [trade_off()], tmp_path / "s", grid={RADIUS: [150.0]}, workers=batch
+    )
+    assert len(study.trials) == 1
+    assert json.loads((tmp_path / "s" / LAUNCH_NAME).read_text()) == launch
+    assert found == [True]
+    summary = json.loads((tmp_path / "s" / "trial-000000" / "summary.json").read_text())
+    assert summary["environment"]["observed"]["execution"]["staging"] == "shared"
+    # started on this machine over such a launch: none stays, which a resume would follow
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / LAUNCH_NAME).write_text('{"schema": "k4opt.launch/1", "left": true}')
+    optimize_problem(write_problem(), [trade_off()], tmp_path / "t", grid={RADIUS: [150.0]})
+    assert not (tmp_path / "t" / LAUNCH_NAME).exists()
+
+
+def test_an_input_file_is_read_from_the_copy_where_it_holds_it(tmp_path: Path) -> None:
+    # it used to be named where it was given, also inside a workspace the jobs do not see
+    import argparse
+
+    from k4opt.execution._placement import Copied
+    from k4opt.execution.cli import relocated
+
+    workspace, root = tmp_path / "hub", tmp_path / "eos" / ".k4opt" / "snapshots"
+    held = root / "workspace-0123456789abcdef"
+    (held / "data").mkdir(parents=True)
+    (held / "data" / "events.root").write_text("")  # in the copy
+    copy = Copied(root, held.name, None, workspace, {})
+    args = argparse.Namespace(
+        study=str(workspace / "s.yaml"),
+        output="o",
+        reuse=[],
+        evaluator=[],
+        input=["a/simulation=data/events.root", "b/simulation=data/ignored.root", "/eos/x.root"],
+    )
+    there = relocated(args, copy, workspace)
+    assert there.input == [
+        f"a/simulation={held / 'data' / 'events.root'}",
+        f"b/simulation={workspace / 'data' / 'ignored.root'}",  # not in the copy: as given
+        "/eos/x.root",
+    ]
+
+
+@pytest.mark.parametrize("command", ["optimize", "evaluate"])
+def test_every_option_of_a_command_is_given_again_as_it_was_read(command: str) -> None:
+    # a command that starts itself again is rebuilt from what was read: an option that was
+    # left out here would be dropped without a word
+    import argparse
+
+    from k4opt.cli import build_parser
+    from k4opt.execution.cli import argv_of
+
+    parser = build_parser()
+    commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    values = {
+        "--evaluator": "calo.x=evaluators/x.py:X",
+        "--param": "radius=-3.5",
+        "--input": "gamma/simulation=/data/events.root",
+        "--reuse": "/runs/earlier",
+        "--trials": "7",
+        "--replicate": "2",
+        "--workers": "auto",
+        "--jobs": "12",
+        "--runtime": "8h",
+        "--memory": "8GB",
+        "--observe": "libraries",
+        "--output": "/runs/out",
+        "--on": "condor",
+    }
+    argv = [command, "studies/a study.yaml"]
+    for action in commands.choices[command]._actions:
+        if not action.option_strings or isinstance(action, argparse._HelpAction):
+            continue
+        flag = action.option_strings[-1]
+        if isinstance(action, argparse._StoreTrueAction):
+            argv.append(flag)
+        else:
+            assert flag in values, f"{flag}: give this test a value for the new option"
+            argv += [flag, values[flag]]
+            if isinstance(action, argparse._AppendAction):
+                argv += [flag, values[flag] + "2"]
+    given = parser.parse_args(argv)
+    again = parser.parse_args(argv_of(given))
+    assert vars(again) == vars(given)
+    bare = [command, "s.yaml", "--output", "o"]
+    assert argv_of(parser.parse_args(bare)) == [command, "s.yaml", "--output=o"]
+
+
+def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # inside a container there are no HTCondor bindings, and EOS is often not mounted: the run
+    # time was asked for and the output then refused as "on a disk of this machine"
+    monkeypatch.delenv("APPTAINER_CONTAINER", raising=False)
+    monkeypatch.delenv("SINGULARITY_CONTAINER", raising=False)
+    _placement.check_submitter("/bin/true")
+    bare = tmp_path / "bare-python"
+    bare.write_text("#!/bin/sh\nexit 3\n")
+    bare.chmod(0o755)
+    with pytest.raises(RunError, match=r"has no HTCondor bindings .*at CERN: lxplus"):
+        _placement.check_submitter(str(bare))
+    with pytest.raises(RunError, match="has no HTCondor bindings"):
+        _placement.check_submitter(str(tmp_path / "no-python"))
+    # bindings that are there and cannot be loaded are not "no bindings": at CERN HTCondor's
+    # configuration is read with a Kerberos ticket, and without one that was said as if the
+    # machine could not submit at all
+    broken = tmp_path / "python"
+    broken.write_text(
+        "#!/bin/sh\necho '2026/12/08 ERROR: Unauthorized 401 - do you have authentication "
+        "tokens?' >&2\necho 'Configuration Error Line 0' >&2\nexit 1\n"
+    )
+    broken.chmod(0o755)
+    monkeypatch.setattr(_placement, "_no_ticket", lambda: True)
+    with pytest.raises(RunError) as raised:
+        _placement.check_submitter(str(broken))
+    assert "HTCondor cannot be used from here" in str(raised.value)
+    assert "Unauthorized 401" in str(raised.value) and "run kinit" in str(raised.value)
+    assert "no HTCondor bindings" not in str(raised.value)
+    monkeypatch.setattr(_placement, "_no_ticket", lambda: False)
+    with pytest.raises(RunError, match="Unauthorized 401") as raised:
+        _placement.check_submitter(str(broken))
+    assert "kinit" not in str(raised.value)
+    monkeypatch.setenv("APPTAINER_CONTAINER", "/cvmfs/unpacked.cern.ch/some/image")
+    with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*leave the container"):
+        _placement.check_submitter(str(bare))
+    _placement.check_submitter("/bin/true")  # a container that can submit is none of its concern
+    # the command says it first: no question, nothing copied
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv(PROFILES, raising=False)
+    monkeypatch.delenv(_restart.UNDER, raising=False)
+    monkeypatch.setattr(_placement, "check_submitter", lambda python: _placement_refused())
+    monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)
+    (tmp_path / "s.yaml").write_text("")
+    code, err = run(
+        "optimize", str(tmp_path / "s.yaml"), "--output", str(tmp_path / "s"), "--on", "condor"
+    )
+    assert code == 1 and "inside a container" in err and "How long" not in err
+
+
+def _placement_refused() -> None:
+    raise RunError("this shell runs inside a container (Apptainer)")

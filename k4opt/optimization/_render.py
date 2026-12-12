@@ -13,16 +13,16 @@ from __future__ import annotations
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import TracebackType
 from typing import Any, TextIO
 
-from k4opt.execution import Activity
+from k4opt.execution import Activity, StageCount
 from k4opt.optimization._results import OUTCOMES, StudyResults, TrialResult
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
 from k4opt.record import SUMMARY_NAME
-from k4opt.terminal import Style, printable, width
+from k4opt.terminal import Style, printable, step_done, width
 
 BAR_WIDTH = 40
 MIN_BAR_WIDTH = 20
@@ -136,8 +136,10 @@ class Progress:
         color: bool,
         interval: float = 0.1,
         clock: Callable[[], float] = time.monotonic,
+        noun: tuple[str, str] = ("trial", "trials"),
     ) -> None:
         self.trials = trials
+        self.noun = noun  # what is counted, one and several
         self.out = out
         self.err = err
         self.bar = bar
@@ -148,12 +150,19 @@ class Progress:
         self.ended = 0  # new trials that ended
         self.running = 0  # trials under way, as the last activity said
         self.busy, self.capacity = 0, 1  # slots
+        self.jobs: Mapping[str, int] | None = None  # a batch system's jobs, by state
+        self.stages: tuple[StageCount, ...] = ()  # how far each kind of task got
+        self._drawn = 0  # lines the bar takes now
         self._style = Style(color)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._ticker = threading.Thread(target=self._tick, daemon=True)
         self._start = self._last = clock()
         self._ended: bool | None = None  # whether the study ran all its trials, once it ended
+        # what is waited for before anything runs (status), and since when, said under the bar
+        self._step: str | None = None
+        self._detail = ""
+        self._step_began = 0.0
 
     def __enter__(self) -> Progress:
         self._start = self._last = self.clock()
@@ -173,11 +182,12 @@ class Progress:
             self._ticker.join()
             with self._lock:
                 self._ended = kind is None
-                if kind is None or self.ended:
+                self._step_done(kind is None)
+                if kind is None or self.ended or self.stages:
                     self._draw()
                     self.out.write("\n")
                 else:  # nothing ran that the bar could tell of: the error alone says why
-                    self.out.write("\r\x1b[2K")
+                    self._clear()
                 self.out.flush()
 
     def trial(self, trial: TrialResult) -> None:
@@ -195,10 +205,61 @@ class Progress:
         with self._lock:
             self.running, self.busy = activity.candidates, activity.busy
             self.capacity = activity.capacity
+            self.jobs = activity.jobs
+            self.stages = activity.stages
+            if activity.stages:  # the work began: what was waited for is done
+                self._step_done(True)
 
     def warning(self, message: str) -> None:
         with self._lock:
-            self._print(f"k4opt: warning: {printable(message)}", self.err)
+            if self.bar:
+                self._print(f"  {self._style.yellow('!')} {printable(message)}", self.err)
+            else:
+                self._print(f"k4opt: warning: {printable(message)}", self.err)
+
+    def finished(self, count: int = 1) -> None:
+        """Count ``count`` more as ended, without a line of their own (a candidate evaluated
+        alone, whose outcome is said in full once the bar is done)."""
+        with self._lock:
+            self.ended += count
+            self._last = self.clock()
+
+    def status(self, message: str) -> None:
+        """Show what the command waits for before its work starts, where a person watches (a
+        terminal): a message names its step before its first ``": "``, and what follows is how
+        far it got. The step under way is said under the bar, as it changes, with how long it
+        took so far; once the next one starts, or the work does, it is printed above it, done,
+        with how long it took. A log holds what was done, not what was being waited for."""
+        if not self.bar:
+            return
+        step, _, detail = printable(message).partition(": ")
+        with self._lock:
+            if step != self._step:
+                self._step_done(True)
+                self._step, self._step_began = step, self.clock()
+            self._detail = detail
+            self._draw()
+
+    def _step_done(self, ok: bool) -> None:
+        """Print the step under way above the bar, done (``✔``) or failed (``✘``)."""
+        if self._step is None:
+            return
+        step, self._step = self._step, None
+        self._print(step_done(step, self.clock() - self._step_began, self._style, ok), self.err)
+
+    def step_line(self, columns: int | None) -> str:
+        """The step under way, under the bar: ``… checking where jobs run  job 1.0, running
+        3:30``, cut to ``columns``; empty when none is."""
+        if self._step is None:
+            return ""
+        took = _duration(self.clock() - self._step_began)
+        plain = f"  … {self._step}  {self._detail}"
+        room = (columns or 120) - len(took) - 4
+        if len(plain) > room:  # cut as text, before it is painted: never inside a color
+            plain = plain[: max(room - 1, 0)] + "…"
+        step, _, detail = plain[4:].partition("  ")
+        style = self._style
+        return f"  {style.cyan('…')} {step}  {style.gray(detail)}  {style.dim(took)}"
 
     @property
     def per_trial(self) -> float | None:
@@ -213,9 +274,14 @@ class Progress:
             return None if self.per_trial is None else 0.0
         return max(remaining * self.per_trial - (self.clock() - self._last), 0.0)
 
+    def _clear(self) -> None:
+        """Remove the bar's lines, the cursor at the start of the first."""
+        self.out.write("\r\x1b[2K" + "\x1b[1A\x1b[2K" * max(self._drawn - 1, 0))
+        self._drawn = 0
+
     def _print(self, text: str, stream: TextIO) -> None:
         if self.bar:
-            self.out.write("\r\x1b[2K")
+            self._clear()
             self.out.flush()
         print(text, file=stream, flush=True)
         if self.bar:
@@ -227,8 +293,48 @@ class Progress:
                 self._draw()
 
     def _draw(self) -> None:
-        self.out.write("\r\x1b[2K" + self.line(width(self.out)))
+        columns = width(self.out)
+        lines = [self.line(columns)]
+        below = self.stage_line(columns) or self.step_line(columns)
+        if below:
+            lines.append(below)
+        self._clear()
+        self.out.write("\n".join(lines))
+        self._drawn = len(lines)
         self.out.flush()
+
+    def stage_line(self, columns: int | None) -> str:
+        """How far each kind of task got, under the bar: ``geometry 6/6 · simulation 12/48 (18
+        running, 18 queued)``; empty before any candidate was taken. Cut to ``columns``."""
+        style = self._style
+        parts = []
+        for stage in self.stages:
+            count = f"{stage.done}/{stage.total}"
+            text = f"{stage.name} {count}"
+            painted = f"{stage.name} " + (
+                style.green(count) if stage.done == stage.total else style.bold(count)
+            )
+            busy = [
+                f"{number} {word}"
+                for number, word in ((stage.running, "running"), (stage.queued, "queued"))
+                if number
+            ]
+            if busy:
+                text += f" ({', '.join(busy)})"
+                painted += style.dim(f" ({', '.join(busy)})")
+            parts.append((text, painted))
+        if not parts:
+            return ""
+        room = (columns or 120) - 3
+        shown: list[str] = []
+        used = 0
+        for text, painted in parts:
+            if used + len(text) + 3 > room and shown:
+                shown.append(style.dim("…"))
+                break
+            shown.append(painted)
+            used += len(text) + 3
+        return "  " + style.dim(" · ").join(shown)
 
     def _cells(self, cells: int, fraction: float) -> str:
         """The bar in ``cells`` characters, to half a cell."""
@@ -250,19 +356,28 @@ class Progress:
         else:
             mark = style.green("✔") if self._ended else style.red("✘")
         # the parts after the bar in the order shown, each with a priority: the lowest goes first
-        percent, count = f"{int(fraction * 100):3}%", f"{done}/{self.trials} trials"
+        one, several = self.noun
+        count = f"{done}/{self.trials} {one if self.trials == 1 else several}"
+        percent = f"{int(fraction * 100):3}%"
         parts = [(8, percent, style.bold(percent)), (9, count, count)]
         parts.append((6, f"{_duration(elapsed)} elapsed", f"{_duration(elapsed)} elapsed"))
         if self._ended is None:
             left = "--:-- left" if self.left is None else f"~{_duration(self.left)} left"
             parts.append((7, left, style.bold(left)))
-        if self.capacity > 1:
+        if self.jobs is not None:  # on a batch system: its jobs, by what the system says of them
+            running = f"{self.running} {one if self.running == 1 else several} running"
+            parts.append((5, running, style.cyan(running)))
+            states = ", ".join(
+                f"{count} {state}" for state, count in self.jobs.items() if count or state != "held"
+            )
+            parts.append((4, f"jobs: {states}", style.dim(f"jobs: {states}")))
+        elif self.capacity > 1:
             running = f"{self.running} running"
             parts.append((5, running, style.cyan(running)))
             slots = f"{self.busy}/{self.capacity} slots"
             parts.append((4, slots, style.dim(slots)))
         if self.per_trial is not None:
-            each = f"{_duration(self.per_trial)}/trial"
+            each = f"{_duration(self.per_trial)}/{one}"
             parts.append((3, each, style.dim(each)))
         counts = [(o, f"{self.outcomes[o]} {o}") for o in OUTCOMES if self.outcomes[o]]
         if counts:  # all of them or none

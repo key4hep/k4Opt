@@ -451,10 +451,15 @@ def test_the_command_reports_an_unloadable_evaluator_without_creating_anything(
         "--evaluator",
         "test.cell_count=gone.py:Nope",
     ]
-    with pytest.raises(SystemExit) as exited:  # a usage error, as the command line gave it
-        main([*argv, "--output", str(tmp_path / "o")], stdout=io.StringIO(), stderr=io.StringIO())
-    assert exited.value.code == 2 and "gone.py does not exist" in capsys.readouterr().err
+    # loaded once the command runs (where a batch profile's software is), not as its arguments
+    # are read: an error of the command, with nothing created
+    err = io.StringIO()
+    assert main([*argv, "--output", str(tmp_path / "o")], stdout=io.StringIO(), stderr=err) == 1
+    assert "gone.py does not exist" in err.getvalue()
     assert not (tmp_path / "o").exists()
+    with pytest.raises(SystemExit) as exited:  # what is no BINDING=FILE:Class is a usage error
+        main([*argv[:-1], "gone.py:Nope", "--dry-run"], stdout=io.StringIO(), stderr=io.StringIO())
+    assert exited.value.code == 2 and "expected BINDING=FILE.py:Class" in capsys.readouterr().err
 
 
 def test_the_evaluator_provenance_is_saved_in_the_summary(

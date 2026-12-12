@@ -14,10 +14,10 @@
 #   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
 #   source setup.sh
 
-K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"  # through links: as Python says it
 export K4OPT_REPO
 
-if [ -z "$KEY4HEP_STACK" ]; then
+if [ -z "${KEY4HEP_STACK:-}" ]; then
     # The stack's own setup only advertises its other variants: its output is shown when it fails.
     _stack_log="$(mktemp)"
     source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}"
@@ -59,6 +59,17 @@ if [ "${VIRTUAL_ENV:-}" != "${K4OPT_REPO}/py-venv" ]; then
     . "${K4OPT_REPO}/py-venv/bin/activate" || return 1
 else
     echo "✅ Virtual environment is already active."
+fi
+
+# A py-venv made elsewhere (in the devcontainer, at /srv/py-venv) activates nothing here: pip
+# would then install into ~/.local, where that copy of k4opt shadows every environment of this
+# account. Stop instead, and say how to make one here.
+if [ "$(python -c 'import os, sys; print(os.path.realpath(sys.prefix))' 2>/dev/null)" \
+    != "$(realpath "${K4OPT_REPO}/py-venv")" ]; then
+    echo "❌ ${K4OPT_REPO}/py-venv was made elsewhere (see its pyvenv.cfg) and does not work here."
+    echo "   Remove it and source this script again: rm -rf ${K4OPT_REPO}/py-venv"
+    deactivate 2>/dev/null || true  # leave no environment active that does not work
+    return 1
 fi
 
 # Development tools and k4opt itself (editable). Dependencies are never resolved

@@ -76,6 +76,13 @@ def test_a_job_is_described_for_a_shared_filesystem_with_its_tags_and_resources(
     assert described["log"] == str(logs / f"{TAGS.attempt}.log")
     assert described["initialdir"] == str(logs)
     assert not any(key.startswith("max_retries") for key in described)
+    assert "batch_name" not in described  # no study named it
+
+
+def test_the_jobs_of_a_study_are_one_line_in_condor_q(tmp_path: Path, jobs: HTCondorJobs) -> None:
+    # each job used to be a batch of its own in condor_q: a line each, none saying whose
+    named = HTCondorJobs(HTCondorSettings(tmp_path / "ops"), "ecal smoke/2026")
+    assert named.description(request(tmp_path))["batch_name"] == "k4opt-ecal_smoke_2026"
 
 
 def test_the_command_the_batch_backend_submits_can_be_described(
@@ -201,13 +208,13 @@ def test_a_profile_adds_custom_attributes_an_accounting_group_and_requirements(
 ) -> None:
     monkeypatch.setattr(htcondor, "_user", lambda: USER)
     submit = {"+WantOS": '"el9"', "accounting_group": "group_u_X", "requirements": "Arch == 1"}
-    jobs = HTCondorJobs(HTCondorSettings(tmp_path, max_runtime=600, submit=submit))
-    described = jobs.description(request(tmp_path))
+    settings = HTCondorSettings(tmp_path, max_runtime=600, submit=submit, same_platform=None)
+    described = HTCondorJobs(settings).description(request(tmp_path))
     assert described["MY.WantOS"] == '"el9"'
     assert described["accounting_group"] == "group_u_X"
     assert described["requirements"] == "Arch == 1"
     assert described["MY.MaxRuntime"] == "600" and "MY.JobFlavour" not in described
-    assert jobs.runtime == 600.0
+    assert HTCondorJobs(settings).runtime == 600.0
 
 
 def test_closing_never_leaves_a_helper_that_does_not_end(tmp_path: Path) -> None:
@@ -1051,6 +1058,7 @@ def test_a_manager_is_made_again_from_where_it_submitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)  # whose jobs they are: this user's
     made = manager_for({"kind": "htcondor", "schedd": "bigbird9", "user": USER, "python": "/p"})
     assert isinstance(made, HTCondorJobs)
     assert made.settings.schedd == "bigbird9" and made.settings.python == "/p"
@@ -1117,3 +1125,114 @@ def test_a_path_is_looked_at_as_it_is_written(tmp_path: Path) -> None:
     assert local_paths([shared / "b" / "here"], info)
     (shared / "b" / "near").symlink_to("./.././b")
     assert local_paths([shared / "b" / "near"], info) == []
+
+
+def test_a_job_held_for_its_memory_used_what_the_starter_measured_last() -> None:
+    # MemoryUsage lags: it said 1.2 GB where the starter stopped the job at 5980 MB, and the
+    # study was told the job used 1.3 GB of 3.1 GB
+    reason = (
+        "Error from slot1_3@b9p08p1817.cern.ch: Job has gone over cgroup memory limit of 3000 "
+        "megabytes. Last measured usage: 5980 megabytes.  Consider resubmitting with a higher "
+        "request_memory."
+    )
+    info = htcondor._info(
+        ad(
+            5,
+            HoldReasonCode=34,
+            HoldReasonSubCode=102,
+            HoldReason=reason,
+            MemoryUsage=1200,
+            RequestMemory=3000,
+        ),
+        USER,
+    )
+    assert info is not None and info.exceeded == "memory"
+    assert info.peak == 5980 * 1024**2 and info.memory == 3000 * 1024**2
+
+
+def test_what_a_job_looked_for_on_its_own_disks_is_not_checked_on_another_machine() -> None:
+    # the simulation of a job looked for /opt/rh/gcc-toolset-12, which the batch machine has
+    # not and lxplus has: checked here, it "appeared", and the candidate's record was refused at
+    # the end of the study. Only what both machines see alike is checked
+    import socket
+
+    from k4opt.execution._publish import seen_here
+    from k4opt.software.observe import MISSING
+
+    looked = {
+        ("/k4test-root-only/rh/gcc-toolset-12", MISSING),
+        ("/k4test-tmp/scratch", MISSING),
+        ("/k4test-eos/j/override.json", MISSING),
+        ("/k4test-afs/j/.rootrc", MISSING),
+    }
+    elsewhere = {"host": "b9g02p5012.cern.ch", "job": "13832119.0"}
+    assert seen_here(looked, elsewhere, MOUNTINFO) == {
+        ("/k4test-eos/j/override.json", MISSING),
+        ("/k4test-afs/j/.rootrc", MISSING),
+    }
+    here = {"host": socket.gethostname()}
+    assert seen_here(looked, here, MOUNTINFO) == looked  # on this machine: all of it
+    assert seen_here(looked, None, MOUNTINFO) == looked  # where it ran is not said: all of it
+    # a stage that reused an output says no host: elsewhere, where its session ran its jobs
+    assert seen_here(looked, None, MOUNTINFO, elsewhere=True) == seen_here(
+        looked, elsewhere, MOUNTINFO
+    )
+
+
+def test_a_change_of_what_a_stage_looked_for_is_said_for_a_person(tmp_path: Path) -> None:
+    from k4opt.software.observe import MISSING, THERE, changes
+
+    appeared, gone = tmp_path / "appeared", tmp_path / "gone"
+    appeared.write_text("")
+    assert changes([(str(appeared), MISSING), (str(gone), THERE)]) == [
+        f"{appeared}: was not there, is there now",
+        f"{gone}: was there, is gone now",
+    ]
+    many = [(str(appeared), MISSING)] * 1 + [(str(tmp_path / f"g{i}"), THERE) for i in range(7)]
+    said = changes(many)
+    assert len(said) == 6 and said[-1] == "and 3 more"
+
+
+def test_the_compilers_of_red_hat_s_toolsets_are_the_system_s() -> None:
+    from k4opt.software.observe import _undeclared
+
+    assert not _undeclared("/opt/rh/gcc-toolset-13/root/usr/bin/gcc")
+    assert _undeclared("/opt/mytool/bin/x")  # the rest of /opt: installed by hand
+
+
+def test_the_jobs_another_user_left_are_never_said_to_be_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # their search would find none of this user's: the study's record of where they are was
+    # marked cleared while they still ran
+    monkeypatch.setattr(htcondor, "_user", lambda: "someone")
+    with pytest.raises(RunError, match="submitted by colleague, not by someone"):
+        htcondor._from_where({"kind": "htcondor", "user": "colleague", "schedd": "s"})
+
+
+def test_what_a_stage_of_another_machine_read_is_checked_where_both_see_it_alike() -> None:
+    # its system's files (another release: RHEL here, AlmaLinux there) and its own disks hold
+    # other files than this machine's: every output a job made was refused for reuse
+    import socket
+
+    from k4opt.execution._reuse import checkable_here
+
+    assert checkable_here({"host": socket.gethostname()}, MOUNTINFO) is None  # this machine's
+    assert checkable_here(None, MOUNTINFO) is None  # no host said: all of it
+    here = checkable_here({"host": "b9g02p5012.cern.ch"}, MOUNTINFO)
+    assert here is not None
+    assert here("/k4test-eos/j/calibration.root") and here("/k4test-afs/j/.rootrc")
+    assert not here("/usr/lib64/libc.so.6")  # the system's: another release there
+    assert not here("/k4test-tmp/scratch")  # a disk of this machine's own
+
+
+def test_a_stage_that_reused_an_output_says_where_that_one_ran(tmp_path: Path) -> None:
+    # it said no host: what it looked for was checked as if found on the machine that checks
+    from k4opt.execution._reuse import REUSED, Source
+
+    made = Source(
+        tmp_path / "events.root", 1, "a" * 64, "r", "gamma/simulation", tmp_path,
+        ran={"host": "b9g02p5012.cern.ch"},
+    )  # fmt: skip
+    said = made.provenance(tmp_path)[REUSED]
+    assert dict(said["ran"]) == {"host": "b9g02p5012.cern.ch"}

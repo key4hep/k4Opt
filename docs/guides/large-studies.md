@@ -75,8 +75,14 @@ study has ended.
 
 ## Run in the background
 
-On lxplus, run long studies inside `tmux` or `screen` so that they survive a closed connection,
-and put the output on a disk with enough space: each trial of the
+On lxplus, run long studies inside `tmux`, started through `systemd-run` so that it survives your
+logout (a `tmux` started on its own is ended with your session):
+
+```bash
+systemd-run --scope --user tmux new -s my-study
+```
+
+Put the output on a disk with enough space: each trial of the
 [first study](../getting-started/first-study.md) (1000 photons of 10 GeV in CLD) takes about
 40 MB, and nothing in a study directory is deleted.
 
@@ -86,7 +92,12 @@ and put the output on a disk with enough space: each trial of the
 its own. A candidate that exceeds it ends as `failed`, and the study goes on. Time limits need
 worker processes.
 
-!!! info "Planned"
+## Use a batch system
 
-    Running studies on HTCondor and other batch systems is being developed; today all tasks run
-    on the machine where `k4opt optimize` runs. See the [Roadmap](../roadmap.md).
+When one machine is not enough, the same study runs its tasks as HTCondor jobs:
+
+```bash
+k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
+```
+
+See [Run on HTCondor](run-on-htcondor.md).

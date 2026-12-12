@@ -58,7 +58,10 @@ that owner the backend did not submit is removed first, and every job of it when
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -79,6 +82,8 @@ from k4opt.execution.batch import (
     JobState,
     JobTags,
     SchedulerError,
+    Timing,
+    remove_owned,
 )
 from k4opt.execution.batch._job import (
     CLAIMED,
@@ -90,8 +95,10 @@ from k4opt.execution.batch._job import (
     UNSEEN,
     Job,
     job_command,
+    preflight_command,
     probe_command,
     write_job,
+    write_preflight,
     write_session,
 )
 from k4opt.execution.errors import (
@@ -155,10 +162,6 @@ class BatchBackend:
         self._swept = 0.0  # when the owner's jobs were last searched for those
         self._unanswered: float | None = None  # when a submission last had no answer
         self._polled = 0.0
-        # the tasks of candidates (run directory, task) a job of which exceeded its memory:
-        # their later attempts ask for twice the batch's memory, also when the candidate is
-        # evaluated again in that directory
-        self._bumped: set[tuple[Path, TaskId]] = set()
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
         # run directory: a job of one that appears late would run
@@ -174,6 +177,22 @@ class BatchBackend:
     @property
     def capacity(self) -> int:
         return self._batch.capacity
+
+    @property
+    def timing(self) -> Timing:
+        return self._batch.timing
+
+    @property
+    def where(self) -> Mapping[str, str]:
+        """Which batch system the jobs are submitted to (:attr:`JobManager.where
+        <k4opt.execution.batch.JobManager.where>`): complete once it was asked something
+        (:meth:`own`), since a manager may learn its scheduler's name only then."""
+        return self._batch.jobs.where
+
+    def unreachable(self, paths: Collection[Path]) -> list[str]:
+        """Why the machines that run the jobs would not see each of ``paths``, if they would not
+        (:meth:`JobManager.unreachable <k4opt.execution.batch.JobManager.unreachable>`)."""
+        return self._batch.jobs.unreachable(list(paths))
 
     @property
     def retries(self) -> int:
@@ -217,9 +236,17 @@ class BatchBackend:
                 "libraries)"
             )
         if done.returncode != 0:
+            why = said[-1] if said else f"exit status {done.returncode}"
+            hint = ""
+            if "environment differs in" in why:
+                hint = (
+                    "; the variables named are set by the environment's lines to other values "
+                    "than in this session, from something that differs between them (a script "
+                    "that reads HOME before a later line sets it: set HOME first)"
+                )
             raise RefusedError(
                 "the batch recipe does not make the session's software, so every job would be "
-                f"refused: {said[-1] if said else f'exit status {done.returncode}'}"
+                f"refused: {why}{hint}"
             )
 
     def own(self, owner: str) -> None:
@@ -236,6 +263,116 @@ class BatchBackend:
                 f"the jobs {owner} may have left cannot be removed, so none is submitted: {exc}"
             ) from exc
         self._owner = owner
+
+    def preflight(
+        self,
+        read: Collection[Path] = (),
+        write: Path | None = None,
+        status: Callable[[str], None] | None = None,
+    ) -> None:
+        """Check, with one short job of the owner, where the jobs run: that the recipe makes the
+        session's software there and its stages can be observed, that each of ``read`` is seen
+        there, and that files can be made in ``write`` as k4opt makes them. Nothing for a batch
+        without :attr:`~k4opt.execution.batch.Batch.preflight`. It waits as long as its job is
+        queued (``status`` is told where it is), and for
+        :attr:`~k4opt.execution.batch.Timing.patience` at most while the batch system cannot
+        say. Raises :class:`~k4opt.execution.RunError` naming what failed, the machine and the
+        job's log: no task is submitted where its jobs could not run."""
+        if not self._batch.preflight:
+            return
+        if self._owner is None:
+            raise RunError("a batch backend submits only for an owner (EvaluationSession.owned)")
+        jobs, timing = self._batch.jobs, self._batch.timing
+        name = f"preflight-{secrets.token_hex(8)}"
+        asked, report = self._directory / f"{name}.request.json", self._directory / f"{name}.json"
+        log = self._directory / f"{name}.log"
+        try:
+            write_preflight(asked, self._session, self._sha256, list(read), write, report)
+        except OSError as exc:
+            raise RunError(
+                f"cannot write in {self._directory}, which holds what the session gives its "
+                f"jobs: {exc.strerror or exc}"
+            ) from None
+        request = JobRequest(
+            JobTags(self._owner, "preflight", "preflight", name.removeprefix("preflight-")),
+            tuple(launcher(self._recipe, self._cwd, preflight_command(asked), log)),
+            log,
+            # it opens the session as a job does (the evaluators imported): what a job is given
+            memory=self._batch.memory,
+            disk=self._batch.disk,
+            runtime=PREFLIGHT_RUNTIME,
+        )
+        try:
+            job = jobs.submit(request)
+        except SchedulerError as exc:
+            # submitted or not: it is the owner's, removed with its other jobs when it is disowned
+            raise RunError(
+                f"the job that checks where the jobs run could not be submitted: {exc}"
+            ) from None
+        began = time.monotonic()
+        unknown: float | None = None
+        ended: float | None = None
+        told: tuple[JobState, float] | None = None  # the state last said, and when
+        unread: float | None = None  # since when its answer cannot be looked at
+        while True:
+            try:
+                answered = exists(report)
+                said = json.loads(report.read_text(encoding="utf-8")) if answered else None
+                unread = None
+            except (OSError, ValueError) as exc:  # a shared filesystem failing for a moment
+                unread = time.monotonic() if unread is None else unread
+                if time.monotonic() - unread >= timing.patience:
+                    raise RunError(
+                        f"the answer of job {job}, which checks where the jobs run, cannot be "
+                        f"read ({report}): {exc}"
+                    ) from None
+                said = None
+            if said is not None:
+                failed, host = said.get("failed") or [], said.get("host", "an unnamed machine")
+                if failed:
+                    found = "\n".join(f"  - {each}" for each in failed)
+                    raise RunError(
+                        f"jobs cannot run on {host}, where job {job} checked\n"
+                        f"It found:\n{found}\nIts log: {log}"
+                    )
+                return
+            now = time.monotonic()
+            try:
+                info = jobs.query([job]).get(job)
+                problem: str | None = None
+            except SchedulerError as exc:
+                info, problem = None, str(exc)
+            if info is not None and info.state in (JobState.QUEUED, JobState.RUNNING):
+                unknown = ended = None
+                # said as it changes, and now and then while it waits: no line for every look
+                if status is not None and (
+                    told is None or told[0] is not info.state or now - told[1] >= _TOLD_EVERY
+                ):
+                    told = (info.state, now)
+                    status(
+                        f"checking where jobs run: job {job}, {info.state.value} "
+                        f"{_elapsed(now - began)}"
+                    )
+            elif info is not None and info.state is JobState.HELD:
+                with contextlib.suppress(SchedulerError):
+                    jobs.remove([job])
+                raise RunError(
+                    f"the job that checks where the jobs run, {job}, was held: "
+                    f"{info.reason or 'no reason given'}"
+                )
+            elif info is not None:  # ended or removed: its answer may take a moment to be seen
+                ended = now if ended is None else ended
+                if now - ended >= timing.grace:
+                    raise RunError(_unchecked(job, info, log))
+            else:  # the batch system cannot say, or knows no such job, for now
+                unknown = now if unknown is None else unknown
+                if now - unknown >= timing.patience:
+                    raise RunError(
+                        f"the batch system could not say what became of job {job}, which checks "
+                        f"where the jobs run, for {timing.patience:g} s"
+                        + (f": {problem}" if problem else "")
+                    )
+            time.sleep(timing.poll)
 
     def disown(self) -> None:
         """Submit no more jobs, and remove every job of the owner, under way or left by a
@@ -274,28 +411,8 @@ class BatchBackend:
         :attr:`~k4opt.execution.batch.Timing.grace` at least, since a batch system reflects a
         removal (and answers at all) only after a while. Raises :class:`SchedulerError` if one is
         still there after that, or the batch system could not be asked."""
-        jobs, timing = self._batch.jobs, self._batch.timing
-        deadline, looked = time.monotonic() + timing.grace, 0
-        while True:
-            try:
-                live = [
-                    job.id for job in jobs.find(owner) if job.id not in keep and job.state in _LIVE
-                ]
-                if not live:
-                    self._remove.clear()
-                    return
-                jobs.remove(live)
-                asked: SchedulerError | None = None
-            except SchedulerError as exc:
-                asked = exc
-            looked += 1
-            if looked >= 3 and time.monotonic() >= deadline:
-                if asked is not None:
-                    raise asked
-                raise SchedulerError(
-                    f"jobs of {owner} are still there {timing.grace:g} s after they were removed"
-                )
-            time.sleep(min(timing.poll, 1.0))
+        remove_owned(self._batch.jobs, owner, self._batch.timing, keep, time)
+        self._remove.clear()
 
     def open(self, workspace: Workspace) -> None:
         self._roots[workspace.id] = workspace.root
@@ -325,8 +442,6 @@ class BatchBackend:
             return handle
         log = attempts / f"{spec.attempt}.log"  # the job writes it itself
         memory = self._batch.memory
-        if memory is not None and (root, spec.task.id) in self._bumped:
-            memory *= 2
         request = JobRequest(
             JobTags(self._owner, spec.workspace, spec.task.id.label, spec.attempt),
             tuple(launcher(self._recipe, self._cwd, job_command(path), log)),
@@ -360,6 +475,7 @@ class BatchBackend:
             attempt.unanswered = str(exc)
             return
         self._unanswered = None
+        self._states[attempt.handle] = JobState.QUEUED  # until the batch system says otherwise
         self._rehandle(attempt)
 
     def wait(self, timeout: float) -> list[Completion]:
@@ -578,37 +694,31 @@ class BatchBackend:
 
     def _exceeded(self, attempt: _Attempt, info: JobInfo) -> ResourceLossError:
         """Why ``attempt``, whose job ``info`` the batch system ended for going beyond one of its
-        limits, is lost, and whether its task runs again: only after its first job beyond its
-        memory, if the batch gives its jobs a memory to double (its later attempts ask for twice
-        that). Otherwise every attempt would meet the same limit: the loss stops the
+        limits, is lost: never run again, since every attempt would meet the same limit (the
+        memory, the scratch disk, the run time are the person's to say). The loss stops the
         candidate, and the message says what to change."""
         spec, batch = attempt.spec, self._batch
-        label, key = spec.task.id.label, (attempt.root, spec.task.id)
+        label = spec.task.id.label
         where = f" on {info.host}" if info.host else ""
         said = f"{label}: its job {info.id}{where}"
         if info.exceeded == "memory":
-            used = f"used {_size(info.peak)} of {_size(info.memory)}" if info.peak else "ran out"
-            if batch.memory is None:
-                return ResourceLossError(
-                    f"{said} went beyond its memory ({used}, the batch system's default); give "
-                    "the execution profile more memory (resources: memory)"
-                )
-            if key not in self._bumped:
-                self._bumped.add(key)
-                return ResourceLossError(
-                    f"{said} went beyond its memory ({used}); the task runs again asking for "
-                    f"{_size(2 * batch.memory)}",
-                    retry=True,
-                )
+            # how much a job may use is the person's to say, for the whole study: nothing is
+            # raised behind their back. What it used says how much to say
+            given = info.memory or batch.memory
+            used = f"used {_size(info.peak)} of {_size(given)}" if info.peak else "ran out"
+            what = "" if batch.memory is not None else ", the batch system's default"
+            enough = max(int((info.peak or 0) * MEMORY_MARGIN), 2 * (given or 0), MEMORY_STEP)
+            enough = -(-enough // MEMORY_STEP)  # whole gigabytes
             return ResourceLossError(
-                f"{said} went beyond its memory again ({used}, twice the profile's memory); give "
-                "the execution profile more memory (resources: memory)"
+                f"{said} went beyond its memory ({used}{what}); give every job more: "
+                f"k4opt optimize --resume --memory {enough}GB (or k4opt evaluate --memory "
+                f"{enough}GB), or resources: memory in the execution profile"
             )
         if info.exceeded == "disk":
-            given = _size(batch.disk) if batch.disk else "the batch system's default"
+            disk = _size(batch.disk) if batch.disk else "the batch system's default"
             return ResourceLossError(
-                f"{said} went beyond its scratch disk ({given}); give the execution profile more "
-                "(resources: disk)"
+                f"{said} went beyond its scratch disk ({disk}); give the execution profile more "
+                "(resources: disk) and resume"
             )
         limit = batch.jobs.runtime
         allowed = f" of {limit:g} s" if limit is not None else ""
@@ -616,6 +726,15 @@ class BatchBackend:
             f"{said} ran longer than the batch system allows{allowed}; choose a longer run time "
             "in the execution profile (htcondor: flavour)"
         )
+
+    def states(self) -> dict[Handle, str]:
+        """What the last look found of the job of each attempt under way: ``queued``,
+        ``running`` or ``held``; ``queued`` for one submitted and not looked at yet."""
+        return {
+            # one deferred (not submitted yet, to space submissions) waits all the same
+            handle: (self._states.get(handle) or JobState.QUEUED).value
+            for handle in self._attempts
+        }
 
     def counts(self) -> dict[str, int]:
         """How many of the jobs under way the last look found queued, running or held."""
@@ -805,6 +924,46 @@ def _unresolved(attempt: _Attempt, patience: float, error: Exception) -> LostErr
     return InfrastructureLossError(
         f"{label}: the batch system could not say what became of its job {attempt.job} for "
         f"{patience:g} s: {error}"
+    )
+
+
+PREFLIGHT_RUNTIME = 600.0
+"""The most the job that checks where the jobs run needs, in seconds: a recipe and one look."""
+
+
+_TOLD_EVERY = 300.0  # seconds between two lines about a job that still waits
+
+
+MEMORY_MARGIN = 1.5
+"""How much more than a job was seen to use the memory a message suggests is."""
+
+MEMORY_STEP = 10**9
+"""What a suggested memory is said in: whole gigabytes."""
+
+
+def _elapsed(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _unchecked(job: str, info: JobInfo, log: Path) -> str:
+    """Why the job that checks where the jobs run, ended as ``info`` says, gave no answer."""
+    if info.state is JobState.REMOVED:
+        how = f"it was removed ({info.reason or 'no reason given'})"
+    elif info.exit_code == RECIPE_FAILED:
+        how = "the environment of the profile cannot be set up where it ran"
+    elif info.exit_code == LOG_UNWRITABLE:
+        how = f"it could not open its log where it ran ({log.parent} is not seen there)"
+    elif info.exit_code in _NOT_RUN:
+        how = (
+            f"it could not run k4opt where it ran (exit status {info.exit_code}): a job runs "
+            f"the coordinator's Python, {sys.executable}, which must be there at that path"
+        )
+    else:
+        how = "killed" if info.exit_code is None else f"exit status {info.exit_code}"
+    where = f" on {info.host}" if info.host else ""
+    return (
+        f"the job that checks where the jobs run, {job}, ended{where} without an answer: {how} "
+        f"(its log: {log})"
     )
 
 
