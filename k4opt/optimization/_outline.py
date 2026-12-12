@@ -245,24 +245,27 @@ def _search(study: StudySpec, trials: int, called: Names) -> Tree:
     root = Tree(
         _text(f"{verb} ", (searched(0), PARAMETER), (f" ({budget})", QUIET)), guide_style=QUIET
     )
-    node = root
+    loops = [root]  # the loop of each level
     for level in range(1, study.depth + 1):
         verb = "tune" if level == study.depth else "for each"
-        node = node.add(
-            _text(f"{verb} ", (searched(level), PARAMETER), (f" ({_budget(study, level)})", QUIET))
+        loops.append(
+            loops[-1].add(
+                _text(
+                    f"{verb} ", (searched(level), PARAMETER), (f" ({_budget(study, level)})", QUIET)
+                )
+            )
         )
     for level in range(study.depth, 0, -1):  # the deepest's first, under its own loop
         objective = study.levels[level].objective
         assert objective is not None  # parse_study: every level below the top has one
         title = objective.title or called.objective(objective.label)
-        loop = root
-        for _ in range(level - 1):
-            loop = loop.children[0]
-        loop.children[0].add(
+        loops[level].add(
             _text(
                 "keep the best by ",
                 _arrow(objective.direction),
-                f" {title}, measured again on new events",
+                " ",
+                (title, MEASURED),
+                ", measured again on new events",
             )
         )
     root.add(_text("compare by ").append_text(_judged(study, called)))
@@ -404,13 +407,16 @@ def _candidate(
     room: int,
     *,
     changes: bool = True,
+    keeps: Mapping[str, str] | None = None,
+    alone: bool = False,
 ) -> Tree:
     """What each candidate runs: the geometry, each sample (or stack of samples alike) with its
     tasks in order, then the evaluations of the candidate; each task with how it is made, how
     many times it runs at most (``costs``, by task label; none of a problem alone) and, if
     ``changes``, the searched parameters that change it (of a problem alone, any), beside it or,
     if the ``room`` (columns) has none for them there, under it; each evaluation with what it
-    measures under it."""
+    measures under it, an objective only a level below judges by with what it ``keeps`` (by
+    objective label). Of a problem ``alone``, no sample has events to say."""
     spec = study.problem
     varies = {task.id.label: task.varies for task in judged_plan(spec, study.judging(0)).tasks}
     # what differs between candidates: what the levels search, or, of a problem alone, everything
@@ -446,13 +452,13 @@ def _candidate(
         branch = parent.add(Text())
         rows.append((branch, row(node, depth), node))
         for measured in measures.get(node.id, []):
-            branch.add(_measured(measured))
+            branch.add(_measured(measured, keeps or {}))
 
     for node in graph.nodes:
         if node.kind == "geometry":
             add(root, node, 0)
     for key, box in graph.samples.items():
-        sample = root.add(_sample(study, box.title, box.lines, box.members))
+        sample = root.add(_sample(study, box.title, box.lines, box.members, alone=alone))
         for node in graph.nodes:
             if node.sample == key and node.kind in ("stage", "evaluator"):
                 add(sample, node, 1)
@@ -461,16 +467,19 @@ def _candidate(
             add(root, node, 0)
 
     names_width = max((r.name.cell_len + GUIDE * r.depth for _, r, _ in rows), default=0)
-    detail_width = max((len(_short(r.detail)) for _, r, _ in rows), default=0)
-    count_width = max((len(r.count) for _, r, _ in rows), default=0)
+    detail_width = max((_text(_short(r.detail)).cell_len for _, r, _ in rows), default=0)
+    count_width = max((_text(r.count).cell_len for _, r, _ in rows), default=0)
     if count_width:
         count_width = max(count_width, len("runs"))
     used = names_width + 2 + detail_width + (count_width + 2 if count_width else 0)
-    varies_width = max((len(r.varies) for _, r, _ in rows), default=0)
+    varies_width = max((_text(r.varies).cell_len for _, r, _ in rows), default=0)
     beside = used + 2 + varies_width <= room
-    if used > room:  # how a task is made is cut short first, then left out
+    if used > room:  # how a task is made is cut short first
         detail_width = max(detail_width - (used - room), 0)
         detail_width = detail_width if detail_width >= 8 else 0
+    # where a name leaves too little room beside it for how its task is made and how often it
+    # runs: all of it under the name
+    crowded = used > room and not detail_width
 
     def columns(depth: int, name: Text, detail: Text, count: Text, varies: Text | None) -> Table:
         # no padding, but columns of 2 between the others: Rich 13 and 14.0 add a column's
@@ -493,19 +502,31 @@ def _candidate(
         grid.add_row(*cells)
         return grid
 
+    def indented(*lines: Text) -> Table:
+        under = Table.grid()  # indented, its every line
+        under.add_column(width=2)
+        under.add_column(overflow="fold")
+        for line in lines:
+            under.add_row(Text(), line)
+        return under
+
     for branch, each, _ in rows:
         detail = _text((_short(each.detail), QUIET))
         changed = _text((each.varies, PARAMETER))
+        if crowded:
+            if each.count:
+                detail.append_text(_text((" · " if each.detail else "", QUIET), each.count))
+            lines = [line for line in (detail, _text(("changes with ", QUIET)) + changed) if line]
+            lines = lines if each.varies else lines[:1] if each.detail or each.count else []
+            branch.label = Group(each.name, indented(*lines)) if lines else each.name
+            continue
         if beside:
             branch.label = columns(each.depth, each.name, detail, _text(each.count), changed)
             continue
         line = columns(each.depth, each.name, detail, _text(each.count), None)
-        under = Table.grid()  # indented, its every line
-        under.add_column(width=2)
-        under.add_column()
-        under.add_row(Text(), _text(("changes with ", QUIET), (each.varies, PARAMETER)))
+        under = indented(_text(("changes with ", QUIET), (each.varies, PARAMETER)))
         branch.label = Group(line, under) if each.varies else line
-    if count_width or (beside and varies_width):  # over the columns: what they say
+    if not crowded and (count_width or (beside and varies_width)):  # over the columns
         said = _text(("changes with", QUIET)) if beside and varies_width else None
         header = columns(0, Text(), Text(), _text(("runs", QUIET)), said)
         root.children.insert(0, Tree(header))
@@ -522,6 +543,7 @@ def _unevenly_run(graph: TaskGraph, costs: Mapping[str, int]) -> list[str]:
             node.group.partition(":")[2]
             for node in graph.nodes
             if node.sample == key and node.samples and node.group is not None
+            if node.kind in ("stage", "evaluator")
         ]
         if any(
             len({costs.get(f"{member}/{task}") for member in box.members}) > 1 for task in tasks
@@ -530,12 +552,15 @@ def _unevenly_run(graph: TaskGraph, costs: Mapping[str, int]) -> list[str]:
     return uneven
 
 
-def _sample(study: StudySpec, title: str, lines: Sequence[str], members: Sequence[str]) -> Text:
-    """The line of a sample, or of a stack of samples alike: what it is and its events."""
+def _sample(
+    study: StudySpec, title: str, lines: Sequence[str], members: Sequence[str], *, alone: bool
+) -> Text:
+    """The line of a sample, or of a stack of samples alike: what it is and its events (none of
+    a problem ``alone``)."""
     events = study.statistics.events
     counts = {events.get(member) for member in members}
     if counts == {None}:
-        said = "events of a file" if study.statistics.events else ""
+        said = "" if alone else "events of a file"
     elif len(counts) == 1:
         (count,) = counts
         said = f"{count:,} events" + (" each" if len(members) > 1 else "")
@@ -554,11 +579,14 @@ def _events(count: int | None) -> str:
     return "events of a file" if count is None else f"{count:,} events"
 
 
-def _measured(node: GraphNode) -> Text:
+def _measured(node: GraphNode, keeps: Mapping[str, str]) -> Text:
     """An objective (``▲ π⁰ photons resolved``) or a limit (``Channels ≤ 1e+08``) under the
-    evaluation that measures it."""
-    shared = [d for d in node.details if d.startswith("one for each of")]
-    note = (f" ({shared[0]})", QUIET) if shared else ""
+    evaluation that measures it; of an objective only a level below judges by, what it
+    ``keeps`` (by objective label)."""
+    notes = [d for d in node.details if d.startswith("one for each of")]
+    kept = keeps.get(dict(node.facts).get("objective", ""))
+    notes += [] if kept is None else [kept]
+    note = (f" ({'; '.join(notes)})", QUIET) if notes else ""
     if node.kind == "objective":
         direction = "maximize" if node.details and "maximize" in node.details[0] else "minimize"
         return _text(_arrow(direction), " ", (node.title, MEASURED), note)
@@ -570,14 +598,14 @@ def _total(study: StudySpec, trials: int) -> Group:
     """At most how many times each kind of task runs, and how many events are simulated."""
     spec = study.problem
     costs: Counter[str] = Counter()
-    simulated = 0
+    made: Counter[str] = Counter()  # events, by the stage that makes them
     for task, count in level_costs(study, trials).items():
         costs[task.name] += count
         if task.sample is not None and task.name == counted(spec.samples[task.sample]):
-            simulated += count * study.statistics.events.get(task.sample, 0)
+            made[task.name] += count * study.statistics.events.get(task.sample, 0)
     parts = []
     for name, count in costs.items():
-        events = f" ({simulated:,} events)" if simulated and name == "simulation" else ""
+        events = f" ({made[name]:,} events)" if made[name] else ""
         parts.append(f"{name} {count}×{events}")
     return Group(_heading("At most", "if every stage succeeds"), _text(" · ".join(parts)))
 
@@ -608,10 +636,16 @@ def render_outline(
     spec = study.problem
     called = names(spec, study.all_objectives, study.constraints)
     costs = {task.label: count for task, count in level_costs(study, trials).items()}
-    graph = study_graph(study)
+    graph = study_graph(study, every_level=True)
     apart = _unevenly_run(graph, costs)
     if apart:
-        graph = study_graph(study, expanded=apart)
+        graph = study_graph(study, expanded=apart, every_level=True)
+    top = {objective.label for objective in study.objectives}
+    keeps = {  # what an objective only a level below judges by is for
+        objective.label: f"keeps the best {_listed(map(called.parameter, study.parameters_of(at)))}"
+        for at in range(1, study.depth + 1)
+        if (objective := study.levels[at].objective) is not None and objective.label not in top
+    }
     seed = study.statistics.seed
     each = _heading("Each candidate", *(() if seed is None else (f"evaluation seed {seed}",)))
     values = {p.name: _value(study, p, optimizes=True) for p in spec.parameters}
@@ -620,7 +654,7 @@ def render_outline(
         _title(study.name or title, _problem(spec)),
         Group(_heading("Parameters"), _parameters(spec, graph, called, values, console.width)),
         Group(_heading("Search"), _search(study, trials, called)),
-        Group(each, _candidate(study, graph, called, costs, console.width)),
+        Group(each, _candidate(study, graph, called, costs, console.width, keeps=keeps)),
         _total(study, trials),
     )
     for warning in _resimulated(study, called):
@@ -665,6 +699,6 @@ def render_problem(spec: ProblemSpec, out: TextIO, *, color: bool = False) -> No
         Group(_heading("Parameters"), _parameters(spec, graph, called, values, console.width)),
         Group(
             _heading("Each candidate", "how many events, from which seed: a study's"),
-            _candidate(study, graph, called, None, console.width),
+            _candidate(study, graph, called, None, console.width, alone=True),
         ),
     )

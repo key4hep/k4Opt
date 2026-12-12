@@ -271,15 +271,21 @@ def test_a_long_name_puts_what_a_parameter_takes_under_it(example: Any) -> None:
     ]
 
 
-def bindings(tmp_path: Path, optimization: Change) -> StudySpec:
+def bindings(
+    tmp_path: Path, optimization: Change | None = None, change: Change | None = None, **study: Any
+) -> StudySpec:
     """The example study of two photon samples alike, its optimization changed by
-    ``optimization``."""
+    ``optimization``, its problem by ``change``, its seed and events by ``study`` (``None``: none
+    at all)."""
     problem = read_problem(WORKSPACE / "problems" / "cld-ecal-bindings.yaml").to_dict()
     written = yaml.safe_load((WORKSPACE / "studies" / "cld-ecal-bindings.yaml").read_text())
-    optimization(written["optimization"])
-    return study_beside(
-        tmp_path, problem, written["optimization"], seed=written["seed"], events=written["events"]
-    )
+    if optimization is not None:
+        optimization(written["optimization"])
+    if change is not None:
+        change(problem)
+    statistics = {"seed": written["seed"], "events": written["events"]} | study
+    statistics = {key: value for key, value in statistics.items() if value is not None}
+    return study_beside(tmp_path, problem, written["optimization"], **statistics)
 
 
 def test_samples_alike_run_unevenly_are_each_shown_with_their_counts(tmp_path: Path) -> None:
@@ -488,3 +494,61 @@ def test_a_study_it_would_refuse_is_refused_before_it_says_anything(
     assert (code, out) == (1, "")
     assert says in err
     assert not (tmp_path / "s").exists()
+
+
+def test_what_only_a_level_below_needs_is_required_and_its_objective_said(example: Any) -> None:
+    top = yaml.safe_load(NESTED.read_text())["optimization"]["objectives"]
+
+    def channels_outside(document: dict[str, Any]) -> None:
+        document["objectives"] = [top[1]]  # the cell sizes compared by their channels alone
+        document["inner"]["objective"] = top[0]
+
+    lines = pictured(example(levels=channels_outside), 8)
+    assert not [line for line in lines if "diagnostic" in line]
+    assert "└── ▲ π⁰ photons resolved (keeps the best Pandora ECAL hit threshold)" in lines
+    assert "└── compare by ▼ Readout channels" in lines
+
+
+def test_a_long_task_name_puts_how_it_is_made_and_how_often_under_it(example: Any) -> None:
+    long = "pi0_photon_pair_reconstruction_efficiency_check"
+
+    def renamed(document: dict[str, Any]) -> None:
+        document["evaluators"][long] = document["evaluators"].pop("pi0")
+
+    def measured(document: dict[str, Any]) -> None:
+        document["objectives"][0]["evaluator"] = long
+
+    out = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("k4opt.optimization._outline.width", lambda stream: 60)
+        render_outline(example(change=renamed, levels=measured), 8, out, title="study")
+    lines = [line.rstrip() for line in out.getvalue().splitlines()]
+    assert all(len(line) <= 60 for line in lines)
+    at = lines.index("├── simulation")
+    assert lines[at + 1 : at + 3] == ["│     ddsim · 16×", "│     changes with ECAL cell size"]
+    assert f"└── {long}" in lines
+    assert "      pfo_pi0.py:PfoPi0 · 48×" in lines
+
+
+def test_a_stack_of_samples_of_other_event_counts_says_how_they_are_made(tmp_path: Path) -> None:
+    lines = pictured(bindings(tmp_path, events={"gamma_10gev": 1000, "gamma_50gev": 500}), 4)
+    assert "10 GeV γ, 50 GeV γ · 1,000 events, 500 events · energy: 10 GeV, 50 GeV" in lines
+    assert any(line.startswith("├── simulation ddsim 4× each") for line in lines)
+    assert "simulation 8× (6,000 events) · calo.photon 8×" in lines
+
+
+def test_samples_of_simulations_in_files_say_so(tmp_path: Path) -> None:
+    def simulated_before(document: dict[str, Any]) -> None:
+        del document["parameters"]["range_cut"], document["parameters"]["ecal_cell_size"]
+        for sample in document["samples"].values():  # the shared stages, as each sample's
+            del sample["generation"]
+            sample["simulation"] = {"file": "sim.edm4hep.root"}
+
+    def threshold(document: dict[str, Any]) -> None:
+        document["parameters"] = {"cell_threshold": document["parameters"]["cell_threshold"]}
+
+    (tmp_path / "sim.edm4hep.root").touch()
+    study = bindings(tmp_path, threshold, simulated_before, seed=None, events={})
+    lines = pictured(study, 4)
+    assert "10 GeV γ, 50 GeV γ · events of a file" in lines
+    assert "├── simulation file sim.edm4hep.root" in lines

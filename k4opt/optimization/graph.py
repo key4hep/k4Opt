@@ -27,6 +27,7 @@ box, each task in it standing for that task of every sample, unless the stack is
 
 from __future__ import annotations
 
+import re
 import statistics
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -177,6 +178,7 @@ def study_graph(
     trials: int | None = None,
     stack: bool = True,
     expanded: Collection[str] = (),
+    every_level: bool = False,
 ) -> TaskGraph:
     """The tasks of a candidate of ``study`` at its ``level``, judged by that level's criteria, the
     parameters it is given one value of (``fixed``: a level below the top is, by the trial it
@@ -184,12 +186,29 @@ def study_graph(
     evaluated as. What a run recorded, if any: the ``times`` of each stage by its label and the
     trial it ran for, the trials each diagnostic did not succeed in (``failures``), how many trials
     have a record (``recorded``) and how many ran (``trials``). Samples alike are stacked unless
-    ``stack`` is false or the stack's key (its first sample's name) is in ``expanded``."""
+    ``stack`` is false or the stack's key (its first sample's name) is in ``expanded``. With
+    ``every_level``, what the levels below ``level`` need is drawn too: a task one of them
+    requires is required, and the objective each judges by is drawn under the evaluation that
+    measures it."""
     spec = study.problem
     fixed = {} if fixed is None else fixed
     times = {} if times is None else times
     failures = {} if failures is None else failures
     plan = judged_plan(spec, study.judging(level))
+    below = range(level + 1, study.depth + 1) if every_level else range(0)
+    needed = {
+        task.id.label
+        for at in below
+        for task in judged_plan(spec, study.judging(at)).tasks
+        if task.required
+    }
+    if needed:
+        plan = Plan(
+            tuple(
+                replace(task, required=True) if task.id.label in needed else task
+                for task in plan.tasks
+            )
+        )
     called = names(spec, study.all_objectives, study.constraints)
     sets: dict[TaskId, list[tuple[str, str]]] = {}  # (what, parameter name) by task
     edges: list[GraphEdge] = []
@@ -225,6 +244,10 @@ def study_graph(
     measured: list[Objective | Constraint] = (
         [] if criteria is None else [*criteria.objectives, *criteria.constraints]
     )
+    for at in below:
+        objective = study.levels[at].objective
+        if objective is not None and all(objective.label != item.label for item in measured):
+            measured.append(objective)
     # in its sample's box a measurement is called by its title or metric alone, the box saying
     # the sample, unless another of its kind in that box is called alike
     alike = Counter((type(item), item.sample, item.title or item.metric) for item in measured)
@@ -641,6 +664,7 @@ def _short(value: Json) -> str:
 
 
 _MEASURED = ("objective", "constraint")
+_EVENTS = re.compile(r" · \d+ events$")
 
 
 def _stacked(graph: TaskGraph, expanded: Collection[str]) -> TaskGraph:
@@ -727,7 +751,9 @@ def _merge(
     between them (each sample's own seed, its number of events) with the value of each sample;
     each trial's mean time over the samples whose stage ran in it (another may have reused an
     output) and every trial one of them did not succeed in."""
-    details = tuple(d for d in node.details if all(d in other.details for other in group))
+    details = tuple(
+        shared for detail in node.details if (shared := _shared(detail, group)) is not None
+    )
     facts: list[tuple[str, str]] = [("samples", ", ".join(members))]
     for name, value in node.facts:
         if name in ("task", "directory"):
@@ -759,6 +785,20 @@ def _merge(
         failed=failed,
         samples=tuple(members),
     )
+
+
+def _shared(detail: str, group: Sequence[GraphNode]) -> str | None:
+    """``detail`` if every node of ``group`` has it; how a stage is made without its events
+    (``ddsim``) if they differ only by those (``ddsim · 1000 events``, ``ddsim · 500 events``),
+    which the stack's box says of each sample; else ``None``."""
+    if all(detail in other.details for other in group):
+        return detail
+    made = _EVENTS.sub("", detail)
+    if made != detail and all(
+        any(_EVENTS.sub("", each) == made for each in other.details) for other in group
+    ):
+        return made
+    return None
 
 
 def _names(members: Sequence[str], shown: int = 4) -> str:
