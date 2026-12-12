@@ -309,6 +309,12 @@ def platform_requirement() -> str | None:
     return f'(Arch == "{arch}") && (OpSysMajorVer == {major})'
 
 
+def _batch_name(name: str) -> str:
+    """``name`` as a batch name ``condor_q`` shows: ``k4opt-`` and its letters, digits, ``.``,
+    ``_`` and ``-``, the rest ``_``, at most 64 characters."""
+    return "k4opt-" + re.sub(r"[^A-Za-z0-9._-]", "_", name)[:58]
+
+
 def _tag(value: str) -> str:
     if not _TAG.fullmatch(value):
         raise ValueError(f"{value!r} is no tag k4opt gives a job")
@@ -328,8 +334,11 @@ class HTCondorJobs:
 
     name = "htcondor"
 
-    def __init__(self, settings: HTCondorSettings) -> None:
+    def __init__(self, settings: HTCondorSettings, name: str | None = None) -> None:
+        """Jobs submitted with ``settings``; ``name`` is what ``condor_q`` shows them under (its
+        batch name), so that a person sees the jobs of a study as one line."""
         self.settings = settings
+        self.batch_name = None if name is None else _batch_name(name)
         self._user = _user()
         self._schedd: str | None = settings.schedd  # once the first helper said it
         self._helper: subprocess.Popen[bytes] | None = None
@@ -428,6 +437,8 @@ class HTCondorJobs:
             "MY.K4OptTask": quoted(_tag(tags.task)),
             "MY.K4OptAttempt": quoted(attempt),
         }
+        if self.batch_name is not None:  # one line in condor_q for all of them, with counts
+            description["batch_name"] = self.batch_name
         if isinstance(settings.same_platform, str):
             # where the stack this machine set up is the one it sets up: another system's
             # machines would set up other software, and every job there would be refused

@@ -488,9 +488,15 @@ def resolve(
     return batch_of(profile, capacity)
 
 
-def batch_of(profile: Profile, capacity: int, launch: Mapping[str, Any] | None = None) -> Batch:
+def batch_of(
+    profile: Profile,
+    capacity: int,
+    launch: Mapping[str, Any] | None = None,
+    name: str | None = None,
+) -> Batch:
     """The batch of ``capacity`` jobs at once of the :attr:`~Profile.complete` batch profile
-    ``profile``; ``launch`` is what a command line settled to make it, which a study keeps."""
+    ``profile``; ``launch`` is what a command line settled to make it, which a study keeps, and
+    ``name`` what the batch system shows its jobs under (the study's output, by its name)."""
     from k4opt.execution.batch.htcondor import HTCondorJobs, HTCondorSettings
 
     assert profile.htcondor is not None
@@ -508,7 +514,7 @@ def batch_of(profile: Profile, capacity: int, launch: Mapping[str, Any] | None =
             overrun=timing.overrun,
         )
     return Batch(
-        HTCondorJobs(HTCondorSettings(**settings)),
+        HTCondorJobs(HTCondorSettings(**settings), name),
         profile.recipe,
         capacity,
         profile.directory,

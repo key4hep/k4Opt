@@ -210,6 +210,39 @@ def test_the_bar_fits_the_terminal_and_keeps_its_width_as_parts_come_and_go() ->
     assert narrow[1:] == ["20%", "6/30", "trials", "~1:59:36", "left"]  # no room for a bar
 
 
+def test_what_is_waited_for_is_one_line_under_the_bar_then_done_above_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # each step said where it is, how far it got and for how long, redrawn in place; done once
+    # the next starts or the work does; the jobs, by state, once they run
+    from k4opt.execution import Activity, StageCount
+
+    monkeypatch.setenv("COLUMNS", "200")
+    clock, out = Clock(), Terminal()
+    with Progress(
+        1, out, out, bar=True, color=False, interval=3600, clock=clock,
+        noun=("candidate", "candidates"),
+    ) as shown:  # fmt: skip
+        shown.status("opening the study: its problem, its geometry")
+        clock.now = 4.0
+        shown.status("checking where jobs run: job 1.0, queued 0:00")
+        clock.now = 30.0
+        shown.status("checking where jobs run: job 1.0, running 3:30")
+        assert screen(out.getvalue())[-1] == (
+            "  … checking where jobs run  job 1.0, running 3:30  0:26"
+        )
+        clock.now = 250.0
+        jobs = {"queued": 1, "running": 8, "held": 0}
+        stage = StageCount("simulation", 0, 9, running=8, queued=1)
+        shown.activity(Activity(1, 9, 100, jobs, (stage,)))
+        drawn = screen(out.getvalue())
+        assert drawn[:2] == ["  ✔ opening the study  0:04", "  ✔ checking where jobs run  4:06"]
+        assert "0/1 candidate" in drawn[2] and "jobs: 1 queued, 8 running" in drawn[2]
+        assert drawn[3] == "  simulation 0/9 (8 running, 1 queued)"
+        shown.finished()
+    assert "100%  1/1 candidate" in screen(out.getvalue())[2]
+
+
 def test_the_bar_is_left_marked_when_the_study_ends_and_lines_go_above_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -220,7 +253,7 @@ def test_the_bar_is_left_marked_when_the_study_ends_and_lines_go_above_it(
         shown.trial(trial(0))
         shown.trial(trial(1, "failed", message="no"))
     lines = screen(out.getvalue())
-    assert lines[0] == "k4opt: warning: careful"
+    assert lines[0] == "  ! careful"
     assert lines[1].startswith("trial 0:") and lines[2].startswith("trial 1:")
     assert lines[3].startswith("✔ ━━━") and "100%  2/2 trials" in lines[3]
     assert "left" not in lines[3] and "1 feasible  1 failed" in lines[3] and lines[4] == ""
@@ -290,7 +323,7 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
     argv += ["--resume"]
     code = main([*argv, "--output", str(tmp_path / "none")], stdout=out, stderr=err)
     assert code == 1 and "no study to resume" in err.getvalue()
-    assert screen(out.getvalue()) == [""]
+    assert not any(screen(out.getvalue()))  # nothing left of the bar
 
     monkeypatch.setenv("NO_COLOR", "1")
     code, text = optimize("plain")

@@ -23,6 +23,7 @@ from types import FrameType
 
 from k4opt.evaluation import Scalar
 from k4opt.execution import (
+    Activity,
     EvaluationSession,
     Implementations,
     Rejected,
@@ -204,6 +205,7 @@ def evaluate(
     observe: Observation = "files",
     warn: Callable[[str], None] | None = None,
     status: Callable[[str], None] | None = None,
+    activity: Callable[[Activity], None] | None = None,
 ) -> RunOutcome | Rejected:
     """Evaluate the one candidate of ``study`` (:func:`candidate_of`) into ``output``, which
     must not exist, with the study's statistics; an evaluator's ``check`` may reject it instead
@@ -245,4 +247,6 @@ def evaluate(
                     status=status,
                 )
             )
-        return session.evaluate(checked, output, study.statistics, replicate=replicate)
+        return session.evaluate(
+            checked, output, study.statistics, replicate=replicate, activity=activity
+        )

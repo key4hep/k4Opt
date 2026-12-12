@@ -61,7 +61,7 @@ from k4opt.optimization._spec import StudySpec
 from k4opt.problem import read_problem
 from k4opt.problem.candidate import parse_candidate
 from k4opt.program import OBSERVATIONS
-from k4opt.terminal import Steps, color, interactive, printable
+from k4opt.terminal import color, interactive, printable
 
 
 def _trials(parser: argparse.ArgumentParser) -> None:
@@ -470,9 +470,12 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             return 1
         render_preview(shown, out)
         return 0
-    steps = Steps(err)  # what is waited for, where a person watches; a log holds what was done
+    # what is waited for and what runs, where a person watches; a log holds what was done
+    progress = Progress(
+        1, out, err, bar=interactive(out), color=color(out), noun=("candidate", "candidates")
+    )
     try:
-        try:
+        with progress:
             outcome = evaluate(
                 study,
                 args.output,
@@ -482,14 +485,12 @@ def cmd_evaluate(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 workers=where,
                 reuse=args.reuse,
                 observe=args.observe or "files",
-                warn=steps.warn,
-                status=steps if interactive(err) else None,
+                warn=progress.warning,
+                status=progress.status,
+                activity=progress.activity,
                 replicate=args.replicate,
             )
-        except BaseException:
-            steps.done(ok=False)
-            raise
-        steps.done()
+            progress.finished()
     except KeyboardInterrupt:
         print(f"k4opt: interrupted; {args.output} holds no record of the candidate", file=err)
         return 1

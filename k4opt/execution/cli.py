@@ -130,7 +130,8 @@ def placed(
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
             local: Workers = launch[_placement.LOCAL]["workers"]
             return local
-        return batch_of(profile, args.jobs or int(launch["jobs"]), launch)
+        name = Path(args.output).name if getattr(args, "output", None) else None
+        return batch_of(profile, args.jobs or int(launch["jobs"]), launch, name)
     profile = profile_named(args.on)
     if not profile.batch:
         for given, name in ((runtime, "--runtime"), (memory, "--memory")):
@@ -224,7 +225,8 @@ def placed(
     here, there = _run_from(copy, output, unreachable)
     _started(steps, profile, there)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
-    return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+    # under its recipe already: as it was settled
+    return batch_of(profile, capacity, launch, output.name)
 
 
 def _started(steps: Steps, profile: Any, cwd: Path) -> None:

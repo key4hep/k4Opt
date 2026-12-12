@@ -867,10 +867,11 @@ class EvaluationSession:
         run: Mapping[str, Json] | None = None,
         replicate: int = 0,
         judging: Judging | None = None,
+        activity: Callable[[Activity], None] | None = None,
     ) -> RunOutcome | Rejected:
         """Evaluate ``candidate`` into the new directory ``output`` with ``statistics`` and write
         its summary there; :class:`Rejected`, with nothing created, if an evaluator's ``check``
-        rejects it.
+        rejects it. ``activity`` is told what runs, as :meth:`evaluate_each` tells it.
 
         ``candidate`` maps the name of each parameter to its value. ``statistics`` say how many
         events of each sample it is evaluated on and the seed every stage's derives from
@@ -893,7 +894,7 @@ class EvaluationSession:
         say which files or code the candidate was evaluated with.
         """
         request = RunRequest(candidate, output, statistics, run, replicate, judging)
-        with self.evaluate_each([request]) as evaluations:
+        with self.evaluate_each([request], activity=activity) as evaluations:
             for _, result in evaluations:
                 if isinstance(result, Exception):
                     raise result

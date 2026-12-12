@@ -76,6 +76,13 @@ def test_a_job_is_described_for_a_shared_filesystem_with_its_tags_and_resources(
     assert described["log"] == str(logs / f"{TAGS.attempt}.log")
     assert described["initialdir"] == str(logs)
     assert not any(key.startswith("max_retries") for key in described)
+    assert "batch_name" not in described  # no study named it
+
+
+def test_the_jobs_of_a_study_are_one_line_in_condor_q(tmp_path: Path, jobs: HTCondorJobs) -> None:
+    # each job used to be a batch of its own in condor_q: a line each, none saying whose
+    named = HTCondorJobs(HTCondorSettings(tmp_path / "ops"), "ecal smoke/2026")
+    assert named.description(request(tmp_path))["batch_name"] == "k4opt-ecal_smoke_2026"
 
 
 def test_the_command_the_batch_backend_submits_can_be_described(

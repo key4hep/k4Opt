@@ -205,6 +205,7 @@ def evaluate(
     observe: Observation = "files",
     warn: Callable[[str], None] | None = None,
     status: Callable[[str], None] | None = None,
+    activity: Callable[[Activity], None] | None = None,
 ) -> RunOutcome | Rejected:
     """Evaluate the one candidate of ``study``, a study that searches nothing (no
     ``optimization``), into ``output``, which must not exist: ``k4opt evaluate``.
@@ -221,7 +222,8 @@ def evaluate(
     :meth:`~k4opt.execution.EvaluationSession.open` (``on`` and ``jobs`` as for
     :func:`optimize`), ``reuse`` the runs and studies whose stages a
     stage with the same signature reuses. ``warn`` is called with each warning, ``status`` with
-    what is waited for before the candidate runs on a batch system. An evaluator's
+    what is waited for before the candidate runs on a batch system, ``activity`` with what runs
+    (:class:`~k4opt.execution.Activity`) whenever that changes. An evaluator's
     ``check`` may reject the candidate (:class:`~k4opt.execution.Rejected`, nothing created).
     Raises :class:`OptimizationError` for a study that searches something, and a
     :class:`~k4opt.errors.K4OptError` for an invalid study, problem, candidate or evaluator,
@@ -240,6 +242,7 @@ def evaluate(
         observe=observe,
         warn=warn,
         status=status,
+        activity=activity,
     )
 
 
