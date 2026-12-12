@@ -46,7 +46,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from math import prod
-from typing import TextIO
+from typing import Any, TextIO
 
 from rich.console import Console, Group, RenderableType
 from rich.rule import Rule
@@ -56,7 +56,7 @@ from rich.tree import Tree
 
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._spec import GRID, StrategySpec, StudySpec
-from k4opt.optimization.graph import GraphNode, TaskGraph, _bounds, study_graph
+from k4opt.optimization.graph import GraphNode, TaskGraph, _bounds, _number, study_graph
 from k4opt.problem.models import Parameter, ProblemSpec
 from k4opt.problem.names import Names, names
 from k4opt.problem.plan import Kind, TaskId, judged_plan
@@ -68,6 +68,7 @@ PARAMETER, SAMPLE, EVALUATOR, MEASURED = "blue", "magenta", "cyan", "dark_orange
 UP, DOWN, HEADING, QUIET = "green", "red", "bold", "dim"
 GUIDE = 4  # columns a level of a tree takes (``├── ``)
 _GAP = 3  # columns between two columns of the parameters
+_NARROWEST_VALUE = 16  # columns of what a parameter takes, at least, to be shown beside its name
 LONGEST_DETAIL = 30  # columns of how a task is made, at most: the rest is cut short
 _EVENTS = re.compile(r" · \d+ events$")
 
@@ -80,10 +81,6 @@ def _listed(items: Iterable[str]) -> str:
 
 def _trials(count: int) -> str:
     return f"{count} trial" if count == 1 else f"{count} trials"
-
-
-def _number(value: object) -> str:
-    return f"{value:g}" if isinstance(value, float) else str(value)
 
 
 # --- what runs, how often --------------------------------------------------------------------
@@ -291,7 +288,7 @@ def _value(study: StudySpec, parameter: Parameter, *, optimizes: bool) -> Text:
             return _text(" · ".join(map(_number, domain.values)) + unit)
         if domain.range is not None:
             low, high = domain.range
-            return _text(f"{low:g} – {high:g}{unit}")
+            return _text(f"{_number(low)} – {_number(high)}{unit}")
         return _text(f"any {parameter.kind}{unit}")
     if parameter.geometry_default:
         return _text("= the geometry's value", (" (default)", QUIET))
@@ -314,9 +311,10 @@ def _problem_value(parameter: Parameter) -> Text:
 
 def _parameters(
     spec: ProblemSpec, graph: TaskGraph, called: Names, values: Mapping[str, Text], room: int
-) -> Table:
+) -> RenderableType:
     """Each parameter, what it takes and what it sets, in problem order: what it sets beside it,
-    or on a line of its own under it if the ``room`` (columns) has none for it beside."""
+    or on a line of its own under it if the ``room`` (columns) has none for it beside; if a name
+    leaves no room for what it takes either, both under the name."""
     titles = {node.id: node.title for node in graph.nodes}
     boxes = len(graph.samples)
     rows = []
@@ -336,6 +334,19 @@ def _parameters(
         )
     widest = [max((row[at].cell_len for row in rows), default=0) for at in range(3)]
     beside = sum(widest) + 2 * _GAP <= room
+    if widest[0] + _GAP + min(widest[1], _NARROWEST_VALUE) > room:
+        # a name leaves no room beside it: each parameter's name, then under it, indented, what
+        # it takes and what it sets
+        lines: list[RenderableType] = []
+        for name, value, said in rows:
+            under = Table.grid()
+            under.add_column(width=2)
+            under.add_column(overflow="fold")
+            under.add_row(Text(), value)
+            if said:
+                under.add_row(Text(), said)
+            lines += [name, under]
+        return Group(*lines)
     table = Table.grid(padding=(0, _GAP))
     table.add_column(no_wrap=True)
     table.add_column(overflow="fold")
@@ -462,18 +473,23 @@ def _candidate(
         detail_width = detail_width if detail_width >= 8 else 0
 
     def columns(depth: int, name: Text, detail: Text, count: Text, varies: Text | None) -> Table:
-        grid = Table.grid(padding=(0, 2))
+        # no padding, but columns of 2 between the others: Rich 13 and 14.0 add a column's
+        # padding to its width, Rich 15 counts it in
+        grid = Table.grid()
         grid.add_column(width=names_width - GUIDE * depth, no_wrap=True)
         cells: list[RenderableType] = [name]
+
+        def add(cell: Text, **column: Any) -> None:
+            grid.add_column(width=2)
+            grid.add_column(**column)
+            cells.extend((Text(), cell))
+
         if detail_width:
-            grid.add_column(width=detail_width, no_wrap=True, overflow="ellipsis")
-            cells.append(detail)
+            add(detail, width=detail_width, no_wrap=True, overflow="ellipsis")
         if count_width:
-            grid.add_column(width=count_width, justify="right", no_wrap=True)
-            cells.append(count)
+            add(count, width=count_width, justify="right", no_wrap=True)
         if varies is not None:
-            grid.add_column(overflow="fold")
-            cells.append(varies)
+            add(varies, overflow="fold")
         grid.add_row(*cells)
         return grid
 
@@ -494,6 +510,24 @@ def _candidate(
         header = columns(0, Text(), Text(), _text(("runs", QUIET)), said)
         root.children.insert(0, Tree(header))
     return root
+
+
+def _unevenly_run(graph: TaskGraph, costs: Mapping[str, int]) -> list[str]:
+    """The stacks of ``graph`` (by key) whose samples run a task of theirs a different number of
+    times, which one count cannot say for all: in a nested study, levels that judge by different
+    samples evaluate them a different number of times."""
+    uneven = []
+    for key, box in graph.samples.items():
+        tasks = [
+            node.group.partition(":")[2]
+            for node in graph.nodes
+            if node.sample == key and node.samples and node.group is not None
+        ]
+        if any(
+            len({costs.get(f"{member}/{task}") for member in box.members}) > 1 for task in tasks
+        ):
+            uneven.append(key)
+    return uneven
 
 
 def _sample(study: StudySpec, title: str, lines: Sequence[str], members: Sequence[str]) -> Text:
@@ -573,8 +607,11 @@ def render_outline(
     console = _console(out, color)
     spec = study.problem
     called = names(spec, study.all_objectives, study.constraints)
-    graph = study_graph(study)
     costs = {task.label: count for task, count in level_costs(study, trials).items()}
+    graph = study_graph(study)
+    apart = _unevenly_run(graph, costs)
+    if apart:
+        graph = study_graph(study, expanded=apart)
     seed = study.statistics.seed
     each = _heading("Each candidate", *(() if seed is None else (f"evaluation seed {seed}",)))
     values = {p.name: _value(study, p, optimizes=True) for p in spec.parameters}

@@ -21,8 +21,8 @@ Of a study, each node also holds the recorded times of its stage, one per trial 
 and the trials it did not succeed in as a diagnostic.
 
 Samples alike but for the options of their stages (an energy scan: the same stages, evaluators
-and objectives, each sample another energy) are **stacked**: drawn as one box, each task in it
-standing for that task of every sample, unless the stack is ``expanded``.
+and objectives, going the same way, each sample another energy) are **stacked**: drawn as one
+box, each task in it standing for that task of every sample, unless the stack is ``expanded``.
 """
 
 from __future__ import annotations
@@ -393,14 +393,14 @@ def _measured(item: Objective | Constraint, alike: bool) -> GraphNode:
         )
     facts = [("constraint", item.label)]
     facts += [
-        (bound, f"{getattr(item, bound):g}")
+        (bound, _number(getattr(item, bound)))
         for bound in ("min", "max")
         if getattr(item, bound) is not None
     ]
     if item.unit:
         facts.append(("unit", item.unit))
     if item.scale is not None:
-        facts.append(("scale", f"{item.scale:g}"))
+        facts.append(("scale", _number(item.scale)))
     return GraphNode(
         f"constraint:{item.label}",
         "constraint",
@@ -593,22 +593,32 @@ def _domain(parameter: Parameter, domain: Domain | None, *, short: bool = True) 
     unit = f" {parameter.unit}" if parameter.unit else ""
     values_of = parameter.choices if domain is None else domain.values
     if values_of is not None:
-        values = ", ".join(map(str, values_of))
+        values = ", ".join(map(_number, values_of))
         return (_short(values) if short else values) + unit
     if domain is None or domain.range is None:
         return f"any {parameter.kind}{unit}"
     low, high = domain.range
-    return f"[{low:g}, {high:g}]{unit}"
+    return f"[{_number(low)}, {_number(high)}]{unit}"
+
+
+def _number(value: object) -> str:
+    """A number as short as it is written (``10``, ``2.5``, ``1e-05``), but never shorter than
+    it takes to tell it from another: ``5.123456``, not ``5.12346``."""
+    if not isinstance(value, float):
+        return str(value)
+    short = f"{value:g}"
+    return short if float(short) == value else repr(value)
 
 
 def _bounds(constraint: Constraint) -> str:
     unit = f" {constraint.unit}" if constraint.unit and constraint.unit != "1" else ""
+    low, high = _number(constraint.min), _number(constraint.max)
     if constraint.min is not None and constraint.max is not None:
-        return f"{constraint.min:g} ≤ value ≤ {constraint.max:g}{unit}"
+        return f"{low} ≤ value ≤ {high}{unit}"
     if constraint.min is not None:
-        return f"≥ {constraint.min:g}{unit}"
+        return f"≥ {low}{unit}"
     assert constraint.max is not None
-    return f"≤ {constraint.max:g}{unit}"
+    return f"≤ {high}{unit}"
 
 
 def _value(value: Json) -> str:
@@ -619,9 +629,7 @@ def _value(value: Json) -> str:
         return "{" + ", ".join(f"{key}: {_value(item)}" for key, item in value.items()) + "}"
     if isinstance(value, Sequence) and not isinstance(value, str):
         return "[" + ", ".join(_value(item) for item in value) + "]"
-    if isinstance(value, float):
-        return f"{value:g}"
-    return str(value)
+    return _number(value)
 
 
 def _short(value: Json) -> str:
@@ -691,9 +699,13 @@ def _stacked(graph: TaskGraph, expanded: Collection[str]) -> TaskGraph:
 
 def _signature(graph: TaskGraph, sample: str, nodes: Sequence[GraphNode]) -> object:
     """What ``sample`` is but for its name and its details: its nodes by group (and title: alike
-    samples' objectives are titled alike), and its edges with each of its nodes named by group."""
+    samples' objectives are titled alike, and go the same way; their limits have the same
+    bounds), and its edges with each of its nodes named by group."""
     groups = {node.id: node.group for node in nodes}
-    kinds = sorted((n.group or "", n.title, n.required, n.given) for n in nodes)
+    kinds = sorted(
+        (n.group or "", n.title, n.required, n.given, n.details[0] if n.kind in _MEASURED else "")
+        for n in nodes
+    )
 
     def named(id: str) -> str:
         group = groups.get(id)

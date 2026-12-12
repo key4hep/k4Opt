@@ -245,6 +245,87 @@ def test_what_a_problem_says_is_escaped(example: Any) -> None:
     assert "cell[bold]" in out.getvalue()  # text, never markup
 
 
+def test_values_apart_are_shown_apart(example: Any) -> None:
+    def close(document: dict[str, Any]) -> None:
+        document["inner"]["parameters"]["ecal_mip_threshold"]["values"] = [5.123456, 5.123457]
+
+    lines = pictured(example(levels=close), 2)
+    assert any(
+        line.startswith("Pandora ECAL hit threshold 5.123456 · 5.123457 →") for line in lines
+    )
+
+
+def test_a_long_name_puts_what_a_parameter_takes_under_it(example: Any) -> None:
+    def long(document: dict[str, Any]) -> None:
+        document["parameters"]["ecal_cell_size"]["title"] = "E" * 59
+
+    out = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("k4opt.optimization._outline.width", lambda stream: 60)
+        render_outline(example(change=long), 8, out, title="study")
+    lines = [line.rstrip() for line in out.getvalue().splitlines()]
+    at = lines.index("E" * 59)
+    assert lines[at + 1 : at + 3] == [
+        "  2.5 – 10 mm",
+        "  → geometry ECal_cell_size, readout cell_size",
+    ]
+
+
+def bindings(tmp_path: Path, optimization: Change) -> StudySpec:
+    """The example study of two photon samples alike, its optimization changed by
+    ``optimization``."""
+    problem = read_problem(WORKSPACE / "problems" / "cld-ecal-bindings.yaml").to_dict()
+    written = yaml.safe_load((WORKSPACE / "studies" / "cld-ecal-bindings.yaml").read_text())
+    optimization(written["optimization"])
+    return study_beside(
+        tmp_path, problem, written["optimization"], seed=written["seed"], events=written["events"]
+    )
+
+
+def test_samples_alike_run_unevenly_are_each_shown_with_their_counts(tmp_path: Path) -> None:
+    def each_level_by_one(document: dict[str, Any]) -> None:
+        document["parameters"] = {"ecal_cell_size": {"range": [2.5, 20.0]}}
+        document["inner"] = {  # tuned by the 10 GeV photons, the level below by the 50 GeV ones
+            "parameters": {"cell_threshold": {"values": [50.0, 100.0]}},
+            "objective": dict(document["objectives"][0]),
+            "strategy": {"name": "grid"},
+            "inner": {
+                "parameters": {"range_cut": {"values": [0.5, 0.7, 0.9]}},
+                "objective": dict(document["objectives"][1]),
+                "strategy": {"name": "grid"},
+            },
+        }
+
+    lines = pictured(bindings(tmp_path, each_level_by_one), 4)
+    start = lines.index("Each candidate · evaluation seed 42")
+    changes = "Cell threshold, ECAL cell size, Range cut"
+    assert lines[start + 3 : start + 13] == [
+        "10 GeV γ · 1,000 events",
+        "├── generation gun, run by ddsim",
+        "├── simulation ddsim 12× ECAL cell size, Range cut",
+        f"└── calo.photon calo_photon.py:CaloPhoton 12× {changes}",
+        "└── ▼ Angular residual",
+        "50 GeV γ · 1,000 events",
+        "├── generation gun, run by ddsim",
+        "├── simulation ddsim 28× ECAL cell size, Range cut",
+        f"└── calo.photon calo_photon.py:CaloPhoton 28× {changes}",
+        "└── ▼ Angular residual",
+    ]
+    assert "simulation 40× (40,000 events) · calo.photon 40×" in lines  # their sum
+
+
+def test_samples_whose_objectives_go_opposite_ways_each_say_their_own(tmp_path: Path) -> None:
+    def opposite(document: dict[str, Any]) -> None:
+        document["objectives"][1]["direction"] = "maximize"
+
+    lines = pictured(bindings(tmp_path, opposite), 4)
+    assert "10 GeV γ · 1,000 events" in lines and "50 GeV γ · 1,000 events" in lines
+    assert [line for line in lines if "Angular residual" in line][-2:] == [
+        "└── ▼ Angular residual",
+        "└── ▲ Angular residual",
+    ]
+
+
 def command(*argv: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     code = main(list(argv), stdout=out, stderr=err)

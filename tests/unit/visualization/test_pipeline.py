@@ -243,6 +243,13 @@ def test_samples_whose_objectives_are_titled_otherwise_are_not_stacked() -> None
     assert graph.node(f"objective:gamma_10gev/{RESIDUAL}").title == "Residual at 10 GeV"
 
 
+def test_samples_whose_objectives_go_opposite_ways_are_not_stacked() -> None:
+    optimization = example_optimization("cld-ecal-bindings")
+    optimization["objectives"][1]["direction"] = "maximize"
+    graph = task_graph(studied("cld-ecal-bindings", None, optimization))
+    assert [box.is_stack for box in graph.samples.values()] == [False, False]
+
+
 def test_a_stage_shows_how_it_is_made_and_what_tells_the_samples_apart() -> None:
     graph = task_graph(parse_problem(example()))
     generation = graph.node("pi0_50gev/generation")
