@@ -329,7 +329,7 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
     # no stack to set up here: what it would derive from where it runs is tested on its own
-    monkeypatch.setattr(_placement, "with_context", lambda lines, scratch: tuple(lines))
+    monkeypatch.setattr(_placement, "with_context", lambda lines, scratch, cwd: tuple(lines))
     monkeypatch.setattr(
         _snapshot, "python_files", lambda: {"k4opt/__init__.py": Path(_snapshot.__file__)}
     )

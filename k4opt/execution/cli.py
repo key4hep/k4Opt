@@ -201,9 +201,10 @@ def placed(
         )
         # what the environment derives from where it runs: found here, left out everywhere
         say(err, "checking the environment the jobs will set up (set up twice, from two homes)")
-        profile = replace(
-            profile, environment=_placement.with_context(profile.environment, profile.directory)
+        environment = _placement.with_context(
+            profile.environment, profile.directory, cwd=_run_from(copy, output, unreachable)[1]
         )
+        profile = replace(profile, environment=environment)
     unseen = unreachable([profile.directory])
     if unseen:
         raise RunError("; ".join(unseen))
@@ -211,12 +212,23 @@ def placed(
     print(f"\n{shown}\n", file=err)
     launch = _placement.launch_of(profile, capacity, copy)
     path = _placement.write_launch(launch, profile.directory)
+    here, there = _run_from(copy, output, unreachable)
+    _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
+    return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+
+
+def _run_from(
+    copy: Any, output: Path, unreachable: Callable[[Sequence[Path]], list[str]]
+) -> tuple[Path, Path]:
+    """The working directory the command was given in, and the one it runs in under its recipe,
+    as its jobs do: the same place in the ``copy`` of the workspace, if one was made."""
+    from k4opt.execution import _placement
+
     here = Path.cwd()
     there = _placement.moved(here, copy)
     if there == here and unreachable([here]):
         there = output.parent  # given from outside the workspace: nothing is read from here
-    _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
-    return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+    return here, there
 
 
 def say(err: TextIO, message: str) -> None:

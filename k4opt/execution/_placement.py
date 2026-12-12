@@ -287,14 +287,15 @@ def _no_ticket() -> bool:
 # --- what the environment derives from where it runs
 
 
-def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
+def context_variables(lines: Sequence[str], scratch: Path, *, cwd: Path) -> list[str]:
     """The variables whose value the environment ``lines`` sets up from where it runs: those that
-    differ when it is set up twice, from another ``HOME``, temporary directory and working
-    directory (each a new directory below ``scratch``). A job runs where those differ from the
-    coordinator's (its own scratch directory, the home of the batch system's machines), and a
-    setup that reads them (the Key4hep stack sets ``JULIA_PROJECT=$HOME/...``) would set up, by
-    their value alone, what would refuse every job. Raises :class:`RunError` if ``lines`` fail,
-    or if one of them is not known to leave what a study computes as it is
+    differ when it is set up twice in the working directory ``cwd``, where the command and its
+    jobs set it up (a relative path of a line is read from there), from another ``HOME`` and
+    temporary directory (each a new directory below ``scratch``). A job runs where those differ
+    from the coordinator's (its own scratch directory, the home of the batch system's machines),
+    and a setup that reads them (the Key4hep stack sets ``JULIA_PROJECT=$HOME/...``) would set
+    up, by their value alone, what would refuse every job. Raises :class:`RunError` if
+    ``lines`` fail, or if one of them is not known to leave what a study computes as it is
     (:data:`~k4opt.software.identity.CONTEXTUAL`): left out, it would not be compared."""
     from k4opt.software.identity import CONTEXTUAL, compared_variables
     from k4opt.software.recipe import Recipe, launcher
@@ -303,7 +304,7 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
     found: list[dict[str, str]] = []
     for side in ("a", "b"):
         place = scratch / f"context-{side}-{secrets.token_hex(4)}"
-        for directory in ("home", "tmp", "cwd"):
+        for directory in ("home", "tmp"):
             (place / directory).mkdir(parents=True)
         env = {
             **{name: value for name, value in os.environ.items() if name != "HOME"},
@@ -312,7 +313,7 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
         }
         try:
             done = subprocess.run(
-                launcher(recipe, place / "cwd", ["/usr/bin/env", "-0"]),
+                launcher(recipe, cwd, ["/usr/bin/env", "-0"]),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -336,21 +337,23 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
     unknown = [name for name in names if name not in CONTEXTUAL]
     if unknown:  # left out, what a job reads through it would be compared no more
         raise RunError(
-            f"the environment sets up {', '.join(unknown)} from where it runs (HOME, the "
-            "temporary or the working directory), so the jobs could read other code or data "
+            f"the environment sets up {', '.join(unknown)} from where it runs (HOME or the "
+            "temporary directory), so the jobs could read other code or data "
             "than this machine; set it up from absolute paths, in a profile (environment: [...])"
         )
     return names
 
 
-def with_context(lines: Sequence[str], scratch: Path) -> tuple[str, ...]:
+def with_context(lines: Sequence[str], scratch: Path, *, cwd: Path) -> tuple[str, ...]:
     """``lines`` with, at their end, the line that names the variables they derive from where
-    they run (:func:`context_variables`), if any: the coordinator and its jobs then leave the
-    same ones out of what they compare."""
+    they run (:func:`context_variables`, set up in ``cwd``), if any: the coordinator and its
+    jobs then leave the same ones out of what they compare."""
     from k4opt.software.identity import CONTEXT
 
     kept = [line for line in lines if not line.startswith(f"export {CONTEXT}=")]
-    names = context_variables(kept, scratch)  # found anew, not as an earlier finding left it
+    names = context_variables(
+        kept, scratch, cwd=cwd
+    )  # found anew, not as an earlier finding left it
     if not names:
         return tuple(kept)
     return (*kept, f"export {CONTEXT}={shlex.quote(' '.join(names))}")

@@ -620,14 +620,21 @@ def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_comp
     lines = (f"source {setup}",)
     # HOME too, where the lines do not set it: the jobs' is another (a recipe that sets it, as
     # the derived one does, makes it the same everywhere)
-    assert _placement.context_variables(lines, tmp_path / "ops") == ["HOME", "JULIA_PROJECT"]
-    made = _placement.with_context(lines, tmp_path / "ops")
+    assert _placement.context_variables(lines, tmp_path / "ops", cwd=tmp_path) == [
+        "HOME",
+        "JULIA_PROJECT",
+    ]
+    made = _placement.with_context(lines, tmp_path / "ops", cwd=tmp_path)
     assert made == (*lines, f"export {CONTEXT}='HOME JULIA_PROJECT'")
     homed = ("export HOME=/afs/someone", *lines)
-    assert _placement.context_variables(homed, tmp_path / "ops") == ["JULIA_PROJECT"]
-    assert _placement.with_context(made, tmp_path / "ops") == made  # said once, never twice
+    assert _placement.context_variables(homed, tmp_path / "ops", cwd=tmp_path) == []
+    assert (
+        _placement.with_context(made, tmp_path / "ops", cwd=tmp_path) == made
+    )  # said once, never twice
     steady = ("export HOME=/afs/someone", "export STACK_BUILD=gcc16")
-    assert _placement.with_context(steady, tmp_path / "ops") == steady  # nothing to name
+    assert (
+        _placement.with_context(steady, tmp_path / "ops", cwd=tmp_path) == steady
+    )  # nothing to name
     here = {CONTEXT: "JULIA_PROJECT", "JULIA_PROJECT": "/home/a/.julia", "STACK_BUILD": "gcc16"}
     there = {**here, "JULIA_PROJECT": "/afs/b/.julia"}
     assert compared_variables(here) == compared_variables(there) == {"STACK_BUILD": "gcc16"}
@@ -635,7 +642,13 @@ def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_comp
     other = {**there, "STACK_BUILD": "gcc15"}  # what the software is: still refused
     assert Software.now(here, site=[]).differences(Software.now(other, site=[]))
     with pytest.raises(RunError, match="cannot be set up here"):
-        _placement.context_variables(("source /nowhere/setup.sh",), tmp_path / "ops")
+        _placement.context_variables(("source /nowhere/setup.sh",), tmp_path / "ops", cwd=tmp_path)
+    # set up where the command and its jobs set it up: a relative path is read from there, and
+    # the place says nothing a job would see otherwise
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "setup.sh").write_text("export WHERE=$(pwd)\nexport STACK_BUILD=gcc16\n")
+    relative = ("export HOME=/afs/someone", "source ./setup.sh")
+    assert _placement.context_variables(relative, tmp_path / "ops", cwd=tmp_path / "work") == []
 
 
 @pytest.mark.parametrize(
@@ -644,7 +657,7 @@ def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_comp
         ("PYTHONPATH", "$TMPDIR/lib"),
         ("LD_LIBRARY_PATH", "$HOME/lib"),
         ("CALIBRATION_FILE", "$HOME/calibration.root"),
-        ("CACHE_DIR", "$(pwd)/cache"),
+        ("CACHE_DIR", "$TMPDIR/cache"),
     ],
 )
 def test_any_other_variable_set_up_from_where_it_runs_is_refused_and_always_compared(
@@ -658,7 +671,7 @@ def test_any_other_variable_set_up_from_where_it_runs_is_refused_and_always_comp
 
     lines = (f'export {name}="{value}"',)
     with pytest.raises(RunError, match=f"sets up {name} from where it runs"):
-        _placement.context_variables(lines, tmp_path / "ops")
+        _placement.context_variables(lines, tmp_path / "ops", cwd=tmp_path)
     told = {CONTEXT: f"JULIA_PROJECT {name}", name: "/home/a/x", "JULIA_PROJECT": "/home/a"}
     assert compared_variables(told) == {name: "/home/a/x"}
 

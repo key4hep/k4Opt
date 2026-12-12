@@ -312,6 +312,7 @@ def test_jobs_a_start_killed_before_it_wrote_its_id_left_are_removed_by_the_next
     # next start in the directory draws another id, and finds the first's job by what it kept
     stack.install(monkeypatch)
     probe(monkeypatch)
+    register_manager("fake", lambda where: FakeJobs(Path(where["schedd"])))
     lock = Held(tmp_path / "study")
     _schedulers.mark(lock.directory, jobs.where, "active", "killed-start")
     jobs.submit(JobRequest(_tags("killed-start"), ("/bin/sleep", "60"), tmp_path / "left.log"))
