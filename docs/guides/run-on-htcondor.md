@@ -30,6 +30,23 @@ environment's `bin` and the installers (`pip`, `setuptools`) are not copied, and
 needs a `.pth` file is refused. If your study needs them, put the virtual environment on EOS or
 AFS and set it up in a [profile](#write-a-profile).
 
+## Check your setup first
+
+Before a real study, run the small check study of k4Opt's example workspace, from a k4Opt
+checkout. It takes every step a study takes on HTCondor (the copy of the code, the job that
+checks where jobs run, the geometry and the simulations as jobs, the results back) on three CLD
+ECAL cell sizes with 50 photons each:
+
+```bash
+kinit
+k4opt optimize examples/workspace/studies/htcondor-check.yaml --on condor --runtime 20m --memory 4GB --output /eos/user/j/jdoe/k4opt-runs/htcondor-check
+```
+
+Each job runs for about a minute and ddsim stays under 2 GB, so the check takes as long as
+HTCondor's queue makes it. It ends with three valid trials. To check that a stopped study goes
+on where it was, press Ctrl-C while its jobs run (`condor_q` then shows none of them left), and
+give the same command with `--resume`.
+
 ## Start the study
 
 The command has to keep running until the study ends, also after you log out. On lxplus, start
