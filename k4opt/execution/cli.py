@@ -145,12 +145,19 @@ def placed(
             f"profile {profile.name!r} does not say how many jobs to submit at once; give "
             "jobs: in the profile, or --jobs"
         )
+    output = Path(os.path.abspath(Path(args.output).expanduser()))
+    recorded = (
+        _placement.read_launch(output / LAUNCH_NAME) if getattr(args, "resume", False) else None
+    )
+    before = None if recorded is None else _placement.profile_of(recorded)
     # before anything is asked or copied: whether jobs can be submitted from here at all, and
     # where what is kept of them goes can be written
     unreachable = _unreachable(profile)
     early = profile
-    if not profile.environment or "directory" not in (profile.htcondor or {}):
-        early = _placement.settled(profile, unreachable=unreachable)
+    if before is not None and not early.environment:  # its own: nothing of this shell's
+        early = replace(early, environment=before.environment)
+    if not early.environment or "directory" not in (early.htcondor or {}):
+        early = _placement.settled(early, unreachable=unreachable)
     directory = _placement.directory_of(early)
     _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
     _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
@@ -165,15 +172,9 @@ def placed(
             file=err,
         )
     unreachable = _unreachable(profile)
-    output = Path(os.path.abspath(Path(args.output).expanduser()))
-    recorded = (
-        _placement.read_launch(output / LAUNCH_NAME) if getattr(args, "resume", False) else None
-    )
     copy: _placement.Copied | None
-    if recorded is not None:  # what the jobs run as the study was started; where, as asked now
-        profile = _placement.resumed(
-            _placement.profile_of(recorded), early, runtime=runtime, memory=memory
-        )
+    if recorded is not None and before is not None:  # what the jobs run as then; where, as now
+        profile = _placement.resumed(before, early, runtime=runtime, memory=memory)
         copy = _recorded_copy(recorded, err)
     else:
         if runtime is not None:

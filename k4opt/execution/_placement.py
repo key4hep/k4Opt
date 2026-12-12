@@ -294,10 +294,9 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
     coordinator's (its own scratch directory, the home of the batch system's machines), and a
     setup that reads them (the Key4hep stack sets ``JULIA_PROJECT=$HOME/...``) would set up, by
     their value alone, what would refuse every job. Raises :class:`RunError` if ``lines`` fail,
-    or if one of them is a variable code is loaded through
-    (:data:`~k4opt.software.overlays.ROLES`): left out, the code would not be compared."""
-    from k4opt.software.identity import compared_variables
-    from k4opt.software.overlays import ROLES
+    or if one of them is not known to leave what a study computes as it is
+    (:data:`~k4opt.software.identity.CONTEXTUAL`): left out, it would not be compared."""
+    from k4opt.software.identity import CONTEXTUAL, compared_variables
     from k4opt.software.recipe import Recipe, launcher
 
     recipe = Recipe(tuple(lines)).write(scratch)
@@ -334,12 +333,12 @@ def context_variables(lines: Sequence[str], scratch: Path) -> list[str]:
         found.append(compared_variables({name: value for name, _, value in pairs if name}))
     first, second = found
     names = sorted(name for name in {*first, *second} if first.get(name) != second.get(name))
-    loading = [name for name in names if name in ROLES]
-    if loading:  # left out, what a job loads through it would be compared no more
+    unknown = [name for name in names if name not in CONTEXTUAL]
+    if unknown:  # left out, what a job reads through it would be compared no more
         raise RunError(
-            f"the environment sets up {', '.join(loading)} from where it runs (HOME, the "
-            "temporary or the working directory), so the jobs would load other code than this "
-            "machine; set it up from absolute paths, in a profile (environment: [...])"
+            f"the environment sets up {', '.join(unknown)} from where it runs (HOME, the "
+            "temporary or the working directory), so the jobs could read other code or data "
+            "than this machine; set it up from absolute paths, in a profile (environment: [...])"
         )
     return names
 

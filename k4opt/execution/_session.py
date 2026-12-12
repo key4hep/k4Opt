@@ -977,7 +977,7 @@ class EvaluationSession:
             """No job of the owner is left on the session's batch system: said, if kept."""
             if batch is not None and kept is not None:
                 with contextlib.suppress(OSError):  # still active: cleaned again next time
-                    _schedulers.mark(kept, batch.where, "cleared")
+                    _schedulers.mark(kept, batch.where, "cleared", owner)
 
         try:
             if kept is not None:
@@ -986,7 +986,7 @@ class EvaluationSession:
                 )
                 if batch is not None:
                     try:  # before the first job is submitted there
-                        _schedulers.mark(kept, batch.where, "active")
+                        _schedulers.mark(kept, batch.where, "active", owner)
                     except OSError as exc:
                         raise RunError(
                             f"cannot write in {kept}, which must say where the study's jobs "

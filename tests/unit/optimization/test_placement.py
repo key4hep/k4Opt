@@ -488,6 +488,13 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
         run(*argv, "--resume", "--runtime", "1d", "--memory", "9GB")
     # nor is the memory: a job that ran out of it is evaluated again with more
     assert (restarts[0][0].runtime, restarts[0][0].memory) == (86400, 9 * 10**9)
+    # from a login shell with no stack: the study's environment is its own, nothing of the shell
+    monkeypatch.delenv("KEY4HEP_STACK")
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume")
+    assert restarts[0][0].environment == started.environment
+    monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/another/setup.sh")
     # on another batch profile: submitted where it says, running what the study was started with
     elsewhere = {
         "backend": "htcondor",

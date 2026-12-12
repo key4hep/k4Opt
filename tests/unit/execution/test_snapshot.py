@@ -610,27 +610,21 @@ def test_the_copy_is_made_in_parallel_says_how_far_it_got_and_leaves_installers_
 def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_compared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # a setup that reads HOME, TMPDIR or the directory it is sourced in sets up, by those values
-    # alone, what refused every job: found by setting it up twice, and left out of what is
-    # compared, by the coordinator and its jobs alike; every other variable still is
+    # the stack sets JULIA_PROJECT from HOME: by that value alone it refused every job. Found by
+    # setting it up twice, and left out of what is compared, by the coordinator and its jobs
+    # alike; every other variable still is
     from k4opt.software.identity import CONTEXT, Software, compared_variables
 
     setup = tmp_path / "setup.sh"
-    setup.write_text(
-        'export JULIA_PROJECT="$HOME/.julia"\n'
-        'export CACHE_DIR="$TMPDIR/cache"\n'
-        "export WHERE=$(pwd)\n"
-        "export STACK_BUILD=gcc16\n"
-    )
+    setup.write_text('export JULIA_PROJECT="$HOME/.julia"\nexport STACK_BUILD=gcc16\n')
     lines = (f"source {setup}",)
-    found = _placement.context_variables(lines, tmp_path / "ops")
     # HOME too, where the lines do not set it: the jobs' is another (a recipe that sets it, as
     # the derived one does, makes it the same everywhere)
-    assert found == ["CACHE_DIR", "HOME", "JULIA_PROJECT", "WHERE"]
+    assert _placement.context_variables(lines, tmp_path / "ops") == ["HOME", "JULIA_PROJECT"]
     made = _placement.with_context(lines, tmp_path / "ops")
-    assert made == (*lines, f"export {CONTEXT}='CACHE_DIR HOME JULIA_PROJECT WHERE'")
+    assert made == (*lines, f"export {CONTEXT}='HOME JULIA_PROJECT'")
     homed = ("export HOME=/afs/someone", *lines)
-    assert _placement.context_variables(homed, tmp_path / "ops") == ["CACHE_DIR", "WHERE"]
+    assert _placement.context_variables(homed, tmp_path / "ops") == ["JULIA_PROJECT"]
     assert _placement.with_context(made, tmp_path / "ops") == made  # said once, never twice
     steady = ("export HOME=/afs/someone", "export STACK_BUILD=gcc16")
     assert _placement.with_context(steady, tmp_path / "ops") == steady  # nothing to name
@@ -644,19 +638,29 @@ def test_what_the_environment_derives_from_where_it_runs_is_found_and_never_comp
         _placement.context_variables(("source /nowhere/setup.sh",), tmp_path / "ops")
 
 
-@pytest.mark.parametrize("name", ["PYTHONPATH", "LD_LIBRARY_PATH", "LD_PRELOAD"])
-def test_a_variable_code_is_loaded_through_is_compared_wherever_its_setup_runs(
-    tmp_path: Path, name: str
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PYTHONPATH", "$TMPDIR/lib"),
+        ("LD_LIBRARY_PATH", "$HOME/lib"),
+        ("CALIBRATION_FILE", "$HOME/calibration.root"),
+        ("CACHE_DIR", "$(pwd)/cache"),
+    ],
+)
+def test_any_other_variable_set_up_from_where_it_runs_is_refused_and_always_compared(
+    tmp_path: Path, name: str, value: str
 ) -> None:
-    # left out of what is compared, the code a job loads through it would differ unseen: such a
-    # setup is refused, and a recipe that names one as context has it compared all the same
+    # left out of what is compared, the code or the data a job reads through it would differ
+    # unseen: only those known to change nothing of what a study computes are left out
+    # (CONTEXTUAL); a setup that derives another is refused, and a recipe that names one as
+    # context has it compared all the same
     from k4opt.software.identity import CONTEXT, compared_variables
 
-    lines = ("export HOME=/afs/someone", f'export {name}="$TMPDIR/lib"')
+    lines = (f'export {name}="{value}"',)
     with pytest.raises(RunError, match=f"sets up {name} from where it runs"):
         _placement.context_variables(lines, tmp_path / "ops")
-    told = {CONTEXT: f"JULIA_PROJECT {name}", name: "/home/a/lib", "JULIA_PROJECT": "/home/a"}
-    assert compared_variables(told) == {name: "/home/a/lib"}
+    told = {CONTEXT: f"JULIA_PROJECT {name}", name: "/home/a/x", "JULIA_PROJECT": "/home/a"}
+    assert compared_variables(told) == {name: "/home/a/x"}
 
 
 def test_jobs_go_only_to_machines_of_this_one_s_system_and_architecture(

@@ -24,6 +24,11 @@ Your checkout can stay where it is. If it is on a disk the batch machines do not
 copies what the study runs (the workspace's files and your Python packages) next to the output
 and runs from the copy. You can keep editing your checkout while the study runs.
 
+Of your Python packages, the copy holds what Python imports. The programs in your virtual
+environment's `bin` and the installers (`pip`, `setuptools`) are not copied, and a package that
+needs a `.pth` file is refused. If your study needs them, put the virtual environment on EOS or
+AFS and set it up in a [profile](#write-a-profile).
+
 ## Start the study
 
 The command has to keep running until the study ends, also after you log out. On lxplus, start
@@ -117,9 +122,12 @@ k4opt optimize STUDY --on condor --resume --output /eos/user/j/jdoe/runs/my-stud
 ```
 
 A resumed study runs on what it was started with: the same environment and, if the code was
-copied, the same copy. If you changed your checkout meanwhile, k4opt says how many files differ
-and does not use them; start a new study for changed code. The run time is not part of the
-study: `--runtime` may be different on a resume.
+copied, the same copy. The stack does not have to be set up in the shell you resume from. If you
+changed your checkout meanwhile, k4opt says how many files differ and does not use them; start a
+new study for changed code. The run time and the memory are not part of the study: `--runtime`
+and `--memory` may be different on a resume. So may the profile: `--on` another HTCondor profile
+submits the jobs where that profile says, still with the environment and the copy the study was
+started with.
 
 If the command was killed or its machine went down, its jobs may still be in the queue. The next
 `--resume` removes them before it submits anything, also when you resume on another profile or

@@ -298,7 +298,32 @@ def test_a_study_keeps_where_it_submitted_until_no_job_of_it_is_left_there(
     assert seen and all(where == [jobs.where] for where in seen)
     assert _schedulers.active(lock.directory) == []
     kept = json.loads((lock.directory / SCHEDULERS_NAME).read_text())
-    assert kept["schedulers"] == [{"where": jobs.where, "state": "cleared"}]
+    assert kept["schedulers"] == [{"where": jobs.where, "owner": OWNER, "state": "cleared"}]
+
+
+def test_jobs_a_start_killed_before_it_wrote_its_id_left_are_removed_by_the_next_start(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # killed while its first job checked where the jobs run, before study.json said its id: the
+    # next start in the directory draws another id, and finds the first's job by what it kept
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    lock = Held(tmp_path / "study")
+    _schedulers.mark(lock.directory, jobs.where, "active", "killed-start")
+    jobs.submit(JobRequest(_tags("killed-start"), ("/bin/sleep", "60"), tmp_path / "left.log"))
+    jobs.submit(JobRequest(_tags("another-study"), ("/bin/sleep", "60"), tmp_path / "other.log"))
+    session = on_batch(problem, jobs, sessions)
+    with session.owned(lock, OWNER):
+        assert {job.tags.owner for job in jobs.live()} == {"another-study"}
+    kept = json.loads((lock.directory / SCHEDULERS_NAME).read_text())["schedulers"]
+    assert sorted((each["owner"], each["state"]) for each in kept) == [
+        ("killed-start", "cleared"),
+        (OWNER, "cleared"),
+    ]
 
 
 def test_jobs_left_on_another_batch_system_are_removed_before_anything_runs_anywhere(
@@ -314,7 +339,7 @@ def test_jobs_left_on_another_batch_system_are_removed_before_anything_runs_anyw
     probe(monkeypatch)
     register_manager("fake", lambda where: FakeJobs(Path(where["schedd"])))
     lock = Held(tmp_path / "study")
-    _schedulers.mark(lock.directory, jobs.where, "active")  # as its coordinator left it
+    _schedulers.mark(lock.directory, jobs.where, "active", OWNER)  # as its coordinator left it
     jobs.submit(JobRequest(_tags(OWNER), ("/bin/sleep", "60"), tmp_path / "left.log"))
     jobs.submit(JobRequest(_tags("another-study"), ("/bin/sleep", "60"), tmp_path / "other.log"))
     assert len(jobs.live()) == 2
@@ -333,7 +358,7 @@ def test_a_batch_system_that_cannot_be_cleaned_refuses_the_study_and_says_how_by
 ) -> None:
     lock = Held(tmp_path / "study")
     where = {"kind": "htcondor", "schedd": "bigbird99.cern.ch", "user": "someone"}
-    _schedulers.mark(lock.directory, where, "active")
+    _schedulers.mark(lock.directory, where, "active", OWNER)
 
     class Down:
         def find(self, owner: str, attempt: str | None = None) -> list[Any]:

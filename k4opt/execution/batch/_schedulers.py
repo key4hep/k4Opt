@@ -5,9 +5,11 @@ submitted them. A session that resumes it on the same batch system removes them 
 any (:meth:`~k4opt.execution.batch._backend.BatchBackend.own`); one that resumes it elsewhere (on
 another scheduler, another profile, this machine alone) must know where to look. So the study
 keeps ``schedulers.json``: each batch system it submitted to, as its manager says where it is
-(:attr:`~k4opt.execution.batch.JobManager.where`), ``active`` from before the first job was
-submitted there until a session confirmed that none of the study's jobs is left there
-(``cleared``).
+(:attr:`~k4opt.execution.batch.JobManager.where`), with the owner its jobs were tagged with,
+``active`` from before the first job was submitted there until a session confirmed that none of
+them is left there (``cleared``). The owner is kept, as a start that was killed before it wrote
+its study's id (while its first job checked where the jobs run) leaves that job under an id a
+start in the same directory does not know.
 
 It is operational: no record, no identity and no reader of results looks at it, and it is
 written under the study's lock alone.
@@ -50,6 +52,7 @@ def _entries(directory: Path) -> list[dict[str, Any]]:
     if not isinstance(entries, list) or not all(
         isinstance(entry, dict)
         and isinstance(entry.get("where"), dict)
+        and isinstance(entry.get("owner"), str)
         and entry.get("state") in ("active", "cleared")
         for entry in entries
     ):
@@ -60,14 +63,28 @@ def _entries(directory: Path) -> list[dict[str, Any]]:
 def active(directory: Path) -> list[dict[str, str]]:
     """Where jobs of the study in ``directory`` may still be: each batch system it submitted to
     that no session confirmed empty of them since."""
-    return [dict(entry["where"]) for entry in _entries(directory) if entry["state"] == "active"]
+    return [where for where, _ in _active(directory)]
 
 
-def mark(directory: Path, where: Mapping[str, str], state: str) -> None:
-    """Record the batch system ``where`` as ``state`` (``active`` or ``cleared``) for the study
-    in ``directory``. Raises the :class:`OSError` of a directory that cannot be written."""
-    entries = [entry for entry in _entries(directory) if entry["where"] != dict(where)]
-    entries.append({"where": dict(where), "state": state})
+def _active(directory: Path) -> list[tuple[dict[str, str], str]]:
+    """:func:`active`, each with the owner whose jobs may be left there."""
+    return [
+        (dict(entry["where"]), entry["owner"])
+        for entry in _entries(directory)
+        if entry["state"] == "active"
+    ]
+
+
+def mark(directory: Path, where: Mapping[str, str], state: str, owner: str) -> None:
+    """Record the batch system ``where`` as ``state`` (``active`` or ``cleared``) for the jobs of
+    ``owner``, of the study in ``directory``. Raises the :class:`OSError` of a directory that
+    cannot be written."""
+    entries = [
+        entry
+        for entry in _entries(directory)
+        if (entry["where"], entry["owner"]) != (dict(where), owner)
+    ]
+    entries.append({"where": dict(where), "owner": owner, "state": state})
     text = json.dumps({"schema": SCHEMA, "schedulers": entries}, indent=1, sort_keys=True)
     replace(directory / NAME, text + "\n")
 
@@ -95,13 +112,13 @@ def clean(
     timing: Timing,
     status: Callable[[str], None] | None = None,
 ) -> None:
-    """Remove the jobs of ``owner`` (the study in ``directory``) from every batch system it may
-    still have some on, but ``current`` (the one the session submits to, which it cleaned
-    itself), and record each as cleared. Raises :class:`RunError` if one cannot be reached or its
-    jobs not confirmed gone: nothing of the study is evaluated while a job of it may run that
-    no one watches."""
-    for where in active(directory):
-        if current is not None and where == dict(current):
+    """Remove the jobs the study in ``directory`` may still have on a batch system, as ``owner``
+    or under an owner a killed start left, but those of ``owner`` on ``current`` (the one the
+    session submits to, which it cleaned itself), and record each as cleared. Raises
+    :class:`RunError` if one cannot be reached or its jobs not confirmed gone: nothing of the
+    study is evaluated while a job of it may run that no one watches."""
+    for where, left in _active(directory):
+        if current is not None and (where, left) == (dict(current), owner):
             continue
         if status is not None:
             status(f"removing the jobs the study left on {named(where)}")
@@ -110,15 +127,15 @@ def clean(
         except RunError as exc:
             raise RunError(
                 f"the study submitted jobs to {named(where)}, which cannot be reached from here "
-                f"({exc}), so nothing is started{by_hand(where, owner)}"
+                f"({exc}), so nothing is started{by_hand(where, left)}"
             ) from None
         try:
-            remove_owned(jobs, owner, timing)
+            remove_owned(jobs, left, timing)
         except SchedulerError as exc:
             raise RunError(
                 f"the jobs the study may have left on {named(where)} could not be removed "
-                f"({exc}), so nothing is started{by_hand(where, owner)}"
+                f"({exc}), so nothing is started{by_hand(where, left)}"
             ) from None
         finally:
             jobs.close()
-        mark(directory, where, "cleared")
+        mark(directory, where, "cleared", left)
