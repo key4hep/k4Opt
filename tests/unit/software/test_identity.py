@@ -226,9 +226,25 @@ def test_the_system_says_only_what_it_knows(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_the_major_version_of_the_system_is_what_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    release = {"ID": "almalinux", "VERSION_ID": "9.8"}
+    release = {"ID": "ubuntu", "VERSION_ID": "24.04"}
     monkeypatch.setattr("k4opt.software.identity.platform.freedesktop_os_release", lambda: release)
-    assert System.now().os == "almalinux 9"
+    assert System.now().os == "ubuntu 24"
+
+
+def test_systems_of_one_platform_are_one_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    # lxplus runs RHEL 9, CERN's batch machines AlmaLinux 9: the same builds run on both (the
+    # Key4hep build is named el9 by it), and every job was refused as on another system
+    found = []
+    for name, version in (("rhel", "9.9"), ("almalinux", "9.6"), ("rocky", "9.5")):
+        release = {"ID": name, "VERSION_ID": version, "PLATFORM_ID": "platform:el9"}
+        monkeypatch.setattr(
+            "k4opt.software.identity.platform.freedesktop_os_release", lambda r=release: r
+        )
+        found.append(System.now().os)
+    assert found == ["el9", "el9", "el9"]
+    release = {"ID": "almalinux", "VERSION_ID": "10.0", "PLATFORM_ID": "platform:el10"}
+    monkeypatch.setattr("k4opt.software.identity.platform.freedesktop_os_release", lambda: release)
+    assert System.now().os == "el10"  # another major version: another system
 
 
 def test_the_same_shell_has_no_differences_and_one_id(tmp_path: Path) -> None:

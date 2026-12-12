@@ -15,7 +15,7 @@ from typing import Any, Literal, TextIO
 
 from k4opt.evaluation import EvaluationContractError, EvaluatorProtocol, load_evaluator
 from k4opt.execution._where import Workers
-from k4opt.execution.batch import LAUNCH_NAME
+from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
 from k4opt.execution.errors import RunError
 from k4opt.terminal import Style, color
 from k4opt.workspace import find_root
@@ -183,6 +183,8 @@ def placed(
         profile = _placement.resumed(before, early, runtime=runtime, memory=memory)
         copy = _recorded_copy(recorded, err)
     else:
+        # what refuses the command is said before anything is asked
+        _check_output(args, output, unreachable)
         if runtime is not None:
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
@@ -221,6 +223,28 @@ def placed(
     here, there = _run_from(copy, output, unreachable)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+
+
+def _check_output(
+    args: argparse.Namespace, output: Path, unreachable: Callable[[Sequence[Path]], list[str]]
+) -> None:
+    """Raise :class:`~k4opt.execution.RunError` for an ``output`` of a new batch study or
+    evaluation that cannot be one: where the batch system's machines would not see it, or that
+    holds something already (a new study's directory may be there, empty, or with what a start
+    killed before its study was written left: where its jobs went)."""
+    unseen = unreachable([output.parent])
+    if unseen:
+        raise RunError(
+            f"{output} is on a disk of this machine, which the batch machines do not see; give "
+            "an --output on EOS or AFS"
+        )
+    if not output.exists() and not output.is_symlink():
+        return
+    left = {LAUNCH_NAME, SCHEDULERS_NAME}
+    if hasattr(args, "resume") and output.is_dir() and not set(os.listdir(output)) - left:
+        return  # a new study's directory: empty, or as a killed start left it
+    again = " or --resume the study there" if hasattr(args, "resume") else ""
+    raise RunError(f"{output} exists already: give another --output{again}")
 
 
 def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO) -> None:

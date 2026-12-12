@@ -160,9 +160,9 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
     """What a batch system's run time makes of the session's time limits: :class:`RunError` for
     a task that may run longer than a job may (its ``timeout`` and what a job is left beyond
     it, :attr:`~k4opt.execution.batch.Timing.overrun`: it would be removed before its limit
-    stopped it, which no record could tell from the batch system failing), and a warning for
-    tasks without a limit, which the job's run time alone bounds. Nothing where jobs run as
-    long as they need, or for a session that runs here."""
+    stopped it, which no record could tell from the batch system failing). A task without a
+    limit of its own is bounded by the run time of its job, which the person chose: nothing to
+    warn of. Nothing where jobs run as long as they need, or for a session that runs here."""
     most = where.jobs.runtime if isinstance(where, Batch) else None
     if not isinstance(where, Batch) or most is None:
         return []
@@ -188,15 +188,7 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
             "would remove it first"
             + (f"; {longer}" if longer else "; give the profile a longer run time")
         )
-    unlimited = sorted({label for label, limit in limits if limit is None})
-    if not unlimited:
-        return []
-    return [
-        f"{len(unlimited)} task(s) have no timeout ({unlimited[0]}"
-        + (", ..." if len(unlimited) > 1 else "")
-        + f"): only the run time of a job of the execution profile bounds them, {most:g} s; a "
-        "job that needs longer is removed, and the study stops until the profile allows more"
-    ]
+    return []
 
 
 def _memory(binding: _Binding, workers: int | None) -> list[str]:

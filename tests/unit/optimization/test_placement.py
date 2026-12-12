@@ -451,12 +451,21 @@ def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
     assert code == 1 and "--memory is for a batch profile" in err
     with pytest.raises(SystemExit):
         run("optimize", str(study), "--output", str(output), "--on", "condor", "--runtime", "soon")
-    # an output the jobs would not see: there is nowhere to put the copy
-    code, err = run(
-        "optimize", str(study), "--output", str(unset / "local" / "runs" / "s"), "--on", "condor",
-        "--runtime", "8h", "--memory", "8GB",
-    )  # fmt: skip
-    assert code == 1 and "give an --output on a filesystem they see" in err
+    # an output the jobs would not see, or one that is taken: refused before anything is asked
+    # (no --runtime, no --memory: the refusal comes first)
+    local = str(unset / "local" / "runs" / "s")
+    code, err = run("optimize", str(study), "--output", local, "--on", "condor")
+    assert code == 1 and "is on a disk of this machine" in err and "--output on EOS" in err
+    output.mkdir()
+    (output / "study.json").write_text("{}")
+    code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "exists already: give another --output or --resume the study" in err
+    code, err = run("evaluate", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "exists already: give another --output" in err and "--resume" not in err
+    (output / "study.json").unlink()
+    (output / "schedulers.json").write_text("{}")  # what a killed start left: a new study's
+    code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
+    assert code == 1 and "say it with --runtime" in err
 
 
 def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_since(

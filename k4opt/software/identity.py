@@ -281,8 +281,12 @@ def _lcg(path: Path, setup: bytes) -> Build | None:
 
 @dataclass(frozen=True, slots=True)
 class System:
-    """What of the machine a program depends on: the ``os`` with its major version, the ``glibc``
-    version and the ``architecture``, each ``None`` where the system does not say."""
+    """What of the machine a program depends on: the ``os``, the ``glibc`` version and the
+    ``architecture``, each ``None`` where the system does not say. The ``os`` is the platform it
+    is built for, as ``/etc/os-release`` names it (``PLATFORM_ID``: ``el9`` for RHEL, AlmaLinux
+    and Rocky Linux 9 alike, which run the same builds: Key4hep's are named by it), or else its
+    name and major version (``ubuntu 24``). lxplus runs RHEL 9 and CERN's batch machines
+    AlmaLinux 9: one system."""
 
     os: str | None
     glibc: str | None
@@ -296,15 +300,16 @@ class System:
         except OSError:
             name = None
         else:
+            platform_id = release.get("PLATFORM_ID", "").removeprefix("platform:").strip()
             major = release.get("VERSION_ID", "").split(".")[0]
-            name = " ".join(filter(None, (release.get("ID"), major))) or None
+            name = platform_id or " ".join(filter(None, (release.get("ID"), major))) or None
         library, version = platform.libc_ver()
         glibc = version if library == "glibc" and version else None
         return cls(name, glibc, platform.machine() or None)
 
     @property
     def label(self) -> str:
-        """The system for a person: ``rhel 9, glibc 2.34, x86_64``."""
+        """The system for a person: ``el9, glibc 2.34, x86_64``."""
         glibc = None if self.glibc is None else f"glibc {self.glibc}"
         return ", ".join(part for part in (self.os, glibc, self.architecture) if part) or "unknown"
 
