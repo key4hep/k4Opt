@@ -143,12 +143,19 @@ def test_a_batch_profile_starts_the_command_again_before_any_of_its_code_is_load
     from k4opt.cli import build_parser
 
     given, read = build_parser().parse_args(argv), build_parser().parse_args(again)
-    assert {**vars(read), "func": None} == {**vars(given), "func": None}
     kept = json.loads(launch.read_text())
+    # but the study, read from the copy of the workspace: its code may change while it runs
+    copy = Path(kept["snapshot"]["root"]) / kept["snapshot"]["workspace"]
+    assert read.study == str(copy / "no-study.yaml")
+    assert {**vars(read), "func": None, "study": None} == {
+        **vars(given),
+        "func": None,
+        "study": None,
+    }
     assert kept["profile"] == "condor" and kept["jobs"] == 7 and kept["staging"] == "shared"
     # what it derives from where it runs is named with it (HOME, which it does not set)
     assert kept["environment"] == ["export MARKER=made", "export K4OPT_CONTEXT=HOME"]
-    assert kept["snapshot"] is None
+    assert kept["snapshot"]["python"] is None  # the profile's environment sets up its own
     assert launch.parent == tmp_path / "ops" / "sessions"
 
 
@@ -522,6 +529,14 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     assert (moved.runtime, moved.memory) == (8 * 3600, 4 * 10**9)  # not espresso, nor 1GB
     assert "flavour" not in moved.htcondor
     monkeypatch.delenv(PROFILES)
+    # on this machine: the rest of the study runs here, still under what it was started with
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv[:-2], "--on", "local", "--workers", "2", "--resume")
+    ((here, again, told, _),) = restarts
+    assert here.environment == started.environment and here.name == started.name
+    assert again[1] == str(copy / "studies" / "scan.yaml")
+    assert json.loads(told.read_text())[_placement.LOCAL] == {"workers": 2}
     # the copy is gone: nothing else is run in its place
     shutil.rmtree(copy)
     code, err_text = run(*argv, "--resume")

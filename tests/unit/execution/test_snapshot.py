@@ -420,8 +420,10 @@ def test_what_the_jobs_would_not_see_is_copied_beside_the_output(
     # a profile that says its environment keeps its own Python packages
     only = _placement.copied(root, output, unreachable, python=False)
     assert only is not None and only.python is None and only.workspace == copy.workspace
-    # all of it where the jobs see it: used where it is
-    assert _placement.copied(root, output, seen(), python=True) is None
+    # all of it where the jobs see it: copied all the same, so that it may be edited while the
+    # study runs (the same files: the same parts, not copied again)
+    again = _placement.copied(root, output, seen(), python=True)
+    assert again is not None and (again.workspace, again.python) == (copy.workspace, copy.python)
     with pytest.raises(RunError, match="give an --output on a filesystem they see"):
         _placement.copied(root, tmp_path / "local" / "runs" / "scan", unreachable, python=True)
 
@@ -508,6 +510,10 @@ def test_a_k4opt_started_again_reads_what_was_settled_and_settles_nothing(
     assert batch.recipe.commands == ("export MARKER=made",) and batch.launch == launch
     assert batch.jobs.runtime == 7200 and batch.staging == "shared"
     assert batch.directory == tmp_path / "ops" / "sessions"
+    # a batch study resumed on this machine: its workers, under the study's recipe
+    path.write_text(json.dumps({**launch, _placement.LOCAL: {"workers": 3}}))
+    assert cli.placed(argparse.Namespace(on="local", workers=3, jobs=None, output="o"), 1) == 3
+    path.write_text(json.dumps(launch))
     monkeypatch.setenv(_restart.UNDER, "0" * 64)  # another's launch: never run as this one
     with pytest.raises(ProfileError, match="is not the one this k4opt was started under"):
         cli.placed(args, 1)

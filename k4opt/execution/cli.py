@@ -126,6 +126,9 @@ def placed(
         _restart.under(profile)  # the recipe it says, or this is another's launch
         # a study may run longer than a ticket lasts: renewed while this process runs
         _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
+        if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
+            local: Workers = launch[_placement.LOCAL]["workers"]
+            return local
         return batch_of(profile, args.jobs or int(launch["jobs"]), launch)
     profile = profile_named(args.on)
     if not profile.batch:
@@ -134,7 +137,10 @@ def placed(
                 raise ProfileError(
                     f"{name} is for a batch profile; {profile.name!r} runs on this machine"
                 )
-        return resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
+        workers = resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
+        if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
+            _resume_here(args, workers, err)  # returns only if the study was started here
+        return workers
     if args.workers is not None:
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
@@ -215,6 +221,27 @@ def placed(
     here, there = _run_from(copy, output, unreachable)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+
+
+def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO) -> None:
+    """Resume on this machine's ``workers`` the study of ``args`` that was started on a batch
+    profile (its ``launch.json`` says so): as the same command run in the environment and from
+    the copy of its code it was started with, which its software was recorded under; where it
+    runs is chosen anew at each resume, what it runs is the study's. Returns only for a study
+    that was started on this machine (nothing to set up again)."""
+    from k4opt.execution import _placement, _restart
+
+    output = Path(os.path.abspath(Path(args.output).expanduser()))
+    recorded = _placement.read_launch(output / LAUNCH_NAME)
+    if recorded is None:
+        return
+    before = _placement.profile_of(recorded)
+    copy = _recorded_copy(recorded, err)
+    launch = {**recorded, _placement.LOCAL: {"workers": workers}}
+    path = _placement.write_launch(launch, before.directory)
+    say(err, f"resuming on this machine as the study was started on profile {before.name!r}")
+    here, there = _run_from(copy, output, lambda paths: [])
+    _restart.restart(before, argv_of(relocated(args, copy, here)), path, there)
 
 
 def _run_from(

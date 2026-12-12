@@ -77,14 +77,15 @@ use:
 | What | From |
 | --- | --- |
 | The stack | `source $KEY4HEP_STACK`: the build your shell has set up. |
-| Your Python packages | The virtual environment that is active, if the batch machines see it. Otherwise a copy of its packages and of k4opt, put on `PYTHONPATH`. |
+| Your Python packages | A copy of the packages of the virtual environment that is active and of k4opt, put on `PYTHONPATH`. |
 | `HOME` | Yours, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). |
-| The workspace | Used where it is, if the batch machines see it. Otherwise a copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. At most 1 GB. |
+| The workspace | A copy of its files: in a git checkout, what git tracks and does not ignore; otherwise everything but caches, virtual environments and k4opt outputs. At most 1 GB. |
 
-Copies go to `.k4opt/snapshots/` in the directory that holds the output. Each is named by a hash
+Both are copied wherever they are, so that you can edit them while a study runs. Copies go to
+`.k4opt/snapshots/` in the directory that holds the output. Each is named by a hash
 of its content, so identical code is stored once however many studies run it, and deleting that
 directory removes them. A study records what it was started with in `launch.json` and resumes on
-exactly that.
+exactly that, also when it resumes with `--on local`.
 
 ## What `--on` checks and does
 

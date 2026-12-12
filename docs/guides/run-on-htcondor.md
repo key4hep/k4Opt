@@ -20,9 +20,10 @@ study in locally.
 - **The study must fit between two updates of the software.** A study stops when its software
   changes, and a nightly stack changes when it is rebuilt.
 
-Your checkout can stay where it is. If it is on a disk the batch machines do not see, k4opt
-copies what the study runs (the workspace's files and your Python packages) next to the output
-and runs from the copy. You can keep editing your checkout while the study runs.
+Your checkout can stay where it is, on any disk. k4opt copies what the study runs (the
+workspace's files and your Python packages) next to the output, in `.k4opt/snapshots`, and runs
+from the copy. You can keep editing your checkout while the study runs. Files that did not
+change since an earlier study are not copied again.
 
 Of your Python packages, the copy holds what Python imports. The programs in your virtual
 environment's `bin` and the installers (`pip`, `setuptools`) are not copied, and a package that
@@ -126,8 +127,8 @@ copied, the same copy. The stack does not have to be set up in the shell you res
 changed your checkout meanwhile, k4opt says how many files differ and does not use them; start a
 new study for changed code. The run time and the memory are not part of the study: `--runtime`
 and `--memory` may be different on a resume. So may the profile: `--on` another HTCondor profile
-submits the jobs where that profile says, still with the environment and the copy the study was
-started with.
+submits the jobs where that profile says, and `--on local` runs the rest of the study on this
+machine, still with the environment and the copy the study was started with.
 
 If the command was killed or its machine went down, its jobs may still be in the queue. The next
 `--resume` removes them before it submits anything, also when you resume on another profile or

@@ -614,15 +614,14 @@ def copied(
     python: bool,
     bar: Callable[[str], Callable[[int, int], None]] | None = None,
 ) -> Copied | None:
-    """The copy of what a study of ``workspace`` whose output is ``output`` runs, made now where
-    the batch system's machines would not see it where it is: the workspace, and (if ``python``:
-    where the environment is settled from this process's) its Python packages. ``None`` if
-    they see all of it. Beside the output, which they must see: :class:`RunError` otherwise."""
+    """The copy of what a study of ``workspace`` whose output is ``output`` runs, made now: the
+    workspace, and (if ``python``: where the environment is settled from this process's) its
+    Python packages. Made also where the batch system's machines would see them as they are: a
+    study runs what it was started with, whatever is edited meanwhile, and a file changed under
+    a running study would stop it. Beside the output, which they must see: :class:`RunError`
+    otherwise."""
     into = output.parent / SNAPSHOTS
-    takes_workspace = bool(unreachable([workspace]))
-    takes_python = python and bool(unreachable(local_python()))
-    if not (takes_workspace or takes_python):
-        return None
+    takes_workspace, takes_python = True, python
     unseen = unreachable([output.parent])
     if unseen:
         raise RunError(
@@ -652,9 +651,7 @@ def copied(
             progress=None if bar is None else bar("the Python packages"),
         )
         names["python"], counts["python"] = part.name, (part.files, part.size)
-    return Copied(
-        into, names["workspace"], names["python"], workspace if takes_workspace else None, counts
-    )
+    return Copied(into, names["workspace"], names["python"], workspace, counts)
 
 
 def moved(path: Path, copy: Copied | None) -> Path:
@@ -705,6 +702,11 @@ def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int]
 
 
 # --- the launch
+
+
+LOCAL = "local"
+"""The key of a launch that resumes a batch study on this machine: its ``workers``. Written only
+for the process started again under the study's recipe, never into the study."""
 
 
 def launch_of(profile: Profile, jobs: int, copy: Copied | None) -> dict[str, Any]:
