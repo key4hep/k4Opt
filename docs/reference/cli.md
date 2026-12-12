@@ -115,7 +115,7 @@ k4opt optimize [-h] [--trials N] --output DIR [--evaluator BINDING=FILE.py:Class
 
 ## `k4opt explain`
 
-Of a study, print what a new run does, as k4opt optimize does when it starts: its levels as loops, each with its budget and what picks its best trial, what judges the top level, and at most how many times each stage and evaluation runs if every stage succeeds. Of a problem, print its parameters with their reference values and the tasks a candidate runs, with the parameters each varies with. Reads the files alone: it does not check the geometry, imports no code, and needs no Key4hep.
+Of a study, print what a new run does, as k4opt optimize does when it starts: each parameter with the values it takes and what it sets; how the candidates are searched (each level a loop, with its budget and what picks its best trial) and compared; what each candidate runs, sample by sample, with at most how many times each stage and evaluation runs if every stage succeeds and which searched parameters make it run again; and what each evaluation measures. Of a problem, the same without the search: its parameters with their defaults and the tasks a candidate runs. Reads the files alone: it does not check the geometry, imports no code, and needs no Key4hep.
 
 ```text
 k4opt explain [-h] [--trials N] STUDY|PROBLEM

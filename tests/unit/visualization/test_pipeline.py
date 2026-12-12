@@ -17,8 +17,15 @@ import yaml
 
 pytest.importorskip("plotly")
 
-from k4opt.optimization import StudyResults, StudySpec, TrialResult, load_results
+from k4opt.optimization import (
+    OptimizationError,
+    StudyResults,
+    StudySpec,
+    TrialResult,
+    load_results,
+)
 from k4opt.optimization._outline import level_costs
+from k4opt.optimization.graph import _loop
 from k4opt.problem import ProblemSpec, Statistics, names, parse_problem
 from k4opt.problem.plan import evaluator_task, stage_task
 from k4opt.problem.statistics import stage_seed
@@ -32,7 +39,6 @@ from k4opt.visualization import (
     pipeline_graph,
     task_graph,
 )
-from k4opt.visualization.graph import _loop
 from tests.support.problems import SEED
 from tests.support.studies import optimize_problem
 from tests.unit.visualization.conftest import (
@@ -139,7 +145,7 @@ def test_each_task_parameter_objective_and_constraint_is_one_node_in_order() -> 
     assert set(graph.samples) == set(SAMPLES)  # read in other roles: not alike, not stacked
     assert graph.node("gamma_50gev/simulation").group == "stage:simulation"
     assert graph.node("pi0_rejection").group is None  # it measures the candidate
-    with pytest.raises(VisualizationError, match="no node 'nothing'"):
+    with pytest.raises(OptimizationError, match="no node 'nothing'"):
         graph.node("nothing")
 
 

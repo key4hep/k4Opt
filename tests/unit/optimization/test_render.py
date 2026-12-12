@@ -21,7 +21,7 @@ from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
 from k4opt.software.readiness import Check, Requirement
 from k4opt.terminal import STEP_WIDTH, Style
 from tests.support.evaluators import TRADE_OFF
-from tests.support.studies import recorded_parts, write_study
+from tests.support.studies import after_outline, recorded_parts, write_study
 from tests.unit.optimization.conftest import RADIUS, problem_document
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -315,10 +315,11 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
 
     code, text = optimize("color")
     assert code == 0 and "\x1b[32mvalid" in text
-    lines = screen(text)
-    assert lines[4].startswith("✔ ") and "100%  2/2 trials" in lines[4]  # after the outline
-    assert lines[5].startswith("  geometry 2/2 · ")  # how far each kind of task got
-    assert lines[6].startswith("study:    trade-")
+    lines = after_outline(screen(text))
+    assert [line.split()[:2] for line in lines[:2]] == [["trial", "0:"], ["trial", "1:"]]
+    assert lines[2].startswith("✔ ") and "100%  2/2 trials" in lines[2]
+    assert lines[3].startswith("  geometry 2/2 · ")  # how far each kind of task got
+    assert lines[4].startswith("study:    trade-")
 
     out, err = Terminal(), io.StringIO()  # a study that cannot start: its error, and no bar
     study = write_study(problem, seed=1)
@@ -334,7 +335,8 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
 
     monkeypatch.setenv("TERM", "dumb")
     code, text = optimize("dumb")
-    assert code == 0 and "\x1b" not in text and "\r" not in text and len(text.splitlines()) == 7
+    assert code == 0 and "\x1b" not in text and "\r" not in text
+    assert len(after_outline(text.splitlines())) == 5  # two trials, then the study in three
 
 
 def test_a_running_study_cannot_send_the_terminal_a_control_sequence() -> None:

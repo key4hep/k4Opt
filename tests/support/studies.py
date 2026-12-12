@@ -195,6 +195,19 @@ def evaluation_study(
     return study
 
 
+def after_outline(lines: Sequence[str]) -> list[str]:
+    """The ``lines`` ``k4opt optimize`` prints after what a new study will do (its outline, as
+    ``k4opt explain`` prints it: up to the line under ``At most``, then any warning about it);
+    all of them if it printed none."""
+    starts = [at for at, line in enumerate(lines) if line.startswith("At most · ")]
+    if not starts:
+        return list(lines)
+    rest = list(lines[starts[-1] + 2 :])
+    while rest and rest[0].startswith("warning: "):
+        rest.pop(0)
+    return rest
+
+
 def proposed(output: str | os.PathLike[str]) -> int:
     """How many trials the ledger in ``output`` proposed, counted from its lines alone (a line
     cut short is none), so that a study whose records a test spoiled is still resumed, and
