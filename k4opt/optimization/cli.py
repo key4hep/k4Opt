@@ -24,9 +24,10 @@ not valid or that an evaluator rejected (nothing is created for it). ``optimize`
 the study has as many trials as asked for in all (or its strategy has nothing more to
 propose), whatever its candidates' statuses, and 1 when the study cannot start or resume, a trial
 stops it, or it is interrupted; a
-new study first prints what it will do, as ``k4opt explain`` does, and the grid of a grid study.
-``explain`` reads the files alone (no geometry, no code) and needs no Key4hep; of a problem it
-says what evaluating a candidate runs. ``study`` exits 0 once it has printed or exported the
+new study first prints what it will do, as ``k4opt explain`` does: its parameters, its search and
+what each candidate runs (:mod:`k4opt.optimization._outline`). ``explain`` reads the files alone
+(no geometry, no code) and needs no Key4hep; of a problem it says what evaluating a candidate
+runs. ``study`` exits 0 once it has printed or exported the
 study, and 1 when the study cannot be read; it changes nothing in the study, and an export writes
 only the data to its output, any warning to stderr.
 """
@@ -35,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TextIO
 
 from k4opt.evaluation import CandidateRejected, Status
@@ -52,7 +54,7 @@ from k4opt.optimization._evaluate import preview
 from k4opt.optimization._export import FORMATS, export
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._grid import points as points_of
-from k4opt.optimization._outline import evaluation_outline, render_outline, render_problem
+from k4opt.optimization._outline import render_evaluation, render_outline, render_problem
 from k4opt.optimization._read import trials_of
 from k4opt.optimization._render import Progress, render_study
 from k4opt.optimization._report import render_outcome, render_preview
@@ -247,12 +249,15 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "explain",
         help="what a study does, or what evaluating a candidate of a problem runs",
         description=(
-            "Of a study, print what a new run does, as k4opt optimize does when it starts: its "
-            "levels as loops, each with its budget and what picks its best trial, what judges "
-            "the top level, and at most how many times each stage and evaluation runs if every "
-            "stage succeeds. Of a problem, print its parameters with their reference values and "
-            "the tasks a candidate runs, with the parameters each varies with. Reads the files "
-            "alone: it does not check the geometry, imports no code, and needs no Key4hep."
+            "Of a study, print what a new run does, as k4opt optimize does when it starts: each "
+            "parameter with the values it takes and what it sets; how the candidates are "
+            "searched (each level a loop, with its budget and what picks its best trial) and "
+            "compared; what each candidate runs, sample by sample, with at most how many times "
+            "each stage and evaluation runs if every stage succeeds and which searched "
+            "parameters make it run again; and what each evaluation measures. Of a problem, the "
+            "same without the search: its parameters with their defaults and the tasks a "
+            "candidate runs. Reads the files alone: it does not check the geometry, imports no "
+            "code, and needs no Key4hep."
         ),
     )
     explain.add_argument("file", metavar="STUDY|PROBLEM", help="a study or a problem file")
@@ -315,11 +320,11 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
     exported.set_defaults(func=cmd_export)
 
 
-def _planned(study: StudySpec, trials: int | None, out: TextIO) -> int:
-    """How many trials a new run of ``study`` has in all, printing the grid of each level a grid
-    searches."""
+def _planned(study: StudySpec, trials: int | None) -> int:
+    """How many trials a new run of ``study`` has in all: no more than the points of its grid, if
+    a grid searches its top level."""
     total = study.trials if trials is None else trials
-    points = _preview(study, out)
+    points = _grid_points(study)
     if points is not None:
         total = points if total is None else min(total, points)
     if total is None:
@@ -346,8 +351,8 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         total = study.trials if args.trials is None else args.trials
         expected = max((total or known) - known, 0)
     else:
-        expected = _planned(study, args.trials, out)
-        render_outline(study, expected, out, color=color(out))
+        expected = _planned(study, args.trials)
+        render_outline(study, expected, out, color=color(out), title=Path(args.study).stem)
     try:
         with Progress(expected, out, err, bar=interactive(out), color=color(out)) as progress:
             report = optimize(
@@ -378,36 +383,31 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         spec = read_problem(args.file)  # a file that is neither says why first
         if args.trials is not None:
             raise OptimizationError("--trials is a study's: a problem alone runs one candidate")
-        render_problem(spec, out)
+        render_problem(spec, out, color=color(out))
         return 0
     study = load_study(args.file)
+    title = Path(args.file).stem
     if not study.optimizes:
         if args.trials is not None:
             raise OptimizationError(
                 "--trials is an optimization's: this study evaluates one candidate"
             )
-        for line in evaluation_outline(study):
-            print(printable(line), file=out)
+        render_evaluation(study, out, color=color(out), title=title)
         return 0
-    render_outline(study, _planned(study, args.trials, out), out, color=color(out))
+    render_outline(study, _planned(study, args.trials), out, color=color(out), title=title)
     return 0
 
 
-def _preview(study: StudySpec, out: TextIO) -> int | None:
-    """Print the grid of each level a grid searches, before anything is made: how many points,
-    of which values; refuse one that is no grid. How many points the top level has, if a grid
-    searches it."""
+def _grid_points(study: StudySpec) -> int | None:
+    """How many points the top level has, if a grid searches it; refuse a level a grid searches
+    that is no grid (:func:`level_values`), before anything is made."""
     top = None
     for level, strategy in enumerate(study.strategies):
         if strategy.kind != "grid":
             continue
-        values = level_values(study, level)
-        axes = "; ".join(f"{name} {', '.join(map(repr, axis))}" for name, axis in values.items())
-        points = points_of(study, level)
-        where = "grid" if study.depth == 0 else f"grid of level {level}"
-        print(printable(f"{where}: {points} points: {axes}"), file=out)
+        level_values(study, level)
         if level == 0:
-            top = points
+            top = points_of(study, level)
     return top
 
 

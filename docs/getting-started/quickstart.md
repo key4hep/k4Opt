@@ -38,14 +38,33 @@ k4opt explain examples/workspace/studies/quickstart.yaml
 ```
 
 ```text
-grid: 2 points: ecal_cell_size 5.1, 20.0
-Search ECAL cell size (grid of 2 points) by Angular residual (minimize) and Fired cells (minimize)
-each candidate evaluated on 50 events of 10 GeV γ, evaluation seed 1
-at most, if every stage succeeds: simulation 2 · calo.photon 2
-  (100 events simulated)
+quickstart · problem cld-ecal-granularity ─────────────────────────────────────
+
+Parameters
+ECAL cell size   5.1 · 20 mm   → geometry ECal_cell_size
+
+Search
+search ECAL cell size (grid of 2 points)
+└── compare by ▼ Angular residual and ▼ Fired cells
+
+Each candidate · evaluation seed 1
+                                            runs  changes with
+geometry         CLD_o2_v09.xml                   ECAL cell size
+10 GeV γ · 50 events
+├── generation   gun, run by ddsim
+├── simulation   ddsim                        2×  ECAL cell size
+└── calo.photon  calo_photon.py:CaloPhoton    2×  ECAL cell size
+    ├── ▼ Angular residual
+    └── ▼ Fired cells
+
+At most · if every stage succeeds
+simulation 2× (100 events) · calo.photon 2×
 ```
 
-Nothing has run yet. `explain` is free: use it before every study.
+Read it top to bottom: what each parameter changes in the detector or the software, how the
+candidates are chosen and compared, then what runs for each candidate, at most how many times,
+and which parameters make it run again. A task that no searched parameter changes runs once and is
+shared by every candidate. Nothing has run yet. `explain` is free: use it before every study.
 
 ## Run it
 

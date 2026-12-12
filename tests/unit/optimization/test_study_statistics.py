@@ -271,11 +271,12 @@ def test_a_study_without_optimization_is_explained_and_run_by_evaluate_alone(
     check = evaluation_study(problem_file, events=2000, seed=5, fixed={RADIUS: 300.0})
     code, out, err = command("explain", str(check))
     assert (code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "Evaluate one candidate of trade:",
-        f"  {RADIUS} = 300.0 (fixed)",
-        "  evaluated on 2000 events of gamma, evaluation seed 5",
-    ]
+    lines = [" ".join(line.split()) for line in out.splitlines()]
+    assert lines[0].startswith("plain.study · problem trade ─")  # the study's name
+    assert f"{RADIUS} = 300 (fixed) → geometry InnerTracker_Barrel_radius_1" in lines
+    # its one candidate: its events and seed, what runs, and nothing of a search
+    assert "The one candidate · evaluation seed 5" in lines
+    assert "gamma · 2,000 events" in lines and "Search" not in lines
     code, _, err = command("optimize", str(check), "--output", str(tmp_path / "o"))
     assert code == 1 and "run it with k4opt evaluate" in err
     code, _, err = command("evaluate", str(check), "--param", f"{RADIUS}=200", "--dry-run")
