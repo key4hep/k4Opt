@@ -150,8 +150,11 @@ class Steps:
         self.stream.write("\r\x1b[2K")
         first, *rest = homed(message).split("\n")
         lines = _wrapped(printable(first), max((width(self.stream) or 100) - 6, 40))
-        lines += [f"  {printable(line.strip())}" for line in rest]
-        print(f"  {self.style.yellow('!')} " + "\n    ".join(lines), file=self.stream)
+        # what to type stands apart from what it is for
+        lines += [f"  {self.style.cyan(printable(line.strip()))}" for line in rest]
+        print(
+            f"  {self.style.bold(self.style.yellow('!'))} " + "\n    ".join(lines), file=self.stream
+        )
         if self._step is not None:
             self._draw(self._step, "")
 
