@@ -77,16 +77,16 @@ It then prints what it will use, before anything is submitted:
 
 ```
 k4opt: running on HTCondor (profile condor, built in)
-  jobs       up to 100 at once, each for at most 8 h with 8 GB of memory (--jobs, --runtime, --memory)
-  software   source /cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Tue/x86_64-el9-gcc16-opt/setup.sh
-             export PYTHONPATH=/eos/user/j/jdoe/runs/.k4opt/snapshots/python-3f9c2a71d0e4b6a8"${PYTHONPATH:+:$PYTHONPATH}"
-  code       /home/j/jdoe/my-workspace (214 files, 1 MB) is used from /eos/user/j/jdoe/runs/.k4opt/snapshots/workspace-8a1b0c2d3e4f5a6b
-             its Python packages (5120 files, 95 MB) from /eos/user/j/jdoe/runs/.k4opt/snapshots/python-3f9c2a71d0e4b6a8
+  jobs       up to 100 at once, at most 8 h and 8 GB each (--jobs, --runtime, --memory)
+  software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
+             your Python packages (5120 files, 95 MB), copied
+  code       ~/my-workspace (214 files, 1 MB), copied
+  copies     /eos/user/j/jdoe/runs/.k4opt/snapshots
   job logs   /afs/cern.ch/user/j/jdoe/.cache/k4opt/htcondor
 ```
 
-**Read the `software` lines.** They are exactly what every job runs to set up its software,
-starting from an empty environment: the stack your shell has set up, and your Python packages.
+**Read the `software` lines.** They are what every job sets up, starting from an empty
+environment: the stack your shell has set up, and your Python packages.
 Anything else you did by hand in your shell (a local build you added, a variable you exported)
 is not in them, and so is not used. If your study needs such a step, write it in a
 [profile](#write-a-profile).

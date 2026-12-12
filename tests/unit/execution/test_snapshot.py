@@ -451,7 +451,14 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
         "condor",
         "htcondor",
         jobs=100,
-        environment=("source /cvmfs/key4hep/setup.sh", "export HOME=/afs/h"),
+        environment=(
+            "export HOME=/afs/h",
+            f"source {VIEW}/setup.sh",
+            "export PYTHONPATH=/eos/runs/.k4opt/snapshots/python-fedcba9876543210/site-packages"
+            '"${PYTHONPATH:+:$PYTHONPATH}"',
+            "cd /afs/h/k4geo && k4_local_repo",
+            "export K4OPT_CONTEXT=JULIA_PROJECT",
+        ),
         memory=4 * 10**9,
         htcondor={"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"},
         runtime=8 * 3600,
@@ -475,23 +482,24 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
     assert _placement.read_launch(tmp_path / "none.json") is None
     with pytest.raises(RunError, match="cannot be read"):
         _placement.profile_of({"schema": "k4opt.launch/0"})
+    # a few short lines: the stack by its build, the copies by what they are, a profile's own
+    # lines as they are, and nothing of what k4opt adds itself (HOME, the context)
     said = _placement.described(profile, 60, copy).splitlines()
-    assert said[0] == "k4opt: running on HTCondor (profile condor, built in)"
-    assert said[1] == (
-        "  jobs       up to 60 at once, each for at most 8 h with 4 GB of memory "
-        "(--jobs, --runtime, --memory)"
-    )
-    # the lines of the recipe as they are: what is printed is what runs
-    assert [line[13:] for line in said[2:4]] == list(profile.environment)
-    assert said[2].startswith("  software   ")
-    assert said[4] == (
-        "  code       /home/me/k4OptHub (214 files, 1 MB) is used from "
-        "/eos/runs/.k4opt/snapshots/workspace-0123456789abcdef"
-    )
-    assert "its Python packages (5120 files, 95 MB)" in said[5]
-    assert said[6] == "  job logs   /afs/h/.cache/k4opt/htcondor"
+    assert said == [
+        "k4opt: running on HTCondor (profile condor, built in)",
+        "  jobs       up to 60 at once, at most 8 h and 4 GB each (--jobs, --runtime, --memory)",
+        "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt",
+        "             your Python packages (5120 files, 95 MB), copied",
+        "             cd /afs/h/k4geo && k4_local_repo",
+        "  code       /home/me/k4OptHub (214 files, 1 MB), copied",
+        "  copies     /eos/runs/.k4opt/snapshots",
+        "  job logs   /afs/h/.cache/k4opt/htcondor",
+    ]
     resumed = _placement.described(profile, 60, None, reused=True)
     assert "as the study was started" in resumed and "code" not in resumed
+
+
+VIEW = "/cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Sat/x86_64-el9-gcc16-opt"
 
 
 def _fields(profile: Profile) -> dict[str, Any]:

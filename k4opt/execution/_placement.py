@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import re
 import secrets
 import shlex
 import shutil
@@ -52,7 +53,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
-from k4opt.terminal import Style, color, interactive
+from k4opt.terminal import Style, color, homed, interactive
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -828,18 +829,25 @@ def described(
     style: Style | None = None,
 ) -> str:
     """What a command on the complete batch ``profile`` uses, for a person to read before
-    anything is submitted: the recipe's lines as they are, where the code was copied, where
-    HTCondor writes. With ``style``, what each line is about stands out from what it says."""
+    anything is submitted, in a few short lines: how many jobs and what each may use, the
+    software (the stack by its build, the lines of a profile's own environment as they are, but
+    those k4opt adds itself), the code and where it was copied, where HTCondor writes. With
+    ``style``, what each line is about stands out from what it says."""
     style = style or Style(False)
-    whence = BUILT_IN if profile.source == BUILT_IN else f"from {profile.source}"
-    how_long = "as long as HTCondor lets it"
+    whence = BUILT_IN if profile.source == BUILT_IN else f"from {homed(profile.source)}"
     assert profile.htcondor is not None
+    limits = []
     if profile.runtime is not None:
-        how_long = f"for at most {duration(profile.runtime)}"
+        limits.append(f"at most {duration(profile.runtime)}")
     elif "max_runtime" in profile.htcondor:
-        how_long = f"for at most {duration(profile.htcondor['max_runtime'])}"
+        limits.append(f"at most {duration(profile.htcondor['max_runtime'])}")
     elif "flavour" in profile.htcondor:
-        how_long = f"for at most the {profile.htcondor['flavour']} flavour allows"
+        limits.append(f"as long as the {profile.htcondor['flavour']} flavour allows")
+    limits.append(
+        "the batch system's default memory"
+        if profile.memory is None
+        else f"{profile.memory / 10**9:g} GB"
+    )
 
     def label(text: str) -> str:
         return "  " + style.cyan(f"{text:<11}")
@@ -849,29 +857,46 @@ def described(
         style.bold("k4opt: running on HTCondor")
         + style.dim(f" (profile {profile.name}, {whence})"),
         label("jobs")
-        + f"up to {jobs} at once, each {how_long} with "
-        + (
-            "the batch system's default memory"
-            if profile.memory is None
-            else f"{profile.memory / 10**9:g} GB of memory"
-        )
+        + f"up to {jobs} at once, {' and '.join(limits)} each"
         + style.dim(" (--jobs, --runtime, --memory)"),
     ]
-    for index, line in enumerate(profile.environment):
+    software = _software(profile.environment, copy, style)
+    for index, line in enumerate(software):
         lines.append((blank if index else label("software")) + line)
     if reused:
         lines.append(blank + style.dim("(as the study was started: it resumes on what it ran)"))
     if copy is not None:
-        first = label("code")
-        if copy.workspace is not None:
+        if copy.workspace is not None and copy.origin is not None:
             said = style.dim(_counted(copy.counts.get("workspace")))
-            lines.append(f"{first}{copy.origin}{said} is used from {copy.root / copy.workspace}")
-            first = blank
-        if copy.python is not None:
-            said = style.dim(_counted(copy.counts.get("python")))
-            lines.append(f"{first}its Python packages{said} from {copy.root / copy.python}")
-    lines.append(label("job logs") + str(profile.htcondor["directory"]))
+            lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
+        lines.append(label("copies") + homed(str(copy.root)))
+    lines.append(label("job logs") + homed(str(profile.htcondor["directory"])))
     return "\n".join(lines)
+
+
+_VIEW = re.compile(r"^source\s+'?(/cvmfs/[^ ']*/views/([^ ']+))/setup\.sh'?$")
+"""A line that sets up an LCG view of the Key4hep stack: its release, slot and platform."""
+
+
+def _software(environment: Sequence[str], copy: Copied | None, style: Style) -> list[str]:
+    """The lines of ``environment`` as a person reads them: the stack by its build, the copy of
+    the Python packages by what it is; ``HOME`` and the variables k4opt names itself left out."""
+    from k4opt.software.identity import CONTEXT
+
+    python = None if copy is None or copy.python is None else str(copy.root / copy.python)
+    shown = []
+    for line in environment:
+        view = _VIEW.match(line)
+        if line.startswith(("export HOME=", f"export {CONTEXT}=")):
+            continue
+        if view is not None:
+            shown.append(f"Key4hep {view.group(2)}")
+        elif python is not None and python in line:
+            said = style.dim(_counted(copy.counts.get("python") if copy else None))
+            shown.append(f"your Python packages{said}, copied")
+        else:
+            shown.append(homed(line))
+    return shown
 
 
 def _counted(count: tuple[int, int] | None) -> str:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -420,15 +421,17 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
         "python": python.name,
         "origin": str(workspace),
     }
-    # said before anything is submitted, with the recipe's lines as they are
+    # said before anything is submitted, in a few short lines
     said = err.getvalue()
     assert "k4opt: running on HTCondor (profile condor, built in)" in said
-    assert "up to 100 at once, each for at most 8 h with 8 GB of memory" in said
+    assert "up to 100 at once, at most 8 h and 8 GB each" in said
     assert profile.memory == 8 * 10**9
-    for line in profile.environment:
-        assert line in said
-    assert f"{workspace} (4 files, 1 kB) is used from {copy}" in said
+    assert "software   source /cvmfs/key4hep/setup.sh" in said  # no view: the line as it is
+    assert re.search(r"your Python packages \(1 files, \d+ kB\), copied", said)
+    assert f"code       {workspace} (4 files, 1 kB), copied" in said
+    assert f"copies     {copy.parent}" in said
     assert f"job logs   {home / '.cache' / 'k4opt' / 'htcondor'}" in said
+    assert "export HOME" not in said and "PYTHONPATH" not in said
     assert not output.exists()
 
 
