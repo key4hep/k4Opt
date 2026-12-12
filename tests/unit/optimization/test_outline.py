@@ -509,6 +509,23 @@ def test_what_only_a_level_below_needs_is_required_and_its_objective_said(exampl
     assert "└── compare by ▼ Readout channels" in lines
 
 
+def test_an_inner_objective_is_said_beside_a_limit_on_its_metric(example: Any) -> None:
+    top = yaml.safe_load(NESTED.read_text())["optimization"]["objectives"]
+
+    def limited(document: dict[str, Any]) -> None:
+        document["objectives"] = [top[1]]
+        document["constraints"] = [{key: top[0][key] for key in ("evaluator", "stage", "metric")}]
+        document["constraints"][0] |= {"title": "Resolved", "min": 0.5}
+        document["inner"]["objective"] = top[0]
+
+    lines = pictured(example(levels=limited), 8)
+    at = lines.index("└── pi0 pfo_pi0.py:PfoPi0 48× ECAL cell size, Pandora ECAL hit threshold")
+    assert lines[at + 1 : at + 3] == [
+        "├── limit Resolved ≥ 0.5",
+        "└── ▲ π⁰ photons resolved (keeps the best Pandora ECAL hit threshold)",
+    ]
+
+
 def test_a_long_task_name_puts_how_it_is_made_and_how_often_under_it(example: Any) -> None:
     long = "pi0_photon_pair_reconstruction_efficiency_check"
 

@@ -246,7 +246,10 @@ def study_graph(
     )
     for at in below:
         objective = study.levels[at].objective
-        if objective is not None and all(objective.label != item.label for item in measured):
+        # unless drawn already: a constraint on its metric, of the same label, is another node
+        if objective is not None and all(
+            not isinstance(item, Objective) or objective.label != item.label for item in measured
+        ):
             measured.append(objective)
     # in its sample's box a measurement is called by its title or metric alone, the box saying
     # the sample, unless another of its kind in that box is called alike

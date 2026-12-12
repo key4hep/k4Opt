@@ -516,8 +516,9 @@ def _candidate(
         if crowded:
             if each.count:
                 detail.append_text(_text((" · " if each.detail else "", QUIET), each.count))
-            lines = [line for line in (detail, _text(("changes with ", QUIET)) + changed) if line]
-            lines = lines if each.varies else lines[:1] if each.detail or each.count else []
+            lines = [detail] if detail else []
+            if each.varies:
+                lines.append(_text(("changes with ", QUIET), (each.varies, PARAMETER)))
             branch.label = Group(each.name, indented(*lines)) if lines else each.name
             continue
         if beside:
@@ -641,10 +642,14 @@ def render_outline(
     if apart:
         graph = study_graph(study, expanded=apart, every_level=True)
     top = {objective.label for objective in study.objectives}
-    keeps = {  # what an objective only a level below judges by is for
-        objective.label: f"keeps the best {_listed(map(called.parameter, study.parameters_of(at)))}"
-        for at in range(1, study.depth + 1)
-        if (objective := study.levels[at].objective) is not None and objective.label not in top
+    kept: dict[str, list[str]] = {}  # what each objective only levels below judge by picks
+    for at in range(1, study.depth + 1):
+        objective = study.levels[at].objective
+        if objective is not None and objective.label not in top:
+            kept.setdefault(objective.label, []).extend(study.parameters_of(at))
+    keeps = {
+        label: f"keeps the best {_listed(map(called.parameter, picked))}"
+        for label, picked in kept.items()
     }
     seed = study.statistics.seed
     each = _heading("Each candidate", *(() if seed is None else (f"evaluation seed {seed}",)))

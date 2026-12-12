@@ -702,7 +702,7 @@ def test_with_one_job_the_session_records_its_own_peak_memory(
 ) -> None:
     # A program this process starts never reports less than this process's own peak (Linux keeps
     # it across exec), which grows over a test session: gamma takes 200 MiB beyond it.
-    floor = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    floor = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024  # Linux's are KiB
     told = floor // MIB + 200
     stack.install(monkeypatch, **{"gamma": {"allocate": told}})
     summary = verified(evaluated(session_of("inline"), {RADIUS: 450.0}, tmp_path / "a"))
