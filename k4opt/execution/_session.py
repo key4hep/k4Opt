@@ -298,9 +298,12 @@ def _ran(summary: Mapping[str, Any], stage: str) -> object:
     """Where the stage labeled ``stage`` (``sample/name``) of a record ran, as it says."""
     sample, _, name = stage.partition("/")
     entry: object = summary
-    for key in ("samples", sample, "stages", name, "ran"):
+    for key in ("samples", sample, "stages", name):
         entry = entry.get(key) if isinstance(entry, Mapping) else None
-    return entry
+    if not isinstance(entry, Mapping):
+        return None
+    reused = entry.get("reused")  # a stage that reused an output: where that one's stage ran
+    return entry.get("ran") or (reused.get("ran") if isinstance(reused, Mapping) else None)
 
 
 def _study_inputs(

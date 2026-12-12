@@ -46,7 +46,7 @@ import re
 import shutil
 import stat
 import time
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -368,16 +368,21 @@ class Footprint:
             found,
         )
 
-    def changes(self, at_most: int = 3) -> list[str]:
+    def changes(self, at_most: int = 3, where: Callable[[str], bool] | None = None) -> list[str]:
         """What no longer holds of it, each said for a person (the first ``at_most`` found);
         empty if every file it read is the same, every directory holds the same names, nothing
         it failed to find exists, everything it found by looking is still there and grants what
         the call asked, and nothing it was refused grants now what the call asked (a file refused
         for writing may be read: it holds while it cannot be written). A file that
         could not be identified when the stage ended, or changed while it ran, does not hold:
-        what it read is not known."""
+        what it read is not known. With ``where``, only the paths it says can be checked here are
+        (a stage that ran on another machine, :func:`k4opt.execution._publish.checkable_here`).
+        """
         found: list[str] = []
+        kept = where or (lambda path: True)  # what can be checked here
         for path, then in self.read.items():
+            if not kept(path):
+                continue
             if then is None or then == _SPECIAL:  # a pipe gives what it is sent, each time
                 found.append(f"{path} could not be identified")
             elif identity(path) != then:
@@ -385,11 +390,13 @@ class Footprint:
             if len(found) >= at_most:
                 return found
         for path in self.missing:
-            if _differs(path, MISSING):
+            if kept(path) and _differs(path, MISSING):
                 found.append(f"{path} appeared")
                 if len(found) >= at_most:
                     return found
         for path, asked in self.found.items():
+            if not kept(path):
+                continue
             gone = not _there(path) and any(how in _ACCESS for how in asked)
             if gone or any(_differs(path, how) for how in asked if how in _FOUND):
                 found.append(f"{path} went")
@@ -407,6 +414,8 @@ class Footprint:
             if len(found) >= at_most:
                 return found
         for path, asked in self.denied.items():
+            if not kept(path):
+                continue
             granted = [_ACCESS[how][1] for how in asked if _allows(path, _ACCESS[how][0])]
             if granted:
                 found.append(f"{path} can be {granted[0]} now")
@@ -470,6 +479,11 @@ class Footprint:
             "undeclared": cast(Json, undeclared),
             "network": cast(Json, list(self.connected)),
         }
+
+
+def undeclared(path: str) -> bool:
+    """Whether ``path`` is outside what the stack and the system identify."""
+    return _undeclared(path)
 
 
 def _undeclared(path: str) -> bool:

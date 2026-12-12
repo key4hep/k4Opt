@@ -313,9 +313,21 @@ class BatchBackend:
         unknown: float | None = None
         ended: float | None = None
         told: tuple[JobState, float] | None = None  # the state last said, and when
+        unread: float | None = None  # since when its answer cannot be looked at
         while True:
-            if exists(report):
-                said = json.loads(report.read_text(encoding="utf-8"))
+            try:
+                answered = exists(report)
+                said = json.loads(report.read_text(encoding="utf-8")) if answered else None
+                unread = None
+            except (OSError, ValueError) as exc:  # a shared filesystem failing for a moment
+                unread = time.monotonic() if unread is None else unread
+                if time.monotonic() - unread >= timing.patience:
+                    raise RunError(
+                        f"the answer of job {job}, which checks where the jobs run, cannot be "
+                        f"read ({report}): {exc}"
+                    ) from None
+                said = None
+            if said is not None:
                 failed, host = said.get("failed") or [], said.get("host", "an unnamed machine")
                 if failed:
                     found = "\n".join(f"  - {each}" for each in failed)

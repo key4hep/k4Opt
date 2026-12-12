@@ -445,7 +445,14 @@ def keep_credentials(warn: Callable[[str], None], every: float = RENEW_EVERY) ->
 def _seconds_left() -> float | None:
     """Seconds until the Kerberos ticket can no longer be renewed, if ``klist`` says."""
     try:
-        done = subprocess.run(["klist"], capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run(
+            ["klist"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},  # its dates as they are parsed below
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     for line in done.stdout.splitlines():

@@ -6,6 +6,7 @@ execution component registers no command of its own."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -327,6 +328,8 @@ def _run_from(
 
     here = Path.cwd()
     there = _placement.moved(here, copy)
+    if there != here and not there.is_dir():  # a directory the copy does not hold (git ignores)
+        there = copy.root / copy.workspace
     if there == here and unreachable([here]):
         there = output.parent  # given from outside the workspace: nothing is read from here
     return here, there
@@ -356,8 +359,10 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     for kind in ("workspace", "python"):
         if said[kind] is not None:
             _snapshot.verified(root / said[kind])  # still there, whole, unchanged
+    differ = 0
     if said["workspace"] is not None and origin is not None and origin.is_dir():
-        differ = _snapshot.changed(root / said["workspace"], _snapshot.workspace_files(origin))
+        with contextlib.suppress(OSError):  # only said: a checkout that cannot be read now
+            differ = _snapshot.changed(root / said["workspace"], _snapshot.workspace_files(origin))
         if differ:
             print(
                 f"k4opt: resuming with the code the study was started with; {differ} file(s) "

@@ -225,12 +225,14 @@ def links_of(files: Mapping[str, Path]) -> dict[str, str]:
     }
 
 
-def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
+def digest_of(
+    files: Mapping[str, Path], links: Mapping[str, str] | None = None
+) -> tuple[str, dict[str, str], int]:
     """What names the part that holds ``files``: the SHA-256 over each file's path in the part,
     what it is (a file that can be executed or not, or a link and where it leads,
     :func:`links_of`) and the SHA-256 of what it holds; with those, by path, and the files'
-    size."""
-    links = links_of(files)
+    size. ``links`` are :func:`links_of` ``files``, if already found."""
+    links = links_of(files) if links is None else links
 
     def read(name: str) -> tuple[str, int, bool]:
         if name in links:  # where it leads, never what (data on EOS: gigabytes, none copied)
@@ -272,8 +274,9 @@ def make(
     how many of the files were copied, and of how many, as they are. Raises
     :class:`~k4opt.execution.RunError` if ``files`` take more than ``limit`` bytes, or the part
     cannot be written."""
+    links = links_of(files)  # once: what is named and what is copied are the same links
     try:
-        digest, hashes, size = digest_of(files)
+        digest, hashes, size = digest_of(files, links)
     except OSError as exc:  # a file that went, or cannot be read: said, no traceback
         raise RunError(
             f"{exc.filename or 'a file'} cannot be read to be copied for the batch system's "
@@ -288,10 +291,10 @@ def make(
         return part
     aside = into / f".{name}.{secrets.token_hex(4)}"
     try:
+        aside.mkdir(parents=True)  # also for a part of no files
         for directory in sorted({(aside / relative).parent for relative in files}):
             directory.mkdir(parents=True, exist_ok=True)  # first, one by one: no two at once
         done = 0
-        links = links_of(files)
         with ThreadPoolExecutor(COPIERS) as pool:
             copies = {
                 pool.submit(_copy, path, aside / relative, _written(relative, links)): (
@@ -357,7 +360,9 @@ def _copy(path: Path, copy: Path, link: str | None = None) -> str:
         for block in iter(lambda: source.read(1 << 20), b""):
             digest.update(block)
             target_.write(block)
-    copy.chmod(stat.S_IMODE(path.stat().st_mode))  # never wider than the original
+    copy.chmod(
+        stat.S_IMODE(path.stat().st_mode) & 0o777
+    )  # never a set-id or sticky bit  # never wider than the original
     return digest.hexdigest()
 
 

@@ -137,7 +137,10 @@ def looked_for(
             found = recorded_footprint(at, sha256, result.id.label, _ADVICE)
         else:
             continue  # not observed at the files level, or its output reused from none
-        ran = result.provenance.get("ran")
+        # where it ran: its own stage's, or that of the stage whose output it reused
+        ran = result.provenance.get("ran") or (
+            reused.get("ran") if isinstance(reused, Mapping) else None
+        )
         looked |= seen_here(found.looked(local_entries), ran, elsewhere=elsewhere)
         made.update(found.made)
     return looked, made

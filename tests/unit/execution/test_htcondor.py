@@ -1208,3 +1208,31 @@ def test_the_jobs_another_user_left_are_never_said_to_be_gone(
     monkeypatch.setattr(htcondor, "_user", lambda: "someone")
     with pytest.raises(RunError, match="submitted by colleague, not by someone"):
         htcondor._from_where({"kind": "htcondor", "user": "colleague", "schedd": "s"})
+
+
+def test_what_a_stage_of_another_machine_read_is_checked_where_both_see_it_alike() -> None:
+    # its system's files (another release: RHEL here, AlmaLinux there) and its own disks hold
+    # other files than this machine's: every output a job made was refused for reuse
+    import socket
+
+    from k4opt.execution._reuse import checkable_here
+
+    assert checkable_here({"host": socket.gethostname()}, MOUNTINFO) is None  # this machine's
+    assert checkable_here(None, MOUNTINFO) is None  # no host said: all of it
+    here = checkable_here({"host": "b9g02p5012.cern.ch"}, MOUNTINFO)
+    assert here is not None
+    assert here("/k4test-eos/j/calibration.root") and here("/k4test-afs/j/.rootrc")
+    assert not here("/usr/lib64/libc.so.6")  # the system's: another release there
+    assert not here("/k4test-tmp/scratch")  # a disk of this machine's own
+
+
+def test_a_stage_that_reused_an_output_says_where_that_one_ran(tmp_path: Path) -> None:
+    # it said no host: what it looked for was checked as if found on the machine that checks
+    from k4opt.execution._reuse import REUSED, Source
+
+    made = Source(
+        tmp_path / "events.root", 1, "a" * 64, "r", "gamma/simulation", tmp_path,
+        ran={"host": "b9g02p5012.cern.ch"},
+    )  # fmt: skip
+    said = made.provenance(tmp_path)[REUSED]
+    assert dict(said["ran"]) == {"host": "b9g02p5012.cern.ch"}

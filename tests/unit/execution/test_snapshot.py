@@ -983,3 +983,25 @@ def test_a_link_to_data_elsewhere_is_never_read_nor_counted_as_copied(tmp_path: 
     assert _snapshot.digest_of(files)[1] == hashes
     part = _snapshot.make("workspace", files, tmp_path / "shared", limit=100)
     assert os.readlink(tmp_path / "shared" / part.name / "events.root") == str(data)
+
+
+def test_a_part_of_no_files_is_made_all_the_same(tmp_path: Path) -> None:
+    # a workspace git ignores whole: its part has no file, and its manifest had no directory
+    part = _snapshot.make("workspace", {}, tmp_path / "shared")
+    assert part.files == 0 and _snapshot.verified(tmp_path / "shared" / part.name) == {}
+
+
+def test_a_command_given_where_the_copy_holds_nothing_runs_from_the_copy_s_top(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given in a directory git ignores (runs/), it would start in a directory the copy has not
+    from k4opt.execution import cli
+
+    workspace = tmp_path / "hub"
+    (workspace / "runs").mkdir(parents=True)
+    root = tmp_path / "eos" / ".k4opt" / "snapshots"
+    (root / "workspace-0123456789abcdef").mkdir(parents=True)
+    copy = _placement.Copied(root, "workspace-0123456789abcdef", None, workspace, {})
+    monkeypatch.chdir(workspace / "runs")
+    here, there = cli._run_from(copy, tmp_path / "eos" / "out", lambda paths: [])
+    assert here == workspace / "runs" and there == root / "workspace-0123456789abcdef"

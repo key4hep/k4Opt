@@ -219,6 +219,9 @@ def evaluate(
     what is waited for), once the candidate and the output were found to be right."""
     candidate = candidate_of(study, values)
     with contextlib.ExitStack() as stack:
+        # first: SIGTERM stops it as Ctrl-C does, whatever it runs on, so that what it took is
+        # given back (the claim of its output, its jobs, the worker processes of this machine)
+        stack.enter_context(terminate_as_interrupt())
         if status is not None:  # minutes, on a shared filesystem: said, so nothing looks stuck
             status("opening the study: its problem, its geometry, the software it runs on")
         session = stack.enter_context(_open(study, implementations, inputs, workers, observe))
@@ -232,8 +235,6 @@ def evaluate(
             if (notice := session.notice()) is not None:
                 warn(notice)
         if isinstance(workers, Batch):  # nothing is submitted for a candidate that is none
-            # first: what stops the command gives back what it took (the claim below too)
-            stack.enter_context(terminate_as_interrupt())
             # nor for an output that cannot be the candidate's: said before anything is made
             session.check_output(output)
             # one evaluation into an output at a time, until its jobs are removed: another
