@@ -117,10 +117,10 @@ def test_a_part_names_no_place_and_is_whole_or_not_there(
     (root / "problems/p.yaml").write_text("name: other\n")
     real = _snapshot._copy
 
-    def failing(source: Path, target: Path) -> str:
+    def failing(source: Path, target: Path, *rest: Any) -> str:
         if str(source).endswith("scan.yaml"):
             raise OSError(28, "No space left on device", str(target))
-        return real(source, target)
+        return real(source, target, *rest)
 
     monkeypatch.setattr(_snapshot, "_copy", failing)
     with pytest.raises(RunError, match=r"cannot be copied to .*: No space left on device"):
@@ -140,10 +140,10 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     files = _snapshot.workspace_files(root)
     real = _snapshot._copy
 
-    def written_meanwhile(source: Path, target: Path) -> str:
+    def written_meanwhile(source: Path, target: Path, *rest: Any) -> str:
         if source.name == "measure.py":
             source.write_text("class Measure:\n    scale = 3\n")
-        return real(source, target)
+        return real(source, target, *rest)
 
     with monkeypatch.context() as patched:
         patched.setattr(_snapshot, "_copy", written_meanwhile)
