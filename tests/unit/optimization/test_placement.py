@@ -498,10 +498,19 @@ def test_a_resume_runs_on_what_the_study_was_started_with_and_says_what_changed_
     (copy,) = (output.parent / ".k4opt" / "snapshots").glob("workspace-*")  # no second copy
     # given from outside the workspace, where the jobs see: the command stays where it was
     assert cwd == Path.cwd()
+    assert json.loads(launch.read_text())["cwd"] == str(Path.cwd())  # where its recipe ran
     assert again[1] == str(copy / "studies" / "scan.yaml") and "--resume" in again
     said = err.getvalue()
     assert "resuming with the code the study was started with; 1 file(s) of" in said
     assert "as the study was started: it resumes on what it ran" in said
+    # given from elsewhere: its recipe runs where it ran, which a relative path is read from
+    started_in = Path.cwd()
+    monkeypatch.chdir(unset)
+    restarts.clear()
+    with pytest.raises(RestartedError):
+        run(*argv, "--resume")
+    assert restarts[0][3] == started_in
+    monkeypatch.chdir(started_in)
     # the run time is no part of what is evaluated: another may be given
     restarts.clear()
     with pytest.raises(RestartedError):

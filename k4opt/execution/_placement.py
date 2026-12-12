@@ -642,9 +642,19 @@ def copied(
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     if takes_workspace:
+        files = _snapshot.workspace_files(workspace)
+        # a link out of the workspace stays a link, read where it leads: where the jobs see it
+        outside = _snapshot.links_out(files, workspace)
+        unseen = unreachable(list(outside.values()))
+        if unseen:
+            name = next(n for n, real in outside.items() if unreachable([real]))
+            raise RunError(
+                f"{workspace / name} is a link to {outside[name]}, on a disk the batch machines "
+                "do not see; put what it leads to on EOS or AFS, or into the workspace"
+            )
         part = _snapshot.make(
             "workspace",
-            _snapshot.workspace_files(workspace),
+            files,
             into,
             _snapshot.LIMIT,
             None if bar is None else bar("the workspace"),
@@ -716,9 +726,12 @@ LOCAL = "local"
 for the process started again under the study's recipe, never into the study."""
 
 
-def launch_of(profile: Profile, jobs: int, copy: Copied | None) -> dict[str, Any]:
+def launch_of(
+    profile: Profile, jobs: int, copy: Copied | None, cwd: Path | None = None
+) -> dict[str, Any]:
     """What was settled for a command on the :attr:`~Profile.complete` batch ``profile``, as it
-    is written down."""
+    is written down; ``cwd`` is the directory its recipe runs in, from which a line reads a
+    relative path (``source ./setup.sh``): a resume runs it there again, wherever it is given."""
     settings = {
         key: str(value) if isinstance(value, Path) else value
         for key, value in (profile.htcondor or {}).items()
@@ -737,6 +750,7 @@ def launch_of(profile: Profile, jobs: int, copy: Copied | None) -> dict[str, Any
         "patience": profile.patience,
         "htcondor": settings,
         "snapshot": None if copy is None else copy.to_dict(),
+        "cwd": None if cwd is None else str(cwd),
     }
 
 

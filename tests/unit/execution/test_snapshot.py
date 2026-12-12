@@ -174,6 +174,35 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
         _snapshot.verified(copy)
 
 
+def test_a_copy_keeps_a_private_file_private_and_a_link_a_link(tmp_path: Path) -> None:
+    # it used to write every file readable by all, and a file a link led to outside the
+    # workspace into it: a configuration file there was then taken as the workspace's own
+    from k4opt.workspace import WorkspaceError, check_belongs
+
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    (root / "problems/p.yaml").chmod(0o600)
+    (root / "problems/same.yaml").symlink_to("p.yaml")  # a link within: the same file, there
+    outside = tmp_path / "elsewhere" / "q.yaml"
+    outside.parent.mkdir()
+    outside.write_text("name: q\n")
+    (root / "problems/q.yaml").symlink_to(outside)
+    files = _snapshot.workspace_files(root)
+    assert _snapshot.links_out(files, root) == {"problems/q.yaml": outside}
+    part = _snapshot.make("workspace", files, tmp_path / "shared")
+    copy = tmp_path / "shared" / part.name
+    assert (copy / "problems/p.yaml").stat().st_mode & 0o777 == 0o600
+    assert os.readlink(copy / "problems/same.yaml") == "p.yaml"
+    assert os.readlink(copy / "problems/q.yaml") == str(outside)
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        check_belongs(copy, copy / "problems/q.yaml", "the problem")
+    assert _snapshot.verified(copy) == part.hashes
+    # where the jobs would not see what such a link leads to: refused, with what to do
+    unreachable = seen(tmp_path / "elsewhere")
+    with pytest.raises(RunError, match=r"q.yaml is a link to .*the batch machines do not see"):
+        _placement.copied(root, tmp_path / "shared" / "runs" / "s", unreachable, python=False)
+
+
 def test_a_workspace_that_holds_data_is_refused_with_where_it_is(tmp_path: Path) -> None:
     root = workspace(tmp_path / "hub")
     shutil.rmtree(root / ".git")

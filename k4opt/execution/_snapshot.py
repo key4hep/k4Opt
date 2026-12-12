@@ -30,9 +30,10 @@ import secrets
 import shlex
 import shutil
 import site
+import stat
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +72,17 @@ class Part:
     files: int
     size: int
     hashes: Mapping[str, str]
+
+
+def links_out(files: Mapping[str, Path], root: Path) -> dict[str, Path]:
+    """The files among ``files`` that are links leading outside the workspace ``root``, by
+    their path in it, each to the real path it leads to: a copy keeps them as links there."""
+    base = Path(os.path.realpath(root))
+    return {
+        name: Path(os.path.realpath(path))
+        for name, path in files.items()
+        if path.is_symlink() and not Path(os.path.realpath(path)).is_relative_to(base)
+    }
 
 
 def workspace_files(root: Path) -> dict[str, Path]:
@@ -261,9 +273,10 @@ def make(
         for directory in sorted({(aside / relative).parent for relative in files}):
             directory.mkdir(parents=True, exist_ok=True)  # first, one by one: no two at once
         done = 0
+        copied_ = {os.path.realpath(path) for path in files.values()}
         with ThreadPoolExecutor(COPIERS) as pool:
             copies = {
-                pool.submit(_copy, path, aside / relative): (relative, path)
+                pool.submit(_copy, path, aside / relative, copied_): (relative, path)
                 for relative, path in files.items()
             }
             for copied in as_completed(copies):
@@ -293,15 +306,23 @@ def make(
     return part
 
 
-def _copy(path: Path, copy: Path) -> str:
-    """Copy the file ``path`` to ``copy``; the SHA-256 of what was copied, as it was read."""
+def _copy(path: Path, copy: Path, copied: Collection[str] = ()) -> str:
+    """Copy the file ``path`` to ``copy``, with its permissions (a private file stays private);
+    the SHA-256 of what was copied, as it was read. A link stays a link: to the same place in
+    the copy where it leads to a file that is copied too (``copied``, by real path) by a relative
+    path, else to the very file it leads to, which is then read where it is, as it is without the
+    copy (a configuration file outside the workspace is refused as it is there,
+    :func:`k4opt.workspace.check_belongs`)."""
+    if path.is_symlink():
+        target, real = os.readlink(path), os.path.realpath(path)
+        os.symlink(target if not os.path.isabs(target) and real in copied else real, copy)
+        return read_sha256(path)  # what it leads to (in the copy, maybe not copied yet)
     digest = hashlib.sha256()
-    with path.open("rb") as source, copy.open("wb") as target:
+    with path.open("rb") as source, copy.open("wb") as target_:
         for block in iter(lambda: source.read(1 << 20), b""):
             digest.update(block)
-            target.write(block)
-    if path.stat().st_mode & 0o100:
-        copy.chmod(copy.stat().st_mode | 0o111)
+            target_.write(block)
+    copy.chmod(stat.S_IMODE(path.stat().st_mode))  # never wider than the original
     return digest.hexdigest()
 
 

@@ -220,9 +220,11 @@ def placed(
         raise RunError("; ".join(unseen))
     shown = _placement.described(profile, capacity, copy, recorded is not None, Style(color(err)))
     print(f"\n{shown}\n", file=err)
-    launch = _placement.launch_of(profile, capacity, copy)
-    path = _placement.write_launch(launch, profile.directory)
     here, there = _run_from(copy, output, unreachable)
+    if recorded is not None and recorded.get("cwd"):  # where its recipe ran, wherever given now
+        there = Path(recorded["cwd"])
+    launch = _placement.launch_of(profile, capacity, copy, there)
+    path = _placement.write_launch(launch, profile.directory)
     _started(steps, profile, there)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     # under its recipe already: as it was settled
@@ -285,6 +287,8 @@ def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps:
     path = _placement.write_launch(launch, before.directory)
     steps.warn(f"resuming on this machine, as the study was started on profile {before.name!r}")
     here, there = _run_from(copy, output, lambda paths: [])
+    if recorded.get("cwd"):  # where its recipe ran, wherever the resume is given
+        there = Path(recorded["cwd"])
     _started(steps, before, there)
     _restart.restart(before, argv_of(relocated(args, copy, here)), path, there)
 
