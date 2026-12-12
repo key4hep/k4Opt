@@ -592,9 +592,20 @@ def test_a_study_keeps_what_it_was_started_with(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from k4opt.execution.batch import LAUNCH_NAME
+    from k4opt.optimization import _run
     from tests.support.studies import optimize_problem
 
     stack.install(monkeypatch)
+    # what a resume runs on is written first: a start killed between the two leaves a launch
+    # alone, which a new start takes over, never a study a resume cannot set up
+    real = _run.write_study
+    found: list[bool] = []
+
+    def writing(directory: Path, document: Any) -> None:
+        found.append((directory / LAUNCH_NAME).is_file())
+        real(directory, document)
+
+    monkeypatch.setattr(_run, "write_study", writing)
     launch = {"schema": "k4opt.launch/1", "environment": ["source setup.sh"], "runtime": 3600}
     batch = Batch(
         jobs,
@@ -610,8 +621,36 @@ def test_a_study_keeps_what_it_was_started_with(
     )
     assert len(study.trials) == 1
     assert json.loads((tmp_path / "s" / LAUNCH_NAME).read_text()) == launch
+    assert found == [True]
     summary = json.loads((tmp_path / "s" / "trial-000000" / "summary.json").read_text())
     assert summary["environment"]["observed"]["execution"]["staging"] == "shared"
+
+
+def test_an_input_file_is_read_from_the_copy_where_it_holds_it(tmp_path: Path) -> None:
+    # it used to be named where it was given, also inside a workspace the jobs do not see
+    import argparse
+
+    from k4opt.execution._placement import Copied
+    from k4opt.execution.cli import relocated
+
+    workspace, root = tmp_path / "hub", tmp_path / "eos" / ".k4opt" / "snapshots"
+    held = root / "workspace-0123456789abcdef"
+    (held / "data").mkdir(parents=True)
+    (held / "data" / "events.root").write_text("")  # in the copy
+    copy = Copied(root, held.name, None, workspace, {})
+    args = argparse.Namespace(
+        study=str(workspace / "s.yaml"),
+        output="o",
+        reuse=[],
+        evaluator=[],
+        input=["a/simulation=data/events.root", "b/simulation=data/ignored.root", "/eos/x.root"],
+    )
+    there = relocated(args, copy, workspace)
+    assert there.input == [
+        f"a/simulation={held / 'data' / 'events.root'}",
+        f"b/simulation={workspace / 'data' / 'ignored.root'}",  # not in the copy: as given
+        "/eos/x.root",
+    ]
 
 
 @pytest.mark.parametrize("command", ["optimize", "evaluate"])

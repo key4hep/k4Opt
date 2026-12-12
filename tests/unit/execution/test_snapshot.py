@@ -203,6 +203,41 @@ def test_a_copy_keeps_a_private_file_private_and_a_link_a_link(tmp_path: Path) -
         _placement.copied(root, tmp_path / "shared" / "runs" / "s", unreachable, python=False)
 
 
+def test_a_link_to_a_copied_file_leads_to_the_copy_and_a_link_is_never_a_file(
+    tmp_path: Path,
+) -> None:
+    # a link written as an absolute path to a file of the workspace led, in the copy, to the
+    # original: editing it changed what the study read. And a link and a file with the same
+    # content, or two links to files with the same content, were one part
+    root = tmp_path / "hub"
+    (root / "problems").mkdir(parents=True)
+    (root / "problems/p.yaml").write_text("name: p\n")
+    (root / "problems/alias.yaml").symlink_to(root / "problems/p.yaml")  # absolute
+    part = _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
+    copy = tmp_path / "shared" / part.name
+    assert os.readlink(copy / "problems/alias.yaml") == "p.yaml"
+    (root / "problems/p.yaml").write_text("name: edited\n")
+    assert (copy / "problems/alias.yaml").read_text() == "name: p\n"  # the copy's, as it was
+    assert _snapshot.verified(copy) == part.hashes
+
+    def named(files: dict[str, Path]) -> str:
+        return _snapshot.digest_of(files)[0]
+
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a").write_text("same")
+    (other / "b").write_text("same")
+    (other / "file").write_text("same")
+    (other / "link-a").symlink_to("a")
+    (other / "link-b").symlink_to("b")
+    plain = {"a": other / "a", "x": other / "file"}
+    linked = {"a": other / "a", "x": other / "link-a"}
+    assert named(plain) != named(linked)  # a link is no file
+    assert named({"a": other / "a", "b": other / "b", "x": other / "link-a"}) != named(
+        {"a": other / "a", "b": other / "b", "x": other / "link-b"}
+    )  # nor a link to one file a link to another with the same content
+
+
 def test_a_workspace_that_holds_data_is_refused_with_where_it_is(tmp_path: Path) -> None:
     root = workspace(tmp_path / "hub")
     shutil.rmtree(root / ".git")

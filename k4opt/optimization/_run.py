@@ -320,9 +320,12 @@ def _run_study(
             session.owned(lock, document["id"], read=roots, write=directory, status=status)
         )
         if not resume:
-            write_study(directory, document)
-            if launch is not None:  # what a resume runs on: as the study was started
+            # what a resume runs on first: a study it found without it could not be resumed
+            # as it was started (a start killed between the two leaves a launch alone, which a
+            # new start takes over)
+            if launch is not None:
                 write_json(directory / LAUNCH_NAME, dict(launch))
+            write_study(directory, document)
         if status is not None:
             status("keeping, in the study, what it runs that is not public")
         keeper = Keeper(directory, warn)

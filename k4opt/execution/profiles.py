@@ -475,16 +475,16 @@ def resolve(
         )
     if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
         raise ProfileError(f"--jobs must be a positive number, got {capacity!r}")
+    if not profile.limited:  # first: what the profile itself must say
+        raise ProfileError(
+            f"profile {profile.name!r} does not say how long a job may run; say it in the "
+            "profile (htcondor: flavour or max_runtime), or run the study from the command "
+            "line, which asks (--runtime)"
+        )
     if not profile.complete:
         from k4opt.execution._placement import settled
 
         profile = settled(profile)  # what it leaves unsaid, from this process's environment
-        if not profile.limited:
-            raise ProfileError(
-                f"profile {profile.name!r} does not say how long a job may run; say it in the "
-                "profile (htcondor: flavour or max_runtime), or run the study from the command "
-                "line, which asks (--runtime)"
-            )
     return batch_of(profile, capacity)
 
 

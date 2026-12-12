@@ -33,7 +33,7 @@ import site
 import stat
 import subprocess
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -223,9 +223,24 @@ def _installer(top: str) -> bool:
     return name in UNUSED
 
 
+def links_of(files: Mapping[str, Path]) -> dict[str, str]:
+    """Where each of ``files`` that is a link leads, by its path in the part: the path in the part
+    of the file it leads to, where that one is among ``files`` too, else that file's real path
+    (absolute): what a link of the part is, whatever it was written as."""
+    named = {os.path.realpath(path): name for name, path in files.items() if not path.is_symlink()}
+    return {
+        name: named.get(os.path.realpath(path), os.path.realpath(path))
+        for name, path in files.items()
+        if path.is_symlink()
+    }
+
+
 def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
     """What names the part that holds ``files``: the SHA-256 over each file's path in the part,
-    whether it can be executed and its own SHA-256; with those, by path, and the files' size."""
+    what it is (a file that can be executed or not, or a link and where it leads,
+    :func:`links_of`) and the SHA-256 of what it holds; with those, by path, and the files'
+    size."""
+    links = links_of(files)
 
     def read(path: Path) -> tuple[str, int, bool]:
         status = path.stat()
@@ -238,7 +253,8 @@ def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
     for name in sorted(files):
         hashes[name], bytes_, executable = read_[name]
         size += bytes_
-        whole.update(f"{name}\0{'x' if executable else '-'}\0{hashes[name]}\n".encode())
+        kind = f"link {links[name]}" if name in links else ("x" if executable else "-")
+        whole.update(f"{name}\0{kind}\0{hashes[name]}\n".encode())
     return whole.hexdigest(), hashes, size
 
 
@@ -273,10 +289,13 @@ def make(
         for directory in sorted({(aside / relative).parent for relative in files}):
             directory.mkdir(parents=True, exist_ok=True)  # first, one by one: no two at once
         done = 0
-        copied_ = {os.path.realpath(path) for path in files.values()}
+        links = links_of(files)
         with ThreadPoolExecutor(COPIERS) as pool:
             copies = {
-                pool.submit(_copy, path, aside / relative, copied_): (relative, path)
+                pool.submit(_copy, path, aside / relative, _written(relative, links)): (
+                    relative,
+                    path,
+                )
                 for relative, path in files.items()
             }
             for copied in as_completed(copies):
@@ -306,16 +325,27 @@ def make(
     return part
 
 
-def _copy(path: Path, copy: Path, copied: Collection[str] = ()) -> str:
+def _written(relative: str, links: Mapping[str, str]) -> str | None:
+    """What the link at ``relative`` in the part is written as (:func:`links_of`): relative to
+    its directory where it leads to a file of the part (so that the part holds what it reads,
+    wherever it is), the real path of the file outside it otherwise; ``None`` for no link."""
+    if relative not in links:
+        return None
+    leads = links[relative]
+    return (
+        leads if os.path.isabs(leads) else os.path.relpath(leads, os.path.dirname(relative) or ".")
+    )
+
+
+def _copy(path: Path, copy: Path, link: str | None = None) -> str:
     """Copy the file ``path`` to ``copy``, with its permissions (a private file stays private);
-    the SHA-256 of what was copied, as it was read. A link stays a link: to the same place in
-    the copy where it leads to a file that is copied too (``copied``, by real path) by a relative
-    path, else to the very file it leads to, which is then read where it is, as it is without the
-    copy (a configuration file outside the workspace is refused as it is there,
-    :func:`k4opt.workspace.check_belongs`)."""
-    if path.is_symlink():
-        target, real = os.readlink(path), os.path.realpath(path)
-        os.symlink(target if not os.path.isabs(target) and real in copied else real, copy)
+    the SHA-256 of what was copied, as it was read. A link stays a link, written as ``link``
+    (:func:`_written`): to the copy of a file of the part, never to the original, which may be
+    edited; to the very file it leads to outside the part, which is then read where it is, as
+    it is without the copy (a configuration file outside the workspace is refused as it is
+    there, :func:`k4opt.workspace.check_belongs`)."""
+    if link is not None:
+        os.symlink(link, copy)
         return read_sha256(path)  # what it leads to (in the copy, maybe not copied yet)
     digest = hashlib.sha256()
     with path.open("rb") as source, copy.open("wb") as target_:

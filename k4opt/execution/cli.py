@@ -166,6 +166,9 @@ def placed(
     before = None if recorded is None else _placement.profile_of(recorded)
     # before anything is asked or copied: whether jobs can be submitted from here at all, and
     # where what is kept of them goes can be written
+    # whether jobs can be submitted from this shell at all (a container), before anything that
+    # depends on the machine's filesystems is looked for
+    _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
     unreachable = _unreachable(profile)
     early = profile
     if before is not None and not early.environment:  # its own: nothing of this shell's
@@ -174,7 +177,6 @@ def placed(
         early = _placement.settled(early, unreachable=unreachable)
     directory = _placement.directory_of(early)
     _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
-    _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
     unseen = unreachable([directory])
     if unseen:
         raise RunError("; ".join(unseen))
@@ -190,8 +192,10 @@ def placed(
         profile = _placement.resumed(before, early, runtime=runtime, memory=memory)
         copy = _recorded_copy(recorded, err)
     else:
-        # what refuses the command is said before anything is asked
-        _check_output(args, output, unreachable)
+        # what refuses the command is said before anything is asked; a resume of a study
+        # without a launch (one started on this machine alone) is set up as a new start is
+        if not getattr(args, "resume", False):
+            _check_output(args, output, unreachable)
         if runtime is not None:
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
@@ -352,8 +356,8 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:
     """``args`` for the same command given elsewhere: its paths absolute (they were relative to
-    ``cwd``), and the study and the evaluators' files where the ``copy`` of the workspace holds
-    them, if one was made."""
+    ``cwd``), and the study, the evaluators' files and the ``--input`` files where the ``copy``
+    of the workspace holds them, if one was made."""
     from k4opt.execution._placement import moved
 
     def absolute(text: str) -> Path:
@@ -367,7 +371,13 @@ def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namesp
     inputs = []
     for assignment in getattr(args, "input", None) or []:
         label, separator, text = assignment.partition("=")
-        inputs.append(f"{label}={absolute(text)}" if separator and text else assignment)
+        if not (separator and text):
+            inputs.append(assignment)
+            continue
+        # from the copy, where it holds the file (one git ignores, data, it does not hold)
+        given = absolute(text)
+        copied = moved(given, copy)
+        inputs.append(f"{label}={copied if copied != given and copied.is_file() else given}")
     if hasattr(args, "input"):
         there.input = inputs
     evaluators = []
