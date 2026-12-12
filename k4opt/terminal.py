@@ -122,9 +122,7 @@ class Steps:
         if step != self._step:
             self.done()
             self._step, self._began = step, self.clock()
-        self._draw(
-            f"  {self.style.cyan('…')} {step}" + (f"  {self.style.gray(detail)}" if detail else "")
-        )
+        self._draw(step, detail)
 
     def warn(self, message: str) -> None:
         """Say ``message`` as a warning, above the step under way."""
@@ -136,7 +134,7 @@ class Steps:
         lines = textwrap.wrap(text, max((width(self.stream) or 100) - 6, 40))
         print(f"  {self.style.yellow('!')} " + "\n    ".join(lines), file=self.stream)
         if self._step is not None:
-            self._draw(f"  {self.style.cyan('…')} {self._step}")
+            self._draw(self._step, "")
 
     def done(self, ok: bool = True) -> None:
         """Mark the step under way done, or failed."""
@@ -149,11 +147,18 @@ class Steps:
         self.stream.flush()
         self._step = None
 
-    def _draw(self, line: str) -> None:
+    def _draw(self, step: str, detail: str) -> None:
+        """Draw ``step`` and ``detail`` on the line under way: cut to the terminal as text, then
+        colored (a cut inside a color would break every later redraw)."""
         most = width(self.stream)
-        if most is not None and len(line) > most - 1:  # one line, or \r cannot redraw it
-            line = line[: most - 2] + "…"
-        self.stream.write(f"\r\x1b[2K{line}")
+        text = f"{step}  {detail}" if detail else step
+        if most is not None and len(text) + 4 > most - 1:  # one line, or \r cannot redraw it
+            text = text[: max(most - 6, 1)] + "…"
+        step, _, detail = text.partition("  ")
+        painted = f"  {self.style.cyan('…')} {step}"
+        if detail:
+            painted += f"  {self.style.gray(detail)}"
+        self.stream.write(f"\r\x1b[2K{painted}")
         self.stream.flush()
 
 

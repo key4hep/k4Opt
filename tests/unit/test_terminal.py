@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 import pytest
@@ -90,3 +91,19 @@ def test_an_error_is_a_headline_and_its_details_below_with_the_home_as_a_tilde()
 
 def test_a_duration_reads_as_a_person_says_it() -> None:
     assert [elapsed(s) for s in (0.4, 41, 241, 3723)] == ["0 s", "41 s", "4:01", "1:02:03"]
+
+
+def test_a_step_is_cut_to_the_terminal_before_it_is_colored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # cut after its colors were added, a line lost the end of one, and every later redraw went
+    # to a new line
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setattr("k4opt.terminal.width", lambda stream: 40)
+    stream = Terminal()
+    steps = Steps(stream, clock=lambda: 0.0)
+    steps("checking where jobs run: job 13832119.0, running 3:30")
+    drawn = stream.getvalue().split("\r\x1b[2K")[-1]
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", drawn)
+    assert len(plain) <= 39 and plain.endswith("…")
+    assert drawn.endswith("\x1b[0m")  # every color closed
