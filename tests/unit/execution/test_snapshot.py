@@ -188,7 +188,10 @@ def test_a_copy_keeps_a_private_file_private_and_a_link_a_link(tmp_path: Path) -
     outside.write_text("name: q\n")
     (root / "problems/q.yaml").symlink_to(outside)
     files = _snapshot.workspace_files(root)
-    assert _snapshot.links_out(files, root) == {"problems/q.yaml": outside}
+    assert _snapshot.links_of(files) == {
+        "problems/same.yaml": "problems/p.yaml",
+        "problems/q.yaml": str(outside),
+    }
     part = _snapshot.make("workspace", files, tmp_path / "shared")
     copy = tmp_path / "shared" / part.name
     assert (copy / "problems/p.yaml").stat().st_mode & 0o777 == 0o600
@@ -938,3 +941,45 @@ def test_a_private_file_is_never_readable_by_others_while_it_is_copied(
     monkeypatch.setattr(_snapshot.os, "fdopen", watching)
     _snapshot._copy(source, tmp_path / "copy.yaml")
     assert seen == [0o600] and (tmp_path / "copy.yaml").stat().st_mode & 0o777 == 0o600
+
+
+def test_an_expired_afs_token_is_none_and_credentials_are_renewed_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time as time_
+
+    listed = "User's (AFS ID 12345) tokens for afs@cern.ch [Expires Dec 13 10:00]\n"
+    expired = "User's (AFS ID 12345) tokens for afs@cern.ch [>> Expired <<]\n"
+    for said, has in ((listed, True), (expired, False), ("--End of list--\n", False)):
+        done = subprocess.CompletedProcess(["tokens"], 0, stdout=said, stderr="")
+        monkeypatch.setattr(_placement.subprocess, "run", lambda *a, done=done, **k: done)
+        assert _placement._has_token() is has
+    # a ticket with less left than the time between two renewals: renewed at once, not after it
+    ran: list[list[str]] = []
+    monkeypatch.setattr(_placement, "_run", lambda command: ran.append(command) or 0)
+    monkeypatch.setattr(_placement, "_seconds_left", lambda: None)
+    _placement.keep_credentials(lambda message: None, every=3600.0)
+    for _ in range(100):
+        if ["kinit", "-R"] in ran:
+            break
+        time_.sleep(0.01)
+    assert ["kinit", "-R"] in ran and ["aklog"] in ran
+
+
+def test_a_link_to_data_elsewhere_is_never_read_nor_counted_as_copied(tmp_path: Path) -> None:
+    # data on EOS linked from the workspace, as the limit's message says to do: it was read
+    # whole to be hashed, and counted against the 1 GB a copy may take
+    data = tmp_path / "eos" / "events.root"
+    data.parent.mkdir()
+    data.write_bytes(b"x" * 4096)
+    root = tmp_path / "hub"
+    root.mkdir()
+    (root / "study.yaml").write_text("a: 1\n")
+    (root / "events.root").symlink_to(data)
+    files = {"study.yaml": root / "study.yaml", "events.root": root / "events.root"}
+    _, hashes, size = _snapshot.digest_of(files)
+    assert size == len("a: 1\n")  # the link copies none of what it leads to
+    data.write_bytes(b"y" * 4096)  # its content is no part of the copy's identity
+    assert _snapshot.digest_of(files)[1] == hashes
+    part = _snapshot.make("workspace", files, tmp_path / "shared", limit=100)
+    assert os.readlink(tmp_path / "shared" / part.name / "events.root") == str(data)

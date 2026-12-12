@@ -905,7 +905,14 @@ def _info(ad: Mapping[str, Any], user: str) -> JobInfo | None:
 
 def _from_where(where: Mapping[str, str]) -> HTCondorJobs:
     """A manager of the schedd ``where`` names (:attr:`HTCondorJobs.where`), to remove the jobs
-    a study left there: its files go to k4opt's cache."""
+    a study left there: its files go to k4opt's cache. Raises :class:`RunError` where another
+    user submitted them: this one's search would find none of them, and say they are gone."""
+    user = where.get("user")
+    if user is not None and user != _user():
+        raise RunError(
+            f"the jobs were submitted by {user}, not by {_user()}: only they can remove them, "
+            "or resume the study"
+        )
     directory = Path(os.path.expanduser("~/.cache/k4opt/htcondor"))
     settings = HTCondorSettings(
         directory,

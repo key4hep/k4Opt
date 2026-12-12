@@ -625,6 +625,9 @@ def test_a_study_keeps_what_it_was_started_with(
         preflight=False,
         launch=launch,
     )
+    # a start killed after it wrote its launch left one: taken over, never a crash
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / LAUNCH_NAME).write_text('{"schema": "k4opt.launch/1", "left": true}')
     study = optimize_problem(
         write_problem(), [trade_off()], tmp_path / "s", grid={RADIUS: [150.0]}, workers=batch
     )
@@ -633,6 +636,11 @@ def test_a_study_keeps_what_it_was_started_with(
     assert found == [True]
     summary = json.loads((tmp_path / "s" / "trial-000000" / "summary.json").read_text())
     assert summary["environment"]["observed"]["execution"]["staging"] == "shared"
+    # started on this machine over such a launch: none stays, which a resume would follow
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / LAUNCH_NAME).write_text('{"schema": "k4opt.launch/1", "left": true}')
+    optimize_problem(write_problem(), [trade_off()], tmp_path / "t", grid={RADIUS: [150.0]})
+    assert not (tmp_path / "t" / LAUNCH_NAME).exists()
 
 
 def test_an_input_file_is_read_from_the_copy_where_it_holds_it(tmp_path: Path) -> None:

@@ -128,3 +128,11 @@ def test_a_warning_with_a_command_sets_the_command_apart(monkeypatch: pytest.Mon
     assert piped.getvalue() == (
         "k4opt: warning: This stops when you log out. To keep it running: tmux new -s study\n"
     )
+
+
+def test_a_deeply_indented_line_of_an_error_is_still_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("k4opt.terminal.width", lambda stream: 40)
+    shown = error_text(
+        "failed\n" + " " * 60 + "a line far to the right of a narrow terminal", Terminal()
+    )
+    assert "a line far to the right" in shown

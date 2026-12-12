@@ -198,6 +198,6 @@ def error_text(message: str, stream: TextIO) -> str:
         lines.append("")
     for line in rest:
         indent = len(line) - len(line.lstrip())
-        wrapped = _wrapped(line.strip(), most - indent) or [""]
+        wrapped = _wrapped(line.strip(), max(most - indent, 20)) or [""]
         lines += [f"    {' ' * indent}{part}" for part in wrapped]
     return "\n" + "\n".join(lines) + "\n"

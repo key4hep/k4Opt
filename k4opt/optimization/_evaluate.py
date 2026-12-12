@@ -232,12 +232,15 @@ def evaluate(
             if (notice := session.notice()) is not None:
                 warn(notice)
         if isinstance(workers, Batch):  # nothing is submitted for a candidate that is none
+            # first: what stops the command gives back what it took (the claim below too)
+            stack.enter_context(terminate_as_interrupt())
+            # nor for an output that cannot be the candidate's: said before anything is made
+            session.check_output(output)
             # one evaluation into an output at a time, until its jobs are removed: another
             # would own the same jobs (evaluation_owner), and remove them
             stack.callback(_claimed(output).release)
-            session.check_output(output)  # nor for an output that cannot be the candidate's
+            session.check_output(output)  # again, now that no other evaluation can make it
             roots = [root for root in (study.problem_root, study.root) if root is not None]
-            stack.enter_context(terminate_as_interrupt())
             stack.enter_context(
                 session.owned(
                     None,

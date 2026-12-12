@@ -74,17 +74,6 @@ class Part:
     hashes: Mapping[str, str]
 
 
-def links_out(files: Mapping[str, Path], root: Path) -> dict[str, Path]:
-    """The files among ``files`` that are links leading outside the workspace ``root``, by
-    their path in it, each to the real path it leads to: a copy keeps them as links there."""
-    base = Path(os.path.realpath(root))
-    return {
-        name: Path(os.path.realpath(path))
-        for name, path in files.items()
-        if path.is_symlink() and not Path(os.path.realpath(path)).is_relative_to(base)
-    }
-
-
 def workspace_files(root: Path) -> dict[str, Path]:
     """The files of the workspace ``root`` a snapshot takes, by path relative to it: never what
     k4opt wrote there (a study's or a candidate's directory, the copies in ``.k4opt``) nor a
@@ -200,7 +189,8 @@ def python_files() -> dict[str, Path]:
     for name in _walked(package):
         if not name.endswith(".pyc"):
             found[f"{PACKAGES}/k4opt/{name}"] = package / name
-    return dict(sorted(found.items()))
+    # a link that leads nowhere is nothing Python can import: left out
+    return dict(sorted((name, path) for name, path in found.items() if path.exists()))
 
 
 UNUSED = (
@@ -242,12 +232,14 @@ def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
     size."""
     links = links_of(files)
 
-    def read(path: Path) -> tuple[str, int, bool]:
-        status = path.stat()
-        return read_sha256(path), status.st_size, bool(status.st_mode & 0o100)
+    def read(name: str) -> tuple[str, int, bool]:
+        if name in links:  # where it leads, never what (data on EOS: gigabytes, none copied)
+            return _sha256_of(f"link {links[name]}"), 0, False
+        status = files[name].stat()
+        return read_sha256(files[name]), status.st_size, bool(status.st_mode & 0o100)
 
     with ThreadPoolExecutor(COPIERS) as pool:  # on a shared filesystem, one at a time is slow
-        read_ = dict(zip(files, pool.map(read, files.values()), strict=True))
+        read_ = dict(zip(files, pool.map(read, files), strict=True))
     hashes: dict[str, str] = {}
     whole, size = hashlib.sha256(), 0
     for name in sorted(files):
@@ -256,6 +248,10 @@ def digest_of(files: Mapping[str, Path]) -> tuple[str, dict[str, str], int]:
         kind = f"link {links[name]}" if name in links else ("x" if executable else "-")
         whole.update(f"{name}\0{kind}\0{hashes[name]}\n".encode())
     return whole.hexdigest(), hashes, size
+
+
+def _sha256_of(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 COPIERS = 16
@@ -276,7 +272,13 @@ def make(
     how many of the files were copied, and of how many, as they are. Raises
     :class:`~k4opt.execution.RunError` if ``files`` take more than ``limit`` bytes, or the part
     cannot be written."""
-    digest, hashes, size = digest_of(files)
+    try:
+        digest, hashes, size = digest_of(files)
+    except OSError as exc:  # a file that went, or cannot be read: said, no traceback
+        raise RunError(
+            f"{exc.filename or 'a file'} cannot be read to be copied for the batch system's "
+            f"machines: {exc.strerror or exc}"
+        ) from None
     if limit is not None and size > limit:
         raise RunError(_too_large(files, size, limit))
     name = f"{kind}-{digest[:16]}"
@@ -300,7 +302,8 @@ def make(
             }
             for copied in as_completed(copies):
                 relative, path = copies[copied]
-                if copied.result() != hashes[relative]:  # the first error stops the copy
+                written = copied.result()  # the first error stops the copy
+                if relative not in links and written != hashes[relative]:
                     raise RunError(
                         f"{path} changed while it was copied for the batch system's machines; "
                         "start again once nothing writes it"
@@ -346,7 +349,7 @@ def _copy(path: Path, copy: Path, link: str | None = None) -> str:
     there, :func:`k4opt.workspace.check_belongs`)."""
     if link is not None:
         os.symlink(link, copy)
-        return read_sha256(path)  # what it leads to (in the copy, maybe not copied yet)
+        return ""  # what it is, where it leads, is what it was written as: nothing was read
     digest = hashlib.sha256()
     # made private: readable by none but its owner while it is written, then as the original
     handle = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -444,7 +447,8 @@ def _too_large(files: Mapping[str, Path], size: int, limit: int) -> str:
     for name, path in files.items():
         top = name.split("/", 1)[0]
         with contextlib.suppress(OSError):
-            by_top[top] = by_top.get(top, 0) + path.stat().st_size
+            if not path.is_symlink():  # a link copies none of what it leads to
+                by_top[top] = by_top.get(top, 0) + path.stat().st_size
     largest = sorted(by_top.items(), key=lambda each: -each[1])[:3]
     named = ", ".join(f"{name} ({size_ / 1024**2:.0f} MB)" for name, size_ in largest)
     return (

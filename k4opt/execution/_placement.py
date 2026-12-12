@@ -403,7 +403,11 @@ def _has_token() -> bool:
         done = subprocess.run(["tokens"], capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return True  # cannot say: what writes on AFS says it then
-    return "AFS ID" in done.stdout or "tokens for afs" in done.stdout.lower()
+    # a token that expired is listed too, "[>> Expired <<]": none
+    return any(
+        ("AFS ID" in line or "tokens for afs" in line.lower()) and "expired" not in line.lower()
+        for line in done.stdout.splitlines()
+    )
 
 
 RENEW_EVERY = 4 * 3600.0
@@ -417,8 +421,11 @@ def keep_credentials(warn: Callable[[str], None], every: float = RENEW_EVERY) ->
 
     def renew() -> None:
         warned = False
+        first = True
         while True:
-            time.sleep(every)
+            if not first:  # at once first: a ticket with less than ``every`` left is renewed
+                time.sleep(every)
+            first = False
             _run(["kinit", "-R"])
             _run(["aklog"])
             left = _seconds_left()
@@ -643,15 +650,7 @@ def copied(
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     if takes_workspace:
         files = _snapshot.workspace_files(workspace)
-        # a link out of the workspace stays a link, read where it leads: where the jobs see it
-        outside = _snapshot.links_out(files, workspace)
-        unseen = unreachable(list(outside.values()))
-        if unseen:
-            name = next(n for n, real in outside.items() if unreachable([real]))
-            raise RunError(
-                f"{workspace / name} is a link to {outside[name]}, on a disk the batch machines "
-                "do not see; put what it leads to on EOS or AFS, or into the workspace"
-            )
+        _seen_through(files, unreachable)
         part = _snapshot.make(
             "workspace",
             files,
@@ -661,14 +660,29 @@ def copied(
         )
         names["workspace"], counts["workspace"] = part.name, (part.files, part.size)
     if takes_python:
+        packages = _snapshot.python_files()
+        _seen_through(packages, unreachable)
         part = _snapshot.make(
             "python",
-            _snapshot.python_files(),
+            packages,
             into,
             progress=None if bar is None else bar("the Python packages"),
         )
         names["python"], counts["python"] = part.name, (part.files, part.size)
     return Copied(into, names["workspace"], names["python"], workspace, counts)
+
+
+def _seen_through(files: Mapping[str, Path], unreachable: Unreachable) -> None:
+    """Raise :class:`RunError` for a link among ``files`` that the copy keeps as a link to a file
+    it does not hold (outside the workspace, or one of it the copy leaves out, git ignores) and
+    the batch machines do not see: read where it leads, their jobs would find nothing."""
+    for name, leads in _snapshot.links_of(files).items():
+        if os.path.isabs(leads) and unreachable([Path(leads)]):
+            raise RunError(
+                f"{files[name]} is a link to {leads}, which the copy does not hold and the batch "
+                "machines do not see; put what it leads to on EOS or AFS, or into the workspace "
+                "(where git does not ignore it)"
+            )
 
 
 def moved(path: Path, copy: Copied | None) -> Path:

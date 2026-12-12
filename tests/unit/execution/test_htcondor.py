@@ -1172,6 +1172,10 @@ def test_what_a_job_looked_for_on_its_own_disks_is_not_checked_on_another_machin
     here = {"host": socket.gethostname()}
     assert seen_here(looked, here, MOUNTINFO) == looked  # on this machine: all of it
     assert seen_here(looked, None, MOUNTINFO) == looked  # where it ran is not said: all of it
+    # a stage that reused an output says no host: elsewhere, where its session ran its jobs
+    assert seen_here(looked, None, MOUNTINFO, elsewhere=True) == seen_here(
+        looked, elsewhere, MOUNTINFO
+    )
 
 
 def test_a_change_of_what_a_stage_looked_for_is_said_for_a_person(tmp_path: Path) -> None:
@@ -1193,3 +1197,13 @@ def test_the_compilers_of_red_hat_s_toolsets_are_the_system_s() -> None:
 
     assert not _undeclared("/opt/rh/gcc-toolset-13/root/usr/bin/gcc")
     assert _undeclared("/opt/mytool/bin/x")  # the rest of /opt: installed by hand
+
+
+def test_the_jobs_another_user_left_are_never_said_to_be_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # their search would find none of this user's: the study's record of where they are was
+    # marked cleared while they still ran
+    monkeypatch.setattr(htcondor, "_user", lambda: "someone")
+    with pytest.raises(RunError, match="submitted by colleague, not by someone"):
+        htcondor._from_where({"kind": "htcondor", "user": "colleague", "schedd": "s"})

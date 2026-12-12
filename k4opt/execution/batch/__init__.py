@@ -269,9 +269,9 @@ class Batch:
     the environment ``recipe`` makes. ``directory`` holds what the session keeps for its jobs
     (the recipe's file, the probe of the session), readable by its owner alone. A lost attempt
     runs again as a new attempt ``retries`` times. Each job asks for ``memory`` and scratch
-    ``disk`` (bytes; ``None``: the batch system's default); a task whose job exceeded its memory
-    runs again asking for twice ``memory``, once, if ``memory`` is given. ``profile`` names the
-    execution profile it was made from, if any, for a record to say. With ``preflight``, one
+    ``disk`` (bytes; ``None``: the batch system's default); a task whose job exceeded one of them
+    stops its candidate, saying what to give (the person decides, never k4opt). ``profile`` names
+    the execution profile it was made from, if any, for a record to say. With ``preflight``, one
     short job checks where the jobs run before any task is submitted (the recipe, the software,
     the paths the session reads and writes): what the machine that submits cannot see of the
     machines that run. ``staging`` says how what a job runs and makes reaches it and comes back

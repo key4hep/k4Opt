@@ -286,6 +286,14 @@ def _kept_record(run: Path) -> Mapping[str, Any]:
     return summary
 
 
+def _on_batch(summary: Mapping[str, Any]) -> bool:
+    """Whether the tasks of a record ran as a batch system's jobs, as it says."""
+    entry: object = summary
+    for key in ("environment", "observed", "execution", "backend"):
+        entry = entry.get(key) if isinstance(entry, Mapping) else None
+    return entry == "batch"
+
+
 def _ran(summary: Mapping[str, Any], stage: str) -> object:
     """Where the stage labeled ``stage`` (``sample/name``) of a record ran, as it says."""
     sample, _, name = stage.partition("/")
@@ -323,7 +331,9 @@ def _study_inputs(
             assert at is not None  # recorded_footprint refused a record that names none
             checked.add(at)
             made.update(found.made)  # only what the checks need is kept, not the footprint
-            missed = seen_here(found.looked(local), _ran(summary, stage))
+            missed = seen_here(
+                found.looked(local), _ran(summary, stage), elsewhere=_on_batch(summary)
+            )
             unfound |= missed
             looked.append((f"{run.name}/{stage}", missed))
         for path, (then, (stage, *_)) in recorded_inputs(summary).items():

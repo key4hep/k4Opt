@@ -162,10 +162,6 @@ class BatchBackend:
         self._swept = 0.0  # when the owner's jobs were last searched for those
         self._unanswered: float | None = None  # when a submission last had no answer
         self._polled = 0.0
-        # the tasks of candidates (run directory, task) a job of which exceeded its memory:
-        # their later attempts ask for twice the batch's memory, also when the candidate is
-        # evaluated again in that directory
-        self._bumped: set[tuple[Path, TaskId]] = set()
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
         # run directory: a job of one that appears late would run
@@ -686,9 +682,8 @@ class BatchBackend:
 
     def _exceeded(self, attempt: _Attempt, info: JobInfo) -> ResourceLossError:
         """Why ``attempt``, whose job ``info`` the batch system ended for going beyond one of its
-        limits, is lost, and whether its task runs again: only after its first job beyond its
-        memory, if the batch gives its jobs a memory to double (its later attempts ask for twice
-        that). Otherwise every attempt would meet the same limit: the loss stops the
+        limits, is lost: never run again, since every attempt would meet the same limit (the
+        memory, the scratch disk, the run time are the person's to say). The loss stops the
         candidate, and the message says what to change."""
         spec, batch = attempt.spec, self._batch
         label = spec.task.id.label

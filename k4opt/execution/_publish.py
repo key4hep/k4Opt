@@ -107,7 +107,10 @@ def observed_inputs(results: Iterable[TaskResult]) -> dict[str, Json]:
 
 
 def looked_for(
-    results: Iterable[TaskResult], local_entries: Sequence[Local], run_dir: Path
+    results: Iterable[TaskResult],
+    local_entries: Sequence[Local],
+    run_dir: Path,
+    elsewhere: bool = False,
 ) -> tuple[set[tuple[str, str]], set[str]]:
     """The paths the stages looked for in vain outside the stack and the software
     (``local_entries``), each with every way it failed (:meth:`k4opt.software.Footprint.looked`),
@@ -116,7 +119,9 @@ def looked_for(
     :class:`ProvenanceError` if one is not there as its stage's provenance says: what the stage
     looked for could not be checked; an
     :class:`~k4opt.execution.errors.InfrastructureLossError` if the candidate's own stage made
-    one that is not seen here (:func:`_seen`)."""
+    one that is not seen here (:func:`_seen`). ``elsewhere``: the session ran its tasks on
+    other machines, which a stage that reused an output, and says no host, is taken to have
+    (:func:`seen_here`)."""
     looked: set[tuple[str, str]] = set()
     made: set[str] = set()
     for result in results:
@@ -132,13 +137,18 @@ def looked_for(
             found = recorded_footprint(at, sha256, result.id.label, _ADVICE)
         else:
             continue  # not observed at the files level, or its output reused from none
-        looked |= seen_here(found.looked(local_entries), result.provenance.get("ran"))
+        ran = result.provenance.get("ran")
+        looked |= seen_here(found.looked(local_entries), ran, elsewhere=elsewhere)
         made.update(found.made)
     return looked, made
 
 
 def seen_here(
-    looked: set[tuple[str, str]], ran: object, mountinfo: str | None = None
+    looked: set[tuple[str, str]],
+    ran: object,
+    mountinfo: str | None = None,
+    *,
+    elsewhere: bool = False,
 ) -> set[tuple[str, str]]:
     """What of ``looked`` (paths a stage looked for, :meth:`k4opt.software.Footprint.looked`)
     this process can check: all of it for a stage that ran on this machine; for one that ran on
@@ -147,8 +157,9 @@ def seen_here(
     machine's own (``/opt``, ``/tmp``), which holds other files than that machine's did, by
     this machine's ``mountinfo`` (``/proc/self/mountinfo`` if ``None``)."""
     host = ran.get("host") if isinstance(ran, Mapping) else None
-    if not isinstance(host, str) or host == socket.gethostname():
-        return looked
+    if host == socket.gethostname() or (not isinstance(host, str) and not elsewhere):
+        return looked  # this machine's, or one of a session that ran here: all of it
+    # (a stage that reused an output says no host: elsewhere, if its session ran elsewhere)
     from k4opt.execution.batch._mounts import local_paths
 
     if mountinfo is None:
@@ -202,7 +213,10 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     geometry = record.results[GEOMETRY]
     externals, added = candidate_reads(geometry), candidate_added(geometry)
     try:
-        looked, made = looked_for(record.results.values(), baseline.software.local, run_dir)
+        elsewhere = execution.get("backend") == "batch"
+        looked, made = looked_for(
+            record.results.values(), baseline.software.local, run_dir, elsewhere
+        )
         baseline.verify(made=made)  # the record names what the stages and evaluators read
         # in plan order, what is watched of the files each task that ran made
         watched = {t.id: run.observed[t.id] for t in record.plan.tasks if t.id in run.observed}

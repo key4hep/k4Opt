@@ -183,6 +183,11 @@ def placed(
     if not early.environment or "directory" not in (early.htcondor or {}):
         early = _placement.settled(early, unreachable=unreachable)
     directory = _placement.directory_of(early)
+    # what the profile says of HTCondor (a flavour, the submit commands of a site) is checked
+    # before anything is asked or copied, not once the command started again in its environment
+    from k4opt.execution.batch.htcondor import HTCondorSettings
+
+    HTCondorSettings(**dict(early.htcondor or {}))
     _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
     unseen = unreachable([directory])
     if unseen:
@@ -303,6 +308,7 @@ def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps:
     before = _placement.profile_of(recorded)
     copy = _recorded_copy(recorded, err)
     launch = {**recorded, _placement.LOCAL: {"workers": workers}}
+    _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
     path = _placement.write_launch(launch, before.directory)
     steps.warn(f"resuming on this machine, as the study was started on profile {before.name!r}")
     here, there = _run_from(copy, output, lambda paths: [])
@@ -370,8 +376,14 @@ def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namesp
     def absolute(text: str) -> Path:
         return Path(os.path.abspath(cwd / Path(text).expanduser()))
 
+    def held(text: str) -> Path:
+        """From the copy where it holds the file (git may ignore one: it does not hold it)."""
+        given = absolute(text)
+        copied = moved(given, copy)
+        return copied if copied != given and copied.is_file() else given
+
     there = argparse.Namespace(**vars(args))
-    there.study = str(moved(absolute(args.study), copy))
+    there.study = str(held(args.study))
     if getattr(args, "output", None) is not None:
         there.output = str(absolute(args.output))
     there.reuse = [str(absolute(each)) for each in getattr(args, "reuse", None) or []]
@@ -381,17 +393,14 @@ def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namesp
         if not (separator and text):
             inputs.append(assignment)
             continue
-        # from the copy, where it holds the file (one git ignores, data, it does not hold)
-        given = absolute(text)
-        copied = moved(given, copy)
-        inputs.append(f"{label}={copied if copied != given and copied.is_file() else given}")
+        inputs.append(f"{label}={held(text)}")
     if hasattr(args, "input"):
         there.input = inputs
     evaluators = []
     for binding, reference in getattr(args, "evaluator", None) or []:
         file, colon, name = reference.rpartition(":")
         if colon and file.endswith(".py"):
-            reference = f"{moved(absolute(file), copy)}:{name}"
+            reference = f"{held(file)}:{name}"
         evaluators.append((binding, reference))
     there.evaluator = evaluators
     return there

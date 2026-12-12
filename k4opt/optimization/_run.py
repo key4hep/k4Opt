@@ -17,6 +17,7 @@ idle, and told each trial as it ends (:mod:`._tree`).
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -26,7 +27,7 @@ from k4opt.errors import ConfigError, make_dirs
 from k4opt.execution import Activity, EvaluationSession, Implementations
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME, Batch
 from k4opt.frozen import same_json
-from k4opt.jsonio import write_json
+from k4opt.jsonio import replace
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
 from k4opt.optimization._evaluate import terminate_as_interrupt
@@ -323,8 +324,14 @@ def _run_study(
             # what a resume runs on first: a study it found without it could not be resumed
             # as it was started (a start killed between the two leaves a launch alone, which a
             # new start takes over)
-            if launch is not None:
-                write_json(directory / LAUNCH_NAME, dict(launch))
+            try:
+                if launch is not None:  # one a killed start left is taken over
+                    text = json.dumps(dict(launch), indent=2, allow_nan=False) + "\n"
+                    replace(directory / LAUNCH_NAME, text)
+                else:  # started on this machine: no other start's launch may stay to be resumed
+                    (directory / LAUNCH_NAME).unlink(missing_ok=True)
+            except OSError as exc:
+                raise OptimizationError(f"cannot write {directory / LAUNCH_NAME}: {exc}") from exc
             write_study(directory, document)
         if status is not None:
             status("keeping, in the study, what it runs that is not public")
