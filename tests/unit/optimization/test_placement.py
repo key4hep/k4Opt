@@ -82,6 +82,7 @@ def restarts(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, list[str], Path
         raise RestartedError
 
     monkeypatch.setattr(_restart, "restart", restart)
+    monkeypatch.setattr(_restart, "check", lambda profile, cwd: None)  # no recipe runs here
     return asked
 
 

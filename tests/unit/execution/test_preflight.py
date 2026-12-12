@@ -142,7 +142,7 @@ def test_a_machine_that_could_not_run_the_jobs_refuses_the_study_before_any_task
         session.owned(None, OWNER, read=read, write=write),
     ):
         pytest.fail("nothing is evaluated")
-    assert "its log:" in str(raised.value) and "preflight-" in str(raised.value)
+    assert "Its log:" in str(raised.value) and "preflight-" in str(raised.value)
     assert [request.tags.task for request in jobs.submitted] == ["preflight"]
     assert not jobs.live()
     with session.owned(None, OWNER, read=[problem.parent], write=tmp_path / "out"):

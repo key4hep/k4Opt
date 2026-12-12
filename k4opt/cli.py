@@ -19,6 +19,7 @@ from k4opt.optimization import cli as optimization_cli
 from k4opt.problem import cli as problem_cli
 from k4opt.publication import cli as publication_cli
 from k4opt.software import cli as software_cli
+from k4opt.terminal import error_text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,7 +48,7 @@ def main(
     try:
         return int(args.func(args, out, err))
     except K4OptError as exc:
-        print(f"k4opt: error: {exc}", file=err)
+        print(error_text(str(exc), err), file=err)
         return 1
 
 

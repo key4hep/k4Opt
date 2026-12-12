@@ -319,9 +319,10 @@ class BatchBackend:
                 said = json.loads(report.read_text(encoding="utf-8"))
                 failed, host = said.get("failed") or [], said.get("host", "an unnamed machine")
                 if failed:
+                    found = "\n".join(f"  - {each}" for each in failed)
                     raise RunError(
-                        f"jobs cannot run on {host}, where job {job} checked: "
-                        f"{'; '.join(failed)} (its log: {log})"
+                        f"jobs cannot run on {host}, where job {job} checked\n"
+                        f"It found:\n{found}\nIts log: {log}"
                     )
                 return
             now = time.monotonic()

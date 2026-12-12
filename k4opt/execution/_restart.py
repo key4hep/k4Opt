@@ -71,10 +71,16 @@ def command(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> l
     return launcher(recipe, cwd, [ENV, *assigned, PYTHON, "-P", "-m", "k4opt", *argv])
 
 
+_CHECKED: set[tuple[str, Path]] = set()
+"""The recipes (by SHA-256) this process found to run, and where: checked once."""
+
+
 def check(profile: Profile, cwd: Path) -> None:
     """Check that the recipe of ``profile`` runs here, in ``cwd``, and makes a Python that has
     k4opt, while this process can still say what is wrong:
-    :class:`~k4opt.execution.RunError` otherwise."""
+    :class:`~k4opt.execution.RunError` otherwise. Once for a recipe and a place."""
+    if (profile.recipe.sha256, cwd) in _CHECKED:
+        return
     recipe = profile.recipe.write(profile.directory)
     try:
         done = subprocess.run(
@@ -91,6 +97,7 @@ def check(profile: Profile, cwd: Path) -> None:
             "to set up here"
         ) from None
     if done.returncode == 0:
+        _CHECKED.add((profile.recipe.sha256, cwd))
         return
     said = done.stderr.strip().splitlines()
     last = said[-1] if said else "no message"
@@ -110,7 +117,6 @@ def restart(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> N
     that already (:func:`under`); it returns only then."""
     if under(profile):
         return
-    print("k4opt: setting up that environment here, to start in it", file=sys.stderr, flush=True)
     check(profile, cwd)
     started = command(profile, argv, launch, cwd)
     for stream in (sys.stdout, sys.stderr):

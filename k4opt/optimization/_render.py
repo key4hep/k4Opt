@@ -212,7 +212,7 @@ class Progress:
         if not self.bar:
             return
         with self._lock:
-            self._print(f"k4opt: {printable(message)}", self.err)
+            self._print(f"  {self._style.cyan('·')} {printable(message)}", self.err)
 
     @property
     def per_trial(self) -> float | None:

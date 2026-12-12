@@ -17,7 +17,7 @@ from k4opt.evaluation import EvaluationContractError, EvaluatorProtocol, load_ev
 from k4opt.execution._where import Workers
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
 from k4opt.execution.errors import RunError
-from k4opt.terminal import Style, color
+from k4opt.terminal import Steps, Style, color
 from k4opt.workspace import find_root
 
 
@@ -115,6 +115,7 @@ def placed(
     from k4opt.execution.profiles import ProfileError, batch_of, profile_named, resolve
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
+    steps = Steps(err)
     runtime = getattr(args, "runtime", None)
     memory = getattr(args, "memory", None)
     told = os.environ.get(_placement.LAUNCH)
@@ -139,7 +140,7 @@ def placed(
                 )
         workers = resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
         if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
-            _resume_here(args, workers, err)  # returns only if the study was started here
+            _resume_here(args, workers, err, steps)  # returns only for a study started here
         return workers
     if args.workers is not None:
         raise ProfileError(
@@ -172,10 +173,9 @@ def placed(
         raise RunError("; ".join(unseen))
     _placement.writable(directory)
     if _placement.ends_with_logout():
-        print(
-            "k4opt: warning: this command ends when you log out; for a study that runs on, "
-            "start it in: systemd-run --scope --user tmux new -s study",
-            file=err,
+        steps.warn(
+            "this command ends when you log out; for a study that runs on, start it in: "
+            "systemd-run --scope --user tmux new -s study"
         )
     unreachable = _unreachable(profile)
     copy: _placement.Copied | None
@@ -208,11 +208,12 @@ def placed(
             root=None if copy is None else copy.root,
         )
         # what the environment derives from where it runs: found here, left out everywhere
-        say(err, "checking the environment the jobs will set up (set up twice, from two homes)")
+        steps("checking what the jobs' environment depends on")
         environment = _placement.with_context(
             profile.environment, profile.directory, cwd=_run_from(copy, output, unreachable)[1]
         )
         profile = replace(profile, environment=environment)
+        steps.done()
     unseen = unreachable([profile.directory])
     if unseen:
         raise RunError("; ".join(unseen))
@@ -221,8 +222,25 @@ def placed(
     launch = _placement.launch_of(profile, capacity, copy)
     path = _placement.write_launch(launch, profile.directory)
     here, there = _run_from(copy, output, unreachable)
+    _started(steps, profile, there)
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     return batch_of(profile, capacity, launch)  # under its recipe already: as it was settled
+
+
+def _started(steps: Steps, profile: Any, cwd: Path) -> None:
+    """Check, as a step ``steps`` shows, that the environment of ``profile`` sets up here in
+    ``cwd``, before this process becomes the same command run in it."""
+    from k4opt.execution import _restart
+
+    if _restart.under(profile):
+        return
+    steps("setting up the jobs' environment here, to run in it as they will")
+    try:
+        _restart.check(profile, cwd)
+    except BaseException:
+        steps.done(ok=False)
+        raise
+    steps.done()
 
 
 def _check_output(
@@ -247,7 +265,7 @@ def _check_output(
     raise RunError(f"{output} exists already: give another --output{again}")
 
 
-def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO) -> None:
+def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps: Steps) -> None:
     """Resume on this machine's ``workers`` the study of ``args`` that was started on a batch
     profile (its ``launch.json`` says so): as the same command run in the environment and from
     the copy of its code it was started with, which its software was recorded under; where it
@@ -263,8 +281,9 @@ def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO) -> Non
     copy = _recorded_copy(recorded, err)
     launch = {**recorded, _placement.LOCAL: {"workers": workers}}
     path = _placement.write_launch(launch, before.directory)
-    say(err, f"resuming on this machine as the study was started on profile {before.name!r}")
+    steps.warn(f"resuming on this machine, as the study was started on profile {before.name!r}")
     here, there = _run_from(copy, output, lambda paths: [])
+    _started(steps, before, there)
     _restart.restart(before, argv_of(relocated(args, copy, here)), path, there)
 
 
@@ -280,11 +299,6 @@ def _run_from(
     if there == here and unreachable([here]):
         there = output.parent  # given from outside the workspace: nothing is read from here
     return here, there
-
-
-def say(err: TextIO, message: str) -> None:
-    """Say on ``err`` what is done now that may take a while, so that nothing looks stuck."""
-    print(f"k4opt: {message}", file=err, flush=True)
 
 
 def _unreachable(profile: Any) -> Callable[[Sequence[Path]], list[str]]:

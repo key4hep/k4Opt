@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import textwrap
+import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import TextIO
 
 
@@ -77,3 +81,97 @@ def width(stream: TextIO) -> int | None:
 
 def color(stream: TextIO) -> bool:
     return interactive(stream) and "NO_COLOR" not in os.environ
+
+
+def elapsed(seconds: float) -> str:
+    """A duration as a person reads it: ``41 s``, ``4:01``, ``1:02:03``."""
+    whole = int(seconds)
+    if whole < 60:
+        return f"{whole} s"
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def homed(text: str) -> str:
+    """``text`` with the home directory written ``~``."""
+    home = str(Path.home())
+    return text.replace(home + "/", "~/") if home not in ("/", "") else text
+
+
+class Steps:
+    """What a command does before its work starts (opening a study, checking where its jobs
+    run), as a person watches it: each step on a line of its own, redrawn while it lasts and
+    marked done (``✔``, with how long it took) once the next one starts or the command ends, or
+    failed (``✘``). A message names its step before its first ``": "``; what follows is how far
+    it got. Piped or written to a file, each message is a plain line, ``k4opt: MESSAGE``."""
+
+    def __init__(self, stream: TextIO, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self.stream = stream
+        self.live = interactive(stream)
+        self.style = Style(color(stream))
+        self.clock = clock
+        self._step: str | None = None
+        self._began = 0.0
+
+    def __call__(self, message: str) -> None:
+        step, _, detail = printable(message).partition(": ")
+        if not self.live:
+            print(f"k4opt: {printable(message)}", file=self.stream, flush=True)
+            return
+        if step != self._step:
+            self.done()
+            self._step, self._began = step, self.clock()
+        self._draw(
+            f"  {self.style.cyan('…')} {step}" + (f"  {self.style.gray(detail)}" if detail else "")
+        )
+
+    def warn(self, message: str) -> None:
+        """Say ``message`` as a warning, above the step under way."""
+        if not self.live:
+            print(f"k4opt: warning: {printable(message)}", file=self.stream, flush=True)
+            return
+        self.stream.write("\r\x1b[2K")
+        text = homed(printable(message))
+        lines = textwrap.wrap(text, max((width(self.stream) or 100) - 6, 40))
+        print(f"  {self.style.yellow('!')} " + "\n    ".join(lines), file=self.stream)
+        if self._step is not None:
+            self._draw(f"  {self.style.cyan('…')} {self._step}")
+
+    def done(self, ok: bool = True) -> None:
+        """Mark the step under way done, or failed."""
+        if self._step is None or not self.live:
+            self._step = None
+            return
+        mark = self.style.green("✔") if ok else self.style.red("✘")
+        took = self.style.gray(elapsed(self.clock() - self._began))
+        self.stream.write(f"\r\x1b[2K  {mark} {self._step}  {took}\n")
+        self.stream.flush()
+        self._step = None
+
+    def _draw(self, line: str) -> None:
+        most = width(self.stream)
+        if most is not None and len(line) > most - 1:  # one line, or \r cannot redraw it
+            line = line[: most - 2] + "…"
+        self.stream.write(f"\r\x1b[2K{line}")
+        self.stream.flush()
+
+
+def error_text(message: str, stream: TextIO) -> str:
+    """An error as a person reads it in the terminal ``stream``: ``✘`` and its first line, the
+    rest of it indented below; a long line wrapped to the terminal. Piped or written to a file,
+    ``k4opt: error: MESSAGE``, as it is."""
+    if not interactive(stream):
+        return f"k4opt: error: {message}"
+    style = Style(color(stream))
+    most = max((width(stream) or 100) - 6, 40)
+    first, *rest = homed(message).split("\n")
+    head = textwrap.wrap(first, most) or [""]
+    lines = [f"  {style.red('✘')} {style.bold(head[0])}", *(f"    {line}" for line in head[1:])]
+    if rest:
+        lines.append("")
+    for line in rest:
+        indent = len(line) - len(line.lstrip())
+        wrapped = textwrap.wrap(line.strip(), most - indent) or [""]
+        lines += [f"    {' ' * indent}{part}" for part in wrapped]
+    return "\n" + "\n".join(lines) + "\n"
