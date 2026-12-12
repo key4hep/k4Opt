@@ -124,7 +124,8 @@ class ProgramRun:
     or was killed because it ran out of time. ``stdout``, ``stderr`` and ``command`` exist only if
     the process got that far. ``peak_memory_bytes`` is the largest peak resident memory of the
     program and of the processes it started and waited for, each on its own (``None`` if it is
-    not known: the program did not end by itself, or the system does not say).
+    not known: the program did not end by itself, or the system does not say). On Linux it is
+    never below the peak of the process that started it, which the kernel keeps across exec.
 
     ``infrastructure`` tells the errors of the machine from those of the program: it is true
     when the program never ran (it was not found, could not be started, its logs could not be
