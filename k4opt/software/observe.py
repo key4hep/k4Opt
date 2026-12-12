@@ -68,10 +68,13 @@ IGNORED = ("/proc", "/sys", "/dev", "/run", "/var/run", "/var/lib/sss")
 """Where what a stage reads is the kernel's or the session's, never an input: the processes, the
 devices, and the caches of the user database, which change as anyone logs in."""
 
-SYSTEM = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc")
+SYSTEM = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/opt/rh")
 """Where the system's package manager installs: identified, roughly, by the system
-(:class:`~k4opt.software.System`), never listed among a stage's undeclared inputs; ``/usr/local``,
-where software is installed by hand, is not the system's, nor are ``/opt`` and ``/var``."""
+(:class:`~k4opt.software.System`), never listed among a stage's undeclared inputs. ``/opt/rh``
+holds the compilers of Red Hat's toolsets (``gcc-toolset-13``), installed as system packages,
+which differ from one machine to another (lxplus has some, CERN's batch machines none) and
+which the stack's tools look for. ``/usr/local``, where software is installed by hand, is not
+the system's, nor is the rest of ``/opt``, nor ``/var``."""
 
 SERVICES = (
     "/var/run/nscd/socket",
@@ -1011,6 +1014,31 @@ def differing(looked: Iterable[tuple[str, str]], made: Collection[str] = ()) -> 
             if _differs(path, how) and (path not in made or how in _FOUND or _granted(how))
         }
     )
+
+
+def changes(
+    looked: Iterable[tuple[str, str]], made: Collection[str] = (), most: int = 5
+) -> list[str]:
+    """Each path of ``looked`` a stage would find otherwise now (:func:`differing`), said for a
+    person, one a line: ``/opt/x: was not there, is there now``; at most ``most`` of them, and
+    how many more."""
+    otherwise = differing(looked, made)
+    lines = []
+    for path in otherwise[:most]:
+        ways = sorted(how for each, how in looked if each == path and _differs(each, how))
+        how = ways[0] if ways else MISSING
+        if how in (MISSING, ABSENT):
+            lines.append(f"{path}: was not there, is there now")
+        elif how in _FOUND:
+            lines.append(f"{path}: was there, is gone now")
+        elif _granted(how):
+            done = _ACCESS[how.removeprefix(_GRANTED)][1]
+            lines.append(f"{path}: could be {done}, cannot be now")
+        else:
+            lines.append(f"{path}: could not be {_ACCESS[how][1]}, can be now")
+    if len(otherwise) > most:
+        lines.append(f"and {len(otherwise) - most} more")
+    return lines
 
 
 def _granted(how: str) -> bool:

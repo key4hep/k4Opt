@@ -1147,3 +1147,49 @@ def test_a_job_held_for_its_memory_used_what_the_starter_measured_last() -> None
     )
     assert info is not None and info.exceeded == "memory"
     assert info.peak == 5980 * 1024**2 and info.memory == 3000 * 1024**2
+
+
+def test_what_a_job_looked_for_on_its_own_disks_is_not_checked_on_another_machine() -> None:
+    # the simulation of a job looked for /opt/rh/gcc-toolset-12, which the batch machine has
+    # not and lxplus has: checked here, it "appeared", and the candidate's record was refused at
+    # the end of the study. Only what both machines see alike is checked
+    import socket
+
+    from k4opt.execution._publish import seen_here
+    from k4opt.software.observe import MISSING
+
+    looked = {
+        ("/k4test-root-only/rh/gcc-toolset-12", MISSING),
+        ("/k4test-tmp/scratch", MISSING),
+        ("/k4test-eos/j/override.json", MISSING),
+        ("/k4test-afs/j/.rootrc", MISSING),
+    }
+    elsewhere = {"host": "b9g02p5012.cern.ch", "job": "13832119.0"}
+    assert seen_here(looked, elsewhere, MOUNTINFO) == {
+        ("/k4test-eos/j/override.json", MISSING),
+        ("/k4test-afs/j/.rootrc", MISSING),
+    }
+    here = {"host": socket.gethostname()}
+    assert seen_here(looked, here, MOUNTINFO) == looked  # on this machine: all of it
+    assert seen_here(looked, None, MOUNTINFO) == looked  # where it ran is not said: all of it
+
+
+def test_a_change_of_what_a_stage_looked_for_is_said_for_a_person(tmp_path: Path) -> None:
+    from k4opt.software.observe import MISSING, THERE, changes
+
+    appeared, gone = tmp_path / "appeared", tmp_path / "gone"
+    appeared.write_text("")
+    assert changes([(str(appeared), MISSING), (str(gone), THERE)]) == [
+        f"{appeared}: was not there, is there now",
+        f"{gone}: was there, is gone now",
+    ]
+    many = [(str(appeared), MISSING)] * 1 + [(str(tmp_path / f"g{i}"), THERE) for i in range(7)]
+    said = changes(many)
+    assert len(said) == 6 and said[-1] == "and 3 more"
+
+
+def test_the_compilers_of_red_hat_s_toolsets_are_the_system_s() -> None:
+    from k4opt.software.observe import _undeclared
+
+    assert not _undeclared("/opt/rh/gcc-toolset-13/root/usr/bin/gcc")
+    assert _undeclared("/opt/mytool/bin/x")  # the rest of /opt: installed by hand

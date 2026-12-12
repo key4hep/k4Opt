@@ -58,7 +58,7 @@ from k4opt.execution._binding import (
 from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
-from k4opt.execution._publish import RunOutcome, publish
+from k4opt.execution._publish import RunOutcome, publish, seen_here
 from k4opt.execution._reconstruction import DryRuns, try_reconstruction
 from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_directories
 from k4opt.execution._schedule import Scheduler
@@ -110,7 +110,7 @@ from k4opt.record.signature import (
 )
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
 from k4opt.software import Local
-from k4opt.software.observe import changed_inputs, differing
+from k4opt.software.observe import changed_inputs, changes
 
 
 def _supplied(
@@ -286,6 +286,15 @@ def _kept_record(run: Path) -> Mapping[str, Any]:
     return summary
 
 
+def _ran(summary: Mapping[str, Any], stage: str) -> object:
+    """Where the stage labeled ``stage`` (``sample/name``) of a record ran, as it says."""
+    sample, _, name = stage.partition("/")
+    entry: object = summary
+    for key in ("samples", sample, "stages", name, "ran"):
+        entry = entry.get(key) if isinstance(entry, Mapping) else None
+    return entry
+
+
 def _study_inputs(
     runs: Iterable[Path], local: Sequence[Local]
 ) -> tuple[dict[str, Json], set[tuple[str, str]], set[str]]:
@@ -314,7 +323,7 @@ def _study_inputs(
             assert at is not None  # recorded_footprint refused a record that names none
             checked.add(at)
             made.update(found.made)  # only what the checks need is kept, not the footprint
-            missed = found.looked(local)
+            missed = seen_here(found.looked(local), _ran(summary, stage))
             unfound |= missed
             looked.append((f"{run.name}/{stage}", missed))
         for path, (then, (stage, *_)) in recorded_inputs(summary).items():
@@ -331,12 +340,13 @@ def _study_inputs(
             "trials made from other inputs; restore it as it was, or start a new study"
         )
     for stage, there in looked:
-        appeared = differing(there, made)
+        appeared = changes(there, made)
         if appeared:
+            listed = "\n".join(f"  - {line}" for line in appeared)
             raise ProvenanceError(
-                f"{', '.join(appeared)}, which {stage} looked for, would be found otherwise now "
-                "(there, gone or refused): a resume would add trials made from other inputs; "
-                "restore it as it was, or start a new study"
+                f"files {stage} looked for changed since it ran\n{listed}\n"
+                "Resumed, the study would add trials that read other files. Restore them as "
+                "they were, or start a new study."
             )
     return {path: then for path, (then, _) in held.items()}, unfound, made
 
@@ -1158,8 +1168,8 @@ class EvaluationSession:
             first = lost[gone[0]]
             said = (
                 f"a stage reused the output of the candidate(s) {', '.join(gone)}, whose "
-                f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (in "
-                f"{run.workspace.root}, which has no {SUMMARY_NAME})"
+                f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (the "
+                f"candidate in {run.workspace.root} was not recorded)"
             )
             if isinstance(first, ResourceLossError):  # whether it runs again stays said
                 raise ResourceLossError(said, retry=first.retry)
@@ -1167,8 +1177,8 @@ class EvaluationSession:
         if missing:
             raise ProvenanceError(
                 f"a stage reused the output of the candidate(s) {', '.join(missing)}, which were "
-                f"not published, so the record could not say where it comes from (in "
-                f"{run.workspace.root}, which has no {SUMMARY_NAME})"
+                f"not published, so the record could not say where it comes from (the "
+                f"candidate in {run.workspace.root} was not recorded)"
             )
 
     def _start(self, request: RunRequest, under_way: Collection[Path | None] = ()) -> _Run:
@@ -1229,7 +1239,7 @@ class EvaluationSession:
                 self._baseline.check_edits(result, run.prepared.configuration)
             except RunError as exc:
                 run_dir = run.workspace.root
-                raise type(exc)(f"{exc} (in {run_dir}, which has no {SUMMARY_NAME})") from None
+                raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None
             return
         if result.id != GEOMETRY or result.status != DONE or outcome is None:
             return
@@ -1240,7 +1250,7 @@ class EvaluationSession:
             self._baseline.check_read(candidate_reads(result), candidate_added(result))
         except RunError as exc:  # of the kind it is: a ProvenanceError stays one
             run_dir = run.workspace.root
-            raise type(exc)(f"{exc} (in {run_dir}, which has no {SUMMARY_NAME})") from None
+            raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None
 
     def _sign(
         self, run: _Run, task: Task, results: Mapping[TaskId, TaskResult]

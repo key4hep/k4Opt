@@ -160,7 +160,9 @@ def test_a_file_a_recorded_stage_looked_for_that_appears_stops_the_session(
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         override.write_text("{}")
-        with pytest.raises(ProvenanceError, match=f"{override}, which a stage of this session"):
+        with pytest.raises(
+            ProvenanceError, match=f"while this ran\n  - {override}: was not there, is there now"
+        ):
             session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     assert not (tmp_path / "b" / SUMMARY_NAME).exists()
 
@@ -199,7 +201,13 @@ def test_a_file_a_stage_may_read_but_was_refused_writing_stops_nothing(
     cache.chmod(0o644)  # now it may write it: a later candidate would not be refused
     with (
         EvaluationSession.open(problem_file, [cell_count()]) as session,
-        pytest.raises(ProvenanceError, match=f"{cache}, which a/gamma/simulation looked for"),
+        pytest.raises(
+            ProvenanceError,
+            match=(
+                "a/gamma/simulation looked for changed since it ran\n"
+                f"  - {cache}: could not be written"
+            ),
+        ),
     ):
         session.reuse(run_directories(tmp_path), resumed=True)
 
@@ -447,7 +455,12 @@ def test_a_resumed_study_one_of_whose_trials_missed_a_file_that_is_there_now_is_
     override.write_text("{}")
     with (
         EvaluationSession.open(problem_file, [cell_count()]) as session,
-        pytest.raises(ProvenanceError, match=f"{override}, which a/gamma/simulation looked for"),
+        pytest.raises(
+            ProvenanceError,
+            match=(
+                f"a/gamma/simulation looked for changed since it ran\n  - {override}: was not there"
+            ),
+        ),
     ):
         session.reuse(run_directories(tmp_path), resumed=True)
 
@@ -464,7 +477,12 @@ def test_a_resumed_study_one_of_whose_trials_was_refused_a_file_it_can_read_now_
     override.chmod(0o644)
     with (
         EvaluationSession.open(problem_file, [cell_count()]) as session,
-        pytest.raises(ProvenanceError, match=f"{override}, which a/gamma/simulation looked for"),
+        pytest.raises(
+            ProvenanceError,
+            match=(
+                f"a/gamma/simulation looked for changed since it ran\n  - {override}: was not there"
+            ),
+        ),
     ):
         session.reuse(run_directories(tmp_path), resumed=True)
 
@@ -480,7 +498,9 @@ def test_a_resumed_study_one_of_whose_trials_found_a_file_that_is_gone_now_is_re
     looked = load(accepted(tmp_path / "a", "samples/gamma/simulation") / FOOTPRINT)
     assert looked.found[str(marker)] == (THERE, READ)
     marker.unlink()
-    message = f"{marker}, which a/gamma/simulation looked for, would be found otherwise now"
+    message = (
+        f"a/gamma/simulation looked for changed since it ran\n  - {marker}: was there, is gone"
+    )
     with (
         EvaluationSession.open(problem_file, [cell_count()]) as session,
         pytest.raises(ProvenanceError, match=message),
@@ -497,7 +517,9 @@ def test_a_session_whose_candidate_found_a_file_stops_once_it_is_gone(
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         marker.unlink()
-        with pytest.raises(ProvenanceError, match=f"{marker}, which a stage of this session"):
+        with pytest.raises(
+            ProvenanceError, match=f"while this ran\n  - {marker}: was there, is gone"
+        ):
             session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
 
 
@@ -512,7 +534,9 @@ def test_a_file_the_study_made_and_a_later_candidate_found_may_not_go(
         for name, radius in (("a", 450.0), ("b", 460.0)):
             session.evaluate({RADIUS: radius}, tmp_path / name, statistics(session.spec))
         marker.unlink()
-        with pytest.raises(ProvenanceError, match=f"{marker}, which a stage of this session"):
+        with pytest.raises(
+            ProvenanceError, match=f"while this ran\n  - {marker}: was there, is gone"
+        ):
             session.evaluate({RADIUS: 470.0}, tmp_path / "c", statistics(session.spec))
 
 
@@ -582,7 +606,13 @@ def test_a_study_that_reused_another_s_output_checks_what_that_stage_missed_on_r
     override.write_text("{}")
     with (
         EvaluationSession.open(problem_file, [cell_count()]) as session,
-        pytest.raises(ProvenanceError, match=f"{override}, which t0/gamma/simulation looked for"),
+        pytest.raises(
+            ProvenanceError,
+            match=(
+                "t0/gamma/simulation looked for changed since it ran\n"
+                f"  - {override}: was not there"
+            ),
+        ),
     ):
         session.reuse(run_directories(tmp_path / "B"), resumed=True)
 

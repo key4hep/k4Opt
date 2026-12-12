@@ -13,6 +13,7 @@ constraints (:mod:`k4opt.record.assess`), its record assembled from its task res
 from __future__ import annotations
 
 import shutil
+import socket
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -131,9 +132,31 @@ def looked_for(
             found = recorded_footprint(at, sha256, result.id.label, _ADVICE)
         else:
             continue  # not observed at the files level, or its output reused from none
-        looked |= found.looked(local_entries)
+        looked |= seen_here(found.looked(local_entries), result.provenance.get("ran"))
         made.update(found.made)
     return looked, made
+
+
+def seen_here(
+    looked: set[tuple[str, str]], ran: object, mountinfo: str | None = None
+) -> set[tuple[str, str]]:
+    """What of ``looked`` (paths a stage looked for, :meth:`k4opt.software.Footprint.looked`)
+    this process can check: all of it for a stage that ran on this machine; for one that ran on
+    another (``ran``, its provenance, names the host: a batch system's job), what lies where
+    both machines see the same files (a shared filesystem, CVMFS), never on a disk of this
+    machine's own (``/opt``, ``/tmp``), which holds other files than that machine's did, by
+    this machine's ``mountinfo`` (``/proc/self/mountinfo`` if ``None``)."""
+    host = ran.get("host") if isinstance(ran, Mapping) else None
+    if not isinstance(host, str) or host == socket.gethostname():
+        return looked
+    from k4opt.execution.batch._mounts import local_paths
+
+    if mountinfo is None:
+        try:
+            mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+        except OSError:
+            return looked  # where it cannot be told: all of it, as on one machine
+    return {(path, how) for path, how in looked if not local_paths([Path(path)], mountinfo)}
 
 
 _ADVICE = "the record could not say what the stage looked for"
@@ -217,9 +240,9 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         baseline.check_observed(inputs)
         baseline.check_looked(looked, made)
     except RunError as exc:  # of the kind it is: a ProvenanceError stays one
-        raise type(exc)(
-            f"{exc} (while the candidate in {run_dir} ran, which has no {SUMMARY_NAME})"
-        ) from None
+        said = str(exc)
+        where = f"(the candidate in {run_dir} was not recorded)"
+        raise type(exc)(f"{said}\n{where}" if "\n" in said else f"{said} {where}") from None
     criteria = None if run.judging is None else run.judging.criteria
     assessment = None if criteria is None else assess(criteria, record)
     summary = assemble(
