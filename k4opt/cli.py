@@ -19,7 +19,7 @@ from k4opt.optimization import cli as optimization_cli
 from k4opt.problem import cli as problem_cli
 from k4opt.publication import cli as publication_cli
 from k4opt.software import cli as software_cli
-from k4opt.terminal import error_text
+from k4opt.terminal import Steps, error_text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,6 +37,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def shadowing_install() -> str | None:
+    """What to say where this k4opt is installed for the account (``~/.local``, ``pip install
+    --user``) while a virtual environment is active: that copy is used in place of the
+    environment's, whatever the environment holds, and stays as it was installed."""
+    import os
+    import site
+
+    import k4opt
+
+    if sys.prefix == sys.base_prefix:
+        return None
+    here = os.path.realpath(k4opt.__file__)
+    user = os.path.realpath(site.getusersitepackages())
+    if not here.startswith(user + os.sep):
+        return None
+    return (
+        f"this k4opt is {os.path.dirname(here)}, installed for your account, not the one of the "
+        f"environment you activated ({sys.prefix}), and it is used in its place; remove it: "
+        "deactivate, then pip uninstall k4opt"
+    )
+
+
 def main(
     argv: Sequence[str] | None = None, *, stdout: TextIO | None = None, stderr: TextIO | None = None
 ) -> int:
@@ -45,6 +67,9 @@ def main(
     args = build_parser().parse_args(argv)
     # as it was given: what a command that starts itself again elsewhere runs again
     args.argv = list(sys.argv[1:] if argv is None else argv)
+    shadowed = shadowing_install()
+    if shadowed is not None:
+        Steps(err).warn(shadowed)
     try:
         return int(args.func(args, out, err))
     except K4OptError as exc:

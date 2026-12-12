@@ -515,11 +515,12 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
     # lines as they are, and nothing of what k4opt adds itself (HOME, the context)
     said = _placement.described(profile, 60, copy).splitlines()
     assert said == [
-        "k4opt: running on HTCondor (profile condor, built in)",
+        "Running on HTCondor (profile condor, built in)",
         "  jobs       up to 60 at once, at most 8 h and 4 GB each (--jobs, --runtime, --memory)",
         "  software   Key4hep devkey-head/Sat/x86_64-el9-gcc16-opt",
         "             your Python packages (5120 files, 95 MB), copied",
         "             cd /afs/h/k4geo && k4_local_repo",
+        f"  k4opt      {_placement.k4opt_origin()}",  # which one runs: never in doubt
         "  code       /home/me/k4OptHub (214 files, 1 MB), copied",
         "  copies     /eos/runs/.k4opt/snapshots",
         "  job logs   /afs/h/.cache/k4opt/htcondor",
@@ -661,8 +662,10 @@ def test_the_copy_is_made_in_parallel_says_how_far_it_got_and_leaves_installers_
     show = _placement.progress_bar(drawn, tmp_path / "shared")("the Python packages")
     for done in range(1, 41):
         show(done, 40)
-    assert drawn.getvalue().count("\r") == 40 and drawn.getvalue().endswith("40/40 files\n")
-    assert "✔ copying the Python packages where the jobs see it" in drawn.getvalue()
+    # one step, redrawn as it goes, done with how many files and how long it took
+    assert "copying the Python packages  39/40 files" in drawn.getvalue()
+    last = drawn.getvalue().split("\r\x1b[2K")[-1]
+    assert last.startswith("  ✔ copying the Python packages (40 files)") and last.endswith(" s\n")
 
 
 # --- nothing for a person to deal with: what differs by where it runs, credentials, the session

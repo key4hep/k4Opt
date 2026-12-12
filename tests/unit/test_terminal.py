@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from k4opt.terminal import Steps, elapsed, error_text
+from k4opt.terminal import STEP_WIDTH, Steps, elapsed, error_text
 
 
 class Terminal(io.StringIO):
@@ -43,8 +43,8 @@ def test_each_step_is_one_line_redrawn_while_it_lasts_and_marked_with_its_time()
     now[0] = 282.0
     steps.done()
     assert screen(stream.getvalue()) == [
-        "  ✔ opening the study  41 s",
-        "  ✔ checking where jobs run  4:01",
+        "  ✔ " + "opening the study".ljust(STEP_WIDTH) + " 41 s",
+        "  ✔ " + "checking where jobs run".ljust(STEP_WIDTH) + " 4:01",
     ]
     assert "running 1:00" in stream.getvalue()  # how far it got, while it lasted
 
@@ -57,7 +57,7 @@ def test_a_failed_step_is_marked_and_a_warning_said_above_the_step_under_way() -
     steps.done(ok=False)
     assert screen(stream.getvalue()) == [
         "  ! this command ends when you log out",
-        "  ✘ checking where jobs run  0 s",
+        "  ✘ " + "checking where jobs run".ljust(STEP_WIDTH) + " 0 s",
     ]
 
 

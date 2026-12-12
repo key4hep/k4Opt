@@ -93,7 +93,7 @@ part of the study, so a resume may change them; nothing is raised behind your ba
 It then prints what it will use, before anything is submitted:
 
 ```
-k4opt: running on HTCondor (profile condor, built in)
+Running on HTCondor (profile condor, built in)
   jobs       up to 100 at once, at most 8 h and 8 GB each (--jobs, --runtime, --memory)
   software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
              your Python packages (5120 files, 95 MB), copied

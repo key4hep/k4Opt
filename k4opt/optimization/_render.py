@@ -22,7 +22,7 @@ from k4opt.optimization._results import OUTCOMES, StudyResults, TrialResult
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
 from k4opt.record import SUMMARY_NAME
-from k4opt.terminal import Style, printable, width
+from k4opt.terminal import Style, printable, step_done, width
 
 BAR_WIDTH = 40
 MIN_BAR_WIDTH = 20
@@ -244,11 +244,8 @@ class Progress:
         """Print the step under way above the bar, done (``✔``) or failed (``✘``)."""
         if self._step is None:
             return
-        style = self._style
-        mark = style.green("✔") if ok else style.red("✘")
-        took = style.gray(_duration(self.clock() - self._step_began))
         step, self._step = self._step, None
-        self._print(f"  {mark} {step}  {took}", self.err)
+        self._print(step_done(step, self.clock() - self._step_began, self._style, ok), self.err)
 
     def step_line(self, columns: int | None) -> str:
         """The step under way, under the bar: ``… checking where jobs run  job 1.0, running

@@ -99,6 +99,16 @@ def homed(text: str) -> str:
     return text.replace(home + "/", "~/") if home not in ("/", "") else text
 
 
+STEP_WIDTH = 46
+"""The column at which how long a step took is said: the steps of a command line up."""
+
+
+def step_done(label: str, took: float, style: Style, ok: bool = True) -> str:
+    """The line of a step that ended: ``  ✔ opening the study            0:04``."""
+    mark = style.green("✔") if ok else style.red("✘")
+    return f"  {mark} {label:<{STEP_WIDTH}} {style.gray(elapsed(took))}"
+
+
 class Steps:
     """What a command does before its work starts (opening a study, checking where its jobs
     run), as a person watches it: each step on a line of its own, redrawn while it lasts and
@@ -141,9 +151,8 @@ class Steps:
         if self._step is None or not self.live:
             self._step = None
             return
-        mark = self.style.green("✔") if ok else self.style.red("✘")
-        took = self.style.gray(elapsed(self.clock() - self._began))
-        self.stream.write(f"\r\x1b[2K  {mark} {self._step}  {took}\n")
+        line = step_done(self._step, self.clock() - self._began, self.style, ok)
+        self.stream.write(f"\r\x1b[2K{line}\n")
         self.stream.flush()
         self._step = None
 

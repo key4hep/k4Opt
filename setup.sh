@@ -61,6 +61,15 @@ else
     echo "✅ Virtual environment is already active."
 fi
 
+# A py-venv made elsewhere (in the devcontainer, at /srv/py-venv) activates nothing here: pip
+# would then install into ~/.local, where that copy of k4opt shadows every environment of this
+# account. Stop instead, and say how to make one here.
+if [ "$(python -c 'import sys; print(sys.prefix)' 2>/dev/null)" != "${K4OPT_REPO}/py-venv" ]; then
+    echo "❌ ${K4OPT_REPO}/py-venv was made elsewhere (see its pyvenv.cfg) and does not work here."
+    echo "   Remove it and source this script again: rm -rf ${K4OPT_REPO}/py-venv"
+    return 1
+fi
+
 # Development tools and k4opt itself (editable). Dependencies are never resolved
 # by pip: they come from the Key4hep stack, and resolving them would make pip
 # parse the metadata of every installed package (some are broken on CVMFS).

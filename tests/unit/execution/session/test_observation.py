@@ -480,7 +480,8 @@ def test_a_resumed_study_one_of_whose_trials_was_refused_a_file_it_can_read_now_
         pytest.raises(
             ProvenanceError,
             match=(
-                f"a/gamma/simulation looked for changed since it ran\n  - {override}: was not there"
+                "a/gamma/simulation looked for changed since it ran\n"
+                f"  - {override}: could not be read"
             ),
         ),
     ):

@@ -423,7 +423,7 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     }
     # said before anything is submitted, in a few short lines
     said = err.getvalue()
-    assert "k4opt: running on HTCondor (profile condor, built in)" in said
+    assert "Running on HTCondor (profile condor, built in)" in said
     assert "up to 100 at once, at most 8 h and 8 GB each" in said
     assert profile.memory == 8 * 10**9
     assert "software   source /cvmfs/key4hep/setup.sh" in said  # no view: the line as it is

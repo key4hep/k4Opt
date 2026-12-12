@@ -19,7 +19,7 @@ from k4opt.optimization._show import _summary, render_results, render_trial
 from k4opt.problem.plan import Kind, TaskId
 from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
 from k4opt.software.readiness import Check, Requirement
-from k4opt.terminal import Style
+from k4opt.terminal import STEP_WIDTH, Style
 from tests.support.evaluators import TRADE_OFF
 from tests.support.studies import recorded_parts, write_study
 from tests.unit.optimization.conftest import RADIUS, problem_document
@@ -236,7 +236,10 @@ def test_what_is_waited_for_is_one_line_under_the_bar_then_done_above_it(
         stage = StageCount("simulation", 0, 9, running=8, queued=1)
         shown.activity(Activity(1, 9, 100, jobs, (stage,)))
         drawn = screen(out.getvalue())
-        assert drawn[:2] == ["  ✔ opening the study  0:04", "  ✔ checking where jobs run  4:06"]
+        assert drawn[:2] == [
+            "  ✔ " + "opening the study".ljust(STEP_WIDTH) + " 4 s",
+            "  ✔ " + "checking where jobs run".ljust(STEP_WIDTH) + " 4:06",
+        ]
         assert "0/1 candidate" in drawn[2] and "jobs: 1 queued, 8 running" in drawn[2]
         assert drawn[3] == "  simulation 0/9 (8 running, 1 queued)"
         shown.finished()

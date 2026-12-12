@@ -175,7 +175,7 @@ def placed(
     _placement.writable(directory)
     if _placement.ends_with_logout():
         steps.warn(
-            "this command ends when you log out; for a study that runs on, start it in: "
+            "stops when you log out; to keep it running, start it in: "
             "systemd-run --scope --user tmux new -s study"
         )
     unreachable = _unreachable(profile)
@@ -238,7 +238,7 @@ def _started(steps: Steps, profile: Any, cwd: Path) -> None:
 
     if _restart.under(profile):
         return
-    steps("setting up the jobs' environment here, to run in it as they will")
+    steps("setting up the jobs' environment here")
     try:
         _restart.check(profile, cwd)
     except BaseException:

@@ -53,7 +53,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
-from k4opt.terminal import Style, color, homed, interactive
+from k4opt.terminal import Style, color, homed, interactive, step_done
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -685,13 +685,15 @@ def moved(path: Path, copy: Copied | None) -> Path:
 
 
 def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int], None]]:
-    """What draws, on ``err``, the copy of each part into ``into`` as it goes: a bar redrawn in
-    place on a terminal, a line at its start and end otherwise."""
+    """What draws, on ``err``, the copy of each part into ``into`` as it goes: on a terminal, a
+    step redrawn in place with how many files were copied, done (``✔``) with how many and how long
+    it took (:func:`~k4opt.terminal.step_done`); a line at its start and end otherwise."""
     drawn = interactive(err)
     style = Style(color(err))
 
     def of(what: str) -> Callable[[int, int], None]:
         told = [-1]
+        began = time.monotonic()
 
         def show(done: int, total: int) -> None:
             if not drawn:
@@ -703,15 +705,13 @@ def progress_bar(err: TextIO, into: Path) -> Callable[[str], Callable[[int, int]
             if percent == told[0] and done != total:
                 return
             told[0] = percent
-            cells = 30 * done // max(total, 1)
-            line = style.cyan("━" * cells) + style.dim("━" * (30 - cells))
-            mark = style.green("✔") if done == total else style.cyan("⠿")
-            print(
-                f"\r  {mark} copying {what} where the jobs see it  {line}  {done}/{total} files",
-                end="\n" if done == total else "",
-                file=err,
-                flush=True,
-            )
+            if done == total:
+                line = step_done(f"copying {what} ({total} files)", time.monotonic() - began, style)
+                print(f"\r\x1b[2K{line}", file=err, flush=True)
+                return
+            counted = style.gray(f"{done}/{total} files")
+            print(f"\r\x1b[2K  {style.cyan('…')} copying {what}  {counted}", end="", file=err)
+            err.flush()
 
         return show
 
@@ -868,8 +868,7 @@ def described(
 
     blank = " " * 13
     lines = [
-        style.bold("k4opt: running on HTCondor")
-        + style.dim(f" (profile {profile.name}, {whence})"),
+        style.bold("Running on HTCondor") + style.dim(f" (profile {profile.name}, {whence})"),
         label("jobs")
         + f"up to {jobs} at once, {' and '.join(limits)} each"
         + style.dim(" (--jobs, --runtime, --memory)"),
@@ -879,6 +878,7 @@ def described(
         lines.append((blank if index else label("software")) + line)
     if reused:
         lines.append(blank + style.dim("(as the study was started: it resumes on what it ran)"))
+    lines.append(label("k4opt") + k4opt_origin())
     if copy is not None:
         if copy.workspace is not None and copy.origin is not None:
             said = style.dim(_counted(copy.counts.get("workspace")))
@@ -886,6 +886,20 @@ def described(
         lines.append(label("copies") + homed(str(copy.root)))
     lines.append(label("job logs") + homed(str(profile.htcondor["directory"])))
     return "\n".join(lines)
+
+
+def k4opt_origin() -> str:
+    """Which k4opt this process runs, for a person: where it is and, in a git checkout, its
+    commit (``~/k4Opt (commit 8ad0133, with changes)``), else its version."""
+    import k4opt
+    from k4opt.revision import tracked_revision
+
+    package = Path(k4opt.__file__).resolve().parent
+    git = tracked_revision(package)
+    where = homed(str(package.parent))
+    if git is None:
+        return f"{where} (version {k4opt.__version__})"
+    return f"{where} (commit {git.commit[:7]}{', with changes' if git.dirty else ''})"
 
 
 _VIEW = re.compile(r"^source\s+'?(/cvmfs/[^ ']*/views/([^ ']+))/setup\.sh'?$")

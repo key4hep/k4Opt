@@ -1029,7 +1029,7 @@ def changes(
         how = ways[0] if ways else MISSING
         if how in (MISSING, ABSENT):
             lines.append(f"{path}: was not there, is there now")
-        elif how in _FOUND:
+        elif how in _FOUND or (_granted(how) and not os.path.lexists(path)):
             lines.append(f"{path}: was there, is gone now")
         elif _granted(how):
             done = _ACCESS[how.removeprefix(_GRANTED)][1]
