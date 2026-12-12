@@ -17,7 +17,7 @@ from k4opt.cli import main
 from tests.support import simulation
 from tests.support.common import tree_digest
 from tests.support.evaluators import TRADE_OFF
-from tests.support.studies import optimize_problem, write_study
+from tests.support.studies import after_outline, optimize_problem, write_study
 from tests.support.tracing import needs_tracing
 from tests.unit.optimization.conftest import RADIUS, evaluator_from, left_running
 
@@ -51,7 +51,7 @@ def test_the_command_prints_each_trial_and_the_study(
     assert code == 0
     # a warning only if this checkout has uncommitted changes
     assert all("has uncommitted changes" in line for line in err.splitlines())
-    lines = out.splitlines()[2:]  # after the outline
+    lines = after_outline(out.splitlines())
     assert [line.split()[:2] for line in lines[:3]] == [
         ["trial", "0:"],
         ["trial", "1:"],
@@ -80,7 +80,7 @@ def test_failed_candidates_are_reported_and_the_command_succeeds(
     )
     code, out, _ = optimize(seeded(problem), "--trials", "2", "--output", str(tmp_path / "s"))
     assert code == 0  # the budget was spent, whatever the candidates were
-    first, _, *summary = out.splitlines()[2:]  # after the outline
+    first, _, *summary = after_outline(out.splitlines())
     assert first.startswith("trial 0:   failed   test.trade_off failed: x = ")
     assert first.endswith("trial-000000/summary.json")
     assert summary[1] == "trials:   2: 0 valid (0 feasible, 0 infeasible), 2 failed"
@@ -112,8 +112,10 @@ def test_a_grid_is_previewed_run_in_order_and_ends_when_exhausted(
     code, out, err = optimize(grid, "--trials", "5", "--output", str(output))
     assert code == 0, err
     lines = out.splitlines()
-    assert lines[0] == f"grid: 3 points: {RADIUS} 200, 300.5, 400"
-    for line, value in zip(lines[3:6], ("200", "300.5", "400"), strict=True):
+    said = [" ".join(line.split()) for line in lines]  # the outline says the grid's every value
+    assert any(line.startswith(f"{RADIUS} 200 · 300.5 · 400") for line in said)
+    assert "search " + RADIUS + " (grid of 3 points)" in said
+    for line, value in zip(after_outline(lines)[:3], ("200", "300.5", "400"), strict=True):
         assert line.startswith("trial ") and f"{RADIUS}={value} " in line
     assert lines[-1] == "strategy: exhausted: it has nothing more to propose"
     code, out, err = optimize(grid, "--trials", "6", "--resume", "--output", str(output))
@@ -154,7 +156,7 @@ def test_workers_run_trials_at_once_and_are_no_part_of_the_study(
     problem, output = seeded(write_problem()), tmp_path / "s"
     code, out, err = optimize(problem, "--trials", "3", "--workers", "2", "--output", str(output))
     assert code == 0, err
-    assert [line.split()[2] for line in out.splitlines()[2:5]] == ["valid"] * 3
+    assert [line.split()[2] for line in after_outline(out.splitlines())[:3]] == ["valid"] * 3
     code, _, err = optimize(
         problem, "--trials", "4", "--workers", "1", "--resume", "--output", str(output)
     )

@@ -17,8 +17,15 @@ import yaml
 
 pytest.importorskip("plotly")
 
-from k4opt.optimization import StudyResults, StudySpec, TrialResult, load_results
+from k4opt.optimization import (
+    OptimizationError,
+    StudyResults,
+    StudySpec,
+    TrialResult,
+    load_results,
+)
 from k4opt.optimization._outline import level_costs
+from k4opt.optimization.graph import _loop
 from k4opt.problem import ProblemSpec, Statistics, names, parse_problem
 from k4opt.problem.plan import evaluator_task, stage_task
 from k4opt.problem.statistics import stage_seed
@@ -32,7 +39,6 @@ from k4opt.visualization import (
     pipeline_graph,
     task_graph,
 )
-from k4opt.visualization.graph import _loop
 from tests.support.problems import SEED
 from tests.support.studies import optimize_problem
 from tests.unit.visualization.conftest import (
@@ -139,7 +145,7 @@ def test_each_task_parameter_objective_and_constraint_is_one_node_in_order() -> 
     assert set(graph.samples) == set(SAMPLES)  # read in other roles: not alike, not stacked
     assert graph.node("gamma_50gev/simulation").group == "stage:simulation"
     assert graph.node("pi0_rejection").group is None  # it measures the candidate
-    with pytest.raises(VisualizationError, match="no node 'nothing'"):
+    with pytest.raises(OptimizationError, match="no node 'nothing'"):
         graph.node("nothing")
 
 
@@ -235,6 +241,13 @@ def test_samples_whose_objectives_are_titled_otherwise_are_not_stacked() -> None
     graph = task_graph(studied("cld-ecal-bindings", None, optimization))
     assert [box.is_stack for box in graph.samples.values()] == [False, False]
     assert graph.node(f"objective:gamma_10gev/{RESIDUAL}").title == "Residual at 10 GeV"
+
+
+def test_samples_whose_objectives_go_opposite_ways_are_not_stacked() -> None:
+    optimization = example_optimization("cld-ecal-bindings")
+    optimization["objectives"][1]["direction"] = "maximize"
+    graph = task_graph(studied("cld-ecal-bindings", None, optimization))
+    assert [box.is_stack for box in graph.samples.values()] == [False, False]
 
 
 def test_a_stage_shows_how_it_is_made_and_what_tells_the_samples_apart() -> None:

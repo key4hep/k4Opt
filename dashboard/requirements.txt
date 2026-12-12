@@ -1,7 +1,7 @@
 # What the dashboard's container runs (dashboard/Dockerfile), every package pinned so that each
 # image is built from the same ones; dependabot proposes bumps. Streamlit and Plotly, k4opt's own
-# dependencies (lxml, PyYAML) and everything they need. No Optuna: the dashboard reads published
-# studies, never an optimizer's storage.
+# dependencies (lxml, PyYAML, Rich) and everything they need. No Optuna: the dashboard reads
+# published studies, never an optimizer's storage.
 altair==6.4.0
 anyio==4.16.0
 attrs==26.1.0
@@ -15,7 +15,9 @@ Jinja2==3.1.6
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 lxml==6.2.1
+markdown-it-py==2.2.0
 MarkupSafe==3.0.4
+mdurl==0.1.2
 narwhals==2.31.0
 numpy==2.5.5
 packaging==26.4
@@ -25,11 +27,13 @@ plotly==7.2.0
 protobuf==7.36.2
 pyarrow==26.0.1
 pydeck==0.9.3
+Pygments==2.21.0
 python-dateutil==4.0.0
 python-multipart==0.0.34
 PyYAML==6.0.4
 referencing==0.37.0
 requests==2.34.2
+rich==15.0.0
 rpds-py==2026.9.1
 starlette==1.10.0
 streamlit==1.68.0

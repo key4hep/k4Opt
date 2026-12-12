@@ -70,7 +70,7 @@ def test_the_image_serves_the_port_with_graphviz_without_optuna_and_as_any_user(
     pinned = [line for line in requirements if line and not line.startswith("#")]
     assert all(re.fullmatch(r"[A-Za-z0-9_.-]+==\S+", line) for line in pinned)
     names = {line.split("==")[0].lower() for line in pinned}
-    assert {"streamlit", "plotly", "lxml", "pyyaml"} <= names
+    assert {"streamlit", "plotly", "lxml", "pyyaml", "rich"} <= names
     assert not names & {"optuna", "optuna-dashboard", "podio", "sqlalchemy"}
 
 

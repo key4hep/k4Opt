@@ -14,6 +14,7 @@ import multiprocessing
 import os
 import pickle
 import re
+import resource
 import signal
 import socket
 import struct
@@ -699,13 +700,17 @@ def test_what_making_the_instance_took_counts_in_the_tasks_time(
 def test_with_one_job_the_session_records_its_own_peak_memory(
     tmp_path: Path, session_of: Opener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stack.install(monkeypatch, **{"gamma": {"allocate": 200}})
+    # A program this process starts never reports less than this process's own peak (Linux keeps
+    # it across exec), which grows over a test session: gamma takes 200 MiB beyond it.
+    floor = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024  # Linux's are KiB
+    told = floor // MIB + 200
+    stack.install(monkeypatch, **{"gamma": {"allocate": told}})
     summary = verified(evaluated(session_of("inline"), {RADIUS: 450.0}, tmp_path / "a"))
     memory = {
         sample: summary["samples"][sample]["stages"]["simulation"]["peak_memory_bytes"]
         for sample in ("gamma", "pion")
     }
-    assert memory["gamma"]["program"] >= 200 * MIB > memory["pion"]["program"]
+    assert memory["gamma"]["program"] >= told * MIB > memory["pion"]["program"]
     assert summary["samples"]["gamma"]["evaluations"]["test.cell_count"]["peak_memory_bytes"][
         "process"
     ] == pytest.approx(memory["pion"]["process"], rel=0.5)  # this process, not ddsim

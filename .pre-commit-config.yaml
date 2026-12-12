@@ -17,7 +17,7 @@ repos:
       - id: mypy
         files: ^k4opt/
         args: [--config-file=pyproject.toml]
-        additional_dependencies: [types-PyYAML, lxml-stubs, optuna==5.1.0]
+        additional_dependencies: [types-PyYAML, lxml-stubs, optuna==5.1.0, rich==15.0.0]
 
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3

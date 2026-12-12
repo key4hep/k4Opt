@@ -21,6 +21,7 @@ classifiers = [
 dependencies = [
     "lxml>=6.0",
     "pyyaml>=6.0.2",
+    "rich>=13",
 ]
 
 [project.urls]
@@ -146,7 +147,7 @@ select = [
 ]
 ignore = ["RUF012"]
 # a title is shown as it is written, and physicists write γ for a photon, σ for a resolution
-allowed-confusables = ["γ", "σ"]
+allowed-confusables = ["γ", "σ", "–", "×"]
 
 [tool.ruff.lint.isort]
 # the dashboard's own modules, which Streamlit imports from dashboard/ as top-level modules
