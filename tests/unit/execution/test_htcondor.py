@@ -1058,6 +1058,7 @@ def test_a_manager_is_made_again_from_where_it_submitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)  # whose jobs they are: this user's
     made = manager_for({"kind": "htcondor", "schedd": "bigbird9", "user": USER, "python": "/p"})
     assert isinstance(made, HTCondorJobs)
     assert made.settings.schedd == "bigbird9" and made.settings.python == "/p"

@@ -135,4 +135,5 @@ def test_a_deeply_indented_line_of_an_error_is_still_said(monkeypatch: pytest.Mo
     shown = error_text(
         "failed\n" + " " * 60 + "a line far to the right of a narrow terminal", Terminal()
     )
-    assert "a line far to the right" in shown
+    said = " ".join(shown.split())  # every word of it, however it is wrapped
+    assert "a line far to the right of a narrow terminal" in said
