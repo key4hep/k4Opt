@@ -1430,6 +1430,48 @@ def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_s
         assert _over(lost, kept) is kept
 
 
+@pytest.mark.parametrize("outcome", [None, "unexplained"])
+def test_a_job_started_again_that_went_beyond_its_memory_is_lost_to_its_memory(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, outcome: str | None
+) -> None:
+    # the accounting says the job was requeued, then ran out of memory: its limit is why, as for
+    # any job; it used to be taken as an eviction (retried with as little memory) or, with an
+    # outcome, as that outcome whatever it said
+    from k4opt.execution._backends import Exceeded
+    from k4opt.execution.errors import ResourceLossError
+
+    backend, system, _ = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    gone = {"state": JobState.REMOVED, "starts": 2, "exceeded": "memory"}
+    system.known["1"] = replace(system.known["1"], **gone)  # type: ignore[arg-type]
+    if outcome is not None:
+        _ended_with(tmp_path, 1, outcome)
+    ((ended, left, _),) = backend._poll()
+    assert ended == handle
+    if outcome is None:
+        assert isinstance(left, ResourceLossError) and "--memory" in str(left)
+    else:
+        assert isinstance(left, Exceeded) and "--memory" in str(left.lost)
+
+
+def test_an_answer_about_an_id_another_attempt_s_job_holds_now_is_no_answer(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a batch system that reuses ids: the job under this attempt's id is another attempt's now.
+    # What it says of that job is never taken for this attempt's (an end, a limit)
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    other = JobTags(OWNER, "w", "gamma/simulation", f"{9:016x}")
+    gone = {"exit_code": 0, "exceeded": "memory"}
+    system.known["1"] = _batch.JobInfo("1", other, JobState.REMOVED, **gone)  # type: ignore[arg-type]
+    assert backend._poll() == []  # unknown: waited for, as any job no one knows
+    clock.now += 99.0
+    assert backend._poll() == []  # its patience, never the other job's limit
+    clock.now += 1.0
+    ((_, lost, _),) = backend._poll()
+    assert lost.cause == "infrastructure" and "neither the queue nor the history" in str(lost)
+
+
 def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rule(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

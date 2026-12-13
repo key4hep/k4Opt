@@ -632,9 +632,18 @@ class BatchBackend:
                     attempt, InfrastructureLossError(_uncertain(attempt, "was never found"))
                 )
         else:
-            info = known.get(attempt.job) or next(
-                (job for job in owned() if job.id == attempt.job), None
-            )
+            # what the batch system says of the job under that id, if it is this attempt's: an id
+            # a batch system gave another attempt's job since (reused) answers nothing of this one
+            info = known.get(attempt.job)
+            if info is None or info.tags.attempt != spec.attempt:
+                info = next(
+                    (
+                        job
+                        for job in owned()
+                        if job.id == attempt.job and job.tags.attempt == spec.attempt
+                    ),
+                    None,
+                )
         if info is None:
             # neither the queue nor the history knows it: unknown, never ended. What it left
             # decides if it left anything; otherwise nothing is known, for patience at most
@@ -649,8 +658,10 @@ class BatchBackend:
             # execution of it left, if it left anything, is its outcome all the same
             if info.state in _LIVE:
                 self._remove.add(info.id)
-            if self._has_outcome(attempt):
-                return self._done(attempt, LEFT)
+            if self._has_outcome(attempt):  # with a limit it says, as any outcome is
+                return self._taken(attempt, info, now)
+            if info.exceeded is not None:  # a limit the batch system says a run went beyond
+                return self._lost(attempt, self._exceeded(attempt, info))
             where = f" on {info.host}" if info.host else ""
             return self._lost(
                 attempt,
