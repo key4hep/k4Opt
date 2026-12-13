@@ -53,7 +53,9 @@ def run(*arguments: str | Path) -> str:
 
 def test_the_quickstart_runs_and_reads_back(workspace: Path, tmp_path: Path) -> None:
     study = workspace / "studies" / "quickstart.yaml"
-    assert "grid: 2 points: ecal_cell_size 5.1, 20.0" in run("explain", study)
+    said = [" ".join(line.split()) for line in run("explain", study).splitlines()]
+    assert "ECAL cell size 5.1 · 20 mm → geometry ECal_cell_size" in said
+    assert "search ECAL cell size (grid of 2 points)" in said
     run("optimize", study, "--workers", "2", "--output", tmp_path / "quickstart")
 
     shown = run("study", "show", tmp_path / "quickstart")

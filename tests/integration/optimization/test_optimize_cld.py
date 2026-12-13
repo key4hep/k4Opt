@@ -159,7 +159,9 @@ def test_a_grid_scans_the_cell_size_in_order_without_optuna(
         "  parameters:\n    ecal_cell_size: {values: [5, 10]}\n  strategy: {name: grid}\n",
     )
     first = optimize(grid, output, "--trials", "1")
-    assert "grid: 2 points: ecal_cell_size 5, 10" in first and "trials:   1: 1 valid" in first
+    said = [" ".join(line.split()) for line in first.splitlines()]
+    assert any(line.startswith("ECAL cell size 5 · 10 mm →") for line in said), first
+    assert "search ECAL cell size (grid of 2 points)" in said and "trials:   1: 1 valid" in first
     resumed = optimize(grid, output, "--trials", "4", "--resume")  # one point is left
     assert resumed.startswith("trial 1:") and "trials:   2: 2 valid" in resumed
     assert "strategy: exhausted" in resumed

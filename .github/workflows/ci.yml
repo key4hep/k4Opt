@@ -51,7 +51,8 @@ jobs:
   # The unit tests inside the Key4hep stack, as the integration tests run
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # ~13 min of tests on two workers, after 2 to 10 min of setting up the stack and py-venv
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
