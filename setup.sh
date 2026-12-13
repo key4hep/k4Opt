@@ -17,6 +17,12 @@
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"  # through links: as Python says it
 export K4OPT_REPO
 
+# Leave an active venv (this one, or another) before the stack is sourced: deactivating it later
+# would restore the PATH from before it, without the stack.
+if declare -F deactivate > /dev/null; then
+    deactivate
+fi
+
 if [ -z "${KEY4HEP_STACK:-}" ]; then
     # The stack's own setup only advertises its other variants: its output is shown when it fails.
     _stack_log="$(mktemp)"
@@ -47,15 +53,32 @@ fi
 # A venv works only at the path it was made at and with the Python it was made from. Both are
 # stamped into it, and it is made again (it holds only what this script installs) when either
 # differs: a container mounting this checkout elsewhere, another stack or weekday's build.
-type deactivate &>/dev/null && deactivate  # see the stack's Python, not a venv's
 _venv="${K4OPT_REPO}/py-venv"
-_stamp="${_venv} $(command -v python3) $(python3 -V)"
+if ! _stamp="${_venv} $(command -v python3) $(python3 -c 'import platform
+print(platform.python_version())' 2>/dev/null)"; then
+    echo "❌ $(command -v python3) does not run with the Key4hep stack: another Python environment"
+    echo "   (conda?) is active. Source setup.sh in a new shell without it."
+    unset _venv _stamp
+    return 1
+fi
 if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
     if [ -d "${_venv}" ]; then
         echo "🔄 'py-venv' was made for another path or Key4hep stack. Making it again."
         rm -rf "${_venv}"
+    else
+        echo "🔄 Making the virtual environment 'py-venv'."
     fi
-    cvmfs-venv "${_venv}" || return 1
+    # cvmfs-venv exits with 0 even when it fails: what it leaves tells, its output is shown then.
+    _log="$(mktemp)"
+    cvmfs-venv "${_venv}" > "${_log}" 2>&1
+    [ -x "${_venv}/bin/uv" ] || cat "${_log}"
+    rm -f "${_log}"
+    unset _log
+    if [ ! -x "${_venv}/bin/uv" ]; then
+        echo "❌ Making 'py-venv' failed."
+        unset _venv _stamp
+        return 1
+    fi
     echo "${_stamp}" > "${_venv}/made-for"
 fi
 unset _stamp
