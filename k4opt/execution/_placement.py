@@ -170,7 +170,9 @@ def resumed(
     what its jobs run as it was started (the environment, the copy of its code) and what they
     are given (memory, disk, how long one may run) as then, but the ``runtime`` and ``memory``
     the command line gives now and the disk ``now`` gives, which a resume may raise (none is
-    part of what is computed); where and how they are submitted (the
+    part of what is computed). How long a job may run is carried over in seconds to another
+    kind of batch system, or taken from ``now`` where nothing said it then (the result may still
+    say nothing: :attr:`~Profile.limited` tells). Where and how they are submitted (the
     batch system, the directory, the site's settings, retries and clocks) as ``now`` says. The
     jobs left on the batch system the study submitted to before are found by the study's own
     record (``schedulers.json``), whatever it runs on now."""
@@ -181,13 +183,20 @@ def resumed(
         limits = now.scheduler.limits
         settings = {key: value for key, value in settings.items() if key not in limits}
         settings |= {key: value for key, value in before.settings.items() if key in limits}
+        then = before.runtime
+    else:  # on another kind of batch system: what its settings allowed then, in seconds
+        then = before.runtime
+        if then is None:
+            then = before.scheduler.runtime(before.settings)
+        if then is None:  # nothing to carry over: as the profile it resumes on says it
+            then = now.runtime
     return replace(
         now,
         environment=before.environment,
         staging=before.staging,
         memory=memory if memory is not None else before.memory,
         disk=now.disk if now.disk is not None else before.disk,
-        runtime=runtime if runtime is not None else before.runtime,
+        runtime=runtime if runtime is not None else then,
         settings=settings,
     )
 

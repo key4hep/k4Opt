@@ -179,7 +179,7 @@ class Profile:
     @property
     def limited(self) -> bool:
         """Whether a batch profile says how long a job may run."""
-        return self.runtime is not None or self.scheduler.limited(self.settings or {})
+        return self.runtime is not None or self.scheduler.runtime(self.settings or {}) is not None
 
     @property
     def complete(self) -> bool:

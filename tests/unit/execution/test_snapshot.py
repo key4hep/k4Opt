@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -597,6 +598,46 @@ def test_a_launch_says_its_batch_system_and_one_written_before_it_did_is_htcondo
         assert back == profile
     with pytest.raises(RunError, match="backend 'pbs', which this k4opt does not know"):
         _placement.profile_of({**launch, "backend": "pbs"})
+
+
+@pytest.mark.parametrize(
+    ("limit", "seconds"),
+    [({"flavour": "workday"}, 8 * 3600), ({"max_runtime": 3600}, 3600), ({}, 4 * 3600)],
+)
+def test_a_study_resumed_on_another_batch_system_keeps_how_long_a_job_may_run(
+    tmp_path: Path, limit: dict[str, Any], seconds: int
+) -> None:
+    # an HTCondor study says it in its own settings (a flavour), which a Slurm profile has no
+    # place for: it used to be dropped, the Slurm profile's own runtime with it, and the
+    # resumed command failed as it started again
+    before = Profile(
+        "condor",
+        "htcondor",
+        environment=("source /cvmfs/key4hep/setup.sh",),
+        memory=4 * 10**9,
+        settings={"directory": Path("/afs/h/ops")} | limit,
+    )
+    now = Profile(
+        "perlmutter",
+        "slurm",
+        jobs=50,
+        environment=("source /cvmfs/other.sh",),
+        settings={"directory": tmp_path / "ops", "qos": "shared"},
+        runtime=4 * 3600,
+    )
+    # from a launch as this k4opt writes it, and one written before launches named a backend
+    launch = _placement.launch_of(before, 10, None)
+    older = {key: value for key, value in launch.items() if key != "backend"}
+    for given in (launch, older):
+        resumed = _placement.resumed(_placement.profile_of(json.loads(json.dumps(given))), now)
+        assert (resumed.backend, resumed.runtime, resumed.complete) == ("slurm", seconds, True)
+        assert resumed.settings == now.settings and resumed.environment == before.environment
+    # what the command line says wins, as on any resume
+    assert _placement.resumed(before, now, runtime=600).runtime == 600
+    # nothing anywhere: the profile says it needs one, and the command line asks
+    bare = replace(now, runtime=None)
+    if not limit:
+        assert not _placement.resumed(before, bare).limited
 
 
 VIEW = "/cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Sat/x86_64-el9-gcc16-opt"

@@ -1007,8 +1007,14 @@ def _defaults(home: Path) -> dict[str, Any]:
     return {"directory": directory}
 
 
-def _limited(settings: Mapping[str, Any]) -> bool:
-    return "flavour" in settings or "max_runtime" in settings
+def _runtime(settings: Mapping[str, Any]) -> int | None:
+    """How long the settings let a job run, in seconds: its ``max_runtime``, or what its
+    ``flavour`` allows."""
+    if "max_runtime" in settings:
+        return int(settings["max_runtime"])
+    if "flavour" in settings:
+        return FLAVOURS.get(str(settings["flavour"]))
+    return None
 
 
 def _limit(settings: Mapping[str, Any]) -> str | None:
@@ -1069,7 +1075,7 @@ SCHEDULER = Scheduler(
     settings=_settings,
     check_settings=_check_settings,
     defaults=_defaults,
-    limited=_limited,
+    runtime=_runtime,
     limits=("flavour", "max_runtime"),
     limit=_limit,
     named={seconds: name for name, seconds in FLAVOURS.items()},

@@ -249,9 +249,10 @@ class Scheduler:
       (:class:`~k4opt.execution.RunError`);
     * ``defaults(home)``: what a profile leaves unsaid, from the home directory the jobs have
       (where the batch system and k4opt keep what they write of the jobs: ``directory``);
-    * ``limited(settings)``: whether the settings say how long a job may run; ``limits``, the keys
-      that do (kept from when a study was started, on a resume); ``limit(settings)``, that in
-      words; ``named``, the run times it names, by seconds (offered with their name);
+    * ``runtime(settings)``: how long the settings let a job run, in seconds (``None``: they do
+      not say); ``limits``, the keys that say it (kept from when a study was started, on a
+      resume on the same kind); ``limit(settings)``, that in words; ``named``, the run times it
+      names, by seconds (offered with their name);
     * ``manager(settings, runtime, name)``: the job manager of the settings, whose jobs may run
       ``runtime`` seconds if given (else as the settings say), shown under ``name``;
     * ``check(settings, runtime, memory)``: raises :class:`~k4opt.execution.RunError` unless jobs
@@ -270,7 +271,7 @@ class Scheduler:
     settings: Callable[[Any, object, str], dict[str, Any]]
     check_settings: Callable[[Mapping[str, Any]], None]
     defaults: Callable[[Path], dict[str, Any]]
-    limited: Callable[[Mapping[str, Any]], bool]
+    runtime: Callable[[Mapping[str, Any]], int | None]
     limits: tuple[str, ...]
     limit: Callable[[Mapping[str, Any]], str | None]
     named: Mapping[int, str]

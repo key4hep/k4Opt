@@ -202,6 +202,10 @@ def placed(
     copy: _placement.Copied | None
     if recorded is not None and before is not None:  # what the jobs run as then; where, as now
         profile = _placement.resumed(before, early, runtime=runtime, memory=memory)
+        if not profile.limited:  # nothing says how long a job may run there: asked, never assumed
+            profile = replace(
+                profile, runtime=_placement.asked_runtime(stdin, err, scheduler.named)
+            )
         _admitted(profile)
         copy = _recorded_copy(recorded, err)
     else:
