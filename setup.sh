@@ -68,13 +68,14 @@ if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
     else
         echo "🔄 Making the virtual environment 'py-venv'."
     fi
-    # cvmfs-venv exits with 0 even when it fails: what it leaves tells, its output is shown then.
+    # Older copies of cvmfs-venv exit with 0 even when they fail: what it leaves tells. Its
+    # output is shown only then.
     _log="$(mktemp)"
     cvmfs-venv "${_venv}" > "${_log}" 2>&1
-    [ -x "${_venv}/bin/uv" ] || cat "${_log}"
+    [ -f "${_venv}/bin/activate" ] || cat "${_log}"
     rm -f "${_log}"
     unset _log
-    if [ ! -x "${_venv}/bin/uv" ]; then
+    if [ ! -f "${_venv}/bin/activate" ]; then
         echo "❌ Making 'py-venv' failed."
         unset _venv _stamp
         return 1
@@ -86,12 +87,13 @@ unset _stamp
 . "${_venv}/bin/activate" || return 1
 unset _venv
 
-# Development and test tools and k4opt itself (editable), installed by uv (cvmfs-venv puts it in
-# the venv), which installs only into an active venv. Dependencies are never resolved: they come
-# from the Key4hep stack, and resolving them would parse the metadata of every installed package
-# (some are broken on CVMFS). uv's cache and the venv may be on different filesystems: files are
-# copied. k4opt is built with the stack's setuptools, whose plugins (pbr) warn about their own
-# deprecations at every build: PYTHONWARNINGS keeps those out of the terminal, errors still show.
+# Development and test tools and k4opt itself (editable), installed by uv (the stack's, or one
+# that cvmfs-venv installs), which installs only into an active venv. Dependencies are never
+# resolved: they come from the Key4hep stack, and resolving them would parse the metadata of every
+# installed package (some are broken on CVMFS). uv's cache and the venv may be on different
+# filesystems: files are copied. k4opt is built with the stack's setuptools, whose plugins (pbr)
+# warn about their own deprecations at every build: PYTHONWARNINGS keeps those out of the
+# terminal, errors still show.
 export UV_LINK_MODE=copy
 uv pip install --quiet --no-deps -r "${K4OPT_REPO}/requirements.txt" || return 1
 PYTHONWARNINGS=ignore uv pip install --quiet --no-build-isolation --no-deps -e "${K4OPT_REPO}" \
