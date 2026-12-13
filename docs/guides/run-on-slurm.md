@@ -1,0 +1,192 @@
+# Run on Slurm
+
+`k4opt optimize` and `k4opt evaluate` can run every simulation, reconstruction and evaluation as
+a Slurm job. The study is still steered from the machine where you start it (a login node), and
+its records are the same as on one machine: where a task ran is noted, and nothing else changes.
+The same study runs unchanged on your laptop, on HTCondor and on Slurm.
+
+```bash
+k4opt optimize STUDY --on slurm --runtime 1h --memory 4GB --jobs 4 --output $SCRATCH/runs/my-study
+k4opt evaluate STUDY --on slurm --runtime 1h --memory 4GB --output $SCRATCH/runs/one-candidate
+```
+
+!!! note "Status"
+    Slurm support is tested against Slurm's own commands on a single-node Slurm 22.05 cluster,
+    and against simulated Slurm answers for the rest. It has not been run at NERSC or another
+    production site yet: the [check below](#check-your-setup-first) is the first thing to run
+    there, and its result is welcome as an issue on k4Opt.
+
+## What you need
+
+- **A login node of the cluster**, where `sbatch`, `squeue`, `sacct` and `scancel` work.
+- **Slurm's accounting** (`sacct`): k4opt reads from it how each job ended once it left the
+  queue. A cluster without it is refused before anything is submitted.
+- **The Key4hep stack set up in your shell**, as for a local study (from CVMFS, where the
+  cluster mounts it on its compute nodes).
+- **An output directory on a filesystem the compute nodes share** with the login node, such as
+  a scratch filesystem. Jobs read and write the study there; a directory on a local disk of the
+  login node (`/tmp`) is refused.
+- **A coordinator that keeps running** for as long as the study does (see
+  [Start the study](#start-the-study)).
+
+Your checkout can stay where it is. k4opt copies what the study runs (the workspace's files and
+your Python packages) next to the output, in `.k4opt/snapshots`, and runs from the copy, so you
+can keep editing your checkout while the study runs.
+
+## Check your setup first
+
+Before a real study, run one candidate of your study with short limits:
+
+```bash
+k4opt evaluate STUDY --on slurm --runtime 30m --memory 4GB --output $SCRATCH/k4opt-check
+```
+
+Before anything is copied or submitted, k4opt checks that Slurm's commands answer, that its
+accounting can be read, and that Slurm would take a job of the profile (`sbatch --test-only`).
+It then submits one short job that checks, on a compute node, that the software can be set up
+there and that the study's directories can be read and written, and only then the tasks.
+
+A k4Opt checkout also has a complete check, a CLD study compared with the same study on two
+local workers, which a site's maintainers can run with a [profile](#write-a-profile) and a
+scratch directory:
+
+```bash
+K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
+    pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
+```
+
+It submits at most two jobs at once (1 h and 4 GB each, about ten jobs in all), cancels the jobs
+of its own study whatever happens, and passes when both studies agree.
+
+## Start the study
+
+The command steers the study: it submits the jobs, waits for them and keeps the records. It has
+to keep running until the study ends, also after you log out. On a login node, start it in
+`tmux` or `screen`. A study that runs for days is better started where long-running processes
+are allowed: at NERSC, a job of the `workflow` QOS (on request) started with `scrontab`. The
+coordinator needs little: one look at the queue per `poll` (30 s by default), the records it
+writes, and no computation of its own.
+
+k4opt asks how long one job may run and how much memory it may use, unless `--runtime` and
+`--memory` (or a profile) say it; without a terminal, both options are required. A job that
+needs more of either is stopped, and the study with it, with a message that says what to give:
+resume with more, for example `--resume --memory 9GB`. Neither is part of the study, so a
+resume may change them; nothing is raised behind your back.
+
+It then prints what it will use, before anything is submitted:
+
+```
+Running on Slurm (profile perlmutter, from ~/.config/k4opt/profiles.yaml)
+  jobs       up to 50 at once, at most 4 h and 4 GB each (--jobs, --runtime, --memory)
+  output     /pscratch/sd/j/jdoe/runs/my-study  (results, and each task's log)
+  software   Key4hep devkey-head/Tue/x86_64-el9-gcc16-opt
+             your Python packages (5120 files, 95 MB), copied
+  k4opt      ~/k4Opt (commit 1a2b3c4)
+  code       ~/my-workspace (214 files, 1 MB), copied
+  copies     /pscratch/sd/j/jdoe/runs/.k4opt/snapshots
+  slurm      account m1234, qos shared, constraint cpu  (the profile's slurm: settings)
+  job logs   ~/.cache/k4opt/slurm  (what Slurm writes of each job)
+```
+
+**Read the `software` lines.** They are what every job sets up, starting from an empty
+environment: the stack your shell has set up, and your Python packages. Anything else you did by
+hand in your shell is not in them, and so is not used. If your study needs such a step, write it
+in a [profile](#write-a-profile).
+
+Each task runs as one Slurm job named `k4opt.<study id>.<attempt>`, asking for one node, the
+processors the task keeps busy, the memory and run time you chose, and never a whole node unless
+your profile's QOS gives one. A job is given nothing of your shell's environment (no
+`SBATCH_*` or `SLURM_*` variable, no credential): it takes your user and home on the node it
+runs on, and sets up the software from the printed lines. `squeue --me` lists the jobs;
+`squeue --me -o "%i %T %k"` adds the comment k4opt gives each, the study's output name and the
+task.
+
+## Interrupt and resume
+
+Ctrl-C stops the study and cancels its jobs before the command ends. Resume it with the same
+command and `--resume`:
+
+```bash
+k4opt optimize STUDY --on slurm --resume --output $SCRATCH/runs/my-study
+```
+
+A resumed study runs on what it was started with: the same environment and the same copy of the
+code. `--runtime`, `--memory` and `--jobs` may be different on a resume, and so may the profile:
+`--on local` runs the rest of the study on this machine, with the environment it was started
+with.
+
+If the command was killed or its machine went down, its jobs may still be queued or running. The
+next `--resume` finds them in the queue, however long ago they were submitted, and cancels them
+before it submits anything, also when you resume on another profile or with `--on local`. A
+job is cancelled by its id alone, as you, once the queue says it is still one of this study's:
+no other job of yours is touched. What a cancelled job had not finished is run again; nothing is
+counted twice.
+
+## Write a profile
+
+The built-in `slurm` profile submits to the cluster's default partition and account, which is
+enough on many clusters. Where a site requires more (an account, a QOS, a constraint), say it in
+a profile in `~/.config/k4opt/profiles.yaml`. k4opt never guesses an allocation.
+
+```yaml
+schema_version: k4opt.profiles/v1alpha1
+profiles:
+  mycluster:
+    backend: slurm
+    jobs: 20
+    runtime: 4h
+    resources: {memory: 4GB}
+    slurm: {account: myproject, partition: cpu}
+```
+
+Every key is listed in the [profiles reference](../reference/profiles.md#slurm-profiles).
+
+### Perlmutter (NERSC), CPU nodes
+
+An illustrative profile, not yet run at NERSC; check it against NERSC's current documentation
+and your project before relying on it:
+
+```yaml
+schema_version: k4opt.profiles/v1alpha1
+profiles:
+  perlmutter:
+    backend: slurm
+    jobs: 50
+    runtime: 4h
+    poll: 120                     # NERSC asks that the queue is not looked at too often
+    resources: {memory: 4GB}
+    slurm: {account: m1234, qos: shared, constraint: cpu}
+```
+
+- `constraint: cpu` is required on Perlmutter: a job without a constraint is refused.
+- `account`: your NERSC project. Give it always: a default set in Iris does not apply to every
+  job.
+- `qos: shared` lets several small jobs share a node, and charges each for the cores it is
+  given rather than for whole nodes. Memory there comes with cores (about 1.9 GB per Slurm CPU,
+  two of which make one physical core), so `--memory 8GB` is charged as about two cores. Jobs
+  may run up to 48 h. The `regular` QOS gives each job whole nodes, which a single simulation
+  rarely needs.
+- Put the output on `$SCRATCH`. The study's small files in `~/.cache/k4opt/slurm` are read from
+  the global home, which compute nodes mount.
+- CVMFS is mounted on login and compute nodes; check that the Key4hep repository you set up
+  from is among those NERSC provides, and whether your jobs need to ask for it
+  (`licenses: cvmfs`).
+
+## When something goes wrong
+
+A job that is lost to Slurm (preempted, cancelled by someone, a node that failed) is run again,
+up to `retries` times, and says nothing about the candidate. The record of a trial lists every
+job that was lost for it.
+
+| Message | What to do |
+| --- | --- |
+| `Slurm's sbatch is not found here` | Start k4opt on a login node of the cluster, or name where Slurm's commands are in a profile (`slurm: {commands: /path/to/slurm/bin}`). |
+| `Slurm's accounting cannot be read here` | The cluster runs no accounting (`sacct`), which k4opt needs; ask the site, or run on one machine. |
+| `Slurm would not take a job of this profile: ...` | Slurm's own reason follows: an account, partition, QOS or constraint it does not know, or a run time or memory beyond what they allow. Change the profile or the options. |
+| `jobs cannot run on HOST ...` | The check job found a problem on a compute node: a path it cannot read or write, or other software. The message names it and the job's log. |
+| `... went beyond its memory (used 6.0 GB of 4.0 GB ...)` | A program of the job ran out of memory. Run the command it gives, with more `--memory`. |
+| `... ran longer than the batch system allows` | Resume with a longer `--runtime`. |
+| `the queue lists jobs whose names cannot be read in full` | Something cuts job names in `squeue`'s answer (a site wrapper): k4opt does not guess which jobs are its own. Ask the site. |
+
+Each job writes its log beside its task, in the trial's directory (`.../attempts/<id>.log`);
+what Slurm itself wrote about a job is in `~/.cache/k4opt/slurm/jobs/`.

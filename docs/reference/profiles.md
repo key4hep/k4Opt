@@ -2,7 +2,7 @@
 
 An execution profile says where the tasks of a study run and how. It is never part of a study:
 the same study gives the same records on every profile. Use one with `--on NAME`
-([Run on HTCondor](../guides/run-on-htcondor.md)).
+([Run on HTCondor](../guides/run-on-htcondor.md), [Run on Slurm](../guides/run-on-slurm.md)).
 
 Profiles are read from `$XDG_CONFIG_HOME/k4opt/profiles.yaml`, by default
 `~/.config/k4opt/profiles.yaml`.
@@ -19,16 +19,24 @@ profiles:
     resources: {memory: 4GB, disk: 10GB}
     retries: 2
     htcondor: {flavour: workday, directory: /afs/cern.ch/work/j/jdoe/k4opt-jobs}
+  perlmutter:
+    backend: slurm
+    jobs: 50
+    runtime: 4h
+    resources: {memory: 4GB}
+    slurm: {account: m1234, qos: shared, constraint: cpu}
   big:
     backend: local
     workers: 32
 ```
 
-Two profiles exist without a file:
+Three profiles exist without a file:
 
 - `local`: this machine, with `--workers`. It cannot be redefined.
 - `condor`: HTCondor, with everything below settled automatically. A profile named `condor` in
   the file replaces it.
+- `slurm`: Slurm, the same way: the cluster's default partition and account. A profile named
+  `slurm` in the file replaces it.
 
 ## Local profiles
 
@@ -37,18 +45,29 @@ Two profiles exist without a file:
 | `backend: local` | Tasks run on this machine. |
 | `workers` | A number, `auto` or `inline`, as `--workers`. `--workers` overrides it. |
 
-## HTCondor profiles
+## Batch profiles
+
+These keys are those of every batch profile, HTCondor's and Slurm's alike.
 
 | Key | Meaning |
 | --- | --- |
-| `backend: htcondor` | Each task runs as one HTCondor job. |
-| `jobs` | Jobs queued or running at once. `--jobs` overrides it. Built-in `condor`: 100. |
+| `backend` | `htcondor` or `slurm`: each task runs as one job of that batch system. |
+| `jobs` | Jobs queued or running at once. `--jobs` overrides it. Built-in profiles: 100. |
 | `environment` | Shell commands that set up the software where a job runs, in order, starting from an empty environment. Each must succeed. Never put a password or token here. Left out: the Key4hep stack your shell has set up, then your Python packages (see below). |
 | `resources.memory`, `resources.disk` | What each job asks for, with a unit: `MB`, `GB`, `TB` (powers of 1000) or `MiB`, `GiB`, `TiB` (powers of 1024). `disk` is the scratch space of the machine that runs the job. Default: what the batch system gives. |
 | `retries` | How many times a task whose job was lost is run again. Default 2. |
 | `poll` | Seconds between two looks at the jobs. Default 30. |
 | `patience` | Seconds the scheduler may be unreachable before the jobs under way are given up and run again. Default 1800. |
 | `staging` | How code and results reach a job: `shared`, a filesystem the batch machines share with this one. The only value for now. |
+| `runtime` | How long one job may run: a duration such as `20m`, `8h`, `2d`. `--runtime` overrides it. |
+
+The settings of the batch system itself are in a section named after it: `htcondor:` on an
+HTCondor profile, `slurm:` on a Slurm profile, and refused on any other.
+
+## HTCondor profiles
+
+| Key | Meaning |
+| --- | --- |
 | `htcondor.directory` | A directory the scheduler can write and every machine reads, for job logs and the files k4opt gives its jobs; not on EOS. Left out: `~/.cache/k4opt/htcondor` in your home on the shared filesystem. |
 | `htcondor.flavour` | How long a job may run, as a CERN job flavour: `espresso` (20 min), `microcentury` (1 h), `longlunch` (2 h), `workday` (8 h), `tomorrow` (1 day), `testmatch` (3 days), `nextweek` (1 week). |
 | `htcondor.max_runtime` | Seconds a job may run, instead of a flavour. |
@@ -58,10 +77,32 @@ Two profiles exist without a file:
 | `htcondor.credential` | Whether each job is given your Kerberos credential (for AFS and EOS). Default `true`. |
 | `htcondor.submit` | Further submit commands of your site: custom attributes (`+Name` or `MY.Name`), `accounting_group`, `accounting_group_user`, `requirements`. What a job runs, its files, transfers, retries and limits are set by k4opt and cannot be changed here. |
 
+## Slurm profiles
+
+| Key | Meaning |
+| --- | --- |
+| `slurm.account`, `slurm.partition`, `slurm.qos`, `slurm.constraint`, `slurm.licenses`, `slurm.reservation` | Given to `sbatch` as its options of these names, as they are written: what your site requires. Left out: the cluster's defaults. k4opt never guesses an allocation. |
+| `slurm.cluster` | The cluster of a site with several (`sbatch -M`). Default: the one Slurm's commands reach. |
+| `slurm.directory` | Where Slurm writes what it keeps of each job, and the files k4opt gives its jobs; a directory every node reads. Left out: `~/.cache/k4opt/slurm` in your home on the shared filesystem. |
+| `slurm.commands` | The directory of Slurm's commands. Default: where the shell k4opt is started in finds `sbatch`. |
+| `slurm.timeout` | Seconds one of Slurm's commands may take. Default 60. |
+
+Each job asks for one node (`--nodes=1 --ntasks=1`), the processors its task keeps busy
+(`--cpus-per-task`), the memory (`--mem`) and run time (`--time`) chosen, rounded up to whole
+MiB and minutes, and is never requeued by Slurm (`--no-requeue`: a task Slurm stopped runs as a
+new attempt). It is given nothing of the environment it was submitted from (`--export=NIL`, from
+Slurm 23.02.3; before, only the few variables k4opt gives Slurm's commands, no credential). A
+profile's `resources.disk` is asked for as `--tmp`.
+
+k4opt runs `sbatch`, `squeue`, `sacct`, `scancel` and `scontrol show config`, needs Slurm's
+accounting (`sacct`), and looks at the queue once per `poll` (one `squeue`, and one `sacct` for
+the jobs that left it).
+
 ## How long a job may run, and how much memory it may use
 
 Nothing in a study says either, so neither is assumed. The run time: `--runtime` (a duration
-such as `20m`, `8h`, `2d`, or a flavour name), else the profile's `flavour` or `max_runtime`. The
+such as `20m`, `8h`, `2d`, or a flavour name), else the profile's `runtime`, else its
+`htcondor.flavour` or `htcondor.max_runtime`. The
 memory: `--memory` (`8GB`), else the profile's `resources.memory`. Otherwise each is asked at the
 terminal; without a terminal, the option is required.
 
@@ -89,15 +130,18 @@ exactly that, also when it resumes with `--on local`.
 
 ## What `--on` checks and does
 
-For an HTCondor profile, `k4opt optimize` and `k4opt evaluate`:
+For a batch profile, `k4opt optimize` and `k4opt evaluate`:
 
-1. settle and print the above, and ask for the run time if nothing says it;
-2. restart themselves in the environment that was printed (once);
-3. refuse paths on a disk of this machine, an `htcondor.directory` on EOS, and a task whose
+1. check that jobs can be submitted from here (HTCondor's bindings and your Kerberos ticket;
+   Slurm's commands and accounting), before anything is asked;
+2. settle and print the above, and ask for the run time and memory if nothing says them; on
+   Slurm, check that it would take such a job (`sbatch --test-only`);
+3. restart themselves in the environment that was printed (once);
+4. refuse paths on a disk of this machine, an `htcondor.directory` on EOS, and a task whose
    `timeout` does not fit in the job's run time;
-4. remove jobs an earlier session of the study left in any scheduler it used;
-5. run one short job that checks the software and the study's directories on a batch machine;
-6. submit the tasks.
+5. remove jobs an earlier session of the study left in any scheduler it used;
+6. run one short job that checks the software and the study's directories on a batch machine;
+7. submit the tasks.
 
 A study directory holds `schedulers.json` (the schedulers the study submitted to, used to find
 leftover jobs on a resume) and `launch.json`. Neither is part of the results.
