@@ -278,6 +278,21 @@ def test_an_ended_job_is_taken_as_the_accounting_says_it_ended_its_steps_include
     assert jobs.query([job])[job] == info  # as the accounting said it: final
 
 
+def test_a_job_s_exit_status_is_its_script_s_once_the_accounting_recorded_its_steps(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # seen on Slurm 22.05: the accounting says a job FAILED with exit status 0:0, and only a
+    # moment later records its .batch step with the 3 its script ended with. The 0 was taken,
+    # once and for all
+    fake.configure(steps_delay=2.0)
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sh", "-c", "exit 3")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.ENDED)
+    assert jobs.query([job])[job].state is JobState.RUNNING  # ending: not recorded in full
+    info = ended(jobs, job)
+    assert (info.state, info.exit_code) == (JobState.ENDED, 3)
+
+
 def test_the_queue_s_word_is_taken_once_the_accounting_kept_silent_long_enough(
     tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -520,3 +535,38 @@ def test_a_job_manager_finds_queries_and_removes_by_owner_and_attempt(any_jobs: 
     assert eventually(lambda: any_jobs.find(OWNER) == [])
     assert any_jobs.query([sleeping])[sleeping].state is JobState.REMOVED
     any_jobs.remove([sleeping, done])  # as often as asked, whatever became of them
+
+
+# --- what a real Slurm answered (22.05.11, a single-node cluster with its accounting)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "execution" / "slurm"
+
+
+def test_what_a_real_slurm_answered_is_read_in_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"  # whose jobs they were
+    answers = {
+        "squeue": (FIXTURES / "22.05-squeue.txt").read_text(),
+        "sacct": (FIXTURES / "22.05-sacct.txt").read_text(),
+        "scontrol": "ClusterName = k4test\n",
+    }
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
+    rows, cut = jobs._queue()
+    assert rows and not cut  # every job of k4opt's read in full
+    assert all(row.name.startswith("k4opt.") and row.submitted for row in rows.values())
+    found = jobs._sacct([], 0.0, None)  # every job of k4opt's the accounting holds
+    allocations = {
+        line.split("\x1f")[0]
+        for line in answers["sacct"].splitlines()
+        if "\x1fk4opt." in line and "." not in line.split("\x1f")[0]
+    }
+    assert set(found) == allocations
+    smoke = next(info for info in found.values() if info.tags.owner == "smoke")
+    assert (smoke.state, smoke.exit_code) == (JobState.ENDED, 3)  # its .batch step's status
+    ended = [info for info in found.values() if info.state is JobState.ENDED]
+    assert ended and all(info.starts == 1 and info.host == "k4slurm" for info in ended)
+    assert all(info.memory for info in found.values())  # ReqMem, whatever its unit
+    removed = [info for info in found.values() if info.state is JobState.REMOVED]
+    assert all(info.reason == "cancelled by 0" for info in removed)

@@ -127,6 +127,7 @@ _REMOVED = {
     "OUT_OF_MEMORY": "ran out of memory",
 }
 _FINAL = _ENDED | set(_REMOVED)
+_NO_HOST = ("None assigned", "(null)", "")  # what Slurm says of the node of a job given none
 
 NEVER_STARTS = (
     "PartitionTimeLimit",
@@ -773,7 +774,7 @@ class SlurmJobs:
         if code != 0:
             raise SchedulerError(f"sacct failed: {_last(err, code)}")
         jobs: dict[str, list[_Row]] = {}
-        steps: dict[str, list[tuple[str, str, int | None]]] = {}
+        steps: dict[str, list[tuple[str, str, int | None, str]]] = {}
         for line in out.splitlines():
             if not line.strip():
                 continue
@@ -786,8 +787,8 @@ class SlurmJobs:
             job, dot, step = raw.partition(".")
             if not _JOB.fullmatch(job) or (ids is not None and job not in ids):
                 continue
-            if dot:  # a step: .batch, .extern, .0: what it used, and whether it ran out
-                steps.setdefault(job, []).append((step, _word(state), size(rss, unit="")))
+            if dot:  # a step: .batch, .extern, .0: what it used, whether it ran out, how it ended
+                steps.setdefault(job, []).append((step, _word(state), size(rss, unit=""), exit_))
                 continue
             if user and user != self._user:
                 continue
@@ -822,9 +823,24 @@ class SlurmJobs:
             latest = max(records, key=lambda row: row.submitted or 0.0)
             requeued = sum(1 for row in records if _word(row.state) in _REQUEUED)
             of = steps.get(job, [])
-            peaks = [peak for step, _, peak in of if step == "batch" and peak is not None]
-            oom = any(state == "OUT_OF_MEMORY" for _, state, _ in of)
+            peaks = [peak for step, _, peak, _ in of if step == "batch" and peak is not None]
+            oom = any(state == "OUT_OF_MEMORY" for _, state, _, _ in of)
             row = replace(latest, peak=max(peaks) if peaks else None)
+            batch = [(state, exit_) for step, state, _, exit_ in of if step == "batch"]
+            if _word(row.state) in _FINAL and row.host not in (None, *_NO_HOST):
+                # a job that ran (given a node: one cancelled as it waited has a start time
+                # all the same, and no step) ended as its script did: what its .batch step says,
+                # once the accounting recorded that step ended (its record of the job may say
+                # it ended before it says how: an exit status of 0 it writes over a moment later)
+                ended = [exit_ for state, exit_ in batch if state in _FINAL]
+                if not ended:
+                    continue  # not recorded in full yet: what the queue says meanwhile
+                code_, _, signal_ = ended[-1].partition(":")
+                row = replace(
+                    row,
+                    exit_code=int(code_) if code_.strip().isdigit() else None,
+                    signaled=signal_.strip() not in ("", "0"),
+                )
             info = self._info(row, oom=oom)
             if requeued:
                 info = replace(info, starts=max(info.starts, 1) + requeued)
@@ -907,7 +923,7 @@ class SlurmJobs:
             starts,
             started,
             reason,
-            host=row.host if row.host not in (None, "None assigned", "(null)") else None,
+            host=row.host if row.host not in (None, *_NO_HOST) else None,
             memory=row.memory,
             peak=row.peak,
             exceeded=exceeded,

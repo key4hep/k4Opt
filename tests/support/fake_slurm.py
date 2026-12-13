@@ -22,7 +22,8 @@ environment it was given). What they do besides is said by ``ROOT/config.json``
   submission;
 * ``min_job_age``: seconds an ended job stays in the queue (``null``: always);
   ``accounting_delay``: seconds the accounting says an ended job runs still;
-  ``accounting``: ``false`` for a site without it;
+  ``accounting``: ``false`` for a site without it; ``steps_delay``: seconds the accounting says
+  an ended job ended (exit status ``0:0``) without its ``.batch`` step, as slurmdbd may;
 * ``step_oom``: task labels whose job's ``.batch`` step the accounting says ran out of memory,
   while the job itself completed or failed (as Slurm says it for a program its cgroup killed);
 * ``requeued``: task labels whose job the accounting lists once more, as requeued, before;
@@ -62,6 +63,7 @@ DEFAULTS: dict[str, Any] = {
     "min_job_age": None,
     "accounting": True,
     "accounting_delay": 0.0,
+    "steps_delay": 0.0,
     "step_oom": [],
     "requeued": [],
     "truncate": None,
@@ -404,13 +406,16 @@ class _Command:
             state = row["state"]
             if row["ended"] is not None and time.time() - row["ended"] < delay:
                 state = "RUNNING"  # not recorded yet: as it was when it last was
-            records = [dict(row, state=state)]
+            steps_late = (
+                row["ended"] is not None and time.time() - row["ended"] < self.config["steps_delay"]
+            )
+            records = [dict(row, state=state, exit="0:0") if steps_late else dict(row, state=state)]
             if row["task"] in self.config["requeued"] and options.get("duplicates") is not None:
                 records.insert(0, dict(row, state="REQUEUED", submitted=row["submitted"] - 1))
             lines.extend(
                 self._line(fields, record, record["id"], record["state"]) for record in records
             )
-            if state not in ("PENDING", "RUNNING", "REQUEUED"):
+            if state not in ("PENDING", "RUNNING", "REQUEUED") and not steps_late:
                 oom = row["task"] in self.config["step_oom"]
                 lines.append(
                     self._line(fields, row, f"{row['id']}.batch", "OUT_OF_MEMORY" if oom else state)
