@@ -108,7 +108,8 @@ terminal; without a terminal, the option is required.
 
 A job that goes beyond either is stopped, and the study with it; the message says what it used
 and the option to resume with. k4opt never raises either by itself. A resume may give other
-values, since neither is part of the study.
+values, since neither is part of the study. A study resumed on another kind of batch system keeps how long a job
+may run (an HTCondor flavour, in its duration); where nothing says it, it is asked for.
 
 ## What is settled automatically
 
