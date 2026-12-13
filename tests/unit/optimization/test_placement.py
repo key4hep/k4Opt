@@ -852,3 +852,99 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
 
 def _placement_refused() -> None:
     raise RunError("this shell runs inside a container (Apptainer)")
+
+
+# --- Slurm, with nothing set up by hand
+
+
+def test_on_slurm_a_command_checks_slurm_settles_what_is_unsaid_and_says_it(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from tests.support.fake_slurm import FakeSlurm
+
+    fake = FakeSlurm(unset / "slurm", user="someone")
+    workspace = unset / "local" / "hub"
+    study = local_study(workspace)
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    argv = ["optimize", str(study), "--output", str(output), "--on", "slurm"]
+    # no Slurm here: said first, before anything is asked or copied
+    code, err = run(*argv)
+    assert code == 1 and "Slurm's sbatch is not found here" in err and "How long" not in err
+    assert not (output.parent / ".k4opt").exists()
+    monkeypatch.setenv("PATH", f"{fake.bin}{os.pathsep}{os.environ['PATH']}")
+    # no terminal: what a job may use is said with the options, never assumed
+    code, err = run(*argv)
+    assert code == 1 and "say it with --runtime" in err
+    assert not (output.parent / ".k4opt").exists() and not fake.calls("sbatch")
+    out, said = io.StringIO(), io.StringIO()
+    with pytest.raises(RestartedError):
+        main([*argv, "--runtime", "1h", "--memory", "4GB", "--jobs", "4"], stdout=out, stderr=said)
+    ((profile, _, launch, _),) = restarts
+    home = unset / "shared" / "afs" / "s" / "someone"  # the home the jobs have
+    assert (profile.name, profile.backend, profile.source) == ("slurm", "slurm", "built in")
+    assert profile.settings == {"directory": home / ".cache" / "k4opt" / "slurm"}
+    assert (profile.runtime, profile.memory) == (3600, 4 * 10**9)
+    kept = json.loads(launch.read_text())
+    assert kept["backend"] == "slurm" and kept["jobs"] == 4
+    assert kept["slurm"] == {"directory": str(home / ".cache" / "k4opt" / "slurm")}
+    # Slurm was asked before anything was copied, and asked whether it takes such a job; no job
+    # was submitted from this shell
+    asked = [(call["command"], call["args"]) for call in fake.calls()]
+    assert [command for command, _ in asked][:2] == ["scontrol", "squeue"]
+    (test,) = [args for command, args in asked if command == "sbatch" and "--test-only" in args]
+    assert "--mem=3815M" in test and "--time=0-01:00:00" in test and "--export=NIL" in test
+    assert not [args for command, args in asked if "--parsable" in args]
+    text = said.getvalue()
+    assert "Running on Slurm (profile slurm, built in)" in text
+    assert "what Slurm writes of each job" in text and "slurm:" not in text
+    # the k4opt started again finds Slurm's commands as this shell did
+    assert json.loads(profile.scheduler.client()["K4OPT_SLURM_CLIENT"])["commands"] == str(fake.bin)
+    fake.shutdown()
+
+
+def test_a_slurm_profile_says_the_site_s_settings_and_slurm_refuses_what_it_would_not_take(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from tests.support.fake_slurm import FakeSlurm
+
+    fake = FakeSlurm(unset / "slurm", user="someone")
+    monkeypatch.setenv("PATH", f"{fake.bin}{os.pathsep}{os.environ['PATH']}")
+    nersc = {
+        "backend": "slurm",
+        "jobs": 50,
+        "runtime": "4h",
+        "resources": {"memory": "4GB"},
+        "slurm": {"account": "m1234", "qos": "shared", "constraint": "cpu"},
+    }
+    path = unset / "profiles.yaml"
+    path.write_text(
+        yaml.safe_dump({"schema_version": SCHEMA_VERSION, "profiles": {"perlmutter": nersc}})
+    )
+    monkeypatch.setenv(PROFILES, str(path))
+    study = local_study(unset / "local" / "hub")
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    argv = ["evaluate", str(study), "--output", str(output), "--on", "perlmutter"]
+    fake.configure(calls={"sbatch": [None, "reject"]})  # its version, then the test job
+    code, err = run(*argv)
+    assert code == 1 and "Slurm would not take a job of this profile" in err
+    assert "Invalid account" in err and not (output.parent / ".k4opt").exists()
+    fake.configure(calls={})
+    out, said = io.StringIO(), io.StringIO()
+    with pytest.raises(RestartedError):
+        main(argv, stdout=out, stderr=said)
+    ((profile, _, _, _),) = restarts
+    assert profile.runtime == 4 * 3600 and profile.settings["qos"] == "shared"
+    (test,) = [c["args"] for c in fake.calls("sbatch") if "--test-only" in c["args"]][-1:]
+    assert {"--account=m1234", "--qos=shared", "--constraint=cpu", "--time=0-04:00:00"} <= set(test)
+    assert "account m1234, qos shared, constraint cpu" in said.getvalue()
+    fake.shutdown()
