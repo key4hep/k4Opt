@@ -17,23 +17,26 @@
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"  # through links: as Python says it
 export K4OPT_REPO
 
+# Leave an active venv (this one, or another) before the stack is sourced: deactivating it later
+# would restore the PATH from before it, without the stack.
+if declare -F deactivate > /dev/null; then
+    deactivate
+fi
+
 if [ -z "${KEY4HEP_STACK:-}" ]; then
-    # The stack's own setup only advertises its other variants: its output is shown when it fails.
+    # The stack's own setup only advertises its other variants: its output is shown when it fails,
+    # which KEY4HEP_STACK tells (|| true: under set -e, as in CI, the shell would end first).
     _stack_log="$(mktemp)"
-    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}"
-    if [ -z "${KEY4HEP_STACK:-}" ]; then
-        cat "${_stack_log}"
-        rm -f "${_stack_log}"
-        unset _stack_log
-        echo "❌ Sourcing the Key4hep stack failed."
-        return 1
-    fi
+    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}" || true
+    [ -n "${KEY4HEP_STACK:-}" ] || cat "${_stack_log}"
     rm -f "${_stack_log}"
     unset _stack_log
-    echo "✅ Key4hep stack: ${KEY4HEP_STACK%/setup.sh}"
-else
-    echo "✅ KEY4HEP_STACK is already set. Skipping Key4HEP environment setup."
 fi
+if [ -z "${KEY4HEP_STACK:-}" ]; then
+    echo "❌ Sourcing the Key4hep stack failed."
+    return 1
+fi
+echo "✅ Key4hep stack: ${KEY4HEP_STACK%/setup.sh}"
 
 # Python virtual environment layered on the CVMFS stack
 mkdir -p ~/.local/bin
@@ -48,49 +51,58 @@ if [ ! -f ~/.local/bin/cvmfs-venv ]; then
     chmod +x ~/.local/bin/cvmfs-venv
 fi
 
-if [ ! -d "${K4OPT_REPO}/py-venv" ]; then
-    cvmfs-venv "${K4OPT_REPO}/py-venv" || return 1
-else
-    echo "✅ Virtual environment 'py-venv' already exists. Skipping creation."
-fi
-
-if [ "${VIRTUAL_ENV:-}" != "${K4OPT_REPO}/py-venv" ]; then
-    echo "🔄 Activating virtual environment..."
-    . "${K4OPT_REPO}/py-venv/bin/activate" || return 1
-else
-    echo "✅ Virtual environment is already active."
-fi
-
-# A py-venv made elsewhere (in the devcontainer, at /srv/py-venv) activates nothing here: pip
-# would then install into ~/.local, where that copy of k4opt shadows every environment of this
-# account. Stop instead, and say how to make one here.
-if [ "$(python -c 'import os, sys; print(os.path.realpath(sys.prefix))' 2>/dev/null)" \
-    != "$(realpath "${K4OPT_REPO}/py-venv")" ]; then
-    echo "❌ ${K4OPT_REPO}/py-venv was made elsewhere (see its pyvenv.cfg) and does not work here."
-    echo "   Remove it and source this script again: rm -rf ${K4OPT_REPO}/py-venv"
-    deactivate 2>/dev/null || true  # leave no environment active that does not work
+# A venv works only at the path it was made at and with the Python it was made from. Both are
+# stamped into it, and it is made again (it holds only what this script installs) when either
+# differs: a container mounting this checkout elsewhere, another stack or weekday's build.
+_venv="${K4OPT_REPO}/py-venv"
+_python="$(command -v python3 || echo python3)"
+_stamp="${_venv} ${_python}"
+if ! _stamp+=" $(python3 -c 'import platform; print(platform.python_version())' 2>/dev/null)"; then
+    echo "❌ ${_python} does not run with the Key4hep stack: another Python environment"
+    echo "   (conda?) is active. Source setup.sh in a new shell without it."
+    unset _venv _python _stamp
     return 1
 fi
+unset _python
+if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
+    if [ -d "${_venv}" ]; then
+        echo "🔄 'py-venv' was made for another path or Key4hep stack. Making it again."
+        rm -rf "${_venv}"
+    else
+        echo "🔄 Making the virtual environment 'py-venv'."
+    fi
+    # --no-update: pip and setuptools are not upgraded from the network; k4opt is built with the
+    # stack's setuptools. Older copies of cvmfs-venv exit with 0 even when they fail: the activate
+    # script tells.
+    if ! cvmfs-venv --no-update "${_venv}" || [ ! -f "${_venv}/bin/activate" ]; then
+        echo "❌ Making 'py-venv' failed."
+        unset _venv _stamp
+        return 1
+    fi
+    echo "${_stamp}" > "${_venv}/made-for"
+fi
+unset _stamp
 
-# Development tools and k4opt itself (editable). Dependencies are never resolved
-# by pip: they come from the Key4hep stack, and resolving them would make pip
-# parse the metadata of every installed package (some are broken on CVMFS).
-# --ignore-installed keeps pip from even looking at the stack's copies.
-# k4opt is built with the stack's setuptools, whose plugins (pbr) warn about their own
-# deprecations at every build: PYTHONWARNINGS keeps those out of the terminal, errors still show.
-pip install --quiet --no-dependencies --ignore-installed -r "${K4OPT_REPO}/requirements.txt" || return 1
-PYTHONWARNINGS=ignore pip install --quiet --no-build-isolation --no-deps --ignore-installed \
-    -e "${K4OPT_REPO}" || return 1
+. "${_venv}/bin/activate" || return 1
+unset _venv
 
-# Some nightlies ship an unusable pytest package; fill the gap, again without
-# dependency resolution.
-if ! python -c "import pytest; pytest.__version__" &>/dev/null; then
-    pip install --quiet --no-dependencies --ignore-installed \
-        pytest pytest-cov coverage pluggy iniconfig packaging pygments || return 1
+# Development and test tools and k4opt itself (editable), installed by uv (the stack's, or one
+# that cvmfs-venv installs), which installs only into an active venv. Dependencies are never
+# resolved: they come from the Key4hep stack, and resolving them would parse the metadata of every
+# installed package (some are broken on CVMFS). uv's cache and the venv may be on different
+# filesystems: files are copied. k4opt is built with the stack's setuptools, whose plugins (pbr)
+# warn about their own deprecations at every build: PYTHONWARNINGS keeps those out of the
+# terminal, errors still show. Building k4opt takes seconds, and its code is used from the
+# checkout: it is installed again only when pyproject.toml changed since.
+uv pip install --quiet --link-mode=copy --no-deps -r "${K4OPT_REPO}/requirements.txt" || return 1
+if [ "${K4OPT_REPO}/pyproject.toml" -nt "${VIRTUAL_ENV}/k4opt-installed" ]; then
+    PYTHONWARNINGS=ignore uv pip install --quiet --link-mode=copy --no-build-isolation --no-deps \
+        -e "${K4OPT_REPO}" || return 1
+    touch "${VIRTUAL_ENV}/k4opt-installed"
 fi
 
-# (Re)install the git hook on every run (not in CI, where nobody commits): the hook records the interpreter that
-# installed it, so a hook created under a different stack or venv goes stale.
+# (Re)install the git hook on every run (not in CI, where nobody commits): the hook records the
+# interpreter that installed it, so a hook created under a different stack or venv goes stale.
 if [ -n "${CI:-}" ]; then
     echo "ℹ️  CI detected: skipping the git hook installation."
 elif (cd "${K4OPT_REPO}" && python -m pre_commit install --install-hooks > /dev/null); then
