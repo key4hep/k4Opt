@@ -1,0 +1,522 @@
+"""Slurm as k4opt's batch system: :class:`~k4opt.execution.batch.slurm.SlurmJobs`, run against
+the fake Slurm commands of :mod:`tests.support.fake_slurm` (each a program of its own, which
+translates to the fake batch system of :mod:`tests.support.batch`), and what it reads of Slurm's
+answers, on their own."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.execution.batch import (
+    JobInfo,
+    JobRequest,
+    JobState,
+    JobTags,
+    SchedulerError,
+    Timing,
+    manager_for,
+    remove_owned,
+)
+from k4opt.execution.batch import slurm as slurm_module
+from k4opt.execution.batch.slurm import (
+    JOB_SCRIPT,
+    SlurmJobs,
+    SlurmSettings,
+    _Row,
+    duration,
+    job_name,
+    mebibytes,
+    moment,
+    name_parts,
+    pattern,
+    size,
+    version,
+)
+from k4opt.execution.errors import RunError
+from tests.support.fake_slurm import FakeSlurm
+from tests.support.stack import eventually
+
+OWNER = "0f8e2c1a-1b2c-4d5e-8f90-123456789abc"  # a study's id
+SECRET = "k4opt-submitter-secret-7c1e"
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeSlurm]:
+    # what the shell k4opt is started in may hold: none of it may reach Slurm's commands
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:/tmp/krb5cc_{SECRET}")
+    monkeypatch.setenv("SBATCH_ACCOUNT", "someone-else")
+    monkeypatch.setenv("SLURM_MEM_PER_CPU", "1000")
+    monkeypatch.setenv("SLURM_JOB_ID", "4242")
+    made = FakeSlurm(tmp_path / "slurm")
+    yield made
+    made.shutdown()
+
+
+def manager(
+    fake: FakeSlurm, tmp_path: Path, runtime: int | None = 3600, **settings: Any
+) -> SlurmJobs:
+    given = SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=20.0, **settings)
+    return SlurmJobs(given, runtime, "scan")
+
+
+def request(
+    attempt: str, command: tuple[str, ...] = ("/bin/sh", "-c", "exit 0"), **more: Any
+) -> JobRequest:
+    tags = JobTags(OWNER, "w", "gamma/simulation", attempt)
+    return JobRequest(tags, command, Path("/dev/null"), **more)
+
+
+def ended(jobs: SlurmJobs, job: str, timeout: float = 30.0) -> JobInfo:
+    """What the manager says of ``job`` once it says it ended."""
+    found: list[JobInfo] = []
+
+    def done() -> bool:
+        info = jobs.query([job]).get(job)
+        found[:] = [info] if info is not None else []
+        return info is not None and info.state in (JobState.ENDED, JobState.REMOVED)
+
+    assert eventually(done, timeout), found
+    return found[0]
+
+
+# --- what k4opt reads and writes of Slurm, on its own
+
+
+def test_a_job_s_name_reads_back_as_its_owner_and_attempt_or_is_none_of_k4opt_s() -> None:
+    name = job_name(OWNER, "0123456789abcdef")
+    assert name == f"k4opt.{OWNER}.0123456789abcdef"
+    assert name_parts(name) == (OWNER, "0123456789abcdef")
+    for owner, attempt in (("a.b", "c"), ("", "c"), ("a", "x" * 65), ("a b", "c"), ("a", "c/d")):
+        with pytest.raises(ValueError, match="no id k4opt names a Slurm job by"):
+            job_name(owner, attempt)
+    # cut short, or another's: never a job of an owner
+    for other in (name[:20], f"{name}.x", "k4opt", "k4opt.", "k4opt..a", f"x{name}", "batch"):
+        assert name_parts(other) is None
+    assert name_parts(f"evaluate-0123456789abcdef.{name}") is None
+
+
+def test_what_a_job_asks_for_is_never_less_than_it_needs() -> None:
+    assert duration(1) == "0-00:01:00" and duration(60) == "0-00:01:00"
+    assert duration(61) == "0-00:02:00" and duration(3600) == "0-01:00:00"
+    assert duration(2 * 86400 + 1) == "2-00:01:00" and duration(7 * 86400) == "7-00:00:00"
+    assert mebibytes(4 * 10**9) == "3815M"  # 3814.7 MiB, rounded up
+    assert mebibytes(1) == "1M" and mebibytes(2 * 1024**3) == "2048M"
+    assert pattern(Path("/scratch/100%/jobs")) == "/scratch/100%%/jobs"
+
+
+def test_sizes_times_and_versions_are_read_as_slurm_writes_them() -> None:
+    assert size("4000M") == 4000 * 1024**2 and size("3.5G") == int(3.5 * 1024**3)
+    assert size("2000Mn") == 2000 * 1024**2 and size("2000Mc", 4) == 8000 * 1024**2
+    assert size("2000Mc") is None  # per processor, of a job whose processors are not known
+    assert size("6291456K", unit="") == 6 * 1024**3 and size("0", unit="") == 0
+    assert size("") is None and size("N/A") is None
+    assert moment("2026-12-13T10:00:00") == 1797156000.0
+    assert moment("Unknown") is None and moment("None") is None
+    assert version("slurm 23.11.4") == (23, 11, 4) and version("slurm-wlm 22.05") == (22, 5, 0)
+    assert version("nothing") is None
+
+
+@pytest.mark.parametrize(
+    ("given", "says"),
+    [
+        ({"account": "-A other"}, "account must be one line that is no option"),
+        ({"qos": "shared\n#SBATCH --exclusive"}, "qos must be one line"),
+        ({"partition": ""}, "partition must be one line"),
+        ({"cluster": "a b"}, "cluster 'a b' is no name of a cluster"),
+        ({"timeout": 0}, "timeout must be a positive number"),
+        ({"directory": Path("/scratch/a\\b")}, "holds a backslash"),
+    ],
+)
+def test_settings_that_slurm_would_read_otherwise_are_refused(
+    tmp_path: Path, given: dict[str, Any], says: str
+) -> None:
+    with pytest.raises(RunError, match=says):
+        SlurmSettings(**({"directory": tmp_path} | given))
+
+
+def row(state: str, reason: str = "None", started: float | None = 100.0, **more: Any) -> _Row:
+    return _Row("17", job_name(OWNER, "a1"), state, reason, 50.0, started, "nid001", **more)
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "expected", "exceeded"),
+    [
+        ("PENDING", "Priority", JobState.QUEUED, None),
+        ("PENDING", "JobHeldAdmin", JobState.HELD, None),
+        ("PENDING", "QOSMaxWallDurationPerJobLimit", JobState.HELD, None),
+        ("CONFIGURING", "None", JobState.QUEUED, None),
+        ("RUNNING", "None", JobState.RUNNING, None),
+        ("SUSPENDED", "None", JobState.RUNNING, None),
+        ("COMPLETING", "None", JobState.RUNNING, None),
+        ("COMPLETED", "None", JobState.ENDED, None),
+        ("FAILED", "None", JobState.ENDED, None),
+        ("OUT_OF_MEMORY", "None", JobState.REMOVED, "memory"),
+        ("TIMEOUT", "None", JobState.REMOVED, "runtime"),
+        ("CANCELLED by 1234", "None", JobState.REMOVED, None),
+        ("NODE_FAIL", "None", JobState.REMOVED, None),
+        ("PREEMPTED", "None", JobState.REMOVED, None),
+        ("BOOT_FAIL", "None", JobState.REMOVED, None),
+        ("REQUEUED", "None", JobState.QUEUED, None),
+        ("REQUEUE_HOLD", "None", JobState.HELD, None),
+    ],
+)
+def test_each_state_of_slurm_is_read_as_k4opt_reads_a_job(
+    tmp_path: Path, state: str, reason: str, expected: JobState, exceeded: str | None
+) -> None:
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    info = jobs._info(row(state, reason, exit_code=3))
+    assert (info.state, info.exceeded) == (expected, exceeded)
+    if state.startswith("REQUEUE"):
+        assert info.starts == 2  # started again by Slurm: the backend runs a new attempt
+    if state == "COMPLETING":
+        assert info.started is None  # ending: no task's limit is enforced on it now
+    if state.startswith("CANCELLED"):
+        assert info.reason == "cancelled by 1234"
+    if state == "FAILED":
+        assert info.exit_code == 3
+    if reason.startswith("QOS"):
+        assert "never start it" in (info.reason or "")
+
+
+def test_a_job_seen_running_that_waits_again_was_started_again(tmp_path: Path) -> None:
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    assert jobs._info(row("PENDING")).starts == 0
+    assert jobs._info(row("RUNNING")).starts == 1
+    assert jobs._info(row("PENDING")).starts == 2  # requeued, whatever --no-requeue said
+    assert jobs._info(row("FAILED"), oom=True).exceeded == "memory"  # a step ran out of it
+
+
+# --- against Slurm's commands
+
+
+def test_a_job_is_submitted_with_what_it_needs_and_nothing_of_the_shell(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    jobs = manager(fake, tmp_path, account="m1234", qos="shared", constraint="cpu")
+    command = ("/bin/sh", "-c", 'exit "$0"', "0", "a path/with spaces", "$HOME")
+    job = jobs.submit(request("a1", command, cpus=4, memory=4 * 10**9))
+    assert job.isdigit()
+    ((call,),) = [[each for each in fake.calls("sbatch") if "--parsable" in each["args"]]]
+    args = call["args"]
+    script = str(tmp_path / "ops" / "slurm-job.sh")
+    assert args[args.index(script) + 1 :] == list(command)  # to the letter, spaces and all
+    options = args[: args.index(script)]
+    assert (
+        f"--job-name=k4opt.{OWNER}.a1" in options and "--comment=scan w gamma/simulation" in options
+    )
+    assert {"--nodes=1", "--ntasks=1", "--cpus-per-task=4", "--no-requeue", "--mem=3815M"} <= set(
+        options
+    )
+    assert "--time=0-01:00:00" in options and "--export=NIL" in options
+    assert {"--account=m1234", "--qos=shared", "--constraint=cpu"} <= set(options)
+    assert not any(option.startswith(("--exclusive", "--tmp", "--clusters")) for option in options)
+    assert (tmp_path / "ops" / "slurm-job.sh").read_text() == JOB_SCRIPT
+    # nothing of the shell's: no credential, no option of its SBATCH_* or SLURM_*
+    for each in fake.calls():
+        env = each["env"]
+        assert SECRET not in json.dumps(env), each["command"]
+        assert not any(name.startswith("SBATCH_") for name in env)
+        assert {name for name in env if name.startswith("SLURM_")} <= {
+            "SLURM_TIME_FORMAT",
+            "SLURM_CONF",
+        }
+        assert env["LC_ALL"] == "C" and env["TZ"] == "UTC"
+    info = ended(jobs, job)
+    assert (info.state, info.exit_code) == (JobState.ENDED, 0)
+    assert info.tags == JobTags(OWNER, "w", "gamma/simulation", "a1")
+
+
+def test_before_slurm_23_02_3_a_job_gets_what_k4opt_gives_its_commands_alone(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    fake.configure(version="slurm 23.02.2")
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1"))
+    ((call,),) = [[each for each in fake.calls("sbatch") if "--parsable" in each["args"]]]
+    assert "--export=ALL" in call["args"]  # NIL is not there yet: a list would load a login
+    assert SECRET not in json.dumps(call["env"])  # ALL of an environment with no credential
+    assert ended(jobs, job).state is JobState.ENDED
+
+
+def test_a_short_job_asks_for_its_own_run_time_and_one_with_none_for_the_partition_s(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    jobs = manager(fake, tmp_path)
+    jobs.submit(request("a1", runtime=600.0))
+    unlimited = manager(fake, tmp_path, runtime=None)
+    unlimited.submit(request("a2"))
+    first, second = [each["args"] for each in fake.calls("sbatch") if "--parsable" in each["args"]]
+    assert "--time=0-00:10:00" in first
+    assert not any(arg.startswith("--time") for arg in second)
+
+
+def test_an_ended_job_is_taken_as_the_accounting_says_it_ended_its_steps_included(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # the queue says the job failed, and only a moment later does the accounting say one of its
+    # steps ran out of memory (Slurm's cgroup killed a program of it): until the accounting has
+    # recorded it, the job is said to be ending, never ended without its steps
+    fake.configure(step_oom=["gamma/simulation"], accounting_delay=2.0)
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sh", "-c", "exit 1")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.ENDED)
+    early = jobs.query([job])[job]
+    assert early.state is JobState.RUNNING and early.started is None
+    assert "accounting has not recorded it yet" in (early.reason or "")
+    info = ended(jobs, job)
+    assert (info.state, info.exit_code, info.exceeded) == (JobState.ENDED, 1, "memory")
+    assert info.peak == 6 * 1024**3 and info.reason == "a step of it ran out of memory"
+    assert jobs.query([job])[job] == info  # as the accounting said it: final
+
+
+def test_the_queue_s_word_is_taken_once_the_accounting_kept_silent_long_enough(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(slurm_module, "ACCOUNTING_WAIT", 1.0)
+    fake.configure(accounting_delay=3600.0)
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sh", "-c", "exit 2")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.ENDED)
+    assert jobs.query([job])[job].state is JobState.RUNNING
+    time.sleep(1.1)
+    info = jobs.query([job])[job]
+    assert info.state is JobState.ENDED and info.exceeded is None
+
+
+def test_a_job_gone_from_the_queue_is_read_from_the_accounting_and_unknown_without_it(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    fake.configure(min_job_age=0)
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1"))
+    assert ended(jobs, job).exit_code == 0
+    later = manager(fake, tmp_path)  # one that knows nothing of it yet
+    later._tags[job] = JobTags(OWNER, "w", "gamma/simulation", "a1")
+    fake.configure(accounting=False)
+    assert later.query([job]) == {}  # neither the queue nor the accounting: unknown, not ended
+    fake.configure(calls={"sacct": ["down"] * 50}, accounting=True)  # whichever call is next
+    assert later.query([job]) == {}
+
+
+def test_a_reused_id_is_never_the_job_k4opt_knows_under_it(tmp_path: Path, fake: FakeSlurm) -> None:
+    other = job_name(OWNER, "b2")
+    fake.configure(unrelated=[{"id": 77, "name": other, "state": "RUNNING"}])
+    jobs = manager(fake, tmp_path)
+    jobs._tags["77"] = JobTags(OWNER, "w", "gamma/simulation", "a1")  # submitted as a1
+    assert jobs.query(["77"]) == {}  # the queue's 77 runs b2: not this job
+
+
+def test_live_jobs_of_an_owner_are_found_however_long_ago_they_were_submitted(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # a coordinator that died days ago left a job running: a new one finds it in the queue (no
+    # window of time bounds the queue), and removes it; a job of the same name another user
+    # runs is neither found nor cancelled
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.RUNNING)
+    state_file = fake.root / "state.json"
+    state = json.loads(state_file.read_text())
+    state["jobs"][job]["submitted"] -= 3 * 86400
+    state_file.write_text(json.dumps(state))
+    fake.configure(
+        unrelated=[
+            {"id": 99, "user": "someone-else", "name": job_name(OWNER, "a1"), "state": "RUNNING"}
+        ]
+    )
+    where = jobs.where
+    assert where == {"kind": "slurm", "user": fake.user, "cluster": "fakecluster"}
+    for later in (manager(fake, tmp_path), manager_for(where)):
+        if isinstance(later, SlurmJobs):
+            later.settings = SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=20.0)
+        found = later.find(OWNER)
+        assert [info.id for info in found] == [job] and found[0].state is JobState.RUNNING
+    remove_owned(manager(fake, tmp_path), OWNER, Timing(poll=0.2, grace=0.5))
+    assert not fake.jobs.live() and fake.cancelled_unrelated() == []
+    (cancel,) = fake.calls("scancel")
+    assert cancel["args"] == ["--quiet", f"--user={fake.user}", job]  # by its id, as this user
+
+
+@pytest.mark.parametrize("change", [{"truncate": 20}, {"malformed": True}])
+def test_names_that_cannot_be_read_in_full_never_say_an_owner_s_jobs_are_gone(
+    tmp_path: Path, fake: FakeSlurm, change: dict[str, Any]
+) -> None:
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    fake.configure(**change)
+    with pytest.raises(SchedulerError, match="cannot be read in full"):
+        jobs.find(OWNER)
+    with pytest.raises(SchedulerError):
+        remove_owned(jobs, OWNER, Timing(poll=0.1, grace=0.2))
+    assert job in {info.id for info in fake.jobs.live()}  # nothing was cancelled blindly
+
+
+def test_a_submission_without_an_answer_is_found_by_its_attempt_and_a_refused_one_said(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    fake.configure(calls={"sbatch": [None, "ambiguous", "reject", "late"]})
+    jobs = manager(fake, tmp_path)
+    jobs._export_mode()  # sbatch --version: the first call
+    with pytest.raises(SchedulerError, match="Socket timed out"):
+        jobs.submit(request("a1"))
+    (found,) = jobs.find(OWNER, "a1")  # made all the same: found, never made again
+    assert found.tags.attempt == "a1"
+    with pytest.raises(SchedulerError, match=r"Slurm refused the job .*account"):
+        jobs.submit(request("a2"))
+    assert jobs.find(OWNER, "a2") == []
+    with pytest.raises(SchedulerError):
+        jobs.submit(request("a3"))
+    time.sleep(0.4)
+    assert len(jobs.find(OWNER, "a3")) == 1  # made late: found by its attempt
+
+
+def test_a_command_that_does_not_answer_is_killed_in_its_time(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    fake.configure(calls={"squeue": ["hang"]}, hang=60.0)
+    jobs = SlurmJobs(SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=2.0))
+    began = time.monotonic()
+    with pytest.raises(SchedulerError, match="did not answer within 2 s"):
+        jobs.find(OWNER)
+    assert time.monotonic() - began < 10
+    hung = subprocess.run(["pgrep", "-f", f"{fake.root} squeue"], capture_output=True, text=True)
+    assert hung.stdout.strip() == ""  # killed, with what it started
+    assert jobs.find(OWNER) == []  # and the next call answers
+
+
+def test_a_job_another_user_or_name_runs_is_never_removed(tmp_path: Path, fake: FakeSlurm) -> None:
+    fake.configure(
+        unrelated=[
+            {"id": 501, "name": "my-own-analysis", "state": "RUNNING"},
+            {"id": 502, "user": "someone-else", "name": job_name(OWNER, "zz"), "state": "RUNNING"},
+        ]
+    )
+    jobs = manager(fake, tmp_path)
+    jobs.remove(["501", "502", "123456"])  # not k4opt's, another's, gone: nothing to cancel
+    assert fake.calls("scancel") == [] and fake.cancelled_unrelated() == []
+
+
+def test_a_job_that_ends_as_it_is_removed_is_removed(tmp_path: Path, fake: FakeSlurm) -> None:
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.RUNNING)
+    state = json.loads((fake.root / "state.json").read_text())
+    del state["jobs"][job]  # gone from Slurm between the look and the cancel
+    (fake.root / "state.json").write_text(json.dumps(state))
+    jobs.remove([job])  # nothing to cancel any more: no error
+    fake.jobs.shutdown()
+
+
+def test_a_cluster_recorded_elsewhere_is_asked_by_its_name(tmp_path: Path, fake: FakeSlurm) -> None:
+    jobs = SlurmJobs(
+        SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=20.0), cluster="other"
+    )
+    jobs.find(OWNER)
+    (squeue,) = fake.calls("squeue")
+    assert "--clusters=other" in squeue["args"]
+    same = SlurmJobs(
+        SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=20.0), cluster="fakecluster"
+    )
+    same.find(OWNER)
+    assert "--clusters=fakecluster" not in fake.calls("squeue")[-1]["args"]
+
+
+def test_a_manager_of_another_user_s_jobs_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(slurm_module, "_user", lambda: "me")
+    with pytest.raises(RunError, match="submitted by you-know-who, not by me"):
+        manager_for({"kind": "slurm", "user": "you-know-who"})
+
+
+def test_what_is_checked_before_anything_is_submitted_says_what_to_do(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    nowhere = SlurmJobs(SlurmSettings(tmp_path / "ops", commands=str(tmp_path / "none")))
+    with pytest.raises(RunError, match=r"Slurm's sbatch is not found here .*slurm: \{commands"):
+        nowhere.reachable()
+    jobs = manager(fake, tmp_path)
+    jobs.reachable()
+    fake.configure(accounting=False)
+    with pytest.raises(RunError, match=r"accounting cannot be read here .*sacct"):
+        manager(fake, tmp_path).reachable()
+    fake.configure(calls={"squeue": ["down"] * 50}, accounting=True)
+    with pytest.raises(RunError, match="Slurm does not answer here"):
+        manager(fake, tmp_path).reachable()
+    jobs.admits(4 * 10**9)
+    (test,) = [each for each in fake.calls("sbatch") if "--test-only" in each["args"]]
+    assert "--mem=3815M" in test["args"] and "--time=0-01:00:00" in test["args"]
+    assert not fake.jobs.all()  # nothing was submitted
+    fake.configure(calls={"squeue": [], "sbatch": ["reject"] * 50})
+    with pytest.raises(RunError, match="Slurm would not take a job of this profile"):
+        manager(fake, tmp_path).admits(None)
+
+
+def test_slurm_needs_nothing_of_htcondor_and_the_restart_finds_its_commands(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
+    monkeypatch.setenv("SLURM_CONF", "/etc/slurm/site.conf")
+    told = slurm_module.client()
+    assert json.loads(told[slurm_module.CLIENT]) == {
+        "commands": str(fake.bin),
+        "SLURM_CONF": "/etc/slurm/site.conf",
+    }
+    # a k4opt started again under a recipe: its PATH no longer has them, the client says where
+    script = f"""
+import sys
+sys.modules["k4opt.execution.batch.htcondor"] = None  # HTCondor cannot even be imported
+from pathlib import Path
+from k4opt.execution.batch import manager_for, scheduler_for
+jobs = manager_for({{"kind": "slurm", "user": {fake.user!r}}})
+print(jobs.find("someone"), scheduler_for("slurm").title, jobs.where["cluster"])
+"""
+    env = {**os.environ, "PATH": "/usr/bin:/bin", **told}
+    env.pop("SLURM_CONF")
+    done = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["[]", "Slurm", "fakecluster"]
+    (squeue,) = fake.calls("squeue")
+    assert squeue["env"]["SLURM_CONF"] == "/etc/slurm/site.conf"
+
+
+# --- what every job manager does, the fake batch system's and Slurm's alike
+
+
+@pytest.fixture(params=["fake", "slurm"])
+def any_jobs(request: pytest.FixtureRequest, tmp_path: Path, fake: FakeSlurm) -> Any:
+    """A job manager: the fake batch system itself, or Slurm's commands translating to it."""
+    if request.param == "fake":
+        return fake.jobs
+    return manager(fake, tmp_path)
+
+
+def test_a_job_manager_finds_queries_and_removes_by_owner_and_attempt(any_jobs: Any) -> None:
+    sleeping = any_jobs.submit(request("a1", ("/bin/sleep", "60")))
+    done = any_jobs.submit(request("a2"))
+    assert eventually(lambda: any_jobs.query([done]).get(done) is not None)
+    assert eventually(
+        lambda: (
+            any_jobs.query([done])[done].state is JobState.ENDED
+            and any_jobs.query([sleeping])[sleeping].state is JobState.RUNNING
+        )
+    )
+    assert any_jobs.query([done])[done].exit_code == 0
+    # the live jobs of an owner, and every job of one attempt of it
+    assert [info.id for info in any_jobs.find(OWNER)] == [sleeping]
+    assert [info.id for info in any_jobs.find(OWNER, "a2")] == [done]
+    assert any_jobs.find("another-owner") == [] and any_jobs.find(OWNER, "zz") == []
+    any_jobs.remove([sleeping])
+    assert eventually(lambda: any_jobs.find(OWNER) == [])
+    assert any_jobs.query([sleeping])[sleeping].state is JobState.REMOVED
+    any_jobs.remove([sleeping, done])  # as often as asked, whatever became of them

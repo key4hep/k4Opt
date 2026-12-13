@@ -222,6 +222,7 @@ _FACTORIES: dict[str, Factory] = {}
 
 _KNOWN = {
     "htcondor": "k4opt.execution.batch.htcondor",
+    "slurm": "k4opt.execution.batch.slurm",
 }
 """The modules of the kinds of batch system k4opt knows, by kind, imported when first needed:
 none of them is imported with k4opt. Each registers its manager (:func:`register_manager`) and

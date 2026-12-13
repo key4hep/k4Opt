@@ -69,7 +69,7 @@ def test_the_profiles_file_is_the_one_named_then_the_user_s_configuration(
 
 
 def test_local_is_always_there_and_no_file_defines_it(tmp_path: Path) -> None:
-    assert list(load_profiles(tmp_path / "none.yaml")) == ["local", "condor"]
+    assert list(load_profiles(tmp_path / "none.yaml")) == ["local", "condor", "slurm"]
     assert resolve(None, path=tmp_path / "none.yaml") == "inline"
     assert resolve("local", workers=4, path=tmp_path / "none.yaml") == 4
     assert resolve(None, default=1, path=tmp_path / "none.yaml") == 1
@@ -140,6 +140,7 @@ def test_a_batch_profile_becomes_a_batch_of_its_jobs_recipe_and_requests(tmp_pat
         ({"htcondor": {"directory": "/a", "max_runtime": 0}}, "max_runtime: must be >= 1"),
         ({"flavour": "workday"}, r"profiles.condor: unknown key\(s\) \['flavour'\]"),
         ({"backend": "pbs"}, "profiles.condor.backend: must be one of"),
+        ({"slurm": {"qos": "shared"}}, "profiles.condor.slurm: is for a slurm profile"),
         ({"runtime": "soon"}, "profiles.condor.runtime: 'soon' is no run time"),
     ],
 )
