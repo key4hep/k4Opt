@@ -1329,6 +1329,107 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     assert system.requests[-1].memory == profile  # never raised by itself
 
 
+def _ended_with(tmp_path: Path, number: int, kind: str) -> None:
+    """Leave the outcome file of attempt ``number`` as a job that ended so writes it:
+    ``unexplained`` (a program it ran was killed from outside), ``failed`` (a stage that
+    failed), ``success``."""
+    from k4opt.execution._attempts import OUTCOME_SCHEMA
+
+    said: dict[str, Any] = {"schema": OUTCOME_SCHEMA}
+    if kind == "unexplained":
+        error = "k4opt.execution.errors.UnexplainedLossError"
+        said["error"] = {"type": error, "message": "ddsim was killed (SIGKILL)", "traceback": ""}
+    else:
+        said["outcome"] = {"status": "failed" if kind == "failed" else "done"}
+    path = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"{number:016x}.outcome.json").write_text(json.dumps(said))
+
+
+@pytest.mark.parametrize("kind", ["unexplained", "failed"])
+def test_an_outcome_that_is_no_success_waits_for_the_batch_system_to_say_a_limit_was_why(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, kind: str
+) -> None:
+    # Slurm's cgroup kills one program of a job at its memory limit: the job writes an outcome
+    # that says it was killed, and leaves the queue; the accounting says OUT_OF_MEMORY only a
+    # look later. The outcome used to be taken at once, and the limit never said
+    from k4opt.execution._backends import Exceeded
+
+    backend, system, clock = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    info = system.known.pop("1")  # gone from the queue, not in the accounting yet
+    _ended_with(tmp_path, 1, kind)
+    assert backend._poll() == []  # waits for the batch system's word
+    clock.now += 10.0
+    system.known["1"] = replace(info, state=JobState.ENDED, exit_code=0, exceeded="memory")
+    ((ended, left, _),) = backend._poll()
+    assert ended == handle and isinstance(left, Exceeded)
+    assert left.lost.cause == "resources" and "--memory" in str(left.lost)
+
+
+def test_an_outcome_is_taken_as_it_is_once_the_batch_system_said_nothing_within_its_grace(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    backend, system, clock = scripted
+    first = backend.submit(_attempt(1), Observations())
+    del system.known["1"]
+    _ended_with(tmp_path, 1, "unexplained")
+    assert backend._poll() == []
+    clock.now += 19.0
+    assert backend._poll() == []  # within its grace
+    clock.now += 1.0
+    assert backend._poll() == [(first, LEFT, Observations())]
+    # a success is never held back: nothing the batch system says changes it
+    second = backend.submit(_attempt(2), Observations())
+    del system.known["2"]
+    _ended_with(tmp_path, 2, "success")
+    clock.now += 10.0
+    assert backend._poll() == [(second, LEFT, Observations())]
+    # an ended job the batch system says went beyond a limit: said with its outcome, whatever
+    third = backend.submit(_attempt(3), Observations())
+    ended = {"state": JobState.ENDED, "exit_code": 0, "exceeded": "memory"}
+    system.known["3"] = replace(system.known["3"], **ended)  # type: ignore[arg-type]
+    _ended_with(tmp_path, 3, "success")
+    clock.now += 10.0
+    ((handle, left, _),) = backend._poll()
+    assert handle == third and left is not LEFT and isinstance(left, type(LEFT))
+
+
+def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_success() -> None:
+    # what the batch system says of a limit never turns a result into a loss, nor a loss of
+    # another kind (an environment, a provenance error) into one of resources; it is why a
+    # program was killed, and no verdict is taken on a run that went beyond it
+    from k4opt.execution._drive import _over
+    from k4opt.execution._tasks import TaskOutcome
+    from k4opt.execution._worker import TaskError
+    from k4opt.execution.errors import (
+        EnvironmentLossError,
+        InfrastructureLossError,
+        ProvenanceError,
+        ResourceLossError,
+    )
+    from k4opt.problem.plan import stage_task
+
+    lost = ResourceLossError("its job went beyond its memory")
+    task = stage_task("simulation", "gamma")
+    made = TaskOutcome(task, "done")
+    assert _over(lost, made) is made
+    invalid = TaskOutcome(task, "invalid")
+    assert _over(lost, invalid) is invalid
+    assert _over(lost, UnexplainedLossError("ddsim was killed (SIGKILL)")) is lost
+    failed = _over(lost, TaskOutcome(task, "failed", message="k4run exited with 134"))
+    assert isinstance(failed, ResourceLossError) and not failed.retry
+    assert "went beyond its memory" in str(failed) and "k4run exited with 134" in str(failed)
+    raised = _over(lost, TaskError("ValueError: no hits"))
+    assert isinstance(raised, ResourceLossError) and "ValueError: no hits" in str(raised)
+    for kept in (
+        EnvironmentLossError("another environment"),
+        InfrastructureLossError("its node failed"),
+        ProvenanceError("a file changed"),
+    ):
+        assert _over(lost, kept) is kept
+
+
 @pytest.mark.parametrize(
     ("exceeded", "says"),
     [

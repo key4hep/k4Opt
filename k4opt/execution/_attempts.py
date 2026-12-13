@@ -191,6 +191,33 @@ def read_outcome(root: Path, directory: str, attempt: str) -> tuple[dict[str, An
     return outcome, hashlib.sha256(data).hexdigest()
 
 
+def outcome_kind(root: Path, directory: str, attempt: str) -> str:
+    """What the outcome of ``attempt`` says, in a word, for a batch backend that must know
+    whether its job's end is to be heard from its batch system first: ``success`` (a task that
+    ended as it should, also an evaluation that found its candidate invalid), ``failed`` (a stage
+    or an evaluation that failed, or the task's own work raised), ``unexplained`` (something
+    from outside killed what it ran: :class:`~k4opt.execution.errors.UnexplainedLossError`), or
+    ``other`` (a loss of another kind, a refused session, an attempt given up, an outcome that
+    cannot be read: the coordinator says what it is). Raises :class:`FileNotFoundError` if it has
+    none."""
+    try:
+        data, _ = read_outcome(root, directory, attempt)
+    except InfrastructureLossError:
+        return "other"
+    error = data.get("error")
+    if isinstance(error, dict):
+        kind = error.get("type")
+        if kind == f"{UnexplainedLossError.__module__}.{UnexplainedLossError.__qualname__}":
+            return "unexplained"
+        # one of k4opt's own (a loss, a provenance or configuration error): the coordinator's
+        # to read; anything else the task's work raised: what it ended with
+        return "other" if isinstance(kind, str) and kind in _errors() else "failed"
+    outcome = data.get("outcome")
+    if isinstance(outcome, dict):
+        return "failed" if outcome.get("status") == Status.FAILED.value else "success"
+    return "other"
+
+
 def abandon(root: Path, spec: TaskSpec, lost: LostError) -> None:
     """Give up the attempt ``spec`` runs as, in the workspace ``root``, for ``lost``: its outcome
     says it was ``abandoned``, and why, so that no execution of it that ends later can write

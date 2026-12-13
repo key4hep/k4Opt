@@ -26,12 +26,18 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   than its task's own limit and :attr:`~k4opt.execution.batch.Timing.overrun` (hung outside its
   task), or is held, is removed and its attempt lost;
 * an ended or removed job ended its attempt: with its outcome file,
-  :data:`~k4opt.execution._backends.LEFT`, for the coordinator to read; without one after
-  :attr:`~k4opt.execution.batch.Timing.grace`, lost, saying how the job ended, or at once if
-  the batch system says which of its limits the job exceeded
+  :data:`~k4opt.execution._backends.LEFT`, for the coordinator to read (with the limit the batch
+  system says the job exceeded, if it says one: :class:`~k4opt.execution._backends.Exceeded`);
+  without one after :attr:`~k4opt.execution.batch.Timing.grace`, lost, saying how the job ended,
+  or at once if the batch system says which of its limits the job exceeded
   (:class:`~k4opt.execution.errors.ResourceLossError`). The coordinator gives a lost attempt up
   by writing that it was, unless the job's outcome came first
   (:func:`~k4opt.execution._attempts.abandon`);
+* an outcome that is no success (a program killed from outside, a failure) of a job the batch
+  system has not said ended yet waits for its word, for
+  :attr:`~k4opt.execution.batch.Timing.grace` at most: a batch system that says how a job ended
+  only after the job wrote its outcome (Slurm's accounting) may say it went beyond its memory,
+  which is then why;
 * a job started again after an eviction, or queued to be, is removed and its attempt lost: it
   runs as a new attempt, never twice;
 * a job neither the queue nor the history of the batch system knows is unknown, never ended:
@@ -70,8 +76,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from k4opt.errors import exists, make_dirs
-from k4opt.execution._attempts import abandon
-from k4opt.execution._backends import LEFT, Completion, Handle, InlineBackend, Left
+from k4opt.execution._attempts import abandon, outcome_kind
+from k4opt.execution._backends import LEFT, Completion, Exceeded, Handle, InlineBackend, Left
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec, Workspace
 from k4opt.execution._worker import RefusedError, SessionSpec
@@ -136,6 +142,9 @@ class _Attempt:
     request: JobRequest | None = None
     # why its submission had no answer, as the batch system said it
     unanswered: str | None = None
+    # since when an outcome that is no success waits for the batch system to say how its job
+    # ended (a limit it went beyond is why, if it says one)
+    told: float | None = None
 
 
 class BatchBackend:
@@ -630,7 +639,7 @@ class BatchBackend:
             # neither the queue nor the history knows it: unknown, never ended. What it left
             # decides if it left anything; otherwise nothing is known, for patience at most
             if self._has_outcome(attempt):
-                return self._done(attempt, LEFT)
+                return self._taken(attempt, None, now)
             self._states.pop(attempt.handle, None)
             raise _AbsentError(f"the batch system knows no job {attempt.job}")
         self._states[attempt.handle] = info.state
@@ -671,7 +680,7 @@ class BatchBackend:
         if info.state is JobState.HELD:
             self._remove.add(info.id)
             if self._has_outcome(attempt):  # held once it had ended: what it left decides
-                return self._done(attempt, LEFT)
+                return self._taken(attempt, info, now)
             if info.exceeded is not None:
                 return self._lost(attempt, self._exceeded(attempt, info))
             why = info.reason or "no reason given"
@@ -683,7 +692,7 @@ class BatchBackend:
             )
         # ended or removed: what it left is its outcome file
         if self._has_outcome(attempt):
-            return self._done(attempt, LEFT)
+            return self._taken(attempt, info, now)
         if info.exceeded is not None:  # the batch system says why it left nothing
             return self._lost(attempt, self._exceeded(attempt, info))
         if attempt.since is None:
@@ -691,6 +700,31 @@ class BatchBackend:
         if now - attempt.since < timing.grace:
             return None
         return self._lost(attempt, _ended(attempt, info))
+
+    def _taken(self, attempt: _Attempt, info: JobInfo | None, now: float) -> Completion | None:
+        """The completion of ``attempt``, whose outcome file is there, its job ended (``info``)
+        or unknown (``None``): with the limit the batch system says the job went beyond
+        (:class:`~k4opt.execution._backends.Exceeded`), the coordinator deciding which says what
+        became of it; :data:`~k4opt.execution._backends.LEFT` otherwise. ``None`` while an
+        outcome that is no success waits for the batch system to say how its job ended, for
+        :attr:`~k4opt.execution.batch.Timing.grace` at most from when it was first seen. Raises
+        the :class:`OSError` of an outcome the filesystem cannot read now (looked at again)."""
+        if info is not None:
+            if info.exceeded is not None:
+                return self._done(attempt, Exceeded(self._exceeded(attempt, info)))
+            return self._done(attempt, LEFT)
+        spec = attempt.spec
+        assert spec.task.directory is not None
+        assert spec.attempt is not None
+        if outcome_kind(attempt.root, spec.task.directory, spec.attempt) in (
+            "unexplained",
+            "failed",
+        ):
+            if attempt.told is None:
+                attempt.told = now
+            if now - attempt.told < self._batch.timing.grace:
+                return None
+        return self._done(attempt, LEFT)
 
     def _exceeded(self, attempt: _Attempt, info: JobInfo) -> ResourceLossError:
         """Why ``attempt``, whose job ``info`` the batch system ended for going beyond one of its
