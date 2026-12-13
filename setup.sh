@@ -90,10 +90,14 @@ unset _venv
 # installed package (some are broken on CVMFS). uv's cache and the venv may be on different
 # filesystems: files are copied. k4opt is built with the stack's setuptools, whose plugins (pbr)
 # warn about their own deprecations at every build: PYTHONWARNINGS keeps those out of the
-# terminal, errors still show.
+# terminal, errors still show. Building k4opt takes seconds, and its code is used from the
+# checkout: it is installed again only when pyproject.toml changed since.
 uv pip install --quiet --link-mode=copy --no-deps -r "${K4OPT_REPO}/requirements.txt" || return 1
-PYTHONWARNINGS=ignore uv pip install --quiet --link-mode=copy --no-build-isolation --no-deps \
-    -e "${K4OPT_REPO}" || return 1
+if [ "${K4OPT_REPO}/pyproject.toml" -nt "${VIRTUAL_ENV}/k4opt-installed" ]; then
+    PYTHONWARNINGS=ignore uv pip install --quiet --link-mode=copy --no-build-isolation --no-deps \
+        -e "${K4OPT_REPO}" || return 1
+    touch "${VIRTUAL_ENV}/k4opt-installed"
+fi
 
 # (Re)install the git hook on every run (not in CI, where nobody commits): the hook records the
 # interpreter that installed it, so a hook created under a different stack or venv goes stale.
