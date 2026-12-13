@@ -48,6 +48,7 @@ from k4opt.execution.batch import (
     JobRequest,
     JobState,
     JobTags,
+    Scheduler,
     SchedulerError,
     register_manager,
 )
@@ -924,3 +925,157 @@ def _from_where(where: Mapping[str, str]) -> HTCondorJobs:
 
 
 register_manager("htcondor", _from_where)
+
+
+# --- as an execution profile configures it (k4opt.execution.profiles)
+
+_SETTINGS = (
+    "directory",
+    "flavour",
+    "max_runtime",
+    "schedd",
+    "pool",
+    "python",
+    "timeout",
+    "submit",
+    "credential",
+)
+
+
+def _settings(fields: Any, given: object, where: str) -> dict[str, Any]:
+    """The keywords of an :class:`HTCondorSettings` a profile's ``htcondor:`` gives, as far as
+    a file can check them (``fields`` raises the profile's errors): the settings check the rest
+    when they are made."""
+    from k4opt.execution.batch._mounts import on_eos
+    from k4opt.fields import join
+
+    section = fields.mapping(given, where, _SETTINGS)
+    settings: dict[str, Any] = {}
+    if "directory" in section:
+        text = fields.text(section["directory"], join(where, "directory"))
+        directory = Path(os.path.abspath(Path(text).expanduser()))
+        if on_eos(directory):
+            raise fields.fail(
+                join(where, "directory"),
+                f"{text} is on EOS, where CERN's schedds refuse a job's log; give a directory "
+                "on AFS (it holds small files only)",
+            )
+        settings["directory"] = directory
+    for key in ("flavour", "schedd", "pool", "python"):
+        if key in section:
+            settings[key] = fields.text(section[key], join(where, key))
+    if "max_runtime" in section:
+        settings["max_runtime"] = fields.integer(
+            section["max_runtime"], join(where, "max_runtime"), minimum=1
+        )
+    if "timeout" in section:
+        settings["timeout"] = float(fields.seconds(section["timeout"], join(where, "timeout")))
+    if "credential" in section:
+        if not isinstance(section["credential"], bool):
+            raise fields.fail(join(where, "credential"), "must be true or false")
+        settings["credential"] = section["credential"]
+    if "submit" in section:
+        given_ = section["submit"]
+        keys = (
+            tuple(key for key in given_ if isinstance(key, str))
+            if isinstance(given_, Mapping)
+            else ()
+        )
+        submit = fields.mapping(given_, join(where, "submit"), keys)
+        settings["submit"] = {
+            key: fields.text(text, join(join(where, "submit"), key)) for key, text in submit.items()
+        }
+    return settings
+
+
+def _check_settings(settings: Mapping[str, Any]) -> None:
+    HTCondorSettings(**dict(settings))
+
+
+def _defaults(home: Path) -> dict[str, Any]:
+    """Where HTCondor writes what it keeps of the jobs, below the home the jobs have: never on
+    EOS, where CERN's schedds refuse a job's log."""
+    from k4opt.execution.batch._mounts import on_eos
+    from k4opt.execution.profiles import ProfileError
+
+    directory = home / ".cache" / "k4opt" / "htcondor"
+    if on_eos(directory):
+        raise ProfileError(
+            f"{directory} is on EOS, where CERN's schedds refuse a job's log; say where "
+            "HTCondor may write in a profile (htcondor: {directory: ...})"
+        )
+    return {"directory": directory}
+
+
+def _limited(settings: Mapping[str, Any]) -> bool:
+    return "flavour" in settings or "max_runtime" in settings
+
+
+def _limit(settings: Mapping[str, Any]) -> str | None:
+    from k4opt.execution.profiles import duration
+
+    if "max_runtime" in settings:
+        return f"at most {duration(settings['max_runtime'])}"
+    if "flavour" in settings:
+        return f"as long as the {settings['flavour']} flavour allows"
+    return None
+
+
+def _manager(settings: Mapping[str, Any], runtime: int | None, name: str | None) -> HTCondorJobs:
+    """The jobs of ``settings``; a ``runtime`` given (the command line's) before what the
+    settings say."""
+    given = dict(settings)
+    if runtime is not None:
+        given.pop("flavour", None)
+        given["max_runtime"] = runtime
+    return HTCondorJobs(HTCondorSettings(**given), name)
+
+
+def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None) -> None:
+    """Before anything is asked: HTCondor can be used from here (its bindings, its
+    configuration), and the jobs are given a valid Kerberos ticket where they are given one."""
+    if runtime is not None:  # nothing more to check once a job's resources are known
+        return
+    from k4opt.execution import _placement
+
+    _placement.check_submitter(str(settings.get("python", "/usr/bin/python3")))
+    if settings.get("credential", True) and _placement.kerberos() is False:
+        raise RunError(
+            "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "
+            "(it asks for your password), then the same command again"
+        )
+
+
+def _client() -> dict[str, str]:
+    client = client_settings()
+    return {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
+
+
+def _described(settings: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    return [("job logs", str(settings["directory"]), "what HTCondor writes of each job")]
+
+
+def _by_hand(where: Mapping[str, str], owner: str) -> str:
+    schedd = f" -name {where['schedd']}" if where.get("schedd") else ""
+    pool = f" -pool {where['pool']}" if where.get("pool") else ""
+    constraint = f"'K4OptOwner == \"{owner}\"'"
+    return f"; to remove them by hand: condor_rm{pool}{schedd} -constraint {constraint}"
+
+
+SCHEDULER = Scheduler(
+    kind="htcondor",
+    title="HTCondor",
+    profile="condor",
+    settings=_settings,
+    check_settings=_check_settings,
+    defaults=_defaults,
+    limited=_limited,
+    limits=("flavour", "max_runtime"),
+    limit=_limit,
+    named={seconds: name for name, seconds in FLAVOURS.items()},
+    manager=_manager,
+    check=_check,
+    client=_client,
+    described=_described,
+    by_hand=_by_hand,
+)

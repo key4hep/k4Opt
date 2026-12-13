@@ -722,9 +722,12 @@ class BatchBackend:
             )
         limit = batch.jobs.runtime
         allowed = f" of {limit:g} s" if limit is not None else ""
+        # how long a job may run is the person's to say, as its memory is: twice as long, say
+        longer = f"{-(-2 * int(limit) // 3600)}h" if limit is not None else "1d"
         return ResourceLossError(
-            f"{said} ran longer than the batch system allows{allowed}; choose a longer run time "
-            "in the execution profile (htcondor: flavour)"
+            f"{said} ran longer than the batch system allows{allowed}; give every job longer: "
+            f"k4opt optimize --resume --runtime {longer} (or k4opt evaluate --runtime {longer}), "
+            "or runtime in the execution profile"
         )
 
     def states(self) -> dict[Handle, str]:

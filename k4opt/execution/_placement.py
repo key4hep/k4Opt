@@ -1,15 +1,15 @@
 """Internal: what a command settles before it runs on a batch profile, so that nothing has to be
 set up by hand.
 
-A batch profile may say nothing but that it is one (the built-in ``condor``). What a batch of
-its jobs needs is then settled from where the command is given, said, and kept:
+A batch profile may say nothing but that it is one (the built-in ``condor``, ``slurm``). What a
+batch of its jobs needs is then settled from where the command is given, said, and kept:
 
 * the **environment** its jobs set their software up with: the Key4hep stack this shell set up
   (``source $KEY4HEP_STACK``, the very build), then the Python packages of its virtual
   environment; and a ``HOME`` the batch system's machines have, where this machine's is a disk of
   its own;
-* **where HTCondor writes** what it keeps of each job: a directory of k4opt's own below that
-  ``HOME``;
+* **where the batch system writes** what it keeps of each job: a directory of k4opt's own
+  below that ``HOME`` (:attr:`~k4opt.execution.batch.Scheduler.defaults`);
 * **how long a job may run**, which nothing can tell from a study: asked for
   (:func:`asked_runtime`), never assumed;
 * **a copy of the code** (:mod:`k4opt.execution._snapshot`), where the workspace of the study or
@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from k4opt.execution import _snapshot
+from k4opt.execution.batch import kinds
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
     BUILT_IN,
@@ -49,7 +50,6 @@ from k4opt.execution.profiles import (
     Profile,
     ProfileError,
     duration,
-    on_eos,
     runtime_seconds,
 )
 from k4opt.jsonio import publish
@@ -68,7 +68,8 @@ HOMES = ("/afs/cern.ch/user/{initial}/{user}",)
 machine's own is a disk of its own: ``{user}`` is the account, ``{initial}`` its first letter."""
 
 CHOICES = (20 * 60, 3600, 2 * 3600, 8 * 3600, 86400, 3 * 86400, 7 * 86400)
-"""The run times a person is offered, in seconds (CERN's job flavours)."""
+"""The run times a person is offered, in seconds (also CERN's job flavours, named beside them on
+HTCondor)."""
 
 type Unreachable = Callable[[Sequence[Path]], list[str]]
 """What says why the machines of a batch system would not see paths this machine sees."""
@@ -124,7 +125,7 @@ def shared_home(unreachable: Unreachable) -> tuple[Path, bool]:
     raise ProfileError(
         f"your home directory, {home}, is on a disk of this machine, and k4opt found no home of "
         "yours on a filesystem the batch system's machines see; say it in a profile "
-        "(environment: [export HOME=...], htcondor: {directory: ...})"
+        "(environment: [export HOME=...], and the directory of its batch system's section)"
     )
 
 
@@ -137,7 +138,8 @@ def settled(
 ) -> Profile:
     """``profile`` with what it leaves unsaid settled from this process's environment: its
     ``environment`` (with the ``python`` part of the snapshot in ``root``, if one was made, in
-    place of the virtual environment) and the directory HTCondor writes in; and, first, ``HOME``,
+    place of the virtual environment) and the directory its batch system writes in; and, first,
+    ``HOME``,
     where its lines do not set it: the home the jobs have, so that the coordinator and every
     job read the same files from it (``~/.rootrc``, what a program finds there). How long a job
     may run is not settled here. Raises :class:`~k4opt.execution.profiles.ProfileError` where
@@ -146,7 +148,7 @@ def settled(
         from k4opt.execution.batch._mounts import local_paths
 
         unreachable = local_paths
-    settings = dict(profile.htcondor or {})
+    settings = dict(profile.settings or {})
     environment = list(profile.environment)
     homed = any(line.startswith("export HOME=") for line in environment)
     if not environment or "directory" not in settings or not homed:
@@ -156,18 +158,9 @@ def settled(
         elif not homed:
             environment = [f"export HOME={shlex.quote(str(home))}", *environment]
         if "directory" not in settings:
-            directory = home / ".cache" / "k4opt" / "htcondor"
-            if on_eos(directory):
-                raise ProfileError(
-                    f"{directory} is on EOS, where CERN's schedds refuse a job's log; say where "
-                    "HTCondor may write in a profile (htcondor: {directory: ...})"
-                )
-            settings["directory"] = directory
-    return replace(profile, environment=tuple(environment), htcondor=settings)
-
-
-LIMITS = ("flavour", "max_runtime")
-"""What of a profile's ``htcondor`` says how long a job may run."""
+            defaults = profile.scheduler.defaults(home)
+            settings |= {key: value for key, value in defaults.items() if key not in settings}
+    return replace(profile, environment=tuple(environment), settings=settings)
 
 
 def resumed(
@@ -178,13 +171,16 @@ def resumed(
     are given (memory, disk, how long one may run) as then, but the ``runtime`` and ``memory``
     the command line gives now and the disk ``now`` gives, which a resume may raise (none is
     part of what is computed); where and how they are submitted (the
-    schedd, the directory, the site's submit commands, retries and clocks) as ``now`` says. The
+    batch system, the directory, the site's settings, retries and clocks) as ``now`` says. The
     jobs left on the batch system the study submitted to before are found by the study's own
     record (``schedulers.json``), whatever it runs on now."""
-    assert before.htcondor is not None
-    assert now.htcondor is not None
-    settings = {key: value for key, value in now.htcondor.items() if key not in LIMITS}
-    settings |= {key: value for key, value in before.htcondor.items() if key in LIMITS}
+    assert before.settings is not None
+    assert now.settings is not None
+    settings = dict(now.settings)
+    if before.backend == now.backend:  # what of its settings says how long a job may run: as then
+        limits = now.scheduler.limits
+        settings = {key: value for key, value in settings.items() if key not in limits}
+        settings |= {key: value for key, value in before.settings.items() if key in limits}
     return replace(
         now,
         environment=before.environment,
@@ -192,7 +188,7 @@ def resumed(
         memory=memory if memory is not None else before.memory,
         disk=now.disk if now.disk is not None else before.disk,
         runtime=runtime if runtime is not None else before.runtime,
-        htcondor=settings,
+        settings=settings,
     )
 
 
@@ -386,15 +382,19 @@ def kerberos() -> bool | None:
 
 
 def ensure_credentials(afs: bool) -> None:
-    """Have what the jobs and their files need of the user's credentials: a valid Kerberos ticket
-    (only a person can make one: :class:`RunError` asks for ``kinit``) and, where k4opt writes on
-    AFS, a token for it, made from the ticket (``aklog``) if there is none."""
+    """Have what the files k4opt writes on AFS (``afs``) need of the user's credentials: a valid
+    Kerberos ticket (only a person can make one: :class:`RunError` asks for ``kinit``) and a token
+    for AFS, made from the ticket (``aklog``) if there is none. Nothing where nothing is on AFS:
+    what the jobs themselves need is their batch system's to check
+    (:attr:`~k4opt.execution.batch.Scheduler.check`)."""
+    if not afs:
+        return
     if kerberos() is False:
         raise RunError(
-            "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "
-            "(it asks for your password), then the same command again"
+            "your Kerberos ticket has expired, and AFS needs one: run kinit (it asks for your "
+            "password), then the same command again"
         )
-    if afs and _run(["tokens"]) is not None and not _has_token():
+    if _run(["tokens"]) is not None and not _has_token():
         _run(["aklog"])  # an AFS token from the ticket: nothing to type
 
 
@@ -414,10 +414,15 @@ RENEW_EVERY = 4 * 3600.0
 """Seconds between two renewals of the credentials of a running study."""
 
 
-def keep_credentials(warn: Callable[[str], None], every: float = RENEW_EVERY) -> threading.Thread:
+def keep_credentials(
+    warn: Callable[[str], None], every: float = RENEW_EVERY
+) -> threading.Thread | None:
     """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
     may be renewed) and the AFS token made from it, so that a study that runs longer than a
-    ticket lasts goes on; ``warn`` is told once a day before the ticket can no longer be."""
+    ticket lasts goes on; ``warn`` is told once a day before the ticket can no longer be. Nothing
+    where there is no valid ticket to renew (none is used there)."""
+    if kerberos() is not True:
+        return None
 
     def renew() -> None:
         warned = False
@@ -494,10 +499,12 @@ def ends_with_logout() -> bool:
 # --- how long a job may run
 
 
-def asked_runtime(stdin: TextIO, err: TextIO) -> int:
+def asked_runtime(stdin: TextIO, err: TextIO, named: Mapping[int, str] | None = None) -> int:
     """How long one job may run, in seconds, as the person at the terminal chooses it from a
-    short list (or types it). Raises :class:`~k4opt.execution.profiles.ProfileError` without a
-    terminal to ask at: the option says it then."""
+    short list (or types it), each with the name its batch system gives it, if ``named`` says
+    one. Raises :class:`~k4opt.execution.profiles.ProfileError` without a terminal to ask at: the
+    option says it then."""
+    named = named or {}
     return _asked(
         stdin,
         err,
@@ -507,7 +514,7 @@ def asked_runtime(stdin: TextIO, err: TextIO) -> int:
             "A simulation or evaluation that needs longer is stopped,",
             "and the study with it.",
         ),
-        choices=[(seconds, duration(seconds), _FLAVOUR.get(seconds, "")) for seconds in CHOICES],
+        choices=[(seconds, duration(seconds), named.get(seconds, "")) for seconds in CHOICES],
         typed="a duration such as 6h",
         parse=runtime_seconds,
         written=_option,
@@ -602,18 +609,6 @@ def _asked(
             file=err,
         )
         return value
-
-
-_FLAVOUR = {
-    20 * 60: "espresso",
-    3600: "microcentury",
-    2 * 3600: "longlunch",
-    8 * 3600: "workday",
-    86400: "tomorrow",
-    3 * 86400: "testmatch",
-    7 * 86400: "nextweek",
-}
-"""CERN's name for each run time that is offered: shown beside it, and taken by ``--runtime``."""
 
 
 def _option(seconds: int) -> str:
@@ -755,11 +750,12 @@ def launch_of(
     relative path (``source ./setup.sh``): a resume runs it there again, wherever it is given."""
     settings = {
         key: str(value) if isinstance(value, Path) else value
-        for key, value in (profile.htcondor or {}).items()
+        for key, value in (profile.settings or {}).items()
     }
     return {
         "schema": SCHEMA,
         "profile": profile.name,
+        "backend": profile.backend,
         "source": profile.source,
         "staging": profile.staging,
         "environment": list(profile.environment),
@@ -769,7 +765,7 @@ def launch_of(
         "retries": profile.retries,
         "poll": profile.poll,
         "patience": profile.patience,
-        "htcondor": settings,
+        profile.backend: settings,
         "snapshot": None if copy is None else copy.to_dict(),
         "cwd": None if cwd is None else str(cwd),
     }
@@ -780,11 +776,15 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
     try:
         if launch["schema"] != SCHEMA:
             raise ValueError(f"schema {launch['schema']!r}, not {SCHEMA!r}")
-        settings = dict(launch["htcondor"])
+        # a launch says which batch system it is; one that does not was written for HTCondor
+        backend = str(launch.get("backend", "htcondor"))
+        if backend not in kinds():
+            raise ValueError(f"backend {backend!r}, which this k4opt does not know")
+        settings = dict(launch[backend])
         settings["directory"] = Path(settings["directory"])
         return Profile(
             str(launch["profile"]),
-            "htcondor",
+            backend,
             jobs=int(launch["jobs"]),
             environment=tuple(str(line) for line in launch["environment"]),
             memory=launch["resources"]["memory"],
@@ -792,7 +792,7 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
             retries=int(launch["retries"]),
             poll=launch["poll"],
             patience=launch["patience"],
-            htcondor=settings,
+            settings=settings,
             runtime=launch["runtime"],
             staging=str(launch["staging"]),
             source=str(launch["source"]),
@@ -815,8 +815,8 @@ def write_launch(launch: Mapping[str, Any], directory: Path) -> Path:
 
 
 def writable(directory: Path) -> None:
-    """Make ``directory`` (where k4opt and HTCondor keep what they write of the jobs), or raise
-    :class:`RunError` saying why it cannot be: on AFS, most often a missing token."""
+    """Make ``directory`` (where k4opt and the batch system keep what they write of the jobs), or
+    raise :class:`RunError` saying why it cannot be: on AFS, most often a missing token."""
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError as exc:
@@ -849,8 +849,8 @@ def read_launch(path: Path) -> dict[str, Any] | None:
 
 def directory_of(profile: Profile) -> Path:
     """Where a complete batch profile keeps what its sessions give their jobs."""
-    assert profile.htcondor is not None
-    return Path(profile.htcondor["directory"]) / SESSIONS
+    assert profile.settings is not None
+    return Path(profile.settings["directory"]) / SESSIONS
 
 
 # --- said before anything is submitted
@@ -868,18 +868,18 @@ def described(
     anything is submitted, in a few short lines: how many jobs and what each may use, where the
     results go (``output``, with each task's log), the
     software (the stack by its build, the lines of a profile's own environment as they are, but
-    those k4opt adds itself), the code and where it was copied, where HTCondor writes. With
-    ``style``, what each line is about stands out from what it says."""
+    those k4opt adds itself), the code and where it was copied, and what its batch system says
+    of itself (where it writes). With ``style``, what each line is about stands out from what it
+    says."""
     style = style or Style(False)
     whence = BUILT_IN if profile.source == BUILT_IN else f"from {homed(profile.source)}"
-    assert profile.htcondor is not None
+    assert profile.settings is not None
+    scheduler = profile.scheduler
     limits = []
     if profile.runtime is not None:
         limits.append(f"at most {duration(profile.runtime)}")
-    elif "max_runtime" in profile.htcondor:
-        limits.append(f"at most {duration(profile.htcondor['max_runtime'])}")
-    elif "flavour" in profile.htcondor:
-        limits.append(f"as long as the {profile.htcondor['flavour']} flavour allows")
+    elif (said := scheduler.limit(profile.settings)) is not None:
+        limits.append(said)
     limits.append(
         "the batch system's default memory"
         if profile.memory is None
@@ -891,7 +891,8 @@ def described(
 
     blank = " " * 13
     lines = [
-        style.bold("Running on HTCondor") + style.dim(f" (profile {profile.name}, {whence})"),
+        style.bold(f"Running on {scheduler.title}")
+        + style.dim(f" (profile {profile.name}, {whence})"),
         label("jobs")
         + f"up to {jobs} at once, {' and '.join(limits)} each"
         + style.dim(" (--jobs, --runtime, --memory)"),
@@ -911,11 +912,8 @@ def described(
             said = style.dim(_counted(copy.counts.get("workspace")))
             lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
         lines.append(label("copies") + homed(str(copy.root)))
-    lines.append(
-        label("job logs")
-        + homed(str(profile.htcondor["directory"]))
-        + style.dim("  (what HTCondor writes of each job)")
-    )
+    for what, text, note in scheduler.described(profile.settings):
+        lines.append(label(what) + homed(text) + (style.dim(f"  ({note})") if note else ""))
     return "\n".join(lines)
 
 

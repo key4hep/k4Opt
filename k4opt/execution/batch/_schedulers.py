@@ -28,6 +28,7 @@ from k4opt.execution.batch import (
     Timing,
     manager_for,
     remove_owned,
+    scheduler_for,
 )
 from k4opt.execution.errors import RunError
 from k4opt.jsonio import replace
@@ -90,19 +91,19 @@ def mark(directory: Path, where: Mapping[str, str], state: str, owner: str) -> N
 
 
 def named(where: Mapping[str, str]) -> str:
-    """``where`` as a message names it."""
+    """``where`` as a message names it: its kind, and its scheduler or cluster if it says one."""
     kind = where.get("kind", "a batch system")
-    return f"{kind} {where['schedd']}" if where.get("schedd") else kind
+    which = where.get("schedd") or where.get("cluster")
+    return f"{kind} {which}" if which else kind
 
 
 def by_hand(where: Mapping[str, str], owner: str) -> str:
-    """What removes the jobs of ``owner`` on ``where`` by hand, as far as k4opt knows."""
-    if where.get("kind") == "htcondor":
-        schedd = f" -name {where['schedd']}" if where.get("schedd") else ""
-        pool = f" -pool {where['pool']}" if where.get("pool") else ""
-        constraint = f"'K4OptOwner == \"{owner}\"'"
-        return f"; to remove them by hand: condor_rm{pool}{schedd} -constraint {constraint}"
-    return ""
+    """What removes the jobs of ``owner`` on ``where`` by hand, as far as k4opt knows
+    (:attr:`~k4opt.execution.batch.Scheduler.by_hand`)."""
+    try:
+        return scheduler_for(where.get("kind", "")).by_hand(where, owner)
+    except SchedulerError:  # a kind this k4opt does not know
+        return ""
 
 
 def clean(

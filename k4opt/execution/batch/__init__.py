@@ -1,4 +1,5 @@
-"""What k4opt needs of a batch system, whichever it is (HTCondor, Slurm): a :class:`JobManager`.
+"""What k4opt needs of a batch system, whichever it is (HTCondor, Slurm): a :class:`JobManager`,
+and, to configure and check it from a profile, a :class:`Scheduler`.
 
 A session given a :class:`Batch` (``EvaluationSession.open(workers=Batch(...))``) runs each task
 that writes files as a job (:class:`~k4opt.execution.batch._backend.BatchBackend`): the same
@@ -219,9 +220,74 @@ type Factory = Callable[[Mapping[str, str]], JobManager]
 
 _FACTORIES: dict[str, Factory] = {}
 
-_KNOWN = {"htcondor": "k4opt.execution.batch.htcondor"}
-"""The modules that register the kinds of batch system k4opt knows, imported when first needed:
-none of them is imported with k4opt."""
+_KNOWN = {
+    "htcondor": "k4opt.execution.batch.htcondor",
+}
+"""The modules of the kinds of batch system k4opt knows, by kind, imported when first needed:
+none of them is imported with k4opt. Each registers its manager (:func:`register_manager`) and
+holds its :class:`Scheduler` as ``SCHEDULER``."""
+
+
+def kinds() -> tuple[str, ...]:
+    """The kinds of batch system k4opt knows: what a batch profile's ``backend`` may say."""
+    return tuple(_KNOWN)
+
+
+@dataclass(frozen=True, slots=True)
+class Scheduler:
+    """What k4opt knows of one kind of batch system beyond its :class:`JobManager`: how an
+    execution profile configures it, and what a command checks and says before it submits
+    anything there. One per kind, in its module (``SCHEDULER``), found by
+    :func:`scheduler_for`; nothing else of k4opt names a kind.
+
+    * ``kind`` is what a profile's ``backend`` says, and the key of its own section (``slurm:``);
+      ``title`` how a person names it; ``profile`` the name of the built-in profile of it;
+    * ``settings(fields, given, where)``: the section a profiles file gives, checked as far as a
+      file can be (``fields`` raises the profile's errors), as the keywords of its settings;
+      ``check_settings(settings)`` the rest of what can be checked without asking anything
+      (:class:`~k4opt.execution.RunError`);
+    * ``defaults(home)``: what a profile leaves unsaid, from the home directory the jobs have
+      (where the batch system and k4opt keep what they write of the jobs: ``directory``);
+    * ``limited(settings)``: whether the settings say how long a job may run; ``limits``, the keys
+      that do (kept from when a study was started, on a resume); ``limit(settings)``, that in
+      words; ``named``, the run times it names, by seconds (offered with their name);
+    * ``manager(settings, runtime, name)``: the job manager of the settings, whose jobs may run
+      ``runtime`` seconds if given (else as the settings say), shown under ``name``;
+    * ``check(settings, runtime, memory)``: raises :class:`~k4opt.execution.RunError` unless jobs
+      can be submitted from here: called before anything is asked (``runtime`` ``None``), and
+      once how long and with how much memory a job runs is known;
+    * ``client()``: the variables a k4opt started again under a profile's recipe needs to reach
+      the batch system as the shell it was started in did (never credentials, never given to a
+      job, never compared as the software's);
+    * ``described(settings)``: lines a person reads before anything is submitted, each a label,
+      what it says and a note;
+    * ``by_hand(where, owner)``: what removes the jobs of ``owner`` by hand, for a message."""
+
+    kind: str
+    title: str
+    profile: str
+    settings: Callable[[Any, object, str], dict[str, Any]]
+    check_settings: Callable[[Mapping[str, Any]], None]
+    defaults: Callable[[Path], dict[str, Any]]
+    limited: Callable[[Mapping[str, Any]], bool]
+    limits: tuple[str, ...]
+    limit: Callable[[Mapping[str, Any]], str | None]
+    named: Mapping[int, str]
+    manager: Callable[[Mapping[str, Any], int | None, str | None], JobManager]
+    check: Callable[[Mapping[str, Any], int | None, int | None], None]
+    client: Callable[[], dict[str, str]]
+    described: Callable[[Mapping[str, Any]], list[tuple[str, str, str]]]
+    by_hand: Callable[[Mapping[str, str], str], str]
+
+
+def scheduler_for(kind: str) -> Scheduler:
+    """The :class:`Scheduler` of ``kind``; :class:`SchedulerError` for a kind k4opt does not
+    know."""
+    if kind not in _KNOWN:
+        raise SchedulerError(f"no batch system of kind {kind!r} is known to this k4opt")
+    scheduler = importlib.import_module(_KNOWN[kind]).SCHEDULER
+    assert isinstance(scheduler, Scheduler)
+    return scheduler
 
 
 def register_manager(kind: str, factory: Factory) -> None:

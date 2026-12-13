@@ -77,9 +77,10 @@ def add_placement(parser: argparse.ArgumentParser, local: str) -> None:
         type=runtime,
         metavar="TIME",
         help=(
-            "on a batch profile, how long one job may run: a duration (20m, 8h, 2d) or one of "
-            "CERN's job flavours (workday). A task that needs longer is stopped, and the study "
-            "with it. Asked for at the terminal if neither this nor the profile says"
+            "on a batch profile, how long one job may run: a duration (20m, 8h, 2d), or on "
+            "HTCondor at CERN one of its job flavours (workday). A task that needs longer is "
+            "stopped, and the study with it. Asked for at the terminal if neither this nor the "
+            "profile says"
         ),
     )
     parser.add_argument(
@@ -172,23 +173,21 @@ def placed(
         _placement.read_launch(output / LAUNCH_NAME) if getattr(args, "resume", False) else None
     )
     before = None if recorded is None else _placement.profile_of(recorded)
-    # before anything is asked or copied: whether jobs can be submitted from here at all, and
-    # where what is kept of them goes can be written
-    # whether jobs can be submitted from this shell at all (a container), before anything that
-    # depends on the machine's filesystems is looked for
-    _placement.check_submitter((profile.htcondor or {}).get("python", "/usr/bin/python3"))
+    scheduler = profile.scheduler
+    # before anything is asked or copied: whether jobs can be submitted from this shell at all
+    # (a container, a machine that does not submit there), before anything that depends on the
+    # machine's filesystems is looked for; then where what is kept of them goes can be written
+    scheduler.check(profile.settings or {}, None, None)
     unreachable = _unreachable(profile)
     early = profile
     if before is not None and not early.environment:  # its own: nothing of this shell's
         early = replace(early, environment=before.environment)
-    if not early.environment or "directory" not in (early.htcondor or {}):
+    if not early.environment or "directory" not in (early.settings or {}):
         early = _placement.settled(early, unreachable=unreachable)
     directory = _placement.directory_of(early)
-    # what the profile says of HTCondor (a flavour, the submit commands of a site) is checked
+    # what the profile says of its batch system (a flavour, a site's settings) is checked
     # before anything is asked or copied, not once the command started again in its environment
-    from k4opt.execution.batch.htcondor import HTCondorSettings
-
-    HTCondorSettings(**dict(early.htcondor or {}))
+    scheduler.check_settings(early.settings or {})
     _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
     unseen = unreachable([directory])
     if unseen:
@@ -203,6 +202,7 @@ def placed(
     copy: _placement.Copied | None
     if recorded is not None and before is not None:  # what the jobs run as then; where, as now
         profile = _placement.resumed(before, early, runtime=runtime, memory=memory)
+        _admitted(profile)
         copy = _recorded_copy(recorded, err)
     else:
         # what refuses the command is said before anything is asked; a resume of a study
@@ -212,11 +212,14 @@ def placed(
         if runtime is not None:
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
-            profile = replace(profile, runtime=_placement.asked_runtime(stdin, err))
+            profile = replace(
+                profile, runtime=_placement.asked_runtime(stdin, err, scheduler.named)
+            )
         if memory is not None:
             profile = replace(profile, memory=memory)
         elif profile.memory is None:
             profile = replace(profile, memory=_placement.asked_memory(stdin, err))
+        _admitted(profile)  # before anything is copied: what a job asks for, as it will
         workspace = find_root(args.study)
         copy = _placement.copied(
             workspace,
@@ -256,6 +259,13 @@ def placed(
     return batch_of(profile, capacity, launch, output.name)
 
 
+def _admitted(profile: Any) -> None:
+    """Check, once how long a job of ``profile`` runs and how much memory it has are known, that
+    its batch system would take such a job (:attr:`~k4opt.execution.batch.Scheduler.check`)."""
+    if profile.runtime is not None:
+        profile.scheduler.check(profile.settings or {}, profile.runtime, profile.memory)
+
+
 def _started(steps: Steps, profile: Any, cwd: Path) -> None:
     """Check, as a step ``steps`` shows, that the environment of ``profile`` sets up here in
     ``cwd``, before this process becomes the same command run in it."""
@@ -283,7 +293,7 @@ def _check_output(
     if unseen:
         raise RunError(
             f"{output} is on a disk of this machine, which the batch machines do not see; give "
-            "an --output on EOS or AFS"
+            "an --output on a filesystem they share (at CERN: EOS, AFS)"
         )
     if not output.exists() and not output.is_symlink():
         return
@@ -336,11 +346,12 @@ def _run_from(
 
 
 def _unreachable(profile: Any) -> Callable[[Sequence[Path]], list[str]]:
-    """What says why the machines of the batch system of ``profile`` would not see paths."""
-    from k4opt.execution.batch.htcondor import HTCondorJobs
+    """What says why the machines of the batch system of ``profile`` would not see paths: those
+    on a disk of this machine's own, whatever the batch system."""
+    from k4opt.execution.batch import _mounts
 
     def unreachable(paths: Sequence[Path]) -> list[str]:
-        return HTCondorJobs.unreachable(None, list(paths))  # type: ignore[arg-type]
+        return _mounts.local_paths(list(paths))
 
     return unreachable
 

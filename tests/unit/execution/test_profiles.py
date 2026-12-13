@@ -76,11 +76,11 @@ def test_local_is_always_there_and_no_file_defines_it(tmp_path: Path) -> None:
     path = written(tmp_path, {"local": {"backend": "local"}})
     with pytest.raises(ProfileError, match="'local' is this machine, always"):
         load_profiles(path)
-    with pytest.raises(ProfileError, match=r"no execution profile 'slurm'; there is no .*none"):
-        profile_named("slurm", tmp_path / "none.yaml")
+    with pytest.raises(ProfileError, match=r"no execution profile 'pbs'; there is no .*none"):
+        profile_named("pbs", tmp_path / "none.yaml")
     path = written(tmp_path, {"big": {"backend": "local", "workers": 32}})
-    with pytest.raises(ProfileError, match=r"no execution profile 'slurm'; .* has big, condor,"):
-        profile_named("slurm", path)
+    with pytest.raises(ProfileError, match=r"no execution profile 'pbs'; .* has big, condor,"):
+        profile_named("pbs", path)
 
 
 def test_a_local_profile_gives_its_workers_unless_the_command_line_does(tmp_path: Path) -> None:
@@ -139,7 +139,8 @@ def test_a_batch_profile_becomes_a_batch_of_its_jobs_recipe_and_requests(tmp_pat
         ({"htcondor": {"directory": "/a", "credential": "yes"}}, "credential: must be true or"),
         ({"htcondor": {"directory": "/a", "max_runtime": 0}}, "max_runtime: must be >= 1"),
         ({"flavour": "workday"}, r"profiles.condor: unknown key\(s\) \['flavour'\]"),
-        ({"backend": "slurm"}, "profiles.condor.backend: must be one of"),
+        ({"backend": "pbs"}, "profiles.condor.backend: must be one of"),
+        ({"runtime": "soon"}, "profiles.condor.runtime: 'soon' is no run time"),
     ],
 )
 def test_a_profile_that_says_what_none_can_is_refused_where_it_says_it(
