@@ -1430,6 +1430,45 @@ def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_s
         assert _over(lost, kept) is kept
 
 
+def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the batch system says a job went beyond its memory while its outcome cannot be seen yet
+    # (a shared filesystem shows it late): the loss is handed on, and the outcome is there when
+    # the coordinator gives the attempt up. It used to be taken as it was, a failure the
+    # verdict of a run that went beyond its memory
+    from types import SimpleNamespace
+
+    from k4opt.execution._tasks import TaskOutcome
+    from k4opt.execution.errors import ResourceLossError
+    from k4opt.problem.plan import stage_task
+
+    task_id = stage_task("simulation", "gamma")
+    lost = ResourceLossError("its job went beyond its memory")
+
+    def there(*given: Any) -> None:
+        raise FileExistsError("its outcome is there")
+
+    monkeypatch.setattr(_drive, "abandon", there)
+    failed = TaskOutcome(task_id, "failed", message="k4run exited with 134")
+    made = TaskOutcome(task_id, "done")
+    for written in (failed, made, UnexplainedLossError("ddsim was killed (SIGKILL)")):
+        monkeypatch.setattr(_drive, "_taken", lambda *given, w=written: (w, Observations()))
+        run = SimpleNamespace(
+            specs={task_id: SimpleNamespace(attempt="0" * 16)},
+            workspace=SimpleNamespace(root=tmp_path),
+            outcomes={task_id: "0" * 64},
+            ran={task_id: {"host": "node1"}},
+        )
+        task = SimpleNamespace(id=task_id, directory="samples/gamma/simulation")
+        taken, _ = _drive._left(run, task, lost, Observations())  # type: ignore[arg-type]
+        if written is made:
+            assert taken is made and run.outcomes  # a success stands, and is accepted
+        else:
+            assert isinstance(taken, ResourceLossError) and "beyond its memory" in str(taken)
+            assert not run.outcomes and not run.ran  # nothing of it is accepted
+
+
 @pytest.mark.parametrize(
     ("exceeded", "says"),
     [

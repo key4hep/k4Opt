@@ -645,6 +645,23 @@ def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:
     return ended
 
 
+def _taken_over(
+    run: _Run,
+    task: Task,
+    lost: ResourceLossError,
+    taken: tuple[TaskOutcome | Exception, Observations],
+) -> tuple[TaskOutcome | Exception, Observations]:
+    """What the attempt of ``task`` of ``run`` whose outcome file says ``taken`` ended with,
+    its batch system saying its job went beyond a limit (``lost``), as :func:`_over` decides:
+    the outcome it took is dropped where the limit replaces it."""
+    over = _over(lost, taken[0])
+    if over is taken[0]:
+        return taken
+    run.outcomes.pop(task.id, None)  # no outcome of the task's: the limit, as a loss is
+    run.ran.pop(task.id, None)
+    return over, Observations()
+
+
 def _over(lost: ResourceLossError, taken: TaskOutcome | Exception) -> TaskOutcome | Exception:
     """What an attempt whose job its batch system says went beyond one of its limits (``lost``)
     ended with, its outcome file saying ``taken``:
@@ -702,20 +719,19 @@ def _left(
             raise RunError(f"{task.id.label}: ran as no attempt, but its outcome is in a file")
         return _refusal_lost(ended), observed
     if isinstance(ended, Exceeded):
-        taken, seen = _taken(run, task, spec, root, directory)
-        over = _over(ended.lost, taken)
-        if over is not taken:  # no outcome of the task's: the limit, as a loss is
-            run.outcomes.pop(task.id, None)
-            run.ran.pop(task.id, None)
-            return over, Observations()
-        return taken, seen
+        return _taken_over(run, task, ended.lost, _taken(run, task, spec, root, directory))
     if isinstance(ended, Left):
         return _taken(run, task, spec, root, directory)
     if isinstance(ended, LostError):
         try:
             abandon(root, spec, ended)
         except FileExistsError:  # it ended first: what it wrote is its outcome
-            return _taken(run, task, spec, root, directory)
+            written = _taken(run, task, spec, root, directory)
+            if isinstance(ended, ResourceLossError):
+                # its batch system said the job went beyond a limit before its outcome could
+                # be seen (a shared filesystem shows it late): as with the outcome seen first
+                return _taken_over(run, task, ended, written)
+            return written
         except OSError as exc:  # lost, and not given up either: the loss stays a loss
             if isinstance(ended, UnfencedLossError):
                 return ended, observed  # the directory that could not be written, still
