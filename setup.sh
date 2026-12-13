@@ -71,8 +71,10 @@ if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
     else
         echo "🔄 Making the virtual environment 'py-venv'."
     fi
-    # Older copies of cvmfs-venv exit with 0 even when they fail: the activate script tells.
-    if ! cvmfs-venv "${_venv}" || [ ! -f "${_venv}/bin/activate" ]; then
+    # --no-update: pip and setuptools are not upgraded from the network; k4opt is built with the
+    # stack's setuptools. Older copies of cvmfs-venv exit with 0 even when they fail: the activate
+    # script tells.
+    if ! cvmfs-venv --no-update "${_venv}" || [ ! -f "${_venv}/bin/activate" ]; then
         echo "❌ Making 'py-venv' failed."
         unset _venv _stamp
         return 1
