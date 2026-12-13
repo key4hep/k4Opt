@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -556,7 +557,7 @@ def test_what_a_real_slurm_answered_is_read_in_full(
     rows, cut = jobs._queue()
     assert rows and not cut  # every job of k4opt's read in full
     assert all(row.name.startswith("k4opt.") and row.submitted for row in rows.values())
-    found = jobs._sacct([], 0.0, None)  # every job of k4opt's the accounting holds
+    found = {job: info for job, (info, _) in jobs._sacct([], 0.0, None).items()}
     allocations = {
         line.split("\x1f")[0]
         for line in answers["sacct"].splitlines()
@@ -570,3 +571,145 @@ def test_what_a_real_slurm_answered_is_read_in_full(
     assert all(info.memory for info in found.values())  # ReqMem, whatever its unit
     removed = [info for info in found.values() if info.state is JobState.REMOVED]
     assert all(info.reason == "cancelled by 0" for info in removed)
+
+
+# --- what a review found (k4Opt#221): each as it was reproduced
+
+
+def test_a_submission_found_by_its_attempt_once_it_ended_is_read_as_query_reads_it(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # sbatch made the job and its answer never came; the job ran out of memory in a step and
+    # ended before the backend looked for it by its attempt. The queue's FAILED, with no exit
+    # status and no limit, used to win over the accounting's OUT_OF_MEMORY step
+    fake.configure(calls={"sbatch": [None, "ambiguous"]}, step_oom=["gamma/simulation"])
+    jobs = manager(fake, tmp_path)
+    jobs._export_mode()
+    with pytest.raises(SchedulerError):
+        jobs.submit(request("a1", ("/bin/sh", "-c", "exit 3")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.ENDED)
+    (found,) = jobs.find(OWNER, "a1")
+    assert (found.state, found.exit_code, found.exceeded) == (JobState.ENDED, 3, "memory")
+    assert jobs.query([found.id])[found.id] == found  # one reading, whichever asks
+    # and while the accounting has not recorded it, it is ending there too
+    fake.configure(calls={"sbatch": ["ambiguous"] * 10}, accounting_delay=3600.0)
+    with pytest.raises(SchedulerError):
+        jobs.submit(request("a2", ("/bin/sh", "-c", "exit 3")))
+    assert eventually(lambda: len([j for j in fake.jobs.all() if j.state is JobState.ENDED]) == 2)
+    (ending,) = jobs.find(OWNER, "a2")
+    assert ending.state is JobState.RUNNING and "accounting has not recorded" in str(ending.reason)
+
+
+def test_the_jobs_of_a_hidden_partition_are_found_and_removed(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # squeue leaves out partitions hidden from the user's groups unless asked for all of them:
+    # their jobs were never found, and a resume said the scheduler was cleared while they ran
+    fake.configure(hidden=["gamma/simulation"])
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.RUNNING)
+    assert [info.id for info in manager(fake, tmp_path).find(OWNER)] == [job]
+    remove_owned(manager(fake, tmp_path), OWNER, Timing(poll=0.2, grace=0.5))
+    assert not fake.jobs.live()
+    assert all("--all" in call["args"] for call in fake.calls("squeue"))
+
+
+SACCT = "\x1f".join(
+    [
+        "{id}",
+        "{name}",
+        "root",
+        "{state}",
+        "{exit}",
+        "{submitted}",
+        "{submitted}",
+        "{node}",
+        "4000M",
+        "1",
+        "",
+    ]
+)
+
+
+def accounting(*lines: dict[str, str]) -> str:
+    """Lines of sacct's answer, as a real one writes them (see the fixtures above)."""
+    filled = []
+    for line in lines:
+        step = line["id"].endswith((".batch", ".extern"))
+        name = line.get("name", "batch" if step else "")
+        submitted = time.time() - float(line.get("ago", 60))  # within the manager's window
+        text = SACCT.format(
+            id=line["id"],
+            name=name,
+            state=line["state"],
+            exit=line.get("exit", "0:0"),
+            node=line.get("node", "nid001"),
+            submitted=datetime.fromtimestamp(submitted, UTC).strftime("%Y-%m-%dT%H:%M:%S"),
+        )
+        filled.append(text.replace("\x1froot\x1f", "\x1f\x1f") if step else text)
+    return "\n".join(filled) + "\n"
+
+
+def test_the_steps_of_an_id_slurm_gave_another_job_before_are_never_this_job_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # an id Slurm reused: the old job's record and the steps listed after it are its own. Its
+    # OUT_OF_MEMORY step used to be taken for the new job's, a failure read as a memory loss
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    mine, theirs = job_name(OWNER, "a1"), job_name("an-earlier-study", "b2")
+    answer = accounting(
+        {"id": "17", "name": theirs, "state": "OUT_OF_MEMORY", "exit": "0:125", "ago": 600},
+        {"id": "17.batch", "state": "OUT_OF_MEMORY", "exit": "0:125"},
+        {"id": "17", "name": mine, "state": "FAILED", "exit": "3:0"},
+        {"id": "17.batch", "state": "FAILED", "exit": "3:0"},
+    )
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answer, ""))
+    (info, complete) = jobs._sacct([], 0.0, {"17"})["17"]
+    assert complete and info.tags.attempt == "a1"
+    assert (info.state, info.exit_code, info.exceeded) == (JobState.ENDED, 3, None)
+
+
+def test_a_new_job_under_an_id_known_before_has_nothing_of_the_old_one(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    jobs = manager(fake, tmp_path)
+    stale = JobInfo("1", JobTags(OWNER, "w", "t", "old"), JobState.ENDED, exit_code=9)
+    jobs._final["1"], jobs._ending["1"] = stale, 0.0
+    jobs._ran.add("1")
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert job == "1" and "1" not in jobs._final and "1" not in jobs._ending
+    assert "1" not in jobs._ran
+    assert eventually(lambda: jobs.query([job])[job].state is JobState.RUNNING)
+    fake.jobs.shutdown()
+
+
+def test_a_limit_the_accounting_says_is_taken_at_once_and_an_unfinished_record_not_forever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a record that says the job ran out of time needs no .batch step to say it: it used to be
+    # left aside until that step came, and once the job left the queue it never did
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    name = job_name(OWNER, "a1")
+    timed_out = accounting({"id": "21", "name": name, "state": "TIMEOUT", "exit": "0:15"})
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, timed_out, ""))
+    (info, complete) = jobs._accounting(["21"])["21"]
+    assert complete and (info.state, info.exceeded) == (JobState.REMOVED, "runtime")
+    # a record that says the script ended, without its .batch step: ending for a while,
+    # whether the queue lists it or not, then as the record says it
+    failed = accounting({"id": "22", "name": name, "state": "FAILED", "exit": "0:0"})
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, failed, ""))
+    record = jobs._accounting(["22"])["22"]
+    assert record[1] is False
+    assert jobs._settled("22", None, record, 100.0).state is JobState.RUNNING  # type: ignore[union-attr]
+    assert jobs._settled("22", None, record, 100.0 + 299).state is JobState.RUNNING  # type: ignore[union-attr]
+    late = jobs._settled("22", None, record, 100.0 + 300)
+    assert late is not None and late.state is JobState.ENDED
+    # one cancelled while it waited (no node, no step): complete as it is
+    pending = accounting(
+        {"id": "23", "name": name, "state": "CANCELLED by 0", "node": "None assigned"}
+    )
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, pending, ""))
+    assert jobs._accounting(["23"])["23"][1] is True

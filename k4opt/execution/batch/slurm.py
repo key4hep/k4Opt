@@ -427,6 +427,10 @@ class SlurmJobs:
         job, cluster = match.group(1), match.group(2)
         if cluster and self._cluster is None:
             self._cluster = cluster
+        # an id Slurm gave another job before: nothing said of that one is this one's
+        self._final.pop(job, None)
+        self._ending.pop(job, None)
+        self._ran.discard(job)
         self._submitted[job] = self._submitted[f"attempt:{tags.attempt}"]
         self._tags[job] = tags
         return job
@@ -478,45 +482,26 @@ class SlurmJobs:
         if not wanted:
             return {}
         rows, _ = self._queue()
-        known: dict[str, JobInfo] = {}
-        ask: list[str] = []
+        mine: dict[str, _Row | None] = {}
         for job in wanted:
-            if job in self._final:
-                known[job] = self._final[job]
-                continue
             row = rows.get(job)
-            if row is not None and not self._same(job, row):
-                row = None  # another job under its id: not this one
-            if row is None or _word(row.state) in _FINAL:
-                ask.append(job)  # gone from the queue, or ended there: as the accounting says
-                continue
-            known[job] = self._info(row)
-        if not ask:
-            return known
+            mine[job] = row if row is not None and self._same(job, row) else None  # not another's
+        # gone from the queue, or ended there: as the accounting says
+        ask = [
+            job
+            for job, row in mine.items()
+            if job not in self._final and (row is None or _word(row.state) in _FINAL)
+        ]
         try:
-            history = self._accounting(ask)
+            history = self._accounting(ask) if ask else {}
         except SchedulerError:
-            history = {}  # what the queue said of the others stands; these as below
+            history = {}  # what the queue said of the others stands; these as it said them
         now = time.monotonic()
-        for job in ask:
-            if job in history:
-                known[job] = self._final[job] = history[job]
-                continue
-            row = rows.get(job)
-            if row is None or not self._same(job, row):
-                continue  # neither knows it: unknown, never ended
-            info = self._info(row)
-            since = self._ending.setdefault(job, now)
-            if info.exceeded is not None or now - since >= ACCOUNTING_WAIT:
-                known[job] = info  # what the queue says is all there is
-            else:  # ending, as far as k4opt can tell: what its steps did is yet to be said
-                known[job] = replace(
-                    info,
-                    state=JobState.RUNNING,
-                    exit_code=None,
-                    started=None,
-                    reason="ending: Slurm's accounting has not recorded it yet",
-                )
+        known: dict[str, JobInfo] = {}
+        for job, row in mine.items():
+            info = self._settled(job, row, history.get(job), now)
+            if info is not None:
+                known[job] = info
         return known
 
     def find(self, owner: str, attempt: str | None = None) -> list[JobInfo]:
@@ -533,20 +518,24 @@ class SlurmJobs:
             # in the queue and not ended: live, whenever they were submitted (a coordinator that
             # died long ago left them), also one ending, until the queue no longer has it
             return [self._found(row) for row in mine if _word(row.state) not in _FINAL]
-        found = {row.id: self._found(row) for row in mine if _parts(row)[1] == attempt}
+        queued = {row.id: row for row in mine if _parts(row)[1] == attempt}
         key = f"attempt:{attempt}"
         try:
             past = self._accounting_of(job_name(owner, attempt), key)
         except SchedulerError:
-            if not found:
+            if not queued:
                 raise  # in neither, as far as is known: never "no job of it"
             past = {}
-        for job, info in past.items():
-            found.setdefault(job, info)
-        for info in found.values():
-            self._submitted.setdefault(info.id, self._submitted.get(key, self._born))
-            self._tags.setdefault(info.id, info.tags)
-        return list(found.values())
+        # as query() says them: a job the queue says ended, as the accounting does
+        now, found = time.monotonic(), []
+        for job in sorted({*queued, *past}, key=int):
+            info = self._settled(job, queued.get(job), past.get(job), now)
+            if info is None:
+                continue
+            self._submitted.setdefault(job, self._submitted.get(key, self._born))
+            self._tags.setdefault(job, info.tags)
+            found.append(info)
+        return found
 
     def remove(self, ids: Collection[str]) -> None:
         wanted = sorted({job for job in ids if _JOB.fullmatch(job)}, key=int)
@@ -705,6 +694,7 @@ class SlurmJobs:
             "squeue",
             [
                 "--noheader",
+                "--all",  # also partitions hidden from, or closed to, the user's groups
                 f"--user={self._user}",
                 "--states=all",
                 f"--format={fields}",
@@ -742,17 +732,25 @@ class SlurmJobs:
             )
         return rows, cut
 
-    def _accounting(self, ids: Collection[str]) -> dict[str, JobInfo]:
-        """How the jobs ``ids`` ended, as the accounting says, for those it has recorded."""
+    def _accounting(self, ids: Collection[str]) -> dict[str, tuple[JobInfo, bool]]:
+        """What the accounting says of the jobs ``ids``, for those it has recorded
+        (:meth:`_sacct`)."""
         since = min(self._submitted.get(job, self._born) for job in ids) - HISTORY_MARGIN
         return self._sacct([f"--jobs={','.join(sorted(ids, key=int))}"], since, set(ids))
 
-    def _accounting_of(self, name: str, key: str) -> dict[str, JobInfo]:
+    def _accounting_of(self, name: str, key: str) -> dict[str, tuple[JobInfo, bool]]:
         """The jobs named ``name`` the accounting has, since the submission of ``key``."""
         since = self._submitted.get(key, self._born) - HISTORY_MARGIN
         return self._sacct([f"--name={name}"], since, None)
 
-    def _sacct(self, which: list[str], since: float, ids: set[str] | None) -> dict[str, JobInfo]:
+    def _sacct(
+        self, which: list[str], since: float, ids: set[str] | None
+    ) -> dict[str, tuple[JobInfo, bool]]:
+        """What the accounting says of each job ``which`` selects (of ``ids`` alone, if given):
+        the job as its latest record of this manager's job says it, and whether that says all
+        there is to say (:meth:`_complete`). A record's steps are those listed after it: an id
+        Slurm gave another job before, or a run of the job before it was requeued, has steps of
+        its own, never taken for this one's."""
         start = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%S")
         fields = (
             "JobIDRaw,JobName%300,User,State,ExitCode,Submit,Start,NodeList,ReqMem,AllocCPUS,MaxRSS"
@@ -773,8 +771,8 @@ class SlurmJobs:
         )
         if code != 0:
             raise SchedulerError(f"sacct failed: {_last(err, code)}")
-        jobs: dict[str, list[_Row]] = {}
-        steps: dict[str, list[tuple[str, str, int | None, str]]] = {}
+        # each record of a job, with the steps listed after it: (row, [(step, state, peak, exit)])
+        jobs: dict[str, list[tuple[_Row | None, list[tuple[str, str, int | None, str]]]]] = {}
         for line in out.splitlines():
             if not line.strip():
                 continue
@@ -787,66 +785,123 @@ class SlurmJobs:
             job, dot, step = raw.partition(".")
             if not _JOB.fullmatch(job) or (ids is not None and job not in ids):
                 continue
-            if dot:  # a step: .batch, .extern, .0: what it used, whether it ran out, how it ended
-                steps.setdefault(job, []).append((step, _word(state), size(rss, unit=""), exit_))
+            if dot:  # a step of the record above it: what it used, whether it ran out, how it ended
+                records = jobs.get(job)
+                if records:
+                    records[-1][1].append((step, _word(state), size(rss, unit=""), exit_))
                 continue
-            if user and user != self._user:
-                continue
-            if not ours(name):
+            if (user and user != self._user) or not ours(name):
+                jobs.setdefault(job, []).append((None, []))  # another's: its steps are its own
                 continue
             if name_parts(name) is None:
                 raise SchedulerError(f"sacct gave a name that cannot be read in full: {name!r}")
             code_, _, signal_ = exit_.partition(":")
             allocated = int(cpus) if cpus.strip().isdigit() else None
-            jobs.setdefault(job, []).append(
-                _Row(
-                    job,
-                    name,
-                    state.strip(),
-                    "",
-                    moment(submitted),
-                    moment(started),
-                    host.strip() or None,
-                    int(code_) if code_.strip().isdigit() else None,
-                    signal_.strip() not in ("", "0"),
-                    size(req, allocated) if req.strip() else None,
-                )
+            row = _Row(
+                job,
+                name,
+                state.strip(),
+                "",
+                moment(submitted),
+                moment(started),
+                host.strip() or None,
+                int(code_) if code_.strip().isdigit() else None,
+                signal_.strip() not in ("", "0"),
+                size(req, allocated) if req.strip() else None,
             )
-        found: dict[str, JobInfo] = {}
+            jobs.setdefault(job, []).append((row, []))
+        found: dict[str, tuple[JobInfo, bool]] = {}
+        window_of = self._submitted
         for job, records in jobs.items():
             # a reused id: not the job this manager submitted, or found, under it
-            records = [row for row in records if self._same(job, row)]
-            window = self._submitted.get(job, self._born) - HISTORY_MARGIN
-            records = [row for row in records if row.submitted is None or row.submitted >= window]
-            if not records:
+            window = window_of.get(job, self._born) - HISTORY_MARGIN
+            kept = [
+                (row, steps)
+                for row, steps in records
+                if row is not None
+                and self._same(job, row)
+                and (row.submitted is None or row.submitted >= window)
+            ]
+            if not kept:
                 continue
-            latest = max(records, key=lambda row: row.submitted or 0.0)
-            requeued = sum(1 for row in records if _word(row.state) in _REQUEUED)
-            of = steps.get(job, [])
-            peaks = [peak for step, _, peak, _ in of if step == "batch" and peak is not None]
-            oom = any(state == "OUT_OF_MEMORY" for _, state, _, _ in of)
+            latest, steps = max(kept, key=lambda record: record[0].submitted or 0.0)
+            requeued = sum(1 for row, _ in kept if _word(row.state) in _REQUEUED)
+            peaks = [peak for step, _, peak, _ in steps if step == "batch" and peak is not None]
+            oom = any(state == "OUT_OF_MEMORY" for _, state, _, _ in steps)
             row = replace(latest, peak=max(peaks) if peaks else None)
-            batch = [(state, exit_) for step, state, _, exit_ in of if step == "batch"]
-            if _word(row.state) in _FINAL and row.host not in (None, *_NO_HOST):
-                # a job that ran (given a node: one cancelled as it waited has a start time
-                # all the same, and no step) ended as its script did: what its .batch step says,
-                # once the accounting recorded that step ended (its record of the job may say
-                # it ended before it says how: an exit status of 0 it writes over a moment later)
-                ended = [exit_ for state, exit_ in batch if state in _FINAL]
-                if not ended:
-                    continue  # not recorded in full yet: what the queue says meanwhile
-                code_, _, signal_ = ended[-1].partition(":")
-                row = replace(
-                    row,
-                    exit_code=int(code_) if code_.strip().isdigit() else None,
-                    signaled=signal_.strip() not in ("", "0"),
-                )
+            complete = self._complete(row)
+            if _word(row.state) in _ENDED and row.host not in (None, *_NO_HOST):
+                # a job that ran ended as its script did: what its .batch step says, once the
+                # accounting recorded that step ended (its record of the job may say it ended
+                # before it says how: an exit status of 0 it writes over a moment later)
+                ended = [
+                    exit_ for step, state, _, exit_ in steps if step == "batch" and state in _FINAL
+                ]
+                complete = bool(ended)
+                if ended:
+                    code_, _, signal_ = ended[-1].partition(":")
+                    row = replace(
+                        row,
+                        exit_code=int(code_) if code_.strip().isdigit() else None,
+                        signaled=signal_.strip() not in ("", "0"),
+                    )
             info = self._info(row, oom=oom)
             if requeued:
                 info = replace(info, starts=max(info.starts, 1) + requeued)
-            if info.state in (JobState.ENDED, JobState.REMOVED) or requeued or ids is None:
-                found[job] = info
+            found[job] = (info, complete or bool(requeued))
         return found
+
+    @staticmethod
+    def _complete(row: _Row) -> bool:
+        """Whether the accounting's record ``row`` says all there is to say of how its job
+        ended: one Slurm ended (a run time, a memory, a cancellation, a node: the record's own
+        word), or one that never ran; one whose script ended is complete once its .batch step is
+        recorded (:meth:`_sacct`). One that is still queued or running says nothing yet."""
+        word = _word(row.state)
+        return word in _REMOVED or (word in _ENDED and row.host in (None, *_NO_HOST))
+
+    def _settled(
+        self,
+        job: str,
+        row: _Row | None,
+        record: tuple[JobInfo, bool] | None,
+        now: float,
+    ) -> JobInfo | None:
+        """What became of ``job``, from the queue's ``row`` and the accounting's ``record`` of
+        it (either ``None`` where it has none): as the queue says while it is queued or running
+        there; once it ended, as the accounting says once it recorded all of it (kept: final);
+        meanwhile as ending, for :data:`ACCOUNTING_WAIT` at most from when it was first seen
+        ended, whether the queue still lists it or not, then as what was said of it (a limit the
+        queue says it went beyond, at once). ``None``: neither says it ended, nor lists it in
+        the queue (unknown, never ended)."""
+        if job in self._final:
+            return self._final[job]
+        if row is not None and _word(row.state) not in _FINAL:
+            return self._info(row)
+        if record is not None and record[1]:
+            info = record[0]
+            if info.state in (JobState.ENDED, JobState.REMOVED):
+                self._final[job] = info
+            return info
+        if row is not None:
+            said = self._info(row)
+            if said.exceeded is not None:
+                return said  # the queue's own word on a limit: nothing more to wait for
+        elif record is not None and record[0].state in (JobState.ENDED, JobState.REMOVED):
+            said = record[0]  # gone from the queue; the accounting's record of it is not whole
+        else:
+            return None
+        since = self._ending.setdefault(job, now)
+        if now - since >= ACCOUNTING_WAIT:
+            return said
+        return replace(
+            said,
+            state=JobState.RUNNING,
+            exit_code=None,
+            started=None,
+            exceeded=None,
+            reason="ending: Slurm's accounting has not recorded it yet",
+        )
 
     def _same(self, job: str, row: _Row) -> bool:
         """Whether ``row`` is the job this manager knows under ``job``, if it knows one."""

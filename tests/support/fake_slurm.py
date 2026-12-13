@@ -28,7 +28,8 @@ environment it was given). What they do besides is said by ``ROOT/config.json``
   while the job itself completed or failed (as Slurm says it for a program its cgroup killed);
 * ``requeued``: task labels whose job the accounting lists once more, as requeued, before;
 * ``truncate``: names are cut to so many characters; ``malformed``: the queue says a line of
-  k4opt's it cannot read;
+  k4opt's it cannot read; ``hidden``: task labels whose jobs run in a hidden partition, which
+  the queue lists only when asked for all partitions (``--all``);
 * ``unrelated``: other jobs, in the queue and the accounting (``id``, ``user``, ``name``,
   ``state``, ``submitted`` seconds ago), which ``scancel`` records if it is ever asked to cancel
   one.
@@ -68,6 +69,7 @@ DEFAULTS: dict[str, Any] = {
     "requeued": [],
     "truncate": None,
     "malformed": False,
+    "hidden": [],
     "unrelated": [],
 }
 
@@ -351,12 +353,15 @@ class _Command:
         options, _ = _options(self.args)
         user = options.get("user")
         every = options.get("states") == "all"
+        hidden = set(self.config["hidden"]) if "all" not in options else set()
         live = ("PENDING", "RUNNING", "REQUEUED", "COMPLETING", "CONFIGURING")
         specs = options["format"].split("\x1f")
         age = self.config["min_job_age"]
         for row in self._rows():
             if user is not None and row["user"] != user:
                 continue
+            if row["task"] in hidden:
+                continue  # a hidden partition's: not listed without --all
             if row["state"].split()[0] not in live:
                 if not every:
                     continue
