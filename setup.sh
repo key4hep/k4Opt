@@ -24,9 +24,10 @@ if declare -F deactivate > /dev/null; then
 fi
 
 if [ -z "${KEY4HEP_STACK:-}" ]; then
-    # The stack's own setup only advertises its other variants: its output is shown when it fails.
+    # The stack's own setup only advertises its other variants: its output is shown when it fails,
+    # which KEY4HEP_STACK tells (|| true: under set -e, as in CI, the shell would end first).
     _stack_log="$(mktemp)"
-    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}"
+    source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}" || true
     [ -n "${KEY4HEP_STACK:-}" ] || cat "${_stack_log}"
     rm -f "${_stack_log}"
     unset _stack_log
@@ -54,8 +55,8 @@ fi
 # stamped into it, and it is made again (it holds only what this script installs) when either
 # differs: a container mounting this checkout elsewhere, another stack or weekday's build.
 _venv="${K4OPT_REPO}/py-venv"
-if ! _stamp="${_venv} $(command -v python3) $(python3 -c 'import platform
-print(platform.python_version())' 2>/dev/null)"; then
+_stamp="${_venv} $(command -v python3)"
+if ! _stamp+=" $(python3 -c 'import platform; print(platform.python_version())' 2>/dev/null)"; then
     echo "❌ $(command -v python3) does not run with the Key4hep stack: another Python environment"
     echo "   (conda?) is active. Source setup.sh in a new shell without it."
     unset _venv _stamp
@@ -68,18 +69,15 @@ if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
     else
         echo "🔄 Making the virtual environment 'py-venv'."
     fi
-    # Older copies of cvmfs-venv exit with 0 even when they fail: what it leaves tells. Its
-    # output is shown only then.
-    _log="$(mktemp)"
-    cvmfs-venv "${_venv}" > "${_log}" 2>&1
-    [ -f "${_venv}/bin/activate" ] || cat "${_log}"
-    rm -f "${_log}"
-    unset _log
-    if [ ! -f "${_venv}/bin/activate" ]; then
+    # cvmfs-venv's output is shown only when it fails. Older copies exit with 0 even then, so the
+    # activate script it leaves is checked too.
+    if ! _log="$(cvmfs-venv "${_venv}" 2>&1)" || [ ! -f "${_venv}/bin/activate" ]; then
+        echo "${_log}"
         echo "❌ Making 'py-venv' failed."
-        unset _venv _stamp
+        unset _log _venv _stamp
         return 1
     fi
+    unset _log
     echo "${_stamp}" > "${_venv}/made-for"
 fi
 unset _stamp
@@ -94,10 +92,9 @@ unset _venv
 # filesystems: files are copied. k4opt is built with the stack's setuptools, whose plugins (pbr)
 # warn about their own deprecations at every build: PYTHONWARNINGS keeps those out of the
 # terminal, errors still show.
-export UV_LINK_MODE=copy
-uv pip install --quiet --no-deps -r "${K4OPT_REPO}/requirements.txt" || return 1
-PYTHONWARNINGS=ignore uv pip install --quiet --no-build-isolation --no-deps -e "${K4OPT_REPO}" \
-    || return 1
+uv pip install --quiet --link-mode=copy --no-deps -r "${K4OPT_REPO}/requirements.txt" || return 1
+PYTHONWARNINGS=ignore uv pip install --quiet --link-mode=copy --no-build-isolation --no-deps \
+    -e "${K4OPT_REPO}" || return 1
 
 # (Re)install the git hook on every run (not in CI, where nobody commits): the hook records the
 # interpreter that installed it, so a hook created under a different stack or venv goes stale.
