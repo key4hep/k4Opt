@@ -96,15 +96,17 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
         # interrupted grid point is not tried again, so the inner study would select among fewer)
         assert main([*command, "--workers", "1"], stdout=out, stderr=err) == 1
     first = out.getvalue()
-    assert first.splitlines()[:2] == [
-        f"grid of level 1: {TUNING} points: ecal_mip_threshold 0.1, 0.5, 2.0",
-        "For each ECAL cell size (1 trial of optuna, seed 42):",
+    said = [" ".join(line.split()) for line in first.splitlines()]
+    assert said[said.index("Search") + 1 : said.index("Search") + 3] == [
+        "for each ECAL cell size (1 trial of optuna, seed 42)",
+        f"├── tune Pandora ECAL hit threshold (grid of {TUNING} points)",
     ], first
-    assert "simulation 2 · reconstruction 4 · pi0 4 · readout 1" in first, first
+    assert any(line.startswith("Pandora ECAL hit threshold 0.1 · 0.5 · 2 →") for line in said)
+    assert f"simulation 2× ({2 * EVENTS} events) · reconstruction 4× · pi0 4× · readout 1×" in said
     assert "--resume" in err.getvalue()
     # the grid goes on from where it was, within the same inner study
     resumed = optimize(study, output, "--trials", "1", "--resume", "--workers", "4")
-    assert "For each" not in resumed, resumed
+    assert "\nSearch\n" not in resumed, resumed
     optimize(study, output, "--trials", "2", "--resume", "--workers", "4")
     results = load_results(output)
     assert len(results.trials) == 2
