@@ -27,6 +27,8 @@ environment it was given). What they do besides is said by ``ROOT/config.json``
 * ``step_oom``: task labels whose job's ``.batch`` step the accounting says ran out of memory,
   while the job itself completed or failed (as Slurm says it for a program its cgroup killed);
 * ``requeued``: task labels whose job the accounting lists once more, as requeued, before;
+* ``states``: by task label, the state the queue says a live job of it is in (``SPECIAL_EXIT``:
+  requeued and held by the site's RequeueExitHold), and its pending reason (``reasons``);
 * ``truncate``: names are cut to so many characters; ``malformed``: the queue says a line of
   k4opt's it cannot read; ``hidden``: task labels whose jobs run in a hidden partition, which
   the queue lists only when asked for all partitions (``--all``);
@@ -70,6 +72,8 @@ DEFAULTS: dict[str, Any] = {
     "truncate": None,
     "malformed": False,
     "hidden": [],
+    "states": {},
+    "reasons": {},
     "unrelated": [],
 }
 
@@ -304,6 +308,10 @@ class _Command:
             else:
                 word = {"runtime": "TIMEOUT", "memory": "OUT_OF_MEMORY"}.get(info.exceeded or "")
                 word, reason = word or f"CANCELLED by {os.getuid()}", "None"
+            if word in ("PENDING", "RUNNING") and task in self.config["states"]:
+                word = self.config["states"][task]
+            if word == "PENDING" and task in self.config["reasons"]:
+                reason = self.config["reasons"][task]
             name = kept["name"]
             if self.config["truncate"]:
                 name = name[: self.config["truncate"]]
@@ -320,7 +328,9 @@ class _Command:
                     "name": name,
                     "comment": "",
                     "task": task,
-                    "ended": ended_at if word not in ("PENDING", "RUNNING", "REQUEUED") else None,
+                    "ended": ended_at
+                    if word not in ("PENDING", "RUNNING", "REQUEUED", "SPECIAL_EXIT")
+                    else None,
                     "exit": "0:9"
                     if exit_code is None and word == "FAILED"
                     else f"{exit_code or 0}:0",
@@ -354,7 +364,7 @@ class _Command:
         user = options.get("user")
         every = options.get("states") == "all"
         hidden = set(self.config["hidden"]) if "all" not in options else set()
-        live = ("PENDING", "RUNNING", "REQUEUED", "COMPLETING", "CONFIGURING")
+        live = ("PENDING", "RUNNING", "REQUEUED", "COMPLETING", "CONFIGURING", "SPECIAL_EXIT")
         specs = options["format"].split("\x1f")
         age = self.config["min_job_age"]
         for row in self._rows():

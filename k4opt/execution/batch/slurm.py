@@ -113,9 +113,12 @@ _OPTIONS = ("account", "partition", "qos", "constraint", "licenses", "reservatio
 _LIVE = {"PENDING": JobState.QUEUED, "CONFIGURING": JobState.QUEUED, "RUNNING": JobState.RUNNING}
 _STILL = {"SUSPENDED", "STOPPED", "RESIZING", "SIGNALING"}  # started, not ended: running
 _ENDING = {"COMPLETING", "STAGE_OUT"}  # its command ended, its job not yet: running, not final
-_REQUEUED = {"REQUEUED", "REQUEUE_HOLD", "REQUEUE_FED"}
+# started again by Slurm; SPECIAL_EXIT is one requeued and held until released (a site's
+# RequeueExitHold), never an end
+_REQUEUED = {"REQUEUED", "REQUEUE_HOLD", "REQUEUE_FED", "SPECIAL_EXIT"}
+_REQUEUE_HELD = {"REQUEUE_HOLD", "SPECIAL_EXIT"}
 _HELD = {"RESV_DEL_HOLD"}
-_ENDED = {"COMPLETED", "FAILED", "SPECIAL_EXIT"}
+_ENDED = {"COMPLETED", "FAILED"}
 _REMOVED = {
     "CANCELLED": "cancelled",
     "NODE_FAIL": "its node failed",
@@ -132,7 +135,6 @@ _NO_HOST = ("None assigned", "(null)", "")  # what Slurm says of the node of a j
 NEVER_STARTS = (
     "PartitionTimeLimit",
     "PartitionConfig",
-    "PartitionNodeLimit",
     "QOSMaxWallDurationPerJobLimit",
     "AssocMaxWallDurationPerJobLimit",
     "QOSMaxMemoryPerJob",
@@ -143,7 +145,8 @@ NEVER_STARTS = (
     "MaxMemPerLimit",
 )
 """Reasons of a pending job that Slurm will never start as it is: held, so that it is removed
-and said, never waited for."""
+and said, never waited for. A reason that may pass by itself is none of them (PartitionNodeLimit
+also says the nodes it needs are down or drained, for a while): such a job waits, as any does."""
 
 _REFUSED = (
     "Invalid account",
@@ -382,6 +385,8 @@ class SlurmJobs:
         cluster = self._cluster or self._recorded
         if cluster:
             where["cluster"] = cluster
+        if self.settings.commands:  # a profile's own: no shell's PATH may find them again
+            where["commands"] = self.settings.commands
         return where
 
     @property
@@ -427,12 +432,8 @@ class SlurmJobs:
         job, cluster = match.group(1), match.group(2)
         if cluster and self._cluster is None:
             self._cluster = cluster
-        # an id Slurm gave another job before: nothing said of that one is this one's
-        self._final.pop(job, None)
-        self._ending.pop(job, None)
-        self._ran.discard(job)
+        self._register(job, tags.owner, tags.attempt, tags, fresh=True)
         self._submitted[job] = self._submitted[f"attempt:{tags.attempt}"]
-        self._tags[job] = tags
         return job
 
     def options(self, request: JobRequest, *, test: bool = False) -> list[str]:
@@ -516,11 +517,18 @@ class SlurmJobs:
         mine = [row for row in rows.values() if _parts(row)[0] == owner]
         if attempt is None:
             # in the queue and not ended: live, whenever they were submitted (a coordinator that
-            # died long ago left them), also one ending, until the queue no longer has it
-            return [self._found(row) for row in mine if _word(row.state) not in _FINAL]
+            # died long ago left them), also one ending, until the queue no longer has it. The
+            # queue's name is what the job under each id is now
+            live = [row for row in mine if _word(row.state) not in _FINAL]
+            for row in live:
+                self._register(row.id, *_parts(row))
+            return [self._info(row) for row in live]
         queued = {row.id: row for row in mine if _parts(row)[1] == attempt}
         key = f"attempt:{attempt}"
+        for job in queued:
+            self._register(job, owner, attempt)
         try:
+            # by its name: the accounting's records of this attempt, whatever was known
             past = self._accounting_of(job_name(owner, attempt), key)
         except SchedulerError:
             if not queued:
@@ -529,11 +537,11 @@ class SlurmJobs:
         # as query() says them: a job the queue says ended, as the accounting does
         now, found = time.monotonic(), []
         for job in sorted({*queued, *past}, key=int):
+            self._register(job, owner, attempt)
             info = self._settled(job, queued.get(job), past.get(job), now)
             if info is None:
                 continue
             self._submitted.setdefault(job, self._submitted.get(key, self._born))
-            self._tags.setdefault(job, info.tags)
             found.append(info)
         return found
 
@@ -819,7 +827,7 @@ class SlurmJobs:
                 (row, steps)
                 for row, steps in records
                 if row is not None
-                and self._same(job, row)
+                and (ids is None or self._same(job, row))  # by name: of that name, whatever id
                 and (row.submitted is None or row.submitted >= window)
             ]
             if not kept:
@@ -911,10 +919,31 @@ class SlurmJobs:
         known = self._tags.get(job)
         return known is None or (known.owner, known.attempt) == parts
 
-    def _found(self, row: _Row) -> JobInfo:
-        info = self._info(row)
-        self._tags.setdefault(info.id, info.tags)
-        return info
+    def _register(
+        self,
+        job: str,
+        owner: str,
+        attempt: str,
+        tags: JobTags | None = None,
+        *,
+        fresh: bool = False,
+    ) -> None:
+        """Know ``job`` as the job of ``attempt`` of ``owner`` (with ``tags``, where all of
+        them are known): submitted under that id just now (``fresh``), or found by that name. An
+        id known as another job's before, or given by a submission, is one Slurm reused:
+        nothing said of that job (its end, its starts, its wait for the accounting, when it was
+        submitted) is this one's."""
+        known = self._tags.get(job)
+        if fresh or (known is not None and (known.owner, known.attempt) != (owner, attempt)):
+            self._final.pop(job, None)
+            self._ending.pop(job, None)
+            self._ran.discard(job)
+            self._submitted.pop(job, None)
+            known = None
+        if tags is not None:
+            self._tags[job] = tags
+        elif known is None:
+            self._tags[job] = JobTags(owner, "", "", attempt)
 
     def _info(self, row: _Row, *, oom: bool = False) -> JobInfo:
         """The job ``row`` describes, as k4opt reads a job's state."""
@@ -953,7 +982,7 @@ class SlurmJobs:
             reason = "ending"
         elif word in _REQUEUED:
             state, starts, started = JobState.QUEUED, 2, None
-            if word == "REQUEUE_HOLD":
+            if word in _REQUEUE_HELD:
                 state, reason = JobState.HELD, "held after Slurm started it again"
         elif word in _HELD:
             state, reason, started = JobState.HELD, row.state.lower(), None
@@ -1164,9 +1193,10 @@ def _described(settings: Mapping[str, Any]) -> list[tuple[str, str, str]]:
 def _by_hand(where: Mapping[str, str], owner: str) -> str:
     cluster = f" -M {where['cluster']}" if where.get("cluster") else ""
     user = where.get("user", "$USER")
+    bin_ = f"{where['commands']}/" if where.get("commands") else ""
     return (
-        f"; to see them: squeue{cluster} -u {user} -h -o '%i %j' | grep ' {PREFIX}.{owner}.', "
-        f"then scancel{cluster} the ids it lists"
+        f"; to see them: {bin_}squeue{cluster} -u {user} -h -o '%i %j' | grep "
+        f"' {PREFIX}.{owner}.', then {bin_}scancel{cluster} the ids it lists"
     )
 
 
@@ -1200,7 +1230,8 @@ def _from_where(where: Mapping[str, str]) -> SlurmJobs:
             "or resume the study"
         )
     directory = Path(os.path.expanduser("~/.cache/k4opt/slurm"))
-    return SlurmJobs(SlurmSettings(directory), cluster=where.get("cluster"))
+    settings = SlurmSettings(directory, commands=where.get("commands"))
+    return SlurmJobs(settings, cluster=where.get("cluster"))
 
 
 register_manager("slurm", _from_where)

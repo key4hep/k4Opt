@@ -169,7 +169,9 @@ def test_a_study_whose_coordinator_was_killed_resumes_with_no_slurm_job_left_beh
     left = {job.id for job in slurm.jobs.live()}
     assert left  # jobs no coordinator watches any more
     (kept,) = json.loads((output / SCHEDULERS_NAME).read_text())["schedulers"]
-    assert kept["where"] == {"kind": "slurm", "user": slurm.user, "cluster": "fakecluster"}
+    assert kept["where"] == {
+        "kind": "slurm", "user": slurm.user, "cluster": "fakecluster", "commands": str(slurm.bin),
+    }  # fmt: skip
     assert kept["state"] == "active"
     (output / ".lock").unlink()  # a person's word that nothing works on the study any more
     slurm.configure(faults={})

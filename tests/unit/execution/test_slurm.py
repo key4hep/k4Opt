@@ -154,6 +154,7 @@ def row(state: str, reason: str = "None", started: float | None = 100.0, **more:
         ("PENDING", "Priority", JobState.QUEUED, None),
         ("PENDING", "JobHeldAdmin", JobState.HELD, None),
         ("PENDING", "QOSMaxWallDurationPerJobLimit", JobState.HELD, None),
+        ("PENDING", "PartitionNodeLimit", JobState.QUEUED, None),  # its nodes down: it waits
         ("CONFIGURING", "None", JobState.QUEUED, None),
         ("RUNNING", "None", JobState.RUNNING, None),
         ("SUSPENDED", "None", JobState.RUNNING, None),
@@ -168,6 +169,7 @@ def row(state: str, reason: str = "None", started: float | None = 100.0, **more:
         ("BOOT_FAIL", "None", JobState.REMOVED, None),
         ("REQUEUED", "None", JobState.QUEUED, None),
         ("REQUEUE_HOLD", "None", JobState.HELD, None),
+        ("SPECIAL_EXIT", "None", JobState.HELD, None),  # requeued and held: no end
     ],
 )
 def test_each_state_of_slurm_is_read_as_k4opt_reads_a_job(
@@ -176,7 +178,7 @@ def test_each_state_of_slurm_is_read_as_k4opt_reads_a_job(
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     info = jobs._info(row(state, reason, exit_code=3))
     assert (info.state, info.exceeded) == (expected, exceeded)
-    if state.startswith("REQUEUE"):
+    if state.startswith("REQUEUE") or state == "SPECIAL_EXIT":
         assert info.starts == 2  # started again by Slurm: the backend runs a new attempt
     if state == "COMPLETING":
         assert info.started is None  # ending: no task's limit is enforced on it now
@@ -350,10 +352,10 @@ def test_live_jobs_of_an_owner_are_found_however_long_ago_they_were_submitted(
         ]
     )
     where = jobs.where
-    assert where == {"kind": "slurm", "user": fake.user, "cluster": "fakecluster"}
-    for later in (manager(fake, tmp_path), manager_for(where)):
-        if isinstance(later, SlurmJobs):
-            later.settings = SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=20.0)
+    assert where == {
+        "kind": "slurm", "user": fake.user, "cluster": "fakecluster", "commands": str(fake.bin),
+    }  # fmt: skip
+    for later in (manager(fake, tmp_path), manager_for(where)):  # the latter, as a resume makes it
         found = later.find(OWNER)
         assert [info.id for info in found] == [job] and found[0].state is JobState.RUNNING
     remove_owned(manager(fake, tmp_path), OWNER, Timing(poll=0.2, grace=0.5))
@@ -713,3 +715,82 @@ def test_a_limit_the_accounting_says_is_taken_at_once_and_an_unfinished_record_n
     )
     monkeypatch.setattr(jobs, "_run", lambda program, args: (0, pending, ""))
     assert jobs._accounting(["23"])["23"][1] is True
+
+
+# --- what a second review found (k4Opt#221)
+
+
+def test_a_job_slurm_requeued_and_held_is_found_and_removed_never_taken_for_ended(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # SPECIAL_EXIT: requeued and held until someone releases it (a site's RequeueExitHold). Read
+    # as an end, it was left out of the owner's live jobs, never cancelled, and could be
+    # released and run long after the study said its jobs were gone
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.RUNNING)
+    fake.configure(states={"gamma/simulation": "SPECIAL_EXIT"})
+    (found,) = manager(fake, tmp_path).find(OWNER)
+    assert (found.id, found.state, found.starts) == (job, JobState.HELD, 2)
+    remove_owned(manager(fake, tmp_path), OWNER, Timing(poll=0.2, grace=0.5))
+    assert not fake.jobs.live() and [call["args"][-1] for call in fake.calls("scancel")] == [job]
+
+
+def test_a_job_whose_nodes_are_down_for_a_while_waits_for_them(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # PartitionNodeLimit also says the nodes a job needs are down or drained: it used to be held
+    # and removed, a study's first check failing, or its retries spent, through a maintenance
+    fake.configure(faults={"gamma/simulation": [{"delay": 60.0}]})
+    fake.configure(reasons={"gamma/simulation": "PartitionNodeLimit"})
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1"))
+    assert eventually(lambda: jobs.query([job]).get(job) is not None)
+    assert jobs.query([job])[job].state is JobState.QUEUED
+    fake.jobs.shutdown()
+
+
+def test_a_job_found_by_its_attempt_under_a_reused_id_has_nothing_of_the_old_job(
+    tmp_path: Path, fake: FakeSlurm
+) -> None:
+    # Slurm gave a new job the id of one this manager knew ended; the new one's submission had
+    # no answer, so it is found by its attempt. The old job's end, tags and starts were taken
+    # for it, the owner's search named it the old attempt's, and it could not be cancelled
+    fake.configure(calls={"sbatch": [None, "ambiguous"]})
+    jobs = manager(fake, tmp_path)
+    jobs._export_mode()
+    old = JobInfo("1", JobTags(OWNER, "w", "t", "old"), JobState.ENDED, exit_code=9)
+    jobs._final["1"], jobs._tags["1"] = old, old.tags
+    jobs._ran.add("1")
+    with pytest.raises(SchedulerError):
+        jobs.submit(request("a1", ("/bin/sleep", "60")))
+    assert eventually(lambda: fake.jobs.all()[0].state is JobState.RUNNING)
+    (found,) = jobs.find(OWNER, "a1")
+    assert (found.id, found.tags.attempt, found.state, found.exit_code) == (
+        "1",
+        "a1",
+        JobState.RUNNING,
+        None,
+    )
+    (live,) = jobs.find(OWNER)
+    assert live.tags.attempt == "a1"
+    jobs.remove(["1"])
+    assert eventually(lambda: not fake.jobs.live())
+
+
+def test_slurm_s_commands_a_profile_names_are_where_a_resume_finds_them(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Slurm reached through slurm: {commands: ...} alone, off every PATH: the manager a resume
+    # makes of where the study's jobs are (schedulers.json) used to look for them on its PATH
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv(slurm_module.CLIENT, raising=False)
+    jobs = manager(fake, tmp_path)
+    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    where = jobs.where
+    assert where["commands"] == str(fake.bin)
+    again = manager_for(json.loads(json.dumps(where)))
+    assert [info.id for info in again.find(OWNER)] == [job]
+    assert f"{fake.bin}/scancel" in slurm_module._by_hand(where, OWNER)
+    remove_owned(again, OWNER, Timing(poll=0.2, grace=0.5))
+    assert not fake.jobs.live()

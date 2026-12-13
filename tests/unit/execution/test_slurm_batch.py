@@ -88,7 +88,9 @@ def test_a_candidate_whose_tasks_ran_as_slurm_jobs_has_the_record_of_one_a_worke
     summary = json.loads(there.summary_path.read_text())
     execution = summary["environment"]["observed"]["execution"]
     assert (execution["backend"], execution["jobs"]) == ("batch", "slurm")
-    assert execution["where"] == {"kind": "slurm", "user": slurm.user, "cluster": "fakecluster"}
+    assert execution["where"] == {
+        "kind": "slurm", "user": slurm.user, "cluster": "fakecluster", "commands": str(slurm.bin),
+    }  # fmt: skip
     # every task that writes ran as a Slurm job, and the preflight before them
     submitted = [call for call in slurm.calls("sbatch") if "--parsable" in call["args"]]
     ran = [task for task in there.candidate.plan.tasks if task.directory is not None]
