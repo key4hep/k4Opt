@@ -17,14 +17,14 @@ pyyaml==6.0.4
 # The default strategy of k4opt optimize, Optuna's TPE sampler. Its dependencies (numpy, PyYAML,
 # packaging, tqdm, colorlog) come from the Key4hep stack.
 optuna==5.1.0
-# pytest and coverage, pinned like the rest rather than taken from the nightly, which has shipped
-# an unusable pytest and a pytest-cov older than pyproject.toml asks for. pytest's other
-# dependencies (packaging, Pygments) come from the Key4hep stack.
+# pytest and pytest-cov, pinned like the rest rather than taken from the nightly, which has shipped
+# an unusable pytest and a pytest-cov older than pyproject.toml asks for. Their other dependencies
+# (packaging, Pygments) come from the Key4hep stack, and so does coverage: installed here it adds
+# a .pth file to the venv, which k4opt refuses to take to a batch system's machines.
 pytest==9.2.0
 pluggy==1.7.0
 iniconfig==2.3.1
 pytest-cov==7.1.0
-coverage==7.17.0
 # The tests run on every available core: python -m pytest -p xdist -n auto (plugins are named,
 # not autoloaded, see pyproject.toml), with execnet, which xdist starts its workers with.
 pytest-xdist==3.8.0

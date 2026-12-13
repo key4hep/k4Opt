@@ -55,13 +55,15 @@ fi
 # stamped into it, and it is made again (it holds only what this script installs) when either
 # differs: a container mounting this checkout elsewhere, another stack or weekday's build.
 _venv="${K4OPT_REPO}/py-venv"
-_stamp="${_venv} $(command -v python3)"
+_python="$(command -v python3 || echo python3)"
+_stamp="${_venv} ${_python}"
 if ! _stamp+=" $(python3 -c 'import platform; print(platform.python_version())' 2>/dev/null)"; then
-    echo "❌ $(command -v python3) does not run with the Key4hep stack: another Python environment"
+    echo "❌ ${_python} does not run with the Key4hep stack: another Python environment"
     echo "   (conda?) is active. Source setup.sh in a new shell without it."
-    unset _venv _stamp
+    unset _venv _python _stamp
     return 1
 fi
+unset _python
 if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
     if [ -d "${_venv}" ]; then
         echo "🔄 'py-venv' was made for another path or Key4hep stack. Making it again."
@@ -69,15 +71,12 @@ if [ "$(cat "${_venv}/made-for" 2>/dev/null)" != "${_stamp}" ]; then
     else
         echo "🔄 Making the virtual environment 'py-venv'."
     fi
-    # cvmfs-venv's output is shown only when it fails. Older copies exit with 0 even then, so the
-    # activate script it leaves is checked too.
-    if ! _log="$(cvmfs-venv "${_venv}" 2>&1)" || [ ! -f "${_venv}/bin/activate" ]; then
-        echo "${_log}"
+    # Older copies of cvmfs-venv exit with 0 even when they fail: the activate script tells.
+    if ! cvmfs-venv "${_venv}" || [ ! -f "${_venv}/bin/activate" ]; then
         echo "❌ Making 'py-venv' failed."
-        unset _log _venv _stamp
+        unset _venv _stamp
         return 1
     fi
-    unset _log
     echo "${_stamp}" > "${_venv}/made-for"
 fi
 unset _stamp
