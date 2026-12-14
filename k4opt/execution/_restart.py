@@ -19,7 +19,6 @@ whose launcher is given neither, has neither.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -27,7 +26,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from k4opt.execution._placement import LAUNCH
-from k4opt.execution.batch.htcondor import CLIENT_SETTINGS, client_settings
+from k4opt.execution.batch import kinds, scheduler_for
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile, ProfileError
 from k4opt.software.recipe import RECIPE_FAILED, launcher
@@ -69,10 +68,13 @@ def command(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> l
     was settled, which the command reads in place of settling it again."""
     recipe = profile.recipe.write(profile.directory)
     kept = [f"{name}={os.environ[name]}" for name in TERMINAL if name in os.environ]
-    # which HTCondor the coordinator's client talks to: as this shell's, for its helper alone
-    client = client_settings()
-    if client:
-        kept.append(f"{CLIENT_SETTINGS}={json.dumps(client, sort_keys=True)}")
+    # which batch systems the coordinator's clients talk to: as this shell's, for those clients
+    # alone (no job is given them, and they are never compared). Of every kind, not only the
+    # profile's: a resume removes first the jobs its study left on another (schedulers.json)
+    clients: dict[str, str] = {}
+    for kind in kinds():
+        clients |= scheduler_for(kind).client()
+    kept += [f"{name}={value}" for name, value in sorted(clients.items())]
     assigned = [f"{UNDER}={profile.recipe.sha256}", f"{LAUNCH}={launch}", *kept]
     return launcher(recipe, cwd, [ENV, *assigned, PYTHON, "-P", "-m", "k4opt", *argv])
 

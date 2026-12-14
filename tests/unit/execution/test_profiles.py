@@ -69,18 +69,18 @@ def test_the_profiles_file_is_the_one_named_then_the_user_s_configuration(
 
 
 def test_local_is_always_there_and_no_file_defines_it(tmp_path: Path) -> None:
-    assert list(load_profiles(tmp_path / "none.yaml")) == ["local", "condor"]
+    assert list(load_profiles(tmp_path / "none.yaml")) == ["local", "condor", "slurm"]
     assert resolve(None, path=tmp_path / "none.yaml") == "inline"
     assert resolve("local", workers=4, path=tmp_path / "none.yaml") == 4
     assert resolve(None, default=1, path=tmp_path / "none.yaml") == 1
     path = written(tmp_path, {"local": {"backend": "local"}})
     with pytest.raises(ProfileError, match="'local' is this machine, always"):
         load_profiles(path)
-    with pytest.raises(ProfileError, match=r"no execution profile 'slurm'; there is no .*none"):
-        profile_named("slurm", tmp_path / "none.yaml")
+    with pytest.raises(ProfileError, match=r"no execution profile 'pbs'; there is no .*none"):
+        profile_named("pbs", tmp_path / "none.yaml")
     path = written(tmp_path, {"big": {"backend": "local", "workers": 32}})
-    with pytest.raises(ProfileError, match=r"no execution profile 'slurm'; .* has big, condor,"):
-        profile_named("slurm", path)
+    with pytest.raises(ProfileError, match=r"no execution profile 'pbs'; .* has big, condor,"):
+        profile_named("pbs", path)
 
 
 def test_a_local_profile_gives_its_workers_unless_the_command_line_does(tmp_path: Path) -> None:
@@ -139,7 +139,9 @@ def test_a_batch_profile_becomes_a_batch_of_its_jobs_recipe_and_requests(tmp_pat
         ({"htcondor": {"directory": "/a", "credential": "yes"}}, "credential: must be true or"),
         ({"htcondor": {"directory": "/a", "max_runtime": 0}}, "max_runtime: must be >= 1"),
         ({"flavour": "workday"}, r"profiles.condor: unknown key\(s\) \['flavour'\]"),
-        ({"backend": "slurm"}, "profiles.condor.backend: must be one of"),
+        ({"backend": "pbs"}, "profiles.condor.backend: must be one of"),
+        ({"slurm": {"qos": "shared"}}, "profiles.condor.slurm: is for a slurm profile"),
+        ({"runtime": "soon"}, "profiles.condor.runtime: 'soon' is no run time"),
     ],
 )
 def test_a_profile_that_says_what_none_can_is_refused_where_it_says_it(
@@ -149,6 +151,17 @@ def test_a_profile_that_says_what_none_can_is_refused_where_it_says_it(
     with pytest.raises(ProfileError, match=message) as raised:
         load_profiles(path)
     assert str(raised.value).startswith(f"{path}: ")
+
+
+def test_a_yaml_boolean_is_no_slurm_setting(tmp_path: Path) -> None:
+    # account: yes read as True: it used to become the account "True", never refused
+    slurm = {"backend": "slurm", "environment": CONDOR["environment"], "runtime": "1h"}
+    for value in (True, False):
+        path = written(tmp_path, {"perlmutter": slurm | {"slurm": {"account": value}}})
+        with pytest.raises(ProfileError, match=r"slurm.account: must be a non-empty string"):
+            load_profiles(path)
+    path = written(tmp_path, {"perlmutter": slurm | {"slurm": {"account": 1234}}})
+    load_profiles(path)  # an account named by a number is one
 
 
 def test_a_file_that_is_no_profiles_file_says_so(tmp_path: Path) -> None:
@@ -378,3 +391,32 @@ def test_the_restarted_coordinator_talks_to_the_htcondor_its_shell_named(
     assert htcondor._environment()["CONDOR_CONFIG"] == "/afs/cern.ch/my/condor_config"
     told = {htcondor.CLIENT_SETTINGS: json.dumps(settings), "MARKER": "made"}
     assert compared_variables(told) == {"MARKER": "made"}
+
+
+def test_the_restarted_coordinator_still_reaches_the_slurm_a_study_left_jobs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a study started on Slurm (its commands from a module, a site's SLURM_CONF) and resumed on
+    # HTCondor: the restart kept HTCondor's client alone, and the jobs the study left on Slurm
+    # could not be removed from the restarted coordinator, whose PATH has no Slurm
+    import json
+    import stat
+
+    from k4opt.execution.batch import slurm
+
+    bin_ = tmp_path / "modules" / "slurm" / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "sbatch").write_text("#!/bin/sh\n")
+    (bin_ / "sbatch").chmod(stat.S_IRWXU)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    monkeypatch.setenv("SLURM_CONF", "/etc/slurm/site.conf")
+    monkeypatch.setenv("CONDOR_CONFIG", "/afs/cern.ch/my/condor_config")
+    monkeypatch.delenv(slurm.CLIENT, raising=False)
+    made, path = profile(tmp_path, "export MARKER=made")  # an HTCondor profile
+    command = _restart.command(made, ["optimize", "s.yaml", "--resume"], path, tmp_path)
+    (given,) = [each for each in command if each.startswith(f"{slurm.CLIENT}=")]
+    assert json.loads(given.partition("=")[2]) == {
+        "commands": os.path.realpath(bin_),
+        "SLURM_CONF": "/etc/slurm/site.conf",
+    }
+    assert any(each.startswith("K4OPT_HTCONDOR_CLIENT=") for each in command)

@@ -16,8 +16,7 @@ import yaml
 
 from k4opt.cli import main
 from k4opt.execution import RunError, RunOutcome, _placement, _restart
-from k4opt.execution.batch import Batch, Timing, htcondor
-from k4opt.execution.batch.htcondor import HTCondorJobs
+from k4opt.execution.batch import Batch, Timing, _mounts, htcondor
 from k4opt.execution.profiles import PROFILES, SCHEMA_VERSION
 from k4opt.optimization import evaluate
 from k4opt.optimization._evaluate import evaluation_owner
@@ -52,9 +51,10 @@ def profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv(_restart.UNDER, raising=False)
     monkeypatch.setattr(htcondor, "_user", lambda: "someone")
     # a test's directories are this machine's own: here they stand for shared ones
-    monkeypatch.setattr(HTCondorJobs, "unreachable", lambda self, paths: [])
+    monkeypatch.setattr(_mounts, "local_paths", lambda paths, mountinfo=None: [])
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
+    monkeypatch.setattr(_placement, "kerberos", lambda: None)
     return path
 
 
@@ -205,15 +205,94 @@ def test_a_profile_directory_the_jobs_would_not_see_is_refused_before_it_is_writ
     command: str,
 ) -> None:
     monkeypatch.setattr(
-        HTCondorJobs,
-        "unreachable",
-        lambda self, paths: [f"{path} lies on /tmp" for path in paths if "ops" in str(path)],
+        _mounts,
+        "local_paths",
+        lambda paths, mountinfo=None: [
+            f"{path} lies on /tmp" for path in paths if "ops" in str(path)
+        ],
     )
     study = tmp_path / "s.yaml"
     study.write_text("")
     code, err = run(command, str(study), "--output", str(tmp_path / "s"), "--on", "condor")
     assert code == 1 and f"{tmp_path / 'ops' / 'sessions'} lies on /tmp" in err
     assert not restarts and not (tmp_path / "ops").exists()
+
+
+# --- a kind of batch system k4opt does not ship
+
+
+@pytest.mark.parametrize("command", ["optimize", "evaluate"])
+def test_a_third_kind_of_batch_system_needs_its_module_and_one_line_nothing_else(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    # what a third scheduler (PBS, LSF) adds is its module and the line that names it: its
+    # profiles, the command line, what a study keeps of it and the cleanup of its jobs follow;
+    # how a trial is evaluated and retried does not change
+    from k4opt.execution import batch as batch_module
+    from k4opt.execution import profiles as profiles_module
+    from k4opt.execution.batch import _schedulers
+    from tests.support import fake_scheduler
+
+    monkeypatch.setitem(batch_module._KNOWN, "fake", "tests.support.fake_scheduler")
+    monkeypatch.setattr(_mounts, "local_paths", lambda paths, mountinfo=None: [])
+    monkeypatch.delenv(_restart.UNDER, raising=False)
+    stack.install(monkeypatch)
+    schedd = tmp_path / "schedd"
+    mine = {
+        "backend": "fake",
+        "jobs": 2,
+        "runtime": "1h",
+        "poll": 0.05,
+        "patience": 5,
+        "environment": list(recipe_for_this_process().commands),
+        "fake": {"directory": str(tmp_path / "ops"), "schedd": str(schedd)},
+    }
+    path = tmp_path / "profiles.yaml"
+    document = {"schema_version": SCHEMA_VERSION, "profiles": {"mine": mine}}
+    path.write_text(yaml.safe_dump(document))
+    monkeypatch.setenv(PROFILES, str(path))
+    built_in = profiles_module.profile_named("fake", tmp_path / "none.yaml")
+    assert built_in.backend == "fake" and built_in.jobs == profiles_module.DEFAULT_JOBS
+    profile = profiles_module.profile_named("mine")
+    assert profile.settings == {"directory": tmp_path / "ops", "schedd": schedd}
+    assert profile.runtime == 3600 and profile.complete
+    # its section is its own: on a profile of another kind, refused where it is written
+    other = {"backend": "htcondor", "fake": {"schedd": "/x"}}
+    path.write_text(yaml.safe_dump({"schema_version": SCHEMA_VERSION, "profiles": {"o": other}}))
+    with pytest.raises(profiles_module.ProfileError, match=r"o\.fake: is for a fake profile"):
+        profiles_module.load_profiles()
+    path.write_text(yaml.safe_dump(document))
+    # what a person reads, and what a study keeps and resumes with
+    said = _placement.described(profile, 2, None)
+    assert "Running on Fake (profile mine" in said and f"schedd     {schedd}  (a fake one)" in said
+    launch = _placement.launch_of(profile, 2, None)
+    assert launch["backend"] == "fake" and _placement.profile_of(json.loads(json.dumps(launch)))
+    assert "rm -r /s" in _schedulers.by_hand({"kind": "fake", "schedd": "/s"}, "owner")
+    # the command line: checked before anything is asked, and once a job's resources are known
+    fake_scheduler.checked.clear()
+    study = one_candidate(write_problem())
+    output = tmp_path / "out"
+    with pytest.raises(RestartedError):
+        run(command, str(study), "--output", str(output), "--on", "mine", "--memory", "4GB")
+    assert fake_scheduler.checked == [(None, None), (3600, 4 * 10**9)]
+    ((started, _, _, _),) = restarts
+    assert started.backend == "fake" and started.settings["schedd"] == schedd
+    # and a candidate evaluated as its jobs, by the batch backend every kind shares
+    batch = profiles_module.batch_of(started, 2)
+    assert isinstance(batch.jobs, FakeJobs) and batch.jobs.runtime == 3600.0
+    try:
+        here = evaluate(
+            study, tmp_path / "e", values={RADIUS: 300.0}, implementations=[trade_off()],
+            workers=batch,
+        )  # fmt: skip
+    finally:
+        batch.jobs.shutdown()
+    assert isinstance(here, RunOutcome) and here.candidate.status == "valid"
+    assert batch.jobs.submitted and not batch.jobs.live()
 
 
 # --- one candidate, evaluated as jobs
@@ -341,15 +420,16 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(_placement, "local_python", lambda: [local / "venv"])
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
+    monkeypatch.setattr(_placement, "kerberos", lambda: None)
     # no stack to set up here: what it would derive from where it runs is tested on its own
     monkeypatch.setattr(_placement, "with_context", lambda lines, scratch, cwd: tuple(lines))
     monkeypatch.setattr(
         _snapshot, "python_files", lambda: {"k4opt/__init__.py": Path(_snapshot.__file__)}
     )
     monkeypatch.setattr(
-        HTCondorJobs,
-        "unreachable",
-        lambda self, paths: [
+        _mounts,
+        "local_paths",
+        lambda paths, mountinfo=None: [
             f"{path} lies on a disk of this machine"
             for path in paths
             if local in Path(path).parents
@@ -464,7 +544,11 @@ def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
     # (no --runtime, no --memory: the refusal comes first)
     local = str(unset / "local" / "runs" / "s")
     code, err = run("optimize", str(study), "--output", local, "--on", "condor")
-    assert code == 1 and "is on a disk of this machine" in err and "--output on EOS" in err
+    assert (
+        code == 1
+        and "is on a disk of this machine" in err
+        and "--output on a filesystem they share" in err
+    )
     output.mkdir()
     (output / "study.json").write_text("{}")
     code, err = run("optimize", str(study), "--output", str(output), "--on", "condor")
@@ -768,3 +852,104 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
 
 def _placement_refused() -> None:
     raise RunError("this shell runs inside a container (Apptainer)")
+
+
+# --- Slurm, with nothing set up by hand
+
+
+def test_on_slurm_a_command_checks_slurm_settles_what_is_unsaid_and_says_it(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from tests.support.fake_slurm import FakeSlurm
+
+    fake = FakeSlurm(unset / "slurm", user="someone")
+    workspace = unset / "local" / "hub"
+    study = local_study(workspace)
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    argv = ["optimize", str(study), "--output", str(output), "--on", "slurm"]
+    # no Slurm here, whatever this machine has: said first, before anything is asked or copied
+    path = os.environ["PATH"].split(os.pathsep)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join(d for d in path if not shutil.which("sbatch", path=d))
+    )
+    monkeypatch.delenv("K4OPT_SLURM_CLIENT", raising=False)
+    code, err = run(*argv)
+    assert code == 1 and "Slurm's sbatch is not found here" in err and "How long" not in err
+    assert not (output.parent / ".k4opt").exists()
+    monkeypatch.setenv("PATH", f"{fake.bin}{os.pathsep}{os.environ['PATH']}")
+    # no terminal: what a job may use is said with the options, never assumed
+    code, err = run(*argv)
+    assert code == 1 and "say it with --runtime" in err
+    assert not (output.parent / ".k4opt").exists() and not fake.calls("sbatch")
+    out, said = io.StringIO(), io.StringIO()
+    with pytest.raises(RestartedError):
+        main([*argv, "--runtime", "1h", "--memory", "4GB", "--jobs", "4"], stdout=out, stderr=said)
+    ((profile, _, launch, _),) = restarts
+    home = unset / "shared" / "afs" / "s" / "someone"  # the home the jobs have
+    assert (profile.name, profile.backend, profile.source) == ("slurm", "slurm", "built in")
+    assert profile.settings == {"directory": home / ".cache" / "k4opt" / "slurm"}
+    assert (profile.runtime, profile.memory) == (3600, 4 * 10**9)
+    kept = json.loads(launch.read_text())
+    assert kept["backend"] == "slurm" and kept["jobs"] == 4
+    assert kept["slurm"] == {"directory": str(home / ".cache" / "k4opt" / "slurm")}
+    # Slurm was asked before anything was copied, and asked whether it takes such a job; no job
+    # was submitted from this shell
+    asked = [(call["command"], call["args"]) for call in fake.calls()]
+    assert [command for command, _ in asked][:2] == ["scontrol", "squeue"]
+    (test,) = [args for command, args in asked if command == "sbatch" and "--test-only" in args]
+    assert "--mem=3815M" in test and "--time=0-01:00:00" in test and "--export=NIL" in test
+    assert not [args for command, args in asked if "--parsable" in args]
+    text = said.getvalue()
+    assert "Running on Slurm (profile slurm, built in)" in text
+    assert "what Slurm writes of each job" in text and "slurm:" not in text
+    # the k4opt started again finds Slurm's commands as this shell did
+    assert json.loads(profile.scheduler.client()["K4OPT_SLURM_CLIENT"])["commands"] == str(fake.bin)
+    fake.shutdown()
+
+
+def test_a_slurm_profile_says_the_site_s_settings_and_slurm_refuses_what_it_would_not_take(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from tests.support.fake_slurm import FakeSlurm
+
+    fake = FakeSlurm(unset / "slurm", user="someone")
+    monkeypatch.setenv("PATH", f"{fake.bin}{os.pathsep}{os.environ['PATH']}")
+    nersc = {
+        "backend": "slurm",
+        "jobs": 50,
+        "runtime": "4h",
+        "resources": {"memory": "4GB"},
+        "slurm": {"account": "m1234", "qos": "shared", "constraint": "cpu"},
+    }
+    path = unset / "profiles.yaml"
+    path.write_text(
+        yaml.safe_dump({"schema_version": SCHEMA_VERSION, "profiles": {"perlmutter": nersc}})
+    )
+    monkeypatch.setenv(PROFILES, str(path))
+    study = local_study(unset / "local" / "hub")
+    output = unset / "shared" / "eos" / "runs" / "scan"
+    output.parent.mkdir(parents=True)
+    argv = ["evaluate", str(study), "--output", str(output), "--on", "perlmutter"]
+    fake.configure(calls={"sbatch": [None, "reject"]})  # its version, then the test job
+    code, err = run(*argv)
+    assert code == 1 and "Slurm would not take a job of this profile" in err
+    assert "Invalid account" in err and not (output.parent / ".k4opt").exists()
+    fake.configure(calls={})
+    out, said = io.StringIO(), io.StringIO()
+    with pytest.raises(RestartedError):
+        main(argv, stdout=out, stderr=said)
+    ((profile, _, _, _),) = restarts
+    assert profile.runtime == 4 * 3600 and profile.settings["qos"] == "shared"
+    (test,) = [c["args"] for c in fake.calls("sbatch") if "--test-only" in c["args"]][-1:]
+    assert {"--account=m1234", "--qos=shared", "--constraint=cpu", "--time=0-04:00:00"} <= set(test)
+    assert "account m1234, qos shared, constraint cpu" in said.getvalue()
+    fake.shutdown()

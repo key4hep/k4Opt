@@ -1325,8 +1325,192 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     assert "used 6.0 GB of 3.0 GB" in str(lost)
     assert "k4opt optimize --resume --memory 9GB" in str(lost)  # half as much again as it used
     assert ("the batch system's default" in str(lost)) == (profile is None)
+    # never the profile's memory: a resume keeps the study's, whatever the profile says now
+    assert "profile" not in str(lost)
     backend.submit(_attempt(2), Observations())
     assert system.requests[-1].memory == profile  # never raised by itself
+
+
+def _ended_with(tmp_path: Path, number: int, kind: str) -> None:
+    """Leave the outcome file of attempt ``number`` as a job that ended so writes it:
+    ``unexplained`` (a program it ran was killed from outside), ``failed`` (a stage that
+    failed), ``success``."""
+    from k4opt.execution._attempts import OUTCOME_SCHEMA
+
+    said: dict[str, Any] = {"schema": OUTCOME_SCHEMA}
+    if kind == "unexplained":
+        error = "k4opt.execution.errors.UnexplainedLossError"
+        said["error"] = {"type": error, "message": "ddsim was killed (SIGKILL)", "traceback": ""}
+    else:
+        said["outcome"] = {"status": "failed" if kind == "failed" else "done"}
+    path = tmp_path / "run" / "samples/gamma/simulation" / "attempts"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"{number:016x}.outcome.json").write_text(json.dumps(said))
+
+
+@pytest.mark.parametrize("kind", ["unexplained", "failed"])
+def test_an_outcome_that_is_no_success_waits_for_the_batch_system_to_say_a_limit_was_why(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, kind: str
+) -> None:
+    # Slurm's cgroup kills one program of a job at its memory limit: the job writes an outcome
+    # that says it was killed, and leaves the queue; the accounting says OUT_OF_MEMORY only a
+    # look later. The outcome used to be taken at once, and the limit never said
+    from k4opt.execution._backends import Exceeded
+
+    backend, system, clock = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    info = system.known.pop("1")  # gone from the queue, not in the accounting yet
+    _ended_with(tmp_path, 1, kind)
+    assert backend._poll() == []  # waits for the batch system's word
+    clock.now += 10.0
+    system.known["1"] = replace(info, state=JobState.ENDED, exit_code=0, exceeded="memory")
+    ((ended, left, _),) = backend._poll()
+    assert ended == handle and isinstance(left, Exceeded)
+    assert left.lost.cause == "resources" and "--memory" in str(left.lost)
+
+
+def test_an_outcome_is_taken_as_it_is_once_the_batch_system_said_nothing_within_its_grace(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path
+) -> None:
+    backend, system, clock = scripted
+    first = backend.submit(_attempt(1), Observations())
+    del system.known["1"]
+    _ended_with(tmp_path, 1, "unexplained")
+    assert backend._poll() == []
+    clock.now += 19.0
+    assert backend._poll() == []  # within its grace
+    clock.now += 1.0
+    assert backend._poll() == [(first, LEFT, Observations())]
+    # a success is never held back: nothing the batch system says changes it
+    second = backend.submit(_attempt(2), Observations())
+    del system.known["2"]
+    _ended_with(tmp_path, 2, "success")
+    clock.now += 10.0
+    assert backend._poll() == [(second, LEFT, Observations())]
+    # an ended job the batch system says went beyond a limit: said with its outcome, whatever
+    third = backend.submit(_attempt(3), Observations())
+    ended = {"state": JobState.ENDED, "exit_code": 0, "exceeded": "memory"}
+    system.known["3"] = replace(system.known["3"], **ended)  # type: ignore[arg-type]
+    _ended_with(tmp_path, 3, "success")
+    clock.now += 10.0
+    ((handle, left, _),) = backend._poll()
+    assert handle == third and left is not LEFT and isinstance(left, type(LEFT))
+
+
+def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_success() -> None:
+    # what the batch system says of a limit never turns a result into a loss, nor a loss of
+    # another kind (an environment, a provenance error) into one of resources; it is why a
+    # program was killed, and no verdict is taken on a run that went beyond it
+    from k4opt.execution._drive import _over
+    from k4opt.execution._tasks import TaskOutcome
+    from k4opt.execution._worker import TaskError
+    from k4opt.execution.errors import (
+        EnvironmentLossError,
+        InfrastructureLossError,
+        ProvenanceError,
+        ResourceLossError,
+    )
+    from k4opt.problem.plan import stage_task
+
+    lost = ResourceLossError("its job went beyond its memory")
+    task = stage_task("simulation", "gamma")
+    made = TaskOutcome(task, "done")
+    assert _over(lost, made) is made
+    invalid = TaskOutcome(task, "invalid")
+    assert _over(lost, invalid) is invalid
+    assert _over(lost, UnexplainedLossError("ddsim was killed (SIGKILL)")) is lost
+    failed = _over(lost, TaskOutcome(task, "failed", message="k4run exited with 134"))
+    assert isinstance(failed, ResourceLossError) and not failed.retry
+    assert "went beyond its memory" in str(failed) and "k4run exited with 134" in str(failed)
+    raised = _over(lost, TaskError("ValueError: no hits"))
+    assert isinstance(raised, ResourceLossError) and "ValueError: no hits" in str(raised)
+    for kept in (
+        EnvironmentLossError("another environment"),
+        InfrastructureLossError("its node failed"),
+        ProvenanceError("a file changed"),
+    ):
+        assert _over(lost, kept) is kept
+
+
+@pytest.mark.parametrize("outcome", [None, "unexplained"])
+def test_a_job_started_again_that_went_beyond_its_memory_is_lost_to_its_memory(
+    scripted: tuple[Any, Scripted, Clock], tmp_path: Path, outcome: str | None
+) -> None:
+    # the accounting says the job was requeued, then ran out of memory: its limit is why, as for
+    # any job; it used to be taken as an eviction (retried with as little memory) or, with an
+    # outcome, as that outcome whatever it said
+    from k4opt.execution._backends import Exceeded
+    from k4opt.execution.errors import ResourceLossError
+
+    backend, system, _ = scripted
+    handle = backend.submit(_attempt(1), Observations())
+    gone = {"state": JobState.REMOVED, "starts": 2, "exceeded": "memory"}
+    system.known["1"] = replace(system.known["1"], **gone)  # type: ignore[arg-type]
+    if outcome is not None:
+        _ended_with(tmp_path, 1, outcome)
+    ((ended, left, _),) = backend._poll()
+    assert ended == handle
+    if outcome is None:
+        assert isinstance(left, ResourceLossError) and "--memory" in str(left)
+    else:
+        assert isinstance(left, Exceeded) and "--memory" in str(left.lost)
+
+
+def test_an_answer_about_an_id_another_attempt_s_job_holds_now_is_no_answer(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a batch system that reuses ids: the job under this attempt's id is another attempt's now.
+    # What it says of that job is never taken for this attempt's (an end, a limit)
+    backend, system, clock = scripted
+    backend.submit(_attempt(1), Observations())
+    other = JobTags(OWNER, "w", "gamma/simulation", f"{9:016x}")
+    gone = {"exit_code": 0, "exceeded": "memory"}
+    system.known["1"] = _batch.JobInfo("1", other, JobState.REMOVED, **gone)  # type: ignore[arg-type]
+    assert backend._poll() == []  # unknown: waited for, as any job no one knows
+    clock.now += 99.0
+    assert backend._poll() == []  # its patience, never the other job's limit
+    clock.now += 1.0
+    ((_, lost, _),) = backend._poll()
+    assert lost.cause == "infrastructure" and "neither the queue nor the history" in str(lost)
+
+
+def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the batch system says a job went beyond its memory while its outcome cannot be seen yet
+    # (a shared filesystem shows it late): the loss is handed on, and the outcome is there when
+    # the coordinator gives the attempt up. It used to be taken as it was, a failure the
+    # verdict of a run that went beyond its memory
+    from types import SimpleNamespace
+
+    from k4opt.execution._tasks import TaskOutcome
+    from k4opt.execution.errors import ResourceLossError
+    from k4opt.problem.plan import stage_task
+
+    task_id = stage_task("simulation", "gamma")
+    lost = ResourceLossError("its job went beyond its memory")
+
+    def there(*given: Any) -> None:
+        raise FileExistsError("its outcome is there")
+
+    monkeypatch.setattr(_drive, "abandon", there)
+    failed = TaskOutcome(task_id, "failed", message="k4run exited with 134")
+    made = TaskOutcome(task_id, "done")
+    for written in (failed, made, UnexplainedLossError("ddsim was killed (SIGKILL)")):
+        monkeypatch.setattr(_drive, "_taken", lambda *given, w=written: (w, Observations()))
+        run = SimpleNamespace(
+            specs={task_id: SimpleNamespace(attempt="0" * 16)},
+            workspace=SimpleNamespace(root=tmp_path),
+            outcomes={task_id: "0" * 64},
+            ran={task_id: {"host": "node1"}},
+        )
+        task = SimpleNamespace(id=task_id, directory="samples/gamma/simulation")
+        taken, _ = _drive._left(run, task, lost, Observations())  # type: ignore[arg-type]
+        if written is made:
+            assert taken is made and run.outcomes  # a success stands, and is accepted
+        else:
+            assert isinstance(taken, ResourceLossError) and "beyond its memory" in str(taken)
+            assert not run.outcomes and not run.ran  # nothing of it is accepted
 
 
 @pytest.mark.parametrize(
@@ -1334,7 +1518,10 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     [
         ("memory", "--memory"),
         ("disk", "resources: disk"),
-        ("runtime", "longer than the batch system allows of 3600 s"),
+        (
+            "runtime",
+            "allows of 3600 s; give every job longer: k4opt optimize --resume --runtime 2h",
+        ),
     ],
 )
 def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
@@ -1348,6 +1535,9 @@ def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
     system.known["1"] = replace(system.known["1"], state=state, exceeded=exceeded)  # type: ignore[arg-type]
     ((_, lost, _),) = backend._poll()
     assert isinstance(lost, ResourceLossError) and not lost.retry and says in str(lost)
+    # a resume keeps the study's memory and run time, whatever the profile says now (its disk
+    # is the profile's): only the options change them
+    assert exceeded == "disk" or "profile" not in str(lost)
 
 
 def test_the_jobs_under_way_are_counted_by_where_they_are(
@@ -1485,20 +1675,58 @@ def test_nothing_is_removed_in_a_look_whose_search_failed(
     backend, system, clock = scripted
     backend.submit(_attempt(1), Observations())
     backend._sweep.add("0" * 16)
-    backend._remove.add("77")
+    gone = JobTags(OWNER, "w", "gamma/simulation", "f" * 16)
+    system.known["77"] = _batch.JobInfo("77", gone, JobState.RUNNING)
+    backend._remove["77"] = gone.attempt
     system.down = True
     system.asked.clear()
     clock.now += 10.0
     assert backend._poll() == []
     assert [call for call, _ in system.asked] == ["find"]
     backend._sweep.clear()
+    system.down = False
+    remove = system.remove
+
+    def unanswered(ids: Any) -> None:
+        system.asked.append(("remove", sorted(ids)))
+        raise _batch.SchedulerError("no answer")
+
+    system.remove = unanswered  # type: ignore[method-assign]
     system.asked.clear()
     clock.now += 10.0
     assert backend._poll() == []
-    assert [call for call, _ in system.asked] == ["remove"]  # failed: no query after it
-    system.down = False
+    assert [call for call, _ in system.asked] == ["find", "remove"]  # failed: no query after it
+    system.remove = remove  # type: ignore[method-assign]
     clock.now += 10.0
     assert backend._poll() == [] and "77" in system.removed
+
+
+def test_a_job_given_up_is_never_removed_once_its_id_names_another_attempt_s_job(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # attempt 1 was given up while the batch system could not be reached; it then gave job 1's
+    # id to a job of another attempt. The removal waiting for job 1 used to remove that one: an
+    # id alone named it, and the batch system answered for the job under it now
+    backend, system, clock = scripted
+    first = backend.submit(_attempt(1), Observations())
+    system.down = True
+    backend.cancel([first])
+    assert backend._remove == {"1": _attempt(1).attempt} and system.removed == []
+    system.down = False
+    other = JobTags(OWNER, "w", "gamma/simulation", _attempt(2).attempt)
+    system.known["1"] = _batch.JobInfo("1", other, JobState.RUNNING)  # the id, reused
+    clock.now += 10.0
+    backend._poll()
+    assert system.removed == [] and backend._remove == {}  # nothing more waits to be removed
+    # the job of the attempt given up, still there under its id, is removed as before
+    given_up = backend.submit(_attempt(3), Observations())
+    (job,) = [info.id for info in system.known.values() if info.tags.attempt == _attempt(3).attempt]
+    system.down = True
+    backend.cancel([given_up])
+    system.down = False
+    clock.now += 10.0
+    backend._poll()
+    assert system.removed == [job]
 
 
 def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_too(
@@ -1586,11 +1814,13 @@ def test_a_search_or_a_removal_that_failed_ends_what_is_asked_until_the_next_loo
     # only the deferred one is left: nothing else of the look says the batch system is down
     unanswered_one = next(h for h, a in backend._attempts.items() if a.request is None)
     backend._attempts.pop(unanswered_one)
-    backend._remove.add("77")
+    gone = JobTags(OWNER, "w", "gamma/simulation", "f" * 16)
+    system.known["77"] = _batch.JobInfo("77", gone, JobState.RUNNING)
+    backend._remove["77"] = gone.attempt
     system.asked.clear()
     clock.now += 10.0
     backend._poll()
-    assert [call for call, _ in system.asked] == ["remove"] and len(system.requests) == 1
+    assert [call for call, _ in system.asked] == ["find", "remove"] and len(system.requests) == 1
     # closing asks again, whatever the last look could not reach
     system.remove = remove  # type: ignore[method-assign]
     system.asked.clear()

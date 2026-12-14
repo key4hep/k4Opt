@@ -70,7 +70,8 @@ def local_paths(paths: Collection[Path], mountinfo: str | None = None) -> list[s
             if kind in LOCAL:
                 why.append(
                     f"{path} lies on {point} ({kind}), a disk of this machine that the batch "
-                    "system's machines do not see; put it on a shared filesystem (AFS, EOS)"
+                    "system's machines do not see; put it on a filesystem they share (at "
+                    "CERN: EOS, AFS)"
                 )
                 break
     return why
@@ -97,3 +98,11 @@ def _forms(path: str, hops: int = 40) -> Iterable[str]:
         else:
             seen = here
     yield os.path.realpath(path)
+
+
+def on_eos(directory: Path) -> bool:
+    """Whether ``directory`` is on EOS, as written or where its links lead."""
+    return any(
+        form == "/eos" or form.startswith("/eos/")
+        for form in (str(directory), os.path.realpath(directory))
+    )

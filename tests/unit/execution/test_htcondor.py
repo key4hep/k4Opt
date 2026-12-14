@@ -1062,8 +1062,8 @@ def test_a_manager_is_made_again_from_where_it_submitted(
     made = manager_for({"kind": "htcondor", "schedd": "bigbird9", "user": USER, "python": "/p"})
     assert isinstance(made, HTCondorJobs)
     assert made.settings.schedd == "bigbird9" and made.settings.python == "/p"
-    with pytest.raises(SchedulerError, match="no batch system of kind 'slurm'"):
-        manager_for({"kind": "slurm"})
+    with pytest.raises(SchedulerError, match="no batch system of kind 'pbs'"):
+        manager_for({"kind": "pbs"})
 
 
 MOUNTINFO = r"""22 1 253:0 / / rw - xfs /dev/root rw

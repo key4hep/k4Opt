@@ -88,6 +88,7 @@ nav:
       - Combine samples: guides/combine-samples.md
       - Run large studies: guides/large-studies.md
       - Run on HTCondor: guides/run-on-htcondor.md
+      - Run on Slurm: guides/run-on-slurm.md
       - Inspect and compare results: guides/inspect-results.md
       - Share and reproduce: guides/share-and-reproduce.md
       - Write a search strategy: guides/custom-strategy.md

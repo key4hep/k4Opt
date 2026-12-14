@@ -58,7 +58,7 @@ from k4opt.execution._attempts import (
     read_outcome,
     same_outcome,
 )
-from k4opt.execution._backends import Backend, Handle, Left
+from k4opt.execution._backends import Backend, Exceeded, Handle, Left
 from k4opt.execution._binding import task_cpus
 from k4opt.execution._describe import describe, seen
 from k4opt.execution._files import Made, Observed, Tree, local, local_artifact
@@ -73,13 +73,14 @@ from k4opt.execution._tasks import (
     Workspace,
 )
 from k4opt.execution._work import asked
-from k4opt.execution._worker import RefusedError
+from k4opt.execution._worker import RefusedError, TaskError
 from k4opt.execution.errors import (
     EnvironmentLossError,
     InfrastructureLossError,
     LostError,
     ResourceLossError,
     RunError,
+    UnexplainedLossError,
     UnfencedLossError,
     as_loss,
 )
@@ -644,6 +645,50 @@ def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:
     return ended
 
 
+def _taken_over(
+    run: _Run,
+    task: Task,
+    lost: ResourceLossError,
+    taken: tuple[TaskOutcome | Exception, Observations],
+) -> tuple[TaskOutcome | Exception, Observations]:
+    """What the attempt of ``task`` of ``run`` whose outcome file says ``taken`` ended with,
+    its batch system saying its job went beyond a limit (``lost``), as :func:`_over` decides:
+    the outcome it took is dropped where the limit replaces it."""
+    over = _over(lost, taken[0])
+    if over is taken[0]:
+        return taken
+    run.outcomes.pop(task.id, None)  # no outcome of the task's: the limit, as a loss is
+    run.ran.pop(task.id, None)
+    return over, Observations()
+
+
+def _over(lost: ResourceLossError, taken: TaskOutcome | Exception) -> TaskOutcome | Exception:
+    """What an attempt whose job its batch system says went beyond one of its limits (``lost``)
+    ended with, its outcome file saying ``taken``:
+
+    * a success (made, valid, or invalid: computed in full) stands: what it measured is whole;
+    * killed from outside (:class:`~k4opt.execution.errors.UnexplainedLossError`: the kernel
+      killing a program at the job's memory limit): the limit is why;
+    * a stage or an evaluation that failed, or what the task's own work raised (no error of
+      k4opt's): no verdict on a run that went beyond its limit, which may be why; the limit, with
+      what it ended with said;
+    * any other loss (another environment, the infrastructure), or an error of k4opt's (a
+      provenance or configuration error): stands, as its diagnostic says."""
+    if isinstance(taken, TaskOutcome):
+        if taken.status != Status.FAILED.value:
+            return taken
+        said = taken.message or "failed"
+    elif isinstance(taken, UnexplainedLossError):
+        return lost
+    elif isinstance(taken, TaskError):
+        said = str(taken)
+    else:
+        return taken
+    over = ResourceLossError(f"{lost} (the task ended with: {said})", retry=lost.retry)
+    over.__cause__ = taken if isinstance(taken, Exception) else None
+    return over
+
+
 def _left(
     run: _Run, task: Task, ended: TaskOutcome | Exception | Left, observed: Observations
 ) -> tuple[TaskOutcome | Exception, Observations]:
@@ -653,7 +698,8 @@ def _left(
     (:mod:`k4opt.execution._attempts`):
 
     * :data:`~k4opt.execution._backends.LEFT`: what ran it wrote it there (a job), and that file is
-      read;
+      read; with the limit its batch system says the job went beyond
+      (:class:`~k4opt.execution._backends.Exceeded`), as :func:`_over` says;
     * a :class:`~k4opt.execution.errors.LostError` attempt is given up (:func:`abandon`), unless it
       wrote its outcome first (late: that is taken instead);
     * any other outcome is written there by the coordinator and read back, so that every task's
@@ -672,13 +718,20 @@ def _left(
         if isinstance(ended, Left):
             raise RunError(f"{task.id.label}: ran as no attempt, but its outcome is in a file")
         return _refusal_lost(ended), observed
+    if isinstance(ended, Exceeded):
+        return _taken_over(run, task, ended.lost, _taken(run, task, spec, root, directory))
     if isinstance(ended, Left):
         return _taken(run, task, spec, root, directory)
     if isinstance(ended, LostError):
         try:
             abandon(root, spec, ended)
         except FileExistsError:  # it ended first: what it wrote is its outcome
-            return _taken(run, task, spec, root, directory)
+            written = _taken(run, task, spec, root, directory)
+            if isinstance(ended, ResourceLossError):
+                # its batch system said the job went beyond a limit before its outcome could
+                # be seen (a shared filesystem shows it late): as with the outcome seen first
+                return _taken_over(run, task, ended, written)
+            return written
         except OSError as exc:  # lost, and not given up either: the loss stays a loss
             if isinstance(ended, UnfencedLossError):
                 return ended, observed  # the directory that could not be written, still

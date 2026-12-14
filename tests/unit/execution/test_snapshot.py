@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -371,7 +372,7 @@ def test_the_environment_is_the_stack_of_the_shell_and_its_python_packages(
     )
     # what a profile says stands, after the HOME it does not set
     said = Profile(
-        "mine", "htcondor", environment=("source x.sh",), htcondor={"directory": Path("/afs/d")}
+        "mine", "htcondor", environment=("source x.sh",), settings={"directory": Path("/afs/d")}
     )
     homed = _placement.settled(said, unreachable=seen())
     assert homed.environment == (f"export HOME={home}", "source x.sh")
@@ -412,8 +413,11 @@ def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
+    from k4opt.execution.batch import scheduler_for
+
     err = Terminal()
-    assert _placement.asked_runtime(Terminal("4\n"), err) == 8 * 3600
+    named = scheduler_for("htcondor").named  # HTCondor at CERN names its run times
+    assert _placement.asked_runtime(Terminal("4\n"), err, named) == 8 * 3600
     assert err.getvalue() == (
         "\n"
         "  ? How long may one job run?\n"
@@ -432,6 +436,10 @@ def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
         "  ✔ each job may run for 8 h   next time: --runtime 8h\n"
         "\n"
     )
+    # where a batch system names none, the same run times, without names
+    unnamed = Terminal()
+    assert _placement.asked_runtime(Terminal("4\n"), unnamed) == 8 * 3600
+    assert "      4   8 h\n" in unnamed.getvalue() and "workday" not in unnamed.getvalue()
     assert _placement.asked_runtime(Terminal("6h\n"), Terminal()) == 6 * 3600
     assert _placement.asked_runtime(Terminal("workday\n"), Terminal()) == 8 * 3600
     # what is no answer is said, and asked again: a bare number is a choice, never seconds
@@ -449,7 +457,7 @@ def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
     monkeypatch.delenv("NO_COLOR")
     monkeypatch.setenv("TERM", "xterm-256color")
     styled = Terminal()
-    _placement.asked_runtime(Terminal("1\n"), styled)
+    _placement.asked_runtime(Terminal("1\n"), styled, named)
     assert "\x1b[1mHow long may one job run?\x1b[0m" in styled.getvalue()
     assert "\x1b[36m4\x1b[0m   8 h      \x1b[2mworkday\x1b[0m" in styled.getvalue()
 
@@ -527,7 +535,7 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
             "export K4OPT_CONTEXT=JULIA_PROJECT",
         ),
         memory=4 * 10**9,
-        htcondor={"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"},
+        settings={"directory": Path("/afs/h/.cache/k4opt/htcondor"), "schedd": "bigbird"},
         runtime=8 * 3600,
     )
     copy = _placement.Copied(
@@ -568,6 +576,70 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
     assert "as the study was started" in resumed and "code" not in resumed
 
 
+def test_a_launch_says_its_batch_system_and_one_written_before_it_did_is_htcondor_s(
+    tmp_path: Path,
+) -> None:
+    # a launch names its backend and keeps its settings under that name; a study started on
+    # HTCondor before launches named one resumes as it was started
+    profile = Profile(
+        "condor",
+        "htcondor",
+        jobs=10,
+        environment=("source /cvmfs/key4hep/setup.sh",),
+        settings={"directory": Path("/afs/h/ops"), "flavour": "workday"},
+    )
+    launch = _placement.launch_of(profile, 10, None)
+    assert launch["backend"] == "htcondor"
+    assert launch["htcondor"] == {"directory": "/afs/h/ops", "flavour": "workday"}
+    older = {key: value for key, value in launch.items() if key != "backend"}
+    for given in (launch, older):
+        back = _placement.profile_of(json.loads(json.dumps(given)))
+        assert back.backend == "htcondor" and back.htcondor == profile.settings
+        assert back == profile
+    with pytest.raises(RunError, match="backend 'pbs', which this k4opt does not know"):
+        _placement.profile_of({**launch, "backend": "pbs"})
+
+
+@pytest.mark.parametrize(
+    ("limit", "seconds"),
+    [({"flavour": "workday"}, 8 * 3600), ({"max_runtime": 3600}, 3600), ({}, 4 * 3600)],
+)
+def test_a_study_resumed_on_another_batch_system_keeps_how_long_a_job_may_run(
+    tmp_path: Path, limit: dict[str, Any], seconds: int
+) -> None:
+    # an HTCondor study says it in its own settings (a flavour), which a Slurm profile has no
+    # place for: it used to be dropped, the Slurm profile's own runtime with it, and the
+    # resumed command failed as it started again
+    before = Profile(
+        "condor",
+        "htcondor",
+        environment=("source /cvmfs/key4hep/setup.sh",),
+        memory=4 * 10**9,
+        settings={"directory": Path("/afs/h/ops")} | limit,
+    )
+    now = Profile(
+        "perlmutter",
+        "slurm",
+        jobs=50,
+        environment=("source /cvmfs/other.sh",),
+        settings={"directory": tmp_path / "ops", "qos": "shared"},
+        runtime=4 * 3600,
+    )
+    # from a launch as this k4opt writes it, and one written before launches named a backend
+    launch = _placement.launch_of(before, 10, None)
+    older = {key: value for key, value in launch.items() if key != "backend"}
+    for given in (launch, older):
+        resumed = _placement.resumed(_placement.profile_of(json.loads(json.dumps(given))), now)
+        assert (resumed.backend, resumed.runtime, resumed.complete) == ("slurm", seconds, True)
+        assert resumed.settings == now.settings and resumed.environment == before.environment
+    # what the command line says wins, as on any resume
+    assert _placement.resumed(before, now, runtime=600).runtime == 600
+    # nothing anywhere: the profile says it needs one, and the command line asks
+    bare = replace(now, runtime=None)
+    if not limit:
+        assert not _placement.resumed(before, bare).limited
+
+
 VIEW = "/cvmfs/sft-nightlies.cern.ch/lcg/views/devkey-head/Sat/x86_64-el9-gcc16-opt"
 
 
@@ -589,7 +661,7 @@ def test_a_k4opt_started_again_reads_what_was_settled_and_settles_nothing(
         "htcondor",
         jobs=100,
         environment=("export MARKER=made",),
-        htcondor={"directory": tmp_path / "ops"},
+        settings={"directory": tmp_path / "ops"},
         runtime=7200,
     )
     launch = _placement.launch_of(profile, 40, None)
@@ -824,8 +896,12 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     answers["klist"] = 1  # no valid ticket: only a person can make one
     with pytest.raises(RunError, match=r"Kerberos ticket has expired.*run kinit"):
         _placement.ensure_credentials(afs=True)
+    # nothing on AFS (a Slurm site with klist and no ticket): none is needed, none asked for
+    _placement.ensure_credentials(afs=False)
+    assert _placement.keep_credentials(lambda message: None) is None  # nothing to renew
     answers.pop("klist")  # no Kerberos on this machine at all: nothing to ask for
     _placement.ensure_credentials(afs=False)
+    answers["klist"] = 0
     # while a study runs: renewed every few hours, and told a day before it can no longer be
     ran.clear()
     told: list[str] = []
@@ -841,7 +917,8 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     monkeypatch.setattr(_placement.time, "sleep", sleep)
     _placement.keep_credentials(told.append, every=0.0)
     assert done.wait(10)
-    assert ran[:4] == [["kinit", "-R"], ["aklog"], ["kinit", "-R"], ["aklog"]]
+    assert ran[0] == ["klist", "-s"]  # a valid ticket is there to renew
+    assert ran[1:5] == [["kinit", "-R"], ["aklog"], ["kinit", "-R"], ["aklog"]]
     assert len(told) == 1 and "run kinit on this machine before then" in told[0]  # once
 
 
@@ -899,7 +976,7 @@ def test_a_resume_runs_what_the_study_ran_and_gives_its_jobs_what_is_asked_now()
         environment=("export HOME=/afs/a", "source setup.sh"),
         memory=4 * 10**9,
         disk=10 * 10**9,
-        htcondor={"directory": Path("/afs/a/ops"), "flavour": "workday"},
+        settings={"directory": Path("/afs/a/ops"), "flavour": "workday"},
     )
     now = Profile(
         "bigger",
@@ -908,7 +985,7 @@ def test_a_resume_runs_what_the_study_ran_and_gives_its_jobs_what_is_asked_now()
         environment=("source other.sh",),
         memory=1 * 10**9,
         disk=40 * 10**9,
-        htcondor={"directory": Path("/afs/a/ops2"), "schedd": "bigbird99", "flavour": "espresso"},
+        settings={"directory": Path("/afs/a/ops2"), "schedd": "bigbird99", "flavour": "espresso"},
     )
     resumed = _placement.resumed(before, now, memory=8 * 10**9)
     assert resumed.environment == before.environment and resumed.name == "bigger"
@@ -919,7 +996,7 @@ def test_a_resume_runs_what_the_study_ran_and_gives_its_jobs_what_is_asked_now()
         "flavour": "workday",
     }
     unsaid = _placement.resumed(
-        before, Profile("c", "htcondor", htcondor={"directory": Path("/d")})
+        before, Profile("c", "htcondor", settings={"directory": Path("/d")})
     )
     assert (unsaid.memory, unsaid.disk) == (before.memory, before.disk)  # as it was started
 

@@ -94,10 +94,12 @@ worker processes.
 
 ## Use a batch system
 
-When one machine is not enough, the same study runs its tasks as HTCondor jobs:
+When one machine is not enough, the same study runs its tasks as jobs of a batch system,
+HTCondor or Slurm:
 
 ```bash
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
+k4opt optimize STUDY --on slurm --output $SCRATCH/runs/my-study
 ```
 
-See [Run on HTCondor](run-on-htcondor.md).
+See [Run on HTCondor](run-on-htcondor.md) and [Run on Slurm](run-on-slurm.md).

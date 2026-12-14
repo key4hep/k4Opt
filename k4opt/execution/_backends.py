@@ -32,6 +32,7 @@ from k4opt.execution._attempts import claim
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._work import execute_task
+from k4opt.execution.errors import ResourceLossError
 from k4opt.problem.plan import Kind, TaskId
 
 
@@ -61,6 +62,21 @@ class Left:
 LEFT = Left()
 """The attempt ended where it ran: its outcome is its file
 (:func:`~k4opt.execution._attempts.read_outcome`), which the coordinator reads."""
+
+
+class Exceeded(Left):
+    """What a backend gives for an attempt that ended where it ran, having written its outcome,
+    whose job its batch system says went beyond one of its limits (``lost``): the coordinator
+    takes the outcome from its file, and the limit where the outcome is no success
+    (:func:`~k4opt.execution._drive._left`)."""
+
+    __slots__ = ("lost",)
+
+    def __init__(self, lost: ResourceLossError) -> None:
+        self.lost = lost
+
+    def __repr__(self) -> str:
+        return f"Exceeded({self.lost})"
 
 
 type Completion = tuple[Handle, TaskOutcome | Exception | Left, Observations]

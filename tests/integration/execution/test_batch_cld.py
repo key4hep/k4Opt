@@ -161,6 +161,94 @@ def test_a_cld_study_run_as_batch_jobs_is_the_study_its_workers_run(
     assert len(simulated) == len(SIZES) and not jobs.live() and not jobs.poisoned.exists()
 
 
+def test_a_cld_study_run_as_slurm_jobs_is_the_study_its_workers_run(
+    study: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same comparison, the jobs submitted through Slurm's commands (the fake ones of
+    :mod:`tests.support.fake_slurm`, which run them on this machine)."""
+    import shlex
+
+    from k4opt.execution.batch import _mounts
+    from k4opt.execution.batch.slurm import SlurmJobs, SlurmSettings
+    from k4opt.software.recipe import Recipe
+    from tests.support.fake_slurm import FakeSlurm
+
+    monkeypatch.setattr(_mounts, "local_paths", lambda paths, mountinfo=None: [])  # one machine
+    fake = FakeSlurm(tmp_path / "slurm")
+    here, there = tmp_path / "here", tmp_path / "there"
+    try:
+        optimize(study, here, workers=2)
+        timing = Timing(poll=1.0, patience=120.0, grace=20.0, overrun=600.0)
+        settings = SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=60.0)
+        home = f"export HOME={shlex.quote(os.environ['HOME'])}"  # a node's own otherwise
+        recipe = Recipe((home, *recipe_for_this_process().commands))
+        batch = Batch(
+            SlurmJobs(settings, 7200, "cld"), recipe, 2, tmp_path / "batch", timing=timing
+        )
+        optimize(study, there, workers=batch)
+        same_study(here, there, "slurm", 2)
+        assert not fake.jobs.live() and not fake.jobs.poisoned.exists()
+    finally:
+        fake.shutdown()
+
+
+@pytest.mark.slurm
+def test_a_cld_study_run_on_slurm_is_the_study_its_workers_run(
+    study: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The same comparison with real Slurm jobs, through the command line (``--on``): a smoke
+    test of a site, for whoever can submit there. Opt-in: ``K4OPT_SLURM_PROFILE`` names a Slurm
+    profile (``slurm``: the built-in one; a site's own says its account, QoS and constraint), and
+    ``K4OPT_SLURM_DIR`` a directory on a filesystem the site's nodes share (a scratch directory)
+    for the workspace and the two studies. Run, from a login node, with::
+
+        K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \\
+            pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
+
+    It submits at most two jobs at once, each asking for 1 h and 4 GB (one short job first, which
+    checks where the jobs run), about ten jobs in all, and takes some 20 minutes once they start.
+    It passes when the study on Slurm is the one two local workers run from the same copy of the
+    workspace and environment: the same candidates, hits, metrics and statuses. Whatever happens,
+    it cancels the jobs of its own study left on Slurm, and no other."""
+    import subprocess
+    import sys
+    import uuid
+
+    from k4opt.execution import _placement
+    from k4opt.execution.batch import LAUNCH_NAME, Timing, manager_for, remove_owned
+    from k4opt.software.recipe import launcher
+
+    profile, shared = os.environ.get("K4OPT_SLURM_PROFILE"), os.environ.get("K4OPT_SLURM_DIR")
+    if not profile or not shared:
+        pytest.skip("K4OPT_SLURM_PROFILE and K4OPT_SLURM_DIR are required")
+    root = Path(shared) / f"k4opt-test-{uuid.uuid4().hex[:8]}"
+    workspace = copy_workspace(root / "workspace")
+    shutil.copy(study, workspace / "studies" / study.name)
+    there_study = workspace / "studies" / study.name
+    here, there = root / "here", root / "there"
+    command = [sys.executable, "-m", "k4opt", "optimize", str(there_study), "--on", profile]
+    options = ["--jobs", "2", "--runtime", "1h", "--memory", "4GB", "--output", str(there)]
+    try:
+        done = subprocess.run([*command, *options], cwd=workspace, stdin=subprocess.DEVNULL)
+        assert done.returncode == 0
+        launch = json.loads((there / LAUNCH_NAME).read_text())
+        recipe = _placement.profile_of(launch).recipe.write(root / "recipe")
+        copy = Path(launch["snapshot"]["root"]) / launch["snapshot"]["workspace"]
+        local = ["python", "-P", "-m", "k4opt", "optimize", str(copy / "studies" / study.name)]
+        reference = launcher(recipe, copy, [*local, "--workers", "2", "--output", str(here)])
+        assert subprocess.run(reference, stdin=subprocess.DEVNULL).returncode == 0
+        same_study(here, there, "slurm", 2)
+        summary = summaries(there)[0]
+        execution = summary["environment"]["observed"]["execution"]
+        assert execution["where"]["kind"] == "slurm" and execution["profile"] == profile
+    finally:  # the jobs of this test's study alone, wherever it stopped
+        kept = there / "schedulers.json"
+        if kept.exists():
+            for entry in json.loads(kept.read_text())["schedulers"]:
+                jobs = manager_for(entry["where"])
+                remove_owned(jobs, entry["owner"], Timing(poll=5.0, grace=30.0))
+
+
 @pytest.mark.htcondor
 def test_a_cld_study_run_on_htcondor_is_the_study_its_workers_run(
     study: Path, tmp_path_factory: pytest.TempPathFactory

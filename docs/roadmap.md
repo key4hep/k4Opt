@@ -22,9 +22,9 @@ done with k4Opt teach.
 ## In progress
 
 **Distributed execution.** A study can run its simulations, reconstructions and evaluations as
-[HTCondor jobs](guides/run-on-htcondor.md), steered from one place and recorded as on one machine.
-Next: studies that keep running after you log out, other batch systems, and splitting a large
-simulation into parallel parts.
+[HTCondor](guides/run-on-htcondor.md) or [Slurm](guides/run-on-slurm.md) jobs, steered from one
+place and recorded as on one machine. Next: studies that keep running after you log out, other
+batch systems, and splitting a large simulation into parallel parts.
 
 ## Directions
 
