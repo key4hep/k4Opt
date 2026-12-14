@@ -575,7 +575,7 @@ def test_what_a_real_slurm_answered_is_read_in_full(
     rows, cut = jobs._queue()
     assert rows and not cut  # every job of k4opt's read in full
     assert all(row.name.startswith("k4opt.") and row.submitted for row in rows.values())
-    found = {job: info for job, (info, _) in jobs._sacct([], 0.0, None).items()}
+    found = {job: record.info for job, record in jobs._sacct([], 0.0, None).items()}
     allocations = {
         line.split("\x1f")[0]
         for line in answers["sacct"].splitlines()
@@ -641,7 +641,7 @@ SACCT = "\x1f".join(
         "{state}",
         "{exit}",
         "{submitted}",
-        "{submitted}",
+        "{start}",
         "{node}",
         "4000M",
         "1",
@@ -663,7 +663,10 @@ def accounting(*lines: dict[str, str]) -> str:
             state=line["state"],
             exit=line.get("exit", "0:0"),
             node=line.get("node", "nid001"),
-            submitted=datetime.fromtimestamp(submitted, UTC).strftime("%Y-%m-%dT%H:%M:%S"),
+            submitted=(
+                when := datetime.fromtimestamp(submitted, UTC).strftime("%Y-%m-%dT%H:%M:%S")
+            ),
+            start=line.get("start", when),  # Unknown: never started
         )
         filled.append(text.replace("\x1froot\x1f", "\x1f\x1f") if step else text)
     return "\n".join(filled) + "\n"
@@ -684,7 +687,7 @@ def test_the_steps_of_an_id_slurm_gave_another_job_before_are_never_this_job_s(
         {"id": "17.batch", "state": "FAILED", "exit": "3:0"},
     )
     monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answer, ""))
-    (info, complete) = jobs._sacct([], 0.0, {"17"})["17"]
+    info, complete, _ = jobs._sacct([], 0.0, {"17"})["17"]
     assert complete and info.tags.attempt == "a1"
     assert (info.state, info.exit_code, info.exceeded) == (JobState.ENDED, 3, None)
 
@@ -713,7 +716,7 @@ def test_a_limit_the_accounting_says_is_taken_at_once_and_an_unfinished_record_n
     name = job_name(OWNER, "a1")
     timed_out = accounting({"id": "21", "name": name, "state": "TIMEOUT", "exit": "0:15"})
     monkeypatch.setattr(jobs, "_run", lambda program, args: (0, timed_out, ""))
-    (info, complete) = jobs._accounting(["21"])["21"]
+    info, complete, _ = jobs._accounting(["21"])["21"]
     assert complete and (info.state, info.exceeded) == (JobState.REMOVED, "runtime")
     # a record that says the script ended, without its .batch step: ending for a while,
     # whether the queue lists it or not, then as the record says it
@@ -976,3 +979,44 @@ def test_the_job_script_is_named_by_what_it_holds(tmp_path: Path) -> None:
     script = jobs._script()
     assert script.name.startswith("slurm-job-") and script.read_text() == JOB_SCRIPT
     assert jobs._script() == script  # written once
+
+
+def test_a_job_found_by_its_name_under_an_id_given_to_another_since_is_waited_for_on_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as above, B gone from the queue too. A job of A that never started (cancelled while it
+    # waited: no start) was taken for B's newer one, and one whose record was not whole yet
+    # was said ended at once, from its first record, never waited for
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    b = JobTags(OWNER, "w", "t", "B")
+    jobs._register("100", OWNER, "B", b, fresh=True)
+    jobs._submitted["100"] = time.time() - 60
+    a = job_name(OWNER, "A")
+    never = {"id": "100", "name": a, "state": "CANCELLED by 0", "ago": 3600}
+    answers = {
+        "squeue": "",
+        "sacct": accounting(never | {"node": "None assigned", "start": "Unknown"}),
+        "scontrol": "ClusterName = k4test\n",
+    }
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
+    (found,) = jobs.find(OWNER, "A")
+    assert (found.tags.attempt, found.state, found.started) == ("A", JobState.REMOVED, None)
+    assert jobs._tags["100"] is b and "100" not in jobs._final
+    # a run of A whose record says it failed before its .batch step is recorded: ending, then
+    # as the step says, all of it kept apart from B's
+    ran = {"id": "100", "name": a, "state": "FAILED", "exit": "0:0", "ago": 3600}
+    answers["sacct"] = accounting(ran)
+    other = SlurmJobs(SlurmSettings(tmp_path))
+    other._user = "root"
+    other._register("100", OWNER, "B", b, fresh=True)
+    other._submitted["100"] = time.time() - 60
+    monkeypatch.setattr(other, "_run", lambda program, args: (0, answers[program], ""))
+    (ending,) = other.find(OWNER, "A")
+    assert ending.state is JobState.RUNNING and "100" not in other._ending
+    answers["sacct"] = accounting(
+        ran, {"id": "100.batch", "state": "FAILED", "exit": "3:0", "ago": 3600}
+    )
+    (ended,) = other.find(OWNER, "A")
+    assert (ended.state, ended.exit_code, ended.tags.attempt) == (JobState.ENDED, 3, "A")
+    assert other._tags["100"] is b and "100" not in other._final and "100" not in other._ending

@@ -49,7 +49,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from k4opt.execution.batch import (
     Exceeded,
@@ -350,6 +350,15 @@ class _Row:
     peak: int | None = None
 
 
+class _Record(NamedTuple):
+    """What the accounting says of a job: the job, whether that is all there is to say of how
+    it ended (:meth:`SlurmJobs._sacct`), and when its latest run was submitted."""
+
+    info: JobInfo
+    complete: bool
+    submitted: float | None
+
+
 class SlurmJobs:
     """The jobs of one Slurm cluster, as the :class:`~k4opt.execution.batch.JobManager` of a
     batch session (:mod:`k4opt.execution.batch`), submitted as the user who runs k4opt. A job may
@@ -545,10 +554,12 @@ class SlurmJobs:
         now, found = time.monotonic(), []
         for job in sorted({*queued, *past}, key=int):
             record = past.get(job)
-            if job not in queued and record is not None and self._since(job, rows, record[0]):
+            if job not in queued and record is not None and self._since(job, rows, record):
                 # this attempt's under an id Slurm gave another job since: as the accounting
-                # says it, and nothing known of the other is changed
-                found.append(record[0])
+                # says it, waited for as any, and nothing known of the other is changed
+                said = self._settled(job, None, record, now, key=f"{job}/{attempt}")
+                if said is not None:
+                    found.append(said)
                 continue
             self._register(job, owner, attempt)
             info = self._settled(job, queued.get(job), past.get(job), now)
@@ -755,20 +766,18 @@ class SlurmJobs:
             )
         return rows, cut
 
-    def _accounting(self, ids: Collection[str]) -> dict[str, tuple[JobInfo, bool]]:
+    def _accounting(self, ids: Collection[str]) -> dict[str, _Record]:
         """What the accounting says of the jobs ``ids``, for those it has recorded
         (:meth:`_sacct`)."""
         since = min(self._submitted.get(job, self._born) for job in ids) - HISTORY_MARGIN
         return self._sacct([f"--jobs={','.join(sorted(ids, key=int))}"], since, set(ids))
 
-    def _accounting_of(self, name: str, key: str) -> dict[str, tuple[JobInfo, bool]]:
+    def _accounting_of(self, name: str, key: str) -> dict[str, _Record]:
         """The jobs named ``name`` the accounting has, since the submission of ``key``."""
         since = self._submitted.get(key, self._born) - HISTORY_MARGIN
         return self._sacct([f"--name={name}"], since, None)
 
-    def _sacct(
-        self, which: list[str], since: float, ids: set[str] | None
-    ) -> dict[str, tuple[JobInfo, bool]]:
+    def _sacct(self, which: list[str], since: float, ids: set[str] | None) -> dict[str, _Record]:
         """What the accounting says of each job ``which`` selects (of ``ids`` alone, if given):
         the job as its latest record of this manager's job says it, and whether that says all
         there is to say (:meth:`_complete`). A record's steps are those listed after it: an id
@@ -833,7 +842,7 @@ class SlurmJobs:
                 size(req, allocated) if req.strip() else None,
             )
             jobs.setdefault(job, []).append((row, []))
-        found: dict[str, tuple[JobInfo, bool]] = {}
+        found: dict[str, _Record] = {}
         window_of = self._submitted
         for job, records in jobs.items():
             # by its id: a record of the job this manager submitted, or found, under it, never
@@ -882,7 +891,7 @@ class SlurmJobs:
             # a run before a requeue says nothing of how the latest ended: it is known only once
             # its own record is complete. One still waiting or running is as the record says
             live = info.state not in (JobState.ENDED, JobState.REMOVED)
-            found[job] = (info, complete or (bool(requeued) and live))
+            found[job] = _Record(info, complete or (bool(requeued) and live), latest.submitted)
         return found
 
     @staticmethod
@@ -898,8 +907,9 @@ class SlurmJobs:
         self,
         job: str,
         row: _Row | None,
-        record: tuple[JobInfo, bool] | None,
+        record: _Record | None,
         now: float,
+        key: str | None = None,
     ) -> JobInfo | None:
         """What became of ``job``, from the queue's ``row`` and the accounting's ``record`` of
         it (either ``None`` where it has none): as the queue says while it is queued or running
@@ -908,9 +918,11 @@ class SlurmJobs:
         how it ended), for :data:`ACCOUNTING_WAIT` at most from when it was first seen ended,
         whether the queue still lists it or not, then as what was said of it (a limit the queue
         says it went beyond, at once). ``None``: neither says it ended, nor lists it in the queue
-        (unknown, never ended)."""
-        if job in self._final:
-            return self._final[job]
+        (unknown, never ended). What is known of it is kept under ``key``: its id, unless Slurm
+        gave that id another job since, whose own is never touched."""
+        key = job if key is None else key
+        if key in self._final:
+            return self._final[key]
         if row is not None and _word(row.state) not in _FINAL:
             return self._info(row)
         ended = record is not None and record[0].state in (JobState.ENDED, JobState.REMOVED)
@@ -918,7 +930,7 @@ class SlurmJobs:
         # (requeued): the latest is not recorded yet, and what the queue says of it stands
         if record is not None and record[1] and (row is None or ended):
             if ended:
-                self._final[job] = record[0]
+                self._final[key] = record[0]
             return record[0]
         if row is not None:
             said = self._info(row)
@@ -928,7 +940,7 @@ class SlurmJobs:
             said = record[0]  # gone from the queue; the accounting's record of it is not whole
         else:
             return None
-        since = self._ending.setdefault(job, now)
+        since = self._ending.setdefault(key, now)
         if now - since >= ACCOUNTING_WAIT:
             return said
         return replace(
@@ -941,17 +953,21 @@ class SlurmJobs:
             reason="ending: Slurm's accounting has not recorded it yet",
         )
 
-    def _since(self, job: str, rows: Mapping[str, _Row], info: JobInfo) -> bool:
-        """Whether the job under ``job`` now is another than the one ``info`` says of, found by
-        its name in the accounting: the queue lists another under that id, or this manager
-        knows one it submitted, or found, after that one started."""
-        if job in rows and name_parts(rows[job].name) != (info.tags.owner, info.tags.attempt):
+    def _since(self, job: str, rows: Mapping[str, _Row], record: _Record) -> bool:
+        """Whether the job under ``job`` now is another than the one ``record`` says of, found
+        by its name in the accounting: the queue lists another under that id, or this manager
+        knows one it submitted, or found, after that one was submitted (whether it ever started
+        or not)."""
+        tags = record.info.tags
+        if job in rows and name_parts(rows[job].name) != (tags.owner, tags.attempt):
             return True
         known = self._tags.get(job)
-        if known is None or (known.owner, known.attempt) == (info.tags.owner, info.tags.attempt):
+        if known is None or (known.owner, known.attempt) == (tags.owner, tags.attempt):
             return False
         submitted = self._submitted.get(job)
-        return submitted is not None and info.started is not None and info.started < submitted
+        return (
+            submitted is not None and record.submitted is not None and record.submitted < submitted
+        )
 
     def _same(self, job: str, row: _Row) -> bool:
         """Whether ``row`` is the job this manager knows under ``job``, if it knows one."""
