@@ -93,7 +93,7 @@ environment: the stack your shell has set up, and your Python packages. Anything
 hand in your shell is not in them, and so is not used. If your study needs such a step, write it
 in a [profile](#write-a-profile).
 
-Each task runs as one Slurm job named `k4opt.<study id>.<attempt>`, asking for one node, the
+Each task runs as one Slurm job named `k4opt.<study id>.<attempt>.end`, asking for one node, the
 processors the task keeps busy, the memory and run time you chose, and never a whole node unless
 your profile's QOS gives one. A job is given nothing of your shell's environment (no
 `SBATCH_*` or `SLURM_*` variable, no credential): it takes your user and home on the node it
@@ -181,6 +181,7 @@ job that was lost for it.
 | Message | What to do |
 | --- | --- |
 | `Slurm's sbatch is not found here` | Start k4opt on a login node of the cluster, or name where Slurm's commands are in a profile (`slurm: {commands: /path/to/slurm/bin}`). |
+| `Slurm's squeue is not in DIR, where the profile says Slurm's commands are` | The profile's `commands` must name a directory that holds all of Slurm's commands (`sbatch`, `squeue`, `sacct`, `scancel`, `scontrol`): k4opt takes none of them from elsewhere, which could be another cluster's. |
 | `Slurm's accounting cannot be read here` | The cluster runs no accounting (`sacct`), which k4opt needs; ask the site, or run on one machine. |
 | `Slurm would not take a job of this profile: ...` | Slurm's own reason follows: an account, partition, QOS or constraint it does not know, or a run time or memory beyond what they allow. Change the profile or the options. |
 | `jobs cannot run on HOST ...` | The check job found a problem on a compute node: a path it cannot read or write, or other software. The message names it and the job's log. |

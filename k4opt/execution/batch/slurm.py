@@ -11,15 +11,16 @@ an environment k4opt builds (no credential, nothing of the shell's ``SBATCH_*`` 
 the C locale, times in UTC), and a bounded time (:attr:`SlurmSettings.timeout`): a command that
 does not answer in time is killed with its process group.
 
-A job is named ``k4opt.<owner>.<attempt>``, by which alone it is found: in the queue
+A job is named ``k4opt.<owner>.<attempt>.end``, by which alone it is found: in the queue
 (``squeue``), whatever its age, for the live jobs of an owner; in the accounting (``sacct``),
 never further back than a margin before the earliest submission k4opt asks of
 (:data:`HISTORY_MARGIN`), for the jobs that left the queue. A name that does not read back as
-what k4opt wrote (cut, or another's) is never taken for a job of an owner, and never for proof
-that none is left: a search of an owner's jobs that meets one fails instead. A job that left the
-queue, or that the queue says ended, is taken as the accounting says it ended (its steps say
-whether one ran out of memory), and as the queue said only when the accounting has still not
-recorded it :data:`ACCOUNTING_WAIT` seconds later. Absent from both, it is unknown, never ended.
+what k4opt wrote (cut anywhere: it lacks its end, or another's) is never taken for a job of an
+owner, and never for proof that none is left: a search of an owner's jobs that meets one fails
+instead. A job that left the queue, or that the queue says ended, is taken as the accounting says
+it ended (its steps say whether one ran out of memory), and as the queue said only when the
+accounting has still not recorded it :data:`ACCOUNTING_WAIT` seconds later. Absent from both, it
+is unknown, never ended.
 
 A job is submitted ``--no-requeue``; one Slurm started again all the same (its state, or a job
 seen running that waits again) says so (``starts``), and the batch backend runs its attempt as a
@@ -64,7 +65,10 @@ from k4opt.jsonio import publish
 from k4opt.software.recipe import RECIPE_FAILED
 
 PREFIX = "k4opt"
-"""How the name of every job k4opt submits begins: ``k4opt.<owner>.<attempt>``."""
+"""How the name of every job k4opt submits begins: ``k4opt.<owner>.<attempt>.end``."""
+
+END = "end"
+"""How the name of every job k4opt submits ends: a name cut short anywhere lacks it."""
 
 HISTORY_MARGIN = 2 * 3600.0
 """How long before the earliest submission of the jobs it looks for a search of the accounting
@@ -227,26 +231,28 @@ def job_name(owner: str, attempt: str) -> str:
     for value in (owner, attempt):
         if not isinstance(value, str) or not _ID.fullmatch(value):
             raise ValueError(f"{value!r} is no id k4opt names a Slurm job by")
-    name = f"{PREFIX}.{owner}.{attempt}"
+    name = f"{PREFIX}.{owner}.{attempt}.{END}"
     if name_parts(name) != (owner, attempt):  # pragma: no cover - the pattern holds no "."
         raise ValueError(f"{name!r} does not read back as the job of {attempt} of {owner}")
     return name
 
 
 def name_parts(name: str) -> tuple[str, str] | None:
-    """The owner and attempt of a job named by :func:`job_name`; ``None`` for any other name."""
-    prefix, dot, rest = name.partition(".")
-    owner, dot_, attempt = rest.partition(".")
-    if prefix != PREFIX or not (dot and dot_):
+    """The owner and attempt of a job named by :func:`job_name`; ``None`` for any other name,
+    and for one cut short anywhere (its end is missing then)."""
+    parts = name.split(".")
+    if len(parts) != 4 or parts[0] != PREFIX or parts[3] != END:
         return None
+    owner, attempt = parts[1], parts[2]
     if not (_ID.fullmatch(owner) and _ID.fullmatch(attempt)):
         return None
     return owner, attempt
 
 
 def ours(name: str) -> bool:
-    """Whether a job of this name may be one k4opt submitted: one that is, or one cut short."""
-    return name.startswith(PREFIX + ".")
+    """Whether a job of this name may be one k4opt submitted: one that is, or one cut short
+    anywhere, down to its first letter."""
+    return name.startswith(PREFIX + ".") or (bool(name) and (PREFIX + ".").startswith(name))
 
 
 def duration(seconds: float) -> str:
@@ -821,6 +827,11 @@ class SlurmJobs:
         found: dict[str, tuple[JobInfo, bool]] = {}
         window_of = self._submitted
         for job, records in jobs.items():
+            named = [row for row, _ in records if row is not None]
+            if ids is None and named:
+                # found by its name, which says whose job it is now: nothing said of a job known
+                # under this id before (its tags, its end, its starts) is this one's
+                self._register(job, *_parts(named[0]))
             # a reused id: not the job this manager submitted, or found, under it
             window = window_of.get(job, self._born) - HISTORY_MARGIN
             kept = [
@@ -950,8 +961,9 @@ class SlurmJobs:
         parts = name_parts(row.name)
         assert parts is not None
         owner, attempt = parts
-        known = self._tags.get(row.id)
-        tags = known if known is not None else JobTags(owner, "", "", attempt)
+        tags = self._tags.get(row.id)
+        if tags is None or (tags.owner, tags.attempt) != parts:  # never another job's, reused id
+            tags = JobTags(owner, "", "", attempt)
         word = _word(row.state)
         exceeded: Exceeded | None = "memory" if oom or word == "OUT_OF_MEMORY" else None
         if word == "TIMEOUT":
@@ -1014,21 +1026,30 @@ class SlurmJobs:
         )
 
     def _command(self, program: str) -> str:
-        """The path of Slurm's ``program``: in the settings' directory, the one the shell a
-        restarted k4opt came from found, or on this process's ``PATH``."""
+        """The path of Slurm's ``program``: in the settings' directory alone, if they name one
+        (every command of one Slurm: none found elsewhere, which may reach another cluster);
+        otherwise in the one the shell a restarted k4opt came from found, or on this process's
+        ``PATH``."""
         if program in self._commands:
             return self._commands[program]
-        directory = self.settings.commands or _told().get("commands")
-        found = (
-            os.path.join(directory, program)
-            if directory and os.access(os.path.join(directory, program), os.X_OK)
-            else shutil.which(program)
-        )
+        named = self.settings.commands
+        if named:
+            path = os.path.join(named, program)
+            if not os.access(path, os.X_OK):
+                raise SchedulerError(
+                    f"Slurm's {program} is not in {named}, where the profile says Slurm's "
+                    "commands are (slurm: {commands: ...}): name the directory that holds all of "
+                    "sbatch, squeue, sacct, scancel and scontrol, or none"
+                )
+            found: str | None = path
+        else:
+            directory = _told().get("commands")
+            told = os.path.join(directory, program) if directory else None
+            found = told if told and os.access(told, os.X_OK) else shutil.which(program)
         if not found:
-            where = f" in {directory}" if directory else ""
             raise SchedulerError(
-                f"Slurm's {program} is not found here{where}: start k4opt on a machine that "
-                "submits to Slurm (a login node), or say where its commands are in a profile "
+                f"Slurm's {program} is not found here: start k4opt on a machine that submits to "
+                "Slurm (a login node), or say where its commands are in a profile "
                 "(slurm: {commands: /path/to/slurm/bin})"
             )
         self._commands[program] = os.path.abspath(found)

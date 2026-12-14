@@ -94,14 +94,17 @@ def ended(jobs: SlurmJobs, job: str, timeout: float = 30.0) -> JobInfo:
 
 def test_a_job_s_name_reads_back_as_its_owner_and_attempt_or_is_none_of_k4opt_s() -> None:
     name = job_name(OWNER, "0123456789abcdef")
-    assert name == f"k4opt.{OWNER}.0123456789abcdef"
+    assert name == f"k4opt.{OWNER}.0123456789abcdef.end"
     assert name_parts(name) == (OWNER, "0123456789abcdef")
     for owner, attempt in (("a.b", "c"), ("", "c"), ("a", "x" * 65), ("a b", "c"), ("a", "c/d")):
         with pytest.raises(ValueError, match="no id k4opt names a Slurm job by"):
             job_name(owner, attempt)
-    # cut short, or another's: never a job of an owner
-    for other in (name[:20], f"{name}.x", "k4opt", "k4opt.", "k4opt..a", f"x{name}", "batch"):
+    # cut short anywhere, or another's: never a job of an owner, and one cut short may be k4opt's
+    for cut in range(1, len(name)):
+        assert name_parts(name[:cut]) is None and slurm_module.ours(name[:cut])
+    for other in (f"{name}.x", "k4opt..a.end", f"x{name}", "batch", ""):
         assert name_parts(other) is None
+    assert not any(map(slurm_module.ours, (f"x{name}", "batch", "k4optimal", "")))
     assert name_parts(f"evaluate-0123456789abcdef.{name}") is None
 
 
@@ -214,7 +217,8 @@ def test_a_job_is_submitted_with_what_it_needs_and_nothing_of_the_shell(
     assert args[args.index(script) + 1 :] == list(command)  # to the letter, spaces and all
     options = args[: args.index(script)]
     assert (
-        f"--job-name=k4opt.{OWNER}.a1" in options and "--comment=scan w gamma/simulation" in options
+        f"--job-name=k4opt.{OWNER}.a1.end" in options
+        and "--comment=scan w gamma/simulation" in options
     )
     assert {"--nodes=1", "--ntasks=1", "--cpus-per-task=4", "--no-requeue", "--mem=3815M"} <= set(
         options
@@ -364,12 +368,17 @@ def test_live_jobs_of_an_owner_are_found_however_long_ago_they_were_submitted(
     assert cancel["args"] == ["--quiet", f"--user={fake.user}", job]  # by its id, as this user
 
 
-@pytest.mark.parametrize("change", [{"truncate": 20}, {"malformed": True}])
+# k4opt.<owner>.<attempt>.end is 63 characters long: cut in its prefix, its owner, its attempt,
+# at its end's dot or in its end (a review found the first and the third taken for no job, and
+# for another attempt's)
+@pytest.mark.parametrize(
+    "change", [*({"truncate": cut} for cut in (5, 20, 48, 59, 62)), {"malformed": True}]
+)
 def test_names_that_cannot_be_read_in_full_never_say_an_owner_s_jobs_are_gone(
     tmp_path: Path, fake: FakeSlurm, change: dict[str, Any]
 ) -> None:
     jobs = manager(fake, tmp_path)
-    job = jobs.submit(request("a1", ("/bin/sleep", "60")))
+    job = jobs.submit(request("0123456789abcdef", ("/bin/sleep", "60")))
     fake.configure(**change)
     with pytest.raises(SchedulerError, match="cannot be read in full"):
         jobs.find(OWNER)
@@ -459,8 +468,10 @@ def test_what_is_checked_before_anything_is_submitted_says_what_to_do(
 ) -> None:
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     nowhere = SlurmJobs(SlurmSettings(tmp_path / "ops", commands=str(tmp_path / "none")))
-    with pytest.raises(RunError, match=r"Slurm's sbatch is not found here .*slurm: \{commands"):
+    with pytest.raises(RunError, match=r"Slurm's sbatch is not in .*none, where the profile says"):
         nowhere.reachable()
+    with pytest.raises(RunError, match=r"Slurm's sbatch is not found here: .*slurm: \{commands"):
+        SlurmJobs(SlurmSettings(tmp_path / "ops")).reachable()
     jobs = manager(fake, tmp_path)
     jobs.reachable()
     fake.configure(accounting=False)
@@ -550,6 +561,7 @@ def test_what_a_real_slurm_answered_is_read_in_full(
 ) -> None:
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     jobs._user = "root"  # whose jobs they were
+    jobs._born = moment("2026-12-13T17:30:00") or 0.0  # made as they ran: none too old for it
     answers = {
         "squeue": (FIXTURES / "22.05-squeue.txt").read_text(),
         "sacct": (FIXTURES / "22.05-sacct.txt").read_text(),
@@ -794,3 +806,55 @@ def test_slurm_s_commands_a_profile_names_are_where_a_resume_finds_them(
     assert f"{fake.bin}/scancel" in slurm_module._by_hand(where, OWNER)
     remove_owned(again, OWNER, Timing(poll=0.2, grace=0.5))
     assert not fake.jobs.live()
+
+
+# --- what a third review found (k4Opt#221)
+
+
+def test_a_job_found_in_the_accounting_alone_under_a_reused_id_has_nothing_of_the_old_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as above, but the new job left the queue before it was looked for: its accounting record
+    # was read with the old job's tags, and kept so, its memory loss then dropped as another
+    # attempt's (the submission taken for uncertain instead)
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    old = JobInfo("1", JobTags(OWNER, "w", "t", "old"), JobState.ENDED, exit_code=9)
+    jobs._final["1"], jobs._tags["1"] = old, old.tags
+    jobs._ran.add("1")
+    answers = {
+        "squeue": "",
+        "sacct": accounting(
+            {"id": "1", "name": job_name(OWNER, "new"), "state": "OUT_OF_MEMORY", "exit": "0:125"},
+            {"id": "1.batch", "state": "OUT_OF_MEMORY", "exit": "0:125"},
+        ),
+        "scontrol": "ClusterName = k4test\n",
+    }
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
+    (found,) = jobs.find(OWNER, "new")
+    assert (found.id, found.tags.attempt, found.state, found.exceeded) == (
+        "1",
+        "new",
+        JobState.REMOVED,
+        "memory",
+    )
+    assert jobs.query(["1"])["1"] == found  # and so from then on
+
+
+def test_slurm_s_commands_a_profile_names_are_the_only_ones_used(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a directory that holds some of Slurm's commands: the others used to be taken from the
+    # PATH, maybe another Slurm's, which submits to one cluster and looks at another
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / "sbatch").symlink_to(fake.bin / "sbatch")
+    monkeypatch.setenv("PATH", f"{fake.bin}{os.pathsep}/usr/bin:/bin")
+    jobs = SlurmJobs(SlurmSettings(tmp_path / "ops", commands=str(partial), timeout=20.0))
+    with pytest.raises(RunError, match=rf"Slurm's squeue is not in {partial}, where the profile"):
+        jobs.reachable()
+    with pytest.raises(SchedulerError, match=r"is not in .*partial"):
+        jobs.find(OWNER)
+    assert fake.calls("squeue") == []
+    # without a directory of its own, the PATH's are used
+    SlurmJobs(SlurmSettings(tmp_path / "ops", timeout=20.0)).reachable()
