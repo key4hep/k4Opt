@@ -153,6 +153,17 @@ def test_a_profile_that_says_what_none_can_is_refused_where_it_says_it(
     assert str(raised.value).startswith(f"{path}: ")
 
 
+def test_a_yaml_boolean_is_no_slurm_setting(tmp_path: Path) -> None:
+    # account: yes read as True: it used to become the account "True", never refused
+    slurm = {"backend": "slurm", "environment": CONDOR["environment"], "runtime": "1h"}
+    for value in (True, False):
+        path = written(tmp_path, {"perlmutter": slurm | {"slurm": {"account": value}}})
+        with pytest.raises(ProfileError, match=r"slurm.account: must be a non-empty string"):
+            load_profiles(path)
+    path = written(tmp_path, {"perlmutter": slurm | {"slurm": {"account": 1234}}})
+    load_profiles(path)  # an account named by a number is one
+
+
 def test_a_file_that_is_no_profiles_file_says_so(tmp_path: Path) -> None:
     path = tmp_path / "profiles.yaml"
     path.write_text("profiles: {a: {backend: local}, a: {backend: local}}\n")

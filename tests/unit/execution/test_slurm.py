@@ -213,7 +213,7 @@ def test_a_job_is_submitted_with_what_it_needs_and_nothing_of_the_shell(
     assert job.isdigit()
     ((call,),) = [[each for each in fake.calls("sbatch") if "--parsable" in each["args"]]]
     args = call["args"]
-    script = str(tmp_path / "ops" / "slurm-job.sh")
+    script = str(jobs._script())
     assert args[args.index(script) + 1 :] == list(command)  # to the letter, spaces and all
     options = args[: args.index(script)]
     assert (
@@ -226,7 +226,7 @@ def test_a_job_is_submitted_with_what_it_needs_and_nothing_of_the_shell(
     assert "--time=0-01:00:00" in options and "--export=NIL" in options
     assert {"--account=m1234", "--qos=shared", "--constraint=cpu"} <= set(options)
     assert not any(option.startswith(("--exclusive", "--tmp", "--clusters")) for option in options)
-    assert (tmp_path / "ops" / "slurm-job.sh").read_text() == JOB_SCRIPT
+    assert Path(script).read_text() == JOB_SCRIPT
     # nothing of the shell's: no credential, no option of its SBATCH_* or SLURM_*
     for each in fake.calls():
         env = each["env"]
@@ -652,11 +652,11 @@ SACCT = "\x1f".join(
 
 def accounting(*lines: dict[str, str]) -> str:
     """Lines of sacct's answer, as a real one writes them (see the fixtures above)."""
-    filled = []
+    filled, now = [], time.time()
     for line in lines:
         step = line["id"].endswith((".batch", ".extern"))
         name = line.get("name", "batch" if step else "")
-        submitted = time.time() - float(line.get("ago", 60))  # within the manager's window
+        submitted = now - float(line.get("ago", 60))  # within the manager's window
         text = SACCT.format(
             id=line["id"],
             name=name,
@@ -876,7 +876,8 @@ def test_a_run_before_a_requeue_never_says_how_the_latest_ended(
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     jobs._user = "root"
     name = job_name(OWNER, "a1")
-    earlier = {"id": "5", "name": name, "state": "REQUEUED", "exit": "0:0", "ago": 600}
+    # each run of a requeued job says when the job was submitted: the latest is the last listed
+    earlier = {"id": "5", "name": name, "state": "REQUEUED", "exit": "0:0"}
     latest = {"id": "5", "name": name, "state": "FAILED", "exit": "0:0"}
     cluster = "ClusterName = k4test\n"
     answers = {"squeue": "", "sacct": accounting(earlier, latest), "scontrol": cluster}
@@ -897,3 +898,81 @@ def test_a_run_before_a_requeue_never_says_how_the_latest_ended(
     answers = {"squeue": queue, "sacct": accounting(earlier, latest), "scontrol": cluster}
     monkeypatch.setattr(later, "_run", lambda program, args: (0, answers[program], ""))
     assert later.query(["5"])["5"].exceeded == "runtime"
+
+
+@pytest.mark.parametrize(
+    ("said", "exceeded"), [("TIMEOUT", "runtime"), ("OUT_OF_MEMORY", "memory")]
+)
+def test_a_limit_the_queue_says_stands_while_the_accounting_has_only_a_run_before_a_requeue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: str, exceeded: str
+) -> None:
+    # the accounting has not recorded the latest run at all, only the one before its requeue:
+    # that record, still waiting, was taken over the queue's word, and the limit for an eviction
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    name = job_name(OWNER, "a1")
+    earlier = {"id": "5", "name": name, "state": "REQUEUED", "exit": "0:0", "ago": 600}
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    queue = "\x1f".join(["5", "root", said, now, now, "nid001", "None", name]) + "\n"
+    answers = {
+        "squeue": queue,
+        "sacct": accounting(earlier),
+        "scontrol": "ClusterName = k4test\n",
+    }
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
+    info = jobs.query(["5"])["5"]
+    assert (info.state, info.exceeded) == (JobState.REMOVED, exceeded)
+    # once the queue no longer lists it, the record before the requeue says it started again
+    answers["squeue"] = ""
+    gone = SlurmJobs(SlurmSettings(tmp_path))
+    gone._user = "root"
+    monkeypatch.setattr(gone, "_run", lambda program, args: (0, answers[program], ""))
+    again = gone.query(["5"])["5"]
+    assert again.state is JobState.QUEUED and again.starts >= 2
+
+
+# --- what an independent review found (k4Opt#221)
+
+
+@pytest.mark.parametrize("queue", ["B", ""])
+def test_a_job_found_by_its_name_under_an_id_given_to_another_since_changes_nothing_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue: str
+) -> None:
+    # attempt A's submission had no answer; its job 100 ran and left the queue, and Slurm gave
+    # 100 to attempt B's job, submitted since. Found by A's name, the old job was registered
+    # under 100: B's tags and what was known of it were wiped, and B could no longer be read
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    b = JobTags(OWNER, "w", "t", "B")
+    jobs._register("100", OWNER, "B", b, fresh=True)
+    jobs._submitted["100"] = time.time() - 60
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    rows = [["100", "root", "RUNNING", now, now, "nid001", "None", job_name(OWNER, "B")]]
+    answers = {
+        "squeue": "".join("\x1f".join(row) + "\n" for row in rows) if queue else "",
+        "sacct": accounting(
+            {"id": "100", "name": job_name(OWNER, "A"), "state": "COMPLETED", "ago": 3600},
+            {"id": "100.batch", "state": "COMPLETED", "ago": 3600},
+        ),
+        "scontrol": "ClusterName = k4test\n",
+    }
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
+    (found,) = jobs.find(OWNER, "A")
+    assert (found.id, found.tags.attempt, found.state, found.exit_code) == (
+        "100",
+        "A",
+        JobState.ENDED,
+        0,
+    )
+    assert jobs._tags["100"] is b and "100" not in jobs._final  # B's, as it was
+    assert "100" in jobs._submitted
+
+
+def test_the_job_script_is_named_by_what_it_holds(tmp_path: Path) -> None:
+    # another k4opt, older or newer, writes its own script beside it: a fixed name made every
+    # submission of a k4opt whose script changed fail until someone removed the old one
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    (tmp_path / "slurm-job.sh").write_text("#!/bin/sh\n# an older k4opt's\n")
+    script = jobs._script()
+    assert script.name.startswith("slurm-job-") and script.read_text() == JOB_SCRIPT
+    assert jobs._script() == script  # written once

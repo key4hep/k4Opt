@@ -265,9 +265,14 @@ def placed(
 
 def _admitted(profile: Any) -> None:
     """Check, once how long a job of ``profile`` runs and how much memory it has are known, that
-    its batch system would take such a job (:attr:`~k4opt.execution.batch.Scheduler.check`)."""
-    if profile.runtime is not None:
-        profile.scheduler.check(profile.settings or {}, profile.runtime, profile.memory)
+    its batch system would take such a job (:attr:`~k4opt.execution.batch.Scheduler.check`):
+    how long, as the profile, or its batch system's settings, say it."""
+    settings = profile.settings or {}
+    runtime = profile.runtime
+    if runtime is None:
+        runtime = profile.scheduler.runtime(settings)
+    if runtime is not None:
+        profile.scheduler.check(settings, runtime, profile.memory)
 
 
 def _started(steps: Steps, profile: Any, cwd: Path) -> None:

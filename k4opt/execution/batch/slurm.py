@@ -35,6 +35,7 @@ k4opt's, and only as this user (``--user``).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -543,6 +544,12 @@ class SlurmJobs:
         # as query() says them: a job the queue says ended, as the accounting does
         now, found = time.monotonic(), []
         for job in sorted({*queued, *past}, key=int):
+            record = past.get(job)
+            if job not in queued and record is not None and self._since(job, rows, record[0]):
+                # this attempt's under an id Slurm gave another job since: as the accounting
+                # says it, and nothing known of the other is changed
+                found.append(record[0])
+                continue
             self._register(job, owner, attempt)
             info = self._settled(job, queued.get(job), past.get(job), now)
             if info is None:
@@ -655,8 +662,10 @@ class SlurmJobs:
         return self.settings.directory / "jobs" / owner
 
     def _script(self) -> Path:
-        """The script every job runs (:data:`JOB_SCRIPT`), written once."""
-        path = self.settings.directory / "slurm-job.sh"
+        """The script every job runs (:data:`JOB_SCRIPT`), written once, named by its content:
+        another k4opt's, older or newer, sharing the directory, has a file of its own."""
+        digest = hashlib.sha256(JOB_SCRIPT.encode()).hexdigest()[:12]
+        path = self.settings.directory / f"slurm-job-{digest}.sh"
         self.settings.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
             publish(path, JOB_SCRIPT, private=True)
@@ -827,23 +836,26 @@ class SlurmJobs:
         found: dict[str, tuple[JobInfo, bool]] = {}
         window_of = self._submitted
         for job, records in jobs.items():
-            named = [row for row, _ in records if row is not None]
-            if ids is None and named:
-                # found by its name, which says whose job it is now: nothing said of a job known
-                # under this id before (its tags, its end, its starts) is this one's
-                self._register(job, *_parts(named[0]))
-            # a reused id: not the job this manager submitted, or found, under it
+            # by its id: a record of the job this manager submitted, or found, under it, never
+            # of one Slurm gave that id before. By its name: every record of that name is its
+            # job's, whatever the id is now
             window = window_of.get(job, self._born) - HISTORY_MARGIN
             kept = [
                 (row, steps)
                 for row, steps in records
                 if row is not None
-                and (ids is None or self._same(job, row))  # by name: of that name, whatever id
-                and (row.submitted is None or row.submitted >= window)
+                and (
+                    ids is None
+                    or (self._same(job, row) and (row.submitted is None or row.submitted >= window))
+                )
             ]
             if not kept:
                 continue
-            latest, steps = max(kept, key=lambda record: record[0].submitted or 0.0)
+            # the latest run: the last listed of those submitted last (the runs of a requeued
+            # job may all say when the job was submitted)
+            _, (latest, steps) = max(
+                enumerate(kept), key=lambda pair: (pair[1][0].submitted or 0.0, pair[0])
+            )
             requeued = sum(1 for row, _ in kept if _word(row.state) in _REQUEUED)
             peaks = [peak for step, _, peak, _ in steps if step == "batch" and peak is not None]
             oom = any(state == "OUT_OF_MEMORY" for _, state, _, _ in steps)
@@ -901,16 +913,18 @@ class SlurmJobs:
             return self._final[job]
         if row is not None and _word(row.state) not in _FINAL:
             return self._info(row)
-        if record is not None and record[1]:
-            info = record[0]
-            if info.state in (JobState.ENDED, JobState.REMOVED):
-                self._final[job] = info
-            return info
+        ended = record is not None and record[0].state in (JobState.ENDED, JobState.REMOVED)
+        # a record still queued or running, of a job the queue says ended, is of a run before it
+        # (requeued): the latest is not recorded yet, and what the queue says of it stands
+        if record is not None and record[1] and (row is None or ended):
+            if ended:
+                self._final[job] = record[0]
+            return record[0]
         if row is not None:
             said = self._info(row)
             if said.exceeded is not None:
                 return said  # the queue's own word on a limit: nothing more to wait for
-        elif record is not None and record[0].state in (JobState.ENDED, JobState.REMOVED):
+        elif record is not None and ended:
             said = record[0]  # gone from the queue; the accounting's record of it is not whole
         else:
             return None
@@ -926,6 +940,18 @@ class SlurmJobs:
             exceeded=None,
             reason="ending: Slurm's accounting has not recorded it yet",
         )
+
+    def _since(self, job: str, rows: Mapping[str, _Row], info: JobInfo) -> bool:
+        """Whether the job under ``job`` now is another than the one ``info`` says of, found by
+        its name in the accounting: the queue lists another under that id, or this manager
+        knows one it submitted, or found, after that one started."""
+        if job in rows and name_parts(rows[job].name) != (info.tags.owner, info.tags.attempt):
+            return True
+        known = self._tags.get(job)
+        if known is None or (known.owner, known.attempt) == (info.tags.owner, info.tags.attempt):
+            return False
+        submitted = self._submitted.get(job)
+        return submitted is not None and info.started is not None and info.started < submitted
 
     def _same(self, job: str, row: _Row) -> bool:
         """Whether ``row`` is the job this manager knows under ``job``, if it knows one."""
@@ -1165,7 +1191,8 @@ def _settings(fields: Any, given: object, where: str) -> dict[str, Any]:
         if key in section:
             value = section[key]
             text = fields.text(
-                value if not isinstance(value, int) else str(value), join(where, key)
+                str(value) if isinstance(value, int) and not isinstance(value, bool) else value,
+                join(where, key),
             )
             if not _OPTION.fullmatch(text):
                 raise fields.fail(join(where, key), "must be one line, and no option")
@@ -1221,7 +1248,7 @@ def _by_hand(where: Mapping[str, str], owner: str) -> str:
     user = where.get("user", "$USER")
     bin_ = f"{where['commands']}/" if where.get("commands") else ""
     return (
-        f"; to see them: {bin_}squeue{cluster} -u {user} -h -o '%i %j' | grep "
+        f"; to see them: {bin_}squeue{cluster} -a -u {user} -h -o '%i %j' | grep "
         f"' {PREFIX}.{owner}.', then {bin_}scancel{cluster} the ids it lists"
     )
 

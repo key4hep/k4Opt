@@ -426,7 +426,8 @@ class _Command:
             )
             records = [dict(row, state=state, exit="0:0") if steps_late else dict(row, state=state)]
             if row["task"] in self.config["requeued"] and options.get("duplicates") is not None:
-                records.insert(0, dict(row, state="REQUEUED", submitted=row["submitted"] - 1))
+                # as slurmdbd lists them: each run says when the job was submitted
+                records.insert(0, dict(row, state="REQUEUED"))
             lines.extend(
                 self._line(fields, record, record["id"], record["state"]) for record in records
             )
