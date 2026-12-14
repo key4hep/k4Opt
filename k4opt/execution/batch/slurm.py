@@ -867,7 +867,10 @@ class SlurmJobs:
             info = self._info(row, oom=oom)
             if requeued:
                 info = replace(info, starts=max(info.starts, 1) + requeued)
-            found[job] = (info, complete or bool(requeued))
+            # a run before a requeue says nothing of how the latest ended: it is known only once
+            # its own record is complete. One still waiting or running is as the record says
+            live = info.state not in (JobState.ENDED, JobState.REMOVED)
+            found[job] = (info, complete or (bool(requeued) and live))
         return found
 
     @staticmethod
@@ -889,10 +892,11 @@ class SlurmJobs:
         """What became of ``job``, from the queue's ``row`` and the accounting's ``record`` of
         it (either ``None`` where it has none): as the queue says while it is queued or running
         there; once it ended, as the accounting says once it recorded all of it (kept: final);
-        meanwhile as ending, for :data:`ACCOUNTING_WAIT` at most from when it was first seen
-        ended, whether the queue still lists it or not, then as what was said of it (a limit the
-        queue says it went beyond, at once). ``None``: neither says it ended, nor lists it in
-        the queue (unknown, never ended)."""
+        meanwhile as ending (running, started once: whether it was started again is said with
+        how it ended), for :data:`ACCOUNTING_WAIT` at most from when it was first seen ended,
+        whether the queue still lists it or not, then as what was said of it (a limit the queue
+        says it went beyond, at once). ``None``: neither says it ended, nor lists it in the queue
+        (unknown, never ended)."""
         if job in self._final:
             return self._final[job]
         if row is not None and _word(row.state) not in _FINAL:
@@ -917,6 +921,7 @@ class SlurmJobs:
             said,
             state=JobState.RUNNING,
             exit_code=None,
+            starts=min(said.starts, 1),  # started again, or not: said with how it ended
             started=None,
             exceeded=None,
             reason="ending: Slurm's accounting has not recorded it yet",

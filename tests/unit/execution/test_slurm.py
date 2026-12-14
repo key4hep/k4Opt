@@ -466,7 +466,11 @@ def test_a_manager_of_another_user_s_jobs_is_refused(monkeypatch: pytest.MonkeyP
 def test_what_is_checked_before_anything_is_submitted_says_what_to_do(
     tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    # no Slurm here, whatever this machine has: no command on the PATH, none a shell said
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.delenv(slurm_module.CLIENT, raising=False)
     nowhere = SlurmJobs(SlurmSettings(tmp_path / "ops", commands=str(tmp_path / "none")))
     with pytest.raises(RunError, match=r"Slurm's sbatch is not in .*none, where the profile says"):
         nowhere.reachable()
@@ -795,7 +799,7 @@ def test_slurm_s_commands_a_profile_names_are_where_a_resume_finds_them(
 ) -> None:
     # Slurm reached through slurm: {commands: ...} alone, off every PATH: the manager a resume
     # makes of where the study's jobs are (schedulers.json) used to look for them on its PATH
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.delenv(slurm_module.CLIENT, raising=False)
     jobs = manager(fake, tmp_path)
     job = jobs.submit(request("a1", ("/bin/sleep", "60")))
@@ -858,3 +862,38 @@ def test_slurm_s_commands_a_profile_names_are_the_only_ones_used(
     assert fake.calls("squeue") == []
     # without a directory of its own, the PATH's are used
     SlurmJobs(SlurmSettings(tmp_path / "ops", timeout=20.0)).reachable()
+
+
+# --- what a fourth review found (k4Opt#221)
+
+
+def test_a_run_before_a_requeue_never_says_how_the_latest_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a job requeued once, whose latest run failed: its record said FAILED 0:0 before its .batch
+    # step was recorded, and the earlier REQUEUED record made that read final, kept so: the
+    # step's OUT_OF_MEMORY that came next was never read. A TIMEOUT the queue said was lost so too
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    name = job_name(OWNER, "a1")
+    earlier = {"id": "5", "name": name, "state": "REQUEUED", "exit": "0:0", "ago": 600}
+    latest = {"id": "5", "name": name, "state": "FAILED", "exit": "0:0"}
+    cluster = "ClusterName = k4test\n"
+    answers = {"squeue": "", "sacct": accounting(earlier, latest), "scontrol": cluster}
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, answers[program], ""))
+    ending = jobs.query(["5"])["5"]
+    # ending: the backend waits for how, never takes it for an eviction meanwhile
+    assert (ending.state, ending.starts, ending.exceeded) == (JobState.RUNNING, 1, None)
+    answers["sacct"] = accounting(
+        earlier, latest, {"id": "5.batch", "state": "OUT_OF_MEMORY", "exit": "0:125"}
+    )
+    ended = jobs.query(["5"])["5"]
+    assert (ended.state, ended.exceeded) == (JobState.ENDED, "memory") and ended.starts == 2
+    # the queue says the latest run went beyond its run time; the accounting has not recorded it
+    later = SlurmJobs(SlurmSettings(tmp_path))
+    later._user = "root"
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    queue = "\x1f".join(["5", "root", "TIMEOUT", now, now, "nid001", "None", name]) + "\n"
+    answers = {"squeue": queue, "sacct": accounting(earlier, latest), "scontrol": cluster}
+    monkeypatch.setattr(later, "_run", lambda program, args: (0, answers[program], ""))
+    assert later.query(["5"])["5"].exceeded == "runtime"

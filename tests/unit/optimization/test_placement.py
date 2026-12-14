@@ -872,7 +872,12 @@ def test_on_slurm_a_command_checks_slurm_settles_what_is_unsaid_and_says_it(
     output = unset / "shared" / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
     argv = ["optimize", str(study), "--output", str(output), "--on", "slurm"]
-    # no Slurm here: said first, before anything is asked or copied
+    # no Slurm here, whatever this machine has: said first, before anything is asked or copied
+    path = os.environ["PATH"].split(os.pathsep)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join(d for d in path if not shutil.which("sbatch", path=d))
+    )
+    monkeypatch.delenv("K4OPT_SLURM_CLIENT", raising=False)
     code, err = run(*argv)
     assert code == 1 and "Slurm's sbatch is not found here" in err and "How long" not in err
     assert not (output.parent / ".k4opt").exists()
