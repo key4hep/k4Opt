@@ -1667,20 +1667,58 @@ def test_nothing_is_removed_in_a_look_whose_search_failed(
     backend, system, clock = scripted
     backend.submit(_attempt(1), Observations())
     backend._sweep.add("0" * 16)
-    backend._remove.add("77")
+    gone = JobTags(OWNER, "w", "gamma/simulation", "f" * 16)
+    system.known["77"] = _batch.JobInfo("77", gone, JobState.RUNNING)
+    backend._remove["77"] = gone.attempt
     system.down = True
     system.asked.clear()
     clock.now += 10.0
     assert backend._poll() == []
     assert [call for call, _ in system.asked] == ["find"]
     backend._sweep.clear()
+    system.down = False
+    remove = system.remove
+
+    def unanswered(ids: Any) -> None:
+        system.asked.append(("remove", sorted(ids)))
+        raise _batch.SchedulerError("no answer")
+
+    system.remove = unanswered  # type: ignore[method-assign]
     system.asked.clear()
     clock.now += 10.0
     assert backend._poll() == []
-    assert [call for call, _ in system.asked] == ["remove"]  # failed: no query after it
-    system.down = False
+    assert [call for call, _ in system.asked] == ["find", "remove"]  # failed: no query after it
+    system.remove = remove  # type: ignore[method-assign]
     clock.now += 10.0
     assert backend._poll() == [] and "77" in system.removed
+
+
+def test_a_job_given_up_is_never_removed_once_its_id_names_another_attempt_s_job(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # attempt 1 was given up while the batch system could not be reached; it then gave job 1's
+    # id to a job of another attempt. The removal waiting for job 1 used to remove that one: an
+    # id alone named it, and the batch system answered for the job under it now
+    backend, system, clock = scripted
+    first = backend.submit(_attempt(1), Observations())
+    system.down = True
+    backend.cancel([first])
+    assert backend._remove == {"1": _attempt(1).attempt} and system.removed == []
+    system.down = False
+    other = JobTags(OWNER, "w", "gamma/simulation", _attempt(2).attempt)
+    system.known["1"] = _batch.JobInfo("1", other, JobState.RUNNING)  # the id, reused
+    clock.now += 10.0
+    backend._poll()
+    assert system.removed == [] and backend._remove == {}  # nothing more waits to be removed
+    # the job of the attempt given up, still there under its id, is removed as before
+    given_up = backend.submit(_attempt(3), Observations())
+    (job,) = [info.id for info in system.known.values() if info.tags.attempt == _attempt(3).attempt]
+    system.down = True
+    backend.cancel([given_up])
+    system.down = False
+    clock.now += 10.0
+    backend._poll()
+    assert system.removed == [job]
 
 
 def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_too(
@@ -1768,11 +1806,13 @@ def test_a_search_or_a_removal_that_failed_ends_what_is_asked_until_the_next_loo
     # only the deferred one is left: nothing else of the look says the batch system is down
     unanswered_one = next(h for h, a in backend._attempts.items() if a.request is None)
     backend._attempts.pop(unanswered_one)
-    backend._remove.add("77")
+    gone = JobTags(OWNER, "w", "gamma/simulation", "f" * 16)
+    system.known["77"] = _batch.JobInfo("77", gone, JobState.RUNNING)
+    backend._remove["77"] = gone.attempt
     system.asked.clear()
     clock.now += 10.0
     backend._poll()
-    assert [call for call, _ in system.asked] == ["remove"] and len(system.requests) == 1
+    assert [call for call, _ in system.asked] == ["find", "remove"] and len(system.requests) == 1
     # closing asks again, whatever the last look could not reach
     system.remove = remove  # type: ignore[method-assign]
     system.asked.clear()
