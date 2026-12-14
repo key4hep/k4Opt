@@ -742,7 +742,9 @@ class BatchBackend:
         """Why ``attempt``, whose job ``info`` the batch system ended for going beyond one of its
         limits, is lost: never run again, since every attempt would meet the same limit (the
         memory, the scratch disk, the run time are the person's to say). The loss stops the
-        candidate, and the message says what to change."""
+        candidate, and the message says what to change: an option of the resume for the memory
+        and the run time, which a resume otherwise keeps as the study was started with, whatever
+        the profile says now."""
         spec, batch = attempt.spec, self._batch
         label = spec.task.id.label
         where = f" on {info.host}" if info.host else ""
@@ -758,7 +760,7 @@ class BatchBackend:
             return ResourceLossError(
                 f"{said} went beyond its memory ({used}{what}); give every job more: "
                 f"k4opt optimize --resume --memory {enough}GB (or k4opt evaluate --memory "
-                f"{enough}GB), or resources: memory in the execution profile"
+                f"{enough}GB)"
             )
         if info.exceeded == "disk":
             disk = _size(batch.disk) if batch.disk else "the batch system's default"
@@ -772,8 +774,7 @@ class BatchBackend:
         longer = f"{-(-2 * int(limit) // 3600)}h" if limit is not None else "1d"
         return ResourceLossError(
             f"{said} ran longer than the batch system allows{allowed}; give every job longer: "
-            f"k4opt optimize --resume --runtime {longer} (or k4opt evaluate --runtime {longer}), "
-            "or runtime in the execution profile"
+            f"k4opt optimize --resume --runtime {longer} (or k4opt evaluate --runtime {longer})"
         )
 
     def states(self) -> dict[Handle, str]:

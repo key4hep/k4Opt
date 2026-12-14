@@ -1325,6 +1325,8 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     assert "used 6.0 GB of 3.0 GB" in str(lost)
     assert "k4opt optimize --resume --memory 9GB" in str(lost)  # half as much again as it used
     assert ("the batch system's default" in str(lost)) == (profile is None)
+    # never the profile's memory: a resume keeps the study's, whatever the profile says now
+    assert "profile" not in str(lost)
     backend.submit(_attempt(2), Observations())
     assert system.requests[-1].memory == profile  # never raised by itself
 
@@ -1516,7 +1518,10 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
     [
         ("memory", "--memory"),
         ("disk", "resources: disk"),
-        ("runtime", "longer than the batch system allows of 3600 s"),
+        (
+            "runtime",
+            "allows of 3600 s; give every job longer: k4opt optimize --resume --runtime 2h",
+        ),
     ],
 )
 def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
@@ -1530,6 +1535,9 @@ def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
     system.known["1"] = replace(system.known["1"], state=state, exceeded=exceeded)  # type: ignore[arg-type]
     ((_, lost, _),) = backend._poll()
     assert isinstance(lost, ResourceLossError) and not lost.retry and says in str(lost)
+    # a resume keeps the study's memory and run time, whatever the profile says now (its disk
+    # is the profile's): only the options change them
+    assert exceeded == "disk" or "profile" not in str(lost)
 
 
 def test_the_jobs_under_way_are_counted_by_where_they_are(

@@ -380,3 +380,32 @@ def test_the_restarted_coordinator_talks_to_the_htcondor_its_shell_named(
     assert htcondor._environment()["CONDOR_CONFIG"] == "/afs/cern.ch/my/condor_config"
     told = {htcondor.CLIENT_SETTINGS: json.dumps(settings), "MARKER": "made"}
     assert compared_variables(told) == {"MARKER": "made"}
+
+
+def test_the_restarted_coordinator_still_reaches_the_slurm_a_study_left_jobs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a study started on Slurm (its commands from a module, a site's SLURM_CONF) and resumed on
+    # HTCondor: the restart kept HTCondor's client alone, and the jobs the study left on Slurm
+    # could not be removed from the restarted coordinator, whose PATH has no Slurm
+    import json
+    import stat
+
+    from k4opt.execution.batch import slurm
+
+    bin_ = tmp_path / "modules" / "slurm" / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "sbatch").write_text("#!/bin/sh\n")
+    (bin_ / "sbatch").chmod(stat.S_IRWXU)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    monkeypatch.setenv("SLURM_CONF", "/etc/slurm/site.conf")
+    monkeypatch.setenv("CONDOR_CONFIG", "/afs/cern.ch/my/condor_config")
+    monkeypatch.delenv(slurm.CLIENT, raising=False)
+    made, path = profile(tmp_path, "export MARKER=made")  # an HTCondor profile
+    command = _restart.command(made, ["optimize", "s.yaml", "--resume"], path, tmp_path)
+    (given,) = [each for each in command if each.startswith(f"{slurm.CLIENT}=")]
+    assert json.loads(given.partition("=")[2]) == {
+        "commands": os.path.realpath(bin_),
+        "SLURM_CONF": "/etc/slurm/site.conf",
+    }
+    assert any(each.startswith("K4OPT_HTCONDOR_CLIENT=") for each in command)
