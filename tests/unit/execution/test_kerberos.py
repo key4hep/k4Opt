@@ -9,6 +9,7 @@ import json
 import os
 import stat
 import sys
+import textwrap
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -565,3 +566,23 @@ def test_where_the_ticket_is_made_from_goes_to_the_k4opt_it_becomes_alone(
     # never a job's (a recipe gives jobs credentials alone), and never compared
     for name in (_kerberos.SOURCE, _kerberos.KEY):
         assert not is_credential(name) and name in IGNORED
+
+
+def test_when_renewal_ends_is_read_from_the_ticket_that_grants_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A service ticket listed after it, with or without a / in its name, says nothing of it."""
+    said = textwrap.dedent(
+        """\
+        Ticket cache: FILE:/tmp/krb5cc
+        Default principal: jdoe@CERN.CH
+
+        Valid starting       Expires              Service principal
+        12/16/2026 08:00:00  12/17/2026 09:00:00  krbtgt/CERN.CH@CERN.CH
+        12/16/2026 08:01:00  12/17/2026 09:00:00  afs@CERN.CH
+        \trenew until 12/21/2026 08:00:00
+        """
+    )
+    monkeypatch.setattr(_kerberos, "_ran", lambda command, **_: (0, said))
+    monkeypatch.setattr(_kerberos, "_seconds_to", lambda text: text)
+    assert _kerberos.seconds_left() == "12/17/2026 09:00:00"  # its expiry: it is not renewable

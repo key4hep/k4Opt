@@ -201,7 +201,7 @@ def seconds_left(cache: str | None = None) -> float | None:
     granting = False  # whether the ticket the lines are of is the one that grants the others
     for line in said.splitlines():
         words = line.split()
-        if len(words) >= 5 and "/" in words[4] and "@" in words[4]:  # a ticket's own line
+        if len(words) >= 5 and "@" in words[4]:  # a ticket's own line (afs@CERN.CH too)
             granting = words[4].startswith("krbtgt/")
             if granting and expires is None:
                 expires = _seconds_to(f"{words[2]} {words[3]}")
