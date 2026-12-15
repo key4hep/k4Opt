@@ -924,7 +924,8 @@ def test_the_helpers_end_with_the_container_even_while_a_call_hangs(
             calling.set()
             done.wait(10)
 
-    threading.Thread(target=call, daemon=True).start()
+    holder = threading.Thread(target=call, daemon=True)
+    holder.start()
     assert calling.wait(5)
     started = time.monotonic()
     try:
@@ -934,6 +935,7 @@ def test_the_helpers_end_with_the_container_even_while_a_call_hangs(
         assert htcondor._HELPERS == {}
     finally:
         done.set()
+        holder.join(5)  # the lock is free again for the tests that follow
         if helper.poll() is None:
             helper.kill()
             helper.wait()

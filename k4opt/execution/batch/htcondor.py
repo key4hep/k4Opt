@@ -846,8 +846,8 @@ def closed_helpers() -> None:
     for jobs in managers:
         if held:
             jobs.close()
-        elif jobs._helper is not None:
-            _kill(jobs._helper)
+        elif (helper := jobs._helper) is not None:  # as the call may drop it meanwhile
+            _kill(helper)
 
 
 def answer(
