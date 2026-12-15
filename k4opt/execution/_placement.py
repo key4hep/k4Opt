@@ -329,7 +329,8 @@ def check_submitter(python: str | None) -> None:
     if inside is not None:
         raise RunError(
             f"this shell runs inside a container ({inside}), from which HTCondor jobs cannot be "
-            f"submitted ({lacking} there, and EOS and AFS may not be mounted); leave the "
+            f"submitted ({lacking.replace(' here ', ' there ')}"
+            f"{'' if python is None else ' there'}, and EOS and AFS may not be mounted); leave the "
             "container and start k4opt on the machine itself"
         )
     raise RunError(

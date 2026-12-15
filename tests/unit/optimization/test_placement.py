@@ -838,14 +838,12 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
         _placement.check_submitter(str(bare))
     _placement.check_submitter("/bin/true")  # a container that can submit is none of its concern
     # no Python here has any (the default, nothing named): said as a container's too
-    with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*no Python here has"):
+    with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*no Python there has"):
         _placement.check_submitter(None)
     monkeypatch.delenv("APPTAINER_CONTAINER")
     with pytest.raises(RunError, match=r"no Python here has HTCondor bindings .*at CERN: lxplus"):
         _placement.check_submitter(None)
-    monkeypatch.setenv("APPTAINER_CONTAINER", "/cvmfs/unpacked.cern.ch/some/image")
     # asked as the helper runs, as bindings_python found it: not with the stack's libraries
-    monkeypatch.delenv("APPTAINER_CONTAINER")
     stacked = tmp_path / "stacked-python"
     stacked.write_text('#!/bin/sh\n[ -z "$LD_LIBRARY_PATH" ] || exit 3\n')
     stacked.chmod(0o755)

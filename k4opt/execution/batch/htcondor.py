@@ -828,14 +828,26 @@ _HELPERS: dict[tuple[str | None, str, str | None, str | None, float], HTCondorJo
 _HELPERS_LOCK = threading.Lock()
 
 
+CLOSE_WAIT = 1.0
+"""Seconds the end of the helpers waits for a call still answered, which no one reads now."""
+
+
 def closed_helpers() -> None:
     """End the helpers run here for a k4opt in a container, once it ended: none is left to the
-    end of this process (a call that is answered still is, first)."""
-    with _HELPERS_LOCK:
+    end of this process. A call still answered (by a schedd that does not answer) is not waited
+    for: its helper is killed, and the call ends with it."""
+    held = _HELPERS_LOCK.acquire(timeout=CLOSE_WAIT)
+    try:
         managers = list(_HELPERS.values())
         _HELPERS.clear()
+    finally:
+        if held:
+            _HELPERS_LOCK.release()
     for jobs in managers:
-        jobs.close()
+        if held:
+            jobs.close()
+        elif jobs._helper is not None:
+            _kill(jobs._helper)
 
 
 def answer(

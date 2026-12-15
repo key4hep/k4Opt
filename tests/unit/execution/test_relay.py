@@ -901,3 +901,39 @@ def test_a_python_whose_bindings_are_broken_gives_way_to_one_whose_bindings_work
     monkeypatch.setattr(_placement, "_BINDINGS", [])
     monkeypatch.setattr(_placement, "candidates", lambda: [missing, broken])
     assert _placement.bindings_python() == broken  # none works: the one whose check says why
+
+
+def test_the_helpers_end_with_the_container_even_while_a_call_hangs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call to a schedd that does not answer holds no exit: its helper is killed instead."""
+    import subprocess
+    import threading
+    import time
+
+    from k4opt.execution.batch import htcondor
+
+    helper = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    hung = type("Hung", (), {"_helper": helper, "close": lambda self: pytest.fail("waited")})()
+    monkeypatch.setattr(htcondor, "_HELPERS", {("p", "d", None, None, 60.0): hung})
+    monkeypatch.setattr(htcondor, "CLOSE_WAIT", 0.2)
+    calling, done = threading.Event(), threading.Event()
+
+    def call() -> None:  # as answer() holds the lock through a call
+        with htcondor._HELPERS_LOCK:
+            calling.set()
+            done.wait(10)
+
+    threading.Thread(target=call, daemon=True).start()
+    assert calling.wait(5)
+    started = time.monotonic()
+    try:
+        htcondor.closed_helpers()
+        assert time.monotonic() - started < 5
+        assert helper.wait(5) == -9  # killed
+        assert htcondor._HELPERS == {}
+    finally:
+        done.set()
+        if helper.poll() is None:
+            helper.kill()
+            helper.wait()

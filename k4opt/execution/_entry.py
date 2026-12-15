@@ -499,9 +499,11 @@ def enter(
             sys.exit(supervise(command, err, given=there))
     finally:
         _removed(entry)  # read and removed by now, unless it never got there
-        htcondor.closed_helpers()  # what answered the k4opt in the container ends with it
-        if ticket is not None:
-            ticket.removed()
+        try:
+            if ticket is not None:  # first: never left behind, whatever interrupts what follows
+                ticket.removed()
+        finally:
+            htcondor.closed_helpers()  # what answered the k4opt in the container ends with it
 
 
 def ticket_needed(profile: Profile, needed: Sequence[Path | str]) -> bool:
