@@ -50,7 +50,6 @@ from k4opt.execution.profiles import (
 from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import compared_variables
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
-from tests.support.stack import eventually
 
 REPO = Path(k4opt.__file__).resolve().parent.parent
 
@@ -1016,85 +1015,33 @@ def test_a_temporary_directory_that_cannot_be_written_is_said_as_k4opt_says_erro
         _entry.write_entry(Profile("p"), (), None, tmp_path)
 
 
-# --- the user's Kerberos ticket, given to the k4opt in a container
+# --- the study's Kerberos ticket, given to the k4opt in a container
 
 
-def test_the_k4opt_in_a_container_is_given_a_copy_of_the_ticket_it_keeps_and_removes(
+def test_the_k4opt_in_a_container_is_given_the_study_s_ticket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Where the machine keeps it (lxplus: /run/user/UID) a container may not see."""
-    source = tmp_path / "run" / "krb5cc"
-    source.parent.mkdir()
-    source.write_bytes(b"ticket 1")
-    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
-    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path / "tmp")
-    monkeypatch.setattr(_entry.Ticket, "REFRESH", 0.05)
-    (tmp_path / "tmp").mkdir()
-    ticket = _entry.Ticket.of_user()
-    assert ticket is not None and ticket.source == source
-    ticket.prepared()
-    ticket.prepared()  # there already: kept
-    # on the machine's /tmp, never in the home (on AFS, file modes protect nothing)
-    assert ticket.directory == tmp_path / "tmp" / f"k4opt-credentials-{os.getuid()}"
-    assert ticket.directory.stat().st_mode & 0o777 == 0o700
-    copy = ticket.copied()
-    assert copy.parent == ticket.directory
-    assert copy.read_bytes() == b"ticket 1"
-    assert copy.stat().st_mode & 0o777 == 0o600
-    source.write_bytes(b"ticket 2, renewed")  # renewed within a second of the copy: seen too
-    assert eventually(lambda: copy.read_bytes() == b"ticket 2, renewed")
-    ticket.removed()
-    assert not copy.exists()
-    ticket._made_again()  # a renewal seen as it is removed makes no copy again
-    assert list(ticket.directory.iterdir()) == []
+    """Where the machine keeps the user's (lxplus: /run/user/UID) a container may not see: it is
+    given the study's own, in this machine's /tmp (:mod:`k4opt.execution._kerberos`)."""
+    from k4opt.execution import _kerberos
+
+    caches = tmp_path / "tmp" / "k4opt-credentials"
+    caches.mkdir(parents=True)
+    monkeypatch.setattr(_kerberos, "caches", lambda: caches)
+    ticket = caches / "krb5cc-0123456789abcdef"
+    ticket.write_bytes(b"ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{ticket}")
+    assert _kerberos.current() == ticket
     command = _entry.entry_command(
-        tmp_path / "e.json", ("/bin/sh",), ("true",), tmp_path, tmp_path, [], "x", ticket=copy
+        tmp_path / "e.json", ("/bin/sh",), ("true",), tmp_path, tmp_path, [], "x", ticket=ticket
     )
-    assert f"KRB5CCNAME=FILE:{copy}" in command
+    assert f"KRB5CCNAME=FILE:{ticket}" in command
     # from the start: the launcher and the recipe (on EOS) are read with it, also by a runtime
     # that passes on no variable of the host's
-    assert command[1:3] == [_restart.ENV, f"KRB5CCNAME=FILE:{copy}"]
-    # a ticket in a keyring cannot be copied: nothing is given then, as before
-    monkeypatch.setenv("KRB5CCNAME", "KEYRING:persistent:113791")
-    assert _entry.Ticket.of_user() is None
-
-
-def test_a_ticket_is_given_only_in_a_directory_of_the_user_s_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A name in /tmp that someone else made first, or opened to others, is not written."""
-    source = tmp_path / "krb5cc"
-    source.write_bytes(b"ticket")
-    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
-    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path)
-    ticket = _entry.Ticket.of_user()
-    assert ticket is not None
-    ticket.directory.mkdir(mode=0o755)
-    ticket.directory.chmod(0o755)
-    with pytest.raises(RunError, match="not a directory that only you can read: remove it"):
-        ticket.prepared()
-    ticket.directory.rmdir()
-    ticket.directory.symlink_to(tmp_path)
-    with pytest.raises(RunError, match="only you can read"):
-        ticket.prepared()
-
-
-def test_a_ticket_that_cannot_be_read_leaves_nothing_behind(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = tmp_path / "krb5cc"
-    source.write_bytes(b"ticket")
-    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
-    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path)
-    ticket = _entry.Ticket.of_user()
-    assert ticket is not None
-    ticket.prepared()
-    source.chmod(0)
-    if os.access(source, os.R_OK):
-        pytest.skip("this user reads any file")
-    with pytest.raises(PermissionError):
-        ticket.copied()
-    assert list(ticket.directory.iterdir()) == []
+    assert command[1:3] == [_restart.ENV, f"KRB5CCNAME=FILE:{ticket}"]
+    # the user's own ticket, not the study's: none is given (the study has none of its own)
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{tmp_path / 'run' / 'krb5cc'}")
+    assert _kerberos.current() is None
 
 
 def test_the_ticket_is_needed_where_eos_or_afs_is_reached_the_jobs_directory_included(

@@ -34,7 +34,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -482,67 +481,6 @@ def _has_token() -> bool:
         ("AFS ID" in line or "tokens for afs" in line.lower()) and "expired" not in line.lower()
         for line in done.stdout.splitlines()
     )
-
-
-RENEW_EVERY = 4 * 3600.0
-"""Seconds between two renewals of the credentials of a running study."""
-
-
-def keep_credentials(
-    warn: Callable[[str], None], every: float = RENEW_EVERY
-) -> threading.Thread | None:
-    """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
-    may be renewed) and the AFS token made from it, so that a study that runs longer than a
-    ticket lasts goes on; ``warn`` is told once a day before the ticket can no longer be. Nothing
-    where there is no valid ticket to renew (none is used there)."""
-    if kerberos() is not True:
-        return None
-
-    def renew() -> None:
-        warned = False
-        first = True
-        while True:
-            if not first:  # at once first: a ticket with less than ``every`` left is renewed
-                time.sleep(every)
-            first = False
-            _run(["kinit", "-R"])
-            _run(["aklog"])
-            left = _seconds_left()
-            if left is not None and left < 86400 and not warned:
-                warned = True
-                warn(
-                    "your Kerberos ticket can be renewed only until "
-                    f"{time.strftime('%d %b %H:%M', time.localtime(time.time() + left))}: run "
-                    "kinit on this machine before then, or the study stops"
-                )
-
-    thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
-    thread.start()
-    return thread
-
-
-def _seconds_left() -> float | None:
-    """Seconds until the Kerberos ticket can no longer be renewed, if ``klist`` says."""
-    try:
-        done = subprocess.run(
-            ["klist"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-            env={**os.environ, "LC_ALL": "C"},  # its dates as they are parsed below
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    for line in done.stdout.splitlines():
-        if "renew until" in line:
-            text = line.split("renew until", 1)[1].strip()
-            for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
-                try:
-                    return time.mktime(time.strptime(text, form)) - time.time()
-                except ValueError:
-                    continue
-    return None
 
 
 def ends_with_logout() -> bool:

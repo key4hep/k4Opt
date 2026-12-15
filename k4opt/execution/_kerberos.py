@@ -1,0 +1,500 @@
+"""Internal: the Kerberos ticket of a study, valid for as long as the study runs, however long.
+
+Where Kerberos is used (``klist`` names the user), a study runs with a ticket of its own: a cache
+in :func:`caches` that this process and all it starts use (``KRB5CCNAME``): the programs it
+runs, HTCondor's credential service (given it hourly), the k4opt it starts in a container, and
+the k4opt it becomes once its software is set up. It is made new every :data:`RENEW` seconds,
+with nothing for the person to do, from a key of the user's password (a keytab), which k4opt
+asks for once, at the first study, and keeps where only the user can read it (:func:`keys`).
+Until the password changes, no study asks again.
+
+Without one (the person said no, or there is no terminal to ask at), the study's ticket is a
+copy of the user's, renewed for as long as Kerberos lets it (lxplus: five days) and copied anew
+when the user runs ``kinit``; k4opt says a day before it can be renewed no more.
+
+A ticket the user keeps where it cannot be copied (a keyring, a KCM) is renewed where it is,
+without a key: the study's own ticket is a file.
+"""
+
+from __future__ import annotations
+
+import atexit
+import contextlib
+import getpass
+import os
+import re
+import secrets
+import stat
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TextIO
+
+from k4opt.terminal import Style, color, homed
+
+RENEW = 4 * 3600.0
+"""Seconds between two new tickets of a running study."""
+
+REFRESH = 60.0
+"""Seconds between two looks at the user's ticket, which ``kinit`` may have made new."""
+
+SOURCE = "K4OPT_KRB5CCNAME"
+"""The environment variable that says where the user's own ticket is, for the k4opt this one
+becomes (its ``KRB5CCNAME`` names the study's ticket): a credential, never recorded."""
+
+STALE = 2 * 86400.0
+"""Seconds after which a study's ticket that was not made new is removed (its study ended
+without removing it): a ticket lasts a day."""
+
+ATTEMPTS = 3
+"""Passwords asked for, at most, before the study goes on without a key."""
+
+_PRINCIPAL = re.compile(r"[^\s@/]+(?:/[^\s@/]+)?@[^\s@]+")
+# what kinit says when the key is no longer the password's (it changed), not when Kerberos is
+# out of reach
+_REFUSED = re.compile(
+    r"preauthentication failed|password incorrect|decrypt integrity|key table entry not found"
+    r"|credentials have been revoked|key version",
+    re.IGNORECASE,
+)
+
+
+def caches() -> Path:
+    """The directory of the study's tickets: this machine's ``/tmp``, where Kerberos keeps
+    tickets by default and containers see it; never on AFS, where file modes protect nothing."""
+    return Path("/tmp") / f"k4opt-credentials-{os.getuid()}"
+
+
+def keys() -> Path:
+    """The directory of the keys of the user's password: in the home, so that every machine of
+    it has them, readable by the user alone (on AFS: by its access list)."""
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(config) / "k4opt" / "kerberos"
+
+
+# --- what Kerberos says
+
+
+def _ran(
+    command: Sequence[str], *, given: str | None = None, timeout: float = 60
+) -> tuple[int | None, str]:
+    """The exit status of ``command`` and what it said (``None``: not there, or not done in
+    time), with ``given`` as its input."""
+    try:
+        done = subprocess.run(
+            list(command),
+            input=given,
+            stdin=None if given is not None else subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},  # what it says, as it is read below
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    return done.returncode, done.stdout + done.stderr
+
+
+def _listed(cache: str | None = None) -> tuple[str | None, str | None]:
+    """The principal of the user's ticket (``cache``: the default), and where it is
+    (``FILE:/run/user/UID/krb5cc``), as ``klist`` says, valid or not; ``None`` for each it does
+    not say (no Kerberos here, or no ticket ever made)."""
+    _, said = _ran(["klist", *([cache] if cache else [])])
+    principal = place = None
+    for line in said.splitlines():
+        if line.startswith("Default principal:"):
+            found = line.split(":", 1)[1].strip()
+            principal = found if _PRINCIPAL.fullmatch(found) else None
+        elif line.startswith("Ticket cache:"):
+            place = line.split(":", 1)[1].strip()
+    return principal, place
+
+
+def _valid(cache: str) -> bool:
+    status, _ = _ran(["klist", "-s", cache])
+    return status == 0
+
+
+def _file(cache: str | None) -> Path | None:
+    """The file of the ticket cache ``cache`` names, if it is one (``FILE:``, or a path)."""
+    if not cache:
+        return None
+    kind, colon, place = cache.partition(":")
+    if colon and kind != "FILE":  # a keyring, a KCM, a directory of tickets
+        return None
+    path = Path(place if colon else cache)
+    return path if path.is_file() else None
+
+
+def _from_key(key: Path, principal: str, cache: Path) -> str:
+    """A ticket of ``principal`` made in ``cache`` from its ``key``: ``"made"``, ``"refused"``
+    (the key is no longer the password's) or ``"failed"`` (Kerberos out of reach)."""
+    status, said = _ran(["kinit", "-k", "-t", str(key), "-c", f"FILE:{cache}", principal])
+    if status == 0:
+        os.chmod(cache, 0o600)
+        return "made"
+    return "refused" if _REFUSED.search(said) else "failed"
+
+
+def _renewed(cache: Path) -> bool:
+    status, _ = _ran(["kinit", "-R", "-c", f"FILE:{cache}"])
+    return status == 0
+
+
+def _tokens() -> None:
+    """An AFS token from the study's ticket, where AFS is used: nothing to type."""
+    _ran(["aklog"])
+
+
+def seconds_left(cache: str | None = None) -> float | None:
+    """Seconds until the ticket in ``cache`` (the default: the user's) can be renewed no more,
+    if ``klist`` says."""
+    _, said = _ran(["klist", *([cache] if cache else [])])
+    for line in said.splitlines():
+        if "renew until" in line:
+            text = line.split("renew until", 1)[1].strip()
+            for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
+                with contextlib.suppress(ValueError):
+                    return time.mktime(time.strptime(text, form)) - time.time()
+    return None
+
+
+# --- the directories, the user's alone
+
+
+def _private(directory: Path) -> str | None:
+    """Make ``directory`` (and its parents) unless it is there, readable by the user alone; why
+    it is not, if it cannot be."""
+    with contextlib.suppress(FileExistsError):
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        os.mkdir(directory, 0o700)
+    try:
+        found = os.lstat(directory)
+    except OSError as exc:
+        return f"{homed(str(directory))} cannot be made ({exc.strerror})"
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+        return f"{homed(str(directory))} is not a directory of yours"
+    if found.st_mode & 0o077:
+        with contextlib.suppress(OSError):
+            os.chmod(directory, 0o700)
+        if os.lstat(directory).st_mode & 0o077:
+            return f"others can read {homed(str(directory))}"
+    if os.path.realpath(directory).startswith("/afs/"):  # file modes protect nothing there
+        return _afs_private(directory)
+    return None
+
+
+def _afs_private(directory: Path) -> str | None:
+    """Give the user alone access to ``directory`` on AFS (its access list); why not, if not."""
+    user = getpass.getuser()
+    _ran(["fs", "setacl", "-dir", str(directory), "-clear", "-acl", user, "all"])
+    status, said = _ran(["fs", "listacl", str(directory)])
+    if status != 0:
+        return f"the access list of {homed(str(directory))} cannot be read (fs listacl)"
+    granted = [
+        line.split()[0]
+        for line in said.splitlines()
+        if line.startswith("  ") and len(line.split()) == 2
+    ]
+    if granted != [user]:
+        return f"others than you may read {homed(str(directory))} ({', '.join(granted)})"
+    return None
+
+
+# --- the key of the user's password
+
+
+def _key_of(principal: str) -> Path:
+    return keys() / f"{principal}.keytab"
+
+
+def _declined() -> Path:
+    return keys() / "declined"
+
+
+def made_key(principal: str, password: str) -> str | None:
+    """Keep a key of ``principal``'s ``password``, checked by a ticket made with it; why not, if
+    not (a password Kerberos does not accept, or Kerberos out of reach)."""
+    why = _private(keys())
+    if why is not None:
+        return why
+    key = _key_of(principal)
+    new = key.with_name(f".{key.name}.{secrets.token_hex(4)}")
+    trial = caches() / f"krb5cc-{secrets.token_hex(8)}"
+    try:
+        if _private(caches()) is not None or " " in str(new):
+            return "the key cannot be written there"
+        given = f"addent -password -p {principal} -k 1 -f\n{password}\nwkt {new}\nquit\n"
+        status, _ = _ran(["ktutil"], given=given)
+        if status is None:
+            return "ktutil, which makes the key, is not there"
+        if not new.is_file():
+            return "Kerberos could not be reached to make the key"
+        os.chmod(new, 0o600)
+        made = _from_key(new, principal, trial)
+        if made == "refused":
+            return "Kerberos did not accept that password"
+        if made == "failed":
+            return "Kerberos could not be reached to check the password"
+        os.replace(new, key)
+        with contextlib.suppress(OSError):
+            _declined().unlink()
+        return None
+    finally:
+        for path in (new, trial):
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+
+def _password(prompt: str, stream: TextIO) -> str:
+    """A password read at the terminal, without showing it."""
+    return getpass.getpass(prompt, stream)
+
+
+def asked_key(principal: str, err: TextIO, *, changed: bool) -> Path | None:
+    """The key of ``principal``'s password, as the person at the terminal gives it, ``None`` if
+    they say no (remembered: not asked again) or no password is accepted."""
+    style = Style(color(err))
+    question = (
+        "Your password changed: keep your Kerberos ticket valid again?"
+        if changed
+        else "Keep your Kerberos ticket valid for as long as studies run?"
+    )
+    lines = [
+        "",
+        f"  {style.cyan('?')} {style.bold(question)}",
+        style.dim("    k4opt asks for your password once and keeps a key made from it, readable"),
+        style.dim("    by you alone, to get new tickets itself: no study stops because a ticket"),
+        style.dim("    expired. It asks again only when your password changes."),
+        "",
+    ]
+    print("\n".join(lines), file=err)
+    for _ in range(ATTEMPTS):
+        password = _password(f"  {style.cyan('>')} Password for {principal} (Enter to skip): ", err)
+        if not password:
+            with contextlib.suppress(OSError):
+                if _private(keys()) is None:
+                    _declined().touch(0o600)
+            print(
+                f"  {style.green('✔')} {style.bold('skipped')}   "
+                + style.dim(
+                    "your ticket is renewed as long as Kerberos lets it; not asked again "
+                    f"(to be asked: rm {homed(str(_declined()))})"
+                )
+                + "\n",
+                file=err,
+            )
+            return None
+        why = made_key(principal, password)
+        if why is None:
+            print(
+                f"  {style.green('✔')} {style.bold('kept')}   "
+                + style.dim("k4opt gets new tickets itself from now on")
+                + "\n",
+                file=err,
+            )
+            return _key_of(principal)
+        print(f"  {style.red('✘')} {why}", file=err)
+        if "accept" not in why:
+            break
+    print(style.dim("  going on without: k4opt asks again at the next study") + "\n", file=err)
+    return None
+
+
+# --- the study's ticket
+
+
+class StudyTicket:
+    """The study's own ticket in ``cache``, made new while this process runs: from ``key`` if
+    there is one, else copied from the user's (``source``) when ``kinit`` made it new, else
+    renewed. ``cache`` ``None``: the user's ticket, renewed where it is (it is no file)."""
+
+    def __init__(
+        self,
+        cache: Path | None,
+        principal: str,
+        key: Path | None,
+        source: str | None,
+        warn: Callable[[str], None],
+    ) -> None:
+        self.cache = cache
+        self.principal = principal
+        self.key = key
+        self.source = source
+        self._warn = warn
+        self._warned = False
+        self._made = time.monotonic()
+        self._seen = self._stamp()
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+
+    def _stamp(self) -> tuple[int, int, int] | None:
+        path = _file(self.source)
+        if path is None:
+            return None
+        with contextlib.suppress(OSError):
+            found = path.stat()
+            return (found.st_ino, found.st_mtime_ns, found.st_size)
+        return None
+
+    def kept(self) -> StudyTicket:
+        """Made new from now on, until this process ends; removed then."""
+        threading.Thread(target=self._keep, name="k4opt-kerberos", daemon=True).start()
+        atexit.register(self.removed)
+        return self
+
+    def removed(self) -> None:
+        with self._lock:
+            self._stop.set()
+            if self.cache is not None:
+                with contextlib.suppress(OSError):
+                    self.cache.unlink()
+
+    def _keep(self) -> None:
+        while not self._stop.wait(REFRESH):
+            with self._lock:
+                if self._stop.is_set():
+                    return
+                with contextlib.suppress(OSError):
+                    self.refreshed()
+
+    def refreshed(self, now: float | None = None) -> bool:
+        """Make the ticket new where it is due; whether it was."""
+        now = time.monotonic() if now is None else now
+        made = False
+        if self.key is not None and self.cache is not None and now - self._made >= RENEW:
+            result = _from_key(self.key, self.principal, self.cache)
+            made = result == "made"
+            if result == "refused":
+                self.key = None
+                self._warn(
+                    "your password changed since k4opt kept a key of it: this study's Kerberos "
+                    "ticket is renewed as long as Kerberos lets it, and the next study asks for "
+                    "the new password"
+                )
+        if self.key is None:
+            stamp = self._stamp()
+            source = _file(self.source)
+            if (
+                self.cache is not None
+                and source is not None
+                and stamp != self._seen
+                and self.source is not None
+                and _valid(self.source)
+                and _listed(self.source)[0] == self.principal
+            ):  # the user ran kinit: the study goes on with the new ticket
+                _copied(source, self.cache)
+                self._seen, made = stamp, True
+            elif now - self._made >= RENEW:
+                made = _renewed(self.cache) if self.cache is not None else _renewed_own()
+            self._said_end()
+        if made:
+            self._made = now
+            _tokens()
+        return made
+
+    def _said_end(self) -> None:
+        left = seconds_left(None if self.cache is None else f"FILE:{self.cache}")
+        if left is not None and left < 86400 and not self._warned:
+            self._warned = True
+            when = time.strftime("%d %b %H:%M", time.localtime(time.time() + left))
+            self._warn(
+                f"your Kerberos ticket can be renewed only until {when}: run kinit before "
+                "then, and the study goes on with the new ticket"
+            )
+
+
+def _renewed_own() -> bool:
+    status, _ = _ran(["kinit", "-R"])
+    return status == 0
+
+
+def _copied(source: Path, cache: Path) -> None:
+    data = source.read_bytes()  # first: nothing is written of what cannot be read
+    new = cache.with_name(cache.name + ".new")
+    descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as written:
+            written.write(data)
+        os.replace(new, cache)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            new.unlink()
+        raise
+
+
+def _swept(directory: Path) -> None:
+    """Remove the tickets of studies that ended without removing them."""
+    with contextlib.suppress(OSError):
+        for path in directory.glob("krb5cc-*"):
+            with contextlib.suppress(OSError):
+                if time.time() - path.lstat().st_mtime > STALE:
+                    path.unlink()
+
+
+def current() -> Path | None:
+    """The study's ticket this process runs with, if it has one."""
+    path = _file(os.environ.get("KRB5CCNAME"))
+    return path if path is not None and path.parent == caches() else None
+
+
+def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
+    """Give this process, and all it starts, the study's ticket, made new until it ends; asked
+    for the key once (``ask``, at a terminal). ``None`` where Kerberos is not used, or there is
+    no valid ticket to start from and no key (what needs one says it then)."""
+
+    def warn(message: str) -> None:
+        print(f"k4opt: warning: {message}", file=err)
+
+    inherited = current()
+    if inherited is not None:  # a k4opt this one was started by made it: kept on
+        principal, _ = _listed(f"FILE:{inherited}")
+        if principal is None:
+            return None
+        kept = _key_of(principal) if _key_of(principal).is_file() else None
+        return StudyTicket(inherited, principal, kept, os.environ.get(SOURCE), warn).kept()
+    principal, source = _listed()
+    if principal is None:  # no Kerberos here, or no ticket ever made
+        return None
+    key: Path | None = _key_of(principal) if _key_of(principal).is_file() else None
+    why = _private(caches())
+    if why is not None:
+        warn(f"{why}: your Kerberos ticket is used as it is")
+        return None
+    _swept(caches())
+    cache = caches() / f"krb5cc-{secrets.token_hex(8)}"
+    made, changed = False, False
+    if key is not None:
+        result = _from_key(key, principal, cache)
+        made = result == "made"
+        if result == "refused":  # the password changed since
+            with contextlib.suppress(OSError):
+                key.unlink()
+            key, changed = None, True
+    terminal = stdin.isatty() and err.isatty()
+    # a key Kerberos could not be reached with is kept, not asked for again
+    wanted = key is None and ask and terminal and (changed or not _declined().exists())
+    if not made and wanted:
+        why = _private(keys())
+        if why is None:
+            key = asked_key(principal, err, changed=changed)
+            made = key is not None and _from_key(key, principal, cache) == "made"
+        else:  # no key can be kept privately: none asked for
+            warn(f"{why}: k4opt cannot keep your Kerberos ticket valid beyond its renewals")
+    if not made and source is not None and _valid(source):
+        path = _file(source)
+        if path is not None:
+            _copied(path, cache)
+            made = True
+        else:  # in a keyring or a KCM: renewed where it is
+            return StudyTicket(None, principal, None, source, warn).kept()
+    if not made:
+        return None
+    os.environ["KRB5CCNAME"] = f"FILE:{cache}"
+    if source is not None:
+        os.environ[SOURCE] = source
+    _tokens()
+    return StudyTicket(cache, principal, key, source, warn).kept()

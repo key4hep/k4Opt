@@ -40,18 +40,16 @@ import shlex
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
-from k4opt.execution import _placement
+from k4opt.execution import _kerberos, _placement
 from k4opt.execution._placement import profile_of, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
@@ -289,7 +287,7 @@ def entry_command(
     """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written into
     ``directory``), in ``container`` if any, given what the host resolved, in the file ``entry``,
     the descriptor of its end of the ``relay``, if it has one, and its copy of the user's
-    Kerberos ``ticket``, if it has one (:class:`Ticket`)."""
+    Kerberos ``ticket``, if it has one (:func:`~k4opt.execution._kerberos.current`)."""
     from k4opt.execution._restart import ENV, PYTHON, kept
 
     path = Recipe(tuple(recipe)).write(directory)
@@ -407,9 +405,9 @@ def enter(
         if not cwd.is_dir():
             raise RunError(f"{cwd}, where the study's software is set up from, is not there")
     writable(directory)
-    ticket = Ticket.of_user() if container else None
-    if ticket is not None:
-        ticket.prepared()  # seen in the container: checked below
+    # the study's Kerberos ticket (:mod:`~k4opt.execution._kerberos`), where the k4opt in the
+    # container finds it: the machine's own (lxplus: /run/user/UID) a container need not see
+    ticket = _kerberos.current() if container else None
     style = Style(color(err))
     if container:
         shown = " ".join(shlex.quote(word) for word in profile.container)
@@ -456,27 +454,20 @@ def enter(
             steps.done()
         steps("starting the container")
         try:
-            # copied first: what the container is checked to see, it sees with the ticket
-            copied = None if ticket is None else _copied(ticket)
-            given = [] if ticket is None else [ticket.directory]
-            if check_container(profile.name, container, needed, given, copied):
+            given = [] if ticket is None else [ticket.parent]
+            if check_container(profile.name, container, needed, given, ticket):
                 if ticket_needed(profile, needed):  # without it otherwise
                     raise RunError(
                         f"the container of profile {profile.name!r} does not see this machine's "
                         "/tmp, where k4opt gives it your Kerberos ticket, which EOS and AFS need: "
                         "mount /tmp there (its bind or volume option, such as Apptainer's -B)"
                     )
-                if ticket is not None:
-                    ticket.removed()
-                ticket = copied = None
+                ticket = None
         except BaseException:
-            if ticket is not None:
-                ticket.removed()
             steps.done(ok=False)
             raise
         steps.done()
     else:
-        copied = None
         print(style.dim(f"Setting up {what} (profile {profile.name})"), file=err)
     for stream in (sys.stdout, err):
         stream.flush()
@@ -494,19 +485,16 @@ def enter(
                 _placement.bindings_python()
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             os.execv(command[0], command)
-        # a study may run longer than a ticket lasts: renewed here, where it is, and copied
-        # anew for the container as it is (Ticket)
-        _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
         if not relayed:
             command = entry_command(
-                entry, container, recipe, directory, cwd, argv, what, ticket=copied
+                entry, container, recipe, directory, cwd, argv, what, ticket=ticket
             )
             sys.exit(supervise(command, err))
         here, there = socket.socketpair()
         with here, there:
             os.set_inheritable(there.fileno(), True)
             command = entry_command(
-                entry, container, recipe, directory, cwd, argv, what, there.fileno(), copied
+                entry, container, recipe, directory, cwd, argv, what, there.fileno(), ticket
             )
             allowed, pythons, logs = (
                 commands_of(profile, left),
@@ -523,24 +511,7 @@ def enter(
             sys.exit(supervise(command, err, given=there))
     finally:
         _removed(entry)  # read and removed by now, unless it never got there
-        try:
-            if ticket is not None:  # first: never left behind, whatever interrupts what follows
-                ticket.removed()
-        finally:
-            htcondor.closed_helpers()  # what answered the k4opt in the container ends with it
-
-
-def _copied(ticket: Ticket) -> Path:
-    """The copy of the user's ``ticket`` the container is given, made now; :class:`RunError` if
-    it cannot be read (gone, or no longer readable, since it was found)."""
-    try:
-        return ticket.copied()
-    except OSError as exc:
-        ticket.removed()
-        raise RunError(
-            f"your Kerberos ticket ({ticket.source}) cannot be read ({exc.strerror}): run "
-            "kinit, then start k4opt again"
-        ) from exc
+        htcondor.closed_helpers()  # what answered the k4opt in the container ends with it
 
 
 def ticket_needed(profile: Profile, needed: Sequence[Path | str]) -> bool:
@@ -553,102 +524,6 @@ def ticket_needed(profile: Profile, needed: Sequence[Path | str]) -> bool:
 
 RELAYED = ("slurm", "htcondor")
 """The batch systems whose commands a k4opt in a container reaches through a relay."""
-
-
-class Ticket:
-    """The user's Kerberos ticket, given to the k4opt a host starts in a container: a container
-    need not see where the machine keeps it (lxplus: ``/run/user/UID``, which Apptainer does not
-    mount), and EOS and AFS refuse what is written without it. So the host gives it a copy, in a
-    directory of the user's alone on this machine's ``/tmp`` (where Kerberos keeps tickets by
-    default, and which Apptainer mounts: never on AFS, where file modes protect nothing, or EOS),
-    kept as the ticket is renewed, and removed at the end. Only a ticket kept in a file can be
-    copied (``FILE:``, or a path); a job is given its own by its batch system."""
-
-    REFRESH = 60.0
-    """How often the copy is made again where the ticket changed, in seconds."""
-
-    PLACE = Path("/tmp")
-    """Where the directory of the copies is."""
-
-    def __init__(self, source: Path) -> None:
-        self.source = source
-        self.directory = self.PLACE / f"k4opt-credentials-{os.getuid()}"
-        self.copy = self.directory / f"krb5cc-{secrets.token_hex(8)}"
-        self._stop = threading.Event()
-        self._lock = threading.Lock()
-        self._made: tuple[int, int, int] | None = None
-
-    @classmethod
-    def of_user(cls) -> Ticket | None:
-        """The ticket of the user, where it is in a file, as Kerberos finds it."""
-        named = os.environ.get("KRB5CCNAME") or f"FILE:/tmp/krb5cc_{os.getuid()}"
-        kind, colon, place = named.partition(":")
-        if colon and kind != "FILE":  # in a keyring, a KCM or a directory of tickets
-            return None
-        path = Path(place if colon else named)
-        return cls(path) if path.is_file() else None
-
-    def prepared(self) -> None:
-        """Make the directory of the copies, unless it is there; raise :class:`RunError` for
-        one that is not the user's alone (another user's, or a link), which is not written."""
-        try:
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(self.directory, 0o700)
-            found = os.lstat(self.directory)
-        except OSError as exc:
-            raise RunError(
-                f"{self.directory}, where k4opt gives the container your Kerberos ticket, cannot "
-                f"be made ({exc.strerror})"
-            ) from exc
-        if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid() or found.st_mode & 0o077:
-            raise RunError(
-                f"{self.directory}, where k4opt gives the container your Kerberos ticket, is not "
-                "a directory that only you can read: remove it, then start k4opt again"
-            )
-
-    def copied(self) -> Path:
-        """The copy, made now, and kept as the ticket changes while this process runs."""
-        self._made_again()
-        thread = threading.Thread(target=self._keep, name="k4opt-ticket", daemon=True)
-        thread.start()
-        return self.copy
-
-    def removed(self) -> None:
-        with self._lock:  # not made again once it is gone
-            self._stop.set()
-            for path in (self.copy, self._new):
-                with contextlib.suppress(OSError):
-                    path.unlink()
-
-    @property
-    def _new(self) -> Path:
-        return self.copy.with_name(self.copy.name + ".new")
-
-    def _keep(self) -> None:
-        while not self._stop.wait(self.REFRESH):
-            with contextlib.suppress(OSError):
-                self._made_again()
-
-    def _made_again(self) -> None:
-        with self._lock:
-            if self._stop.is_set():
-                return
-            found = self.source.stat()
-            # a renewal replaces the file, or rewrites it: either changes one of these
-            changed = (found.st_ino, found.st_mtime_ns, found.st_size)
-            if changed == self._made:
-                return
-            data = self.source.read_bytes()  # first: nothing is written of what cannot be read
-            descriptor = os.open(self._new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                with os.fdopen(descriptor, "wb") as written:
-                    written.write(data)
-                os.replace(self._new, self.copy)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    self._new.unlink()
-                raise
-            self._made = changed
 
 
 def reached(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str]:

@@ -10,7 +10,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -891,28 +890,8 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
         _placement.ensure_credentials(afs=True)
     # nothing on AFS (a Slurm site with klist and no ticket): none is needed, none asked for
     _placement.ensure_credentials(afs=False)
-    assert _placement.keep_credentials(lambda message: None) is None  # nothing to renew
     answers.pop("klist")  # no Kerberos on this machine at all: nothing to ask for
     _placement.ensure_credentials(afs=False)
-    answers["klist"] = 0
-    # while a study runs: renewed every few hours, and told a day before it can no longer be
-    ran.clear()
-    told: list[str] = []
-    monkeypatch.setattr(_placement, "_seconds_left", lambda: 3600.0)
-    rounds, done = [0], threading.Event()
-
-    def sleep(seconds: float) -> None:
-        rounds[0] += 1
-        if rounds[0] > 2:  # two renewals, then it waits for good (a daemon thread)
-            done.set()
-            threading.Event().wait()
-
-    monkeypatch.setattr(_placement.time, "sleep", sleep)
-    _placement.keep_credentials(told.append, every=0.0)
-    assert done.wait(10)
-    assert ran[0] == ["klist", "-s"]  # a valid ticket is there to renew
-    assert ran[1:5] == [["kinit", "-R"], ["aklog"], ["kinit", "-R"], ["aklog"]]
-    assert len(told) == 1 and "run kinit on this machine before then" in told[0]  # once
 
 
 def test_a_command_that_ends_with_the_login_is_told(
@@ -1013,10 +992,9 @@ def test_a_private_file_is_never_readable_by_others_while_it_is_copied(
     assert seen == [0o600] and (tmp_path / "copy.yaml").stat().st_mode & 0o777 == 0o600
 
 
-def test_an_expired_afs_token_is_none_and_credentials_are_renewed_at_once(
+def test_an_expired_afs_token_is_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time as time_
 
     listed = "User's (AFS ID 12345) tokens for afs@cern.ch [Expires Dec 13 10:00]\n"
     expired = "User's (AFS ID 12345) tokens for afs@cern.ch [>> Expired <<]\n"
@@ -1024,16 +1002,6 @@ def test_an_expired_afs_token_is_none_and_credentials_are_renewed_at_once(
         done = subprocess.CompletedProcess(["tokens"], 0, stdout=said, stderr="")
         monkeypatch.setattr(_placement.subprocess, "run", lambda *a, done=done, **k: done)
         assert _placement._has_token() is has
-    # a ticket with less left than the time between two renewals: renewed at once, not after it
-    ran: list[list[str]] = []
-    monkeypatch.setattr(_placement, "_run", lambda command: ran.append(command) or 0)
-    monkeypatch.setattr(_placement, "_seconds_left", lambda: None)
-    _placement.keep_credentials(lambda message: None, every=3600.0)
-    for _ in range(100):
-        if ["kinit", "-R"] in ran:
-            break
-        time_.sleep(0.01)
-    assert ["kinit", "-R"] in ran and ["aklog"] in ran
 
 
 def test_a_link_to_data_elsewhere_is_never_read_nor_counted_as_copied(tmp_path: Path) -> None:

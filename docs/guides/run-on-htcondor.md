@@ -53,14 +53,25 @@ The command has to keep running until the study ends, also after you log out. On
 `tmux` through `systemd-run`: a `tmux` started on its own is ended when you log out.
 
 ```bash
-kinit                                              # a fresh Kerberos ticket
 systemd-run --scope --user tmux new -s my-study
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
 
 The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and AFS and to
-submit jobs. A ticket lasts about a day (`klist` shows when it expires): for a longer study, run
-`kinit` again on the same machine before it does.
+submit jobs, and a ticket lasts only a day. The first time, k4opt asks for your password once:
+
+```
+  ? Keep your Kerberos ticket valid for as long as studies run?
+    k4opt asks for your password once and keeps a key made from it, readable
+    by you alone, to get new tickets itself: no study stops because a ticket
+    expired. It asks again only when your password changes.
+
+  > Password for jdoe@CERN.CH (Enter to skip):
+```
+
+From then on every study, however long, gets new tickets by itself, and so do its jobs. Press
+Enter to skip: k4opt then renews your ticket for as long as Kerberos allows (five days at CERN),
+says a day before that ends, and goes on with the new ticket if you run `kinit` before then.
 
 k4opt asks two questions, because nothing in a study says them:
 

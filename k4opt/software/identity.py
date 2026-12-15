@@ -105,6 +105,7 @@ and a variable that is not here is compared."""
 
 CREDENTIALS = (
     "KRB5CCNAME",
+    "K4OPT_KRB5CCNAME",  # where the user's own is, while a study runs with its own
     "X509_USER_PROXY",
     "X509_USER_CERT",
     "X509_USER_KEY",

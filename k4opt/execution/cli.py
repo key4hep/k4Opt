@@ -113,7 +113,7 @@ def placed(
     process, which reads what was settled and settles nothing again. Raises
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
     that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
-    from k4opt.execution import _entry, _placement, _restart, _where
+    from k4opt.execution import _entry, _kerberos, _placement, _restart, _where
     from k4opt.execution.batch import _relay
     from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
@@ -141,12 +141,10 @@ def placed(
         _restart.under(profile)  # the recipe it says, or this is another's launch
         _relay.claim()  # in a container: none of what runs the study is given its relay
         _where.contained(tuple(launch["container"]))
-        # a study may run longer than a ticket lasts: renewed while this process runs (in a
+        # a study may run longer than a ticket lasts: made new while this process runs (in a
         # container, by the host, where the ticket is)
         if not _where.container():
-            _placement.keep_credentials(
-                lambda message: print(f"k4opt: warning: {message}", file=err)
-            )
+            _kerberos.keep(err, stdin, ask=False)
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
             local: Workers = launch[_placement.LOCAL]["workers"]
             return local
@@ -171,6 +169,8 @@ def placed(
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
+    if not _where.container():  # its own Kerberos ticket, for as long as it runs
+        _kerberos.keep(err, stdin)
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:

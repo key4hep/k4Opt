@@ -1,0 +1,388 @@
+"""The study's Kerberos ticket (:mod:`k4opt.execution._kerberos`), with Kerberos played by
+programs on ``PATH`` that keep a ticket as JSON: who it is of, until when it is valid and until
+when it may be renewed. The password they accept is :data:`PASSWORD`."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.execution import _kerberos
+
+KEEP = _kerberos.keep  # the tests of other modules run without it (tests/conftest.py)
+PASSWORD = "correct horse"
+PRINCIPAL = "jdoe@CERN.CH"
+
+_COMMON = """\
+import json, os, sys, time
+log = os.environ["FAKE_KRB_LOG"]
+with open(log, "a") as out:
+    out.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
+def path_of(name):
+    return name.split(":", 1)[1] if name.startswith("FILE:") else name
+def default():
+    return os.environ.get("KRB5CCNAME", "FILE:/nonexistent")
+def ticket(principal, renewable=True):
+    now = time.time()
+    return {"principal": principal, "expires": now + 25 * 3600,
+            "renew": now + (5 * 86400 if renewable else 0)}
+"""
+
+_KLIST = """\
+args = [a for a in sys.argv[1:] if not a.startswith("-")]
+name = args[0] if args else default()
+if name.startswith("KEYRING:"):
+    held = json.load(open(os.environ["FAKE_KRB_KEYRING"]))
+else:
+    try:
+        held = json.load(open(path_of(name)))
+    except OSError:
+        sys.exit(1)
+if "-s" in sys.argv:
+    sys.exit(0 if held["expires"] > time.time() else 1)
+print(f"Ticket cache: {name}")
+print(f"Default principal: {held['principal']}")
+print()
+start = time.strftime("%m/%d/%Y %H:%M:%S")
+end = time.strftime("%m/%d/%Y %H:%M:%S", time.localtime(held["expires"]))
+print(f"{start}  {end}  krbtgt/CERN.CH@CERN.CH")
+if held["renew"] > time.time():
+    print("\\trenew until " + time.strftime("%m/%d/%Y %H:%M:%S", time.localtime(held["renew"])))
+"""
+
+_KINIT = """\
+argv = sys.argv[1:]
+cache = path_of(argv[argv.index("-c") + 1]) if "-c" in argv else None
+if "-k" in argv:
+    keytab = argv[argv.index("-t") + 1]
+    if os.environ.get("FAKE_KRB_DOWN"):
+        print("kinit: Cannot contact any KDC for realm 'CERN.CH'", file=sys.stderr)
+        sys.exit(1)
+    if open(keytab).read() != os.environ["FAKE_KRB_PASSWORD"]:
+        print("kinit: Preauthentication failed while getting initial credentials",
+              file=sys.stderr)
+        sys.exit(1)
+    json.dump(ticket(argv[-1]), open(cache, "w"))
+    sys.exit(0)
+if "-R" in argv:
+    name = cache or default()
+    where = os.environ["FAKE_KRB_KEYRING"] if name.startswith("KEYRING:") else path_of(name)
+    held = json.load(open(where))
+    if held["renew"] <= time.time():
+        sys.exit(1)
+    held["expires"] = time.time() + 25 * 3600
+    json.dump(held, open(where, "w"))
+    sys.exit(0)
+sys.exit(2)
+"""
+
+_KTUTIL = """\
+lines = sys.stdin.read().splitlines()
+for index, line in enumerate(lines):
+    if line.startswith("wkt "):
+        if os.environ.get("FAKE_KRB_DOWN"):
+            sys.exit(0)
+        with open(line[4:], "w") as out:
+            out.write(lines[index - 1])
+"""
+
+
+@pytest.fixture
+def krb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+    """Kerberos as fake programs, the user's ticket at ``user``, and the directories of k4opt in
+    ``tmp_path``."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name, body in (("klist", _KLIST), ("kinit", _KINIT), ("ktutil", _KTUTIL)):
+        program = bin_ / name
+        program.write_text(f"#!{sys.executable}\n{_COMMON}{body}")
+        program.chmod(0o755)
+    aklog = bin_ / "aklog"
+    aklog.write_text(f"#!{sys.executable}\n{_COMMON}")
+    aklog.chmod(0o755)
+    log = tmp_path / "calls.jsonl"
+    user = tmp_path / "run" / "krb5cc"
+    user.parent.mkdir()
+    user.write_text(json.dumps(_ticket()))
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_KRB_LOG", str(log))
+    monkeypatch.setenv("FAKE_KRB_PASSWORD", PASSWORD)
+    monkeypatch.setenv("FAKE_KRB_KEYRING", str(tmp_path / "keyring.json"))
+    monkeypatch.delenv("FAKE_KRB_DOWN", raising=False)
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{user}")
+    monkeypatch.delenv(_kerberos.SOURCE, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    caches = tmp_path / "tmp" / "k4opt-credentials"
+    caches.parent.mkdir()
+    monkeypatch.setattr(_kerberos, "caches", lambda: caches)
+    tickets: list[_kerberos.StudyTicket] = []
+    shell = os.environ["KRB5CCNAME"]
+    yield {"user": user, "log": log, "caches": caches, "tickets": tickets, "shell": shell}
+    for each in tickets:
+        each.removed()
+
+
+def _ticket(renewable: bool = True, principal: str = PRINCIPAL) -> dict[str, Any]:
+    now = time.time()
+    return {
+        "principal": principal,
+        "expires": now + 25 * 3600,
+        "renew": now + (5 * 86400 if renewable else 0),
+    }
+
+
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _calls(krb: dict[str, Any]) -> list[list[str]]:
+    if not krb["log"].exists():
+        return []
+    return [json.loads(line) for line in krb["log"].read_text().splitlines()]
+
+
+def _kept(
+    krb: dict[str, Any], *, terminal: bool = True, ask: bool = True, again: bool = False
+) -> Any:
+    """A study started at a terminal (``terminal``), from the user's shell; ``again``: the k4opt
+    a study's k4opt becomes, which has its ticket."""
+    if not again:
+        os.environ["KRB5CCNAME"] = krb["shell"]
+        os.environ.pop(_kerberos.SOURCE, None)
+    stream = _Terminal() if terminal else io.StringIO()
+    ticket = KEEP(stream, stream, ask=ask)
+    if ticket is not None:
+        krb["tickets"].append(ticket)
+    krb["said"] = stream.getvalue()
+    return ticket
+
+
+def _typed(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
+    asked: list[str] = []
+    given = iter(answers)
+
+    def read(prompt: str, stream: Any) -> str:
+        asked.append(prompt)
+        return next(given)
+
+    monkeypatch.setattr(_kerberos, "_password", read)
+    return asked
+
+
+def _key(principal: str = PRINCIPAL) -> Path:
+    return _kerberos.keys() / f"{principal}.keytab"
+
+
+def test_no_kerberos_here_nothing_is_done(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))  # no klist
+    before = os.environ["KRB5CCNAME"]
+    assert _kept(krb) is None
+    assert os.environ["KRB5CCNAME"] == before
+    assert not krb["caches"].exists()
+
+
+def test_asked_once_then_tickets_come_from_the_key(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _typed(monkeypatch, "wrong", PASSWORD)
+    ticket = _kept(krb)
+    assert ticket is not None and ticket.key == _key()
+    assert len(asked) == 2 and PRINCIPAL in asked[0]
+    assert "Kerberos did not accept that password" in krb["said"]
+    assert "kept" in krb["said"]
+    # the key and its directory: the user's alone
+    assert stat.S_IMODE(_key().stat().st_mode) == 0o600
+    assert stat.S_IMODE(_kerberos.keys().stat().st_mode) == 0o700
+    assert not list(_kerberos.keys().glob(".*"))  # no trial left behind
+    # the study's ticket, made from the key, is what this process and all it starts use
+    cache = Path(os.environ["KRB5CCNAME"].removeprefix("FILE:"))
+    assert cache.parent == krb["caches"] and cache == ticket.cache
+    assert json.loads(cache.read_text())["principal"] == PRINCIPAL
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o600
+    assert stat.S_IMODE(krb["caches"].stat().st_mode) == 0o700
+    assert os.environ[_kerberos.SOURCE] == f"FILE:{krb['user']}"
+    assert ["aklog"] in _calls(krb)
+    # the next study asks nothing
+    asked.clear()
+    assert _kept(krb).key == _key()
+    assert asked == [] and krb["said"] == ""
+
+
+def test_the_key_makes_tickets_for_as_long_as_the_study_runs(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    ticket = _kept(krb)
+    krb["user"].write_text(json.dumps(_ticket(renewable=False)))  # the user's may end: not used
+    cache = ticket.cache
+    for _day in range(8):  # a week and more
+        cache.write_text(json.dumps({**_ticket(renewable=False), "expires": 0}))
+        assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
+        assert json.loads(cache.read_text())["expires"] > time.time()
+    assert not ticket.refreshed(now=ticket._made + 60)  # not due
+
+
+def test_skipped_is_remembered_and_the_users_ticket_is_copied(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _typed(monkeypatch, "")
+    ticket = _kept(krb)
+    assert ticket is not None and ticket.key is None
+    assert "skipped" in krb["said"] and not _key().exists()
+    assert json.loads(ticket.cache.read_text()) == json.loads(krb["user"].read_text())
+    asked.clear()
+    assert _kept(krb) is not None
+    assert asked == []  # not asked again
+
+
+def test_no_terminal_no_question(krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _typed(monkeypatch)
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None and ticket.key is None and asked == []
+    assert not _kerberos.keys().exists() or not any(_kerberos.keys().iterdir())
+
+
+def test_a_changed_password_is_asked_for_again(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    _kerberos._declined().touch()  # said no on another machine since: a change is asked for
+    monkeypatch.setenv("FAKE_KRB_PASSWORD", "new password")  # the key is the old password's
+    asked = _typed(monkeypatch, "new password")
+    ticket = _kept(krb)
+    assert len(asked) == 1 and "Your password changed" in krb["said"]
+    assert ticket.key == _key() and _key().read_text() == "new password"
+    assert not _kerberos._declined().exists()
+
+
+def test_kerberos_out_of_reach_keeps_the_key(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    monkeypatch.setenv("FAKE_KRB_DOWN", "1")
+    asked = _typed(monkeypatch)
+    ticket = _kept(krb)
+    assert asked == [] and _key().exists()  # no password change: nothing asked, nothing lost
+    assert ticket is not None and ticket.key == _key()  # its ticket copied, the key used later
+
+
+def test_the_users_new_ticket_is_taken_and_the_end_is_said(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, "")
+    ticket = _kept(krb)
+    warned: list[str] = []
+    ticket._warn = warned.append
+    assert not ticket.refreshed(now=ticket._made + 60)
+    # the user runs kinit: a new ticket, taken at once
+    fresh = {**_ticket(), "expires": time.time() + 99_999}
+    krb["user"].write_text(json.dumps(fresh))
+    assert ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == fresh
+    # another principal's ticket is not taken
+    krb["user"].write_text(json.dumps(_ticket(principal="other@CERN.CH")))
+    assert not ticket.refreshed(now=ticket._made + 60)
+    # due: renewed; a day before it can be renewed no more, said once
+    held = json.loads(ticket.cache.read_text())
+    ticket.cache.write_text(json.dumps({**held, "renew": time.time() + 3600}))
+    assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
+    ticket.refreshed(now=ticket._made + _kerberos.RENEW)
+    assert len(warned) == 1 and "run kinit before then" in warned[0]
+
+
+def test_a_key_refused_while_the_study_runs_is_said_and_renewal_goes_on(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    ticket = _kept(krb)
+    warned: list[str] = []
+    ticket._warn = warned.append
+    monkeypatch.setenv("FAKE_KRB_PASSWORD", "changed")
+    assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)  # renewed instead
+    assert ticket.key is None and "your password changed" in warned[0]
+
+
+def test_the_k4opt_it_becomes_keeps_the_same_ticket(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    first = _kept(krb)
+    asked = _typed(monkeypatch)
+    again = _kept(
+        krb, ask=False, again=True
+    )  # started again (exec): KRB5CCNAME names the study's ticket
+    assert asked == [] and again.cache == first.cache and again.key == _key()
+    assert again.source == f"FILE:{krb['user']}"
+    assert _kerberos.current() == first.cache
+
+
+def test_a_ticket_in_a_keyring_is_renewed_where_it_is(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "keyring.json").write_text(json.dumps(_ticket()))
+    krb["shell"] = "KEYRING:persistent:1000"
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None and ticket.cache is None
+    assert os.environ["KRB5CCNAME"] == "KEYRING:persistent:1000"
+    assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
+    assert ["kinit", "-R"] in _calls(krb)
+
+
+def test_no_valid_ticket_and_no_key_gives_none(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    krb["user"].write_text(json.dumps({**_ticket(), "expires": 0}))
+    assert _kept(krb, terminal=False) is None
+    assert os.environ["KRB5CCNAME"] == f"FILE:{krb['user']}"
+
+
+def test_an_expired_ticket_is_made_anew_from_the_key(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    krb["user"].write_text(json.dumps({**_ticket(), "expires": 0}))  # a week later
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None and json.loads(ticket.cache.read_text())["expires"] > time.time()
+
+
+def test_tickets_of_studies_that_ended_unseen_are_swept(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    krb["caches"].mkdir(mode=0o700)
+    old, recent = krb["caches"] / "krb5cc-old", krb["caches"] / "krb5cc-recent"
+    for path in (old, recent):
+        path.write_text("{}")
+    os.utime(old, (time.time() - 3 * 86400,) * 2)
+    _kept(krb, terminal=False)
+    assert not old.exists() and recent.exists()
+
+
+def test_removed_at_the_end(krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    ticket = _kept(krb, terminal=False)
+    ticket.removed()
+    assert not ticket.cache.exists()
+
+
+def test_a_directory_others_can_read_is_not_used(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    krb["caches"].symlink_to(other)  # not a directory of the user's alone
+    assert _kept(krb, terminal=False) is None
+    assert "your Kerberos ticket is used as it is" in krb["said"]

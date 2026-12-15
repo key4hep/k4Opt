@@ -118,11 +118,11 @@ started on the submit node runs HTCondor's client there for the one in the conta
   own system. Say what else a machine needs to run your container in `htcondor.submit`'s
   `requirements` (the attribute your site advertises for it); the first job checks a machine
   before the study's.
-- Your Kerberos ticket reaches k4opt in the container, as it does without one: EOS and AFS
-  work there as on the machine. k4opt hands it over through `/tmp`, which Apptainer mounts by
-  default; with a container that does not see the machine's `/tmp`, mount it, or keep the
-  study's files off EOS and AFS. Each job is given its ticket by its batch system, as without a
-  container; whether your container sees it on the batch system's machines is your site's
+- Your Kerberos ticket reaches k4opt in the container, and stays valid as it does without one:
+  EOS and AFS work there as on the machine. k4opt hands it over through `/tmp`, which Apptainer
+  mounts by default; with a container that does not see the machine's `/tmp`, mount it, or keep
+  the study's files off EOS and AFS. Each job is given its ticket by its batch system, as without
+  a container; whether your container sees it on the batch system's machines is your site's
   (CERN's HTCondor pool has not been tried with one yet).
 
 ## Choose the Key4hep build
