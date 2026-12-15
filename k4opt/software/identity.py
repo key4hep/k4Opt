@@ -84,6 +84,8 @@ IGNORED = (
     # removed as it is read, and never a task's
     "K4OPT_ENTRY",
     "K4OPT_RELAY",
+    "K4OPT_KRB5CCNAME",  # where the user's own ticket is, while a study runs with its own
+    "K4OPT_KRB5_KEYTAB",  # the key the study's own ticket is made from
     # which batch system a coordinator's client talks to, as its shell said
     # (k4opt.execution.batch.Scheduler.client): none of a task's concern
     "K4OPT_HTCONDOR_CLIENT",
@@ -105,8 +107,6 @@ and a variable that is not here is compared."""
 
 CREDENTIALS = (
     "KRB5CCNAME",
-    "K4OPT_KRB5CCNAME",  # where the user's own is, while a study runs with its own
-    "K4OPT_KRB5_KEYTAB",  # the key the study's own is made from
     "X509_USER_PROXY",
     "X509_USER_CERT",
     "X509_USER_KEY",

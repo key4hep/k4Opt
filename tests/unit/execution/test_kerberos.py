@@ -120,6 +120,7 @@ def krb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, A
     monkeypatch.delenv("FAKE_KRB_DOWN", raising=False)
     monkeypatch.setenv("KRB5CCNAME", f"FILE:{user}")
     monkeypatch.delenv(_kerberos.SOURCE, raising=False)
+    monkeypatch.delenv(_kerberos.KEY, raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     caches = tmp_path / "tmp" / "k4opt-credentials"
     caches.parent.mkdir()
@@ -159,6 +160,7 @@ def _kept(
     if not again:
         os.environ["KRB5CCNAME"] = krb["shell"]
         os.environ.pop(_kerberos.SOURCE, None)
+        os.environ.pop(_kerberos.KEY, None)
     stream = _Terminal() if terminal else io.StringIO()
     ticket = KEEP(stream, stream, ask=ask)
     if ticket is not None:
@@ -358,6 +360,7 @@ def test_a_ticket_in_a_keyring_is_renewed_where_it_is(
     assert ticket is not None and ticket.cache is None
     assert os.environ["KRB5CCNAME"] == "KEYRING:persistent:1000"
     assert _calls(krb).count(["kinit", "-R"]) == 1  # renewed at once, as it is taken
+    assert ["aklog"] in _calls(krb)  # and its AFS token made with the time it now has
     assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
     assert _calls(krb).count(["kinit", "-R"]) == 2
 
@@ -431,6 +434,16 @@ def test_a_ticket_that_cannot_be_renewed_says_its_end(
     assert left is not None and abs(left - (ends - time.time())) < 5
     ticket.refreshed(now=ticket._made + 60)
     assert len(warned) == 1 and "run kinit before then" in warned[0]
+    # it is tried for renewal when due, then not at every look but again a while later
+    start = ticket._made
+    tries = lambda: sum(call[0] == "kinit" and "-R" in call for call in _calls(krb))  # noqa: E731
+    before = tries()
+    assert not ticket.refreshed(now=start + _kerberos.RENEW)
+    assert tries() == before + 1
+    assert not ticket.refreshed(now=start + _kerberos.RENEW + 60)
+    assert tries() == before + 1
+    assert not ticket.refreshed(now=start + _kerberos.RENEW + _kerberos.RETRY)
+    assert tries() == before + 2
 
 
 def test_a_principal_with_an_instance_has_its_key_in_the_directory(
@@ -498,3 +511,57 @@ def test_on_afs_the_access_list_says_who_reads_the_keys(
     said = _kerberos._afs_private(tmp_path)
     assert (said is None) if why is None else (said is not None and why in said)
     assert ["fs", "setacl", "-dir", str(tmp_path), "-clear", "-acl", user, "all"] in _calls(krb)
+
+
+def test_the_end_of_a_study_does_not_wait_on_a_slow_kerberos(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    ticket = _kept(krb, terminal=False)
+    monkeypatch.setattr(_kerberos, "CLOSE_WAIT", 0.1)
+    making, done = threading.Event(), threading.Event()
+
+    def make() -> None:  # as the thread holds the lock while kinit runs
+        with ticket._lock:
+            making.set()
+            done.wait(10)
+
+    maker = threading.Thread(target=make, daemon=True)
+    maker.start()
+    assert making.wait(5)
+    started = time.monotonic()
+    try:
+        ticket.removed()
+        assert time.monotonic() - started < 5
+        assert not ticket.cache.exists()
+    finally:
+        done.set()
+        maker.join(5)
+
+
+def test_a_study_started_by_another_s_command_uses_that_ticket_and_never_removes_it(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    krb["caches"].mkdir(mode=0o700)
+    theirs = krb["caches"] / f"krb5cc-{os.getpid() + 1}-0123456789abcdef"  # another process's
+    theirs.write_text(json.dumps(_ticket()))
+    os.environ["KRB5CCNAME"] = f"FILE:{theirs}"
+    assert _kept(krb, again=True) is None
+    assert theirs.exists() and os.environ["KRB5CCNAME"] == f"FILE:{theirs}"
+
+
+def test_where_the_ticket_is_made_from_goes_to_the_k4opt_it_becomes_alone(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _restart
+    from k4opt.software.identity import IGNORED, is_credential
+
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    kept = _restart.kept()
+    assert f"{_kerberos.SOURCE}=FILE:{krb['user']}" in kept
+    assert any(word.startswith(f"{_kerberos.KEY}=") for word in kept)
+    # never a job's (a recipe gives jobs credentials alone), and never compared
+    for name in (_kerberos.SOURCE, _kerberos.KEY):
+        assert not is_credential(name) and name in IGNORED

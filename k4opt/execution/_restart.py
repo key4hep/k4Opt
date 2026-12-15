@@ -72,6 +72,11 @@ def kept() -> list[str]:
     found = [f"{name}={os.environ[name]}" for name in TERMINAL if name in os.environ]
     if RELAY in os.environ:  # a k4opt in a container, started again: its relay goes with it
         found.append(f"{RELAY}={os.environ[RELAY]}")
+    from k4opt.execution._kerberos import KEY, SOURCE
+
+    # where the study's Kerberos ticket is made from, for the k4opt it becomes alone (a job, given
+    # its own by its batch system, is given neither)
+    found += [f"{name}={os.environ[name]}" for name in (SOURCE, KEY) if name in os.environ]
     clients: dict[str, str] = {}
     for kind in kinds():
         clients |= scheduler_for(kind).client()
