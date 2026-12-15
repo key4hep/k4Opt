@@ -15,8 +15,8 @@ again under it, in the container if the profile names one:
 * the command run under it first checks, in a person's words, that the software can run k4opt
   at all (:mod:`k4opt.execution._check_entry`), then runs k4opt;
 * without a container, the host becomes that command (``exec``); with one, it starts it and
-  stays as its parent (:func:`supervise`): signals reach it, and a container that does not stop
-  is stopped.
+  stays as its parent (:mod:`k4opt.execution._supervise`): signals reach it, and a container
+  that does not stop, or leaves something running, is stopped.
 
 The k4opt so started takes what the host resolved from :data:`ENTRY` (:func:`taken`, which
 removes it from the environment, so that no task is given it): the profile as its file said it,
@@ -34,12 +34,11 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
-import time
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +46,7 @@ from typing import Any, NoReturn, TextIO
 
 from k4opt.execution._placement import ENTRY_PROTOCOL, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
+from k4opt.execution._supervise import supervise
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
     Key4hep,
@@ -55,13 +55,16 @@ from k4opt.execution.profiles import (
     container_words,
     profile_from_entry,
 )
+from k4opt.jsonio import publish
 from k4opt.software.recipe import PYTHON as SYSTEM_PYTHON
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
 from k4opt.terminal import Steps, Style, color, homed
 
 ENTRY = "K4OPT_ENTRY"
-"""The environment variable that gives a k4opt that entered its profile's software what the host
-resolved, as JSON. Removed as it is read (:func:`taken`): no task, worker or job is given it."""
+"""The environment variable that names the private file which gives a k4opt that entered its
+profile's software what the host resolved (:func:`write_entry`): a file, since a profile's
+``environment`` is in it, which no command line may show. Both are removed as they are read
+(:func:`taken`): no task, worker or job is given them."""
 
 PROTOCOL = ENTRY_PROTOCOL
 """What the host and the k4opt it starts agree on (:data:`ENTRY`). A launch records it (its
@@ -79,10 +82,6 @@ CHECK = Path(__file__).with_name("_check_entry.py")
 START_WAIT = 1800.0
 """How long a container may take to start, in seconds: the first time, its runtime may have an
 image to fetch and unpack."""
-
-STOP_WAIT = 30.0
-"""How long the host waits, in seconds, for a container told to stop to end, before it kills
-it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +137,8 @@ def bootstrap(software: Key4hep, packages: Path) -> tuple[str, ...]:
     setup = f"""\
 k4opt_said=$(mktemp)
 {software.setup} > "$k4opt_said"
-if [ -z "$KEY4HEP_STACK" ]; then
+k4opt_status=$?
+if [ "$k4opt_status" -ne 0 ] || [ -z "$KEY4HEP_STACK" ]; then
     cat "$k4opt_said" >&2
     echo {shlex.quote(failed)} >&2
     if grep -q "Unsupported OS" "$k4opt_said"; then echo {shlex.quote(elsewhere)} >&2; fi
@@ -147,7 +147,7 @@ if [ -z "$KEY4HEP_STACK" ]; then
     exit {RECIPE_FAILED}
 fi
 rm -f "$k4opt_said"
-unset k4opt_said"""
+unset k4opt_said k4opt_status"""
     quoted = shlex.quote(str(packages))
     return (setup, f'export PYTHONPATH={quoted}"${{PYTHONPATH:+:$PYTHONPATH}}"')
 
@@ -197,20 +197,11 @@ def where_written(args: argparse.Namespace) -> Path:
     return Path(os.path.expanduser("~")) / ".cache" / "k4opt" / "entry"
 
 
-def entry_command(
-    profile: Profile,
-    container: Sequence[str],
-    recipe: Sequence[str],
-    directory: Path,
-    cwd: Path,
-    argv: Sequence[str],
-    study: tuple[str, str] | None,
-    what: str,
-) -> list[str]:
-    """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written into
-    ``directory``), in ``container`` if any, given what the host resolved (:data:`ENTRY`)."""
-    from k4opt.execution._restart import ENV, PYTHON, kept
-
+def write_entry(
+    profile: Profile, container: Sequence[str], study: tuple[str, str] | None, directory: Path
+) -> Path:
+    """Write what the host resolved into a new file of ``directory``, readable by its owner
+    alone: its path, for :data:`ENTRY`."""
     told = {
         "protocol": PROTOCOL,
         "profile": profile.name,
@@ -219,10 +210,29 @@ def entry_command(
         "container": list(container),
         "study": None if study is None else list(study),
     }
-    text = json.dumps(told, sort_keys=True, separators=(",", ":"))
-    path = Recipe(tuple(recipe)).write(directory)
+    path = directory / f"entry-{secrets.token_hex(8)}.json"
+    try:
+        publish(path, json.dumps(told, indent=1, sort_keys=True) + "\n", private=True)
+    except OSError as exc:
+        raise RunError(f"{directory} cannot be written: {exc.strerror or exc}") from None
+    return path
+
+
+def entry_command(
+    entry: Path,
+    container: Sequence[str],
+    recipe: Sequence[str],
+    cwd: Path,
+    argv: Sequence[str],
+    what: str,
+) -> list[str]:
+    """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written beside
+    ``entry``), in ``container`` if any, given what the host resolved, in the file ``entry``."""
+    from k4opt.execution._restart import ENV, PYTHON, kept
+
+    path = Recipe(tuple(recipe)).write(entry.parent)
     where = "container" if container else "machine"
-    inner = [ENV, f"{ENTRY}={text}", *kept(), PYTHON, str(CHECK), where, what, *argv]
+    inner = [ENV, f"{ENTRY}={entry}", *kept(), PYTHON, str(CHECK), where, what, *argv]
     return [*container, *launcher(path, cwd, inner)]
 
 
@@ -313,7 +323,8 @@ def enter(
         if not cwd.is_dir():
             raise RunError(f"{cwd}, where the study's software is set up from, is not there")
     writable(directory)
-    command = entry_command(profile, container, recipe, directory, cwd, argv, study, what)
+    entry = write_entry(profile, container, study, directory)
+    command = entry_command(entry, container, recipe, cwd, argv, what)
     style = Style(color(err))
     if container:
         shown = " ".join(shlex.quote(word) for word in profile.container)
@@ -342,7 +353,10 @@ def enter(
         stream.flush()
     if not container:
         os.execv(command[0], command)
-    sys.exit(supervise(command, err))
+    try:
+        sys.exit(supervise(command, err))
+    finally:
+        entry.unlink(missing_ok=True)  # read and removed by now, unless it never got there
 
 
 def try_container(command: str) -> None:
@@ -364,66 +378,22 @@ def try_container(command: str) -> None:
         raise RunError("Key4hep's nightly cannot run k4opt in that container (see above)")
 
 
-def supervise(command: Sequence[str], err: TextIO, wait: float = STOP_WAIT) -> int:
-    """Run ``command`` (a container) to its end, as its parent: its exit status (``128 + N`` for
-    a signal ``N``). It shares this process's group, so that a terminal's Ctrl-C reaches it as it
-    reaches every process of the command. A ``SIGTERM`` or ``SIGHUP`` sent to this process alone
-    is passed on to it once. Asked again to stop (a second signal), the container is told to stop
-    (``SIGTERM``); a third time, or ``wait`` seconds later, it is killed. No signal is ignored
-    here: what the container inherits is never told to ignore one."""
-    child = subprocess.Popen(list(command))
-    asked: list[int] = []
-    deadline: list[float] = []
-
-    def stop(signum: int, frame: object) -> None:
-        asked.append(signum)
-        if len(asked) == 1:
-            if signum != signal.SIGINT:  # a terminal's Ctrl-C reached the container already
-                with contextlib.suppress(ProcessLookupError):
-                    child.send_signal(signum)
-        elif len(asked) == 2:
-            print("k4opt: stopping the container", file=err, flush=True)
-            with contextlib.suppress(ProcessLookupError):
-                child.terminate()
-            deadline.append(time.monotonic() + wait)
-        else:
-            kill()
-
-    def kill() -> None:
-        print("k4opt: the container did not stop: killed", file=err, flush=True)
-        with contextlib.suppress(ProcessLookupError):
-            child.kill()
-
-    handled = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    before = {signum: signal.signal(signum, stop) for signum in handled}
-    try:
-        while True:
-            try:
-                status = child.wait(timeout=0.5)
-                break
-            except subprocess.TimeoutExpired:
-                if deadline and time.monotonic() > deadline[0]:
-                    deadline.clear()
-                    kill()
-    finally:
-        for signum, handler in before.items():
-            signal.signal(signum, handler)
-    return 128 - status if status < 0 else status
-
-
 # --- the k4opt that entered
 
 
 def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
-    """What the host gave this k4opt (:data:`ENTRY`), removed from ``environ`` (``os.environ``
-    if ``None``); ``None`` for a k4opt that was not started so. Raises :class:`RunError` for what
-    cannot be read, or another protocol than this k4opt's."""
+    """What the host gave this k4opt, in the file :data:`ENTRY` names, which is removed, as the
+    variable is from ``environ`` (``os.environ`` if ``None``); ``None`` for a k4opt that was not
+    started so. Raises :class:`RunError` for what cannot be read, or another protocol than this
+    k4opt's."""
     environ = os.environ if environ is None else environ
-    text = environ.pop(ENTRY, None)
-    if text is None:
+    named = environ.pop(ENTRY, None)
+    if named is None:
         return None
     try:
-        told = json.loads(text)
+        told = json.loads(Path(named).read_text(encoding="utf-8"))
+        with contextlib.suppress(OSError):  # where it cannot be, the host does
+            os.unlink(named)
         if told["protocol"] != PROTOCOL:
             raise RunError(
                 f"the k4opt that started this one speaks protocol {told['protocol']}, this one "
@@ -437,7 +407,7 @@ def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
         )
         study = told["study"]
         return Entry(profile, None if study is None else (str(study[0]), str(study[1])))
-    except (KeyError, TypeError, ValueError, IndexError) as exc:
+    except (OSError, KeyError, TypeError, ValueError, IndexError) as exc:
         raise RunError(
             f"what the k4opt that started this one gave it cannot be read: {exc!r}"
         ) from None

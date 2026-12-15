@@ -34,6 +34,7 @@ from k4opt.execution import (
     _where,
     profiles,
 )
+from k4opt.execution._supervise import supervise
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
     PROFILES,
@@ -234,21 +235,18 @@ def test_the_command_crosses_into_the_container_once_and_tells_what_was_resolved
     tmp_path: Path,
 ) -> None:
     profile = Profile("p", "local", container=("apptainer", "exec", "i.sif"))
+    container = ("/usr/bin/apptainer", "exec", "i.sif")
+    file = _entry.write_entry(profile, container, ("/study.yaml", "ab" * 32), tmp_path)
+    given = ["evaluate", "/study.yaml", "--on=p"]
     command = _entry.entry_command(
-        profile,
-        ("/usr/bin/apptainer", "exec", "i.sif"),
-        ("source /stack/setup.sh",),
-        tmp_path / "entry",
-        tmp_path,
-        ["evaluate", "/study.yaml", "--on=p"],
-        ("/study.yaml", "ab" * 32),
-        "Key4hep nightly",
+        file, container, ("source /stack/setup.sh",), tmp_path, given, "Key4hep nightly"
     )
     assert command[:3] == ["/usr/bin/apptainer", "exec", "i.sif"]
     assert command.count("/usr/bin/apptainer") == 1
     assert command[3] == "/usr/bin/python3"  # the launcher, in the container
     told = next(word for word in command if word.startswith(f"{_entry.ENTRY}="))
-    entry = json.loads(told.partition("=")[2])
+    assert told == f"{_entry.ENTRY}={file}"
+    entry = json.loads(file.read_text())
     assert entry["container"] == ["/usr/bin/apptainer", "exec", "i.sif"]
     assert entry["study"] == ["/study.yaml", "ab" * 32]
     assert command[-6:-3] == [str(_entry.CHECK), "container", "Key4hep nightly"]
@@ -268,17 +266,26 @@ def test_what_the_host_gave_is_taken_once_and_never_compared(tmp_path: Path) -> 
         "container": ["/usr/bin/apptainer", "exec", "i.sif"],
         "study": None,
     }
-    environ = {_entry.ENTRY: json.dumps(told)}
+    file = tmp_path / "entry.json"
+
+    def given(text: str) -> dict[str, str]:
+        file.write_text(text)
+        return {_entry.ENTRY: str(file)}
+
+    environ = given(json.dumps(told))
     assert "K4OPT_ENTRY" not in compared_variables(dict(environ))
     entry = _entry.taken(environ)
     assert entry is not None
     assert _entry.ENTRY not in environ
+    assert not file.exists()
     assert entry.profile.container == ("/usr/bin/apptainer", "exec", "i.sif")
     assert _entry.taken(environ) is None
     with pytest.raises(RunError, match="start both from the same checkout"):
-        _entry.taken({_entry.ENTRY: json.dumps({**told, "protocol": 99})})
+        _entry.taken(given(json.dumps({**told, "protocol": 99})))
     with pytest.raises(RunError, match="cannot be read"):
-        _entry.taken({_entry.ENTRY: "{not json"})
+        _entry.taken(given("{not json"))
+    with pytest.raises(RunError, match="cannot be read"):
+        _entry.taken({_entry.ENTRY: str(tmp_path / "not there")})
 
 
 def test_a_study_file_not_seen_at_the_same_path_is_said_to_be_so(tmp_path: Path) -> None:
@@ -335,15 +342,9 @@ def test_the_entered_command_runs_k4opt_through_a_container_that_empties_the_env
         f"export LD_LIBRARY_PATH={shlex.quote(os.environ.get('LD_LIBRARY_PATH', ''))}",
     )
     profile = Profile("p", "local", container=(str(runtime),), environment=recipe)
+    entry = _entry.write_entry(profile, (str(runtime),), None, tmp_path)
     command = _entry.entry_command(
-        profile,
-        (str(runtime),),
-        recipe,
-        tmp_path / "entry",
-        tmp_path,
-        ["--version"],
-        None,
-        "the software the profile's environment sets up",
+        entry, (str(runtime),), recipe, tmp_path, ["--version"], "the profile's software"
     )
     done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
     assert done.returncode == 0, done.stderr
@@ -413,6 +414,72 @@ def test_ctrl_c_is_left_to_the_terminal_which_reaches_the_container_itself(
     os.killpg(host.pid, signal.SIGINT)  # as a terminal does: the whole group
     host.communicate(timeout=30)
     assert host.returncode == 5  # the container's own answer, not the host's
+
+
+WRAPPER = """\
+import os, signal, subprocess, sys, time
+kind, beat, held = sys.argv[1:]
+if kind == "wrapper":  # a script that starts the runtime and waits for it, without exec
+    subprocess.Popen([sys.executable, __file__, "study", beat, held], start_new_session=True)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    time.sleep(600)
+def stop(signum, frame):  # k4opt gives back what it holds, then ends
+    time.sleep(0.3)
+    os.unlink(held)
+    sys.exit(0)
+if not os.environ.get("STUBBORN"):
+    signal.signal(signal.SIGTERM, stop)
+else:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+open(held, "w").close()
+while True:
+    with open(beat, "a") as f:
+        f.write(".")
+    time.sleep(0.05)
+"""
+
+
+@pytest.mark.parametrize("stubborn", [False, True])
+def test_what_a_wrapper_started_does_not_outlive_the_study_it_was_stopped_with(
+    tmp_path: Path, stubborn: bool
+) -> None:
+    """A wrapper script that does not pass a signal on ends alone: what it started, in a session
+    of its own, is stopped before k4opt says it ended, having given back what it holds."""
+    script, beat, held = tmp_path / "wrapper.py", tmp_path / "beat", tmp_path / "held"
+    script.write_text(WRAPPER)
+    code = (
+        "import sys\nfrom k4opt.execution._supervise import supervise\n"
+        "sys.exit(supervise(sys.argv[1:], sys.stderr, wait=1.0, settle=0.5))"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    if stubborn:
+        env["STUBBORN"] = "1"
+    command = [sys.executable, str(script), "wrapper", str(beat), str(held)]
+    host = subprocess.Popen(
+        [sys.executable, "-c", code, *command], stderr=subprocess.PIPE, text=True, env=env
+    )
+    deadline = time.monotonic() + 30
+    while not (beat.exists() and held.exists()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    host.send_signal(signal.SIGTERM)
+    _, err = host.communicate(timeout=30)
+    assert host.returncode == 128 + signal.SIGTERM
+    written_then = beat.stat().st_size
+    time.sleep(0.5)
+    assert beat.stat().st_size == written_then  # nothing runs any more
+    assert held.exists() is stubborn  # given back, unless it had to be killed
+    assert ("did not stop: killed" in err) is stubborn
+
+
+def test_what_a_command_leaves_when_it_ends_by_itself_is_its_own(tmp_path: Path) -> None:
+    late = tmp_path / "late"
+    started = time.monotonic()
+    command = ["/bin/sh", "-c", f"(sleep 1; echo done > '{late}') & exit 3"]
+    assert supervise(command, sys.stderr) == 3
+    assert time.monotonic() - started < 1
+    while not late.exists() and time.monotonic() < started + 20:
+        time.sleep(0.05)
+    assert late.exists()
 
 
 # --- what a study copies and records
@@ -489,7 +556,8 @@ def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
         "container": ["/usr/bin/apptainer", "x.sif"],
         "study": [str(study), hashlib.sha256(study.read_bytes()).hexdigest()],
     }
-    monkeypatch.setenv(_entry.ENTRY, json.dumps(told))
+    (tmp_path / "entry.json").write_text(json.dumps(told))
+    monkeypatch.setenv(_entry.ENTRY, str(tmp_path / "entry.json"))
     monkeypatch.setenv(PROFILES, str(tmp_path / "no-such-profiles.yaml"))  # never read
     assert placed(_args(study), "inline") == 3
     assert _entry.ENTRY not in os.environ
@@ -536,13 +604,18 @@ def test_what_a_container_does_not_see_is_said_before_anything_runs_in_it(tmp_pa
 
 @pytest.mark.parametrize(
     ("says", "hint"),
-    [("Release 1999-01-01 not found", False), ("Unsupported OS: sles 15", True)],
+    [
+        ("Release 1999-01-01 not found", False),
+        ("Unsupported OS: sles 15", True),
+        ("a view was sourced in part; export KEY4HEP_STACK=/stack", False),
+    ],
 )
 def test_a_build_that_is_not_set_up_is_said_in_key4hep_s_words(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, says: str, hint: bool
 ) -> None:
     setup = tmp_path / "setup.sh"
-    setup.write_text(f"echo '{says}'\nreturn 1\n")
+    partly = says.partition("; ")[2]  # what it set before it failed
+    setup.write_text(f"echo '{says}'\n{partly}\nreturn 1\n")
     monkeypatch.setattr(profiles, "RELEASES", str(setup))
     recipe = Recipe(_entry.bootstrap(Key4hep("1999-01-01"), tmp_path)).write(tmp_path / "entry")
     done = subprocess.run(
@@ -594,7 +667,7 @@ def test_an_entered_k4opt_finds_the_batch_system_and_the_terminal_of_the_shell(
     monkeypatch.setenv("_CONDOR_SCHEDD_HOST", "bigbird99.cern.ch")
     monkeypatch.setenv("TERM", "xterm-k4opt")
     command = _entry.entry_command(
-        Profile("p", "htcondor"), (), ("true",), tmp_path, tmp_path, [], None, "Key4hep nightly"
+        tmp_path / "entry.json", (), ("true",), tmp_path, [], "Key4hep nightly"
     )
     assert "TERM=xterm-k4opt" in command
     assert any("bigbird99" in word for word in command if word.startswith("K4OPT_HTCONDOR_CLIENT="))
@@ -686,11 +759,11 @@ def resumed(
     (given_in / "study.yaml").write_text("a study\n")
     ran: list[list[str]] = []
 
-    def supervise(command: list[str], err: object) -> int:
+    def supervised(command: list[str], err: object) -> int:
         ran.append(command)
         return 0
 
-    monkeypatch.setattr(_entry, "supervise", supervise)
+    monkeypatch.setattr(_entry, "supervise", supervised)
     return output, launch, ran
 
 
@@ -749,3 +822,33 @@ def test_the_check_at_setup_reads_the_container_s_command_as_a_profile_does(
     with contextlib.suppress(RunError):  # no python on the recipe's PATH here: not the point
         _entry.try_container(f"{runtime} '--bind=/my data'")
     assert set(log.read_text().splitlines()) == {"--bind=/my data"}
+
+
+def test_no_command_line_shows_what_a_profile_sets_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recipe is the person's, kept in private files: ``ps`` shows none of it to others."""
+    line = "source /secret-project/setup.sh"
+    profile = one(
+        tmp_path,
+        {"backend": "local", "container": str(_runtime(tmp_path, "")[0]), "environment": [line]},
+    )
+    ran: list[list[str]] = []
+    seen: list[tuple[int, str]] = []
+
+    def supervised(command: list[str], err: object) -> int:
+        ran.append(command)
+        (named,) = [w.partition("=")[2] for w in command if w.startswith(f"{_entry.ENTRY}=")]
+        seen.append((Path(named).stat().st_mode & 0o777, Path(named).read_text()))
+        return 0
+
+    monkeypatch.setattr(_entry, "supervise", supervised)
+    monkeypatch.setattr(_entry, "check_container", lambda *_: None)
+    with pytest.raises(SystemExit):
+        _entry.enter(
+            profile, _args(tmp_path / "s.yaml", output=str(tmp_path / "o")), [], sys.stderr
+        )
+    assert "secret-project" not in " ".join(ran[0])
+    assert [mode for mode, _ in seen] == [0o600]
+    assert json.loads(seen[0][1])["given"]["environment"] == [line]
+    assert not [*(tmp_path / ".k4opt" / "entry").glob("entry-*")]  # removed, read or not

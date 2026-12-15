@@ -42,11 +42,19 @@ if ! command -v uv > /dev/null; then
         || fail "Could not fetch uv, which sets k4opt up here: install it (https://docs.astral.sh/uv/) and try again."
 fi
 
-if [ ! -x "${venv}/bin/python" ]; then
+# A virtual environment works only at the path it was made at and with the Python it was made
+# from: both are stamped into it, and it is made again when either differs (a copied checkout,
+# whose environment would run the k4opt of the original; a Python that was replaced or is gone)
+stamp() {
+    echo "${venv} $("${venv}/bin/python" -I -c \
+        'import sys; print(sys.prefix, sys.base_prefix, sys.version.split()[0])' 2> /dev/null)"
+}
+if [ ! -e "${venv}/made-for" ] || [ "$(cat "${venv}/made-for")" != "$(stamp)" ]; then
     echo "🔄 Making 'py-venv-host' (k4opt for this machine)."
     rm -rf "${venv}"
     uv venv --quiet --python '>=3.13.4' "${venv}" \
         || fail "No Python 3.13.4 or later was found here, and none could be fetched."
+    stamp > "${venv}/made-for"
 fi
 if [ ! -e "${venv}/k4opt-installed" ] || [ "${repo}/pyproject.toml" -nt "${venv}/k4opt-installed" ]; then
     uv pip install --quiet --python "${venv}/bin/python" -e "${repo}" \

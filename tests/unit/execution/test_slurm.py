@@ -493,6 +493,26 @@ def test_what_is_checked_before_anything_is_submitted_says_what_to_do(
         manager(fake, tmp_path).admits(None)
 
 
+def test_the_slurm_first_found_is_kept_however_often_k4opt_starts_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recipe may put another site's Slurm on ``PATH``: the one that was checked submits."""
+    for place in ("site", "system"):
+        for command in slurm_module.COMMANDS:
+            path = tmp_path / place / command
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("#!/bin/sh\n")
+            path.chmod(0o755)
+    monkeypatch.delenv(slurm_module.CLIENT, raising=False)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'site'}:/usr/bin:/bin")
+    for _ in range(2):  # in the profile's software, then under the jobs' recipe
+        for name, value in slurm_module.client().items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("PATH", f"{tmp_path / 'system'}:/usr/bin:/bin")
+    jobs = SlurmJobs(SlurmSettings(tmp_path / "ops"))
+    assert jobs._command("sbatch") == str(tmp_path / "site" / "sbatch")
+
+
 def test_slurm_needs_nothing_of_htcondor_and_the_restart_finds_its_commands(
     tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
