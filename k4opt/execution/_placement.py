@@ -55,10 +55,6 @@ from k4opt.execution.profiles import (
 from k4opt.jsonio import publish
 from k4opt.terminal import Style, color, homed, interactive, step_done
 
-ENTRY_PROTOCOL = 1
-"""What a study's launch says its k4opt speaks with a host that starts it in a container: the
-protocol of :mod:`k4opt.execution._entry` (:data:`~k4opt.execution._entry.PROTOCOL`)."""
-
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
 
@@ -781,9 +777,7 @@ def launch_of(
         profile.backend: settings,
         "snapshot": None if copy is None else copy.to_dict(),
         "cwd": None if cwd is None else str(cwd),
-        # the protocol of the k4opt the study runs, with which a host starts it in a container
-        # (k4opt.execution._entry), and the container it was started in, if any: provenance
-        "entry": ENTRY_PROTOCOL,
+        # the container its jobs run their launcher in, if any
         "container": list(profile.container),
     }
 
@@ -793,8 +787,7 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
     try:
         if launch["schema"] != SCHEMA:
             raise ValueError(f"schema {launch['schema']!r}, not {SCHEMA!r}")
-        # a launch says which batch system it is; one that does not was written for HTCondor
-        backend = str(launch.get("backend", "htcondor"))
+        backend = str(launch["backend"])
         if backend not in kinds():
             raise ValueError(f"backend {backend!r}, which this k4opt does not know")
         settings = dict(launch[backend])
@@ -813,6 +806,8 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
             runtime=launch["runtime"],
             staging=str(launch["staging"]),
             source=str(launch["source"]),
+            # as the host that started it resolved it: what its jobs run their launcher in
+            container=tuple(str(word) for word in launch["container"]),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise RunError(f"what a command was started with cannot be read: {exc!r}") from None

@@ -218,6 +218,9 @@ class _Command:
             "sbatch: error: Batch job submission failed: Invalid account or account/partition "
             "combination specified"
         )
+        if not rest or not os.access(rest[0], os.R_OK):  # read where sbatch runs, as Slurm reads it
+            print(f"sbatch: error: Unable to open file {rest[:1]}", file=sys.stderr)
+            return 1
         if "test-only" in options:
             if how == "reject":
                 print(refusal, file=sys.stderr)

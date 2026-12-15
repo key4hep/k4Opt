@@ -197,7 +197,7 @@ def test_without_a_payload_k4opt_says_how_to_make_one(
     assert _entry.payload() == made
 
 
-def test_the_recipe_is_the_study_s_own_on_resume_and_never_an_older_k4opt_s_in_a_container(
+def test_the_recipe_is_the_study_s_own_on_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_entry, "payload", lambda: tmp_path / "payload")
@@ -208,19 +208,15 @@ def test_the_recipe_is_the_study_s_own_on_resume_and_never_an_older_k4opt_s_in_a
         "source /stack/setup.sh",
         "export PYTHONPATH=/snap",
     )
-    with pytest.raises(ProfileError, match="resume it on a profile without one"):
-        _entry.recipe_of(contained, recorded)
-    assert _entry.recipe_of(contained, {**recorded, "entry": _entry.PROTOCOL})[0] == (
-        "source /stack/setup.sh"
-    )
+    assert _entry.recipe_of(contained, recorded) == _entry.recipe_of(plain, recorded)
     assert _entry.recipe_of(contained, None)[0].count("key4hep/setup.sh") == 1
     own = Profile("p", "local", environment=("source /mine/setup.sh",))
     assert _entry.recipe_of(own, None) == ("source /mine/setup.sh",)
 
 
-def test_batch_jobs_in_a_container_are_refused_before_anything_starts(tmp_path: Path) -> None:
-    profile = Profile("p", "slurm", container=("shifter",), software=Key4hep("nightly"))
-    with pytest.raises(ProfileError, match="runs batch jobs in a container"):
+def test_htcondor_jobs_in_a_container_are_refused_before_anything_starts(tmp_path: Path) -> None:
+    profile = Profile("p", "htcondor", container=("apptainer",), software=Key4hep("nightly"))
+    with pytest.raises(ProfileError, match="cannot reach htcondor yet"):
         _entry.enter(profile, argparse.Namespace(), [], sys.stderr)
 
 
@@ -267,6 +263,7 @@ def test_what_the_host_gave_is_taken_once_and_never_compared(tmp_path: Path) -> 
         "given": profile.given,
         "container": ["/usr/bin/apptainer", "exec", "i.sif"],
         "study": None,
+        "settings": None,
     }
     file = tmp_path / "entry.json"
 
@@ -547,7 +544,6 @@ def test_a_record_says_which_container_ran_it_and_a_launch_what_its_k4opt_speaks
         runtime=3600,
     )
     launch = _placement.launch_of(profile, 3, None)
-    assert launch["entry"] == _entry.PROTOCOL
     assert launch["container"] == []
     assert _placement.profile_of(json.loads(json.dumps(launch))).environment == profile.environment
 
@@ -579,6 +575,7 @@ def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
         "given": profile.given,
         "container": ["/usr/bin/apptainer", "x.sif"],
         "study": [str(study), hashlib.sha256(study.read_bytes()).hexdigest()],
+        "settings": None,
     }
     (tmp_path / "entry.json").write_text(json.dumps(told))
     monkeypatch.setenv(_entry.ENTRY, str(tmp_path / "entry.json"))
@@ -588,7 +585,7 @@ def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
     assert _where.container() == ("/usr/bin/apptainer", "x.sif")
 
 
-def test_a_study_that_may_have_jobs_left_is_not_resumed_in_a_container_yet(
+def test_a_study_that_may_have_htcondor_jobs_left_is_not_resumed_in_a_container_yet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from k4opt.execution.batch import _schedulers
@@ -598,10 +595,10 @@ def test_a_study_that_may_have_jobs_left_is_not_resumed_in_a_container_yet(
     study.write_text("a study\n")
     output = tmp_path / "runs" / "s"
     output.mkdir(parents=True)
-    _schedulers.mark(output, {"kind": "slurm"}, "active", "someone")
+    _schedulers.mark(output, {"kind": "htcondor"}, "active", "someone")
     path = written(tmp_path, {"p": {"backend": "local", "container": "sh"}})
     monkeypatch.setenv(PROFILES, str(path))
-    with pytest.raises(RunError, match="resume it once on a profile without one"):
+    with pytest.raises(ProfileError, match="cannot reach htcondor yet"):
         placed(_args(study, output=str(output), resume=True), "inline")
 
 
@@ -878,7 +875,7 @@ def test_no_command_line_shows_what_a_profile_sets_up(
     assert not [*(tmp_path / ".k4opt" / "entry").glob("entry-*")]  # removed, read or not
 
 
-@pytest.mark.parametrize("recorded", [None, {"environment": ["true"], "entry": _entry.PROTOCOL}])
+@pytest.mark.parametrize("recorded", [None, {"environment": ["true"]}])
 def test_a_profile_with_a_secret_is_refused_before_any_of_it_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: dict[str, Any] | None
 ) -> None:

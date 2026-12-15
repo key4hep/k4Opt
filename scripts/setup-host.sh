@@ -102,9 +102,11 @@ from k4opt import K4OptError
 from k4opt.execution._entry import try_container
 
 try:
-    try_container(sys.argv[1])
+    warning = try_container(sys.argv[1])
 except K4OptError as exc:
     sys.exit(f"❌ {exc}")
+if warning is not None:
+    print(f"⚠️  {warning}")
 PYTHON
     echo "✅ Key4hep's nightly runs in that container."
 fi

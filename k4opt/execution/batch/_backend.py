@@ -306,7 +306,10 @@ class BatchBackend:
             ) from None
         request = JobRequest(
             JobTags(self._owner, "preflight", "preflight", name.removeprefix("preflight-")),
-            tuple(launcher(self._recipe, self._cwd, preflight_command(asked), log)),
+            (
+                *self._batch.container,
+                *launcher(self._recipe, self._cwd, preflight_command(asked), log),
+            ),
             log,
             # it opens the session as a job does (the evaluators imported): what a job is given
             memory=self._batch.memory,
@@ -455,7 +458,7 @@ class BatchBackend:
         memory = self._batch.memory
         request = JobRequest(
             JobTags(self._owner, spec.workspace, spec.task.id.label, spec.attempt),
-            tuple(launcher(self._recipe, self._cwd, job_command(path), log)),
+            (*self._batch.container, *launcher(self._recipe, self._cwd, job_command(path), log)),
             log,
             spec.cpus,
             memory,

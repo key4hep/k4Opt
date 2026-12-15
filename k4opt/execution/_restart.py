@@ -27,6 +27,7 @@ from pathlib import Path
 
 from k4opt.execution._placement import LAUNCH
 from k4opt.execution.batch import kinds, scheduler_for
+from k4opt.execution.batch._relay import RELAY
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile, ProfileError
 from k4opt.software.recipe import RECIPE_FAILED, launcher
@@ -69,6 +70,8 @@ def kept() -> list[str]:
     only its profile's: a resume removes first the jobs its study left on another
     (``schedulers.json``)."""
     found = [f"{name}={os.environ[name]}" for name in TERMINAL if name in os.environ]
+    if RELAY in os.environ:  # a k4opt in a container, started again: its relay goes with it
+        found.append(f"{RELAY}={os.environ[RELAY]}")
     clients: dict[str, str] = {}
     for kind in kinds():
         clients |= scheduler_for(kind).client()

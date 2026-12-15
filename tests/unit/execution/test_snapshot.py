@@ -576,11 +576,8 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
     assert "as the study was started" in resumed and "code" not in resumed
 
 
-def test_a_launch_says_its_batch_system_and_one_written_before_it_did_is_htcondor_s(
-    tmp_path: Path,
-) -> None:
-    # a launch names its backend and keeps its settings under that name; a study started on
-    # HTCondor before launches named one resumes as it was started
+def test_a_launch_says_its_batch_system(tmp_path: Path) -> None:
+    # a launch names its backend and keeps its settings under that name
     profile = Profile(
         "condor",
         "htcondor",
@@ -591,11 +588,9 @@ def test_a_launch_says_its_batch_system_and_one_written_before_it_did_is_htcondo
     launch = _placement.launch_of(profile, 10, None)
     assert launch["backend"] == "htcondor"
     assert launch["htcondor"] == {"directory": "/afs/h/ops", "flavour": "workday"}
-    older = {key: value for key, value in launch.items() if key != "backend"}
-    for given in (launch, older):
-        back = _placement.profile_of(json.loads(json.dumps(given)))
-        assert back.backend == "htcondor" and back.htcondor == profile.settings
-        assert back == profile
+    back = _placement.profile_of(json.loads(json.dumps(launch)))
+    assert back.backend == "htcondor" and back.htcondor == profile.settings
+    assert back == profile
     with pytest.raises(RunError, match="backend 'pbs', which this k4opt does not know"):
         _placement.profile_of({**launch, "backend": "pbs"})
 
@@ -625,13 +620,11 @@ def test_a_study_resumed_on_another_batch_system_keeps_how_long_a_job_may_run(
         settings={"directory": tmp_path / "ops", "qos": "shared"},
         runtime=4 * 3600,
     )
-    # from a launch as this k4opt writes it, and one written before launches named a backend
+    # from a launch as this k4opt writes it
     launch = _placement.launch_of(before, 10, None)
-    older = {key: value for key, value in launch.items() if key != "backend"}
-    for given in (launch, older):
-        resumed = _placement.resumed(_placement.profile_of(json.loads(json.dumps(given))), now)
-        assert (resumed.backend, resumed.runtime, resumed.complete) == ("slurm", seconds, True)
-        assert resumed.settings == now.settings and resumed.environment == before.environment
+    resumed = _placement.resumed(_placement.profile_of(json.loads(json.dumps(launch))), now)
+    assert (resumed.backend, resumed.runtime, resumed.complete) == ("slurm", seconds, True)
+    assert resumed.settings == now.settings and resumed.environment == before.environment
     # what the command line says wins, as on any resume
     assert _placement.resumed(before, now, runtime=600).runtime == 600
     # nothing anywhere: the profile says it needs one, and the command line asks
