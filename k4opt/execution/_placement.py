@@ -253,16 +253,23 @@ bindings as the system's packages)."""
 
 _BINDINGS: list[str | None] = []
 
+FOUND_PYTHON = "K4OPT_HTCONDOR_PYTHON"
+"""The environment variable that names the Python with HTCondor's bindings that the shell a
+k4opt was started from found (:func:`bindings_python`), for the k4opt it becomes under its
+software's recipe: its ``PATH`` and its own Python may have none. Never compared."""
+
 
 def bindings_python() -> str | None:
     """The Python of this machine that has HTCondor's bindings (``htcondor2``): the first of
     :data:`CANDIDATES` whose bindings load, in the environment the helper is given, by its
     absolute path. Where none does, the first that has bindings that fail (they cannot read
     HTCondor's configuration, or do not load at all), which :func:`check_submitter` then says
-    what is wrong with; ``None`` if none has any. Looked for once."""
+    what is wrong with; ``None`` if none has any. Looked for once, and first the one the shell
+    this k4opt was started from found (:data:`FOUND_PYTHON`)."""
     if not _BINDINGS:
         working = failing = None
-        for candidate in candidates():
+        told = os.environ.get(FOUND_PYTHON)
+        for candidate in [*([told] if told else []), *candidates()]:
             code, _ = _probed(candidate)
             if code == 0:
                 working = candidate

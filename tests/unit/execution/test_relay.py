@@ -713,6 +713,16 @@ def test_the_python_with_htcondor_s_bindings_is_found_on_the_machine(
     monkeypatch.setattr(_placement, "_BINDINGS", [])
     monkeypatch.setattr(_placement, "candidates", lambda: [without, unconfigured])
     assert _placement.bindings_python() == unconfigured
+    # the k4opt a shell started again under its software's recipe, whose PATH and Python have
+    # no bindings: the one the shell found is looked for first, and passed on again
+    from k4opt.execution.batch import htcondor
+
+    monkeypatch.setattr(_placement, "_BINDINGS", [])
+    monkeypatch.setenv(_placement.FOUND_PYTHON, with_)
+    monkeypatch.setattr(_placement, "candidates", lambda: [without])
+    assert _placement.bindings_python() == with_
+    assert htcondor._client()[_placement.FOUND_PYTHON] == with_
+    assert f"{_placement.FOUND_PYTHON}={with_}" in _restart.kept()
 
 
 def test_a_machine_without_htcondor_s_bindings_says_what_to_do(
@@ -984,3 +994,27 @@ def test_what_the_container_asks_cannot_change_the_op_the_host_checked(
     monkeypatch.setattr(jobs, "_answer", lambda deadline: {"ok": []})
     jobs._call("query", {"op": "remove", "constraint": "true"})
     assert json.loads(sent[0])["op"] == "query"
+
+
+def test_jobs_that_run_for_days_with_nothing_submitted_are_given_new_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The credential service is given the study's ticket, made new, as the jobs are looked at."""
+    from k4opt.execution.batch import htcondor
+
+    jobs = htcondor.HTCondorJobs(
+        htcondor.HTCondorSettings(tmp_path, python=sys.executable), "s", here=True
+    )
+    asked: list[str] = []
+
+    def call(op: str, request: Mapping[str, Any]) -> Any:
+        asked.append(op)
+        return [] if op in ("query", "history") else None
+
+    monkeypatch.setattr(jobs, "_call", call)
+    jobs.query(["1.0"])
+    jobs.query(["1.0"])
+    assert asked.count("credential") == 1  # at most hourly
+    jobs._credential -= 3601  # an hour later, nothing submitted since
+    jobs.query(["1.0"])
+    assert asked.count("credential") == 2

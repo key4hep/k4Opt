@@ -420,9 +420,7 @@ class HTCondorJobs:
                 f"({exc.filename})"
             ) from None
         self._submitted[f"attempt:{tags.attempt}"] = time.time()
-        if self.settings.credential and time.monotonic() - self._credential > 3600:
-            self._call("credential", {})  # as condor_submit does, at most hourly
-            self._credential = time.monotonic()
+        self._given_credential()
         answer = self._call("submit", {"description": description})
         cluster = answer.get("cluster") if isinstance(answer, dict) else None
         if not isinstance(cluster, int) or isinstance(cluster, bool):
@@ -496,10 +494,20 @@ class HTCondorJobs:
         """Where HTCondor writes what it keeps of the jobs of an owner."""
         return self.settings.directory / "jobs" / _named(tags.owner)
 
+    def _given_credential(self) -> None:
+        """Give the schedd's credential service the user's Kerberos ticket (as this process has
+        it, made new while the study runs), as condor_submit does, at most hourly: on every
+        submission and every look at the jobs, so that jobs that run for days, with nothing
+        submitted meanwhile, are given new ones too."""
+        if self.settings.credential and time.monotonic() - self._credential > 3600:
+            self._call("credential", {})
+            self._credential = time.monotonic()
+
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
         wanted = {job: _id(job) for job in ids}
         if not wanted:
             return {}
+        self._given_credential()
         found = self._jobs(
             self._call("query", {"constraint": self._mine(), "projection": _PROJECTION})
         )
@@ -1207,8 +1215,13 @@ def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None)
 
 
 def _client() -> dict[str, str]:
+    from k4opt.execution import _placement
+
     client = _told()  # also as told: a k4opt started again may start itself again
-    return {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
+    said = {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
+    # the Python with the bindings this shell found, if it looked: the recipe's may have none
+    found = _placement._BINDINGS[0] if _placement._BINDINGS else None
+    return said | ({_placement.FOUND_PYTHON: found} if found else {})
 
 
 def _described(settings: Mapping[str, Any]) -> list[tuple[str, str, str]]:
