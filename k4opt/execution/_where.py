@@ -57,9 +57,32 @@ def settled(workers: Workers) -> Where:
     return workers
 
 
+_CONTAINER: list[tuple[str, ...]] = [()]
+"""The command of the container this process runs in, as its profile named it (empty: none)."""
+
+
+def contained(command: tuple[str, ...]) -> None:
+    """Say that this process runs in the container ``command`` started (empty: none), which its
+    records say (:func:`recorded`)."""
+    _CONTAINER[0] = tuple(command)
+
+
+def container() -> tuple[str, ...]:
+    """The command of the container this process runs in (:func:`contained`), empty if none."""
+    return _CONTAINER[0]
+
+
 def recorded(where: Where) -> Mapping[str, Json]:
     """What a record says of how its tasks ran (its ``execution``): provenance, which no identity
-    or comparison of records reads."""
+    or comparison of records reads. The container the coordinator runs in, if any
+    (:func:`contained`), is part of it."""
+    said = _recorded(where)
+    if not container():
+        return said
+    return FrozenMap({**dict(said), "container": tuple(container())})
+
+
+def _recorded(where: Where) -> Mapping[str, Json]:
     if isinstance(where, Batch):
         # as it is when a record is written: a manager may learn its scheduler's name only once
         # it asked it something

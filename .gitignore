@@ -9,6 +9,8 @@ __pycache__/
 build/
 dist/
 py-venv/
+py-venv-host/
+.k4opt/
 .venv/
 .env
 .pytest_cache/

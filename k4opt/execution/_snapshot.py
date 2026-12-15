@@ -154,11 +154,27 @@ keeps a study's software records them as the installed distributions they are (n
 version: public), not file by file."""
 
 
+PAYLOAD_MARKER = ".k4opt-payload"
+"""The file that marks a directory on ``sys.path`` as a payload of k4opt
+(:mod:`k4opt.execution._entry`): the packages the stack lacks, which ``setup.sh --host`` made."""
+
+
+def _payloads() -> list[Path]:
+    """The payloads of k4opt on this process's ``sys.path``."""
+    return [
+        Path(entry)
+        for entry in dict.fromkeys(sys.path)
+        if entry and os.path.isfile(os.path.join(entry, PAYLOAD_MARKER))
+    ]
+
+
 def python_files() -> dict[str, Path]:
     """The Python packages this process runs with that a stack does not bring: those of its
-    virtual environment, if it runs in one, and k4opt from where it was imported; by path below
-    the directory that goes on ``PYTHONPATH``. Raises :class:`~k4opt.execution.RunError` for
-    another package installed in place (for development): it would be left behind."""
+    virtual environment, if it runs in one, those of a payload of k4opt on its path (a k4opt
+    that entered a profile's software: :mod:`k4opt.execution._entry`), and k4opt from where it was
+    imported (through a payload's link: its files); by path below the directory that goes on
+    ``PYTHONPATH``. Raises :class:`~k4opt.execution.RunError` for another package installed in
+    place (for development): it would be left behind."""
     found: dict[str, Path] = {}
     if sys.prefix != sys.base_prefix:
         for directory in site.getsitepackages():
@@ -185,7 +201,15 @@ def python_files() -> dict[str, Path]:
                         "this environment on a filesystem they see"
                     )
                 found[f"{PACKAGES}/{name}"] = root / name
-    package = Path(k4opt.__file__).resolve().parent
+    for root in _payloads():
+        for name in _walked(root):
+            top = name.split("/", 1)[0]
+            if top.endswith(".pyc") or top in ("k4opt", PAYLOAD_MARKER) or _installer(top):
+                continue
+            if top.endswith(".pth"):
+                raise RunError(f"{root / top}: a payload of k4opt holds no .pth file")
+            found[f"{PACKAGES}/{name}"] = root / name
+    package = Path(k4opt.__file__).resolve().parent  # through a payload's link: its files
     for name in _walked(package):
         if not name.endswith(".pyc"):
             found[f"{PACKAGES}/k4opt/{name}"] = package / name

@@ -21,6 +21,7 @@ Task-oriented guides, each built on an example you can run from `examples/worksp
 - [Run large studies](large-studies.md)
 - [Run on HTCondor](run-on-htcondor.md)
 - [Run on Slurm](run-on-slurm.md)
+- [Run in a container](run-in-a-container.md)
 - [Inspect and compare results](inspect-results.md)
 - [Share and reproduce](share-and-reproduce.md)
 - [Write a search strategy](custom-strategy.md)

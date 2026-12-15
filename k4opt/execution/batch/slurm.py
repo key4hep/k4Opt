@@ -323,9 +323,11 @@ def _told() -> dict[str, str]:
 
 def client() -> dict[str, str]:
     """:data:`CLIENT` for a k4opt started again under a recipe: where this shell finds Slurm's
-    commands, and its ``SLURM_CONF``; nothing where it says neither."""
+    commands, and its ``SLURM_CONF``; nothing where it says neither. The commands are those the
+    first k4opt found, however often it is started again: a recipe may put others on ``PATH``,
+    which may be another Slurm's than the one that was checked."""
     told = _told()
-    found = shutil.which("sbatch")
+    found = None if told.get("commands") else shutil.which("sbatch")
     if found:
         told["commands"] = os.path.dirname(os.path.realpath(found))
     if os.environ.get("SLURM_CONF"):
