@@ -49,6 +49,7 @@ from k4opt.execution.profiles import (
 from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import compared_variables
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
+from tests.support.stack import eventually
 
 REPO = Path(k4opt.__file__).resolve().parent.parent
 
@@ -998,3 +999,37 @@ def test_a_temporary_directory_that_cannot_be_written_is_said_as_k4opt_says_erro
     monkeypatch.setattr(tempfile, "gettempdir", lambda: "/no/tmp")
     with pytest.raises(RunError, match="/no/tmp cannot be written: Permission denied; give TMPDIR"):
         _entry.write_entry(Profile("p"), (), None, tmp_path)
+
+
+# --- the user's Kerberos ticket, given to the k4opt in a container
+
+
+def test_the_k4opt_in_a_container_is_given_a_copy_of_the_ticket_it_keeps_and_removes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the machine keeps it (lxplus: /run/user/UID) a container may not see."""
+    source = tmp_path / "run" / "krb5cc"
+    source.parent.mkdir()
+    source.write_bytes(b"ticket 1")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(_entry.Ticket, "REFRESH", 0.05)
+    ticket = _entry.Ticket.of_user()
+    assert ticket is not None and ticket.source == source
+    ticket.directory.mkdir(parents=True)
+    copy = ticket.copied()
+    assert copy.parent == tmp_path / "home" / ".cache" / "k4opt" / "credentials"
+    assert copy.read_bytes() == b"ticket 1"
+    assert copy.stat().st_mode & 0o777 == 0o600
+    source.write_bytes(b"ticket 2, renewed")
+    os.utime(source, (time.time() + 5, time.time() + 5))
+    assert eventually(lambda: copy.read_bytes() == b"ticket 2, renewed")
+    ticket.removed()
+    assert not copy.exists()
+    command = _entry.entry_command(
+        tmp_path / "e.json", ("/bin/sh",), ("true",), tmp_path, tmp_path, [], "x", ticket=copy
+    )
+    assert f"KRB5CCNAME=FILE:{copy}" in command
+    # a ticket in a keyring cannot be copied: nothing is given then, as before
+    monkeypatch.setenv("KRB5CCNAME", "KEYRING:persistent:113791")
+    assert _entry.Ticket.of_user() is None

@@ -43,6 +43,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
@@ -282,15 +283,18 @@ def entry_command(
     argv: Sequence[str],
     what: str,
     relay: int | None = None,
+    ticket: Path | None = None,
 ) -> list[str]:
     """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written into
     ``directory``), in ``container`` if any, given what the host resolved, in the file ``entry``,
-    and the descriptor of its end of the ``relay``, if it has one."""
+    the descriptor of its end of the ``relay``, if it has one, and its copy of the user's
+    Kerberos ``ticket``, if it has one (:class:`Ticket`)."""
     from k4opt.execution._restart import ENV, PYTHON, kept
 
     path = Recipe(tuple(recipe)).write(directory)
     where = "container" if container else "machine"
     relayed = [] if relay is None else [f"{RELAY}={relay}"]
+    relayed += [] if ticket is None else [f"KRB5CCNAME=FILE:{ticket}"]
     told = [f"{ENTRY}={entry}", *relayed, *kept()]
     inner = [ENV, *told, PYTHON, str(CHECK), where, what, *argv]
     return [*container, *launcher(path, cwd, inner)]
@@ -380,6 +384,9 @@ def enter(
         if not cwd.is_dir():
             raise RunError(f"{cwd}, where the study's software is set up from, is not there")
     writable(directory)
+    ticket = Ticket.of_user() if container else None
+    if ticket is not None:
+        writable(ticket.directory)  # seen in the container: checked below
     style = Style(color(err))
     if container:
         shown = " ".join(shlex.quote(word) for word in profile.container)
@@ -390,6 +397,8 @@ def enter(
         ]
         print("\n".join(lines) + "\n", file=err)
         needed: list[Path | str] = [directory, CHECK, cwd]
+        if ticket is not None:
+            needed.append(ticket.directory)
         if study is not None:
             needed.append(study[0])
         jobs = profile_directory(profile) if profile.batch else None
@@ -436,18 +445,21 @@ def enter(
     for stream in (sys.stdout, err):
         stream.flush()
     entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
+    copied = None if ticket is None else ticket.copied()
     try:
         if not container:
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             os.execv(command[0], command)
         if not relayed:
-            command = entry_command(entry, container, recipe, directory, cwd, argv, what)
+            command = entry_command(
+                entry, container, recipe, directory, cwd, argv, what, ticket=copied
+            )
             sys.exit(supervise(command, err))
         here, there = socket.socketpair()
         with here, there:
             os.set_inheritable(there.fileno(), True)
             command = entry_command(
-                entry, container, recipe, directory, cwd, argv, what, there.fileno()
+                entry, container, recipe, directory, cwd, argv, what, there.fileno(), copied
             )
             allowed, pythons, logs = (
                 commands_of(profile, left),
@@ -467,9 +479,70 @@ def enter(
             sys.exit(supervise(command, err, given=there))
     finally:
         _removed(entry)  # read and removed by now, unless it never got there
+        if ticket is not None:
+            ticket.removed()
 
 
 RELAYED = ("slurm", "htcondor")
+
+
+class Ticket:
+    """The user's Kerberos ticket, given to the k4opt a host starts in a container: a container
+    need not see where the machine keeps it (lxplus: ``/run/user/UID``, which Apptainer does not
+    mount), and EOS and AFS refuse what is written without it. So the host gives it a copy, in a
+    directory of the user's own that the container sees, readable by its owner alone, kept as
+    the ticket is renewed, and removed at the end. Only a ticket kept in a file can be copied
+    (``FILE:``, or a path); a job is given its own by its batch system."""
+
+    REFRESH = 60.0
+    """How often the copy is made again where the ticket changed, in seconds."""
+
+    def __init__(self, source: Path) -> None:
+        self.source = source
+        self.directory = Path(os.path.expanduser("~")) / ".cache" / "k4opt" / "credentials"
+        self.copy = self.directory / f"krb5cc-{secrets.token_hex(8)}"
+        self._stop = threading.Event()
+        self._made = -1.0
+
+    @classmethod
+    def of_user(cls) -> Ticket | None:
+        """The ticket of the user, where it is in a file, as Kerberos finds it."""
+        named = os.environ.get("KRB5CCNAME", f"FILE:/tmp/krb5cc_{os.getuid()}")
+        kind, colon, place = named.partition(":")
+        if colon and kind != "FILE":  # in a keyring, a KCM or a directory of tickets
+            return None
+        path = Path(place if colon else named)
+        return cls(path) if path.is_file() else None
+
+    def copied(self) -> Path:
+        """The copy, made now, and kept as the ticket changes while this process runs."""
+        self._made_again()
+        thread = threading.Thread(target=self._keep, name="k4opt-ticket", daemon=True)
+        thread.start()
+        return self.copy
+
+    def removed(self) -> None:
+        self._stop.set()
+        with contextlib.suppress(OSError):
+            self.copy.unlink()
+
+    def _keep(self) -> None:
+        while not self._stop.wait(self.REFRESH):
+            with contextlib.suppress(OSError):
+                self._made_again()
+
+    def _made_again(self) -> None:
+        changed = self.source.stat().st_mtime
+        if changed == self._made:
+            return
+        new = self.copy.with_name(self.copy.name + ".new")
+        descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "wb") as written:
+            written.write(self.source.read_bytes())
+        os.replace(new, self.copy)
+        self._made = changed
+
+
 """The batch systems whose commands a k4opt in a container reaches through a relay."""
 
 

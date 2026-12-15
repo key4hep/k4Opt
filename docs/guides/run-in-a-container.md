@@ -118,8 +118,8 @@ started on the submit node runs HTCondor's client there for the one in the conta
   own system. Say what else a machine needs to run your container in `htcondor.submit`'s
   `requirements` (the attribute your site advertises for it); the first job checks a machine
   before the study's.
-- A job that reads EOS or AFS is given your Kerberos credential as before; the container must
-  see the job's working directory, where HTCondor puts it (Apptainer mounts it by default).
+- Your Kerberos ticket reaches k4opt and its jobs in the container, as it does without one: EOS
+  and AFS work there as on the machine.
 
 ## Choose the Key4hep build
 
