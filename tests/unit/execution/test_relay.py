@@ -575,8 +575,10 @@ def test_a_study_run_here_after_entering_keeps_its_relay_to_itself(
     assert placed(args, "inline") == 2
     assert _relay.RELAY not in os.environ
     assert not os.get_inheritable(descriptor)
+    relay = _relay.current()
+    assert relay is not None
+    relay._connection.close()
     here.close()
-    os.close(descriptor)
 
 
 def test_what_slurm_checks_first_reads_the_directory_settled_for_the_jobs(
