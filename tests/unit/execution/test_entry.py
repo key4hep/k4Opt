@@ -16,6 +16,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -978,3 +979,15 @@ def test_options_that_do_not_fit_the_profile_are_refused_before_anything_is_star
     monkeypatch.setattr(_entry, "enter", lambda *_: pytest.fail("it was started"))
     with pytest.raises(ProfileError, match=said):
         placed(_args(study, output=str(tmp_path / "o"), **options), "inline")
+
+
+def test_a_temporary_directory_that_cannot_be_written_is_said_as_k4opt_says_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(*_: object, **__: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", refused)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: "/no/tmp")
+    with pytest.raises(RunError, match="/no/tmp cannot be written: Permission denied; give TMPDIR"):
+        _entry.write_entry(Profile("p"), (), None, tmp_path)

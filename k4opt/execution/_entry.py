@@ -231,11 +231,17 @@ def write_entry(
 def _nameless(text: str) -> Path:
     """A file that holds ``text`` and has no name, so that it is gone with the last process that
     has it open: the path by which this process, and what it becomes (``exec``), reads it."""
-    with tempfile.TemporaryFile() as file:
-        file.write(text.encode())
-        file.flush()
-        # not closed by exec, and out of the way of the descriptors a setup script or bash uses
-        return DESCRIPTORS / str(fcntl.fcntl(file.fileno(), fcntl.F_DUPFD, 100))
+    try:
+        with tempfile.TemporaryFile() as file:
+            file.write(text.encode())
+            file.flush()
+            # not closed by exec, and out of the way of the descriptors a setup script or bash uses
+            return DESCRIPTORS / str(fcntl.fcntl(file.fileno(), fcntl.F_DUPFD, 100))
+    except OSError as exc:
+        raise RunError(
+            f"{tempfile.gettempdir()} cannot be written: {exc.strerror or exc}; give TMPDIR a "
+            "directory of yours that can"
+        ) from None
 
 
 def entry_command(
