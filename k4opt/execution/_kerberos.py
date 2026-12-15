@@ -210,6 +210,25 @@ def seconds_left(cache: str | None = None) -> float | None:
     return expires
 
 
+def _ends(cache: str) -> float | None:
+    """Seconds until the ticket that grants the others, in ``cache``, expires, if ``klist``
+    says: which of two tickets lasts longer."""
+    _, said = _ran(["klist", cache])
+    for line in said.splitlines():
+        words = line.split()
+        if len(words) >= 5 and words[4].startswith("krbtgt/"):
+            return _seconds_to(f"{words[2]} {words[3]}")
+    return None
+
+
+def _longer(cache: str, than: str) -> bool:
+    """Whether the ticket in ``cache`` lasts longer than the one in ``than``: a cache that was
+    written to need not hold a new one (a service's ticket added to it), and an older one must
+    never replace the study's, renewed since."""
+    ends, other = _ends(cache), _ends(than)
+    return ends is not None and (other is None or ends > other + 60)
+
+
 def _seconds_to(text: str) -> float | None:
     """Seconds until the time ``klist`` writes as ``text``."""
     for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
@@ -392,15 +411,20 @@ class StudyTicket:
         key: Path | None,
         source: str | None,
         warn: Callable[[str], None],
+        *,
+        fresh: bool = True,
     ) -> None:
+        """``fresh``: whether the ticket was made new as it was taken (else tried for again
+        soon, after :data:`RETRY`, not after :data:`RENEW`)."""
         self.cache = cache
         self.principal = principal
         self.key = key
         self.source = source
         self._warn = warn
         self._warned = False
-        self._made = time.monotonic()
-        self._tried = float("-inf")  # when a new ticket was last tried for, and none made
+        self._made = time.monotonic() if fresh else float("-inf")
+        # when a new ticket was last tried for, and none made
+        self._tried = float("-inf") if fresh else time.monotonic()
         self._seen = self._stamp()
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -453,6 +477,7 @@ class StudyTicket:
         now = time.monotonic() if now is None else now
         made = False
         due = now - self._made >= RENEW and now - self._tried >= RETRY
+        result = None
         if self.key is not None and self.cache is not None and due:
             result = _from_key(self.key, self.principal, self.cache)
             made = result == "made"
@@ -463,7 +488,9 @@ class StudyTicket:
                     "ticket is renewed as long as Kerberos lets it, and the next study asks for "
                     "the new password"
                 )
-        if self.key is None:
+        # without a key, or with one that made none this time (Kerberos out of reach, the key
+        # unreadable): the user's new ticket, or a renewal, all the same; the key is tried again
+        if self.key is None or result == "failed":
             stamp = self._stamp()
             source = _file(self.source)
             if (
@@ -473,9 +500,14 @@ class StudyTicket:
                 and self.source is not None
                 and _valid(self.source)
                 and _listed(self.source)[0] == self.principal
+                and _longer(self.source, f"FILE:{self.cache}")
             ):  # the user ran kinit: the study goes on with the new ticket
                 _copied(source, self.cache)
                 self._seen, made, self._warned = stamp, True, False  # its own end, said anew
+            elif stamp != self._seen:  # changed, by no new ticket (a service's added): kept
+                self._seen = stamp
+                if due:
+                    made = _renewed(self.cache) if self.cache is not None else _renewed_own()
             elif due:
                 made = _renewed(self.cache) if self.cache is not None else _renewed_own()
             self._said_end(made)
@@ -576,7 +608,7 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
         return None
     _swept(caches())
     cache = caches() / f"krb5cc-{os.getpid()}-{secrets.token_hex(8)}"
-    made, changed = False, False
+    made, changed, fresh = False, False, True
     if key is not None:
         result = _from_key(key, principal, cache)
         made = result == "made"
@@ -600,12 +632,12 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
         # before its first renewal
         if path is not None:
             _copied(path, cache)
-            _renewed(cache)
-            made = True
+            made, fresh = True, _renewed(cache)
         else:  # in a keyring or a KCM: renewed where it is
-            if _renewed_own():
+            renewed = _renewed_own()
+            if renewed:
                 _tokens()  # with the time the ticket now has
-            return StudyTicket(None, principal, None, source, warn).kept()
+            return StudyTicket(None, principal, None, source, warn, fresh=renewed).kept()
     if not made:
         return None
     os.environ["KRB5CCNAME"] = f"FILE:{cache}"
@@ -616,4 +648,4 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
     else:
         os.environ.pop(KEY, None)
     _tokens()
-    return StudyTicket(cache, principal, key, source, warn).kept()
+    return StudyTicket(cache, principal, key, source, warn, fresh=fresh).kept()

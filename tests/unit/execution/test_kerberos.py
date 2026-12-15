@@ -309,7 +309,8 @@ def test_the_users_new_ticket_is_taken_and_the_end_is_said(
     ticket.refreshed(now=ticket._made + _kerberos.RENEW)
     assert len(warned) == 1 and "run kinit before then" in warned[0]
     # the user runs kinit again, but that ticket too ends within a day: said again
-    krb["user"].write_text(json.dumps({**_ticket(), "renew": time.time() + 7200}))
+    later = {**_ticket(), "expires": time.time() + 200_000, "renew": time.time() + 7200}
+    krb["user"].write_text(json.dumps(later))
     assert ticket.refreshed(now=ticket._made + 60)
     assert len(warned) == 2
     # said: the minutes that follow, with nothing made new, ask klist nothing more
@@ -433,17 +434,18 @@ def test_a_ticket_that_cannot_be_renewed_says_its_end(
     ticket._warn = warned.append
     left = _kerberos.seconds_left(f"FILE:{ticket.cache}")
     assert left is not None and abs(left - (ends - time.time())) < 5
-    ticket.refreshed(now=ticket._made + 60)
-    assert len(warned) == 1 and "run kinit before then" in warned[0]
-    # it is tried for renewal when due, then not at every look but again a while later
-    start = ticket._made
+    # renewed in vain as it was taken: tried again a while later, not at every look
+    start = ticket._tried
     tries = lambda: sum(call[0] == "kinit" and "-R" in call for call in _calls(krb))  # noqa: E731
     before = tries()
-    assert not ticket.refreshed(now=start + _kerberos.RENEW)
+    assert not ticket.refreshed(now=start + 60)
+    assert len(warned) == 1 and "run kinit before then" in warned[0]
+    assert tries() == before
+    assert not ticket.refreshed(now=start + _kerberos.RETRY)
     assert tries() == before + 1
-    assert not ticket.refreshed(now=start + _kerberos.RENEW + 60)
+    assert not ticket.refreshed(now=start + _kerberos.RETRY + 60)
     assert tries() == before + 1
-    assert not ticket.refreshed(now=start + _kerberos.RENEW + _kerberos.RETRY)
+    assert not ticket.refreshed(now=start + 2 * _kerberos.RETRY)
     assert tries() == before + 2
 
 
@@ -586,3 +588,40 @@ def test_when_renewal_ends_is_read_from_the_ticket_that_grants_the_others(
     monkeypatch.setattr(_kerberos, "_ran", lambda command, **_: (0, said))
     monkeypatch.setattr(_kerberos, "_seconds_to", lambda text: text)
     assert _kerberos.seconds_left() == "12/17/2026 09:00:00"  # its expiry: it is not renewable
+
+
+def test_a_cache_written_to_without_a_longer_ticket_does_not_replace_the_study_s(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A service's ticket added to the user's cache changes it: the study's, renewed, stays."""
+    ticket = _kept(krb, terminal=False)
+    held = json.loads(ticket.cache.read_text())
+    krb["user"].write_text(json.dumps({**_ticket(), "expires": time.time() + 3600}))
+    assert not ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == held
+
+
+def test_a_first_renewal_that_failed_is_tried_again_soon(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    krb["user"].write_text(json.dumps(_ticket(renewable=False)))  # it cannot be renewed now
+    ticket = _kept(krb, terminal=False)
+    tries = lambda: sum(call[0] == "kinit" and "-R" in call for call in _calls(krb))  # noqa: E731
+    assert tries() == 1  # at once, as it was taken, and in vain
+    assert not ticket.refreshed(now=ticket._tried + 60)
+    assert tries() == 1
+    ticket.refreshed(now=ticket._tried + _kerberos.RETRY)  # not four hours later
+    assert tries() == 2
+
+
+def test_a_key_that_makes_no_ticket_for_a_while_leaves_the_users_new_one_taken(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    ticket = _kept(krb)
+    monkeypatch.setenv("FAKE_KRB_DOWN", "1")  # the key makes none: Kerberos out of reach
+    fresh = {**_ticket(), "expires": time.time() + 99_999}
+    krb["user"].write_text(json.dumps(fresh))  # the user ran kinit
+    assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
+    assert json.loads(ticket.cache.read_text()) == fresh
+    assert ticket.key == _key()  # kept, tried again later
