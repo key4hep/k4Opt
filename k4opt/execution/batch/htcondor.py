@@ -665,6 +665,8 @@ class HTCondorJobs:
                 self._schedd = said["schedd"]
             if isinstance(said.get("python"), str) and said["python"]:
                 self._python = said["python"]
+            if "failed" in said:  # what it learned before it failed is kept all the same
+                raise SchedulerError(str(said["failed"]))
             return said.get("ok")
         deadline = time.monotonic() + self.settings.timeout
         try:
@@ -847,7 +849,10 @@ def closed_helpers() -> None:
         if held:
             jobs.close()
         elif (helper := jobs._helper) is not None:  # as the call may drop it meanwhile
-            _kill(helper)
+            # killed alone: the call that reads its pipes ends on their end, and closes them
+            # itself (closed here, under a read, they could be another file's by then)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(helper.pid, signal.SIGKILL)
 
 
 def answer(
@@ -866,7 +871,7 @@ def answer(
     if op not in OPS or not isinstance(request, dict) or not isinstance(helper, dict):
         return {"error": f"{op!r} is no request k4opt makes of its HTCondor helper"}
     python, timeout = helper.get("python"), helper.get("timeout")
-    if python not in pythons:
+    if not (python is None or isinstance(python, str)) or python not in pythons:
         return {"error": f"{python} is no Python that the profile or the study named"}
     if (
         isinstance(timeout, bool)
@@ -893,8 +898,8 @@ def answer(
         try:
             said = jobs._call(str(op), request)
             return {"ok": said, "schedd": jobs._schedd, "python": jobs._python}
-        except SchedulerError as exc:
-            return {"error": str(exc)}
+        except SchedulerError as exc:  # with the schedd it reached before: a resume's
+            return {"failed": str(exc), "schedd": jobs._schedd, "python": jobs._python}
 
 
 def _id(job: str) -> tuple[int, int]:

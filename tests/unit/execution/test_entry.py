@@ -821,7 +821,12 @@ def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
     command = ran[0]
     # the study file is still the one given, from the directory it was given in
     assert str(Path.cwd() / "study.yaml") in command
-    shown = [*command[: command.index("/usr/bin/env")], "/bin/sh", "-c", "echo $SET_UP_FROM"]
+    inner = next(  # what the launcher runs: after the ticket it may be given first
+        at
+        for at, word in enumerate(command)
+        if word == "/usr/bin/env" and command[at + 1].startswith(f"{_entry.ENTRY}=")
+    )
+    shown = [*command[:inner], "/bin/sh", "-c", "echo $SET_UP_FROM"]
     done = subprocess.run(shown, capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr
 
@@ -960,7 +965,9 @@ def test_a_resume_in_a_container_checks_it_sees_what_the_study_kept(
     monkeypatch.setattr(
         _entry,
         "check_container",
-        lambda _name, _container, paths, _optional=(): asked.extend(map(str, paths)) or [],
+        lambda _name, _container, paths, _optional=(), _ticket=None: (
+            asked.extend(map(str, paths)) or []
+        ),
     )
     kept = _placement.profile_of(launch).directory
     kept.mkdir(parents=True)
@@ -1043,6 +1050,9 @@ def test_the_k4opt_in_a_container_is_given_a_copy_of_the_ticket_it_keeps_and_rem
         tmp_path / "e.json", ("/bin/sh",), ("true",), tmp_path, tmp_path, [], "x", ticket=copy
     )
     assert f"KRB5CCNAME=FILE:{copy}" in command
+    # from the start: the launcher and the recipe (on EOS) are read with it, also by a runtime
+    # that passes on no variable of the host's
+    assert command[1:3] == [_restart.ENV, f"KRB5CCNAME=FILE:{copy}"]
     # a ticket in a keyring cannot be copied: nothing is given then, as before
     monkeypatch.setenv("KRB5CCNAME", "KEYRING:persistent:113791")
     assert _entry.Ticket.of_user() is None
@@ -1102,3 +1112,16 @@ def test_the_ticket_is_needed_where_eos_or_afs_is_reached_the_jobs_directory_inc
     )
     assert _entry.ticket_needed(batch, [tmp_path])
     assert not _entry.ticket_needed(local, [tmp_path])  # no jobs: no directory of theirs
+
+
+def test_what_the_container_must_see_is_looked_for_with_the_ticket(tmp_path: Path) -> None:
+    """On EOS, a path is seen only with a ticket: the check is made with the one given."""
+    ran = tmp_path / "ran"
+    runtime = tmp_path / "runtime"
+    runtime.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {ran}\nexec "$@"\n')
+    runtime.chmod(0o755)
+    ticket = tmp_path / "krb5cc-copy"
+    assert _entry.check_container("p", (str(runtime),), [tmp_path], (), ticket) == []
+    words = ran.read_text().splitlines()
+    assert words[:2] == [_restart.ENV, f"KRB5CCNAME=FILE:{ticket}"]
+    assert words.index("/bin/sh") > 1

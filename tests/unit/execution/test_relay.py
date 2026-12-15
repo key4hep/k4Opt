@@ -939,3 +939,32 @@ def test_the_helpers_end_with_the_container_even_while_a_call_hangs(
         if helper.poll() is None:
             helper.kill()
             helper.wait()
+
+
+def test_a_failed_call_through_the_relay_keeps_the_schedd_it_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first submit that times out after the helper reached its schedd: a resume asks there."""
+    from k4opt.execution.batch import htcondor
+
+    answers = iter(
+        [{"user": "me"}, {"failed": "no answer in time", "schedd": "bigbird99", "python": "/p"}]
+    )
+
+    class Relay:
+        def ask(self, client: str, request: Mapping[str, Any], timeout: float) -> dict[str, Any]:
+            return next(answers)
+
+    monkeypatch.setattr(_relay, "_CURRENT", [Relay()])
+    jobs = htcondor.HTCondorJobs(htcondor.HTCondorSettings(tmp_path), "s")
+    with pytest.raises(SchedulerError, match="no answer in time"):
+        jobs._call("submit", {})
+    assert (jobs._schedd, jobs._python) == ("bigbird99", "/p")
+
+
+def test_a_python_that_is_no_text_is_refused_by_the_host(tmp_path: Path) -> None:
+    from k4opt.execution.batch import htcondor
+
+    asked = {"op": "query", "request": {}, "helper": {"python": ["x"], "timeout": 1}}
+    said = htcondor.answer(asked, {None}, tmp_path)
+    assert "is no Python that the profile or the study named" in said["error"]
