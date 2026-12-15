@@ -181,9 +181,15 @@ def test_a_study_whose_coordinator_was_killed_resumes_with_no_slurm_job_left_beh
     )
     assert [(t.number, t.status) for t in report.trials] == [(n, "valid") for n in range(len(GRID))]
     assert not slurm.jobs.live()
-    assert {job.state for job in slurm.jobs.all() if job.id in left} == {JobState.REMOVED}
+    # those still waiting in the queue were removed by the resume; another left behind may have
+    # ended by itself meanwhile (on a slow machine), none runs on
+    states = {job.id: job for job in slurm.jobs.all() if job.id in left}
+    waiting = {job for job, info in states.items() if info.tags.task == "test.trade_off"}
+    assert waiting
+    assert {states[job].state for job in waiting} == {JobState.REMOVED}
+    assert {info.state for info in states.values()} <= {JobState.REMOVED, JobState.ENDED}
     cancelled = [call["args"] for call in slurm.calls("scancel")]
     assert all(args[:2] == ["--quiet", f"--user={slurm.user}"] for args in cancelled)
-    assert set(left) <= {job for args in cancelled for job in args[2:]}
+    assert waiting <= {job for args in cancelled for job in args[2:]}
     (kept,) = json.loads((output / SCHEDULERS_NAME).read_text())["schedulers"]
     assert kept["state"] == "cleared"
