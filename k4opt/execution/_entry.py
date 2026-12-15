@@ -75,8 +75,8 @@ profile's software what the host resolved (:func:`write_entry`): a file, since a
 (:func:`taken`): no task, worker or job is given them."""
 
 PROTOCOL = 2
-"""What the host and the k4opt it starts agree on (:data:`ENTRY`). A launch records it (its
-``entry``): a study whose code does not speak it is never resumed in a container."""
+"""What the host and the k4opt it starts agree on (:data:`ENTRY`): a k4opt that speaks another
+(the study's copy of an older one, on a resume) is refused, never run as the host did not mean."""
 
 PAYLOAD = Path(".k4opt") / "payload"
 """The file, in k4opt's checkout, that names its current payload directory (beside it)."""
@@ -405,8 +405,12 @@ def enter(
             needed += [profile.software.script, payload()]
         steps = Steps(err)
         if relayed:  # what concerns this machine and the person, said here: not in a container
-            jobs = profile_directory(profile)
-            _placement.ensure_credentials(afs=jobs is not None and str(jobs).startswith("/afs/"))
+            written: list[Path | None] = []
+            written += [profile_of(recorded).directory] if recorded is not None else []
+            written += [jobs_directory(profile)] if profile.batch else []
+            _placement.ensure_credentials(
+                afs=any(str(path).startswith("/afs/") for path in written if path is not None)
+            )
             if _placement.ends_with_logout():
                 steps.warn(
                     "This stops when you log out. To keep it running, start it inside tmux:\n"
@@ -440,7 +444,7 @@ def enter(
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             sys.exit(supervise(command, err))
         here, there = socket.socketpair()
-        with here:
+        with here, there:
             os.set_inheritable(there.fileno(), True)
             command = entry_command(
                 entry, container, recipe, directory, cwd, argv, what, there.fileno()
@@ -471,6 +475,22 @@ def reached(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str]:
             f"{unrelayed} yet: run without a container, or on Slurm"
         )
     return systems
+
+
+def jobs_directory(profile: Profile) -> Path | None:
+    """Where a batch profile keeps what its jobs are given: its own, or the one that would be
+    settled for it here (in the shared home), if there is one."""
+    named = profile_directory(profile)
+    if named is not None:
+        return named
+    from k4opt.execution.batch._mounts import local_paths
+
+    try:
+        home, _ = _placement.shared_home(local_paths)
+    except ProfileError:
+        return None
+    found = profile.scheduler.defaults(home).get("directory")
+    return None if found is None else Path(found)
 
 
 def profile_directory(profile: Profile) -> Path | None:
@@ -540,18 +560,24 @@ def check_relay(container: Sequence[str], recipe: Path, directory: Path) -> None
         )
         there.close()
         said = b""
-        with contextlib.suppress(OSError):
-            while not said.endswith(b"\n"):
-                here.settimeout(max(deadline - time.monotonic(), 0.001))
-                chunk = here.recv(64)
-                if not chunk:
-                    break
-                said += chunk
         late = False
         try:
+            with contextlib.suppress(OSError):
+                while not said.endswith(b"\n"):
+                    here.settimeout(max(deadline - time.monotonic(), 0.001))
+                    chunk = here.recv(64)
+                    if not chunk:
+                        break
+                    said += chunk
             process.wait(timeout=max(deadline - time.monotonic(), 0.001))
         except subprocess.TimeoutExpired:
             late = True
+        except BaseException:  # Ctrl-C: it is in a session of its own, which it does not reach
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
+        if late:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()

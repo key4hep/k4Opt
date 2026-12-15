@@ -69,7 +69,7 @@ class Relay:
                 raise SchedulerError(self._broken)
             self._next += 1
             number = self._next
-            line = json.dumps({"id": number, "client": client, **request}) + "\n"
+            line = json.dumps({**request, "id": number, "client": client}) + "\n"
             try:
                 self._connection.sendall(line.encode())
                 said = self._answer(number, time.monotonic() + timeout + MARGIN)
@@ -109,6 +109,7 @@ class Relay:
 
 
 _CURRENT: list[Relay | None] = []
+_CLAIMED: list[bool] = []  # claim() did what it does, once
 
 
 def current() -> Relay | None:
@@ -143,10 +144,14 @@ def claim() -> None:
     are removed by a resume (``schedulers.json``)."""
     relay = current()
     os.environ.pop(RELAY, None)
-    if relay is not None:
+    if relay is not None and not _CLAIMED:
+        _CLAIMED.append(True)
         os.set_inheritable(relay._connection.fileno(), False)
+        # its own descriptor of the socket: one the relay closes (a request that went unanswered)
+        # may be reused for another file, which it would watch instead
+        watched = os.dup(relay._connection.fileno())
         threading.Thread(
-            target=_watch, args=(relay._connection.fileno(),), name="k4opt-relay-watch", daemon=True
+            target=_watch, args=(watched,), name="k4opt-relay-watch", daemon=True
         ).start()
 
 

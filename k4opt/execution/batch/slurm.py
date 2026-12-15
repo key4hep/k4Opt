@@ -1359,10 +1359,10 @@ def _from_where(where: Mapping[str, str]) -> SlurmJobs:
     """A manager of the cluster ``where`` names (:attr:`SlurmJobs.where`), to remove the jobs a
     study left there: its files go to k4opt's cache. Raises :class:`RunError` where another user
     submitted them: this one's search would find none of them, and say they are gone."""
-    user = where.get("user")
-    if user is not None and user != _user():
+    user, me = where.get("user"), _user()
+    if user is not None and user != me:
         raise RunError(
-            f"the jobs were submitted by {user}, not by {_user()}: only they can remove them, "
+            f"the jobs were submitted by {user}, not by {me}: only they can remove them, "
             "or resume the study"
         )
     directory = Path(os.path.expanduser("~/.cache/k4opt/slurm"))

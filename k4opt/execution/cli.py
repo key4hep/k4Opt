@@ -141,8 +141,12 @@ def placed(
         _restart.under(profile)  # the recipe it says, or this is another's launch
         _relay.claim()  # in a container: none of what runs the study is given its relay
         _where.contained(tuple(launch["container"]))
-        # a study may run longer than a ticket lasts: renewed while this process runs
-        _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
+        # a study may run longer than a ticket lasts: renewed while this process runs (in a
+        # container, by the host, where the ticket is)
+        if not _where.container():
+            _placement.keep_credentials(
+                lambda message: print(f"k4opt: warning: {message}", file=err)
+            )
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
             local: Workers = launch[_placement.LOCAL]["workers"]
             return local
@@ -172,6 +176,7 @@ def placed(
     if not profile.batch:
         if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
             _resume_here(args, workers, err, steps)  # returns only for a study started here
+        _relay.claim()  # runs the study here, started again no more: its tasks get no relay
         return workers
     if steps.live:  # what k4opt says, apart from the command it was given
         print(file=err)
@@ -237,6 +242,10 @@ def placed(
             profile = replace(profile, memory=memory)
         elif profile.memory is None:
             profile = replace(profile, memory=_placement.asked_memory(stdin, err))
+        if "directory" not in (profile.settings or {}):  # as settled: where Slurm reads its check
+            assert early.settings is not None
+            settled_in = {"directory": early.settings["directory"]}
+            profile = replace(profile, settings={**(profile.settings or {}), **settled_in})
         _admitted(profile)  # before anything is copied: what a job asks for, as it will
         workspace = find_root(args.study)
         copy = _placement.copied(
@@ -372,7 +381,8 @@ def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps:
         _placement.LOCAL: {"workers": workers},
         "container": list(_where.container()),
     }
-    _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
+    if not _where.container():  # in one, the host saw to them: its tickets are not seen here
+        _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
     path = _placement.write_launch(launch, before.directory)
     steps.warn(f"resuming on this machine, as the study was started on profile {before.name!r}")
     here, there = _run_from(copy, output, lambda paths: [])
