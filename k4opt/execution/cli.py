@@ -114,6 +114,7 @@ def placed(
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
     that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
     from k4opt.execution import _entry, _placement, _restart, _where
+    from k4opt.execution.batch import _relay
     from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
@@ -138,7 +139,8 @@ def placed(
             raise RunError(f"{told}, which says what this k4opt was started with, is gone")
         profile = _placement.profile_of(launch)
         _restart.under(profile)  # the recipe it says, or this is another's launch
-        _where.contained(tuple(launch.get("container") or ()))
+        _relay.claim()  # in a container: none of what runs the study is given its relay
+        _where.contained(tuple(launch["container"]))
         # a study may run longer than a ticket lasts: renewed while this process runs
         _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
@@ -199,12 +201,13 @@ def placed(
     # what the profile says of its batch system (a flavour, a site's settings) is checked
     # before anything is asked or copied, not once the command started again in its environment
     scheduler.check_settings(early.settings or {})
-    _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
+    if not _where.container():  # what concerns the machine was said there, before the container
+        _placement.ensure_credentials(afs=str(directory).startswith("/afs/"))
     unseen = unreachable([directory])
     if unseen:
         raise RunError("; ".join(unseen))
     _placement.writable(directory)
-    if _placement.ends_with_logout():
+    if not _where.container() and _placement.ends_with_logout():
         steps.warn(
             "This stops when you log out. To keep it running, start it inside tmux:\n"
             "systemd-run --scope --user tmux new -s study"
@@ -283,23 +286,21 @@ def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
     from k4opt.execution.batch import _schedulers
 
     recorded = None
+    left: list[dict[str, str]] = []  # the batch systems the study may still have jobs on
     output = getattr(args, "output", None)
     if getattr(args, "resume", False) and isinstance(output, str):
         directory = Path(os.path.abspath(Path(output).expanduser()))
         recorded = _placement.read_launch(directory / LAUNCH_NAME)
-        if profile.container and directory.is_dir() and _schedulers.active(directory):
-            raise RunError(
-                "the study may still have jobs on a batch system, which this k4opt cannot reach "
-                "from a container yet: resume it once on a profile without one, which removes "
-                "them"
-            )
+        if profile.container and directory.is_dir():
+            left = _schedulers.active(directory)
+    _entry.reached(profile, left)  # said before anything is set up
     if recorded is not None:
         if not profile.container:
             return
         _placement.profile_of(recorded)  # a launch this k4opt can read
         _verified(recorded)  # before its recipe runs: the code it puts first is the study's
     argv = argv_of(relocated(args, None, Path.cwd()))
-    _entry.enter(profile, args, argv, err, recorded)
+    _entry.enter(profile, args, argv, err, recorded, left)
 
 
 def _admitted(profile: Any) -> None:

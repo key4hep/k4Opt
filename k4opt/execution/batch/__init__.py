@@ -345,7 +345,9 @@ class Batch:
     machines that run. ``staging`` says how what a job runs and makes reaches it and comes back
     (``shared``: on a filesystem this machine and the batch system's share), and ``launch`` what
     a command line settled to make the batch (its environment, where its code is), which a
-    study keeps to be resumed as it was started. None of it is part of what is evaluated."""
+    study keeps to be resumed as it was started. ``container`` is the command each job runs its
+    launcher in, if any (its program by its absolute path): in front of every command a job runs,
+    whatever the batch system. None of it is part of what is evaluated."""
 
     jobs: JobManager
     recipe: Recipe
@@ -359,6 +361,7 @@ class Batch:
     preflight: bool = True
     staging: str = "shared"
     launch: Mapping[str, Any] | None = None
+    container: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if isinstance(self.capacity, bool) or not isinstance(self.capacity, int):

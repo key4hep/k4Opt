@@ -59,6 +59,7 @@ from k4opt.execution.batch import (
     JobTags,
     Scheduler,
     SchedulerError,
+    _relay,
     register_manager,
 )
 from k4opt.execution.errors import RunError
@@ -610,7 +611,7 @@ class SlurmJobs:
     def reachable(self) -> None:
         """Raise :class:`~k4opt.execution.RunError` unless Slurm can be used from here: its
         commands are found, the queue answers and the accounting can be read."""
-        for program in COMMANDS:
+        for program in () if _relay.current() else COMMANDS:  # the relay's machine has them
             try:
                 self._command(program)
             except SchedulerError as exc:
@@ -1075,78 +1076,126 @@ class SlurmJobs:
         )
 
     def _command(self, program: str) -> str:
-        """The path of Slurm's ``program``: in the settings' directory alone, if they name one
-        (every command of one Slurm: none found elsewhere, which may reach another cluster);
-        otherwise in the one the shell a restarted k4opt came from found, or on this process's
-        ``PATH``."""
-        if program in self._commands:
-            return self._commands[program]
-        named = self.settings.commands
-        if named:
-            path = os.path.join(named, program)
-            if not os.access(path, os.X_OK):
-                raise SchedulerError(
-                    f"Slurm's {program} is not in {named}, where the profile says Slurm's "
-                    "commands are (slurm: {commands: ...}): name the directory that holds all of "
-                    "sbatch, squeue, sacct, scancel and scontrol, or none"
-                )
-            found: str | None = path
-        else:
-            directory = _told().get("commands")
-            told = os.path.join(directory, program) if directory else None
-            found = told if told and os.access(told, os.X_OK) else shutil.which(program)
-        if not found:
-            raise SchedulerError(
-                f"Slurm's {program} is not found here: start k4opt on a machine that submits to "
-                "Slurm (a login node), or say where its commands are in a profile "
-                "(slurm: {commands: /path/to/slurm/bin})"
-            )
-        self._commands[program] = os.path.abspath(found)
+        """The path of Slurm's ``program`` (:func:`command_path`), found once."""
+        if program not in self._commands:
+            self._commands[program] = command_path(program, self.settings.commands)
         return self._commands[program]
-
-    def _environment(self, program: str) -> dict[str, str]:
-        """What a command of Slurm is given: who runs it and where Slurm's commands and
-        configuration are; never a credential, nothing of the shell's ``SBATCH_*`` or
-        ``SLURM_*`` (in an allocation, they would be taken for options of every job)."""
-        env = {name: os.environ[name] for name in ("HOME", "USER", "LOGNAME") if name in os.environ}
-        conf = os.environ.get("SLURM_CONF") or _told().get("SLURM_CONF")
-        if conf:
-            env["SLURM_CONF"] = conf
-        commands = os.path.dirname(self._command(program))  # where its own helpers are
-        env["PATH"] = ":".join(dict.fromkeys((commands, "/usr/bin", "/bin")))
-        env |= {"LC_ALL": "C", "TZ": "UTC", "SLURM_TIME_FORMAT": "standard"}
-        return env
 
     def _run(self, program: str, args: list[str]) -> tuple[int, str, str]:
         """The exit status, output and errors of Slurm's ``program`` run with ``args``, within
         :attr:`SlurmSettings.timeout`; :class:`SchedulerError` if it cannot be run, does not end
-        in time (it is killed, with what it started), or says too much."""
-        command = [self._command(program), *args]
-        try:
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=self._environment(program),
-                start_new_session=True,  # Ctrl-C reaches k4opt alone, which kills it
-                cwd="/",
-            )
-        except OSError as exc:
-            raise SchedulerError(f"{program} cannot be run: {exc.strerror or exc}") from None
-        try:
-            out, err = process.communicate(timeout=self.settings.timeout)
-        except subprocess.TimeoutExpired:
-            _kill(process)
+        in time (it is killed, with what it started), or says too much. In a container, it is run
+        on the machine that started it (:mod:`k4opt.execution.batch._relay`), as it is here."""
+        relay = _relay.current()
+        if relay is not None:
+            asked = {
+                "program": program,
+                "args": args,
+                "commands": self.settings.commands,
+                "timeout": self.settings.timeout,
+            }
+            said = relay.ask("slurm", asked, self.settings.timeout)
+            return int(said["code"]), str(said["out"]), str(said["err"])
+        path = self._command(program)
+        return run_command(program, path, args, command_environment(path), self.settings.timeout)
+
+
+def command_path(program: str, named: str | None) -> str:
+    """The path of Slurm's ``program``: in the directory ``named`` alone, if a profile names one
+    (every command of one Slurm: none found elsewhere, which may reach another cluster);
+    otherwise in the one the shell a restarted k4opt came from found, or on this process's
+    ``PATH``. Raises :class:`SchedulerError` where there is none."""
+    if named:
+        path = os.path.join(named, program)
+        if not os.access(path, os.X_OK):
             raise SchedulerError(
-                f"{program} did not answer within {self.settings.timeout:g} s"
-            ) from None
-        except BaseException:
-            _kill(process)
-            raise
-        if len(out) > _MAX_ANSWER or len(err) > _MAX_ANSWER:
-            raise SchedulerError(f"{program}'s answer is too long")
-        return process.returncode, out.decode(errors="replace"), err.decode(errors="replace")
+                f"Slurm's {program} is not in {named}, where the profile says Slurm's "
+                "commands are (slurm: {commands: ...}): name the directory that holds all of "
+                "sbatch, squeue, sacct, scancel and scontrol, or none"
+            )
+        found: str | None = path
+    else:
+        directory = _told().get("commands")
+        told = os.path.join(directory, program) if directory else None
+        found = told if told and os.access(told, os.X_OK) else shutil.which(program)
+    if not found:
+        raise SchedulerError(
+            f"Slurm's {program} is not found here: start k4opt on a machine that submits to "
+            "Slurm (a login node), or say where its commands are in a profile "
+            "(slurm: {commands: /path/to/slurm/bin})"
+        )
+    return os.path.abspath(found)
+
+
+def command_environment(command: str) -> dict[str, str]:
+    """What Slurm's ``command`` (its path) is given: who runs it and where Slurm's commands and
+    configuration are; never a credential, nothing of the shell's ``SBATCH_*`` or ``SLURM_*``
+    (in an allocation, they would be taken for options of every job)."""
+    env = {name: os.environ[name] for name in ("HOME", "USER", "LOGNAME") if name in os.environ}
+    conf = os.environ.get("SLURM_CONF") or _told().get("SLURM_CONF")
+    if conf:
+        env["SLURM_CONF"] = conf
+    env["PATH"] = ":".join(dict.fromkeys((os.path.dirname(command), "/usr/bin", "/bin")))
+    env |= {"LC_ALL": "C", "TZ": "UTC", "SLURM_TIME_FORMAT": "standard"}
+    return env
+
+
+def run_command(
+    program: str, path: str, args: list[str], env: Mapping[str, str], timeout: float
+) -> tuple[int, str, str]:
+    """The exit status, output and errors of Slurm's ``program`` (at ``path``) run with ``args``
+    in ``env``, within ``timeout`` seconds; :class:`SchedulerError` if it cannot be run, does not
+    end in time (it is killed, with what it started), or says too much."""
+    try:
+        process = subprocess.Popen(
+            [path, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=dict(env),
+            start_new_session=True,  # Ctrl-C reaches k4opt alone, which kills it
+            cwd="/",
+        )
+    except OSError as exc:
+        raise SchedulerError(f"{program} cannot be run: {exc.strerror or exc}") from None
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill(process)
+        raise SchedulerError(f"{program} did not answer within {timeout:g} s") from None
+    except BaseException:
+        _kill(process)
+        raise
+    if len(out) > _MAX_ANSWER or len(err) > _MAX_ANSWER:
+        raise SchedulerError(f"{program}'s answer is too long")
+    return process.returncode, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+def answer(asked: Mapping[str, Any], allowed: Collection[str | None]) -> dict[str, Any]:
+    """What the machine that started a k4opt in a container answers its request to run one of
+    Slurm's commands (:mod:`k4opt.execution.batch._relay`): only one of :data:`COMMANDS`, of the
+    Slurm a directory of ``allowed`` names (``None``: the one this machine finds), with arguments
+    alone, never an environment or a path to run. Found, given its environment and run as a
+    command of a manager here is (:func:`command_path`, :func:`command_environment`,
+    :func:`run_command`)."""
+    program, args, named = asked.get("program"), asked.get("args"), asked.get("commands")
+    timeout = asked.get("timeout")
+    if program not in COMMANDS:
+        return {"error": f"{program!r} is none of Slurm's commands k4opt runs"}
+    if not isinstance(args, list) or not all(
+        isinstance(arg, str) and "\0" not in arg for arg in args
+    ):
+        return {"error": f"the arguments of {program} are no list of words"}
+    if named not in allowed:
+        return {"error": f"{named} is no Slurm that the profile or the study named"}
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not 0 < timeout <= 3600:
+        return {"error": f"{timeout!r} is no time a command of Slurm may take"}
+    try:
+        path = command_path(program, named)
+        code, out, err = run_command(program, path, args, command_environment(path), timeout)
+    except SchedulerError as exc:
+        return {"error": str(exc)}
+    return {"code": code, "out": out, "err": err}
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:

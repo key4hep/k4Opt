@@ -14,6 +14,7 @@ import contextlib
 import ctypes
 import os
 import signal
+import socket
 import subprocess
 import time
 from collections.abc import Iterable, Sequence
@@ -37,7 +38,11 @@ _TICK = 0.1
 
 
 def supervise(
-    command: Sequence[str], err: TextIO, wait: float = STOP_WAIT, settle: float = SETTLE
+    command: Sequence[str],
+    err: TextIO,
+    wait: float = STOP_WAIT,
+    settle: float = SETTLE,
+    given: socket.socket | None = None,
 ) -> int:
     """Run ``command`` to its end: its exit status (``128 + N`` for a signal ``N``).
 
@@ -47,10 +52,15 @@ def supervise(
     ``wait`` seconds later, it is killed. Once it ended, stopped or killed, so is what it left
     running: given ``settle`` seconds to end by itself, then told to stop, then killed. What a
     command that ended by itself leaves is its own. No signal is ignored here: what the command
-    inherits is never told to ignore one."""
+    inherits is never told to ignore one. ``given`` is a socket the command inherits, closed here
+    once it started: its other end then sees it gone when the command is."""
     others = set(_children())
     _adopt_orphans(True)
-    child = subprocess.Popen(list(command))
+    if given is None:
+        child = subprocess.Popen(list(command))
+    else:
+        with given:
+            child = subprocess.Popen(list(command), pass_fds=(given.fileno(),))
     asked: list[int] = []
     handled = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     before = {

@@ -10,7 +10,7 @@ The same profile works on any machine with a container runtime: Apptainer (Singu
 Shifter, podman-hpc, or a script of your own that runs a program in your container.
 
 !!! note "Status"
-    Studies on this machine (`backend: local`) run in a container. Batch jobs (HTCondor, Slurm)
+    Studies on this machine (`backend: local`) and Slurm jobs run in a container. HTCondor jobs
     in a container are not supported yet: a profile that asks for both is refused before
     anything starts. This has been run with Apptainer. Shifter and podman-hpc have not been tried
     yet: the check that `--container` makes below says whether yours works.
@@ -76,6 +76,29 @@ From: gitlab-registry.cern.ch/sft/docker/alma9:latest
 
 k4opt runs the command as it is written, without a shell: write paths out (no `$SCRATCH`, no
 `~`).
+
+## Run Slurm jobs in a container
+
+A Slurm profile takes the same `container:`. Each job then runs in the container on its compute
+node, and k4opt, started on the login node, submits them with the login node's Slurm:
+
+```yaml
+    hpc:
+      backend: slurm
+      container: apptainer exec -B /cvmfs /path/to/el9.sif
+      slurm: {account: myproject, partition: cpu}
+```
+
+Run it as any Slurm study ([Run on Slurm](run-on-slurm.md)). What k4opt needs of Slurm is
+checked on the login node before the container starts. k4opt then runs in the container, and
+asks the k4opt on the login node to run `sbatch`, `squeue`, `sacct` and `scancel` for it:
+nothing of Slurm has to be inside the container.
+
+- The container's program (`apptainer`) must be on the compute nodes too, at the same path as
+  on the login node: the first job checks it before the study's.
+- Keep the k4opt on the login node running for the whole study, as for any Slurm study: inside
+  `tmux`. If it is stopped, the study stops, as with Ctrl-C. If it is killed, the k4opt in the
+  container stops by itself within about a minute, and `--resume` removes the jobs left behind.
 
 ## Choose the Key4hep build
 

@@ -1,0 +1,315 @@
+"""A k4opt in a container asks the machine that started it to run Slurm's commands (the relay):
+the same manager, the same answers, the commands found and run on that machine alone; what it
+refuses to run; and a relay that is gone, slow or out of step, which is a scheduler that does not
+answer. Over the fake Slurm of :mod:`tests.support.fake_slurm`."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.execution import _entry, _restart
+from k4opt.execution.batch import Batch, JobState, SchedulerError, _mounts, _relay, slurm
+from k4opt.execution.batch.slurm import SlurmJobs, SlurmSettings
+from k4opt.execution.profiles import Profile
+from k4opt.software.identity import compared_variables
+from tests.support import stack
+from tests.support.common import scientific
+from tests.support.fake_slurm import FakeSlurm
+from tests.support.problems import evaluated
+from tests.support.stack import eventually
+from tests.unit.execution.test_batch import OWNER, local, mini_k4geo, problem, sessions
+from tests.unit.execution.test_parallel import RADIUS, probe, verified
+from tests.unit.execution.test_slurm import ended, request
+from tests.unit.execution.test_slurm_batch import on_slurm
+
+__all__ = ["mini_k4geo", "problem", "sessions"]  # the fixtures of the batch backend's tests
+
+
+@pytest.fixture
+def fake(tmp_path: Path) -> Iterator[FakeSlurm]:
+    made = FakeSlurm(tmp_path / "slurm")
+    yield made
+    made.shutdown()
+
+
+@pytest.fixture
+def relayed(
+    fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[socket.socket, list[str]]]:
+    """This process as a k4opt in a container, with a relay to a host served by a thread of
+    its own: what the host was asked to run, by program, and its end, to cut. Nothing of
+    Slurm is found or run here but in that thread."""
+    here, there = socket.socketpair()
+    ran: list[str] = []
+    real_path = slurm.command_path
+
+    def found_on_the_host(program: str, named: str | None) -> str:
+        assert threading.current_thread().name == "k4opt-relay", "found in the container"
+        ran.append(program)
+        return real_path(program, named)
+
+    monkeypatch.setattr(slurm, "command_path", found_on_the_host)
+    allowed = {None, str(fake.bin)}
+    _relay.serve(here, {"slurm": lambda asked: slurm.answer(asked, allowed)})
+    monkeypatch.setattr(_relay, "_CURRENT", [_relay.Relay(there)])
+    yield here, ran
+    there.close()
+
+
+def manager(fake: FakeSlurm, tmp_path: Path, **settings: Any) -> SlurmJobs:
+    given = SlurmSettings(tmp_path / "ops", commands=str(fake.bin), timeout=20.0, **settings)
+    return SlurmJobs(given, 3600, "scan")
+
+
+def test_a_manager_in_a_container_runs_slurm_on_the_host_as_it_runs_it_there(
+    tmp_path: Path, fake: FakeSlurm, relayed: tuple[socket.socket, list[str]]
+) -> None:
+    _, ran = relayed
+    jobs = manager(fake, tmp_path)
+    jobs.reachable()
+    job = jobs.submit(request("a1"))
+    assert ended(jobs, job).exit_code == 0
+    assert [info.id for info in jobs.find(OWNER)] == []  # ended: no live job of it is left
+    assert {"sbatch", "squeue", "sacct"} <= set(ran)
+    (submitted,) = [call for call in fake.calls("sbatch") if "--parsable" in call["args"]]
+    assert "--export=NIL" in submitted["args"]
+    # what Slurm's commands are given is built on the host, as it is there: no credential, nothing
+    # of SBATCH_ or SLURM_ but what k4opt sets
+    given = submitted["env"]
+    assert given["LC_ALL"] == "C" and given["SLURM_TIME_FORMAT"] == "standard"
+    assert not [name for name in given if name.startswith("SBATCH_") or "KRB5" in name]
+
+
+@pytest.mark.parametrize(
+    ("asked", "said"),
+    [
+        ({"program": "rm", "args": ["-rf", "/"]}, "none of Slurm's commands"),
+        ({"program": "sbatch", "args": "--wrap=id"}, "no list of words"),
+        ({"program": "sbatch", "args": [], "commands": "/elsewhere/bin"}, "no Slurm that"),
+        ({"program": "squeue", "args": [], "timeout": 10**9}, "no time a command"),
+    ],
+)
+def test_the_host_runs_no_other_command_and_no_other_slurm(
+    relayed: tuple[socket.socket, list[str]], asked: dict[str, Any], said: str
+) -> None:
+    relay = _relay.current()
+    assert relay is not None
+    with pytest.raises(SchedulerError, match=said):
+        relay.ask("slurm", {"commands": None, "timeout": 10.0, **asked}, 10.0)
+    with pytest.raises(SchedulerError, match="runs no commands of 'htcondor'"):
+        relay.ask("htcondor", {}, 10.0)
+    assert relayed[1] == []  # nothing was looked for
+
+
+def test_a_relay_that_is_gone_is_a_scheduler_that_does_not_answer_and_is_asked_no_more(
+    tmp_path: Path, fake: FakeSlurm, relayed: tuple[socket.socket, list[str]]
+) -> None:
+    here, _ = relayed
+    jobs = manager(fake, tmp_path)
+    here.close()
+    with pytest.raises(SchedulerError, match="lost the connection"):
+        jobs.find(OWNER)
+    with pytest.raises(SchedulerError, match="lost the connection"):
+        jobs.submit(request("a1"))
+    assert fake.calls("sbatch") == []
+
+
+def test_a_submission_whose_answer_was_lost_is_uncertain_and_its_job_found(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host ran sbatch, which made the job, and is gone before it answered."""
+    here, there = socket.socketpair()
+    allowed = {None, str(fake.bin)}
+
+    def submits_then_goes(asked: Mapping[str, Any]) -> dict[str, Any]:
+        said = slurm.answer(asked, allowed)
+        if asked["program"] == "sbatch" and "--parsable" in asked["args"]:
+            here.shutdown(socket.SHUT_RDWR)
+        return said
+
+    _relay.serve(here, {"slurm": submits_then_goes})
+    monkeypatch.setattr(_relay, "_CURRENT", [_relay.Relay(there)])
+    jobs = manager(fake, tmp_path)
+    with pytest.raises(SchedulerError, match="a submission under way may have been made"):
+        jobs.submit(request("a1"))
+    (made,) = fake.jobs.all()
+    direct = manager(fake, tmp_path)  # as the backend looks for it: by its tags, never again
+    monkeypatch.setattr(_relay, "_CURRENT", [None])
+    assert [info.id for info in direct.find(OWNER, "a1")] in ([made.id], [])
+    assert len(fake.jobs.all()) == 1
+
+
+def test_an_answer_that_comes_too_late_is_never_taken_for_the_next(
+    tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here, there = socket.socketpair()
+    allowed = {None, str(fake.bin)}
+    slow = threading.Event()
+
+    def late(asked: Mapping[str, Any]) -> dict[str, Any]:
+        if not slow.is_set():
+            slow.set()
+            time.sleep(1.0)
+        return slurm.answer(asked, allowed)
+
+    _relay.serve(here, {"slurm": late})
+    monkeypatch.setattr(_relay, "MARGIN", 0.1)
+    relay = _relay.Relay(there)  # closed once it lost its connection
+    asked = {"program": "sbatch", "args": ["--version"], "commands": str(fake.bin)}
+    with pytest.raises(SchedulerError, match="lost the connection"):
+        relay.ask("slurm", {**asked, "timeout": 0.2}, 0.2)
+    with pytest.raises(SchedulerError, match="lost the connection"):
+        relay.ask("slurm", {**asked, "timeout": 10.0}, 10.0)
+
+
+def test_answers_are_matched_to_their_request(tmp_path: Path) -> None:
+    here, there = socket.socketpair()
+    relay = _relay.Relay(there)
+
+    def answer() -> None:
+        line = here.recv(65536)
+        number = json.loads(line)["id"]
+        here.sendall(json.dumps({"id": number - 1, "code": 9}).encode() + b"\n")
+        here.sendall(json.dumps({"id": number, "code": 0}).encode() + b"\n")
+
+    threading.Thread(target=answer).start()
+    assert relay.ask("slurm", {}, 5.0)["code"] == 0
+    here.close()
+    there.close()
+
+
+def test_the_relay_goes_through_a_start_again_and_to_nothing_a_study_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    here, there = socket.socketpair()
+    descriptor = there.detach()  # the relay's own, as an inherited one is
+    os.set_inheritable(descriptor, True)
+    monkeypatch.setenv(_relay.RELAY, str(descriptor))
+    monkeypatch.setattr(_relay, "_CURRENT", [])
+    watched: list[int] = []
+    monkeypatch.setattr(_relay, "_watch", watched.append)  # this process is pytest's
+    assert f"{_relay.RELAY}={descriptor}" in _restart.kept()
+    assert _relay.RELAY not in compared_variables()
+    relay = _relay.current()
+    assert relay is not None
+    _relay.claim()
+    assert _relay.RELAY not in os.environ
+    assert not os.get_inheritable(descriptor)
+    assert _relay.current() is relay
+    assert eventually(lambda: watched == [descriptor])  # it stops once the host is gone
+    relay._connection.close()
+    here.close()
+
+
+def test_a_relay_that_a_setup_closed_is_said_to_be_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    read, write = os.pipe()
+    monkeypatch.setenv(_relay.RELAY, str(read))
+    monkeypatch.setattr(_relay, "_CURRENT", [])
+    with pytest.raises(SchedulerError, match="may have closed it"):
+        _relay.current()
+    os.close(read)
+    os.close(write)
+
+
+def test_the_host_runs_the_slurm_of_the_profile_and_of_the_jobs_a_study_left() -> None:
+    profile = Profile("p", "slurm", settings={"commands": Path("/site/bin")})
+    left = [{"kind": "slurm", "commands": "/old/bin"}, {"kind": "htcondor", "commands": "/x"}]
+    assert _entry.commands_of(profile, left) == {None, "/site/bin", "/old/bin"}
+
+
+# --- a study's jobs in a container
+
+
+RUNTIME = textwrap.dedent("""\
+    #!/bin/sh
+    # a container that runs what follows it, and says it did
+    echo "$1" >> {log}
+    exec "$@"
+    """)
+
+
+def test_each_job_runs_its_launcher_in_the_container_and_the_coordinator_none(
+    tmp_path: Path,
+    problem: Path,
+    fake: FakeSlurm,
+    sessions: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    relayed: tuple[socket.socket, list[str]],
+) -> None:
+    monkeypatch.setattr(_mounts, "local_paths", lambda paths, mountinfo=None: [])
+    stack.install(monkeypatch, gamma={"hits": [[1, 2], [3], [4, 5, 6]]})
+    probe(monkeypatch)
+    log = tmp_path / "runtime.log"
+    runtime = tmp_path / "runtime"
+    runtime.write_text(RUNTIME.format(log=log))
+    runtime.chmod(0o755)
+    here = evaluated(local(problem, sessions), {RADIUS: 450.0}, tmp_path / "here")
+    session = on_slurm(problem, fake, sessions, container=(str(runtime),))
+    with session.owned(None, OWNER, read=[problem.parent], write=tmp_path):
+        there = evaluated(session, {RADIUS: 450.0}, tmp_path / "there")
+    assert there.candidate.status == "valid", there.candidate.message
+    assert scientific(verified(here)) == scientific(verified(there))
+    submitted = [call for call in fake.calls("sbatch") if "--parsable" in call["args"]]
+    launched = log.read_text().splitlines()
+    assert len(launched) == len(submitted)  # the preflight and every task: each in it, once
+    assert set(launched) == {"/usr/bin/python3"}
+    assert {job.state for job in fake.jobs.all()} == {JobState.ENDED}
+
+
+def test_a_batch_on_a_profile_with_a_container_gives_it_to_its_jobs(tmp_path: Path) -> None:
+    from k4opt.execution.profiles import batch_of
+
+    profile = Profile(
+        "p",
+        "slurm",
+        jobs=2,
+        environment=("true",),
+        settings={"directory": tmp_path},
+        runtime=60,
+        container=("/usr/bin/apptainer", "exec", "i.sif"),
+    )
+    made = batch_of(profile, 2)
+    assert isinstance(made, Batch)
+    assert made.container == ("/usr/bin/apptainer", "exec", "i.sif")
+
+
+def test_a_k4opt_in_a_container_stops_once_the_host_is_gone(tmp_path: Path) -> None:
+    """As a terminal's Ctrl-C stops it: the host killed outright tells it nothing."""
+    here, there = socket.socketpair()
+    stopped = tmp_path / "stopped"
+    code = textwrap.dedent(f"""\
+        import signal, sys, time
+        from k4opt.execution.batch import _relay
+        def stop(signum, frame):
+            open({str(stopped)!r}, "w").close()
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, stop)
+        _relay.claim()
+        print("ready", flush=True)
+        time.sleep(60)
+        """)
+    env = {**os.environ, _relay.RELAY: str(there.fileno())}
+    env["PYTHONPATH"] = os.pathsep.join([str(Path(_relay.__file__).parents[3]), *sys.path[1:]])
+    inside = subprocess.Popen(
+        [sys.executable, "-c", code], env=env, pass_fds=(there.fileno(),), stdout=subprocess.PIPE
+    )
+    there.close()
+    assert inside.stdout is not None and inside.stdout.readline() == b"ready\n"
+    time.sleep(0.3)
+    assert inside.poll() is None  # the host is there: it runs on
+    here.close()  # as the host's end goes with the host
+    assert inside.wait(timeout=10) == 0
+    inside.stdout.close()
+    assert stopped.exists()

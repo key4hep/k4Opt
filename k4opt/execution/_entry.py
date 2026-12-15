@@ -38,6 +38,7 @@ import os
 import secrets
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -46,9 +47,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
-from k4opt.execution._placement import ENTRY_PROTOCOL, profile_of, writable
+from k4opt.execution import _placement
+from k4opt.execution._placement import profile_of, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
+from k4opt.execution.batch import _relay, slurm
+from k4opt.execution.batch._relay import RELAY
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
     Key4hep,
@@ -68,7 +72,7 @@ profile's software what the host resolved (:func:`write_entry`): a file, since a
 ``environment`` is in it, which no command line may show. Both are removed as they are read
 (:func:`taken`): no task, worker or job is given them."""
 
-PROTOCOL = ENTRY_PROTOCOL
+PROTOCOL = 1
 """What the host and the k4opt it starts agree on (:data:`ENTRY`). A launch records it (its
 ``entry``): a study whose code does not speak it is never resumed in a container."""
 
@@ -252,14 +256,18 @@ def entry_command(
     cwd: Path,
     argv: Sequence[str],
     what: str,
+    relay: int | None = None,
 ) -> list[str]:
     """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written into
-    ``directory``), in ``container`` if any, given what the host resolved, in the file ``entry``."""
+    ``directory``), in ``container`` if any, given what the host resolved, in the file ``entry``,
+    and the descriptor of its end of the ``relay``, if it has one."""
     from k4opt.execution._restart import ENV, PYTHON, kept
 
     path = Recipe(tuple(recipe)).write(directory)
     where = "container" if container else "machine"
-    inner = [ENV, f"{ENTRY}={entry}", *kept(), PYTHON, str(CHECK), where, what, *argv]
+    relayed = [] if relay is None else [f"{RELAY}={relay}"]
+    told = [f"{ENTRY}={entry}", *relayed, *kept()]
+    inner = [ENV, *told, PYTHON, str(CHECK), where, what, *argv]
     return [*container, *launcher(path, cwd, inner)]
 
 
@@ -310,11 +318,6 @@ def recipe_of(profile: Profile, recorded: Mapping[str, Any] | None) -> tuple[str
     """The recipe that enters what ``profile`` runs on: the study's own (``recorded``, its
     launch), the profile's ``environment``, or the bootstrap of the build it names."""
     if recorded is not None:
-        if profile.container and recorded.get("entry") != PROTOCOL:
-            raise ProfileError(
-                "this study was started by a k4opt that cannot resume it in a container: resume "
-                "it on a profile without one"
-            )
         return tuple(str(line) for line in recorded["environment"])
     if profile.environment:
         return profile.environment
@@ -327,18 +330,17 @@ def enter(
     argv: Sequence[str],
     err: TextIO,
     recorded: Mapping[str, Any] | None = None,
+    left: Sequence[Mapping[str, str]] = (),
 ) -> NoReturn:
     """Run ``k4opt ARGV`` (``args``, as :func:`~k4opt.execution.cli.argv_of` writes it) again in
     what ``profile`` runs on: under the recipe that enters it (:func:`recipe_of`), in its
-    container if it names one. Returns never: this process becomes that command, or, with a
-    container, ends with its exit status."""
-    if profile.batch and profile.container:
-        raise ProfileError(
-            f"profile {profile.name!r} runs batch jobs in a container, which this k4opt does not "
-            "do yet; run them without one, or run on this machine in the container (backend: "
-            "local)"
-        )
+    container if it names one. With a container, this process stays its parent, and runs for it
+    the commands of the batch system it submits to, or of those its study may have ``left`` jobs
+    on (:mod:`k4opt.execution.batch._relay`). Returns never: this process becomes that command,
+    or, with a container, ends with its exit status."""
+    systems = reached(profile, left)
     container = resolved_container(profile.container)
+    relayed = bool(container) and bool(systems)
     recipe = recipe_of(profile, recorded)
     for commands in (recipe, profile.environment):
         if commands:
@@ -365,6 +367,10 @@ def enter(
         needed: list[Path | str] = [directory, CHECK, cwd]
         if study is not None:
             needed.append(study[0])
+        jobs = profile_directory(profile) if profile.batch else None
+        if jobs is not None:  # what the jobs are given, which the coordinator writes there
+            writable(jobs)
+            needed.append(jobs)
         if recorded is not None:  # where the study keeps its code, and what its jobs were given
             kept = [profile_of(recorded).directory]
             if recorded.get("snapshot") is not None:
@@ -373,6 +379,22 @@ def enter(
         elif profile.software is not None:
             needed += [profile.software.script, payload()]
         steps = Steps(err)
+        if relayed:  # what concerns this machine and the person, said here: not in a container
+            jobs = profile_directory(profile)
+            _placement.ensure_credentials(afs=jobs is not None and str(jobs).startswith("/afs/"))
+            if _placement.ends_with_logout():
+                steps.warn(
+                    "This stops when you log out. To keep it running, start it inside tmux:\n"
+                    "systemd-run --scope --user tmux new -s study"
+                )
+        if relayed and profile.batch:  # before anything else: its commands answer here
+            steps(f"checking {profile.scheduler.title} here")
+            try:
+                profile.scheduler.check(profile.settings or {}, None, None)
+            except BaseException:
+                steps.done(ok=False)
+                raise
+            steps.done()
         steps("starting the container")
         try:
             check_container(profile.name, container, needed)
@@ -386,12 +408,59 @@ def enter(
         stream.flush()
     entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
     try:
-        command = entry_command(entry, container, recipe, directory, cwd, argv, what)
         if not container:
+            command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             os.execv(command[0], command)
-        sys.exit(supervise(command, err))
+        if not relayed:
+            command = entry_command(entry, container, recipe, directory, cwd, argv, what)
+            sys.exit(supervise(command, err))
+        here, there = socket.socketpair()
+        with here:
+            os.set_inheritable(there.fileno(), True)
+            command = entry_command(
+                entry, container, recipe, directory, cwd, argv, what, there.fileno()
+            )
+            allowed = commands_of(profile, left)
+            _relay.serve(here, {"slurm": lambda asked: slurm.answer(asked, allowed)})
+            _placement.keep_credentials(
+                lambda message: print(f"k4opt: warning: {message}", file=err)
+            )
+            sys.exit(supervise(command, err, given=there))
     finally:
         _removed(entry)  # read and removed by now, unless it never got there
+
+
+RELAYED = ("slurm",)
+"""The batch systems whose commands a k4opt in a container reaches through a relay."""
+
+
+def reached(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str]:
+    """The batch systems a k4opt on ``profile`` reaches, for its jobs or those its study ``left``
+    on one. Raises :class:`ProfileError` for one it cannot reach from the profile's container."""
+    systems = {str(where.get("kind")) for where in left}
+    systems |= {profile.backend} if profile.batch else set()
+    if profile.container and systems - set(RELAYED):
+        unrelayed = ", ".join(sorted(systems - set(RELAYED)))
+        raise ProfileError(
+            f"profile {profile.name!r} runs in a container, from which this k4opt cannot reach "
+            f"{unrelayed} yet: run without a container, or on Slurm"
+        )
+    return systems
+
+
+def profile_directory(profile: Profile) -> Path | None:
+    """Where a batch profile keeps what its jobs are given, if it says (else it is settled in the
+    container, from the home seen there)."""
+    named = (profile.settings or {}).get("directory")
+    return None if named is None else Path(named)
+
+
+def commands_of(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str | None]:
+    """The directories of Slurm's commands the relay may run them from: those the profile and
+    the batch systems its study left jobs on name, and the one this machine finds (``None``)."""
+    named = {(profile.settings or {}).get("commands") if profile.backend == "slurm" else None}
+    named |= {where.get("commands") for where in left if where.get("kind") == "slurm"}
+    return {None, *(str(each) for each in named if each is not None)}
 
 
 def try_container(command: str) -> None:

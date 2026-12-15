@@ -714,4 +714,5 @@ def batch_of(
         profile=profile.name,
         staging=profile.staging,
         launch=launch,
+        container=profile.container,
     )

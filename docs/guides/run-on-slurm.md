@@ -171,6 +171,10 @@ profiles:
 - CVMFS is mounted on login and compute nodes; check that the Key4hep repository you set up
   from is among those NERSC provides, and whether your jobs need to ask for it
   (`licenses: cvmfs`).
+- Perlmutter runs SLES, which Key4hep does not run on: add a container in which it does
+  (`container: shifter --image=IMAGE --module=cvmfs`), and set k4opt up on the login node with
+  `source setup.sh --host` ([Run in a container](run-in-a-container.md)). This has not been tried
+  with Shifter yet.
 
 ## When something goes wrong
 
