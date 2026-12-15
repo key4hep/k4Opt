@@ -812,7 +812,8 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     bare.chmod(0o755)
     with pytest.raises(RunError, match=r"has no HTCondor bindings .*at CERN: lxplus"):
         _placement.check_submitter(str(bare))
-    with pytest.raises(RunError, match="has no HTCondor bindings"):
+    # one that does not run at all (a profile named it wrong) is said as that
+    with pytest.raises(RunError, match=r"no-python, which runs HTCondor's helper, does not run"):
         _placement.check_submitter(str(tmp_path / "no-python"))
     # bindings that are there and cannot be loaded are not "no bindings": at CERN HTCondor's
     # configuration is read with a Kerberos ticket, and without one that was said as if the

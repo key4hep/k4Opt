@@ -309,7 +309,12 @@ def check_submitter(python: str | None) -> None:
     is a shell inside a container), or bindings that cannot read HTCondor's configuration, which
     at CERN needs a valid Kerberos ticket. Asked as the helper runs."""
     code, said = (3, []) if python is None else _probed(python)
-    code = 3 if code is None else code
+    if code is None:  # it does not run at all, or not in time: what it is, not "no bindings"
+        raise RunError(
+            f"{python}, which runs HTCondor's helper, does not run here "
+            f"({said[-1] if said else 'no reason given'}); name one that does in a profile "
+            "(htcondor: {python: ...})"
+        )
     lacking = (
         "no Python here has HTCondor bindings"
         if python is None

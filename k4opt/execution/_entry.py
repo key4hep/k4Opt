@@ -473,7 +473,12 @@ def enter(
         print(style.dim(f"Setting up {what} (profile {profile.name})"), file=err)
     for stream in (sys.stdout, err):
         stream.flush()
-    entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
+    try:
+        entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
+    except BaseException:
+        if ticket is not None:  # copied already: never left behind
+            ticket.removed()
+        raise
     try:
         if not container:
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)

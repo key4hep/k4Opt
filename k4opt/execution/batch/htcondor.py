@@ -671,7 +671,7 @@ class HTCondorJobs:
         deadline = time.monotonic() + self.settings.timeout
         try:
             self._started(deadline)
-            self._send(json.dumps({"op": op, **request}).encode() + b"\n", deadline)
+            self._send(json.dumps({**request, "op": op}).encode() + b"\n", deadline)
             said = self._answer(deadline)
         except OSError as exc:  # it died, its pipe closed
             self._abandon()
@@ -848,7 +848,8 @@ def closed_helpers() -> None:
     for jobs in managers:
         if held:
             jobs.close()
-        elif (helper := jobs._helper) is not None:  # as the call may drop it meanwhile
+        elif (helper := jobs._helper) is not None and helper.returncode is None:
+            # as the call may drop it meanwhile; one reaped is no group to kill any more
             # killed alone: the call that reads its pipes ends on their end, and closes them
             # itself (closed here, under a read, they could be another file's by then)
             with contextlib.suppress(ProcessLookupError, PermissionError):

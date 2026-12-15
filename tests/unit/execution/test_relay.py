@@ -968,3 +968,19 @@ def test_a_python_that_is_no_text_is_refused_by_the_host(tmp_path: Path) -> None
     asked = {"op": "query", "request": {}, "helper": {"python": ["x"], "timeout": 1}}
     said = htcondor.answer(asked, {None}, tmp_path)
     assert "is no Python that the profile or the study named" in said["error"]
+
+
+def test_what_the_container_asks_cannot_change_the_op_the_host_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution.batch import htcondor
+
+    jobs = htcondor.HTCondorJobs(
+        htcondor.HTCondorSettings(tmp_path, python=sys.executable), "s", here=True
+    )
+    sent: list[bytes] = []
+    monkeypatch.setattr(jobs, "_started", lambda deadline: None)
+    monkeypatch.setattr(jobs, "_send", lambda data, deadline: sent.append(data))
+    monkeypatch.setattr(jobs, "_answer", lambda deadline: {"ok": []})
+    jobs._call("query", {"op": "remove", "constraint": "true"})
+    assert json.loads(sent[0])["op"] == "query"
