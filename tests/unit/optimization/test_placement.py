@@ -837,6 +837,13 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*leave the container"):
         _placement.check_submitter(str(bare))
     _placement.check_submitter("/bin/true")  # a container that can submit is none of its concern
+    # asked as the helper runs, as bindings_python found it: not with the stack's libraries
+    monkeypatch.delenv("APPTAINER_CONTAINER")
+    stacked = tmp_path / "stacked-python"
+    stacked.write_text('#!/bin/sh\n[ -z "$LD_LIBRARY_PATH" ] || exit 3\n')
+    stacked.chmod(0o755)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/cvmfs/some/stack/lib")
+    _placement.check_submitter(str(stacked))
     # the command says it first: no question, nothing copied
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv(PROFILES, raising=False)

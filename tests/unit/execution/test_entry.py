@@ -629,6 +629,11 @@ def test_what_a_container_does_not_see_is_said_before_anything_runs_in_it(tmp_pa
     with pytest.raises(RunError, match="mount it there") as unseen:
         _entry.check_container("el9", through, [tmp_path, "/no such/place"])
     assert str(unseen.value).splitlines()[1:] == ["/no such/place"]
+    # what may be missing is said, not refused
+    assert _entry.check_container("el9", through, [tmp_path], ["/no such/place"]) == [
+        "/no such/place"
+    ]
+    assert _entry.check_container("el9", through, [tmp_path], [tmp_path]) == []
     broken = _runtime(tmp_path, "echo 'FATAL: no image' >&2; exit 255")
     with pytest.raises(RunError, match="does not start here:\nFATAL: no image"):
         _entry.check_container("el9", broken, [tmp_path])
@@ -953,7 +958,9 @@ def test_a_resume_in_a_container_checks_it_sees_what_the_study_kept(
     output, launch, _ = resumed
     asked: list[str] = []
     monkeypatch.setattr(
-        _entry, "check_container", lambda _name, _container, paths: asked.extend(map(str, paths))
+        _entry,
+        "check_container",
+        lambda _name, _container, paths, _optional=(): asked.extend(map(str, paths)) or [],
     )
     kept = _placement.profile_of(launch).directory
     kept.mkdir(parents=True)
@@ -1012,20 +1019,26 @@ def test_the_k4opt_in_a_container_is_given_a_copy_of_the_ticket_it_keeps_and_rem
     source.parent.mkdir()
     source.write_bytes(b"ticket 1")
     monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path / "tmp")
     monkeypatch.setattr(_entry.Ticket, "REFRESH", 0.05)
+    (tmp_path / "tmp").mkdir()
     ticket = _entry.Ticket.of_user()
     assert ticket is not None and ticket.source == source
-    ticket.directory.mkdir(parents=True)
+    ticket.prepared()
+    ticket.prepared()  # there already: kept
+    # on the machine's /tmp, never in the home (on AFS, file modes protect nothing)
+    assert ticket.directory == tmp_path / "tmp" / f"k4opt-credentials-{os.getuid()}"
+    assert ticket.directory.stat().st_mode & 0o777 == 0o700
     copy = ticket.copied()
-    assert copy.parent == tmp_path / "home" / ".cache" / "k4opt" / "credentials"
+    assert copy.parent == ticket.directory
     assert copy.read_bytes() == b"ticket 1"
     assert copy.stat().st_mode & 0o777 == 0o600
-    source.write_bytes(b"ticket 2, renewed")
-    os.utime(source, (time.time() + 5, time.time() + 5))
+    source.write_bytes(b"ticket 2, renewed")  # renewed within a second of the copy: seen too
     assert eventually(lambda: copy.read_bytes() == b"ticket 2, renewed")
     ticket.removed()
     assert not copy.exists()
+    ticket._made_again()  # a renewal seen as it is removed makes no copy again
+    assert list(ticket.directory.iterdir()) == []
     command = _entry.entry_command(
         tmp_path / "e.json", ("/bin/sh",), ("true",), tmp_path, tmp_path, [], "x", ticket=copy
     )
@@ -1033,3 +1046,41 @@ def test_the_k4opt_in_a_container_is_given_a_copy_of_the_ticket_it_keeps_and_rem
     # a ticket in a keyring cannot be copied: nothing is given then, as before
     monkeypatch.setenv("KRB5CCNAME", "KEYRING:persistent:113791")
     assert _entry.Ticket.of_user() is None
+
+
+def test_a_ticket_is_given_only_in_a_directory_of_the_user_s_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name in /tmp that someone else made first, or opened to others, is not written."""
+    source = tmp_path / "krb5cc"
+    source.write_bytes(b"ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
+    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path)
+    ticket = _entry.Ticket.of_user()
+    assert ticket is not None
+    ticket.directory.mkdir(mode=0o755)
+    ticket.directory.chmod(0o755)
+    with pytest.raises(RunError, match="not a directory that only you can read: remove it"):
+        ticket.prepared()
+    ticket.directory.rmdir()
+    ticket.directory.symlink_to(tmp_path)
+    with pytest.raises(RunError, match="only you can read"):
+        ticket.prepared()
+
+
+def test_a_ticket_that_cannot_be_read_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "krb5cc"
+    source.write_bytes(b"ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
+    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path)
+    ticket = _entry.Ticket.of_user()
+    assert ticket is not None
+    ticket.prepared()
+    source.chmod(0)
+    if os.access(source, os.R_OK):
+        pytest.skip("this user reads any file")
+    with pytest.raises(PermissionError):
+        ticket.copied()
+    assert list(ticket.directory.iterdir()) == []

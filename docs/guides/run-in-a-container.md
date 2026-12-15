@@ -119,7 +119,9 @@ started on the submit node runs HTCondor's client there for the one in the conta
   `requirements` (the attribute your site advertises for it); the first job checks a machine
   before the study's.
 - Your Kerberos ticket reaches k4opt and its jobs in the container, as it does without one: EOS
-  and AFS work there as on the machine.
+  and AFS work there as on the machine. k4opt hands it over through `/tmp`, which Apptainer
+  mounts by default; with a container that does not see the machine's `/tmp`, mount it, or
+  keep the study's files off EOS and AFS.
 
 ## Choose the Key4hep build
 

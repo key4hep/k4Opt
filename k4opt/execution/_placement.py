@@ -263,7 +263,7 @@ def bindings_python() -> str | None:
     if not _BINDINGS:
         working = failing = None
         for candidate in candidates():
-            code = _probed(candidate)
+            code, _ = _probed(candidate)
             if code == 0:
                 working = candidate
                 break
@@ -273,8 +273,9 @@ def bindings_python() -> str | None:
     return _BINDINGS[0]
 
 
-def _probed(python: str) -> int | None:
-    """How ``python`` answers :data:`_PROBE` in the environment HTCondor's helper is given;
+def _probed(python: str) -> tuple[int | None, list[str]]:
+    """How ``python`` answers :data:`_PROBE` in the environment HTCondor's helper is given (a
+    stack's ``LD_LIBRARY_PATH`` can break the system's bindings), and what it said of it;
     ``None`` if it does not run, or not in time."""
     from k4opt.execution.batch.htcondor import helper_environment
 
@@ -283,13 +284,15 @@ def _probed(python: str) -> int | None:
             [python, "-I", "-c", _PROBE],
             stdin=subprocess.DEVNULL,
             capture_output=True,
+            text=True,
+            errors="replace",
             env=helper_environment(),
             timeout=60,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.returncode
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, [str(exc)]
+    return done.returncode, done.stderr.strip().splitlines()
 
 
 def candidates() -> list[str]:
@@ -303,19 +306,10 @@ def check_submitter(python: str) -> None:
     """Raise :class:`RunError` unless HTCondor can be used from here with ``python``: asked
     before anything else is, since nothing can be submitted otherwise. Says which it is: no
     bindings (the usual reason is a shell inside a container), or bindings that cannot read
-    HTCondor's configuration, which at CERN needs a valid Kerberos ticket."""
-    try:
-        done = subprocess.run(
-            [python, "-I", "-c", _PROBE],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        code, said = done.returncode, done.stderr.strip().splitlines()
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        code, said = 3, [str(exc)]
+    HTCondor's configuration, which at CERN needs a valid Kerberos ticket. Asked as the helper
+    runs (:func:`bindings_python`)."""
+    code, said = _probed(python)
+    code = 3 if code is None else code
     if code == 0:
         return
     if code != 3:  # the bindings are there, and could not be loaded

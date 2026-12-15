@@ -40,6 +40,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -301,14 +302,17 @@ def entry_command(
 
 
 def check_container(
-    name: str | None, container: Sequence[str], paths: Sequence[Path | str]
-) -> None:
+    name: str | None,
+    container: Sequence[str],
+    paths: Sequence[Path | str],
+    optional: Sequence[Path | str] = (),
+) -> list[str]:
     """Raise :class:`RunError` unless the ``container`` (of the profile ``name``) starts here, has
     the system's Python (which k4opt's launcher runs on), and sees each of ``paths`` as this
     machine does: said before anything runs in it, which could say no more than that a file is
-    not there."""
+    not there. Returns those of ``optional`` it does not see, asked in the same start."""
     script = 'for p; do [ -e "$p" ] || echo "k4opt-unseen $p"; done; echo k4opt-started'
-    wanted = list(dict.fromkeys(str(path) for path in paths))
+    wanted = list(dict.fromkeys(str(path) for path in [*paths, *optional]))
     this = "the container" if name is None else f"the container of profile {name!r}"
     try:
         done = subprocess.run(
@@ -331,6 +335,9 @@ def check_container(
             f"{this} does not start here:\n{why or f'it ended with status {done.returncode}'}"
         )
     unseen = [line.partition(" ")[2] for line in said if line.startswith("k4opt-unseen ")]
+    spared = {str(path) for path in optional} - {str(path) for path in paths}
+    missing = [path for path in unseen if path in spared]
+    unseen = [path for path in unseen if path not in spared]
     if SYSTEM_PYTHON in unseen:
         raise RunError(
             f"{this} has no {SYSTEM_PYTHON}, which k4opt starts with: use an image that has it"
@@ -341,6 +348,7 @@ def check_container(
             "path; mount it there (its bind or volume option, such as Apptainer's -B):\n"
             + "\n".join(unseen)
         )
+    return missing
 
 
 def recipe_of(profile: Profile, recorded: Mapping[str, Any] | None) -> tuple[str, ...]:
@@ -386,7 +394,7 @@ def enter(
     writable(directory)
     ticket = Ticket.of_user() if container else None
     if ticket is not None:
-        writable(ticket.directory)  # seen in the container: checked below
+        ticket.prepared()  # seen in the container: checked below
     style = Style(color(err))
     if container:
         shown = " ".join(shlex.quote(word) for word in profile.container)
@@ -397,8 +405,6 @@ def enter(
         ]
         print("\n".join(lines) + "\n", file=err)
         needed: list[Path | str] = [directory, CHECK, cwd]
-        if ticket is not None:
-            needed.append(ticket.directory)
         if study is not None:
             needed.append(study[0])
         jobs = profile_directory(profile) if profile.batch else None
@@ -435,7 +441,16 @@ def enter(
             steps.done()
         steps("starting the container")
         try:
-            check_container(profile.name, container, needed)
+            given = [] if ticket is None else [ticket.directory]
+            if check_container(profile.name, container, needed, given):
+                # needed only where EOS or AFS is reached: without it otherwise
+                if any(str(path).startswith(("/eos/", "/afs/")) for path in needed):
+                    raise RunError(
+                        f"the container of profile {profile.name!r} does not see this machine's "
+                        "/tmp, where k4opt gives it your Kerberos ticket, which EOS and AFS need: "
+                        "mount /tmp there (its bind or volume option, such as Apptainer's -B)"
+                    )
+                ticket = None
         except BaseException:
             steps.done(ok=False)
             raise
@@ -445,8 +460,8 @@ def enter(
     for stream in (sys.stdout, err):
         stream.flush()
     entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
-    copied = None if ticket is None else ticket.copied()
     try:
+        copied = None if ticket is None else ticket.copied()
         if not container:
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             os.execv(command[0], command)
@@ -484,25 +499,31 @@ def enter(
 
 
 RELAYED = ("slurm", "htcondor")
+"""The batch systems whose commands a k4opt in a container reaches through a relay."""
 
 
 class Ticket:
     """The user's Kerberos ticket, given to the k4opt a host starts in a container: a container
     need not see where the machine keeps it (lxplus: ``/run/user/UID``, which Apptainer does not
     mount), and EOS and AFS refuse what is written without it. So the host gives it a copy, in a
-    directory of the user's own that the container sees, readable by its owner alone, kept as
-    the ticket is renewed, and removed at the end. Only a ticket kept in a file can be copied
-    (``FILE:``, or a path); a job is given its own by its batch system."""
+    directory of the user's alone on this machine's ``/tmp`` (where Kerberos keeps tickets by
+    default, and which Apptainer mounts: never on AFS, where file modes protect nothing, or EOS),
+    kept as the ticket is renewed, and removed at the end. Only a ticket kept in a file can be
+    copied (``FILE:``, or a path); a job is given its own by its batch system."""
 
     REFRESH = 60.0
     """How often the copy is made again where the ticket changed, in seconds."""
 
+    PLACE = Path("/tmp")
+    """Where the directory of the copies is."""
+
     def __init__(self, source: Path) -> None:
         self.source = source
-        self.directory = Path(os.path.expanduser("~")) / ".cache" / "k4opt" / "credentials"
+        self.directory = self.PLACE / f"k4opt-credentials-{os.getuid()}"
         self.copy = self.directory / f"krb5cc-{secrets.token_hex(8)}"
         self._stop = threading.Event()
-        self._made = -1.0
+        self._lock = threading.Lock()
+        self._made: tuple[int, int, int] | None = None
 
     @classmethod
     def of_user(cls) -> Ticket | None:
@@ -514,6 +535,18 @@ class Ticket:
         path = Path(place if colon else named)
         return cls(path) if path.is_file() else None
 
+    def prepared(self) -> None:
+        """Make the directory of the copies, unless it is there; raise :class:`RunError` for
+        one that is not the user's alone (another user's, or a link), which is not written."""
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(self.directory, 0o700)
+        found = os.lstat(self.directory)
+        if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid() or found.st_mode & 0o077:
+            raise RunError(
+                f"{self.directory}, where k4opt gives the container your Kerberos ticket, is not "
+                "a directory that only you can read: remove it, then start k4opt again"
+            )
+
     def copied(self) -> Path:
         """The copy, made now, and kept as the ticket changes while this process runs."""
         self._made_again()
@@ -522,9 +555,15 @@ class Ticket:
         return self.copy
 
     def removed(self) -> None:
-        self._stop.set()
-        with contextlib.suppress(OSError):
-            self.copy.unlink()
+        with self._lock:  # not made again once it is gone
+            self._stop.set()
+            for path in (self.copy, self._new):
+                with contextlib.suppress(OSError):
+                    path.unlink()
+
+    @property
+    def _new(self) -> Path:
+        return self.copy.with_name(self.copy.name + ".new")
 
     def _keep(self) -> None:
         while not self._stop.wait(self.REFRESH):
@@ -532,18 +571,25 @@ class Ticket:
                 self._made_again()
 
     def _made_again(self) -> None:
-        changed = self.source.stat().st_mtime
-        if changed == self._made:
-            return
-        new = self.copy.with_name(self.copy.name + ".new")
-        descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "wb") as written:
-            written.write(self.source.read_bytes())
-        os.replace(new, self.copy)
-        self._made = changed
-
-
-"""The batch systems whose commands a k4opt in a container reaches through a relay."""
+        with self._lock:
+            if self._stop.is_set():
+                return
+            found = self.source.stat()
+            # a renewal replaces the file, or rewrites it: either changes one of these
+            changed = (found.st_ino, found.st_mtime_ns, found.st_size)
+            if changed == self._made:
+                return
+            data = self.source.read_bytes()  # first: nothing is written of what cannot be read
+            descriptor = os.open(self._new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(descriptor, "wb") as written:
+                    written.write(data)
+                os.replace(self._new, self.copy)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    self._new.unlink()
+                raise
+            self._made = changed
 
 
 def reached(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str]:
@@ -555,7 +601,7 @@ def reached(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str]:
         unrelayed = ", ".join(sorted(systems - set(RELAYED)))
         raise ProfileError(
             f"profile {profile.name!r} runs in a container, from which this k4opt cannot reach "
-            f"{unrelayed} yet: run without a container, or on Slurm"
+            f"{unrelayed} yet: run without a container, or on Slurm or HTCondor"
         )
     return systems
 
@@ -612,7 +658,7 @@ def try_container(command: str) -> str | None:
     """Run k4opt on Key4hep's nightly in the container ``command`` starts, as a study on a profile
     that names it would, and end at once: what ``setup.sh --container`` shows. Raises
     :class:`RunError` or :class:`ProfileError` saying what would keep a study from running; what
-    keeps only Slurm jobs from running in it (:func:`check_relay`) is returned, to be said."""
+    keeps only batch jobs from running in it (:func:`check_relay`) is returned, to be said."""
     from k4opt.execution._restart import PYTHON
 
     container = resolved_container(container_words(command, "--container"))
@@ -694,7 +740,7 @@ def check_relay(container: Sequence[str], recipe: Path, directory: Path) -> None
     if why is not None:  # a socket that arrived, in a container that then failed, is no pass
         raise RunError(
             "the container does not pass on what k4opt gives it to reach the batch system (an "
-            "inherited socket): Slurm jobs cannot be submitted from it, studies on this machine "
+            "inherited socket): batch jobs cannot be submitted from it, studies on this machine "
             "can" + (f"\n{chr(10).join(why)}" if why else "")
         )
 

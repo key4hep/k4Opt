@@ -649,10 +649,10 @@ class HTCondorJobs:
         if relay is not None:
             # what the settings say, never what was learned since: by it the host keeps one
             # manager, which reaches its schedd as it does here (its own, by default: and its
-            # credential service with it), whatever it learned
+            # credential service with it), whatever it learned; its logs go where the host keeps
+            # them, not to this one's directory
             helper = {
                 "python": self.settings.python,
-                "directory": str(self.settings.directory),
                 "schedd": self.settings.schedd,
                 "pool": self.settings.pool,
                 "timeout": self.settings.timeout,

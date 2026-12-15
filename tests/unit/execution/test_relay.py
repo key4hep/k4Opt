@@ -745,19 +745,21 @@ def test_the_htcondor_helper_of_a_k4opt_in_a_container_runs_on_the_host(
     here, there = socket.socketpair()
     _relay.serve(here, {"htcondor": lambda asked: htcondor.answer(asked, {None}, tmp_path)})
     monkeypatch.setattr(_relay, "_CURRENT", [_relay.Relay(there)])
-    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "inside"))
-    assert "python" not in jobs.where  # not looked for in the container
-    assert jobs._call("query", {}) == [os.environ.get("USER") or jobs._user]
-    assert jobs.where["python"] == str(helper)
-    assert jobs.where["schedd"] == "bigbird99"
-    refused = HTCondorJobs(HTCondorSettings(tmp_path / "inside", python="/elsewhere/python"))
-    with pytest.raises(SchedulerError, match="no Python that the profile or the study named"):
-        refused._call("query", {})
-    monkeypatch.setattr(_relay, "_CURRENT", [None])
-    there.close()
-    for kept in htcondor._HELPERS.values():
-        kept.close()
-    htcondor._HELPERS.clear()
+    try:
+        jobs = HTCondorJobs(HTCondorSettings(tmp_path / "inside"))
+        assert "python" not in jobs.where  # not looked for in the container
+        assert jobs._call("query", {}) == [htcondor._own_user()]
+        assert jobs.where["python"] == str(helper)
+        assert jobs.where["schedd"] == "bigbird99"
+        refused = HTCondorJobs(HTCondorSettings(tmp_path / "inside", python="/elsewhere/python"))
+        with pytest.raises(SchedulerError, match="no Python that the profile or the study named"):
+            refused._call("query", {})
+    finally:
+        monkeypatch.setattr(_relay, "_CURRENT", [None])
+        there.close()
+        for kept in htcondor._HELPERS.values():
+            kept.close()
+        htcondor._HELPERS.clear()
 
 
 def test_htcondor_jobs_in_a_container_ask_for_the_architecture_alone(
