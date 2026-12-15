@@ -60,6 +60,10 @@ RETRY = 900.0
 """Seconds before a new ticket that could not be made (Kerberos out of reach, a ticket that
 cannot be renewed) is tried for again: not every look."""
 
+SOON = 3600.0
+"""Seconds before its end within which a ticket is due to be made new whenever it is looked at
+(every :data:`REFRESH`), whatever :data:`RENEW` and :data:`RETRY` say."""
+
 CLOSE_WAIT = 2.0
 """Seconds the end of a study waits for a new ticket still being made (a slow Kerberos), before
 it removes the ticket all the same."""
@@ -361,6 +365,8 @@ def asked_key(principal: str, err: TextIO, *, changed: bool) -> Path | None:
         style.dim("    k4opt asks for your password once and keeps a key made from it, readable"),
         style.dim("    by you alone, to get new tickets itself: no study stops because a ticket"),
         style.dim("    expired. It asks again only when your password changes."),
+        style.dim("    The key gets tickets as your password does, for as long as it is kept:"),
+        style.dim(f"    in {homed(str(keys()))}; remove that directory to forget it."),
         "",
     ]
     print("\n".join(lines), file=err)
@@ -413,9 +419,12 @@ class StudyTicket:
         warn: Callable[[str], None],
         *,
         fresh: bool = True,
+        seen: bool = True,
     ) -> None:
         """``fresh``: whether the ticket was made new as it was taken (else tried for again
-        soon, after :data:`RETRY`, not after :data:`RENEW`)."""
+        soon, after :data:`RETRY`, not after :data:`RENEW`). ``seen``: whether the user's ticket
+        is the one it was taken from (else looked at, at the first look: the k4opt this one was
+        before took it, and the user may have run kinit since)."""
         self.cache = cache
         self.principal = principal
         self.key = key
@@ -425,9 +434,16 @@ class StudyTicket:
         self._made = time.monotonic() if fresh else float("-inf")
         # when a new ticket was last tried for, and none made
         self._tried = float("-inf") if fresh else time.monotonic()
-        self._seen = self._stamp()
+        self._seen = self._stamp() if seen else None
+        self._failing = False  # whether the key made no ticket the last time it was tried
+        self._ends_at = self._end()  # when the ticket ends, on the monotonic clock
         self._stop = threading.Event()
         self._lock = threading.Lock()
+
+    def _end(self, now: float | None = None) -> float | None:
+        """When the ticket ends, on the monotonic clock (``now`` on it, if given)."""
+        left = _ends(f"FILE:{self.cache}" if self.cache is not None else self.source or "")
+        return None if left is None else (time.monotonic() if now is None else now) + left
 
     def _stamp(self) -> tuple[int, int, int] | None:
         path = _file(self.source)
@@ -439,7 +455,11 @@ class StudyTicket:
         return None
 
     def kept(self) -> StudyTicket:
-        """Made new from now on, until this process ends; removed then."""
+        """Made new from now on, until this process ends; removed then. Looked at once at once
+        where the user's ticket was not seen (:meth:`__init__`)."""
+        if self._seen is None and self.source is not None:
+            with contextlib.suppress(OSError):
+                self.refreshed()
         threading.Thread(target=self._keep, name="k4opt-kerberos", daemon=True).start()
         atexit.register(self.removed)
         return self
@@ -476,11 +496,13 @@ class StudyTicket:
         """Make the ticket new where it is due; whether it was."""
         now = time.monotonic() if now is None else now
         made = False
-        due = now - self._made >= RENEW and now - self._tried >= RETRY
-        result = None
+        # due every RENEW, a failed try again after RETRY; at every look once it ends SOON
+        ending = self._ends_at is not None and now >= self._ends_at - SOON
+        due = (now - self._made >= RENEW or ending) and (ending or now - self._tried >= RETRY)
         if self.key is not None and self.cache is not None and due:
             result = _from_key(self.key, self.principal, self.cache)
             made = result == "made"
+            self._failing = result == "failed"
             if result == "refused":
                 self.key = None
                 self._warn(
@@ -488,9 +510,10 @@ class StudyTicket:
                     "ticket is renewed as long as Kerberos lets it, and the next study asks for "
                     "the new password"
                 )
-        # without a key, or with one that made none this time (Kerberos out of reach, the key
-        # unreadable): the user's new ticket, or a renewal, all the same; the key is tried again
-        if self.key is None or result == "failed":
+        # without a key, or with one that made none the last time (Kerberos out of reach, the
+        # key unreadable): the user's new ticket at every look, a renewal when due, as without
+        # one; the key is tried again when due
+        if self.key is None or self._failing:
             stamp = self._stamp()
             source = _file(self.source)
             if (
@@ -513,6 +536,7 @@ class StudyTicket:
             self._said_end(made)
         if made:
             self._made = now
+            self._ends_at = self._end(now)
             _tokens()
         elif due:  # tried, and none made: tried again later, not at every look
             self._tried = now
@@ -564,6 +588,32 @@ def _swept(directory: Path) -> None:
                     path.unlink()
 
 
+def _safe(key: Path | None, warn: Callable[[str], None]) -> Path | None:
+    """``key``, if it is still where only the user can read it: a file of the user's, which no
+    one else may read, in :func:`keys` as :func:`_private` keeps it (its access list, on AFS);
+    ``None``, said, if not: its tickets are then renewed without it."""
+    if key is None:
+        return None
+    why = _private(keys())
+    if why is None:
+        try:
+            found = os.lstat(key)
+        except OSError as exc:
+            why = f"{homed(str(key))} cannot be read ({exc.strerror})"
+        else:
+            if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid():
+                why = f"{homed(str(key))} is not a file of yours"
+            elif found.st_mode & 0o077:
+                why = f"others may read {homed(str(key))}"
+    if why is None:
+        return key
+    warn(
+        f"{why}: k4opt does not use the key of your password kept there (remove it if others "
+        "could read it), and renews your Kerberos ticket without it"
+    )
+    return None
+
+
 def current() -> Path | None:
     """The study's ticket this process runs with, if it has one."""
     path = _file(os.environ.get("KRB5CCNAME"))
@@ -595,13 +645,15 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
         told = os.environ.get(KEY)
         found = [Path(told)] if told else []
         kept = next((path for path in [*found, _key_of(principal)] if path.is_file()), None)
-        return StudyTicket(inherited, principal, kept, os.environ.get(SOURCE), warn).kept()
+        kept = _safe(kept, warn)
+        source = os.environ.get(SOURCE)
+        return StudyTicket(inherited, principal, kept, source, warn, seen=False).kept()
     principal, source = _listed()
     if principal is None:  # no Kerberos here, or no ticket ever made
         return None
     if source is not None and _valid(source):  # an AFS token first: the keys may be on AFS
         _tokens()
-    key: Path | None = _key_of(principal) if _key_of(principal).is_file() else None
+    key = _safe(_key_of(principal) if _key_of(principal).is_file() else None, warn)
     why = _private(caches())
     if why is not None:
         warn(f"{why}: your Kerberos ticket is used as it is")

@@ -69,7 +69,9 @@ submit jobs, and a ticket lasts only a day. The first time, k4opt asks for your 
   > Password for jdoe@CERN.CH (Enter to skip):
 ```
 
-From then on every study, however long, gets new tickets by itself, and so do its jobs. Press
+From then on every study, however long, gets new tickets by itself, and so do its jobs. The key
+gets tickets as your password does, for as long as it is kept: it is in `~/.config/k4opt/kerberos`,
+readable by you alone, and removing that directory forgets it. Press
 Enter to skip: k4opt then renews your ticket for as long as Kerberos allows (five days at CERN),
 says a day before that ends, and goes on with the new ticket if you run `kinit` before then.
 

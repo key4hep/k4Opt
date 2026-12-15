@@ -625,3 +625,54 @@ def test_a_key_that_makes_no_ticket_for_a_while_leaves_the_users_new_one_taken(
     assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
     assert json.loads(ticket.cache.read_text()) == fresh
     assert ticket.key == _key()  # kept, tried again later
+
+
+def test_the_k4opt_a_study_becomes_takes_the_users_ticket_made_meanwhile(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """kinit run while the software was set up: taken at once, not missed for good."""
+    first = _kept(krb, terminal=False)
+    fresh = {**_ticket(), "expires": time.time() + 200_000}
+    krb["user"].write_text(json.dumps(fresh))
+    again = _kept(krb, ask=False, again=True)
+    assert again.cache == first.cache
+    assert json.loads(again.cache.read_text()) == fresh
+
+
+def test_while_the_key_makes_none_the_users_new_ticket_is_taken_at_the_next_look(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    ticket = _kept(krb)
+    monkeypatch.setenv("FAKE_KRB_DOWN", "1")
+    start = ticket._made + _kerberos.RENEW
+    ticket.refreshed(now=start)  # the key made none: Kerberos out of reach
+    fresh = {**_ticket(), "expires": time.time() + 200_000}
+    krb["user"].write_text(json.dumps(fresh))
+    assert ticket.refreshed(now=start + 60)  # a minute later, not at the key's next try
+    assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_a_ticket_near_its_end_is_tried_for_at_every_look(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    krb["user"].write_text(
+        json.dumps({**_ticket(renewable=False), "expires": time.time() + 1200})  # 20 min left
+    )
+    ticket = _kept(krb, terminal=False)
+    tries = lambda: sum(call[0] == "kinit" and "-R" in call for call in _calls(krb))  # noqa: E731
+    before = tries()
+    ticket.refreshed(now=ticket._tried + 60)
+    ticket.refreshed(now=ticket._tried + 120)
+    assert tries() == before + 2  # not fifteen minutes apart
+
+
+def test_a_key_others_may_read_is_not_used(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    _key().chmod(0o644)
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None and ticket.key is None
+    assert "others may read" in krb["said"] and "without it" in krb["said"]
