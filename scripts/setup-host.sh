@@ -86,17 +86,18 @@ echo "✅ k4opt is set up on this machine, to run Key4hep in a container."
 
 if [ -n "${container}" ]; then
     echo "🔄 Setting Key4hep's nightly up in the container, to check it."
-    command=()
-    eval "command=(${container})"  # as a shell splits it: its quotes are the person's
-    # the arguments are taken before "set --": Key4hep's setup reads "$@" as its own options
-    # shellcheck disable=SC2016
-    "${command[@]}" /bin/bash --noprofile --norc -c '
-        payload=$1 check=$2; set --
-        source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh || exit 1
-        export PYTHONPATH="${payload}${PYTHONPATH:+:${PYTHONPATH}}"
-        exec python "${check}" container "Key4hep nightly" --version > /dev/null
-        ' k4opt-check "${current}" "${repo}/k4opt/execution/_check_entry.py" \
-        || fail "Key4hep's nightly cannot run k4opt in that container (see above)."
+    # as a study on a profile that names it would be started: the same words, checks and recipe
+    "${venv}/bin/python" -P - "${container}" << 'PYTHON' || exit 1
+import sys
+
+from k4opt import K4OptError
+from k4opt.execution._entry import try_container
+
+try:
+    try_container(sys.argv[1])
+except K4OptError as exc:
+    sys.exit(f"❌ {exc}")
+PYTHON
     echo "✅ Key4hep's nightly runs in that container."
 fi
 

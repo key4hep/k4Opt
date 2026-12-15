@@ -797,16 +797,23 @@ def client_settings(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     }
 
 
+def _told() -> dict[str, str]:
+    """The settings of HTCondor's client where this k4opt runs: those the shell a restarted one
+    came from had (:data:`CLIENT_SETTINGS`), then this process's own, which win."""
+    found: dict[str, str] = {}
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        told = json.loads(os.environ.get(CLIENT_SETTINGS, "{}"))
+        found = client_settings({str(key): str(value) for key, value in told.items()})
+    return found | client_settings()
+
+
 def _environment() -> dict[str, str]:
     """What the helper is given of this process's environment: who runs it, the credentials,
     HTCondor's own configuration (also as the shell a restarted k4opt came from said it,
     (:data:`CLIENT_SETTINGS`), the system's ``PATH``; nothing of a software stack."""
     keep = {"HOME", "USER", "LOGNAME", "TMPDIR"}
     env = {name: value for name, value in os.environ.items() if name in keep or is_credential(name)}
-    with contextlib.suppress(ValueError, TypeError, AttributeError):
-        told = json.loads(os.environ.get(CLIENT_SETTINGS, "{}"))
-        env.update(client_settings({str(k): str(v) for k, v in told.items()}))
-    env.update(client_settings())
+    env.update(_told())
     env["PATH"] = "/usr/bin:/bin"
     return env
 
@@ -1053,7 +1060,7 @@ def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None)
 
 
 def _client() -> dict[str, str]:
-    client = client_settings()
+    client = _told()  # also as told: a k4opt started again may start itself again
     return {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
 
 

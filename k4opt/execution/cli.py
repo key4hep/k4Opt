@@ -291,8 +291,11 @@ def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
                 "from a container yet: resume it once on a profile without one, which removes "
                 "them"
             )
-    if recorded is not None and not profile.container:
-        return
+    if recorded is not None:
+        if not profile.container:
+            return
+        _placement.profile_of(recorded)  # a launch this k4opt can read
+        _verified(recorded)  # before its recipe runs: the code it puts first is the study's
     argv = argv_of(relocated(args, None, Path.cwd()))
     _entry.enter(profile, args, argv, err, recorded)
 
@@ -403,6 +406,17 @@ def _unreachable(profile: Any) -> Callable[[Sequence[Path]], list[str]]:
     return unreachable
 
 
+def _verified(launch: Mapping[str, Any]) -> None:
+    """Raise :class:`~k4opt.execution.RunError` unless the copy of its code a study was started
+    with, as its ``launch`` says, is still there, whole and unchanged."""
+    from k4opt.execution import _snapshot
+
+    said = launch.get("snapshot")
+    for kind in ("workspace", "python"):
+        if said is not None and said[kind] is not None:
+            _snapshot.verified(Path(said["root"]) / said[kind])
+
+
 def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     """The copy of its code a study was started with, as its launch says, which must still be
     there; says on ``err`` if the workspace it was taken from changed since."""
@@ -414,9 +428,7 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
     root = Path(said["root"])
     origin = None if said["origin"] is None else Path(said["origin"])
     counts: dict[str, tuple[int, int]] = {}
-    for kind in ("workspace", "python"):
-        if said[kind] is not None:
-            _snapshot.verified(root / said[kind])  # still there, whole, unchanged
+    _verified(launch)
     differ = 0
     if said["workspace"] is not None and origin is not None and origin.is_dir():
         with contextlib.suppress(OSError):  # only said: a checkout that cannot be read now

@@ -48,7 +48,13 @@ from typing import Any, NoReturn, TextIO
 from k4opt.execution._placement import ENTRY_PROTOCOL, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution.errors import RunError
-from k4opt.execution.profiles import Key4hep, Profile, ProfileError, profile_from_entry
+from k4opt.execution.profiles import (
+    Key4hep,
+    Profile,
+    ProfileError,
+    container_words,
+    profile_from_entry,
+)
 from k4opt.software.recipe import PYTHON as SYSTEM_PYTHON
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
 from k4opt.terminal import Steps, Style, color, homed
@@ -220,13 +226,16 @@ def entry_command(
     return [*container, *launcher(path, cwd, inner)]
 
 
-def check_container(name: str, container: Sequence[str], paths: Sequence[Path | str]) -> None:
-    """Raise :class:`RunError` unless the ``container`` of the profile ``name`` starts here, has
+def check_container(
+    name: str | None, container: Sequence[str], paths: Sequence[Path | str]
+) -> None:
+    """Raise :class:`RunError` unless the ``container`` (of the profile ``name``) starts here, has
     the system's Python (which k4opt's launcher runs on), and sees each of ``paths`` as this
     machine does: said before anything runs in it, which could say no more than that a file is
     not there."""
     script = 'for p; do [ -e "$p" ] || echo "k4opt-unseen $p"; done; echo k4opt-started'
     wanted = list(dict.fromkeys(str(path) for path in paths))
+    this = "the container" if name is None else f"the container of profile {name!r}"
     try:
         done = subprocess.run(
             [*container, "/bin/sh", "-c", script, "k4opt", SYSTEM_PYTHON, *wanted],
@@ -238,27 +247,23 @@ def check_container(name: str, container: Sequence[str], paths: Sequence[Path | 
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise RunError(
-            f"the container of profile {name!r} did not start within {START_WAIT / 60:g} min"
-        ) from None
+        raise RunError(f"{this} did not start within {START_WAIT / 60:g} min") from None
     except OSError as exc:
-        raise RunError(f"the container of profile {name!r} does not start: {exc}") from None
+        raise RunError(f"{this} does not start: {exc}") from None
     said = done.stdout.splitlines()
     if "k4opt-started" not in said:
         why = "\n".join((done.stderr.strip() or done.stdout.strip()).splitlines()[-5:])
         raise RunError(
-            f"the container of profile {name!r} does not start here:\n"
-            f"{why or f'it ended with status {done.returncode}'}"
+            f"{this} does not start here:\n{why or f'it ended with status {done.returncode}'}"
         )
     unseen = [line.partition(" ")[2] for line in said if line.startswith("k4opt-unseen ")]
     if SYSTEM_PYTHON in unseen:
         raise RunError(
-            f"the container of profile {name!r} has no {SYSTEM_PYTHON}, which k4opt starts "
-            "with: use an image that has it"
+            f"{this} has no {SYSTEM_PYTHON}, which k4opt starts with: use an image that has it"
         )
     if unseen:
         raise RunError(
-            f"the container of profile {name!r} does not see what this machine does at the same "
+            f"{this} does not see what this machine does at the same "
             "path; mount it there (its bind or volume option, such as Apptainer's -B):\n"
             + "\n".join(unseen)
         )
@@ -299,7 +304,14 @@ def enter(
     container = resolved_container(profile.container)
     recipe = recipe_of(profile, recorded)
     what = label(profile, recorded)
-    directory, cwd, study = where_written(args), Path.cwd(), study_identity(args)
+    directory, study = where_written(args), study_identity(args)
+    cwd = Path.cwd()
+    if recorded is not None and recorded.get("cwd"):
+        # where the study's recipe ran: its lines may name files from there (source ./setup.sh).
+        # The command's own paths are absolute already
+        cwd = Path(recorded["cwd"])
+        if not cwd.is_dir():
+            raise RunError(f"{cwd}, where the study's software is set up from, is not there")
     writable(directory)
     command = entry_command(profile, container, recipe, directory, cwd, argv, study, what)
     style = Style(color(err))
@@ -331,6 +343,25 @@ def enter(
     if not container:
         os.execv(command[0], command)
     sys.exit(supervise(command, err))
+
+
+def try_container(command: str) -> None:
+    """Run k4opt on Key4hep's nightly in the container ``command`` starts, as a study on a profile
+    that names it would, and end at once: what ``setup.sh --container`` shows. Raises
+    :class:`RunError` or :class:`ProfileError` saying what would keep a study from running."""
+    from k4opt.execution._restart import PYTHON
+
+    container = resolved_container(container_words(command, "--container"))
+    software, packages = Key4hep("nightly"), payload()
+    directory = packages.parent / "entry"
+    recipe = Recipe(bootstrap(software, packages)).write(directory)
+    check_container(None, container, [directory, CHECK, packages, software.script])
+    inner = [PYTHON, str(CHECK), "container", software.label, "--version"]
+    done = subprocess.run(
+        [*container, *launcher(recipe, directory, inner)], stdout=subprocess.DEVNULL, check=False
+    )
+    if done.returncode != 0:
+        raise RunError("Key4hep's nightly cannot run k4opt in that container (see above)")
 
 
 def supervise(command: Sequence[str], err: TextIO, wait: float = STOP_WAIT) -> int:

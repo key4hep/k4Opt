@@ -7,6 +7,7 @@ no container runtime: a fake one stands in for it."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -24,7 +25,15 @@ import pytest
 import yaml
 
 import k4opt
-from k4opt.execution import _check_entry, _entry, _placement, _snapshot, _where, profiles
+from k4opt.execution import (
+    _check_entry,
+    _entry,
+    _placement,
+    _restart,
+    _snapshot,
+    _where,
+    profiles,
+)
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
     PROFILES,
@@ -589,3 +598,154 @@ def test_an_entered_k4opt_finds_the_batch_system_and_the_terminal_of_the_shell(
     )
     assert "TERM=xterm-k4opt" in command
     assert any("bigbird99" in word for word in command if word.startswith("K4OPT_HTCONDOR_CLIENT="))
+
+
+# --- what a resume, a second start and Python callers must not get wrong
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"backend": "local", "workers": 4, "container": "/does/not/exist"},
+        {"backend": "local", "software": {"key4hep": "nightly"}},
+        {"backend": "local", "environment": ["source /mine/setup.sh"]},
+        {"backend": "slurm", "jobs": 2, "runtime": "1h", "container": "shifter --image=x"},
+    ],
+)
+def test_python_callers_are_refused_a_profile_only_the_command_line_enters(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    path = written(tmp_path, {"el9": entry})
+    with pytest.raises(ProfileError, match=r"only the command line sets up.*--on el9"):
+        profiles.resolve("el9", path=path)
+
+
+@pytest.mark.parametrize("kind", ["htcondor", "slurm"])
+def test_the_batch_system_of_the_shell_is_kept_over_two_starts(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A batch profile with ``software:`` is started again twice: in it, then under its jobs'
+    recipe. Each start begins from an empty environment."""
+    shell = {
+        "htcondor": {"CONDOR_CONFIG": "/x/config", "_CONDOR_COLLECTOR_HOST": "pool9"},
+        "slurm": {"SLURM_CONF": "/x/slurm.conf"},
+    }[kind]
+    for name in [*os.environ]:
+        if name.startswith(("_CONDOR_", "K4OPT_HTCONDOR", "K4OPT_SLURM")) or name in shell:
+            monkeypatch.delenv(name)
+    for name, value in shell.items():
+        monkeypatch.setenv(name, value)
+    variable = f"K4OPT_{kind.upper()}_CLIENT"
+
+    def told() -> dict[str, str]:
+        word = next(word for word in _restart.kept() if word.startswith(f"{variable}="))
+        found: dict[str, str] = json.loads(word.partition("=")[2])
+        return found
+
+    first = told()
+    assert first.items() >= shell.items()
+    for name in shell:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv(variable, json.dumps(first))
+    assert told() == first
+
+
+@pytest.fixture
+def resumed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, dict[str, Any], list[list[str]]]:
+    """A study started as batch jobs whose recipe reads a file of the directory it ran in, about
+    to be resumed from another one in a container: its output, its launch, and what is run in the
+    container instead of being run."""
+    ran_in, given_in = tmp_path / "ran in", tmp_path / "given-in"
+    for directory in (ran_in, given_in):
+        directory.mkdir()
+        (directory / "setup.sh").write_text(f"export SET_UP_FROM={directory.name.split()[0]}\n")
+    snapshots = tmp_path / "runs" / ".k4opt" / "snapshots"
+    snapshots.mkdir(parents=True)
+    module = tmp_path / "helper.py"
+    module.write_text("VALUE = 1\n")
+    part = _snapshot.make("python", {f"{_snapshot.PACKAGES}/helper.py": module}, snapshots)
+    profile = Profile(
+        "batch",
+        "slurm",
+        jobs=1,
+        environment=("source ./setup.sh",),
+        settings={"directory": tmp_path / "ops"},
+        runtime=3600,
+    )
+    copy = _placement.Copied(snapshots, None, part.name, None, {})
+    output = tmp_path / "runs" / "s"
+    output.mkdir()
+    launch = _placement.launch_of(profile, 1, copy, ran_in)
+    (output / "launch.json").write_text(json.dumps(launch))
+    runtime = _runtime(tmp_path, 'exec "$@"')
+    path = written(tmp_path, {"el9": {"backend": "local", "container": list(runtime)}})
+    monkeypatch.setenv(PROFILES, str(path))
+    monkeypatch.chdir(given_in)
+    (given_in / "study.yaml").write_text("a study\n")
+    ran: list[list[str]] = []
+
+    def supervise(command: list[str], err: object) -> int:
+        ran.append(command)
+        return 0
+
+    monkeypatch.setattr(_entry, "supervise", supervise)
+    return output, launch, ran
+
+
+def _resume(output: Path) -> None:
+    from k4opt.cli import build_parser
+    from k4opt.execution.cli import placed
+
+    given = ["optimize", "study.yaml", "--on=el9", "--resume", f"--output={output}"]
+    placed(build_parser().parse_args(given), "inline")
+
+
+def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
+    resumed: tuple[Path, dict[str, Any], list[list[str]]],
+) -> None:
+    output, _, ran = resumed
+    with pytest.raises(SystemExit):
+        _resume(output)
+    command = ran[0]
+    # the study file is still the one given, from the directory it was given in
+    assert str(Path.cwd() / "study.yaml") in command
+    shown = [*command[: command.index("/usr/bin/env")], "/bin/sh", "-c", "echo $SET_UP_FROM"]
+    done = subprocess.run(shown, capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr
+
+
+def test_a_resume_in_a_container_runs_none_of_a_copy_that_changed(
+    resumed: tuple[Path, dict[str, Any], list[list[str]]],
+) -> None:
+    output, launch, ran = resumed
+    said = launch["snapshot"]
+    copied = Path(said["root"]) / said["python"] / _snapshot.PACKAGES / "helper.py"
+    copied.chmod(0o644)
+    copied.write_text("VALUE = 2\n")
+    with pytest.raises(RunError):
+        _resume(output)
+    assert ran == []
+
+
+def test_the_check_at_setup_reads_the_container_s_command_as_a_profile_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    touched = tmp_path / "touched"
+    with pytest.raises(ProfileError, match="without a shell"):
+        _entry.try_container(f"apptainer exec $(touch {touched}) i.sif")
+    with pytest.raises(ProfileError, match="is not found on this machine"):
+        _entry.try_container(f"no-such-runtime-k4opt `touch {touched}` i.sif")
+    assert not touched.exists()
+    setup = tmp_path / "setup.sh"
+    setup.write_text("export KEY4HEP_STACK=/stack\npython() { :; }\n")
+    monkeypatch.setattr(profiles, "NIGHTLIES", str(setup))
+    made = tmp_path / ".k4opt" / "payload-0"
+    made.mkdir(parents=True)
+    monkeypatch.setattr(_entry, "payload", lambda: made)
+    log = tmp_path / "words.log"
+    (runtime,) = _runtime(tmp_path, f'echo "$1" >> {log}; shift; exec "$@"')
+    with contextlib.suppress(RunError):  # no python on the recipe's PATH here: not the point
+        _entry.try_container(f"{runtime} '--bind=/my data'")
+    assert set(log.read_text().splitlines()) == {"--bind=/my data"}

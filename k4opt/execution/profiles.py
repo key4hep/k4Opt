@@ -200,7 +200,7 @@ def _software(value: object, where: str) -> Key4hep | None:
     return Key4hep(release, slot)
 
 
-def _container(value: object, where: str) -> tuple[str, ...]:
+def container_words(value: object, where: str) -> tuple[str, ...]:
     """A profile's ``container:``, the command that runs what follows it in the container: a
     string, split as a shell splits words (nothing else of a shell: no variable, no ``~``), or a
     list of its words."""
@@ -379,7 +379,9 @@ def _profile(name: str, entry: object, where: str) -> Profile:
     given = _FIELDS.mapping(entry, where, (*_PROFILE, *known), required=("backend",))
     backend = _FIELDS.choice(given["backend"], join(where, "backend"), ("local", *known))
     container = (
-        _container(given["container"], join(where, "container")) if "container" in given else ()
+        container_words(given["container"], join(where, "container"))
+        if "container" in given
+        else ()
     )
     if "software" in given and "environment" in given:
         raise _fail(
@@ -623,9 +625,17 @@ def resolve(
     if given (a :class:`~k4opt.execution.batch.Batch` made by hand is taken as it is), else the
     profile's, else ``default``; for a batch profile, a
     :class:`~k4opt.execution.batch.Batch` of ``jobs`` at once (the profile's, if not given).
-    Raises :class:`ProfileError` for ``workers`` on a batch profile, ``jobs`` on a local one, or
-    a batch profile that says nowhere how many jobs."""
+    Raises :class:`ProfileError` for ``workers`` on a batch profile, ``jobs`` on a local one, a
+    batch profile that says nowhere how many jobs, or a profile whose software k4opt must enter
+    first (:attr:`Profile.entered`): only the command line starts itself again in it, and a
+    session opened here would run on this process's software instead."""
     profile = profile_named(on, path)
+    if profile.entered:
+        what = "a container" if profile.container else "software"
+        raise ProfileError(
+            f"profile {profile.name!r} names {what} to run in, which only the command line sets "
+            f"up: run the study with k4opt optimize or k4opt evaluate, --on {profile.name}"
+        )
     if not profile.batch:
         return local_workers(profile, workers=workers, jobs=jobs, default=default)
     if workers is not None:

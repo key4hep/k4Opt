@@ -12,7 +12,8 @@ Shifter, podman-hpc, or a script of your own that runs a program in your contain
 !!! note "Status"
     Studies on this machine (`backend: local`) run in a container. Batch jobs (HTCondor, Slurm)
     in a container are not supported yet: a profile that asks for both is refused before
-    anything starts.
+    anything starts. This has been run with Apptainer. Shifter and podman-hpc have not been tried
+    yet: the check that `--container` makes below says whether yours works.
 
 ## Set k4opt up on the machine
 
@@ -47,7 +48,7 @@ the program. Some examples:
 | Runtime | `container:` |
 | --- | --- |
 | Apptainer | `apptainer exec -B /cvmfs /path/to/el9.sif` |
-| Shifter (NERSC) | `shifter --image=cmssw/cms:rhel9 --module=cvmfs` |
+| Shifter | `shifter --image=IMAGE --module=cvmfs` |
 | A script of yours | `/home/me/bin/run-in-el9` |
 
 The container needs:
@@ -119,6 +120,9 @@ Everything else is as on a machine where you set Key4hep up by hand: the same pr
 records. Each record notes the container it was made in. Results do not depend on it: studies run
 through profiles with the same `software:`, with or without a container, can
 [reuse](../concepts/reuse.md) each other's simulations.
+
+This is for the command line. From Python, `optimize(..., on="el9")` refuses a profile with a
+container or `software:`, since Python already runs on the software it was started with.
 
 Ctrl-C stops the study as it does outside a container. If the container does not stop, a second
 Ctrl-C tells it to stop, and a third (or 30 seconds later) kills it.
