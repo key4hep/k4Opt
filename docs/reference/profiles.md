@@ -38,12 +38,28 @@ Three profiles exist without a file:
 - `slurm`: Slurm, the same way: the cluster's default partition and account. A profile named
   `slurm` in the file replaces it.
 
+## Software and container
+
+Every profile may say which Key4hep build its tasks run on, and the container they run in. k4opt
+then sets the build up itself: nothing of Key4hep has to be set up, or even run, in the shell you
+start k4opt from ([Run in a container](../guides/run-in-a-container.md)).
+
+| Key | Meaning |
+| --- | --- |
+| `software` | `{key4hep: nightly}`: Key4hep's current nightly build; `{key4hep: nightly, slot: Fri}`: a weekday's build (`Mon` to `Sat`, or `latest`); `{key4hep: "2026-04-08"}`: a stable release by its date; `current`: the software of the shell k4opt is started in. Default: `current`, or `{key4hep: nightly}` with a `container`. Key4hep's own setup is given the choice, and says if there is no such build. |
+| `container` | The command that runs a program in your container, as you would type it before the program: `apptainer exec -B /cvmfs /images/el9.sif`, `shifter --image=cmssw/cms:rhel9 --module=cvmfs`, or a script of yours. A string or a list of words. It is run as it is written, without a shell: no `$VARIABLE` or `~`, write paths out. |
+
+A profile names its software either with `software` or with `environment` (the commands that set
+it up), never both.
+
 ## Local profiles
 
 | Key | Meaning |
 | --- | --- |
 | `backend: local` | Tasks run on this machine. |
 | `workers` | A number, `auto` or `inline`, as `--workers`. `--workers` overrides it. |
+| `software`, `container` | As above: the tasks run on that build, in that container. |
+| `environment` | Shell commands that set up the software, as for a batch profile: an alternative to `software` for software of your own. |
 
 ## Batch profiles
 
