@@ -444,14 +444,21 @@ class StudyTicket:
                 self._seen, made, self._warned = stamp, True, False  # its own end, said anew
             elif now - self._made >= RENEW:
                 made = _renewed(self.cache) if self.cache is not None else _renewed_own()
-            self._said_end()
+            self._said_end(made)
         if made:
             self._made = now
             _tokens()
         return made
 
-    def _said_end(self) -> None:
+    def _said_end(self, made: bool) -> None:
+        """Warn once, a day before the ticket can be kept valid no more; looked at again only
+        for a ticket made new (a ticket renewed in a keyring after the user's kinit may end
+        later than the one warned of)."""
+        if self._warned and not made:
+            return
         left = seconds_left(None if self.cache is None else f"FILE:{self.cache}")
+        if left is not None and left >= 86400:
+            self._warned = False
         if left is not None and left < 86400 and not self._warned:
             self._warned = True
             when = time.strftime("%d %b %H:%M", time.localtime(time.time() + left))
@@ -515,6 +522,8 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
     principal, source = _listed()
     if principal is None:  # no Kerberos here, or no ticket ever made
         return None
+    if source is not None and _valid(source):  # an AFS token first: the keys may be on AFS
+        _tokens()
     key: Path | None = _key_of(principal) if _key_of(principal).is_file() else None
     why = _private(caches())
     if why is not None:

@@ -309,6 +309,11 @@ def test_the_users_new_ticket_is_taken_and_the_end_is_said(
     krb["user"].write_text(json.dumps({**_ticket(), "renew": time.time() + 7200}))
     assert ticket.refreshed(now=ticket._made + 60)
     assert len(warned) == 2
+    # said: the minutes that follow, with nothing made new, ask klist nothing more
+    before = [call for call in _calls(krb) if call[0] == "klist"]
+    assert not ticket.refreshed(now=ticket._made + 60)
+    after = [call for call in _calls(krb) if call[0] == "klist"]
+    assert len(after) == len(before)
 
 
 def test_a_key_refused_while_the_study_runs_is_said_and_renewal_goes_on(
