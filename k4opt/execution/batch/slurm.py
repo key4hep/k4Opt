@@ -309,7 +309,17 @@ def version(text: str) -> tuple[int, ...] | None:
 
 
 def _user() -> str:
-    """The account this process runs as, which its jobs are submitted as: by its user id."""
+    """The account the jobs are submitted as: that of this process, by its user id; in a
+    container, that of the machine that runs Slurm's commands for it, which may name the same id
+    otherwise (a container has its own account database), and is the one Slurm knows."""
+    relay = _relay.current()
+    if relay is not None:
+        return str(relay.ask("slurm", {"whoami": True}, 60.0)["user"])
+    return _own_user()
+
+
+def _own_user() -> str:
+    """The account this process runs as, by its user id."""
     return pwd.getpwuid(os.getuid()).pw_name
 
 
@@ -644,22 +654,21 @@ class SlurmJobs:
         """Raise :class:`~k4opt.execution.RunError` if Slurm would refuse the jobs of a session
         (``sbatch --test-only``, which submits nothing): an account, partition, QoS or
         constraint it does not know, or a run time or memory beyond what they allow."""
-        import tempfile
-
         tags = JobTags("check", "check", "check", "check")
         request = JobRequest(tags, ("/bin/true",), Path("/dev/null"), 1, memory)
-        with tempfile.NamedTemporaryFile("w", prefix="k4opt-slurm-", suffix=".sh") as script:
-            script.write(JOB_SCRIPT)
-            script.flush()
-            code, _, err = self._run(
-                "sbatch",
-                [
-                    *self.options(request, test=True),
-                    f"--export={self._export_mode()}",
-                    script.name,
-                    "/bin/true",
-                ],
-            )
+        try:  # the jobs' own script, in their shared directory: what Slurm reads, wherever it runs
+            script = self._script()
+        except OSError as exc:
+            raise RunError(f"{self.settings.directory} cannot be written: {exc}") from None
+        code, _, err = self._run(
+            "sbatch",
+            [
+                *self.options(request, test=True),
+                f"--export={self._export_mode()}",
+                str(script),
+                "/bin/true",
+            ],
+        )
         if code != 0:
             raise RunError(
                 f"Slurm would not take a job of this profile: {_last(err, code)}; check its "
@@ -1178,6 +1187,8 @@ def answer(asked: Mapping[str, Any], allowed: Collection[str | None]) -> dict[st
     alone, never an environment or a path to run. Found, given its environment and run as a
     command of a manager here is (:func:`command_path`, :func:`command_environment`,
     :func:`run_command`)."""
+    if asked.get("whoami") is True:
+        return {"user": _own_user()}
     program, args, named = asked.get("program"), asked.get("args"), asked.get("commands")
     timeout = asked.get("timeout")
     if program not in COMMANDS:
@@ -1188,7 +1199,12 @@ def answer(asked: Mapping[str, Any], allowed: Collection[str | None]) -> dict[st
         return {"error": f"the arguments of {program} are no list of words"}
     if named not in allowed:
         return {"error": f"{named} is no Slurm that the profile or the study named"}
-    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not 0 < timeout <= 3600:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int | float)
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
         return {"error": f"{timeout!r} is no time a command of Slurm may take"}
     try:
         path = command_path(program, named)

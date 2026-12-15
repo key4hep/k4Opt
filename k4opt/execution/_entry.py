@@ -463,10 +463,11 @@ def commands_of(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str 
     return {None, *(str(each) for each in named if each is not None)}
 
 
-def try_container(command: str) -> None:
+def try_container(command: str) -> str | None:
     """Run k4opt on Key4hep's nightly in the container ``command`` starts, as a study on a profile
     that names it would, and end at once: what ``setup.sh --container`` shows. Raises
-    :class:`RunError` or :class:`ProfileError` saying what would keep a study from running."""
+    :class:`RunError` or :class:`ProfileError` saying what would keep a study from running; what
+    keeps only Slurm jobs from running in it (:func:`check_relay`) is returned, to be said."""
     from k4opt.execution._restart import PYTHON
 
     container = resolved_container(container_words(command, "--container"))
@@ -480,6 +481,49 @@ def try_container(command: str) -> None:
     )
     if done.returncode != 0:
         raise RunError("Key4hep's nightly cannot run k4opt in that container (see above)")
+    try:
+        check_relay(container, recipe, directory)
+    except RunError as exc:
+        return str(exc)
+    return None
+
+
+RELAY_CHECK = (
+    "import os, socket\n"
+    "s = socket.socket(fileno=int(os.environ['K4OPT_RELAY']))\n"
+    "s.sendall(b'k4opt-relay\\n')\n"
+)
+
+
+def check_relay(container: Sequence[str], recipe: Path, directory: Path) -> None:
+    """Raise :class:`RunError` unless a socket this process passes reaches the software's Python
+    in ``container``, through the launcher and ``recipe``, as the relay a k4opt there submits
+    batch jobs through (:mod:`k4opt.execution.batch._relay`)."""
+    from k4opt.execution._restart import ENV, PYTHON
+
+    here, there = socket.socketpair()
+    with here, there:
+        inner = [ENV, f"{RELAY}={there.fileno()}", PYTHON, "-c", RELAY_CHECK]
+        process = subprocess.Popen(
+            [*container, *launcher(recipe, directory, inner)],
+            pass_fds=(there.fileno(),),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        there.close()
+        here.settimeout(START_WAIT)
+        said = b""
+        with contextlib.suppress(OSError):
+            while not said.endswith(b"\n") and (chunk := here.recv(64)):
+                said += chunk
+        _, errors = process.communicate()
+    if said != b"k4opt-relay\n":
+        why = errors.decode(errors="replace").strip().splitlines()[-3:]
+        raise RunError(
+            "the container does not pass on what k4opt gives it to reach the batch system (an "
+            "inherited socket): Slurm jobs cannot be submitted from it, studies on this machine "
+            "can" + (f"\n{chr(10).join(why)}" if why else "")
+        )
 
 
 # --- the k4opt that entered

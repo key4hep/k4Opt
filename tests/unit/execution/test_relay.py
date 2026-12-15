@@ -22,6 +22,7 @@ import pytest
 from k4opt.execution import _entry, _restart
 from k4opt.execution.batch import Batch, JobState, SchedulerError, _mounts, _relay, slurm
 from k4opt.execution.batch.slurm import SlurmJobs, SlurmSettings
+from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile
 from k4opt.software.identity import compared_variables
 from tests.support import stack
@@ -31,8 +32,11 @@ from tests.support.problems import evaluated
 from tests.support.stack import eventually
 from tests.unit.execution.test_batch import OWNER, local, mini_k4geo, problem, sessions
 from tests.unit.execution.test_parallel import RADIUS, probe, verified
+from tests.unit.execution.test_slurm import OWNER as SLURM_OWNER
 from tests.unit.execution.test_slurm import ended, request
 from tests.unit.execution.test_slurm_batch import on_slurm
+
+REPO = Path(__file__).resolve().parents[3]
 
 __all__ = ["mini_k4geo", "problem", "sessions"]  # the fixtures of the batch backend's tests
 
@@ -79,11 +83,14 @@ def test_a_manager_in_a_container_runs_slurm_on_the_host_as_it_runs_it_there(
     _, ran = relayed
     jobs = manager(fake, tmp_path)
     jobs.reachable()
-    job = jobs.submit(request("a1"))
-    assert ended(jobs, job).exit_code == 0
-    assert [info.id for info in jobs.find(OWNER)] == []  # ended: no live job of it is left
+    job = jobs.submit(request("a1", ("/bin/sh", "-c", "sleep 30")))
+    assert [info.id for info in jobs.find(SLURM_OWNER)] == [job]  # live, found through the relay
+    jobs.remove([job])
+    assert ended(jobs, job).state is JobState.REMOVED
+    other = jobs.submit(request("a2"))
+    assert ended(jobs, other).exit_code == 0
     assert {"sbatch", "squeue", "sacct"} <= set(ran)
-    (submitted,) = [call for call in fake.calls("sbatch") if "--parsable" in call["args"]]
+    submitted, _ = [call for call in fake.calls("sbatch") if "--parsable" in call["args"]]
     assert "--export=NIL" in submitted["args"]
     # what Slurm's commands are given is built on the host, as it is there: no credential, nothing
     # of SBATCH_ or SLURM_ but what k4opt sets
@@ -98,7 +105,7 @@ def test_a_manager_in_a_container_runs_slurm_on_the_host_as_it_runs_it_there(
         ({"program": "rm", "args": ["-rf", "/"]}, "none of Slurm's commands"),
         ({"program": "sbatch", "args": "--wrap=id"}, "no list of words"),
         ({"program": "sbatch", "args": [], "commands": "/elsewhere/bin"}, "no Slurm that"),
-        ({"program": "squeue", "args": [], "timeout": 10**9}, "no time a command"),
+        ({"program": "squeue", "args": [], "timeout": -1}, "no time a command"),
     ],
 )
 def test_the_host_runs_no_other_command_and_no_other_slurm(
@@ -120,7 +127,7 @@ def test_a_relay_that_is_gone_is_a_scheduler_that_does_not_answer_and_is_asked_n
     jobs = manager(fake, tmp_path)
     here.close()
     with pytest.raises(SchedulerError, match="lost the connection"):
-        jobs.find(OWNER)
+        jobs.find(SLURM_OWNER)
     with pytest.raises(SchedulerError, match="lost the connection"):
         jobs.submit(request("a1"))
     assert fake.calls("sbatch") == []
@@ -135,7 +142,7 @@ def test_a_submission_whose_answer_was_lost_is_uncertain_and_its_job_found(
 
     def submits_then_goes(asked: Mapping[str, Any]) -> dict[str, Any]:
         said = slurm.answer(asked, allowed)
-        if asked["program"] == "sbatch" and "--parsable" in asked["args"]:
+        if asked.get("program") == "sbatch" and "--parsable" in asked["args"]:
             here.shutdown(socket.SHUT_RDWR)
         return said
 
@@ -145,9 +152,9 @@ def test_a_submission_whose_answer_was_lost_is_uncertain_and_its_job_found(
     with pytest.raises(SchedulerError, match="a submission under way may have been made"):
         jobs.submit(request("a1"))
     (made,) = fake.jobs.all()
-    direct = manager(fake, tmp_path)  # as the backend looks for it: by its tags, never again
     monkeypatch.setattr(_relay, "_CURRENT", [None])
-    assert [info.id for info in direct.find(OWNER, "a1")] in ([made.id], [])
+    direct = manager(fake, tmp_path)  # as the backend looks for it: by its tags, never again
+    assert [info.id for info in direct.find(SLURM_OWNER, "a1")] in ([made.id], [])
     assert len(fake.jobs.all()) == 1
 
 
@@ -313,3 +320,98 @@ def test_a_k4opt_in_a_container_stops_once_the_host_is_gone(tmp_path: Path) -> N
     assert inside.wait(timeout=10) == 0
     inside.stdout.close()
     assert stopped.exists()
+
+
+# --- what the review of #224 found
+
+
+def test_the_relay_s_commands_keep_their_exit_status_while_the_container_is_supervised(
+    tmp_path: Path,
+) -> None:
+    """The host adopts what the container leaves, through a reaper of its own: never the status
+    of the commands it runs for the container (an squeue that failed read as one that found no
+    job)."""
+    code = textwrap.dedent("""\
+        import sys, threading, time
+        from k4opt.execution._supervise import supervise
+        from k4opt.execution.batch.slurm import run_command
+        got = []
+        def relay():
+            time.sleep(0.3)
+            for _ in range(12):  # each closes its output first: both would wait for it
+                command = ["-c", "exec >&- 2>&-; sleep 0.13; exit 17"]
+                got.append(run_command("squeue", "/bin/sh", command, {"PATH": "/bin"}, 10)[0])
+        threading.Thread(target=relay, daemon=True).start()
+        status = supervise(["/bin/sh", "-c", "sleep 4"], sys.stderr)
+        print(status, sorted(set(got)), len(got))
+        """)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    done = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60
+    )
+    assert done.stdout.split(maxsplit=1) == ["0", "[17] 12\n"], done.stderr
+
+
+def test_jobs_are_looked_for_as_the_account_slurm_knows_on_the_host(
+    tmp_path: Path,
+    fake: FakeSlurm,
+    relayed: tuple[socket.socket, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A container has its own account database: the same user id may name another account."""
+    real = slurm._own_user
+
+    def own_user() -> str:
+        if threading.current_thread().name != "k4opt-relay":
+            return "the-container-s-name"
+        return real()
+
+    monkeypatch.setattr(slurm, "_own_user", own_user)
+    jobs = manager(fake, tmp_path)
+    assert jobs.where["user"] == fake.user
+    job = jobs.submit(request("a1", ("/bin/sh", "-c", "sleep 30")))
+    assert [info.id for info in jobs.find(SLURM_OWNER)] == [job]
+    jobs.remove([job])
+
+
+def test_what_slurm_checks_before_submitting_it_reads_where_its_jobs_are(
+    tmp_path: Path, fake: FakeSlurm, relayed: tuple[socket.socket, list[str]]
+) -> None:
+    """Not in this process's /tmp, which a container may have of its own."""
+    jobs = manager(fake, tmp_path)
+    jobs.admits(4 * 10**9)
+    (checked,) = [call for call in fake.calls("sbatch") if "--test-only" in call["args"]]
+    script = next(arg for arg in checked["args"] if arg.endswith(".sh"))
+    assert Path(script).parent == tmp_path / "ops"
+
+
+def _container(tmp_path: Path, body: str) -> tuple[str, ...]:
+    runtime = tmp_path / "runtime"
+    runtime.write_text(f"#!{sys.executable}\nimport os, sys\n{body}\n")
+    runtime.chmod(0o755)
+    return (str(runtime),)
+
+
+def test_a_container_that_drops_what_k4opt_passes_is_said_before_any_slurm_study(
+    tmp_path: Path,
+) -> None:
+    """``setup.sh --container`` runs it: the relay's socket through the launcher and the recipe."""
+    from k4opt.software.recipe import Recipe
+
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "python").symlink_to(sys.executable)
+    recipe = Recipe(
+        (
+            f"export PATH={bin_}:$PATH",
+            f"export LD_LIBRARY_PATH={os.environ.get('LD_LIBRARY_PATH', '')}",
+        )
+    ).write(tmp_path / "entry")
+    keeps = _container(tmp_path, "os.execv(sys.argv[1], sys.argv[1:])")
+    _entry.check_relay(keeps, recipe, tmp_path)
+    drops = _container(
+        tmp_path,
+        "os.closerange(3, 1024)\nos.execv(sys.argv[1], sys.argv[1:])",
+    )
+    with pytest.raises(RunError, match="does not pass on what k4opt gives it"):
+        _entry.check_relay(drops, recipe, tmp_path)

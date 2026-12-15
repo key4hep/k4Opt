@@ -3,9 +3,15 @@ starts (:mod:`k4opt.execution._entry`: the command of a container, which may be 
 user's that starts the container's runtime and waits for it).
 
 Told to stop, such a script may end at once and leave what it started running: a study that goes
-on, holding its lock, after its terminal says it ended. So this process adopts what the command
+on, holding its lock, after its terminal says it ended. So what runs the command adopts what it
 leaves behind (Linux's *child subreaper*: an orphan below it becomes its child, whatever its
 process group or session), and ends only once none of it is left.
+
+That is a process of its own, this file run as a script (the *reaper*), with nothing of k4opt:
+an adopted orphan is waited for by whoever adopted it, and a process that does anything else
+would wait for its other children too (the commands of the batch system it runs for the
+container: :mod:`k4opt.execution.batch._relay`), and take their exit status before they could.
+The reaper has no other child than the command and what it leaves.
 """
 
 from __future__ import annotations
@@ -37,6 +43,9 @@ KILL_WAIT = 10.0
 _TICK = 0.1
 
 
+HANDLED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
 def supervise(
     command: Sequence[str],
     err: TextIO,
@@ -44,7 +53,8 @@ def supervise(
     settle: float = SETTLE,
     given: socket.socket | None = None,
 ) -> int:
-    """Run ``command`` to its end: its exit status (``128 + N`` for a signal ``N``).
+    """Run ``command`` to its end, through the reaper: its exit status (``128 + N`` for a signal
+    ``N``).
 
     It shares this process's group, so that a terminal's Ctrl-C reaches it as it reaches any
     command. A ``SIGTERM`` or ``SIGHUP`` sent to this process alone is passed on to it once.
@@ -54,24 +64,49 @@ def supervise(
     command that ended by itself leaves is its own. No signal is ignored here: what the command
     inherits is never told to ignore one. ``given`` is a socket the command inherits, closed here
     once it started: its other end then sees it gone when the command is."""
-    others = set(_children())
-    _adopt_orphans(True)
-    if given is None:
-        child = subprocess.Popen(list(command))
-    else:
-        with given:
-            child = subprocess.Popen(list(command), pass_fds=(given.fileno(),))
+    import sys
+
+    fds = () if given is None else (given.fileno(),)
+    reaper = [sys.executable, "-I", "-S", __file__, str(wait), str(settle)]
+    reaper += [",".join(map(str, fds)), "--", *command]
     asked: list[int] = []
-    handled = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    before = {
-        signum: signal.signal(signum, lambda signum, _: asked.append(signum)) for signum in handled
-    }
+
+    def passed(signum: int, frame: object) -> None:
+        asked.append(signum)
+        if signum != signal.SIGINT:  # a terminal's Ctrl-C reached the reaper already
+            with contextlib.suppress(ProcessLookupError):
+                child.send_signal(signum)
+
+    before = {signum: signal.signal(signum, passed) for signum in HANDLED}
     try:
-        return _ended(child, asked, others, err, wait, settle)
+        child = subprocess.Popen(reaper, pass_fds=fds)
+        if given is not None:
+            given.close()
+        while True:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                return _status(child.wait(timeout=_TICK))
     finally:
         for signum, handler in before.items():
             signal.signal(signum, handler)
-        _adopt_orphans(False)
+
+
+def _status(code: int) -> int:
+    return 128 - code if code < 0 else code
+
+
+def _reap(
+    command: Sequence[str], fds: Sequence[int], err: TextIO, wait: float, settle: float
+) -> int:
+    """What the reaper does: run ``command`` (which inherits ``fds``), adopt what it leaves, and
+    end once none of what must not outlive it is left."""
+    _adopt_orphans(True)
+    asked: list[int] = []
+    for signum in HANDLED:
+        signal.signal(signum, lambda signum, _: asked.append(signum))
+    child = subprocess.Popen(list(command), pass_fds=tuple(fds))
+    for descriptor in fds:
+        os.close(descriptor)
+    return _ended(child, asked, set(), err, wait, settle)
 
 
 def _ended(
@@ -106,7 +141,7 @@ def _ended(
                 return status  # by itself
             roots = _reaped(set(_children()) - others)
             if not roots:
-                return 128 - status if status < 0 else status
+                return _status(status)
         if asked and not passed:
             passed = True
             if asked[0] != signal.SIGINT:  # a terminal's Ctrl-C reached the command already
@@ -122,7 +157,7 @@ def _ended(
                 status = -signal.SIGKILL if status is None else status
                 left = ", ".join(str(pid) for pid in sorted(roots))
                 _say(f"processes of the container are left, which do not end: {left}", err)
-                return 128 - status if status < 0 else status
+                return _status(status)
         elif stopping is not None or len(asked) > 1 or settled:
             if stopping is None:
                 stopping = now
@@ -205,3 +240,11 @@ def _reaped(adopted: set[int]) -> set[int]:
         except ChildProcessError:
             pass
     return running
+
+
+if __name__ == "__main__":  # the reaper: WAIT SETTLE FDS -- COMMAND...
+    import sys
+
+    wait_, settle_, given_ = sys.argv[1:4]
+    fds_ = [int(each) for each in given_.split(",") if each]
+    sys.exit(_reap(sys.argv[5:], fds_, sys.stderr, float(wait_), float(settle_)))

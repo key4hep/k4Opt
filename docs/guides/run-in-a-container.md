@@ -85,6 +85,7 @@ node, and k4opt, started on the login node, submits them with the login node's S
 ```yaml
     hpc:
       backend: slurm
+      jobs: 20
       container: apptainer exec -B /cvmfs /path/to/el9.sif
       slurm: {account: myproject, partition: cpu}
 ```
