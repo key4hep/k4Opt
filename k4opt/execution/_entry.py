@@ -547,21 +547,25 @@ def check_relay(container: Sequence[str], recipe: Path, directory: Path) -> None
                 if not chunk:
                     break
                 said += chunk
+        late = False
         try:
             process.wait(timeout=max(deadline - time.monotonic(), 0.001))
         except subprocess.TimeoutExpired:
+            late = True
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()
-            if said != b"k4opt-relay\n":
-                said = b"timeout"
         errors.seek(0)
         stderr = errors.read()
-    if said != b"k4opt-relay\n":
-        late = said == b"timeout"
-        why = stderr.decode(errors="replace").strip().splitlines()[-3:]
-        if late:
-            why = [f"it did not answer within {START_WAIT / 60:g} min", *why]
+    said_last = stderr.decode(errors="replace").strip().splitlines()[-3:]
+    why: list[str] | None = said_last
+    if late:
+        why = [f"it did not end within {START_WAIT / 60:g} min", *said_last]
+    elif process.returncode != 0:
+        why = [f"it ended with status {process.returncode}", *said_last]
+    elif said == b"k4opt-relay\n":
+        why = None
+    if why is not None:  # a socket that arrived, in a container that then failed, is no pass
         raise RunError(
             "the container does not pass on what k4opt gives it to reach the batch system (an "
             "inherited socket): Slurm jobs cannot be submitted from it, studies on this machine "

@@ -442,9 +442,22 @@ def test_the_check_of_the_relay_neither_hangs_on_what_a_container_says_nor_on_on
     monkeypatch.setattr(_entry, "START_WAIT", 1.0)
     stuck = _container(tmp_path, "import time\ntime.sleep(60)")
     started = time.monotonic()
-    with pytest.raises(RunError, match="did not answer within"):
+    with pytest.raises(RunError, match="did not end within"):
         _entry.check_relay(stuck, recipe, tmp_path)
     assert time.monotonic() - started < 15
+    # the socket arrived, but the container then failed, or did not end: no pass either
+    run = (
+        "pid = os.fork()\n"
+        "if pid == 0:\n"
+        "    os.execv(sys.argv[1], sys.argv[1:])\n"
+        "os.waitpid(pid, 0)\n"
+    )
+    failed = _container(tmp_path, run + "sys.exit(3)")
+    with pytest.raises(RunError, match="ended with status 3"):
+        _entry.check_relay(failed, recipe, tmp_path)
+    lingers = _container(tmp_path, run + "import time\ntime.sleep(60)")
+    with pytest.raises(RunError, match="did not end within"):
+        _entry.check_relay(lingers, recipe, tmp_path)
 
 
 def test_a_signal_while_the_reaper_starts_reaches_the_container(tmp_path: Path) -> None:
