@@ -246,6 +246,46 @@ _PROBE = (
 )
 
 
+CANDIDATES = ("{k4opt}", "{path}", "/usr/bin/python3")
+"""Where the Python with HTCondor's bindings is looked for, in order, when a profile names none:
+the one that runs k4opt, the first ``python3`` on ``PATH``, and the system's (CERN installs the
+bindings as the system's packages)."""
+
+_BINDINGS: list[str | None] = []
+
+
+def bindings_python() -> str | None:
+    """The Python of this machine that has HTCondor's bindings (``htcondor2``): the first of
+    :data:`CANDIDATES` that does, by its absolute path; ``None`` if none does. Looked for once.
+    One whose bindings cannot read HTCondor's configuration (no Kerberos ticket) is the one, which
+    :func:`check_submitter` then says what is wrong with."""
+    if not _BINDINGS:
+        found = None
+        for candidate in candidates():
+            try:
+                done = subprocess.run(
+                    [candidate, "-I", "-c", _PROBE],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if done.returncode != 3:  # 3: no bindings
+                found = candidate
+                break
+        _BINDINGS.append(found)
+    return _BINDINGS[0]
+
+
+def candidates() -> list[str]:
+    """:data:`CANDIDATES` as they are on this machine, each once."""
+    named = {"{k4opt}": sys.executable, "{path}": shutil.which("python3") or ""}
+    found = [os.path.abspath(named.get(each, each)) for each in CANDIDATES if named.get(each, each)]
+    return list(dict.fromkeys(found))
+
+
 def check_submitter(python: str) -> None:
     """Raise :class:`RunError` unless HTCondor can be used from here with ``python``: asked
     before anything else is, since nothing can be submitted otherwise. Says which it is: no

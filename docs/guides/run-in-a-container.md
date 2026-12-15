@@ -10,10 +10,10 @@ The same profile works on any machine with a container runtime: Apptainer (Singu
 Shifter, podman-hpc, or a script of your own that runs a program in your container.
 
 !!! note "Status"
-    Studies on this machine (`backend: local`) and Slurm jobs run in a container. HTCondor jobs
-    in a container are not supported yet: a profile that asks for both is refused before
-    anything starts. This has been run with Apptainer. Shifter and podman-hpc have not been tried
-    yet: the check that `--container` makes below says whether yours works.
+    Studies on this machine (`backend: local`), Slurm jobs and HTCondor jobs run in a container.
+    This has been run with Apptainer, for studies on this machine and Slurm jobs. HTCondor jobs
+    in a container have not been run on a real pool yet, nor have Shifter and podman-hpc: the
+    check that `--container` makes below says whether your runtime works.
 
 ## Set k4opt up on the machine
 
@@ -100,6 +100,26 @@ nothing of Slurm has to be inside the container.
 - Keep the k4opt on the login node running for the whole study, as for any Slurm study: inside
   `tmux`. If it is stopped, the study stops, as with Ctrl-C. If it is killed, the k4opt in the
   container stops by itself within about a minute, and `--resume` removes the jobs left behind.
+
+## Run HTCondor jobs in a container
+
+An HTCondor profile takes `container:` as a Slurm one does, and works the same way: the k4opt
+started on the submit node runs HTCondor's client there for the one in the container.
+
+```yaml
+    condor-el9:
+      backend: htcondor
+      jobs: 50
+      container: apptainer exec -B /cvmfs,/eos,/afs /path/to/el9.sif
+      htcondor: {flavour: workday, submit: {requirements: 'HasSingularity'}}
+```
+
+- The jobs ask HTCondor for a machine of the same architecture only: the container brings its
+  own system. Say what else a machine needs to run your container in `htcondor.submit`'s
+  `requirements` (the attribute your site advertises for it); the first job checks a machine
+  before the study's.
+- A job that reads EOS or AFS is given your Kerberos credential as before; the container must
+  see the job's working directory, where HTCondor puts it (Apptainer mounts it by default).
 
 ## Choose the Key4hep build
 

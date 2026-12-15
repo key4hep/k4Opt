@@ -88,7 +88,7 @@ HTCondor profile, `slurm:` on a Slurm profile, and refused on any other.
 | `htcondor.flavour` | How long a job may run, as a CERN job flavour: `espresso` (20 min), `microcentury` (1 h), `longlunch` (2 h), `workday` (8 h), `tomorrow` (1 day), `testmatch` (3 days), `nextweek` (1 week). |
 | `htcondor.max_runtime` | Seconds a job may run, instead of a flavour. |
 | `htcondor.schedd`, `htcondor.pool` | The scheduler and collector to use. Default: the machine's own. |
-| `htcondor.python` | The Python that has HTCondor's bindings (`htcondor2`). Default `/usr/bin/python3`. |
+| `htcondor.python` | The Python that has HTCondor's bindings (`htcondor2`). Left out: the first that has them of the Python running k4opt, `python3` on your `PATH`, and `/usr/bin/python3` (at CERN, the system's). |
 | `htcondor.timeout` | Seconds one call to the scheduler may take. Default 60. |
 | `htcondor.credential` | Whether each job is given your Kerberos credential (for AFS and EOS). Default `true`. |
 | `htcondor.submit` | Further submit commands of your site: custom attributes (`+Name` or `MY.Name`), `accounting_group`, `accounting_group_user`, `requirements`. What a job runs, its files, transfers, retries and limits are set by k4opt and cannot be changed here. |

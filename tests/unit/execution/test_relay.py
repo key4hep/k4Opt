@@ -681,3 +681,95 @@ def test_a_container_being_checked_is_stopped_with_the_check(
         signal.signal(signal.SIGALRM, before)
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
+
+
+# --- HTCondor in a container
+
+
+def _python(tmp_path: Path, name: str, status: int) -> str:
+    path = tmp_path / name
+    path.write_text(f"#!/bin/sh\nexit {status}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_the_python_with_htcondor_s_bindings_is_found_on_the_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not assumed to be the system's: the first of k4opt's own, the first on PATH and the
+    system's that has them (exit 3: none), once."""
+    from k4opt.execution import _placement
+
+    without, with_ = _python(tmp_path, "without", 3), _python(tmp_path, "with", 0)
+    monkeypatch.setattr(_placement, "_BINDINGS", [])
+    monkeypatch.setattr(_placement, "candidates", lambda: [without, with_])
+    assert _placement.bindings_python() == with_
+    monkeypatch.setattr(_placement, "candidates", lambda: [without])
+    assert _placement.bindings_python() == with_  # looked for once
+    monkeypatch.setattr(_placement, "_BINDINGS", [])
+    assert _placement.bindings_python() is None
+    # one whose bindings cannot read the configuration is the one: its check says why
+    unconfigured = _python(tmp_path, "unconfigured", 1)
+    monkeypatch.setattr(_placement, "_BINDINGS", [])
+    monkeypatch.setattr(_placement, "candidates", lambda: [without, unconfigured])
+    assert _placement.bindings_python() == unconfigured
+
+
+def test_a_machine_without_htcondor_s_bindings_says_what_to_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _placement
+    from k4opt.execution.batch import htcondor
+
+    monkeypatch.setattr(_placement, "_BINDINGS", [None])
+    with pytest.raises(RunError, match=r"name the Python that has them in a profile"):
+        htcondor._check({}, None, None)
+
+
+def test_the_htcondor_helper_of_a_k4opt_in_a_container_runs_on_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a Python the host found, which the manager in the container learns and records."""
+    from k4opt.execution import _placement
+    from k4opt.execution.batch import htcondor
+    from k4opt.execution.batch.htcondor import HTCondorJobs, HTCondorSettings
+
+    helper = tmp_path / "helper-python"
+    helper.write_text(
+        "#!/bin/bash\n"
+        'echo \'{"ok": {"schedd": "bigbird99"}}\'\n'
+        'while read line; do echo "{\\"ok\\": [\\"$(id -un)\\"]}"; done\n'
+    )
+    helper.chmod(0o755)
+    monkeypatch.setattr(_placement, "_BINDINGS", [str(helper)])
+    here, there = socket.socketpair()
+    _relay.serve(here, {"htcondor": lambda asked: htcondor.answer(asked, {None}, tmp_path)})
+    monkeypatch.setattr(_relay, "_CURRENT", [_relay.Relay(there)])
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "inside"))
+    assert "python" not in jobs.where  # not looked for in the container
+    assert jobs._call("query", {}) == [os.environ.get("USER") or jobs._user]
+    assert jobs.where["python"] == str(helper)
+    assert jobs.where["schedd"] == "bigbird99"
+    refused = HTCondorJobs(HTCondorSettings(tmp_path / "inside", python="/elsewhere/python"))
+    with pytest.raises(SchedulerError, match="no Python that the profile or the study named"):
+        refused._call("query", {})
+    monkeypatch.setattr(_relay, "_CURRENT", [None])
+    there.close()
+    for kept in htcondor._HELPERS.values():
+        kept.close()
+    htcondor._HELPERS.clear()
+
+
+def test_htcondor_jobs_in_a_container_ask_for_the_architecture_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The container brings its system: the machine's major version is no longer the jobs'."""
+    from k4opt.execution.batch import htcondor
+
+    monkeypatch.setattr(_relay, "_CURRENT", [None])
+    native = htcondor.platform_requirement()
+    monkeypatch.setattr(_relay, "_CURRENT", [object()])
+    contained = htcondor.platform_requirement()
+    assert contained is not None and "OpSysMajorVer" not in contained
+    assert contained.startswith("(Arch == ")
+    assert native is None or "OpSysMajorVer" in native

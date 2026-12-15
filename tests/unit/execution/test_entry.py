@@ -214,10 +214,12 @@ def test_the_recipe_is_the_study_s_own_on_resume(
     assert _entry.recipe_of(own, None) == ("source /mine/setup.sh",)
 
 
-def test_htcondor_jobs_in_a_container_are_refused_before_anything_starts(tmp_path: Path) -> None:
-    profile = Profile("p", "htcondor", container=("apptainer",), software=Key4hep("nightly"))
-    with pytest.raises(ProfileError, match="cannot reach htcondor yet"):
-        _entry.enter(profile, argparse.Namespace(), [], sys.stderr)
+def test_both_batch_systems_are_reached_from_a_container(tmp_path: Path) -> None:
+    for kind in ("htcondor", "slurm"):
+        profile = Profile("p", kind, container=("apptainer",), software=Key4hep("nightly"))
+        assert _entry.reached(profile, []) == {kind}
+    local = Profile("p", "local", container=("apptainer",), software=Key4hep("nightly"))
+    assert _entry.reached(local, []) == set()  # no relay for a study on this machine alone
 
 
 def test_the_container_s_program_is_found_here_once(tmp_path: Path) -> None:
@@ -585,7 +587,7 @@ def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
     assert _where.container() == ("/usr/bin/apptainer", "x.sif")
 
 
-def test_a_study_that_may_have_htcondor_jobs_left_is_not_resumed_in_a_container_yet(
+def test_a_study_that_may_have_htcondor_jobs_left_is_resumed_in_a_container_with_a_relay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from k4opt.execution.batch import _schedulers
@@ -598,8 +600,16 @@ def test_a_study_that_may_have_htcondor_jobs_left_is_not_resumed_in_a_container_
     _schedulers.mark(output, {"kind": "htcondor"}, "active", "someone")
     path = written(tmp_path, {"p": {"backend": "local", "container": "sh"}})
     monkeypatch.setenv(PROFILES, str(path))
-    with pytest.raises(ProfileError, match="cannot reach htcondor yet"):
-        placed(_args(study, output=str(output), resume=True), "inline")
+    entered: list[Any] = []
+
+    def enter(profile: Any, args: Any, argv: Any, err: Any, recorded: Any, left: Any) -> None:
+        entered.append(left)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(_entry, "enter", enter)
+    with pytest.raises(SystemExit):
+        placed(_args(study, output=str(output), resume=True, command="optimize"), "inline")
+    assert entered == [[{"kind": "htcondor"}]]  # the relay removes them, through the host
 
 
 # --- a container that cannot run what k4opt starts in it, and a build that is not there

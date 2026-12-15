@@ -53,7 +53,7 @@ from k4opt.execution import _placement
 from k4opt.execution._placement import profile_of, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
-from k4opt.execution.batch import _relay, slurm
+from k4opt.execution.batch import _relay, htcondor, slurm
 from k4opt.execution.batch._relay import RELAY
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
@@ -449,8 +449,18 @@ def enter(
             command = entry_command(
                 entry, container, recipe, directory, cwd, argv, what, there.fileno()
             )
-            allowed = commands_of(profile, left)
-            _relay.serve(here, {"slurm": lambda asked: slurm.answer(asked, allowed)})
+            allowed, pythons, logs = (
+                commands_of(profile, left),
+                pythons_of(profile, left),
+                helper_logs(),
+            )
+            _relay.serve(
+                here,
+                {
+                    "slurm": lambda asked: slurm.answer(asked, allowed),
+                    "htcondor": lambda asked: htcondor.answer(asked, pythons, logs),
+                },
+            )
             _placement.keep_credentials(
                 lambda message: print(f"k4opt: warning: {message}", file=err)
             )
@@ -459,7 +469,7 @@ def enter(
         _removed(entry)  # read and removed by now, unless it never got there
 
 
-RELAYED = ("slurm",)
+RELAYED = ("slurm", "htcondor")
 """The batch systems whose commands a k4opt in a container reaches through a relay."""
 
 
@@ -506,6 +516,23 @@ def commands_of(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str 
     named = {(profile.settings or {}).get("commands") if profile.backend == "slurm" else None}
     named |= {where.get("commands") for where in left if where.get("kind") == "slurm"}
     return {None, *(str(each) for each in named if each is not None)}
+
+
+def pythons_of(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str | None]:
+    """The Pythons the relay may run HTCondor's helper with: the profile's (``None``: the one
+    found on this machine), and those the schedds its study left jobs on were reached with."""
+    named: set[str | None] = set()
+    if profile.backend == "htcondor":
+        python = (profile.settings or {}).get("python")
+        named.add(None if python is None else str(python))
+    named |= {where.get("python") for where in left if where.get("kind") == "htcondor"}
+    return named
+
+
+def helper_logs() -> Path:
+    """Where the helpers the relay runs here write their logs: this machine's own place for
+    them, whatever the k4opt in the container names (a home of its own)."""
+    return Path(os.path.expanduser("~/.cache/k4opt/htcondor"))
 
 
 def try_container(command: str) -> str | None:
