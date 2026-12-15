@@ -45,6 +45,7 @@ from k4opt.execution.profiles import (
     load_profiles,
     profile_from_entry,
 )
+from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import compared_variables
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
 
@@ -283,6 +284,9 @@ def test_what_the_host_gave_is_taken_once_and_never_compared(tmp_path: Path) -> 
     with pytest.raises(RunError, match="start both from the same checkout"):
         _entry.taken(given(json.dumps({**told, "protocol": 99})))
     with pytest.raises(RunError, match="cannot be read"):
+        _entry.taken(given('{"another": "program\'s file"}'))
+    assert file.exists()  # removed only once it proved to be what a k4opt wrote
+    with pytest.raises(RunError, match="cannot be read"):
         _entry.taken(given("{not json"))
     with pytest.raises(RunError, match="cannot be read"):
         _entry.taken({_entry.ENTRY: str(tmp_path / "not there")})
@@ -480,6 +484,25 @@ def test_what_a_command_leaves_when_it_ends_by_itself_is_its_own(tmp_path: Path)
     while not late.exists() and time.monotonic() < started + 20:
         time.sleep(0.05)
     assert late.exists()
+
+
+def test_orphans_that_ended_do_not_pile_up_while_the_command_runs(tmp_path: Path) -> None:
+    counted = tmp_path / "zombies"
+    # six orphans that end at once, then a look at the zombies of the host, which adopted them
+    command = textwrap.dedent(f"""\
+        for i in 1 2 3 4 5 6; do (sleep 0.1 & ); done
+        sleep 1.5
+        cat /proc/[0-9]*/stat 2> /dev/null | grep -c ") Z $PPID " > '{counted}'
+        exit 4
+        """)
+    code = (
+        "import sys\nfrom k4opt.execution._supervise import supervise\n"
+        "sys.exit(supervise(sys.argv[1:], sys.stderr))"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    host = [sys.executable, "-c", code, "/bin/sh", "-c", command]
+    assert subprocess.run(host, env=env, timeout=60, check=False).returncode == 4
+    assert counted.read_text().strip() == "0"
 
 
 # --- what a study copies and records
@@ -852,3 +875,31 @@ def test_no_command_line_shows_what_a_profile_sets_up(
     assert [mode for mode, _ in seen] == [0o600]
     assert json.loads(seen[0][1])["given"]["environment"] == [line]
     assert not [*(tmp_path / ".k4opt" / "entry").glob("entry-*")]  # removed, read or not
+
+
+@pytest.mark.parametrize("recorded", [None, {"environment": ["true"], "entry": _entry.PROTOCOL}])
+def test_a_profile_with_a_secret_is_refused_before_any_of_it_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: dict[str, Any] | None
+) -> None:
+    """Also on a resume, which runs on the study's recipe, not on the profile's."""
+    secret = "ghp_" + "a1B2c3D4e5" * 4
+    lines = ["true", f"export GITHUB_TOKEN={secret}"]
+    runtime = _runtime(tmp_path, 'exec "$@"')
+    profile = one(tmp_path, {"backend": "local", "container": list(runtime), "environment": lines})
+    output = tmp_path / "runs" / "s"
+    args = _args(tmp_path / "s.yaml", output=str(output))
+    with pytest.raises(SoftwareError, match="looks like a secret"):
+        _entry.enter(profile, args, [], sys.stderr, recorded)
+    written_by_k4opt = [p for p in (tmp_path / "runs").rglob("*") if p.is_file()]
+    assert not [p for p in written_by_k4opt if secret in p.read_text()]
+
+
+def test_a_container_that_is_refused_leaves_nothing_of_the_profile_behind(tmp_path: Path) -> None:
+    broken = _runtime(tmp_path, "exit 1")
+    profile = one(
+        tmp_path, {"backend": "local", "container": list(broken), "environment": ["true"]}
+    )
+    args = _args(tmp_path / "s.yaml", output=str(tmp_path / "runs" / "s"))
+    with pytest.raises(RunError, match="does not start here"):
+        _entry.enter(profile, args, [], sys.stderr)
+    assert not [p for p in (tmp_path / "runs").rglob("*") if p.is_file()]

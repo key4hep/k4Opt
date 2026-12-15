@@ -83,6 +83,7 @@ def _ended(
     passed = False
     while True:
         if status is None:
+            _reap_adopted({child.pid, *others})
             with contextlib.suppress(subprocess.TimeoutExpired):
                 status = child.wait(timeout=_TICK)
         else:
@@ -168,6 +169,18 @@ def _below(roots: Iterable[int]) -> set[int]:
                 found.add(pid)
                 todo.append(pid)
     return found
+
+
+def _reap_adopted(kept: set[int]) -> None:
+    """Wait for the adopted children that ended, as only their parent can: each would stay a
+    zombie for as long as the command runs. Those of ``kept`` are another's to wait for: one
+    that ended is looked at, and left."""
+    with contextlib.suppress(ChildProcessError):
+        while True:
+            ended = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            if ended is None or ended.si_pid in kept:
+                return
+            os.waitpid(ended.si_pid, os.WNOHANG)
 
 
 def _reaped(adopted: set[int]) -> set[int]:

@@ -313,6 +313,9 @@ def enter(
         )
     container = resolved_container(profile.container)
     recipe = recipe_of(profile, recorded)
+    for commands in (recipe, profile.environment):
+        if commands:
+            Recipe(commands)  # refuses one that holds a secret, before any of it is written
     what = label(profile, recorded)
     directory, study = where_written(args), study_identity(args)
     cwd = Path.cwd()
@@ -323,8 +326,6 @@ def enter(
         if not cwd.is_dir():
             raise RunError(f"{cwd}, where the study's software is set up from, is not there")
     writable(directory)
-    entry = write_entry(profile, container, study, directory)
-    command = entry_command(entry, container, recipe, cwd, argv, what)
     style = Style(color(err))
     if container:
         shown = " ".join(shlex.quote(word) for word in profile.container)
@@ -351,9 +352,11 @@ def enter(
         print(style.dim(f"Setting up {what} (profile {profile.name})"), file=err)
     for stream in (sys.stdout, err):
         stream.flush()
-    if not container:
-        os.execv(command[0], command)
+    entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
     try:
+        command = entry_command(entry, container, recipe, cwd, argv, what)
+        if not container:
+            os.execv(command[0], command)
         sys.exit(supervise(command, err))
     finally:
         entry.unlink(missing_ok=True)  # read and removed by now, unless it never got there
@@ -382,18 +385,16 @@ def try_container(command: str) -> None:
 
 
 def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
-    """What the host gave this k4opt, in the file :data:`ENTRY` names, which is removed, as the
-    variable is from ``environ`` (``os.environ`` if ``None``); ``None`` for a k4opt that was not
-    started so. Raises :class:`RunError` for what cannot be read, or another protocol than this
-    k4opt's."""
+    """What the host gave this k4opt, in the file :data:`ENTRY` names, which is removed once it
+    proved to be one, as the variable is from ``environ`` (``os.environ`` if ``None``); ``None``
+    for a k4opt that was not started so. Raises :class:`RunError` for what cannot be read, or
+    another protocol than this k4opt's."""
     environ = os.environ if environ is None else environ
     named = environ.pop(ENTRY, None)
     if named is None:
         return None
     try:
         told = json.loads(Path(named).read_text(encoding="utf-8"))
-        with contextlib.suppress(OSError):  # where it cannot be, the host does
-            os.unlink(named)
         if told["protocol"] != PROTOCOL:
             raise RunError(
                 f"the k4opt that started this one speaks protocol {told['protocol']}, this one "
@@ -406,11 +407,14 @@ def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
             tuple(str(word) for word in told["container"]),
         )
         study = told["study"]
-        return Entry(profile, None if study is None else (str(study[0]), str(study[1])))
+        entry = Entry(profile, None if study is None else (str(study[0]), str(study[1])))
     except (OSError, KeyError, TypeError, ValueError, IndexError) as exc:
         raise RunError(
             f"what the k4opt that started this one gave it cannot be read: {exc!r}"
         ) from None
+    with contextlib.suppress(OSError):  # where it cannot be removed, the host does
+        os.unlink(named)
+    return entry
 
 
 def check_seen(entry: Entry) -> None:
