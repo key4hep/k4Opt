@@ -170,7 +170,7 @@ def placed(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
     if not _where.container():  # its own Kerberos ticket, for as long as it runs
-        _kerberos.keep(err, stdin)
+        _kerberos.keep(err, stdin, ask=entered is None)  # asked on the host, if at all
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:

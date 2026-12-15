@@ -231,6 +231,8 @@ def test_the_key_makes_tickets_for_as_long_as_the_study_runs(
         cache.write_text(json.dumps({**_ticket(renewable=False), "expires": 0}))
         assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
         assert json.loads(cache.read_text())["expires"] > time.time()
+    # made beside the study's ticket and put in its place: nothing else left there
+    assert [path.name for path in krb["caches"].iterdir()] == [cache.name]
     assert not ticket.refreshed(now=ticket._made + 60)  # not due
 
 
@@ -241,7 +243,8 @@ def test_skipped_is_remembered_and_the_users_ticket_is_copied(
     ticket = _kept(krb)
     assert ticket is not None and ticket.key is None
     assert "skipped" in krb["said"] and not _key().exists()
-    assert json.loads(ticket.cache.read_text()) == json.loads(krb["user"].read_text())
+    copied, users = json.loads(ticket.cache.read_text()), json.loads(krb["user"].read_text())
+    assert copied["principal"] == users["principal"] and copied["renew"] == users["renew"]
     asked.clear()
     assert _kept(krb) is not None
     assert asked == []  # not asked again
@@ -302,6 +305,10 @@ def test_the_users_new_ticket_is_taken_and_the_end_is_said(
     assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
     ticket.refreshed(now=ticket._made + _kerberos.RENEW)
     assert len(warned) == 1 and "run kinit before then" in warned[0]
+    # the user runs kinit again, but that ticket too ends within a day: said again
+    krb["user"].write_text(json.dumps({**_ticket(), "renew": time.time() + 7200}))
+    assert ticket.refreshed(now=ticket._made + 60)
+    assert len(warned) == 2
 
 
 def test_a_key_refused_while_the_study_runs_is_said_and_renewal_goes_on(
@@ -317,7 +324,7 @@ def test_a_key_refused_while_the_study_runs_is_said_and_renewal_goes_on(
 
 
 def test_the_k4opt_it_becomes_keeps_the_same_ticket(
-    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _typed(monkeypatch, PASSWORD)
     first = _kept(krb)
@@ -328,6 +335,13 @@ def test_the_k4opt_it_becomes_keeps_the_same_ticket(
     assert asked == [] and again.cache == first.cache and again.key == _key()
     assert again.source == f"FILE:{krb['user']}"
     assert _kerberos.current() == first.cache
+    # started under a recipe: no XDG_CONFIG_HOME, and another HOME; the key is still used
+    key = _key()
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path / "other-home"))
+    assert _kerberos.keys() != key.parent  # not where it was made
+    again = _kept(krb, ask=False, again=True)
+    assert again.key == key
 
 
 def test_a_ticket_in_a_keyring_is_renewed_where_it_is(
@@ -338,8 +352,9 @@ def test_a_ticket_in_a_keyring_is_renewed_where_it_is(
     ticket = _kept(krb, terminal=False)
     assert ticket is not None and ticket.cache is None
     assert os.environ["KRB5CCNAME"] == "KEYRING:persistent:1000"
+    assert _calls(krb).count(["kinit", "-R"]) == 1  # renewed at once, as it is taken
     assert ticket.refreshed(now=ticket._made + _kerberos.RENEW)
-    assert ["kinit", "-R"] in _calls(krb)
+    assert _calls(krb).count(["kinit", "-R"]) == 2
 
 
 def test_no_valid_ticket_and_no_key_gives_none(
@@ -386,3 +401,95 @@ def test_a_directory_others_can_read_is_not_used(
     krb["caches"].symlink_to(other)  # not a directory of the user's alone
     assert _kept(krb, terminal=False) is None
     assert "your Kerberos ticket is used as it is" in krb["said"]
+
+
+def test_a_ticket_near_its_end_is_renewed_as_it_is_copied(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # kinit a day ago: two hours left, less than the time to the first renewal
+    krb["user"].write_text(json.dumps({**_ticket(), "expires": time.time() + 7200}))
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None and ticket.key is None
+    assert json.loads(ticket.cache.read_text())["expires"] > time.time() + 20 * 3600
+
+
+def test_a_ticket_that_cannot_be_renewed_says_its_end(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a forwarded ticket (ssh) that cannot be renewed: no "renew until", it ends as it expires
+    ends = time.time() + 20 * 3600
+    krb["user"].write_text(json.dumps({**_ticket(renewable=False), "expires": ends}))
+    ticket = _kept(krb, terminal=False)
+    warned: list[str] = []
+    ticket._warn = warned.append
+    left = _kerberos.seconds_left(f"FILE:{ticket.cache}")
+    assert left is not None and abs(left - (ends - time.time())) < 5
+    ticket.refreshed(now=ticket._made + 60)
+    assert len(warned) == 1 and "run kinit before then" in warned[0]
+
+
+def test_a_principal_with_an_instance_has_its_key_in_the_directory(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    principal = "jdoe/cron@CERN.CH"
+    krb["user"].write_text(json.dumps(_ticket(principal=principal)))
+    _typed(monkeypatch, PASSWORD)
+    ticket = _kept(krb)
+    assert ticket is not None and ticket.key is not None
+    assert ticket.key.parent == _kerberos.keys() and ticket.key.is_file()
+    assert _kerberos._key_of("../x@CERN.CH").parent == _kerberos.keys()
+
+
+def test_a_key_is_made_in_a_home_whose_path_has_spaces(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "my config"))
+    _typed(monkeypatch, PASSWORD)
+    ticket = _kept(krb)
+    assert ticket is not None and ticket.key == _key() and _key().is_file()
+
+
+def test_end_of_input_at_the_question_skips(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ended(prompt: str, stream: Any) -> str:
+        raise EOFError
+
+    monkeypatch.setattr(_kerberos.getpass, "getpass", ended)
+    ticket = _kept(krb)  # Ctrl-D: as Enter
+    assert ticket is not None and ticket.key is None and "skipped" in krb["said"]
+
+
+def test_a_home_where_no_key_can_be_made_is_said(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "config"
+    config.mkdir(mode=0o500)  # cannot be written in
+    try:
+        asked = _typed(monkeypatch)
+        ticket = _kept(krb)
+        assert asked == [] and ticket is not None and ticket.key is None
+        assert "cannot be made (Permission denied)" in krb["said"]
+    finally:
+        config.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    ("acl", "why"),
+    [("  {user} rlidwka\n", None), ("  {user} rlidwka\n  system:anyuser rl\n", "others than")],
+)
+def test_on_afs_the_access_list_says_who_reads_the_keys(
+    krb: dict[str, Any], tmp_path: Path, acl: str, why: str | None
+) -> None:
+    import pwd
+
+    user = pwd.getpwuid(os.getuid()).pw_name
+    fs = tmp_path / "bin" / "fs"
+    listed = f"Access list for x is\nNormal rights:\n{acl.format(user=user)}"
+    fs.write_text(
+        f"#!{sys.executable}\n{_COMMON}if sys.argv[1] == 'listacl':\n    print({listed!r})\n"
+    )
+    fs.chmod(0o755)
+    said = _kerberos._afs_private(tmp_path)
+    assert (said is None) if why is None else (said is not None and why in said)
+    assert ["fs", "setacl", "-dir", str(tmp_path), "-clear", "-acl", user, "all"] in _calls(krb)
