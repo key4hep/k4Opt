@@ -302,14 +302,19 @@ def candidates() -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def check_submitter(python: str) -> None:
-    """Raise :class:`RunError` unless HTCondor can be used from here with ``python``: asked
-    before anything else is, since nothing can be submitted otherwise. Says which it is: no
-    bindings (the usual reason is a shell inside a container), or bindings that cannot read
-    HTCondor's configuration, which at CERN needs a valid Kerberos ticket. Asked as the helper
-    runs (:func:`bindings_python`)."""
-    code, said = _probed(python)
+def check_submitter(python: str | None) -> None:
+    """Raise :class:`RunError` unless HTCondor can be used from here with ``python`` (``None``:
+    no Python here has HTCondor's bindings, :func:`bindings_python`): asked before anything else
+    is, since nothing can be submitted otherwise. Says which it is: no bindings (the usual reason
+    is a shell inside a container), or bindings that cannot read HTCondor's configuration, which
+    at CERN needs a valid Kerberos ticket. Asked as the helper runs."""
+    code, said = (3, []) if python is None else _probed(python)
     code = 3 if code is None else code
+    lacking = (
+        "no Python here has HTCondor bindings"
+        if python is None
+        else (f"{python} has no HTCondor bindings")
+    )
     if code == 0:
         return
     if code != 3:  # the bindings are there, and could not be loaded
@@ -324,11 +329,11 @@ def check_submitter(python: str) -> None:
     if inside is not None:
         raise RunError(
             f"this shell runs inside a container ({inside}), from which HTCondor jobs cannot be "
-            f"submitted ({python} has no HTCondor bindings there, and EOS and AFS may not be "
-            "mounted); leave the container and start k4opt on the machine itself"
+            f"submitted ({lacking} there, and EOS and AFS may not be mounted); leave the "
+            "container and start k4opt on the machine itself"
         )
     raise RunError(
-        f"HTCondor jobs cannot be submitted from here: {python} has no HTCondor bindings "
+        f"HTCondor jobs cannot be submitted from here: {lacking} "
         "(htcondor2); start k4opt on a machine that submits to HTCondor (at CERN: lxplus), or "
         "name the Python that has them in a profile (htcondor: {python: ...})"
     )

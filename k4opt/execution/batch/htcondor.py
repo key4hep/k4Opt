@@ -36,6 +36,7 @@ import re
 import selectors
 import signal
 import subprocess
+import threading
 import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
@@ -824,6 +825,17 @@ OPS = ("submit", "query", "history", "remove", "credential")
 
 _HELPERS: dict[tuple[str | None, str, str | None, str | None, float], HTCondorJobs] = {}
 """The managers that run a helper here for a k4opt in a container, by what they reach."""
+_HELPERS_LOCK = threading.Lock()
+
+
+def closed_helpers() -> None:
+    """End the helpers run here for a k4opt in a container, once it ended: none is left to the
+    end of this process (a call that is answered still is, first)."""
+    with _HELPERS_LOCK:
+        managers = list(_HELPERS.values())
+        _HELPERS.clear()
+    for jobs in managers:
+        jobs.close()
 
 
 def answer(
@@ -857,19 +869,20 @@ def answer(
     # one manager by what was configured: it keeps what it learns (the schedd it reached, the
     # Python found here) as it does for a k4opt here
     key = (python, str(directory), schedd, pool, float(timeout))
-    if key not in _HELPERS:
-        settings = HTCondorSettings(
-            directory, schedd=schedd, pool=pool, python=python, timeout=float(timeout)
-        )
-        _HELPERS[key] = HTCondorJobs(settings, here=True)
-    jobs = _HELPERS[key]
-    if jobs._python is None:
-        return {"error": _NO_BINDINGS}
-    try:
-        said = jobs._call(str(op), request)
-        return {"ok": said, "schedd": jobs._schedd, "python": jobs._python}
-    except SchedulerError as exc:
-        return {"error": str(exc)}
+    with _HELPERS_LOCK:
+        if key not in _HELPERS:
+            settings = HTCondorSettings(
+                directory, schedd=schedd, pool=pool, python=python, timeout=float(timeout)
+            )
+            _HELPERS[key] = HTCondorJobs(settings, here=True)
+        jobs = _HELPERS[key]
+        if jobs._python is None:
+            return {"error": _NO_BINDINGS}
+        try:
+            said = jobs._call(str(op), request)
+            return {"ok": said, "schedd": jobs._schedd, "python": jobs._python}
+        except SchedulerError as exc:
+            return {"error": str(exc)}
 
 
 def _id(job: str) -> tuple[int, int]:
@@ -1166,9 +1179,8 @@ def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None)
     if _relay.current() is not None:  # in a container: its host checked, where the helper runs
         return
     python = settings.get("python") or _placement.bindings_python()
-    if python is None:
-        raise RunError(_NO_BINDINGS)
-    _placement.check_submitter(str(python))
+    # none: said as it is, a shell inside a container included
+    _placement.check_submitter(None if python is None else str(python))
     if settings.get("credential", True) and _placement.kerberos() is False:
         raise RunError(
             "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "

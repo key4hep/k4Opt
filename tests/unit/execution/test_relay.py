@@ -766,8 +766,11 @@ def test_htcondor_jobs_in_a_container_ask_for_the_architecture_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The container brings its system: the machine's major version is no longer the jobs'."""
+    import platform
+
     from k4opt.execution.batch import htcondor
 
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")  # on any machine the tests run on
     monkeypatch.setattr(_relay, "_CURRENT", [None])
     native = htcondor.platform_requirement()
     monkeypatch.setattr(_relay, "_CURRENT", [object()])

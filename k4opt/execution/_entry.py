@@ -443,8 +443,7 @@ def enter(
         try:
             given = [] if ticket is None else [ticket.directory]
             if check_container(profile.name, container, needed, given):
-                # needed only where EOS or AFS is reached: without it otherwise
-                if any(str(path).startswith(("/eos/", "/afs/")) for path in needed):
+                if ticket_needed(profile, needed):  # without it otherwise
                     raise RunError(
                         f"the container of profile {profile.name!r} does not see this machine's "
                         "/tmp, where k4opt gives it your Kerberos ticket, which EOS and AFS need: "
@@ -461,7 +460,13 @@ def enter(
         stream.flush()
     entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
     try:
-        copied = None if ticket is None else ticket.copied()
+        try:
+            copied = None if ticket is None else ticket.copied()
+        except OSError as exc:  # gone, or no longer readable, since it was found
+            raise RunError(
+                f"your Kerberos ticket ({ticket.source if ticket else ''}) cannot be read "
+                f"({exc.strerror}): run kinit, then start k4opt again"
+            ) from exc
         if not container:
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             os.execv(command[0], command)
@@ -494,8 +499,17 @@ def enter(
             sys.exit(supervise(command, err, given=there))
     finally:
         _removed(entry)  # read and removed by now, unless it never got there
+        htcondor.closed_helpers()  # what answered the k4opt in the container ends with it
         if ticket is not None:
             ticket.removed()
+
+
+def ticket_needed(profile: Profile, needed: Sequence[Path | str]) -> bool:
+    """Whether the k4opt in the container needs the user's Kerberos ticket: where what it is
+    ``needed`` to see, or the directory of its jobs (the one settled in the container unless the
+    profile names it), is on EOS or AFS."""
+    reached = [*needed, *([jobs_directory(profile)] if profile.batch else [])]
+    return any(str(path).startswith(("/eos/", "/afs/")) for path in reached if path is not None)
 
 
 RELAYED = ("slurm", "htcondor")
@@ -528,7 +542,7 @@ class Ticket:
     @classmethod
     def of_user(cls) -> Ticket | None:
         """The ticket of the user, where it is in a file, as Kerberos finds it."""
-        named = os.environ.get("KRB5CCNAME", f"FILE:/tmp/krb5cc_{os.getuid()}")
+        named = os.environ.get("KRB5CCNAME") or f"FILE:/tmp/krb5cc_{os.getuid()}"
         kind, colon, place = named.partition(":")
         if colon and kind != "FILE":  # in a keyring, a KCM or a directory of tickets
             return None
