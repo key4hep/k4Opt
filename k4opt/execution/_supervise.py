@@ -91,7 +91,7 @@ def _ended(
         now = time.monotonic()
         roots = {child.pid}
         if status is not None:
-            ended = ended or now
+            ended = now if ended is None else ended
             if not asked and status >= 0:
                 return status  # by itself
             roots = _reaped(set(_children()) - others)
@@ -101,6 +101,7 @@ def _ended(
             passed = True
             if asked[0] != signal.SIGINT:  # a terminal's Ctrl-C reached the command already
                 _send({child.pid} if status is None else set(), asked[0])
+        settled = ended is not None and now > ended + settle
         overdue = stopping is not None and now > stopping + wait
         if killing is not None or len(asked) > 2 or overdue:
             if killing is None:
@@ -112,7 +113,7 @@ def _ended(
                 left = ", ".join(str(pid) for pid in sorted(roots))
                 _say(f"processes of the container are left, which do not end: {left}", err)
                 return 128 - status if status < 0 else status
-        elif stopping is not None or len(asked) > 1 or (ended and now > ended + settle):
+        elif stopping is not None or len(asked) > 1 or settled:
             if stopping is None:
                 stopping = now
                 _say("stopping the container", err)

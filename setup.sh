@@ -47,11 +47,13 @@ case "${1:-}" in
                     [ $# -lt 2 ] || shift
                     [ -n "${_k4opt_container}" ] || {
                         echo "❌ --container needs the command that runs a program in the container."
+                        unset _k4opt_host _k4opt_container
                         return 1
                     }
                     ;;
                 *)
                     echo "❌ Unknown option $1 (--host, --container \"COMMAND\")."
+                    unset _k4opt_host _k4opt_container
                     return 1
                     ;;
             esac

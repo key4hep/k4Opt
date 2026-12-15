@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -39,12 +40,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
-from k4opt.execution._placement import ENTRY_PROTOCOL, writable
+from k4opt.execution._placement import ENTRY_PROTOCOL, profile_of, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
 from k4opt.execution.errors import RunError
@@ -76,6 +78,9 @@ PAYLOAD = Path(".k4opt") / "payload"
 MARKER = PAYLOAD_MARKER
 """The file that marks a directory as a payload of k4opt: what its snapshot copies
 (:func:`k4opt.execution._snapshot.python_files`)."""
+
+DESCRIPTORS = Path("/proc/self/fd")
+"""Where a process finds the files it has open, by number, also those that have no name."""
 
 CHECK = Path(__file__).with_name("_check_entry.py")
 
@@ -200,8 +205,10 @@ def where_written(args: argparse.Namespace) -> Path:
 def write_entry(
     profile: Profile, container: Sequence[str], study: tuple[str, str] | None, directory: Path
 ) -> Path:
-    """Write what the host resolved into a new file of ``directory``, readable by its owner
-    alone: its path, for :data:`ENTRY`."""
+    """Write what the host resolved into a new file, readable by its owner alone: its path, for
+    :data:`ENTRY`. For a container, a file of ``directory``, which the host removes at the end.
+    Without one the host becomes the k4opt it starts, and no one is left to remove a file if that
+    one never gets to read it: the file has no name then."""
     told = {
         "protocol": PROTOCOL,
         "profile": profile.name,
@@ -210,27 +217,41 @@ def write_entry(
         "container": list(container),
         "study": None if study is None else list(study),
     }
+    text = json.dumps(told, indent=1, sort_keys=True) + "\n"
+    if not container:
+        return _nameless(text)
     path = directory / f"entry-{secrets.token_hex(8)}.json"
     try:
-        publish(path, json.dumps(told, indent=1, sort_keys=True) + "\n", private=True)
+        publish(path, text, private=True)
     except OSError as exc:
         raise RunError(f"{directory} cannot be written: {exc.strerror or exc}") from None
     return path
+
+
+def _nameless(text: str) -> Path:
+    """A file that holds ``text`` and has no name, so that it is gone with the last process that
+    has it open: the path by which this process, and what it becomes (``exec``), reads it."""
+    with tempfile.TemporaryFile() as file:
+        file.write(text.encode())
+        file.flush()
+        # not closed by exec, and out of the way of the descriptors a setup script or bash uses
+        return DESCRIPTORS / str(fcntl.fcntl(file.fileno(), fcntl.F_DUPFD, 100))
 
 
 def entry_command(
     entry: Path,
     container: Sequence[str],
     recipe: Sequence[str],
+    directory: Path,
     cwd: Path,
     argv: Sequence[str],
     what: str,
 ) -> list[str]:
-    """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written beside
-    ``entry``), in ``container`` if any, given what the host resolved, in the file ``entry``."""
+    """The command that runs ``k4opt ARGV`` in ``cwd`` under ``recipe`` (its file written into
+    ``directory``), in ``container`` if any, given what the host resolved, in the file ``entry``."""
     from k4opt.execution._restart import ENV, PYTHON, kept
 
-    path = Recipe(tuple(recipe)).write(entry.parent)
+    path = Recipe(tuple(recipe)).write(directory)
     where = "container" if container else "machine"
     inner = [ENV, f"{ENTRY}={entry}", *kept(), PYTHON, str(CHECK), where, what, *argv]
     return [*container, *launcher(path, cwd, inner)]
@@ -338,7 +359,12 @@ def enter(
         needed: list[Path | str] = [directory, CHECK, cwd]
         if study is not None:
             needed.append(study[0])
-        if recorded is None and profile.software is not None:
+        if recorded is not None:  # where the study keeps its code, and what its jobs were given
+            kept = [profile_of(recorded).directory]
+            if recorded.get("snapshot") is not None:
+                kept.append(Path(recorded["snapshot"]["root"]))
+            needed += [path for path in kept if path.exists()]
+        elif profile.software is not None:
             needed += [profile.software.script, payload()]
         steps = Steps(err)
         steps("starting the container")
@@ -354,12 +380,12 @@ def enter(
         stream.flush()
     entry = write_entry(profile, container, study, directory)  # last: nothing refuses it now
     try:
-        command = entry_command(entry, container, recipe, cwd, argv, what)
+        command = entry_command(entry, container, recipe, directory, cwd, argv, what)
         if not container:
             os.execv(command[0], command)
         sys.exit(supervise(command, err))
     finally:
-        entry.unlink(missing_ok=True)  # read and removed by now, unless it never got there
+        _removed(entry)  # read and removed by now, unless it never got there
 
 
 def try_container(command: str) -> None:
@@ -382,6 +408,16 @@ def try_container(command: str) -> None:
 
 
 # --- the k4opt that entered
+
+
+def _removed(entry: Path) -> None:
+    """Remove the file ``entry`` (:func:`write_entry`), if it is there and can be; one without a
+    name goes as it is closed."""
+    with contextlib.suppress(OSError):
+        if entry.parent == DESCRIPTORS:
+            os.close(int(entry.name))
+        else:
+            entry.unlink()
 
 
 def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
@@ -412,8 +448,7 @@ def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
         raise RunError(
             f"what the k4opt that started this one gave it cannot be read: {exc!r}"
         ) from None
-    with contextlib.suppress(OSError):  # where it cannot be removed, the host does
-        os.unlink(named)
+    _removed(Path(named))
     return entry
 
 

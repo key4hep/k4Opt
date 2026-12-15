@@ -240,7 +240,7 @@ def test_the_command_crosses_into_the_container_once_and_tells_what_was_resolved
     file = _entry.write_entry(profile, container, ("/study.yaml", "ab" * 32), tmp_path)
     given = ["evaluate", "/study.yaml", "--on=p"]
     command = _entry.entry_command(
-        file, container, ("source /stack/setup.sh",), tmp_path, given, "Key4hep nightly"
+        file, container, ("source /stack/setup.sh",), tmp_path, tmp_path, given, "Key4hep nightly"
     )
     assert command[:3] == ["/usr/bin/apptainer", "exec", "i.sif"]
     assert command.count("/usr/bin/apptainer") == 1
@@ -348,7 +348,7 @@ def test_the_entered_command_runs_k4opt_through_a_container_that_empties_the_env
     profile = Profile("p", "local", container=(str(runtime),), environment=recipe)
     entry = _entry.write_entry(profile, (str(runtime),), None, tmp_path)
     command = _entry.entry_command(
-        entry, (str(runtime),), recipe, tmp_path, ["--version"], "the profile's software"
+        entry, (str(runtime),), recipe, tmp_path, tmp_path, ["--version"], "the profile's software"
     )
     done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
     assert done.returncode == 0, done.stderr
@@ -690,7 +690,7 @@ def test_an_entered_k4opt_finds_the_batch_system_and_the_terminal_of_the_shell(
     monkeypatch.setenv("_CONDOR_SCHEDD_HOST", "bigbird99.cern.ch")
     monkeypatch.setenv("TERM", "xterm-k4opt")
     command = _entry.entry_command(
-        tmp_path / "entry.json", (), ("true",), tmp_path, [], "Key4hep nightly"
+        tmp_path / "entry.json", (), ("true",), tmp_path, tmp_path, [], "Key4hep nightly"
     )
     assert "TERM=xterm-k4opt" in command
     assert any("bigbird99" in word for word in command if word.startswith("K4OPT_HTCONDOR_CLIENT="))
@@ -903,3 +903,78 @@ def test_a_container_that_is_refused_leaves_nothing_of_the_profile_behind(tmp_pa
     with pytest.raises(RunError, match="does not start here"):
         _entry.enter(profile, args, [], sys.stderr)
     assert not [p for p in (tmp_path / "runs").rglob("*") if p.is_file()]
+
+
+READS_ENTRY = """\
+import os, sys
+from k4opt.execution import _entry
+from k4opt.execution.profiles import Profile
+given = {"backend": "local", "environment": ["true # my private setup"]}
+profile = Profile("p", environment=("true",), given=given)
+from pathlib import Path
+here = Path(sys.argv[1])
+entry = _entry.write_entry(profile, (), None, here)
+print(os.listdir(here), flush=True)  # what would be left, should the setup fail from here on
+code = (
+    "import os; from k4opt.execution import _entry; named = os.environ[_entry.ENTRY]; "
+    "print(_entry.taken().profile.environment[0]); print(os.path.exists(named))"
+)
+os.environ[_entry.ENTRY] = str(entry)
+os.execv("/bin/bash", ["bash", "-c", 'exec "$@"', "bash", sys.executable, "-c", code])
+"""
+
+
+def test_without_a_container_what_was_resolved_is_in_no_file_anyone_could_leave(
+    tmp_path: Path,
+) -> None:
+    """The host becomes the k4opt it starts: if a setup fails on the way, no one cleans up."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    env["TMPDIR"] = str(tmp_path)
+    command = [sys.executable, "-c", READS_ENTRY, str(tmp_path)]
+    done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+    # read through a shell that came between, and closed then
+    assert done.stdout.splitlines() == ["[]", "true # my private setup", "False"], done.stderr
+
+
+def test_a_resume_in_a_container_checks_it_sees_what_the_study_kept(
+    resumed: tuple[Path, dict[str, Any], list[list[str]]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output, launch, _ = resumed
+    asked: list[str] = []
+    monkeypatch.setattr(
+        _entry, "check_container", lambda _name, _container, paths: asked.extend(map(str, paths))
+    )
+    kept = _placement.profile_of(launch).directory
+    kept.mkdir(parents=True)
+    with pytest.raises(SystemExit):
+        _resume(output)
+    assert {str(kept), launch["snapshot"]["root"]} <= set(asked)
+
+
+@pytest.mark.parametrize(
+    ("entry", "options", "said"),
+    [
+        ({"backend": "local"}, {"jobs": 4}, "--jobs is for a batch profile"),
+        ({"backend": "local"}, {"runtime": 60}, "--runtime is for a batch profile"),
+        ({"backend": "local"}, {"memory": 10**9}, "--memory is for a batch profile"),
+        ({"backend": "slurm"}, {"workers": 4}, "--workers is for this machine"),
+    ],
+)
+def test_options_that_do_not_fit_the_profile_are_refused_before_anything_is_started(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: dict[str, Any],
+    options: dict[str, Any],
+    said: str,
+) -> None:
+    from k4opt.execution.cli import placed
+
+    study = tmp_path / "study.yaml"
+    study.write_text("a study\n")
+    path = written(tmp_path, {"p": {**entry, "software": {"key4hep": "nightly"}}})
+    monkeypatch.setenv(PROFILES, str(path))
+    monkeypatch.setattr(_entry, "enter", lambda *_: pytest.fail("it was started"))
+    with pytest.raises(ProfileError, match=said):
+        placed(_args(study, output=str(tmp_path / "o"), **options), "inline")

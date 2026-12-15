@@ -153,8 +153,7 @@ def placed(
         _where.contained(profile.container)
     else:
         profile = profile_named(args.on)
-        if profile.entered:
-            _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
+    # the options that do not fit the profile: said before a container or Key4hep is started
     if not profile.batch:
         for given, name in ((runtime, "--runtime"), (memory, "--memory")):
             if given is not None:
@@ -162,13 +161,16 @@ def placed(
                     f"{name} is for a batch profile; {profile.name!r} runs on this machine"
                 )
         workers = local_workers(profile, workers=args.workers, jobs=args.jobs, default=default)
-        if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
-            _resume_here(args, workers, err, steps)  # returns only for a study started here
-        return workers
-    if args.workers is not None:
+    elif args.workers is not None:
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
+    if entered is None and profile.entered:
+        _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
+    if not profile.batch:
+        if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
+            _resume_here(args, workers, err, steps)  # returns only for a study started here
+        return workers
     if steps.live:  # what k4opt says, apart from the command it was given
         print(file=err)
     capacity = args.jobs or profile.jobs

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -86,5 +87,5 @@ def test_a_study_in_a_container_is_the_study_on_the_machine(tmp_path: Path) -> N
         assert "container" not in here["environment"]["observed"]["execution"]
         assert (
             there["environment"]["observed"]["execution"]["container"][1:]
-            == (container.split()[1:])
+            == (shlex.split(container)[1:])
         )
