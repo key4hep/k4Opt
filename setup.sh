@@ -13,6 +13,15 @@
 #
 #   source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
 #   source setup.sh
+#
+# On a machine whose system Key4hep does not run on (SLES, say), k4opt runs Key4hep in a container
+# that a profile names (container:). Set up k4opt alone, for this machine, with
+#
+#   source setup.sh --host [--container "apptainer exec -B /cvmfs /path/to/el9.sif"]
+#
+# which needs neither Key4hep nor CVMFS here: a virtual environment with k4opt (py-venv-host), and
+# the pure-Python packages k4opt brings into Key4hep's own Python (.k4opt/payload-*). With
+# --container, Key4hep is also set up once in that container, to show now what would fail later.
 
 K4OPT_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"  # through links: as Python says it
 export K4OPT_REPO
@@ -23,12 +32,54 @@ if declare -F deactivate > /dev/null; then
     deactivate
 fi
 
+# Only its own options are read: sourced without any, it is given those of the script it is
+# sourced from, which are not for it.
+_k4opt_host=0
+_k4opt_container=""
+case "${1:-}" in
+    --host | --container)
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --host) _k4opt_host=1 ;;
+                --container)
+                    _k4opt_host=1
+                    _k4opt_container="${2:-}"
+                    [ $# -lt 2 ] || shift
+                    [ -n "${_k4opt_container}" ] || {
+                        echo "❌ --container needs the command that runs a program in the container."
+                        return 1
+                    }
+                    ;;
+                *)
+                    echo "❌ Unknown option $1 (--host, --container \"COMMAND\")."
+                    return 1
+                    ;;
+            esac
+            shift
+        done
+        ;;
+esac
+if [ "${_k4opt_host}" = 1 ]; then
+    bash "${K4OPT_REPO}/scripts/setup-host.sh" "${_k4opt_container}" || {
+        unset _k4opt_host _k4opt_container
+        return 1
+    }
+    unset _k4opt_host _k4opt_container
+    . "${K4OPT_REPO}/py-venv-host/bin/activate"
+    return
+fi
+unset _k4opt_host _k4opt_container
+
 if [ -z "${KEY4HEP_STACK:-}" ]; then
     # The stack's own setup only advertises its other variants: its output is shown when it fails,
     # which KEY4HEP_STACK tells (|| true: under set -e, as in CI, the shell would end first).
     _stack_log="$(mktemp)"
     source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh > "${_stack_log}" || true
     [ -n "${KEY4HEP_STACK:-}" ] || cat "${_stack_log}"
+    if [ -z "${KEY4HEP_STACK:-}" ] && grep -q "Unsupported OS" "${_stack_log}"; then
+        echo "ℹ️  Key4hep does not run on this machine's system. To run it in a container that"
+        echo "   k4opt starts for you, set up k4opt alone here: source setup.sh --host"
+    fi
     rm -f "${_stack_log}"
     unset _stack_log
 fi

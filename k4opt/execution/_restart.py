@@ -62,20 +62,25 @@ def under(profile: Profile) -> bool:
     return True
 
 
+def kept() -> list[str]:
+    """What a k4opt started again keeps of this shell, as ``env`` takes it: how its terminal is
+    drawn on (:data:`TERMINAL`), and which batch systems the coordinator's clients talk to, for
+    those clients alone (no job is given them, and they are never compared). Of every kind, not
+    only its profile's: a resume removes first the jobs its study left on another
+    (``schedulers.json``)."""
+    found = [f"{name}={os.environ[name]}" for name in TERMINAL if name in os.environ]
+    clients: dict[str, str] = {}
+    for kind in kinds():
+        clients |= scheduler_for(kind).client()
+    return found + [f"{name}={value}" for name, value in sorted(clients.items())]
+
+
 def command(profile: Profile, argv: Sequence[str], launch: Path, cwd: Path) -> list[str]:
     """The command that runs ``k4opt ARGV`` in ``cwd`` under the recipe of ``profile``, whose
     file is written into the profile's directory first; ``launch`` is the file that holds what
     was settled, which the command reads in place of settling it again."""
     recipe = profile.recipe.write(profile.directory)
-    kept = [f"{name}={os.environ[name]}" for name in TERMINAL if name in os.environ]
-    # which batch systems the coordinator's clients talk to: as this shell's, for those clients
-    # alone (no job is given them, and they are never compared). Of every kind, not only the
-    # profile's: a resume removes first the jobs its study left on another (schedulers.json)
-    clients: dict[str, str] = {}
-    for kind in kinds():
-        clients |= scheduler_for(kind).client()
-    kept += [f"{name}={value}" for name, value in sorted(clients.items())]
-    assigned = [f"{UNDER}={profile.recipe.sha256}", f"{LAUNCH}={launch}", *kept]
+    assigned = [f"{UNDER}={profile.recipe.sha256}", f"{LAUNCH}={launch}", *kept()]
     return launcher(recipe, cwd, [ENV, *assigned, PYTHON, "-P", "-m", "k4opt", *argv])
 
 

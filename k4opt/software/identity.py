@@ -80,6 +80,9 @@ IGNORED = (
     "K4OPT_LAUNCH",
     "K4OPT_CONTEXT",
     "K4OPT_PROFILES",
+    # what a host gives the k4opt it starts in a profile's software (k4opt.execution._entry):
+    # removed as it is read, and never a task's
+    "K4OPT_ENTRY",
     # which batch system a coordinator's client talks to, as its shell said
     # (k4opt.execution.batch.Scheduler.client): none of a task's concern
     "K4OPT_HTCONDOR_CLIENT",

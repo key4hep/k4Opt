@@ -25,6 +25,10 @@ profile. The profiles of a user are in one file, ``$XDG_CONFIG_HOME/k4opt/profil
       big:
         backend: local
         workers: 32
+      el9:                             # Key4hep in a container, on a machine it does not run on
+        backend: local
+        container: apptainer exec -B /cvmfs /images/el9.sif
+        software: {key4hep: nightly}   # or {key4hep: nightly, slot: Fri}, {key4hep: "2026-04-08"}
 
 ``local`` is always there: this machine, with the workers the command line gives; so is one
 profile of each kind of batch system (``condor``, ``slurm``), unless the file defines one of that
@@ -41,15 +45,18 @@ into what :meth:`~k4opt.execution.EvaluationSession.open` takes as ``workers``.
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
+import shlex
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 
+from k4opt.credentials import secrets_in
 from k4opt.errors import ConfigError
 from k4opt.execution._where import Workers
 from k4opt.execution.batch import Batch, Scheduler, Timing, kinds, scheduler_for
@@ -115,7 +122,11 @@ _PROFILE = (
     "patience",
     "staging",
     "runtime",
+    "container",
+    "software",
 )
+_LOCAL = ("backend", "workers", "container", "software", "environment")
+"""What a local profile may say: its workers, and what its software is and runs in."""
 _RESOURCES = ("memory", "disk")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
@@ -127,6 +138,94 @@ class ProfileError(ConfigError):
 
 _FIELDS = Fields(ProfileError)
 _fail = _FIELDS.fail
+
+NIGHTLIES = "/cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh"
+"""Key4hep's own setup of its nightly builds: ``-r`` picks a weekday's slot or ``latest``."""
+
+RELEASES = "/cvmfs/sw.hsf.org/key4hep/setup.sh"
+"""Key4hep's own setup of its stable releases: ``-r`` picks a release by its date."""
+
+SLOTS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "latest")
+"""The slots of the nightly builds, as Key4hep's setup names them (there are no Sunday builds)."""
+
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+@dataclass(frozen=True, slots=True)
+class Key4hep:
+    """An official build of Key4hep, as a profile's ``software:`` names it: ``nightly`` (with a
+    weekday's ``slot``, or Key4hep's own default) or a stable release by its date. k4opt keeps no
+    list of them: Key4hep's own setup is given the choice, and says if there is no such build."""
+
+    release: str
+    slot: str | None = None
+
+    @property
+    def script(self) -> str:
+        """Key4hep's own setup, which sets this build up."""
+        return NIGHTLIES if self.release == "nightly" else RELEASES
+
+    @property
+    def setup(self) -> str:
+        """The line that sets this build up, as a person would type it."""
+        chosen = self.slot if self.release == "nightly" else self.release
+        return f"source {self.script}" + (f" -r {chosen}" if chosen else "")
+
+    @property
+    def label(self) -> str:
+        """The build for a person: ``Key4hep nightly (Fri)``, ``Key4hep 2026-04-08``."""
+        return f"Key4hep {self.release}" + (f" ({self.slot})" if self.slot else "")
+
+
+def _software(value: object, where: str) -> Key4hep | None:
+    """A profile's ``software:``: ``current`` (``None``: the software of the shell k4opt starts
+    in) or ``{key4hep: nightly|DATE, slot: DAY}``. A date may be given as YAML reads one."""
+    if value == "current":
+        return None
+    given = _FIELDS.mapping(value, where, ("key4hep", "slot"), required=("key4hep",))
+    release = given["key4hep"]
+    if isinstance(release, datetime.date):  # 2026-04-08 unquoted is a date to YAML
+        release = release.isoformat()
+    if not isinstance(release, str) or not (release == "nightly" or _DATE.fullmatch(release)):
+        raise _fail(
+            join(where, "key4hep"),
+            f"is 'nightly' or a release's date (2026-04-08), got {release!r}",
+        )
+    slot = given.get("slot")
+    if slot is not None:
+        if release != "nightly":
+            raise _fail(join(where, "slot"), "is for the nightly: a release is one build")
+        if slot not in SLOTS:
+            raise _fail(join(where, "slot"), f"is one of {', '.join(SLOTS)}, got {slot!r}")
+    return Key4hep(release, slot)
+
+
+def _container(value: object, where: str) -> tuple[str, ...]:
+    """A profile's ``container:``, the command that runs what follows it in the container: a
+    string, split as a shell splits words (nothing else of a shell: no variable, no ``~``), or a
+    list of its words."""
+    if isinstance(value, str):
+        try:
+            words = shlex.split(value)
+        except ValueError as exc:
+            raise _fail(where, f"cannot be split into words: {exc}") from None
+    else:
+        items = _FIELDS.sequence(value, where)
+        words = [_FIELDS.text(word, f"{where}[{index}]") for index, word in enumerate(items)]
+    if not words:
+        raise _fail(where, "is empty; leave it out to run on this machine's own system")
+    for word in words:
+        if "$" in word or word.startswith("~"):
+            raise _fail(
+                where,
+                f"{word!r}: k4opt runs the command as it is written, without a shell; write the "
+                "path out",
+            )
+    if secrets_in(" ".join(words).encode()):
+        raise _fail(
+            where, "holds what looks like a secret; a credential belongs in the environment"
+        )
+    return tuple(words)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +243,13 @@ class Profile:
     profile's ``runtime:`` or the command line said it, before what its settings say (an
     HTCondor flavour). ``staging`` is one of
     :data:`STAGINGS`, and ``source`` where the profile comes from (its file, or
-    :data:`BUILT_IN`)."""
+    :data:`BUILT_IN`).
+
+    Every profile, local or batch, may name the ``software`` its tasks run on (an official
+    :class:`Key4hep` build; ``None``: the shell's, or its ``environment``) and the ``container``
+    they run in (the words of the command that runs a program in it): k4opt then enters them
+    first (:attr:`entered`, :mod:`k4opt.execution._entry`). ``given`` is the profile's entry as
+    its file says it, which a k4opt so started is given, never compared."""
 
     name: str
     backend: str = "local"
@@ -160,10 +265,23 @@ class Profile:
     runtime: int | None = None
     staging: str = "shared"
     source: str = BUILT_IN
+    container: tuple[str, ...] = ()
+    software: Key4hep | None = None
+    given: Mapping[str, Any] | None = field(default=None, compare=False, repr=False)
 
     @property
     def batch(self) -> bool:
         return self.backend != "local"
+
+    @property
+    def entered(self) -> bool:
+        """Whether k4opt first enters what the profile runs on: its container, or the software it
+        names (:mod:`k4opt.execution._entry`), before it does anything that reads the software."""
+        return (
+            bool(self.container)
+            or self.software is not None
+            or (not self.batch and bool(self.environment))
+        )
 
     @property
     def scheduler(self) -> Scheduler:
@@ -213,15 +331,22 @@ def profiles_file(path: str | os.PathLike[str] | None = None) -> Path:
     return Path(os.path.abspath(base)) / "k4opt" / "profiles.yaml"
 
 
+def _built_in() -> dict[str, Profile]:
+    """The profiles there are without a file: :data:`LOCAL`, and one of each kind of batch
+    system, which a file may define otherwise."""
+    found = {LOCAL: Profile(LOCAL)}
+    for kind in kinds():
+        name = scheduler_for(kind).profile
+        found[name] = Profile(name, kind, jobs=DEFAULT_JOBS, settings={})
+    return found
+
+
 def load_profiles(path: str | os.PathLike[str] | None = None) -> dict[str, Profile]:
     """The profiles of the file :func:`profiles_file` gives, by name, with :data:`LOCAL` (which
     a file cannot define otherwise); without a file, that one alone. Raises
     :class:`ProfileError` for a file that cannot be read or is no profiles file."""
     file = profiles_file(path)
-    found = {LOCAL: Profile(LOCAL)}
-    for kind in kinds():  # one of each kind of batch system, which a file may define otherwise
-        name = scheduler_for(kind).profile
-        found[name] = Profile(name, kind, jobs=DEFAULT_JOBS, settings={})
+    found = _built_in()
     try:
         text = file.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -253,14 +378,42 @@ def _profile(name: str, entry: object, where: str) -> Profile:
     known = kinds()  # each kind of batch system has a section of its own, named after it
     given = _FIELDS.mapping(entry, where, (*_PROFILE, *known), required=("backend",))
     backend = _FIELDS.choice(given["backend"], join(where, "backend"), ("local", *known))
+    container = (
+        _container(given["container"], join(where, "container")) if "container" in given else ()
+    )
+    if "software" in given and "environment" in given:
+        raise _fail(
+            join(where, "software"),
+            "and environment: both say what sets the software up; give one of them",
+        )
+    software = (
+        _software(given["software"], join(where, "software")) if "software" in given else None
+    )
+    if container and "software" in given and software is None:
+        raise _fail(
+            join(where, "software"),
+            "current is the software of the shell k4opt starts in, which has none in a "
+            "container: name a Key4hep build (software: {key4hep: nightly}) or list what sets it "
+            "up (environment: [...])",
+        )
+    if container and software is None and "environment" not in given:
+        software = Key4hep("nightly")  # what a container runs unless the profile says
     if backend == "local":
         for key in given:
-            if key not in ("backend", "workers"):
+            if key not in _LOCAL:
                 raise _fail(join(where, key), "is a batch profile's; a local profile has workers")
         workers = given.get("workers")
         if workers is not None and workers not in ("auto", "inline"):
             workers = _FIELDS.integer(workers, join(where, "workers"), minimum=1)
-        return Profile(name, "local", workers)
+        return Profile(
+            name,
+            "local",
+            workers,
+            environment=_environment(given, where),
+            container=container,
+            software=software,
+            given=_plain(entry),
+        )
     if "workers" in given:
         raise _fail(join(where, "workers"), "is a local profile's; a batch profile has jobs")
     for kind in kinds():  # the section of another kind of batch system: not for this one
@@ -268,16 +421,7 @@ def _profile(name: str, entry: object, where: str) -> Profile:
             raise _fail(
                 join(where, kind), f"is for a {kind} profile; this one's backend is {backend}"
             )
-    lines = _FIELDS.sequence(given.get("environment", []), join(where, "environment"))
-    environment = tuple(
-        _FIELDS.text(line, f"{join(where, 'environment')}[{index}]")
-        for index, line in enumerate(lines)
-    )
-    if "environment" in given and not environment:
-        raise _fail(
-            join(where, "environment"),
-            "is empty; leave it out for the environment of the shell k4opt is started in",
-        )
+    environment = _environment(given, where)
     staging = given.get("staging", STAGINGS[0])
     if staging not in STAGINGS:
         raise _fail(
@@ -303,7 +447,48 @@ def _profile(name: str, entry: object, where: str) -> Profile:
         ),
         runtime=None if runtime is None else _runtime(runtime, join(where, "runtime")),
         staging=staging,
+        container=container,
+        software=software,
+        given=_plain(entry),
     )
+
+
+def _environment(given: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    """A profile's ``environment``: the lines that set its software up."""
+    lines = _FIELDS.sequence(given.get("environment", []), join(where, "environment"))
+    environment = tuple(
+        _FIELDS.text(line, f"{join(where, 'environment')}[{index}]")
+        for index, line in enumerate(lines)
+    )
+    if "environment" in given and not environment:
+        raise _fail(
+            join(where, "environment"),
+            "is empty; leave it out for the environment of the shell k4opt is started in",
+        )
+    return environment
+
+
+def _plain(value: Any) -> Any:
+    """A profile's entry as JSON holds it (a YAML date as its ISO text): what a k4opt entering
+    its container is given, and parses as its file said it (:func:`profile_from_entry`)."""
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    return value
+
+
+def profile_from_entry(
+    name: str, given: Mapping[str, Any] | None, source: str, container: tuple[str, ...]
+) -> Profile:
+    """The profile ``name`` as its file's entry ``given`` says it (``None``: a built-in one), as
+    the k4opt that resolved it read it from ``source``, with the ``container`` command it
+    resolved (its program by its absolute path). Raises :class:`ProfileError` as reading the
+    file would."""
+    profile = _built_in()[name] if given is None else _profile(name, given, join("profiles", name))
+    return replace(profile, source=source, container=container or profile.container)
 
 
 def _runtime(value: object, where: str) -> int:
@@ -442,13 +627,7 @@ def resolve(
     a batch profile that says nowhere how many jobs."""
     profile = profile_named(on, path)
     if not profile.batch:
-        if jobs is not None:
-            raise ProfileError(
-                f"--jobs is for a batch profile; {profile.name!r} runs on this machine (--workers)"
-            )
-        if workers is not None:
-            return workers
-        return default if profile.workers is None else profile.workers
+        return local_workers(profile, workers=workers, jobs=jobs, default=default)
     if workers is not None:
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
@@ -472,6 +651,24 @@ def resolve(
 
         profile = settled(profile)  # what it leaves unsaid, from this process's environment
     return batch_of(profile, capacity)
+
+
+def local_workers(
+    profile: Profile,
+    *,
+    workers: Workers | None = None,
+    jobs: int | None = None,
+    default: int | Literal["auto", "inline"] = "inline",
+) -> Workers:
+    """Where the tasks of a session run on the local ``profile``: ``workers`` if given, else the
+    profile's, else ``default``. Raises :class:`ProfileError` for ``jobs``."""
+    if jobs is not None:
+        raise ProfileError(
+            f"--jobs is for a batch profile; {profile.name!r} runs on this machine (--workers)"
+        )
+    if workers is not None:
+        return workers
+    return default if profile.workers is None else profile.workers
 
 
 def batch_of(

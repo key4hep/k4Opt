@@ -113,8 +113,8 @@ def placed(
     process, which reads what was settled and settles nothing again. Raises
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
     that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
-    from k4opt.execution import _placement, _restart
-    from k4opt.execution.profiles import ProfileError, batch_of, profile_named, resolve
+    from k4opt.execution import _entry, _placement, _restart, _where
+    from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
     study, given = getattr(args, "study", None), getattr(args, "output", None)
@@ -138,6 +138,7 @@ def placed(
             raise RunError(f"{told}, which says what this k4opt was started with, is gone")
         profile = _placement.profile_of(launch)
         _restart.under(profile)  # the recipe it says, or this is another's launch
+        _where.contained(tuple(launch.get("container") or ()))
         # a study may run longer than a ticket lasts: renewed while this process runs
         _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
@@ -145,14 +146,22 @@ def placed(
             return local
         name = Path(args.output).name if getattr(args, "output", None) else None
         return batch_of(profile, args.jobs or int(launch["jobs"]), launch, name)
-    profile = profile_named(args.on)
+    entered = _entry.taken()
+    if entered is not None:  # started again in what the profile runs on: as the host resolved it
+        _entry.check_seen(entered)
+        profile = entered.profile
+        _where.contained(profile.container)
+    else:
+        profile = profile_named(args.on)
+        if profile.entered:
+            _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:
         for given, name in ((runtime, "--runtime"), (memory, "--memory")):
             if given is not None:
                 raise ProfileError(
                     f"{name} is for a batch profile; {profile.name!r} runs on this machine"
                 )
-        workers = resolve(args.on, workers=args.workers, jobs=args.jobs, default=default)
+        workers = local_workers(profile, workers=args.workers, jobs=args.jobs, default=default)
         if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
             _resume_here(args, workers, err, steps)  # returns only for a study started here
         return workers
@@ -263,6 +272,31 @@ def placed(
     return batch_of(profile, capacity, launch, output.name)
 
 
+def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
+    """Run the command again in what ``profile`` runs on (:mod:`k4opt.execution._entry`): its
+    container, the software it names. Returns only where there is nothing to enter: a resume,
+    without a container, of a study that keeps the recipe it was started with (``launch.json``),
+    which runs on it as it does on any profile."""
+    from k4opt.execution import _entry, _placement
+    from k4opt.execution.batch import _schedulers
+
+    recorded = None
+    output = getattr(args, "output", None)
+    if getattr(args, "resume", False) and isinstance(output, str):
+        directory = Path(os.path.abspath(Path(output).expanduser()))
+        recorded = _placement.read_launch(directory / LAUNCH_NAME)
+        if profile.container and directory.is_dir() and _schedulers.active(directory):
+            raise RunError(
+                "the study may still have jobs on a batch system, which this k4opt cannot reach "
+                "from a container yet: resume it once on a profile without one, which removes "
+                "them"
+            )
+    if recorded is not None and not profile.container:
+        return
+    argv = argv_of(relocated(args, None, Path.cwd()))
+    _entry.enter(profile, args, argv, err, recorded)
+
+
 def _admitted(profile: Any) -> None:
     """Check, once how long a job of ``profile`` runs and how much memory it has are known, that
     its batch system would take such a job (:attr:`~k4opt.execution.batch.Scheduler.check`):
@@ -319,7 +353,7 @@ def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps:
     the copy of its code it was started with, which its software was recorded under; where it
     runs is chosen anew at each resume, what it runs is the study's. Returns only for a study
     that was started on this machine (nothing to set up again)."""
-    from k4opt.execution import _placement, _restart
+    from k4opt.execution import _placement, _restart, _where
 
     output = Path(os.path.abspath(Path(args.output).expanduser()))
     recorded = _placement.read_launch(output / LAUNCH_NAME)
@@ -327,7 +361,11 @@ def _resume_here(args: argparse.Namespace, workers: Workers, err: TextIO, steps:
         return
     before = _placement.profile_of(recorded)
     copy = _recorded_copy(recorded, err)
-    launch = {**recorded, _placement.LOCAL: {"workers": workers}}
+    launch = {
+        **recorded,
+        _placement.LOCAL: {"workers": workers},
+        "container": list(_where.container()),
+    }
     _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
     path = _placement.write_launch(launch, before.directory)
     steps.warn(f"resuming on this machine, as the study was started on profile {before.name!r}")

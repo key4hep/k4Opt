@@ -1,0 +1,591 @@
+"""Entering what a profile runs on: the software it names (``software:``) and the container it
+runs in (``container:``), as the file says them, the recipe and command that enter them, what the
+k4opt so started is given and checks, the startup check of the software in a person's words, the
+host that stays the container's parent, and what a study copies and records of it. No Key4hep,
+no container runtime: a fake one stands in for it."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+import k4opt
+from k4opt.execution import _check_entry, _entry, _placement, _snapshot, _where, profiles
+from k4opt.execution.errors import RunError
+from k4opt.execution.profiles import (
+    PROFILES,
+    SCHEMA_VERSION,
+    Key4hep,
+    Profile,
+    ProfileError,
+    load_profiles,
+    profile_from_entry,
+)
+from k4opt.software.identity import compared_variables
+from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
+
+REPO = Path(k4opt.__file__).resolve().parent.parent
+
+
+def written(tmp_path: Path, profiles: dict[str, Any]) -> Path:
+    path = tmp_path / "profiles.yaml"
+    path.write_text(yaml.safe_dump({"schema_version": SCHEMA_VERSION, "profiles": profiles}))
+    return path
+
+
+def one(tmp_path: Path, entry: dict[str, Any]) -> Profile:
+    return load_profiles(written(tmp_path, {"p": entry}))["p"]
+
+
+@pytest.fixture(autouse=True)
+def no_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(_entry.ENTRY, raising=False)
+    monkeypatch.delenv(PROFILES, raising=False)
+    _where.contained(())
+
+
+# --- what a profile says
+
+
+def test_a_container_is_its_command_as_words_and_runs_the_nightly_unless_told(
+    tmp_path: Path,
+) -> None:
+    profile = one(
+        tmp_path,
+        {"backend": "local", "container": "apptainer exec -B '/cvmfs,/my data' /images/el9.sif"},
+    )
+    assert profile.container == ("apptainer", "exec", "-B", "/cvmfs,/my data", "/images/el9.sif")
+    assert profile.software == Key4hep("nightly")
+    assert profile.entered
+    listed = one(tmp_path, {"backend": "local", "container": ["shifter", "--image=x"]})
+    assert listed.container == ("shifter", "--image=x")
+
+
+@pytest.mark.parametrize(
+    ("container", "said"),
+    [
+        ("apptainer exec -B $SCRATCH /i.sif", "without a shell; write the path out"),
+        ("~/bin/run-el9", "without a shell; write the path out"),
+        ("", "is empty"),
+        ([], "is empty"),
+        ("apptainer exec 'unclosed", "cannot be split into words"),
+    ],
+)
+def test_a_container_is_run_as_written_never_through_a_shell(
+    tmp_path: Path, container: object, said: str
+) -> None:
+    with pytest.raises(ProfileError, match=said):
+        one(tmp_path, {"backend": "local", "container": container})
+
+
+def test_software_names_an_official_build_or_the_shell_s(tmp_path: Path) -> None:
+    def software(value: object) -> Key4hep | None:
+        return one(tmp_path, {"backend": "local", "software": value}).software
+
+    assert software({"key4hep": "nightly"}) == Key4hep("nightly")
+    assert software({"key4hep": "nightly", "slot": "Fri"}) == Key4hep("nightly", "Fri")
+    assert software({"key4hep": "2026-04-08"}) == Key4hep("2026-04-08")
+    assert software("current") is None
+    # a date as YAML reads one, unquoted
+    path = tmp_path / "dated.yaml"
+    path.write_text(
+        f"schema_version: {SCHEMA_VERSION}\n"
+        "profiles:\n  p: {backend: local, software: {key4hep: 2026-04-08}}\n"
+    )
+    dated = load_profiles(path)["p"]
+    assert dated.software == Key4hep("2026-04-08")
+    assert dated.given is not None
+    assert json.loads(json.dumps(dated.given))["software"] == {"key4hep": "2026-04-08"}
+    assert Key4hep("nightly", "Fri").setup.endswith("key4hep/setup.sh -r Fri")
+    assert Key4hep("2026-04-08").setup == "source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08"
+
+
+@pytest.mark.parametrize(
+    ("entry", "said"),
+    [
+        ({"software": {"key4hep": "2026-04-08", "slot": "Fri"}}, "is for the nightly"),
+        ({"software": {"key4hep": "nightly", "slot": "Sun"}}, "is one of Mon"),
+        ({"software": {"key4hep": "last week"}}, "is 'nightly' or a release's date"),
+        ({"software": {"key4hep": "nightly"}, "environment": ["source x"]}, "give one of them"),
+        ({"container": "apptainer exec i.sif", "software": "current"}, "which has none in a"),
+        ({"jobs": 3}, "a local profile has workers"),
+    ],
+)
+def test_what_a_profile_cannot_mean_is_refused_by_name(
+    tmp_path: Path, entry: dict[str, Any], said: str
+) -> None:
+    with pytest.raises(ProfileError, match=said):
+        one(tmp_path, {"backend": "local", **entry})
+
+
+def test_a_profile_is_entered_only_where_it_names_what_it_runs_on(tmp_path: Path) -> None:
+    assert not one(tmp_path, {"backend": "local", "workers": 4}).entered
+    assert not one(tmp_path, {"backend": "local", "software": "current"}).entered
+    assert one(tmp_path, {"backend": "local", "environment": ["source x"]}).entered
+    batch = {"backend": "slurm", "environment": ["source x"]}
+    assert not one(tmp_path, batch).entered  # as today: its recipe is the jobs'
+    assert one(tmp_path, {"backend": "slurm", "software": {"key4hep": "nightly"}}).entered
+
+
+def test_the_entered_k4opt_reads_the_profile_as_the_host_did(tmp_path: Path) -> None:
+    profile = one(
+        tmp_path,
+        {
+            "backend": "slurm",
+            "jobs": 7,
+            "software": {"key4hep": "nightly", "slot": "Tue"},
+            "slurm": {"account": "m1234", "directory": str(tmp_path / "jobs")},
+        },
+    )
+    told = json.loads(json.dumps(profile.given))
+    again = profile_from_entry("p", told, profile.source, ("/usr/bin/shifter", "--image=x"))
+    assert again.container == ("/usr/bin/shifter", "--image=x")
+    assert again.software == profile.software
+    assert again.settings == profile.settings
+    assert again.jobs == 7
+    built_in = profile_from_entry("slurm", None, "built in", ())
+    assert built_in.backend == "slurm"
+
+
+# --- the recipe and the command that enter
+
+
+def test_the_bootstrap_is_key4hep_s_own_setup_then_k4opt_s_payload(tmp_path: Path) -> None:
+    lines = _entry.bootstrap(Key4hep("nightly", "Fri"), tmp_path / "pay load")
+    assert 'source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri > "$k4opt_said"' in lines[0]
+    assert lines[1] == f"export PYTHONPATH='{tmp_path}/pay load'\"${{PYTHONPATH:+:$PYTHONPATH}}\""
+
+
+def test_without_a_payload_k4opt_says_how_to_make_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_entry, "checkout", lambda: tmp_path)
+    with pytest.raises(RunError, match=r"source setup\.sh --host"):
+        _entry.payload()
+    made = tmp_path / ".k4opt" / "payload-0123456789ab"
+    made.mkdir(parents=True)
+    (tmp_path / ".k4opt" / "payload").write_text("payload-0123456789ab\n")
+    with pytest.raises(RunError, match=r"source setup\.sh --host"):  # not marked: half made
+        _entry.payload()
+    (made / _entry.MARKER).touch()
+    assert _entry.payload() == made
+
+
+def test_the_recipe_is_the_study_s_own_on_resume_and_never_an_older_k4opt_s_in_a_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_entry, "payload", lambda: tmp_path / "payload")
+    plain = Profile("p", "local", environment=())
+    contained = Profile("p", "local", container=("apptainer",), software=Key4hep("nightly"))
+    recorded = {"environment": ["source /stack/setup.sh", "export PYTHONPATH=/snap"]}
+    assert _entry.recipe_of(plain, recorded) == (
+        "source /stack/setup.sh",
+        "export PYTHONPATH=/snap",
+    )
+    with pytest.raises(ProfileError, match="resume it on a profile without one"):
+        _entry.recipe_of(contained, recorded)
+    assert _entry.recipe_of(contained, {**recorded, "entry": _entry.PROTOCOL})[0] == (
+        "source /stack/setup.sh"
+    )
+    assert _entry.recipe_of(contained, None)[0].count("key4hep/setup.sh") == 1
+    own = Profile("p", "local", environment=("source /mine/setup.sh",))
+    assert _entry.recipe_of(own, None) == ("source /mine/setup.sh",)
+
+
+def test_batch_jobs_in_a_container_are_refused_before_anything_starts(tmp_path: Path) -> None:
+    profile = Profile("p", "slurm", container=("shifter",), software=Key4hep("nightly"))
+    with pytest.raises(ProfileError, match="runs batch jobs in a container"):
+        _entry.enter(profile, argparse.Namespace(), [], sys.stderr)
+
+
+def test_the_container_s_program_is_found_here_once(tmp_path: Path) -> None:
+    program, *rest = _entry.resolved_container(("sh", "-c"))
+    assert os.path.isabs(program)
+    assert program.endswith("/sh")
+    assert rest == ["-c"]
+    with pytest.raises(ProfileError, match="is not found on this machine"):
+        _entry.resolved_container(("no-such-runtime-k4opt",))
+
+
+def test_the_command_crosses_into_the_container_once_and_tells_what_was_resolved(
+    tmp_path: Path,
+) -> None:
+    profile = Profile("p", "local", container=("apptainer", "exec", "i.sif"))
+    command = _entry.entry_command(
+        profile,
+        ("/usr/bin/apptainer", "exec", "i.sif"),
+        ("source /stack/setup.sh",),
+        tmp_path / "entry",
+        tmp_path,
+        ["evaluate", "/study.yaml", "--on=p"],
+        ("/study.yaml", "ab" * 32),
+        "Key4hep nightly",
+    )
+    assert command[:3] == ["/usr/bin/apptainer", "exec", "i.sif"]
+    assert command.count("/usr/bin/apptainer") == 1
+    assert command[3] == "/usr/bin/python3"  # the launcher, in the container
+    told = next(word for word in command if word.startswith(f"{_entry.ENTRY}="))
+    entry = json.loads(told.partition("=")[2])
+    assert entry["container"] == ["/usr/bin/apptainer", "exec", "i.sif"]
+    assert entry["study"] == ["/study.yaml", "ab" * 32]
+    assert command[-6:-3] == [str(_entry.CHECK), "container", "Key4hep nightly"]
+    assert command[-3:] == ["evaluate", "/study.yaml", "--on=p"]
+
+
+# --- the k4opt that entered
+
+
+def test_what_the_host_gave_is_taken_once_and_never_compared(tmp_path: Path) -> None:
+    profile = one(tmp_path, {"backend": "local", "container": "apptainer exec i.sif"})
+    told = {
+        "protocol": _entry.PROTOCOL,
+        "profile": "p",
+        "source": str(tmp_path / "profiles.yaml"),
+        "given": profile.given,
+        "container": ["/usr/bin/apptainer", "exec", "i.sif"],
+        "study": None,
+    }
+    environ = {_entry.ENTRY: json.dumps(told)}
+    assert "K4OPT_ENTRY" not in compared_variables(dict(environ))
+    entry = _entry.taken(environ)
+    assert entry is not None
+    assert _entry.ENTRY not in environ
+    assert entry.profile.container == ("/usr/bin/apptainer", "exec", "i.sif")
+    assert _entry.taken(environ) is None
+    with pytest.raises(RunError, match="start both from the same checkout"):
+        _entry.taken({_entry.ENTRY: json.dumps({**told, "protocol": 99})})
+    with pytest.raises(RunError, match="cannot be read"):
+        _entry.taken({_entry.ENTRY: "{not json"})
+
+
+def test_a_study_file_not_seen_at_the_same_path_is_said_to_be_so(tmp_path: Path) -> None:
+    study = tmp_path / "study.yaml"
+    study.write_text("a study\n")
+    sha = hashlib.sha256(study.read_bytes()).hexdigest()
+    profile = Profile("p", "local", container=("apptainer",))
+    _entry.check_seen(_entry.Entry(profile, (str(study), sha)))
+    study.write_text("another\n")
+    with pytest.raises(RunError, match="the container does not see"):
+        _entry.check_seen(_entry.Entry(profile, (str(study), sha)))
+
+
+def test_the_software_that_cannot_run_k4opt_is_said_in_a_person_s_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _check_entry.problem("Key4hep nightly") is None
+    monkeypatch.setattr(sys, "version_info", (3, 11, 2, "final", 0))
+    said = _check_entry.problem("Key4hep 2024-03-10")
+    assert said is not None
+    assert said.startswith("Key4hep 2024-03-10 brings Python 3.11.2, and k4opt needs 3.13.4")
+    monkeypatch.undo()
+    monkeypatch.setattr(_check_entry, "MODULES", ("k4opt_no_such_module",))
+    said = _check_entry.problem("Key4hep 2026-04-08")
+    assert said == (
+        "Key4hep 2026-04-08 has no Python package k4opt_no_such_module, which k4opt needs"
+    )
+
+
+def test_the_entered_command_runs_k4opt_through_a_container_that_empties_the_environment(
+    tmp_path: Path,
+) -> None:
+    """A fake runtime: logs its call, refuses to be nested, empties the environment (as
+    ``--cleanenv``), then runs what follows it."""
+    log = tmp_path / "runtime.log"
+    runtime = tmp_path / "fake-runtime"
+    runtime.write_text(
+        textwrap.dedent(f"""\
+            #!/bin/sh
+            [ -z "$IN_FAKE_CONTAINER" ] || {{ echo "nested" >&2; exit 90; }}
+            echo "$@" >> {log}
+            exec env -i HOME="$HOME" USER="$USER" IN_FAKE_CONTAINER=1 "$@"
+            """)
+    )
+    runtime.chmod(0o755)
+    # the software the recipe sets up: this test's own Python, as it runs here
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "python").symlink_to(sys.executable)
+    path = os.pathsep.join([str(REPO), *(entry for entry in sys.path[1:] if entry)])
+    recipe = (
+        f"export PATH={shlex.quote(str(bin_))}:$PATH",
+        f"export PYTHONPATH={shlex.quote(path)}",
+        f"export LD_LIBRARY_PATH={shlex.quote(os.environ.get('LD_LIBRARY_PATH', ''))}",
+    )
+    profile = Profile("p", "local", container=(str(runtime),), environment=recipe)
+    command = _entry.entry_command(
+        profile,
+        (str(runtime),),
+        recipe,
+        tmp_path / "entry",
+        tmp_path,
+        ["--version"],
+        None,
+        "the software the profile's environment sets up",
+    )
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == f"k4opt {k4opt.__version__}"
+    assert len(log.read_text().splitlines()) == 1  # crossed once
+
+
+# --- the host, the container's parent
+
+
+SUPERVISED = textwrap.dedent("""\
+    import sys
+    from k4opt.execution._entry import supervise
+    sys.exit(supervise(sys.argv[2:], sys.stderr, wait=float(sys.argv[1])))
+    """)
+
+
+def _supervised(
+    tmp_path: Path, setup: str, then: str = "time.sleep(60)", wait: float = 30.0
+) -> subprocess.Popen[str]:
+    """The host supervising a child that runs ``setup``, says it started, then runs ``then``."""
+    started = tmp_path / "started"
+    started.unlink(missing_ok=True)
+    code = f"import time\n{setup}\nopen({str(started)!r}, 'w').close()\n{then}"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    host = subprocess.Popen(
+        [sys.executable, "-c", SUPERVISED, str(wait), sys.executable, "-c", code],
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 30
+    while not started.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return host
+
+
+def test_the_host_passes_a_signal_on_and_ends_as_the_container_did(tmp_path: Path) -> None:
+    host = _supervised(tmp_path, "pass")
+    host.send_signal(signal.SIGTERM)
+    _, err = host.communicate(timeout=30)
+    assert host.returncode == 128 + signal.SIGTERM
+    assert "killed" not in err
+    status = _supervised(tmp_path, "import sys", then="sys.exit(7)")
+    status.communicate(timeout=30)
+    assert status.returncode == 7
+
+
+def test_a_container_that_does_not_stop_is_stopped_then_killed(tmp_path: Path) -> None:
+    stubborn = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)"
+    host = _supervised(tmp_path, stubborn, wait=1.0)
+    host.send_signal(signal.SIGTERM)  # passed on: ignored
+    time.sleep(0.5)
+    host.send_signal(signal.SIGTERM)  # told to stop: ignored, killed a second later
+    _, err = host.communicate(timeout=30)
+    assert host.returncode == 128 + signal.SIGKILL
+    assert "stopping the container" in err
+    assert "did not stop: killed" in err
+
+
+def test_ctrl_c_is_left_to_the_terminal_which_reaches_the_container_itself(
+    tmp_path: Path,
+) -> None:
+    child = "import signal, sys\nsignal.signal(signal.SIGINT, lambda *a: sys.exit(5))"
+    host = _supervised(tmp_path, child)
+    os.killpg(host.pid, signal.SIGINT)  # as a terminal does: the whole group
+    host.communicate(timeout=30)
+    assert host.returncode == 5  # the container's own answer, not the host's
+
+
+# --- what a study copies and records
+
+
+def test_a_payload_on_the_path_is_copied_and_k4opt_through_its_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = tmp_path / "payload-0123456789ab"
+    (payload / "optuna").mkdir(parents=True)
+    (payload / "optuna" / "__init__.py").write_text("")
+    (payload / "optuna-5.1.0.dist-info").mkdir()
+    (payload / "optuna-5.1.0.dist-info" / "WHEEL").write_text("Tag: py3-none-any\n")
+    (payload / "k4opt").symlink_to(Path(k4opt.__file__).resolve().parent)
+    (payload / _snapshot.PAYLOAD_MARKER).touch()
+    monkeypatch.setattr(sys, "path", [str(payload), *sys.path])
+    files = _snapshot.python_files()
+    assert files[f"{_snapshot.PACKAGES}/optuna/__init__.py"] == payload / "optuna" / "__init__.py"
+    assert f"{_snapshot.PACKAGES}/{_snapshot.PAYLOAD_MARKER}" not in files
+    k4opt_init = files[f"{_snapshot.PACKAGES}/k4opt/__init__.py"]
+    assert not k4opt_init.is_symlink()
+    assert k4opt_init == Path(k4opt.__file__).resolve()
+    (payload / "evil.pth").write_text("import os\n")
+    with pytest.raises(RunError, match=r"holds no \.pth file"):
+        _snapshot.python_files()
+
+
+def test_a_record_says_which_container_ran_it_and_a_launch_what_its_k4opt_speaks(
+    tmp_path: Path,
+) -> None:
+    assert "container" not in _where.recorded(4)
+    _where.contained(("/usr/bin/apptainer", "exec", "i.sif"))
+    assert _where.recorded(4)["container"] == ("/usr/bin/apptainer", "exec", "i.sif")
+    _where.contained(())
+    profile = Profile(
+        "p",
+        "slurm",
+        jobs=3,
+        environment=("source /stack/setup.sh",),
+        settings={"directory": tmp_path},
+        runtime=3600,
+    )
+    launch = _placement.launch_of(profile, 3, None)
+    assert launch["entry"] == _entry.PROTOCOL
+    assert launch["container"] == []
+    assert _placement.profile_of(json.loads(json.dumps(launch))).environment == profile.environment
+
+
+def test_the_date_of_a_release_is_its_text_wherever_it_is_written(tmp_path: Path) -> None:
+    assert Key4hep(datetime.date(2026, 4, 8).isoformat()).label == "Key4hep 2026-04-08"
+
+
+# --- the command line
+
+
+def _args(study: Path, **given: Any) -> argparse.Namespace:
+    base = {"study": str(study), "on": "p", "workers": None, "jobs": None, "runtime": None}
+    return argparse.Namespace(**(base | {"memory": None, "output": None} | given))
+
+
+def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution.cli import placed
+
+    study = tmp_path / "study.yaml"
+    study.write_text("a study\n")
+    profile = one(tmp_path, {"backend": "local", "workers": 3, "container": "apptainer x.sif"})
+    told = {
+        "protocol": _entry.PROTOCOL,
+        "profile": "p",
+        "source": "a file the entered k4opt never reads",
+        "given": profile.given,
+        "container": ["/usr/bin/apptainer", "x.sif"],
+        "study": [str(study), hashlib.sha256(study.read_bytes()).hexdigest()],
+    }
+    monkeypatch.setenv(_entry.ENTRY, json.dumps(told))
+    monkeypatch.setenv(PROFILES, str(tmp_path / "no-such-profiles.yaml"))  # never read
+    assert placed(_args(study), "inline") == 3
+    assert _entry.ENTRY not in os.environ
+    assert _where.container() == ("/usr/bin/apptainer", "x.sif")
+
+
+def test_a_study_that_may_have_jobs_left_is_not_resumed_in_a_container_yet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution.batch import _schedulers
+    from k4opt.execution.cli import placed
+
+    study = tmp_path / "study.yaml"
+    study.write_text("a study\n")
+    output = tmp_path / "runs" / "s"
+    output.mkdir(parents=True)
+    _schedulers.mark(output, {"kind": "slurm"}, "active", "someone")
+    path = written(tmp_path, {"p": {"backend": "local", "container": "sh"}})
+    monkeypatch.setenv(PROFILES, str(path))
+    with pytest.raises(RunError, match="resume it once on a profile without one"):
+        placed(_args(study, output=str(output), resume=True), "inline")
+
+
+# --- a container that cannot run what k4opt starts in it, and a build that is not there
+
+
+def _runtime(tmp_path: Path, body: str) -> tuple[str, ...]:
+    path = tmp_path / "runtime"
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return (str(path),)
+
+
+def test_what_a_container_does_not_see_is_said_before_anything_runs_in_it(tmp_path: Path) -> None:
+    through = _runtime(tmp_path, 'exec "$@"')
+    _entry.check_container("el9", through, [tmp_path])
+    with pytest.raises(RunError, match="mount it there") as unseen:
+        _entry.check_container("el9", through, [tmp_path, "/no such/place"])
+    assert str(unseen.value).splitlines()[1:] == ["/no such/place"]
+    broken = _runtime(tmp_path, "echo 'FATAL: no image' >&2; exit 255")
+    with pytest.raises(RunError, match="does not start here:\nFATAL: no image"):
+        _entry.check_container("el9", broken, [tmp_path])
+
+
+@pytest.mark.parametrize(
+    ("says", "hint"),
+    [("Release 1999-01-01 not found", False), ("Unsupported OS: sles 15", True)],
+)
+def test_a_build_that_is_not_set_up_is_said_in_key4hep_s_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, says: str, hint: bool
+) -> None:
+    setup = tmp_path / "setup.sh"
+    setup.write_text(f"echo '{says}'\nreturn 1\n")
+    monkeypatch.setattr(profiles, "RELEASES", str(setup))
+    recipe = Recipe(_entry.bootstrap(Key4hep("1999-01-01"), tmp_path)).write(tmp_path / "entry")
+    done = subprocess.run(
+        launcher(recipe, tmp_path, ["/bin/echo", "ran"]),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == RECIPE_FAILED
+    assert done.stdout == ""
+    assert done.stderr.splitlines()[:2] == [
+        says,
+        "k4opt: Key4hep 1999-01-01 could not be set up: see above",
+    ]
+    assert ("container:" in done.stderr) is hint
+    assert "of the recipe failed" not in done.stderr  # nothing of how k4opt does it
+
+
+def test_a_build_that_is_set_up_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = tmp_path / "setup.sh"
+    setup.write_text("echo chatter\nexport KEY4HEP_STACK=/stack/$2\n")
+    monkeypatch.setattr(profiles, "RELEASES", str(setup))
+    recipe = Recipe(_entry.bootstrap(Key4hep("2026-04-08"), tmp_path)).write(tmp_path / "entry")
+    shown = ["/usr/bin/env", "sh", "-c", 'echo "$KEY4HEP_STACK $PYTHONPATH"']
+    done = subprocess.run(
+        launcher(recipe, tmp_path, shown), capture_output=True, text=True, check=False
+    )
+    assert (done.stdout, done.stderr) == (f"/stack/2026-04-08 {tmp_path}\n", "")
+
+
+def test_a_library_the_image_lacks_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "DDG4.py").write_text(
+        "raise ImportError('libXm.so.4: cannot open shared object file: No such file')\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert _check_entry.missing_library() == "libXm.so.4"
+    (tmp_path / "DDG4.py").write_text("raise ImportError('something else')\n")
+    assert _check_entry.missing_library() is None  # the program that meets it says it
+
+
+def test_an_entered_k4opt_finds_the_batch_system_and_the_terminal_of_the_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("_CONDOR_SCHEDD_HOST", "bigbird99.cern.ch")
+    monkeypatch.setenv("TERM", "xterm-k4opt")
+    command = _entry.entry_command(
+        Profile("p", "htcondor"), (), ("true",), tmp_path, tmp_path, [], None, "Key4hep nightly"
+    )
+    assert "TERM=xterm-k4opt" in command
+    assert any("bigbird99" in word for word in command if word.startswith("K4OPT_HTCONDOR_CLIENT="))
