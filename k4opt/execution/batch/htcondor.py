@@ -647,15 +647,19 @@ class HTCondorJobs:
         (:func:`answer`)."""
         relay = self._relay
         if relay is not None:
+            # what the settings say, never what was learned since: by it the host keeps one
+            # manager, which reaches its schedd as it does here (its own, by default: and its
+            # credential service with it), whatever it learned
             helper = {
-                "python": self._python,
+                "python": self.settings.python,
                 "directory": str(self.settings.directory),
-                "schedd": self._schedd,
+                "schedd": self.settings.schedd,
                 "pool": self.settings.pool,
                 "timeout": self.settings.timeout,
             }
             asked = {"op": op, "request": dict(request), "helper": helper}
             said = relay.ask("htcondor", asked, self.settings.timeout)
+            # what the host learned, said where the jobs are (where): what a resume reaches
             if isinstance(said.get("schedd"), str) and said["schedd"]:
                 self._schedd = said["schedd"]
             if isinstance(said.get("python"), str) and said["python"]:
@@ -709,7 +713,7 @@ class HTCondorJobs:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=said,
-                env=_environment(),
+                env=helper_environment(),
                 start_new_session=True,  # Ctrl-C reaches k4opt alone, whose cleanup asks it
                 cwd="/",
             )
@@ -818,7 +822,7 @@ _NO_BINDINGS = (
 OPS = ("submit", "query", "history", "remove", "credential")
 """What the helper is asked (:mod:`k4opt.execution.batch._htcondor_client`)."""
 
-_HELPERS: dict[tuple[str, str, str | None, str | None, float], HTCondorJobs] = {}
+_HELPERS: dict[tuple[str | None, str, str | None, str | None, float], HTCondorJobs] = {}
 """The managers that run a helper here for a k4opt in a container, by what they reach."""
 
 
@@ -850,21 +854,20 @@ def answer(
     schedd, pool = helper.get("schedd"), helper.get("pool")
     if not all(value is None or isinstance(value, str) for value in (schedd, pool)):
         return {"error": "a schedd and a pool are named by text"}
-    if python is None:
-        from k4opt.execution._placement import bindings_python
-
-        python = bindings_python()
-        if python is None:
-            return {"error": _NO_BINDINGS}
-    key = (str(python), str(directory), schedd, pool, float(timeout))
+    # one manager by what was configured: it keeps what it learns (the schedd it reached, the
+    # Python found here) as it does for a k4opt here
+    key = (python, str(directory), schedd, pool, float(timeout))
     if key not in _HELPERS:
         settings = HTCondorSettings(
-            directory, schedd=schedd, pool=pool, python=str(python), timeout=float(timeout)
+            directory, schedd=schedd, pool=pool, python=python, timeout=float(timeout)
         )
         _HELPERS[key] = HTCondorJobs(settings, here=True)
     jobs = _HELPERS[key]
+    if jobs._python is None:
+        return {"error": _NO_BINDINGS}
     try:
-        return {"ok": jobs._call(str(op), request), "schedd": jobs._schedd, "python": python}
+        said = jobs._call(str(op), request)
+        return {"ok": said, "schedd": jobs._schedd, "python": jobs._python}
     except SchedulerError as exc:
         return {"error": str(exc)}
 
@@ -916,7 +919,7 @@ def _told() -> dict[str, str]:
     return found | client_settings()
 
 
-def _environment() -> dict[str, str]:
+def helper_environment() -> dict[str, str]:
     """What the helper is given of this process's environment: who runs it, the credentials,
     HTCondor's own configuration (also as the shell a restarted k4opt came from said it,
     (:data:`CLIENT_SETTINGS`), the system's ``PATH``; nothing of a software stack."""

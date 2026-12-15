@@ -256,27 +256,40 @@ _BINDINGS: list[str | None] = []
 
 def bindings_python() -> str | None:
     """The Python of this machine that has HTCondor's bindings (``htcondor2``): the first of
-    :data:`CANDIDATES` that does, by its absolute path; ``None`` if none does. Looked for once.
-    One whose bindings cannot read HTCondor's configuration (no Kerberos ticket) is the one, which
-    :func:`check_submitter` then says what is wrong with."""
+    :data:`CANDIDATES` whose bindings load, in the environment the helper is given, by its
+    absolute path. Where none does, the first that has bindings that fail (they cannot read
+    HTCondor's configuration, or do not load at all), which :func:`check_submitter` then says
+    what is wrong with; ``None`` if none has any. Looked for once."""
     if not _BINDINGS:
-        found = None
+        working = failing = None
         for candidate in candidates():
-            try:
-                done = subprocess.run(
-                    [candidate, "-I", "-c", _PROBE],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    timeout=60,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            if done.returncode != 3:  # 3: no bindings
-                found = candidate
+            code = _probed(candidate)
+            if code == 0:
+                working = candidate
                 break
-        _BINDINGS.append(found)
+            if code not in (None, 3) and failing is None:  # 3: no bindings
+                failing = candidate
+        _BINDINGS.append(working or failing)
     return _BINDINGS[0]
+
+
+def _probed(python: str) -> int | None:
+    """How ``python`` answers :data:`_PROBE` in the environment HTCondor's helper is given;
+    ``None`` if it does not run, or not in time."""
+    from k4opt.execution.batch.htcondor import helper_environment
+
+    try:
+        done = subprocess.run(
+            [python, "-I", "-c", _PROBE],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            env=helper_environment(),
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.returncode
 
 
 def candidates() -> list[str]:

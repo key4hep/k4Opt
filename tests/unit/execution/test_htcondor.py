@@ -713,7 +713,7 @@ def test_the_helper_s_environment_holds_no_software_stack(monkeypatch: pytest.Mo
     monkeypatch.setenv("PYTHONPATH", "/cvmfs/stack/python")
     monkeypatch.setenv("KRB5CCNAME", "FILE:/tmp/krb5cc_1")
     monkeypatch.setenv("_CONDOR_SCHEDD_HOST", "bigbird")
-    env = htcondor._environment()
+    env = htcondor.helper_environment()
     assert "LD_LIBRARY_PATH" not in env and "PYTHONPATH" not in env
     assert env["KRB5CCNAME"] == "FILE:/tmp/krb5cc_1" and env["_CONDOR_SCHEDD_HOST"] == "bigbird"
     assert env["PATH"] == "/usr/bin:/bin"

@@ -773,3 +773,126 @@ def test_htcondor_jobs_in_a_container_ask_for_the_architecture_alone(
     assert contained is not None and "OpSysMajorVer" not in contained
     assert contained.startswith("(Arch == ")
     assert native is None or "OpSysMajorVer" in native
+
+
+# --- what the review of #225 found: one manager, by what was configured, across calls
+
+
+def _helper(tmp_path: Path, starts: Path, hang: Path | None = None) -> str:
+    """A fake helper (the Python that runs it): logs how it was started (its schedd, its pool,
+    whether the schedd is the machine's own), reaches ``s1``, answers every request; hangs on
+    its first query while ``hang`` exists."""
+    path = tmp_path / "helper-python"
+    hung = f'[ -e "{hang}" ] && {{ rm -f "{hang}"; sleep 60; }}; ' if hang else ""
+    path.write_text(
+        "#!/bin/bash\n"
+        f'echo "$4" >> "{starts}"\n'
+        'echo \'{"ok": {"schedd": "s1"}}\'\n'
+        "while read line; do\n"
+        '  case "$line" in\n'
+        f"    *query*) {hung}echo '{{\"ok\": []}}' ;;\n"
+        '    *submit*) echo \'{"ok": {"cluster": 5}}\' ;;\n'
+        "    *) echo '{\"ok\": null}' ;;\n"
+        "  esac\n"
+        "done\n"
+    )
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.fixture
+def htcondor_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[set[str | None], Path]]:
+    """This process as a k4opt in a container whose host runs HTCondor's helper: the Pythons the
+    host takes (None: the one found there, a fake helper), and where the helper logs its starts."""
+    from k4opt.execution import _placement
+    from k4opt.execution.batch import htcondor
+
+    starts = tmp_path / "starts"
+    found = _helper(tmp_path, starts)
+    monkeypatch.setattr(_placement, "_BINDINGS", [found])
+    pythons: set[str | None] = {None}
+    here, there = socket.socketpair()
+    _relay.serve(here, {"htcondor": lambda asked: htcondor.answer(asked, pythons, tmp_path)})
+    monkeypatch.setattr(_relay, "_CURRENT", [_relay.Relay(there)])
+    yield pythons, starts
+    monkeypatch.setattr(_relay, "_CURRENT", [None])
+    there.close()
+    for kept in htcondor._HELPERS.values():
+        kept.close()
+    htcondor._HELPERS.clear()
+
+
+def _started(starts: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in starts.read_text().splitlines()]
+
+
+def test_a_manager_in_a_container_keeps_one_helper_on_its_own_schedd_across_calls(
+    tmp_path: Path, htcondor_relay: tuple[set[str | None], Path]
+) -> None:
+    """The Python found on the host and the schedd it reached are learned, and asked again by
+    what was configured: the same helper, reaching the machine's own schedd (and its credential
+    service) for every call."""
+    from k4opt.execution.batch.htcondor import HTCondorJobs, HTCondorSettings
+
+    _, starts = htcondor_relay
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "inside"))
+    assert jobs._call("query", {}) == []
+    assert jobs._call("credential", {}) is None
+    assert jobs._call("submit", {"description": {}}) == {"cluster": 5}
+    assert jobs._call("query", {}) == []
+    (started,) = _started(starts)
+    assert started["own"] is True and started["schedd"] is None
+    assert jobs.where["schedd"] == "s1"
+    assert jobs.where["python"] == str(tmp_path / "helper-python")
+
+
+def test_a_helper_that_timed_out_is_started_again_on_the_schedd_it_reached(
+    tmp_path: Path, htcondor_relay: tuple[set[str | None], Path]
+) -> None:
+    from k4opt.execution.batch.htcondor import HTCondorJobs, HTCondorSettings
+
+    _, starts = htcondor_relay
+    hang = tmp_path / "hang"
+    hang.touch()
+    _helper(tmp_path, starts, hang)
+    jobs = HTCondorJobs(HTCondorSettings(tmp_path / "inside", timeout=1.0))
+    with pytest.raises(SchedulerError, match="did not answer within 1 s"):
+        jobs._call("query", {})
+    assert jobs._call("query", {}) == []
+    first, again = _started(starts)
+    assert (first["schedd"], first["own"]) == (None, True)
+    assert (again["schedd"], again["own"]) == ("s1", True)  # as a helper here is started again
+
+
+def test_the_jobs_a_study_left_are_looked_for_through_the_relay_as_where_says(
+    tmp_path: Path, htcondor_relay: tuple[set[str | None], Path]
+) -> None:
+    """A resume reaches the schedd and the Python its study recorded, over several calls."""
+    from k4opt.execution.batch import htcondor
+
+    pythons, starts = htcondor_relay
+    recorded = str(tmp_path / "helper-python")
+    where = {"kind": "htcondor", "user": htcondor._own_user(), "python": recorded, "schedd": "s1"}
+    pythons |= _entry.pythons_of(Profile("p", "local"), [where])
+    jobs = htcondor._from_where(where)
+    assert jobs.find("someone") == []  # the queue, then the history
+    assert jobs.find("someone") == []
+    (started,) = _started(starts)
+    assert started["schedd"] == "s1"
+
+
+def test_a_python_whose_bindings_are_broken_gives_way_to_one_whose_bindings_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _placement
+
+    broken, working = _python(tmp_path, "broken", 1), _python(tmp_path, "working", 0)
+    missing = _python(tmp_path, "missing", 3)
+    monkeypatch.setattr(_placement, "_BINDINGS", [])
+    monkeypatch.setattr(_placement, "candidates", lambda: [broken, missing, working])
+    assert _placement.bindings_python() == working
+    monkeypatch.setattr(_placement, "_BINDINGS", [])
+    monkeypatch.setattr(_placement, "candidates", lambda: [missing, broken])
+    assert _placement.bindings_python() == broken  # none works: the one whose check says why
