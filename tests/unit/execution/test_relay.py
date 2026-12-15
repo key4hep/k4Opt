@@ -723,6 +723,8 @@ def test_the_python_with_htcondor_s_bindings_is_found_on_the_machine(
     assert _placement.bindings_python() == with_
     assert htcondor._client()[_placement.FOUND_PYTHON] == with_
     assert f"{_placement.FOUND_PYTHON}={with_}" in _restart.kept()
+    monkeypatch.setattr(_placement, "_BINDINGS", [])  # started again, and not looked for
+    assert htcondor._client()[_placement.FOUND_PYTHON] == with_
 
 
 def test_a_machine_without_htcondor_s_bindings_says_what_to_do(
@@ -1041,11 +1043,11 @@ def test_a_credential_service_out_of_reach_does_not_keep_the_jobs_from_being_loo
     assert jobs.query(["1.0"]) == {}
     assert asked.count("credential") == 1  # not at every look: again some minutes later
     assert capsys.readouterr().err.count("credential service was not given") == 1
-    jobs._credential -= htcondor.CREDENTIAL_RETRY
-    jobs.query(["1.0"])
-    assert asked.count("credential") == 2
-    assert "credential service" not in capsys.readouterr().err  # said once
-    # no job is submitted without it
-    jobs._credential = float("-inf")
+    # no job is submitted without it, the minutes after a failed look included
     with pytest.raises(SchedulerError, match="credd does not answer"):
         jobs._given_credential(required=True)
+    assert asked.count("credential") == 2
+    jobs._credential_retry -= htcondor.CREDENTIAL_RETRY  # ten minutes later
+    jobs.query(["1.0"])
+    assert asked.count("credential") == 3
+    assert "credential service" not in capsys.readouterr().err  # said once

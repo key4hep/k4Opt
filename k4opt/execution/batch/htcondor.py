@@ -372,6 +372,8 @@ class HTCondorJobs:
         # when the user's credential was last given to the schedd (monotonic; never, at first)
         self._credential = float("-inf")
         self._credential_failing = False  # said once, until it is given again
+        # when it may be tried again after it failed as the jobs were looked at (monotonic)
+        self._credential_retry = float("-inf")
 
     # what a manager says of itself
 
@@ -503,14 +505,17 @@ class HTCondorJobs:
         submitted meanwhile, are given new ones too. A job is not submitted without (``required``):
         :class:`SchedulerError`; the jobs are looked at all the same, said once, and it is given
         again :data:`CREDENTIAL_RETRY` seconds later."""
-        if not self.settings.credential or time.monotonic() - self._credential <= 3600:
-            return
+        now = time.monotonic()
+        if not self.settings.credential or now - self._credential <= 3600:
+            return  # given within the hour: what a submission needs
+        if not required and now < self._credential_retry:
+            return  # failed as the jobs were looked at: not at every look
         try:
             self._call("credential", {})
         except SchedulerError as exc:
             if required:
                 raise
-            self._credential = time.monotonic() - 3600 + CREDENTIAL_RETRY
+            self._credential_retry = now + CREDENTIAL_RETRY
             if not self._credential_failing:
                 self._credential_failing = True
                 print(
@@ -1243,7 +1248,9 @@ def _client() -> dict[str, str]:
     client = _told()  # also as told: a k4opt started again may start itself again
     said = {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
     # the Python with the bindings this shell found, if it looked: the recipe's may have none
-    found = _placement._BINDINGS[0] if _placement._BINDINGS else None
+    found = (_placement._BINDINGS[0] if _placement._BINDINGS else None) or os.environ.get(
+        _placement.FOUND_PYTHON
+    )  # also as told: one started again may start itself again, without looking
     return said | ({_placement.FOUND_PYTHON: found} if found else {})
 
 
