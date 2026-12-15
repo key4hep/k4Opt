@@ -36,6 +36,7 @@ import re
 import selectors
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Collection, Mapping
@@ -370,6 +371,7 @@ class HTCondorJobs:
         self._born = time.time()  # no job it is asked about was submitted before
         # when the user's credential was last given to the schedd (monotonic; never, at first)
         self._credential = float("-inf")
+        self._credential_failing = False  # said once, until it is given again
 
     # what a manager says of itself
 
@@ -420,7 +422,7 @@ class HTCondorJobs:
                 f"({exc.filename})"
             ) from None
         self._submitted[f"attempt:{tags.attempt}"] = time.time()
-        self._given_credential()
+        self._given_credential(required=True)
         answer = self._call("submit", {"description": description})
         cluster = answer.get("cluster") if isinstance(answer, dict) else None
         if not isinstance(cluster, int) or isinstance(cluster, bool):
@@ -494,20 +496,37 @@ class HTCondorJobs:
         """Where HTCondor writes what it keeps of the jobs of an owner."""
         return self.settings.directory / "jobs" / _named(tags.owner)
 
-    def _given_credential(self) -> None:
+    def _given_credential(self, *, required: bool) -> None:
         """Give the schedd's credential service the user's Kerberos ticket (as this process has
         it, made new while the study runs), as condor_submit does, at most hourly: on every
         submission and every look at the jobs, so that jobs that run for days, with nothing
-        submitted meanwhile, are given new ones too."""
-        if self.settings.credential and time.monotonic() - self._credential > 3600:
+        submitted meanwhile, are given new ones too. A job is not submitted without (``required``):
+        :class:`SchedulerError`; the jobs are looked at all the same, said once, and it is given
+        again :data:`CREDENTIAL_RETRY` seconds later."""
+        if not self.settings.credential or time.monotonic() - self._credential <= 3600:
+            return
+        try:
             self._call("credential", {})
-            self._credential = time.monotonic()
+        except SchedulerError as exc:
+            if required:
+                raise
+            self._credential = time.monotonic() - 3600 + CREDENTIAL_RETRY
+            if not self._credential_failing:
+                self._credential_failing = True
+                print(
+                    "k4opt: warning: HTCondor's credential service was not given your new "
+                    f"Kerberos ticket ({exc}); the jobs are looked at all the same, and it is "
+                    f"given again in {CREDENTIAL_RETRY / 60:g} min",
+                    file=sys.stderr,
+                )
+            return
+        self._credential, self._credential_failing = time.monotonic(), False
 
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
         wanted = {job: _id(job) for job in ids}
         if not wanted:
             return {}
-        self._given_credential()
+        self._given_credential(required=False)
         found = self._jobs(
             self._call("query", {"constraint": self._mine(), "projection": _PROJECTION})
         )
@@ -829,6 +848,10 @@ _NO_BINDINGS = (
     "to HTCondor (at CERN: lxplus), or name the Python that has them in a profile "
     "(htcondor: {python: ...})"
 )
+
+CREDENTIAL_RETRY = 600.0
+"""Seconds before the credential service, not reached as the jobs were looked at, is given the
+ticket again."""
 
 OPS = ("submit", "query", "history", "remove", "credential")
 """What the helper is asked (:mod:`k4opt.execution.batch._htcondor_client`)."""

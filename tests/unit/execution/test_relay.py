@@ -1018,3 +1018,34 @@ def test_jobs_that_run_for_days_with_nothing_submitted_are_given_new_credentials
     jobs._credential -= 3601  # an hour later, nothing submitted since
     jobs.query(["1.0"])
     assert asked.count("credential") == 2
+
+
+def test_a_credential_service_out_of_reach_does_not_keep_the_jobs_from_being_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from k4opt.execution.batch import htcondor
+
+    jobs = htcondor.HTCondorJobs(
+        htcondor.HTCondorSettings(tmp_path, python=sys.executable), "s", here=True
+    )
+    asked: list[str] = []
+
+    def call(op: str, request: Mapping[str, Any]) -> Any:
+        asked.append(op)
+        if op == "credential":
+            raise SchedulerError("the credd does not answer")
+        return [] if op in ("query", "history") else None
+
+    monkeypatch.setattr(jobs, "_call", call)
+    assert jobs.query(["1.0"]) == {}  # looked at all the same
+    assert jobs.query(["1.0"]) == {}
+    assert asked.count("credential") == 1  # not at every look: again some minutes later
+    assert capsys.readouterr().err.count("credential service was not given") == 1
+    jobs._credential -= htcondor.CREDENTIAL_RETRY
+    jobs.query(["1.0"])
+    assert asked.count("credential") == 2
+    assert "credential service" not in capsys.readouterr().err  # said once
+    # no job is submitted without it
+    jobs._credential = float("-inf")
+    with pytest.raises(SchedulerError, match="credd does not answer"):
+        jobs._given_credential(required=True)
