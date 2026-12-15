@@ -38,10 +38,12 @@ import os
 import secrets
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,7 +74,7 @@ profile's software what the host resolved (:func:`write_entry`): a file, since a
 ``environment`` is in it, which no command line may show. Both are removed as they are read
 (:func:`taken`): no task, worker or job is given them."""
 
-PROTOCOL = 1
+PROTOCOL = 2
 """What the host and the k4opt it starts agree on (:data:`ENTRY`). A launch records it (its
 ``entry``): a study whose code does not speak it is never resumed in a container."""
 
@@ -220,6 +222,9 @@ def write_entry(
         "given": profile.given,
         "container": list(container),
         "study": None if study is None else list(study),
+        # as the host resolved them (~, relative paths): read where HOME and the working
+        # directory may be others, they would name other places than the host checked
+        "settings": _settings_of(profile),
     }
     text = json.dumps(told, indent=1, sort_keys=True) + "\n"
     if not container:
@@ -230,6 +235,26 @@ def write_entry(
     except OSError as exc:
         raise RunError(f"{directory} cannot be written: {exc.strerror or exc}") from None
     return path
+
+
+def _settings_of(profile: Profile) -> dict[str, Any] | None:
+    """The settings of a batch profile's scheduler as JSON holds them: each path as its text,
+    named in ``paths``."""
+    if profile.settings is None:
+        return None
+    settings = dict(profile.settings)
+    paths = sorted(key for key, value in settings.items() if isinstance(value, Path))
+    return {
+        "values": {key: str(value) if key in paths else value for key, value in settings.items()},
+        "paths": paths,
+    }
+
+
+def _settings_from(told: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if told is None:
+        return None
+    paths = set(told["paths"])
+    return {key: Path(value) if key in paths else value for key, value in told["values"].items()}
 
 
 def _nameless(text: str) -> Path:
@@ -501,24 +526,42 @@ def check_relay(container: Sequence[str], recipe: Path, directory: Path) -> None
     batch jobs through (:mod:`k4opt.execution.batch._relay`)."""
     from k4opt.execution._restart import ENV, PYTHON
 
+    deadline = time.monotonic() + START_WAIT  # for all of it: the answer, the end, the cleanup
     here, there = socket.socketpair()
-    with here, there:
+    with here, there, tempfile.TemporaryFile() as errors:  # a file: no pipe it could fill
         inner = [ENV, f"{RELAY}={there.fileno()}", PYTHON, "-c", RELAY_CHECK]
         process = subprocess.Popen(
             [*container, *launcher(recipe, directory, inner)],
             pass_fds=(there.fileno(),),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=errors,
+            start_new_session=True,  # stopped as a whole if it does not end in time
         )
         there.close()
-        here.settimeout(START_WAIT)
         said = b""
         with contextlib.suppress(OSError):
-            while not said.endswith(b"\n") and (chunk := here.recv(64)):
+            while not said.endswith(b"\n"):
+                here.settimeout(max(deadline - time.monotonic(), 0.001))
+                chunk = here.recv(64)
+                if not chunk:
+                    break
                 said += chunk
-        _, errors = process.communicate()
+        try:
+            process.wait(timeout=max(deadline - time.monotonic(), 0.001))
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            if said != b"k4opt-relay\n":
+                said = b"timeout"
+        errors.seek(0)
+        stderr = errors.read()
     if said != b"k4opt-relay\n":
-        why = errors.decode(errors="replace").strip().splitlines()[-3:]
+        late = said == b"timeout"
+        why = stderr.decode(errors="replace").strip().splitlines()[-3:]
+        if late:
+            why = [f"it did not answer within {START_WAIT / 60:g} min", *why]
         raise RunError(
             "the container does not pass on what k4opt gives it to reach the batch system (an "
             "inherited socket): Slurm jobs cannot be submitted from it, studies on this machine "
@@ -560,6 +603,7 @@ def taken(environ: MutableMapping[str, str] | None = None) -> Entry | None:
             told["given"],
             str(told["source"]),
             tuple(str(word) for word in told["container"]),
+            _settings_from(told["settings"]),
         )
         study = told["study"]
         entry = Entry(profile, None if study is None else (str(study[0]), str(study[1])))

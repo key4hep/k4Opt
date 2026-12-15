@@ -263,6 +263,7 @@ def test_what_the_host_gave_is_taken_once_and_never_compared(tmp_path: Path) -> 
         "given": profile.given,
         "container": ["/usr/bin/apptainer", "exec", "i.sif"],
         "study": None,
+        "settings": None,
     }
     file = tmp_path / "entry.json"
 
@@ -574,6 +575,7 @@ def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
         "given": profile.given,
         "container": ["/usr/bin/apptainer", "x.sif"],
         "study": [str(study), hashlib.sha256(study.read_bytes()).hexdigest()],
+        "settings": None,
     }
     (tmp_path / "entry.json").write_text(json.dumps(told))
     monkeypatch.setenv(_entry.ENTRY, str(tmp_path / "entry.json"))

@@ -483,14 +483,20 @@ def _plain(value: Any) -> Any:
 
 
 def profile_from_entry(
-    name: str, given: Mapping[str, Any] | None, source: str, container: tuple[str, ...]
+    name: str,
+    given: Mapping[str, Any] | None,
+    source: str,
+    container: tuple[str, ...],
+    settings: Mapping[str, Any] | None = None,
 ) -> Profile:
     """The profile ``name`` as its file's entry ``given`` says it (``None``: a built-in one), as
     the k4opt that resolved it read it from ``source``, with the ``container`` command it
-    resolved (its program by its absolute path). Raises :class:`ProfileError` as reading the
-    file would."""
+    resolved (its program by its absolute path) and the ``settings`` of its batch system as it
+    resolved them (paths with ``~`` or relative ones are where they were there). Raises
+    :class:`ProfileError` as reading the file would."""
     profile = _built_in()[name] if given is None else _profile(name, given, join("profiles", name))
-    return replace(profile, source=source, container=container or profile.container)
+    resolved = replace(profile, source=source, container=container or profile.container)
+    return resolved if settings is None else replace(resolved, settings=dict(settings))
 
 
 def _runtime(value: object, where: str) -> int:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -415,3 +416,78 @@ def test_a_container_that_drops_what_k4opt_passes_is_said_before_any_slurm_study
     )
     with pytest.raises(RunError, match="does not pass on what k4opt gives it"):
         _entry.check_relay(drops, recipe, tmp_path)
+
+
+# --- what the second review of #224 found
+
+
+def test_the_check_of_the_relay_neither_hangs_on_what_a_container_says_nor_on_one_that_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.software.recipe import Recipe
+
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "python").symlink_to(sys.executable)
+    recipe = Recipe(
+        (
+            f"export PATH={bin_}:$PATH",
+            f"export LD_LIBRARY_PATH={os.environ.get('LD_LIBRARY_PATH', '')}",
+        )
+    ).write(tmp_path / "entry")
+    chatty = _container(  # more than a pipe holds, before anything else
+        tmp_path, "sys.stderr.write('runtime says ' * 100000)\nos.execv(sys.argv[1], sys.argv[1:])"
+    )
+    _entry.check_relay(chatty, recipe, tmp_path)
+    monkeypatch.setattr(_entry, "START_WAIT", 1.0)
+    stuck = _container(tmp_path, "import time\ntime.sleep(60)")
+    started = time.monotonic()
+    with pytest.raises(RunError, match="did not answer within"):
+        _entry.check_relay(stuck, recipe, tmp_path)
+    assert time.monotonic() - started < 15
+
+
+def test_a_signal_while_the_reaper_starts_reaches_the_container(tmp_path: Path) -> None:
+    code = textwrap.dedent("""\
+        import os, signal, subprocess, sys
+        from k4opt.execution import _supervise
+        real = subprocess.Popen
+        def starting(*args, **kwargs):  # told to stop as it starts the reaper
+            os.kill(os.getpid(), signal.SIGTERM)
+            return real(*args, **kwargs)
+        _supervise.subprocess.Popen = starting
+        sys.exit(_supervise.supervise(["/bin/sh", "-c", "sleep 30"], sys.stderr))
+        """)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), *sys.path[1:]])}
+    started = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 128 + signal.SIGTERM, done.stderr
+    assert time.monotonic() - started < 20
+    assert "NameError" not in done.stderr
+
+
+def test_the_entered_k4opt_uses_the_paths_the_host_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where HOME and the working directory are others in the container."""
+    from k4opt.execution.profiles import load_profiles
+
+    path = tmp_path / "profiles.yaml"
+    path.write_text(
+        "schema_version: k4opt.profiles/v1alpha1\nprofiles:\n"
+        "  hpc: {backend: slurm, container: sh, slurm: {commands: ~/bin, directory: jobs}}\n"
+    )
+    monkeypatch.setenv("HOME", str(tmp_path / "host"))
+    monkeypatch.chdir(tmp_path)
+    profile = load_profiles(path)["hpc"]
+    entry = _entry.write_entry(profile, ("/bin/sh",), None, tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "inside"))
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    taken = _entry.taken({_entry.ENTRY: str(entry)})
+    assert taken is not None and taken.profile.settings is not None
+    assert taken.profile.settings["commands"] == tmp_path / "host" / "bin"
+    assert taken.profile.settings["directory"] == tmp_path / "jobs"
+    assert _entry.commands_of(taken.profile, []) == _entry.commands_of(profile, [])

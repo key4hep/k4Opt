@@ -69,20 +69,21 @@ def supervise(
     fds = () if given is None else (given.fileno(),)
     reaper = [sys.executable, "-I", "-S", __file__, str(wait), str(settle)]
     reaper += [",".join(map(str, fds)), "--", *command]
-    asked: list[int] = []
-
-    def passed(signum: int, frame: object) -> None:
-        asked.append(signum)
-        if signum != signal.SIGINT:  # a terminal's Ctrl-C reached the reaper already
-            with contextlib.suppress(ProcessLookupError):
-                child.send_signal(signum)
-
-    before = {signum: signal.signal(signum, passed) for signum in HANDLED}
+    asked: list[int] = []  # each signal as it came; passed on by the loop, once there is a reaper
+    before = {
+        signum: signal.signal(signum, lambda signum, _: asked.append(signum)) for signum in HANDLED
+    }
     try:
         child = subprocess.Popen(reaper, pass_fds=fds)
         if given is not None:
             given.close()
+        passed = 0
         while True:
+            for signum in asked[passed:]:
+                passed += 1
+                if signum != signal.SIGINT:  # a terminal's Ctrl-C reached the reaper already
+                    with contextlib.suppress(ProcessLookupError):
+                        child.send_signal(signum)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 return _status(child.wait(timeout=_TICK))
     finally:
