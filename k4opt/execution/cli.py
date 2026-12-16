@@ -210,7 +210,8 @@ def placed(
     early = profile
     if before is not None and not early.environment:  # its own: nothing of this shell's
         early = replace(early, environment=before.environment)
-    if not early.environment or "directory" not in (early.settings or {}):
+    # a new study's always: a home its jobs would not see is refused before anything is asked
+    if recorded is None or not early.environment or "directory" not in (early.settings or {}):
         early = _placement.settled(early, unreachable=unreachable)
     directory = _placement.directory_of(early)
     # what the profile says of its batch system (a flavour, a site's settings) is checked

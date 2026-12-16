@@ -548,6 +548,33 @@ def test_an_output_and_a_directory_behind_a_link_of_this_machine_are_where_it_le
     assert (shared / ".k4opt" / "snapshots").is_dir()
 
 
+def test_a_home_the_jobs_would_not_see_is_refused_before_anything_is_asked_or_copied(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # also where the profile says all else that is settled: its environment and its directory
+    monkeypatch.setattr(_placement, "HOMES", ())
+    shared = unset / "shared" / "eos"
+    shared.mkdir(parents=True)
+    profiles = unset / "profiles.yaml"
+    mine = {
+        "backend": "htcondor",
+        "jobs": 2,
+        "environment": ["source /stack/setup.sh"],
+        "htcondor": {"directory": str(shared / "ops")},
+    }
+    profiles.write_text(
+        yaml.safe_dump({"schema_version": SCHEMA_VERSION, "profiles": {"mine": mine}})
+    )
+    monkeypatch.setenv(PROFILES, str(profiles))
+    study = local_study(unset / "local" / "hub")
+    argv = ["optimize", str(study), "--output", str(shared / "scan"), "--on", "mine"]
+    code, err = run(*argv)  # no --runtime: it would be asked for
+    assert code == 1 and "HOME=/shared/path k4opt" in err and "--runtime" not in err
+    assert not restarts and not (shared / ".k4opt").exists()
+
+
 def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
     unset: Path, restarts: list[tuple[Any, list[str], Path, Path]]
 ) -> None:
