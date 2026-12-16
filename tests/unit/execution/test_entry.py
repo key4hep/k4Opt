@@ -563,6 +563,29 @@ def _args(study: Path, **given: Any) -> argparse.Namespace:
     return argparse.Namespace(**(base | {"memory": None, "output": None} | given))
 
 
+def test_a_study_file_that_cannot_be_looked_at_is_said_once_the_ticket_is_made(
+    tmp_path: Path,
+) -> None:
+    """On EOS or AFS with an expired ticket: not taken for a file that is not there before the
+    study's own ticket is made (from the key k4opt keeps)."""
+    from k4opt.execution import cli
+
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    study = closed / "study.yaml"
+    study.write_text("a study\n")
+    closed.chmod(0)
+    try:
+        cli._study_found(_args(study), final=False)
+        with pytest.raises(RunError, match=r"study\.yaml cannot be read \(Permission denied\)"):
+            cli._study_found(_args(study), final=True)
+    finally:
+        closed.chmod(0o700)
+    cli._study_found(_args(study), final=True)
+    with pytest.raises(RunError, match="no such study file"):
+        cli._study_found(_args(tmp_path / "gone.yaml"), final=False)
+
+
 def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

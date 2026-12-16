@@ -4,6 +4,7 @@ when it may be renewed. The password they accept is :data:`PASSWORD`."""
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -498,7 +499,11 @@ def test_a_home_where_no_key_can_be_made_is_said(
 
 @pytest.mark.parametrize(
     ("acl", "why"),
-    [("  {user} rlidwka\n", None), ("  {user} rlidwka\n  system:anyuser rl\n", "others than")],
+    [
+        ("  {user} rlidwka\n", None),
+        ("  {user} rlidwka\n  system:anyuser rl\n", "others than"),
+        ("", "cannot be read"),  # nothing read of it: no sign that others may read it
+    ],
 )
 def test_on_afs_the_access_list_says_who_reads_the_keys(
     krb: dict[str, Any], tmp_path: Path, acl: str, why: str | None
@@ -514,6 +519,7 @@ def test_on_afs_the_access_list_says_who_reads_the_keys(
     fs.chmod(0o755)
     said = _kerberos._afs_private(tmp_path)
     assert (said is None) if why is None else (said is not None and why in said)
+    assert isinstance(said, _kerberos._Unsure) == (why == "cannot be read")
     assert ["fs", "setacl", "-dir", str(tmp_path), "-clear", "-acl", user, "all"] in _calls(krb)
 
 
@@ -907,7 +913,8 @@ def test_a_key_on_afs_that_cannot_be_read_without_a_ticket_is_said_and_not_asked
     monkeypatch.setattr(Path, "stat", refused)
     asked = _typed(monkeypatch)
     _kept(krb)
-    assert asked == [] and "the key k4opt keeps of your password cannot be read" in krb["said"]
+    assert asked == [] and "cannot be read (Permission denied)" in krb["said"]
+    assert "Run kinit once" in krb["said"] or "is yours and readable" in krb["said"]
 
 
 def test_a_key_others_could_read_is_removed_and_no_password_is_asked_in_that_study(
@@ -963,3 +970,106 @@ def test_a_ticket_that_cannot_be_copied_is_said_and_used_as_it_is(
     monkeypatch.setattr(_kerberos, "_copied", full)
     assert _kept(krb, terminal=False) is None
     assert "could not be copied (No space left on device)" in krb["said"]
+
+
+def test_a_ticket_replaced_as_it_is_first_copied_is_not_taken_for_the_one_looked_at(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another principal's kinit just as the study copies the user's ticket: not the study's."""
+    real = _kerberos._copied
+
+    def replaced(source: Path, cache: Path) -> None:
+        source.write_text(json.dumps(_ticket(principal="other@CERN.CH")))
+        real(source, cache)
+
+    monkeypatch.setattr(_kerberos, "_copied", replaced)
+    assert _kept(krb, terminal=False) is None
+    assert "changed as k4opt copied it" in krb["said"]
+    assert os.environ["KRB5CCNAME"] == krb["shell"]
+    assert not list(krb["caches"].iterdir())
+
+
+def test_a_kinit_as_the_study_starts_is_taken_at_the_first_look(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ticket that cannot be renewed is copied; the user runs kinit as it is renewed in vain:
+    the new one is not taken for the one already seen."""
+    krb["user"].write_text(json.dumps(_ticket(renewable=False)))
+    real = _kerberos._renewed
+    fresh = {**_ticket(), "expires": time.time() + 99_999}
+
+    def kinit_meanwhile(cache: Path) -> bool:
+        krb["user"].write_text(json.dumps(fresh))
+        monkeypatch.setattr(_kerberos, "_renewed", real)
+        return real(cache)
+
+    monkeypatch.setattr(_kerberos, "_renewed", kinit_meanwhile)
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None
+    assert ticket.refreshed(now=time.monotonic() + 60)
+    assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_a_kinit_in_a_keyring_whose_ticket_cannot_be_renewed_makes_a_new_afs_token(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    keyring = tmp_path / "keyring.json"
+    keyring.write_text(json.dumps(_ticket(renewable=False)))
+    krb["shell"] = "KEYRING:persistent:1000"
+    ticket = _kept(krb, terminal=False)
+    assert ticket is not None and ticket.cache is None
+    tokens = lambda: _calls(krb).count(["aklog"])  # noqa: E731
+    start, before = ticket._tried, tokens()
+    assert not ticket.refreshed(now=start + _kerberos.RETRY)  # renewed in vain, nothing new
+    assert tokens() == before
+    # another principal's kinit: not the study's
+    keyring.write_text(json.dumps(_ticket(renewable=False, principal="other@CERN.CH")))
+    assert not ticket.refreshed(now=start + 2 * _kerberos.RETRY)
+    assert tokens() == before
+    # the user's kinit, which cannot be renewed either: an AFS token from it
+    keyring.write_text(json.dumps({**_ticket(renewable=False), "expires": time.time() + 99_999}))
+    assert ticket.refreshed(now=start + 3 * _kerberos.RETRY)
+    assert tokens() == before + 1
+    # and only once
+    assert not ticket.refreshed(now=start + 4 * _kerberos.RETRY)
+    assert tokens() == before + 1
+
+
+def test_a_key_whose_directory_cannot_be_looked_at_is_kept_and_no_password_is_asked(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filesystem error is no sign that others could read the key: not removed, not said so."""
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    real = os.lstat
+
+    def failing(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path) == _kerberos.keys():
+            raise OSError(errno.EIO, "Input/output error")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", failing)
+    asked = _typed(monkeypatch)
+    ticket = _kept(krb)  # at a terminal
+    monkeypatch.setattr(os, "lstat", real)
+    assert asked == [] and ticket is not None and ticket.key is None
+    assert "cannot be looked at (Input/output error)" in krb["said"]
+    assert "Change your password" not in krb["said"] and _key().exists()
+
+
+def test_why_ktutil_made_no_key_is_said_without_the_password(
+    krb: dict[str, Any], tmp_path: Path
+) -> None:
+    """ktutil writes its error after its prompt, on the same line."""
+    ktutil = tmp_path / "bin" / "ktutil"
+    said = (
+        "Password for jdoe@CERN.CH: addent: Cannot find KDC for requested realm while adding "
+        "new entry\r"
+    )
+    ktutil.write_text(
+        f"#!{sys.executable}\n{_COMMON}sys.stdin.read()\nprint({said!r})\n"
+        f"print('ktutil:  ' + {PASSWORD!r})\n"
+    )
+    why = _kerberos.made_key(PRINCIPAL, PASSWORD)
+    assert why is not None and "(addent: Cannot find KDC for requested realm" in why
+    assert PASSWORD not in why

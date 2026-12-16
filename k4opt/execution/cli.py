@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -118,17 +119,7 @@ def placed(
     from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
-    study, given = getattr(args, "study", None), getattr(args, "output", None)
-    # a resume of a study started with a launch runs from its copy: the study file given may be
-    # gone, moved or renamed since
-    copied = (
-        isinstance(given, str)
-        and getattr(args, "resume", False)
-        and (Path(given).expanduser() / LAUNCH_NAME).is_file()
-    )
-    if study is not None and not copied and not Path(study).expanduser().is_file():
-        given_in = homed(os.getcwd())
-        raise RunError(f"{study}: no such study file (in {given_in}, where the command was given)")
+    _study_found(args, final=False)  # one that cannot be looked at: once the ticket is made
     steps = Steps(err)
     runtime = getattr(args, "runtime", None)
     memory = getattr(args, "memory", None)
@@ -171,6 +162,7 @@ def placed(
         )
     if not _where.container():  # its own Kerberos ticket, for as long as it runs
         _kerberos.keep(err, stdin, ask=entered is None)  # asked on the host, if at all
+    _study_found(args, final=True)
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:
@@ -284,6 +276,41 @@ def placed(
     _restart.restart(profile, argv_of(relocated(args, copy, here)), path, there)
     # under its recipe already: as it was settled
     return batch_of(profile, capacity, launch, output.name)
+
+
+def _seen(path: Path) -> bool | OSError:
+    """Whether ``path`` is a file, or why it could not be looked at (EOS or AFS, whose Kerberos
+    ticket expired: the study's own is made from the key k4opt keeps, if it keeps one)."""
+    try:
+        return stat.S_ISREG(os.stat(path.expanduser()).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        return exc
+
+
+def _study_found(args: argparse.Namespace, *, final: bool) -> None:
+    """Raise :class:`RunError` if the study file of ``args`` is not there: a resume of a study
+    started with a launch runs from its copy, and the study file given may be gone, moved or
+    renamed since. What could not be looked at is said only ``final``ly, once the study's own
+    Kerberos ticket was made."""
+    study, given = getattr(args, "study", None), getattr(args, "output", None)
+    if study is None:
+        return
+    resumed = isinstance(given, str) and getattr(args, "resume", False)
+    launch = Path(str(given)) / LAUNCH_NAME if resumed else None
+    copied = _seen(launch) if launch is not None else False
+    found = _seen(Path(study))
+    if copied is True or found is True:
+        return
+    if isinstance(copied, OSError) or isinstance(found, OSError):
+        if not final:
+            return
+        what, exc = (study, found) if isinstance(found, OSError) else (launch, copied)
+        assert isinstance(exc, OSError)
+        raise RunError(f"{what} cannot be read ({exc.strerror or exc})")
+    given_in = homed(os.getcwd())
+    raise RunError(f"{study}: no such study file (in {given_in}, where the command was given)")
 
 
 def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
