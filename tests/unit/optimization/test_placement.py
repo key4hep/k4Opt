@@ -9,6 +9,7 @@ import re
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -414,7 +415,9 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv(_placement.LAUNCH, raising=False)
     monkeypatch.setattr(htcondor, "_user", lambda: "someone")
     monkeypatch.setattr(
-        _placement.pwd, "getpwuid", lambda uid: type("P", (), {"pw_name": "someone"})
+        _placement.pwd,
+        "getpwuid",
+        lambda uid: SimpleNamespace(pw_name="someone", pw_dir="/home/someone"),
     )
     monkeypatch.setattr(_placement, "HOMES", (str(shared / "afs" / "{initial}" / "{user}"),))
     monkeypatch.setattr(_placement, "local_python", lambda: [local / "venv"])
