@@ -55,9 +55,12 @@ The command has to keep running until the study ends, also after you log out. On
 ```bash
 kinit                                              # a fresh Kerberos ticket
 loginctl enable-linger                             # once: what you start may outlive your login
-systemd-run --scope --user tmux new -s my-study
+systemd-run --scope --user tmux -L k4opt new -s my-study
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
+
+`-L k4opt` starts a `tmux` apart from one you may have running, which could end with your login.
+To come back to the study, log in to the same machine and run `tmux -L k4opt attach -t my-study`.
 
 The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and AFS and to
 submit jobs. For a study of more than a day, run `k4opt auth setup` once: k4opt then
