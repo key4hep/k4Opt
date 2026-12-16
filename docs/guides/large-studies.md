@@ -92,34 +92,32 @@ tmux -L k4opt attach -t my-study
 
 ## Keep your Kerberos ticket valid
 
-A study that reads or writes EOS or AFS, or submits to HTCondor at CERN, needs a valid Kerberos
-ticket for as long as it runs. A ticket lasts about a day, and can be renewed for five days at
-most. For longer studies, or to stop thinking about it, set up a key once, on lxplus:
+A study that uses EOS or AFS, or submits to HTCondor at CERN, needs a valid Kerberos ticket for as
+long as it runs. A ticket lasts one day, or up to five if it can be renewed. To keep it valid for
+longer, run once, on lxplus:
 
 ```bash
 k4opt auth setup
 ```
 
-CERN's `cern-get-keytab` asks for your password and makes a key from it, which k4opt keeps in
-`~/.config/k4opt/kerberos`, readable by you alone. From then on every `k4opt optimize` and
-`k4opt evaluate` gets new tickets by itself, however long it runs, and says so as it starts:
+It asks for your CERN password and keeps a key made from it (a *keytab*) in
+`~/.config/k4opt/kerberos`, readable by you alone; the password itself is not kept. From then on
+every `k4opt optimize` and `k4opt evaluate` renews its ticket, however long it runs, and says so as
+it starts:
 
 ```
   Kerberos   jdoe@CERN.CH, renewed automatically
 ```
 
-- **Your password changed:** run `k4opt auth setup` again. Studies that run go on with the new key;
-  there is no need to start them again.
-- **Does it work?** `k4opt auth status` asks Kerberos.
-- **"others may read" your key:** k4opt does not use a key that someone else may have read. Change
-  your password, then run `k4opt auth setup` again.
-- **Remove the key:** `k4opt auth disable`. The key gives tickets as your password does until that
-  changes: if someone else may have read it, change your password.
-- **You have a keytab already**, or your site makes them another way: `k4opt auth setup --keytab
-  FILE` keeps a copy of it.
+- **Your password changed:** run `k4opt auth setup` again. Running studies pick up the new key.
+- **Check that it works:** `k4opt auth status`.
+- **Stop using it:** `k4opt auth disable` removes the key.
+- **You have a keytab already**, or your site is not CERN: `k4opt auth setup --keytab FILE`.
 
-The study still has to [outlive your login](#run-in-the-background): a key keeps its ticket valid,
-not the study running.
+Keep the key as safe as your password: whoever reads it can act as you until your password changes.
+If that may have happened, change your password, then run `k4opt auth setup` again.
+
+To keep a study running after you log out, you also need `tmux`, as [above](#run-in-the-background).
 
 ## Disk space
 

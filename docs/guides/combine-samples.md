@@ -80,4 +80,4 @@ inputs, such as one per energy of a resolution fit. The complete code is in
     a per-layer calibration and a resolution fit over many photon energies, with bootstrap
     uncertainties.
 
-Combined evaluators cannot yet read the results of other combined evaluators.
+A combined evaluator reads the results of evaluators on samples, not of other combined evaluators.
