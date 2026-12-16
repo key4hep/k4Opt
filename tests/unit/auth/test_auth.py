@@ -8,6 +8,7 @@ import io
 import os
 import pty
 import pwd
+import re
 import stat
 import subprocess
 import sys
@@ -86,7 +87,7 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _auth(*words: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), Terminal()
     code = main(["auth", *words], stdout=out, stderr=err)
-    said = err.getvalue().replace("\x1b[0m", "").replace("\x1b[1m", "")
+    said = re.sub(r"\x1b\[[0-9;]*m", "", err.getvalue())
     return code, out.getvalue(), " ".join(said.split())  # as it is wrapped or not
 
 
@@ -99,15 +100,15 @@ def _keytab(tmp_path: Path, password: str = PASSWORD, account: str = ACCOUNT) ->
 def test_setup_keeps_a_key_that_the_user_alone_can_read(system: Path) -> None:
     assert saved() is None
     code, out, err = _auth("setup")
-    assert code == 0 and f"a ticket for {ACCOUNT} was made" in out
-    assert "asks for your password" in err and "Ctrl-C to cancel" in err
+    assert code == 0 and f"Key set up for {ACCOUNT}" in out
+    assert "your CERN password" in err and "Ctrl-C to cancel" in err
     key = saved()
     assert key == Key(ACCOUNT, kerberos_directory() / f"{ACCOUNT}.keytab")
     assert stat.S_IMODE(key.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(kerberos_directory().stat().st_mode) == 0o700
     assert os.listdir(kerberos_directory()) == [key.path.name]  # nothing else is left of it
     code, out, _ = _auth("status")
-    assert code == 0 and ACCOUNT in out and "Kerberos accepts" in out
+    assert code == 0 and f"{ACCOUNT}: Kerberos accepts the key" in out
 
 
 @pytest.mark.parametrize(
@@ -225,7 +226,7 @@ def test_a_keytab_that_names_the_account_twice_is_the_login_s(
     k5start = system / "k5start"  # a key of both names makes a ticket for the one asked for
     k5start.write_text(k5start.read_text().replace("== account", "in account.split('+')"))
     code, out, _ = _auth("setup")
-    assert code == 0 and f"a ticket for {ACCOUNT} was made" in out
+    assert code == 0 and f"Key set up for {ACCOUNT}" in out
     key = saved()
     assert key is not None and key.principal == ACCOUNT
     assert _auth("status")[0] == 0
@@ -270,7 +271,7 @@ def test_status_says_why_a_key_makes_no_ticket(
     assert _auth("setup")[0] == 0
     monkeypatch.setenv("FAKE_PASSWORD", "changed since")
     code, _, err = _auth("status")
-    assert code == 1 and "Preauthentication failed" in err and "run k4opt auth setup" in err
+    assert code == 1 and "Preauthentication failed" in err and "run: k4opt auth setup" in err
 
 
 def test_a_key_that_cannot_be_looked_at_is_neither_none_nor_removed(

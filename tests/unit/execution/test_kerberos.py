@@ -178,7 +178,7 @@ def test_a_study_runs_under_k5start_once_with_its_terminal_and_its_status(
     options = k5start["k5start"]
     # a key Kerberos refuses is not tried forever, and a refresh that fails ends nothing
     assert "-K" not in options and "-x" not in options[: options.index("--")]
-    assert f"{ACCOUNT}, renewed automatically" in shown and "progress" in shown
+    assert "renewed automatically" in shown and ACCOUNT in shown and "progress" in shown
     assert "k4opt-started" not in shown
 
 
@@ -235,7 +235,7 @@ def test_a_key_that_kerberos_refuses_starts_nothing(started: Path, tmp_path: Pat
     code, shown, logged = _ran(started)
     assert code == 1 and len(logged) == 1
     assert f"no ticket with the key of {ACCOUNT}" in shown and "Preauthentication failed" in shown
-    assert "run k4opt auth setup" in shown
+    assert "k4opt auth setup" in shown
 
 
 def test_an_outage_is_said_once_and_an_afs_complaint_does_not_hide_it(

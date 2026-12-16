@@ -106,7 +106,7 @@ every `k4opt optimize` and `k4opt evaluate` renews its ticket, however long it r
 it starts:
 
 ```
-  Kerberos   jdoe@CERN.CH, renewed automatically
+  ✔ Kerberos ticket of jdoe@CERN.CH, renewed automatically
 ```
 
 - **Your password changed:** run `k4opt auth setup` again. Running studies pick up the new key.
