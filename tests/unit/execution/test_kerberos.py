@@ -825,3 +825,83 @@ def test_the_k4opt_a_study_becomes_reads_its_ticket_again_if_klist_failed(
     monkeypatch.setattr(_kerberos, "_listed", lambda cache=None: (None, None))
     assert _kept(krb, ask=False, again=True) is None
     assert "klist could not read this study's Kerberos ticket" in krb["said"]
+
+
+def test_a_key_others_could_have_read_is_said_and_not_made_private_unseen(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    _kerberos.keys().chmod(0o755)  # opened to others since
+    ticket = _kept(krb, terminal=False)
+    assert ticket.key is None and "others can read" in krb["said"]
+    assert stat.S_IMODE(_kerberos.keys().stat().st_mode) == 0o755  # as it was found: said
+
+
+def test_the_k4opt_a_study_becomes_tries_its_key_at_once(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    made = lambda: sum(call[0] == "kinit" and "-k" in call for call in _calls(krb))  # noqa: E731
+    before = made()
+    again = _kept(krb, ask=False, again=True)
+    assert made() == before + 1 and again._key_tried and not again._failing
+
+
+def test_kerberos_programs_run_without_a_stack_s_libraries(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, str]] = []
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/cvmfs/some/stack/lib")
+    monkeypatch.setattr(
+        _kerberos.subprocess, "run", lambda *a, **kw: seen.append(kw["env"]) or _Done()
+    )
+    _kerberos._ran(["klist"])
+    assert "LD_LIBRARY_PATH" not in seen[0] and seen[0]["LC_ALL"] == "C"
+
+
+class _Done:
+    returncode, stdout, stderr = 0, "", ""
+
+
+def test_an_expiry_not_read_as_the_ticket_was_taken_is_read_later(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket = _kept(krb, terminal=False)
+    ticket._ends_at = None  # klist failed as it was taken
+    held = json.loads(ticket.cache.read_text())
+    ticket.cache.write_text(json.dumps({**held, "expires": time.time() + 1800}))
+    tries = lambda: sum(call[0] == "kinit" and "-R" in call for call in _calls(krb))  # noqa: E731
+    before = tries()
+    ticket.refreshed(now=ticket._made + 60)  # read now: it ends soon, renewed at once
+    assert ticket._ends_at is not None and tries() == before + 1
+
+
+def test_a_study_s_ticket_that_is_gone_is_made_again_from_the_users(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket = _kept(krb, terminal=False)
+    ticket.cache.unlink()  # removed by something else
+    fresh = {**_ticket(), "expires": time.time() + 99_999}
+    krb["user"].write_text(json.dumps(fresh))
+    assert ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_a_key_on_afs_that_cannot_be_read_without_a_ticket_is_said_and_not_asked_again(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    real = Path.stat
+
+    def refused(self: Path, *a: Any, **kw: Any) -> Any:
+        if self == _key():
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "stat", refused)
+    asked = _typed(monkeypatch)
+    _kept(krb)
+    assert asked == [] and "Run kinit once, then the same command again" in krb["said"]

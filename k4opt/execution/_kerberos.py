@@ -125,7 +125,16 @@ def _ran(
             timeout=timeout,
             check=False,
             start_new_session=True,
-            env={**os.environ, "LC_ALL": "C"},  # what it says, as it is read below
+            # what it says, as it is read below; the system's programs, without the libraries
+            # of a software stack set up (the k4opt a study becomes runs under its recipe)
+            env={
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")
+                },
+                "LC_ALL": "C",
+            },
         )
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
@@ -281,9 +290,12 @@ def _seconds_to(text: str) -> float | None:
 # --- the directories, the user's alone
 
 
-def _private(directory: Path) -> str | None:
+def _private(directory: Path, *, fix: bool = True) -> str | None:
     """Make ``directory`` (and its parents) unless it is there, readable by the user alone; why
-    it is not, if it cannot be."""
+    it is not, if it cannot be. ``fix`` false: only checked, nothing made or changed (a key kept
+    there is not used if others could have read it: making it private now would hide that)."""
+    if not fix and not directory.is_dir():
+        return f"{homed(str(directory))} is not there"
     try:
         directory.parent.mkdir(parents=True, exist_ok=True)
         os.mkdir(directory, 0o700)
@@ -298,6 +310,8 @@ def _private(directory: Path) -> str | None:
     if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
         return f"{homed(str(directory))} is not a directory of yours"
     if found.st_mode & 0o077:
+        if not fix:
+            return f"others can read {homed(str(directory))}"
         try:
             os.chmod(directory, 0o700)
             opened = os.lstat(directory).st_mode & 0o077
@@ -306,14 +320,16 @@ def _private(directory: Path) -> str | None:
         if opened:
             return f"others can read {homed(str(directory))}"
     if os.path.realpath(directory).startswith("/afs/"):  # file modes protect nothing there
-        return _afs_private(directory)
+        return _afs_private(directory, fix=fix)
     return None
 
 
-def _afs_private(directory: Path) -> str | None:
-    """Give the user alone access to ``directory`` on AFS (its access list); why not, if not."""
+def _afs_private(directory: Path, *, fix: bool = True) -> str | None:
+    """Give the user alone access to ``directory`` on AFS (its access list); why not, if not.
+    ``fix`` false: only checked."""
     user = pwd.getpwuid(os.getuid()).pw_name
-    _ran(["fs", "setacl", "-dir", str(directory), "-clear", "-acl", user, "all"])
+    if fix:
+        _ran(["fs", "setacl", "-dir", str(directory), "-clear", "-acl", user, "all"])
     status, said = _ran(["fs", "listacl", str(directory)])
     if status != 0:
         return f"the access list of {homed(str(directory))} cannot be read (fs listacl)"
@@ -540,9 +556,12 @@ class StudyTicket:
         """Make the ticket new where it is due; whether it was."""
         now = time.monotonic() if now is None else now
         made = False
-        # due every RENEW, a failed try again after RETRY; at every look once it ends SOON
+        if self._ends_at is None:  # not read as it was taken (klist failed then): read now
+            self._ends_at = self._end(now)
+        # due every RENEW, a failed try again after RETRY; at every look once it ends SOON (as
+        # deadlines: a time just at one is past it, however it was summed)
         ending = self._ends_at is not None and now >= self._ends_at - SOON
-        due = (now - self._made >= RENEW or ending) and (ending or now - self._tried >= RETRY)
+        due = (now >= self._made + RENEW or ending) and (ending or now >= self._tried + RETRY)
         if self.key is not None and self.cache is not None and due:
             result = _from_key(self.key, self.principal, self.cache)
             made = result == "made"
@@ -555,9 +574,6 @@ class StudyTicket:
                     "ticket is renewed as long as Kerberos lets it, and the next study asks for "
                     "the new password"
                 )
-        # without a key, or with one that made none the last time (Kerberos out of reach, the
-        # key unreadable): the user's new ticket at every look, a renewal when due, as without
-        # one; the key is tried again when due
         # the user's new ticket, at every look, with a key or without (it may make none for a
         # while: Kerberos out of reach); a renewal when due, without a key, or with one that
         # made none the last time it was tried
@@ -608,12 +624,15 @@ class StudyTicket:
         than the one in ``than`` (:meth:`_Held.lasts_longer_than`), each cache read once;
         ``None`` where klist could not say: looked at again, never taken as no newer."""
         assert self.source is not None
-        theirs, ours = _held(self.source), _held(than)
-        if theirs is None or ours is None:
+        theirs = _held(self.source)
+        if theirs is None:
             return None
         if theirs.principal != self.principal or not theirs.valid:
             return False
-        return theirs.lasts_longer_than(ours)
+        if self.cache is not None and not self.cache.exists():  # gone: any valid one is newer
+            return True
+        ours = _held(than)
+        return None if ours is None else theirs.lasts_longer_than(ours)
 
     def _said_end(self, made: bool) -> None:
         """Warn once, a day before the ticket can be kept valid no more; looked at again only
@@ -669,7 +688,8 @@ def _safe(key: Path | None, warn: Callable[[str], None]) -> Path | None:
     ``None``, said, if not: its tickets are then renewed without it."""
     if key is None:
         return None
-    why = _private(key.parent)  # where it is: a k4opt started again may have another HOME
+    # where it is (a k4opt started again may have another HOME), as it is: not made private
+    why = _private(key.parent, fix=False)
     if why is None:
         try:
             found = os.lstat(key)
@@ -733,16 +753,29 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
         kept = next((path for path in [*found, _key_of(principal)] if path.is_file()), None)
         kept = _safe(kept, warn)
         source = os.environ.get(SOURCE)
-        # whether its key makes tickets is not known here: renewed as without one until it does
-        return StudyTicket(
-            inherited, principal, kept, source, warn, seen=False, failing=kept is not None
-        ).kept()
+        ticket = StudyTicket(inherited, principal, kept, source, warn, seen=False)
+        if kept is not None:  # whether its key makes tickets is not known here: tried at once
+            ticket._made = ticket._tried = float("-inf")
+        return ticket.kept()
     principal, source = _listed()
     if principal is None:  # no Kerberos here, or no ticket ever made
         return None
     if source is not None and _valid(source):  # an AFS token first: the keys may be on AFS
         _tokens()
-    key = _safe(_key_of(principal) if _key_of(principal).is_file() else None, warn)
+    stored: Path | None = _key_of(principal)
+    unreadable = False
+    try:
+        _key_of(principal).stat()
+    except FileNotFoundError:
+        stored = None
+    except OSError as exc:  # on AFS without a token: its ticket expired, and with it the token
+        stored, unreadable = None, True
+        warn(
+            f"the key k4opt keeps of your password cannot be read ({exc.strerror}): its "
+            "directory is on AFS, which needs a valid Kerberos ticket. Run kinit once, then "
+            "the same command again: from then on k4opt keeps your ticket valid itself"
+        )
+    key = _safe(stored, warn)
     why = _private(caches())
     if why is not None:
         warn(f"{why}: your Kerberos ticket is used as it is")
@@ -761,7 +794,13 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
             key, changed = None, True
     terminal = stdin.isatty() and err.isatty()
     # a key Kerberos could not be reached with is kept, not asked for again
-    wanted = key is None and ask and terminal and (changed or not _declined().exists())
+    wanted = (
+        key is None
+        and not unreadable  # kept already, where it cannot be read now: not asked for again
+        and ask
+        and terminal
+        and (changed or not _declined().exists())
+    )
     if not made and wanted:
         why = _private(keys())
         if why is None:
