@@ -1020,6 +1020,7 @@ def test_a_command_that_ends_with_the_login_is_told(
     cgroup.write_text(f"0::/user.slice/user@{os.getuid()}.service/app.slice/run-u7.scope\n")
     assert _placement.ends_with_logout()
     assert "loginctl enable-linger" in _placement.LOGOUT
+    assert "tmux -L" in _placement.LOGOUT  # never a session of a tmux that ends with the login
     linger.mkdir()
     assert _placement.ends_with_logout()
     (linger / pwd.getpwuid(os.getuid()).pw_name).touch()

@@ -580,9 +580,11 @@ def _klist_time(text: str) -> float | None:
 
 LOGOUT = (
     "This stops when you log out. To keep it running, start it inside a tmux that outlives your "
-    "login:\nloginctl enable-linger && systemd-run --scope --user tmux new -s study"
+    "login:\nloginctl enable-linger && systemd-run --scope --user tmux -L k4opt new -A -s study"
 )
-"""What is said to a person whose command :func:`ends_with_logout`."""
+"""What is said to a person whose command :func:`ends_with_logout`. The ``tmux`` is one of its own
+(``-L``): a new session of one that runs already would be where that was started, in the login
+session as a rule, and end with it."""
 
 LINGER = Path("/var/lib/systemd/linger")
 """Where systemd keeps, as a file of their name each, the users whose processes outlive their

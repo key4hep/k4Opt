@@ -80,7 +80,14 @@ logout (a `tmux` started on its own is ended with your session):
 
 ```bash
 loginctl enable-linger    # once: what you start may outlive your login
-systemd-run --scope --user tmux new -s my-study
+systemd-run --scope --user tmux -L k4opt new -s my-study
+```
+
+`-L k4opt` starts a `tmux` apart from one you may have running, which could end with your login.
+To come back to the study, log in to the same machine and run:
+
+```bash
+tmux -L k4opt attach -t my-study
 ```
 
 Put the output on a disk with enough space: each trial of the
