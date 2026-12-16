@@ -13,8 +13,10 @@ and what a strategy of one's own gives a study to record (:mod:`k4opt.optimizati
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 
 # what names a credential: a name or a key that ends in one of these, in any case (DB_PASSWORD,
 # githubToken, private_key, JWT_SECRET_KEY, client-secret, credentials), alike in text and in a
@@ -143,3 +145,40 @@ def suspected(value: object) -> Iterator[tuple[str, int, str, bytes]]:
     for path, key, item in _entries(value):
         if _keyed(key, item):
             yield path, 1, KEYED, str(item).encode()
+
+
+# what of a home directory holds the account's own credentials, whatever is in it
+_OF_THE_ACCOUNT = (
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+)
+
+
+def kerberos_directory() -> Path:
+    """Where ``k4opt auth`` keeps the key Kerberos tickets are made from: in the user's
+    configuration directory (``$XDG_CONFIG_HOME``, ``~/.config``), beside the profiles."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(os.path.abspath(base)) / "k4opt" / "kerberos"
+
+
+def of_the_account() -> Callable[[str | os.PathLike[str]], bool]:
+    """What says whether a path is one of the account's own credentials (its SSH keys, the key of
+    ``k4opt auth``), or in a directory of them: never copied for a job, never published. By where
+    they are, followed through links or not, as they are when this is called."""
+    home = os.path.expanduser("~")
+    places = [*(os.path.join(home, name) for name in _OF_THE_ACCOUNT), str(kerberos_directory())]
+    # the default place too: a key may be there from a shell with another XDG_CONFIG_HOME
+    places.append(os.path.join(home, ".config", "k4opt", "kerberos"))
+    held = {*map(os.path.abspath, places), *map(os.path.realpath, places)}
+    below = tuple(f"{place}{os.sep}" for place in held)
+
+    def holds(path: str | os.PathLike[str]) -> bool:
+        return f"{os.path.abspath(path)}{os.sep}".startswith(below)
+
+    return holds

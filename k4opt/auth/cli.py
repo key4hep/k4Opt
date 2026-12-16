@@ -16,6 +16,7 @@ from typing import TextIO
 
 from k4opt.auth import key as keys
 from k4opt.auth.errors import AuthError
+from k4opt.credentials import kerberos_directory
 from k4opt.terminal import homed, is_tty
 
 
@@ -55,7 +56,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def cmd_setup(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    where = homed(str(keys.directory()))
+    where = homed(str(kerberos_directory()))
     if args.keytab is None:
         if not is_tty(err):
             raise AuthError("setup asks for your password: run it in a terminal")
@@ -86,6 +87,9 @@ def cmd_status(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if key is None:
         print("No key is set up: studies use your own Kerberos ticket (k4opt auth setup)", file=out)
         return 0
+    exposed = key.exposed()
+    if exposed is not None:
+        raise AuthError(exposed)
     refused = key.refused()
     if refused is not None:
         raise AuthError(

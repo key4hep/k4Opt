@@ -13,10 +13,11 @@ one: what ``k5start`` says is shown.
 
 Two things of ``k5start`` are seen to:
 
-* It passes the signals it gets on to its command, which a terminal's Ctrl-C reaches already: the
-  command would be interrupted twice, the second time as it cleans up. So ``k5start`` is started
-  with Ctrl-C blocked, which it leaves as it is, and the command unblocks it
-  (:mod:`k4opt.execution._start_kept`).
+* It passes the signals it gets on to its command, which those sent to their process group (a
+  terminal's Ctrl-C, ``timeout``, ``kill %1``) reach already: the command would be stopped again
+  as it cleans up. So ``k5start`` is started with them blocked, which it leaves as they are, and
+  the command unblocks them (:mod:`k4opt.execution._start_kept`). One sent to the process the
+  person started, and to no other, is passed on from here (:class:`_Study`).
 * It complains every minute for as long as it makes no ticket. So its standard error, and none of
   its command's, is read here, and an outage is said once.
 """
@@ -27,6 +28,7 @@ import argparse
 import contextlib
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -75,7 +77,9 @@ def managed() -> bool:
 def keep(args: argparse.Namespace, err: TextIO) -> None:
     """Run the command ``args`` was read for under ``k5start`` and end with its exit status, if a
     key was set up; return where there is none, where it runs so already, or in a job. Raises
-    :class:`RunError` where Kerberos makes no ticket from the key: never run on one that ends."""
+    :class:`RunError` where Kerberos makes no ticket from the key, where ``k5start`` is missing
+    (but for one candidate, ``k4opt evaluate``), or where others can read the key: a study is never
+    run on a ticket that ends in its place."""
     if managed() or any(name in os.environ for name in (*AGAIN, *IN_A_JOB)):
         return
     given = getattr(args, "argv", None)
@@ -84,11 +88,21 @@ def keep(args: argparse.Namespace, err: TextIO) -> None:
         return
     program = k5start()
     if program is None:  # in a container's shell, say, which sees the home and not the program
-        Steps(err).warn(
+        if getattr(args, "command", None) != "evaluate":
+            raise RunError(
+                "you set up a key to keep your Kerberos ticket valid, and k5start, which does "
+                "that, is not installed here: the study would stop when your ticket ends. Start "
+                "it on a machine that has k5start (at CERN: lxplus, outside a container; a "
+                "profile's container is fine), or run k4opt auth disable to use your own ticket"
+            )
+        Steps(err).warn(  # one candidate: done long before
             "k5start, which keeps your Kerberos ticket valid, is not installed here: this runs "
             "on the ticket you have, for as long as it lasts"
         )
         return
+    exposed = key.exposed()
+    if exposed is not None:
+        raise RunError(exposed)
     others = _principal()
     if others is not None and others != key.principal:
         raise RunError(
@@ -146,6 +160,57 @@ def _options(key: Key) -> list[str]:
     return ["-q", "-a", *afs, "-l", "25h", "-m", "600", "-f", str(key.path), key.principal]
 
 
+class _Study:
+    """The command ``k5start`` (``keeper``) runs, as this process, which the person started, stops
+    it: by a signal that came to this process alone, once. One sent to their process group reached
+    the command too. ``k5start``, in that group, has it blocked, and so pending, which says which
+    it was."""
+
+    def __init__(self) -> None:
+        self.keeper: subprocess.Popen[bytes] | None = None
+        self.process: int | None = None  # a descriptor of the command's process, once it runs
+        self.asked: int | None = None  # the signal that came before that
+
+    def started(self, pid: int) -> None:
+        with contextlib.suppress(ProcessLookupError):  # ended already
+            self.process = os.pidfd_open(pid)
+        if self.asked is not None:  # as it started: k5start was killed, and it was not
+            self._send(self.asked)
+
+    def stopped(self, signum: int, frame: object) -> None:
+        """The handler of the signals :data:`~k4opt.execution._start_kept.STOPPING`."""
+        if self.keeper is None:
+            return
+        if self.process is None:  # Kerberos has not answered: nothing runs yet
+            self.asked = signum
+            self.keeper.kill()
+            return
+        time.sleep(0.05)  # one sent to the group reaches its processes one after another
+        if not _pending(self.keeper.pid, signum):
+            self._send(signum)
+
+    def ended(self) -> None:
+        """Wait for the command, left running by a ``k5start`` that was killed."""
+        if self.process is not None:
+            select.select([self.process], [], [])
+
+    def _send(self, signum: int) -> None:
+        if self.process is not None:
+            with contextlib.suppress(ProcessLookupError):
+                signal.pidfd_send_signal(self.process, signum)
+
+
+def _pending(pid: int, signum: int) -> bool:
+    """Whether ``signum`` was sent to the process ``pid``, which blocks it."""
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("ShdPnd:"):
+                return bool(int(line.split()[1], 16) >> (signum - 1) & 1)
+    except (OSError, ValueError, IndexError):
+        pass
+    return False
+
+
 def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
     """Run ``command`` under ``k5start`` (``program``), and say on ``err`` what that complains of:
     the exit status of the command. :class:`RunError` if Kerberos makes no ticket."""
@@ -153,16 +218,11 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
     read, write = os.pipe()
     errors = os.dup(2)
     told = json.dumps({"errors": errors, "environment": aside})
-    started = False
-
-    def interrupted(signum: int, frame: object) -> None:
-        if not started:  # the command, once there is one, is interrupted by the terminal itself
-            child.terminate()
-
     first = (SYSTEM_PYTHON, "-I", "-S", _start_kept.__file__)
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGQUIT})
+    study = _Study()
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, _start_kept.STOPPING)
     try:
-        child = subprocess.Popen(
+        child = study.keeper = subprocess.Popen(
             [program, *_options(key), "--", *first, told, *command],
             env={name: value for name, value in os.environ.items() if name not in aside},
             stderr=write,
@@ -174,11 +234,10 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
     finally:
         os.close(write)
         os.close(errors)
-        signal.signal(signal.SIGINT, interrupted)
-        signal.signal(signal.SIGQUIT, interrupted)
+        for signum in _start_kept.STOPPING:
+            signal.signal(signum, study.stopped)
         signal.pthread_sigmask(signal.SIG_SETMASK, before)
-    for signum in (signal.SIGTERM, signal.SIGHUP):  # sent to this process alone: k5start passes it
-        signal.signal(signum, lambda signum, _: child.send_signal(signum))
+    started = False
     said: list[str] = []  # before the command started
     last: dict[str, float] = {}  # when each program (k5start, the aklog it runs) last complained
 
@@ -190,8 +249,9 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
 
     with os.fdopen(read, encoding="utf-8", errors="replace") as lines:
         for line in lines:
-            if line.encode() == _start_kept.STARTED:
+            if line.startswith(_start_kept.STARTED):
                 started = True
+                study.started(int(line.split()[1]))
                 _said_kept(key, err)
                 for early in said:  # a ticket was made, and no AFS token from it, say
                     complained(early)
@@ -200,11 +260,16 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
             else:
                 said.append(line.strip())
     code = child.wait()
+    if started and code < 0:  # k5start itself: what its command ends with is never negative
+        if study.asked is None:
+            _shown("\nk4opt: warning: k5start was killed: your ticket is renewed no more", err)
+        study.ended()
+        return 128 - code
     if started:
-        return 128 - code if code < 0 else code
-    if code < 0:  # told to stop before it began
-        print("k4opt: interrupted before it started", file=err)
-        return 1
+        return code
+    if study.asked is not None:
+        _shown("k4opt: interrupted before it started", err)
+        return 128 + study.asked
     raise RunError(
         f"Kerberos makes no ticket with the key of {key.principal}: "
         f"{said[-1] if said else f'k5start ended with status {code}'}\n"

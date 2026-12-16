@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.auth import Key
+from k4opt.auth import AuthError, Key
 from k4opt.execution import RunError, _kerberos, _placement
 from k4opt.software.identity import compared_variables, is_credential
 
@@ -60,7 +60,15 @@ except K4OptError as exc:
     sys.exit(1)
 _kerberos.keep(args, sys.stderr)  # a command it starts: not once more
 found = {"managed": _kerberos.managed(), "terminal": os.isatty(2), "argv": sys.argv[1:],
-         "stack": os.environ.get("LD_LIBRARY_PATH"), "interrupts": 0}
+         "stack": os.environ.get("LD_LIBRARY_PATH"), "interrupts": 0, "stops": 0}
+
+
+def stopped(signum, frame):
+    found["stops"] += 1
+
+
+if "counts" in sys.argv:
+    signal.signal(signal.SIGTERM, stopped)
 print("how long? ", end="", file=sys.stderr, flush=True)
 if "ask" in sys.argv:
     found["answer"] = input()
@@ -88,7 +96,9 @@ def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (programs / name).chmod(0o755)
     key = tmp_path / "config" / "k4opt" / "kerberos" / f"{ACCOUNT}.keytab"
     key.parent.mkdir(parents=True)
+    key.parent.chmod(0o700)
     key.write_text("good")
+    key.chmod(0o600)
     root = str(Path(_kerberos.__file__).resolve().parents[2])
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([root, *filter(None, sys.path)]))
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
@@ -102,11 +112,11 @@ def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _ran(
-    study: Path, *words: str, typed: bytes = b"", sent: int | None = None
+    study: Path, *words: str, typed: bytes = b"", sent: int | None = None, group: bool = False
 ) -> tuple[int, str, list[dict[str, Any]]]:
     """The exit status of ``study`` run on a terminal of its own, what that showed, and what it
-    and ``k5start`` logged; ``typed``, or the signal ``sent`` to the process the person started,
-    once the study, or ``k5start`` where it hangs, runs."""
+    and ``k5start`` logged; ``typed``, or the signal ``sent`` to the process the person started
+    (its ``group``: to each process of it), once the study, or ``k5start`` where it hangs, runs."""
     log = Path(os.environ["FAKE_LOG"])
     child, terminal = pty.fork()
     if child == 0:  # pragma: no cover - another process
@@ -133,7 +143,7 @@ def _ran(
     if typed:
         os.write(terminal, typed)
     if sent is not None:
-        os.kill(child, sent)
+        (os.killpg if group else os.kill)(child, sent)
     _, status = os.waitpid(child, 0)
     reader.join(10)
     os.close(terminal)
@@ -157,6 +167,7 @@ def test_a_study_runs_under_k5start_once_with_its_terminal_and_its_status(
         "argv": ["ask"],
         "stack": stack,
         "interrupts": 0,
+        "stops": 0,
         "answer": "20m",
     }
     options = k5start["k5start"]
@@ -176,12 +187,43 @@ def test_a_signal_sent_to_the_command_a_person_started_reaches_the_study(started
     assert code == 128 + signal.SIGTERM and len(logged) == 1  # it ended before it logged
 
 
+@pytest.mark.parametrize("group", [False, True], ids=["alone", "group"])
+@pytest.mark.parametrize(
+    ("sent", "counted"), [(signal.SIGINT, "interrupts"), (signal.SIGTERM, "stops")]
+)
+def test_a_signal_reaches_the_study_once_however_it_is_sent(
+    started: Path, sent: int, counted: str, group: bool
+) -> None:
+    """Sent to the process the person started (a program that cancels it), or to each process of
+    its group (``timeout``, ``kill %1``): a second one would stop the study as it cleans up."""
+    code, _, logged = _ran(started, "counts", sent=sent, group=group)
+    assert code == 7
+    assert {name: logged[-1][name] for name in ("interrupts", "stops")} == {
+        "interrupts": 0,
+        "stops": 0,
+        counted: 1,
+    }
+
+
+def test_a_study_whose_k5start_is_killed_goes_on_and_is_waited_for(
+    started: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    programs = tmp_path / "bin"
+    text = (programs / "k5start").read_text()
+    (programs / "k5start").write_text(
+        text.replace("complaints = ", "time.sleep(0.5); os.kill(os.getpid(), 9)\ncomplaints = ")
+    )
+    code, shown, logged = _ran(started)
+    assert code == 128 + signal.SIGKILL and "k5start was killed" in shown
+    assert len(logged) == 2 and "progress" in shown  # to its end
+
+
 def test_ctrl_c_ends_a_start_that_kerberos_does_not_answer(
     started: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FAKE_HANGS", "1")
     code, shown, logged = _ran(started, typed=b"\x03")
-    assert code == 1 and "interrupted before it started" in shown
+    assert code == 128 + signal.SIGINT and "interrupted before it started" in shown
     assert len(logged) == 1  # no study
 
 
@@ -225,21 +267,23 @@ def test_a_terminal_that_is_gone_does_not_end_what_k5start_is_listened_to_by() -
 # --- where it does not run under k5start
 
 
-def _kept(monkeypatch: pytest.MonkeyPatch, argv: list[str] | None = None) -> tuple[bool, str]:
+def _kept(monkeypatch: pytest.MonkeyPatch, command: str = "optimize") -> tuple[bool, str]:
     """Whether a command is run under ``k5start``, and what is said."""
     ran: list[Any] = []
     monkeypatch.setattr(_kerberos, "_run", lambda *given: ran.append(given) or 0)
     err = io.StringIO()
     try:
-        KEEP(argparse.Namespace(argv=["optimize", "s.yaml"] if argv is None else argv), err)
+        KEEP(argparse.Namespace(command=command, argv=[command, "s.yaml"]), err)
     except SystemExit:
         assert ran
     return bool(ran), err.getvalue()
 
 
 @pytest.fixture
-def key(monkeypatch: pytest.MonkeyPatch) -> Key:
-    kept = Key(ACCOUNT, Path("key"))
+def key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Key:
+    kept = Key(ACCOUNT, tmp_path / "kerberos" / "key")
+    kept.path.parent.mkdir(mode=0o700)
+    kept.path.touch(mode=0o600)
     monkeypatch.setattr(_kerberos, "saved", lambda: kept)
     monkeypatch.setattr(_kerberos, "k5start", lambda: "/usr/bin/k5start")
     monkeypatch.setattr(_kerberos, "_principal", lambda: None)
@@ -276,12 +320,35 @@ def test_without_a_key_nothing_is_looked_for(monkeypatch: pytest.MonkeyPatch, ke
     assert _kept(monkeypatch) == (False, "")
 
 
-def test_where_there_is_no_k5start_it_is_said_and_the_ticket_there_is_used(
+def test_where_there_is_no_k5start_a_study_does_not_start_and_one_candidate_does(
     key: Key, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_kerberos, "k5start", lambda: None)
-    ran, said = _kept(monkeypatch)
+    with pytest.raises(RunError, match=r"would stop when your ticket ends.*k4opt auth disable"):
+        _kept(monkeypatch)
+    ran, said = _kept(monkeypatch, "evaluate")
     assert not ran and "k5start" in said and "on the ticket you have" in said
+
+
+def test_a_key_others_may_have_read_is_not_used_and_left_as_it_is(
+    key: Key, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key.path.chmod(0o640)
+    for command in ("optimize", "evaluate"):
+        with pytest.raises(RunError, match=r"others may read .*change your password"):
+            _kept(monkeypatch, command)
+    assert key.path.stat().st_mode & 0o777 == 0o640
+
+
+def test_a_key_that_cannot_be_looked_at_is_not_taken_for_none(
+    key: Key, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unseen() -> Key:
+        raise AuthError("whether a key is set up cannot be seen")
+
+    monkeypatch.setattr(_kerberos, "saved", unseen)
+    with pytest.raises(AuthError, match="cannot be seen"):
+        _kept(monkeypatch)
 
 
 def test_a_study_never_runs_as_another_account_than_the_shell_s(

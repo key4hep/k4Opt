@@ -17,6 +17,7 @@ import pytest
 from k4opt.auth import AuthError, Key, saved
 from k4opt.auth import key as keys
 from k4opt.cli import main
+from k4opt.credentials import kerberos_directory
 
 ACCOUNT = "jdoe@CERN.CH"
 PASSWORD = "correct horse"
@@ -97,10 +98,10 @@ def test_setup_keeps_a_key_that_the_user_alone_can_read(system: Path) -> None:
     assert code == 0 and f"a ticket for {ACCOUNT} was made" in out
     assert "asks for your password" in err and "Ctrl-C to cancel" in err
     key = saved()
-    assert key == Key(ACCOUNT, keys.directory() / f"{ACCOUNT}.keytab")
+    assert key == Key(ACCOUNT, kerberos_directory() / f"{ACCOUNT}.keytab")
     assert stat.S_IMODE(key.path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(keys.directory().stat().st_mode) == 0o700
-    assert os.listdir(keys.directory()) == [key.path.name]  # nothing else is left of it
+    assert stat.S_IMODE(kerberos_directory().stat().st_mode) == 0o700
+    assert os.listdir(kerberos_directory()) == [key.path.name]  # nothing else is left of it
     code, out, _ = _auth("status")
     assert code == 0 and ACCOUNT in out and "Kerberos accepts" in out
 
@@ -124,7 +125,7 @@ def test_a_setup_that_fails_says_why_and_leaves_the_key_there_was(
     code, _, err = _auth("setup")
     assert code == 1 and said in err
     assert saved() == key and key.path.read_text() == before
-    assert os.listdir(keys.directory()) == [key.path.name]
+    assert os.listdir(kerberos_directory()) == [key.path.name]
 
 
 def test_a_setup_cancelled_at_the_prompt_changes_nothing(
@@ -136,7 +137,7 @@ def test_a_setup_cancelled_at_the_prompt_changes_nothing(
     monkeypatch.setattr(keys, "_asked", cancelled)
     code, _, err = _auth("setup")
     assert code == 1 and "cancelled" in err
-    assert saved() is None and os.listdir(keys.directory()) == []
+    assert saved() is None and os.listdir(kerberos_directory()) == []
 
 
 def test_a_keytab_there_is_can_be_kept_instead(
@@ -154,7 +155,7 @@ def test_a_keytab_there_is_can_be_kept_instead(
     # another account's takes its place
     _keytab(tmp_path, account="service@CERN.CH")
     assert main(["auth", "setup", "--keytab", str(given)], stdout=out, stderr=err_) == 0
-    assert os.listdir(keys.directory()) == ["service@CERN.CH.keytab"]
+    assert os.listdir(kerberos_directory()) == ["service@CERN.CH.keytab"]
 
 
 @pytest.mark.parametrize("content", ["", "host/lxplus.cern.ch@CERN.CH:x"])
@@ -179,7 +180,7 @@ def test_setup_needs_a_terminal_and_k5start(
     code, _, said = _auth("setup")
     assert code == 1 and "use lxplus" in said
     assert "password" not in said  # nothing is announced that will not be asked
-    assert not keys.directory().exists()
+    assert not kerberos_directory().exists()
 
 
 def test_status_says_why_a_key_makes_no_ticket(
@@ -191,6 +192,49 @@ def test_status_says_why_a_key_makes_no_ticket(
     monkeypatch.setenv("FAKE_PASSWORD", "changed since")
     code, _, err = _auth("status")
     assert code == 1 and "Preauthentication failed" in err and "run k4opt auth setup" in err
+
+
+def test_a_key_that_cannot_be_looked_at_is_neither_none_nor_removed(
+    system: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AFS without a token: 'no key is set up' was said, also by disable, with the key there."""
+    assert _auth("setup")[0] == 0
+    key = saved()
+    assert key is not None
+
+    def denied(path: Any) -> list[str]:
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(keys.os, "listdir", denied)
+        for command in ("status", "disable"):
+            code, out, err = _auth(command)
+            assert code == 1 and out == "" and "cannot be seen" in err and "aklog" in err
+        assert not keys.offered()
+    assert saved() == key
+
+
+@pytest.mark.parametrize("which", ["key", "directory"])
+def test_status_refuses_a_key_others_may_have_read_and_changes_nothing(
+    system: Path, which: str
+) -> None:
+    assert _auth("setup")[0] == 0
+    key = saved()
+    assert key is not None and key.exposed() is None
+    opened, mode = (key.path, 0o644) if which == "key" else (key.path.parent, 0o755)
+    opened.chmod(mode)
+    code, _, err = _auth("status")
+    assert code == 1 and "others may read" in err and "change your password" in err
+    assert stat.S_IMODE(opened.stat().st_mode) == mode and key.path.exists()
+
+
+def test_a_link_in_place_of_a_key_is_not_used(system: Path, tmp_path: Path) -> None:
+    assert _auth("setup")[0] == 0
+    key = saved()
+    assert key is not None
+    key.path.rename(tmp_path / "elsewhere")
+    key.path.symlink_to(tmp_path / "elsewhere")
+    assert "is a link" in (key.exposed() or "")
 
 
 def test_checking_a_key_leaves_the_user_s_ticket_alone(
@@ -207,12 +251,12 @@ def test_checking_a_key_leaves_the_user_s_ticket_alone(
 
 def test_disable_removes_the_key_and_what_a_killed_setup_left(system: Path) -> None:
     assert _auth("setup")[0] == 0
-    left = keys.directory() / "new-abc"
+    left = kerberos_directory() / "new-abc"
     left.mkdir()
     (left / "key").write_text("half made")
     code, out, _ = _auth("disable")
     assert code == 0 and ACCOUNT in out
-    assert saved() is None and os.listdir(keys.directory()) == []
+    assert saved() is None and os.listdir(kerberos_directory()) == []
     assert "No key is set up" in _auth("disable")[1]
 
 
@@ -230,21 +274,21 @@ def test_a_kerberos_that_does_not_answer_is_said(
 
 
 def test_a_directory_others_can_read_is_closed(system: Path) -> None:
-    keys.directory().mkdir(parents=True)
-    keys.directory().chmod(0o755)
+    kerberos_directory().mkdir(parents=True)
+    kerberos_directory().chmod(0o755)
     assert _auth("setup")[0] == 0
-    assert stat.S_IMODE(keys.directory().stat().st_mode) == 0o700
+    assert stat.S_IMODE(kerberos_directory().stat().st_mode) == 0o700
 
 
 def test_a_place_that_is_not_the_user_s_alone_is_refused_before_the_password(
     system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(keys, "_asked", lambda new: pytest.fail("the password was asked for"))
-    keys.directory().parent.mkdir(parents=True)
-    keys.directory().symlink_to(tmp_path)  # a link: what it leads to may be anyone's
-    with pytest.raises(AuthError, match="not a directory of yours"):
+    kerberos_directory().parent.mkdir(parents=True)
+    kerberos_directory().symlink_to(tmp_path)  # a link: what it leads to may be anyone's
+    with pytest.raises(AuthError, match="is a link"):
         keys.made()
-    keys.directory().unlink()
+    kerberos_directory().unlink()
     real = os.path.realpath
     monkeypatch.setattr(keys.os.path, "realpath", lambda path: f"/eos/user/j/jdoe{path}")
     with pytest.raises(AuthError, match="is on EOS"):
@@ -268,11 +312,18 @@ def test_on_afs_the_access_list_says_who_reads_the_key(
     assert keys.made().principal == ACCOUNT
     assert ran[0][0] == "setacl" and ran[0][-2:] == (user, "all") and "-clear" in ran[0]
     listed[0] += "  system:administrators rlidwka\nNegative rights:\n  someone rl\n"
-    with pytest.raises(AuthError, match=r"yours alone on AFS \(system:administrators\)"):
+    key = saved()
+    assert key is not None
+    # opened since: not used, and left as it is
+    ran.clear()
+    assert "system:administrators" in (key.exposed() or "") and "password" in (key.exposed() or "")
+    assert {words[0] for words in ran} == {"listacl"}
+    with pytest.raises(AuthError, match=r"others may read .*: system:administrators"):
         keys.made()
-    listed[0] = ""  # not read: not known to be the user's alone
-    with pytest.raises(AuthError, match="access list is unread"):
+    listed[0] = ""  # not read: not known to be the user's alone, nor to have been read
+    with pytest.raises(AuthError, match="is not known"):
         keys.made()
+    assert "aklog" in (key.exposed() or "") and "password" not in (key.exposed() or "")
 
 
 def test_the_system_s_programs_see_nothing_of_a_software_stack(

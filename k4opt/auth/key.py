@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from k4opt.auth.errors import AuthError
+from k4opt.credentials import kerberos_directory
 from k4opt.terminal import homed
 
 MAKER = "cern-get-keytab"
@@ -35,6 +36,21 @@ class Key:
 
     principal: str
     path: Path
+
+    def exposed(self) -> str | None:
+        """Why this key is not to be used, others than the user having perhaps read it, and what
+        to do; ``None`` if they cannot have. Only looked at: made private now, it may have been
+        read before."""
+        for path in (self.path.parent, self.path):
+            why, known = _readers(path)
+            if why is not None:
+                todo = (
+                    "it may have been read, so change your password, then run k4opt auth setup"
+                    if known
+                    else "on AFS, run kinit and then aklog"
+                )
+                return f"the key of {self.principal} is not used: {why} ({todo})"
+        return None
 
     def refused(self) -> str | None:
         """Why Kerberos makes no ticket from this key now, as ``k5start`` says it; ``None`` if it
@@ -64,22 +80,22 @@ class Key:
         return said[-1] if said else f"k5start ended with status {done.returncode}"
 
 
-def directory() -> Path:
-    """Where the key is kept: in the user's configuration directory, beside the profiles."""
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return Path(os.path.abspath(base)) / "k4opt" / "kerberos"
-
-
 def saved() -> Key | None:
-    """The key that was set up, ``None`` if none was."""
+    """The key that was set up, ``None`` if none was. Raises :class:`AuthError` where that cannot
+    be looked at (AFS without a token, say): never taken for none."""
     try:
-        names = sorted(os.listdir(directory()))
-    except OSError:
+        names = sorted(os.listdir(kerberos_directory()))
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise AuthError(
+            f"whether a key is set up cannot be seen: {homed(str(kerberos_directory()))}: "
+            f"{exc.strerror or exc} (on AFS, run kinit and then aklog)"
+        ) from None
     for name in names:
         principal, dot, kind = name.rpartition(".")
         if dot and kind == "keytab" and _PRINCIPAL.fullmatch(principal):
-            return Key(principal, directory() / name)
+            return Key(principal, kerberos_directory() / name)
     return None
 
 
@@ -95,7 +111,10 @@ def maker() -> str | None:
 
 def offered() -> bool:
     """Whether ``k4opt auth setup`` would work here as it is, and was not done."""
-    return saved() is None and k5start() is not None and maker() is not None
+    try:
+        return saved() is None and k5start() is not None and maker() is not None
+    except AuthError:
+        return False
 
 
 def system_environment() -> dict[str, str]:
@@ -122,7 +141,7 @@ def prepared(making: bool) -> Path:
             f"{MAKER}, which makes a key at CERN, is not installed on this machine: use lxplus, "
             "or give a keytab you have with --keytab FILE"
         )
-    return _private(directory())
+    return _private(kerberos_directory())
 
 
 def made(keytab: Path | None = None) -> Key:
@@ -161,7 +180,7 @@ def removed() -> Key | None:
             key.path.unlink()
         except OSError as exc:
             raise AuthError(f"{key.path} cannot be removed: {exc.strerror or exc}") from None
-    for left in directory().glob("new-*"):  # of a setup that was killed
+    for left in kerberos_directory().glob("new-*"):  # of a setup that was killed
         shutil.rmtree(left, ignore_errors=True)
     return found
 
@@ -176,12 +195,11 @@ def _scratch(place: Path) -> Iterator[Path]:
 def _asked(new: Path) -> None:
     """Have :data:`MAKER` ask for the password and write its key into ``new``."""
     program = maker() or MAKER
-    login = pwd.getpwuid(os.getuid()).pw_name
     try:
         # it asks at the terminal, whatever its output is; its exit status says little (it may
         # fail after it made the key, and say nothing of a wrong password): the file does
         done = subprocess.run(
-            [program, "--user", "--login", login, "--keytab", str(new)],
+            [program, "--user", "--login", _user(), "--keytab", str(new)],
             env=system_environment(),
             stdout=subprocess.PIPE,
             text=True,
@@ -224,35 +242,59 @@ def _private(place: Path) -> Path:
     """Make ``place`` if it is not there, and let the user alone read it; :class:`AuthError` if
     that cannot be made sure of."""
     shown = homed(str(place))
+    if os.path.realpath(place).startswith("/eos/"):
+        raise AuthError(f"{shown} is on EOS, where others may read a key: set XDG_CONFIG_HOME")
     try:
         place.mkdir(parents=True, exist_ok=True, mode=0o700)
-        found = os.lstat(place)
-        if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
-            raise AuthError(f"{shown} is not a directory of yours")
-        os.chmod(place, 0o700)
+        if not place.is_symlink():  # never what a link leads to
+            os.chmod(place, 0o700)
     except OSError as exc:
         raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}") from None
-    real = os.path.realpath(place)
-    if real.startswith("/eos/"):
-        raise AuthError(f"{shown} is on EOS, where others may read a key: set XDG_CONFIG_HOME")
-    if real.startswith("/afs/"):  # where file modes protect nothing: its access list does
-        _private_on_afs(place, shown)
+    if _on_afs(place):
+        _fs("setacl", "-dir", str(place), "-clear", "-acl", _user(), "all")
+    why, _ = _readers(place)
+    if why is not None:
+        raise AuthError(f"a key cannot be kept safely: {why}")
     return place
 
 
-def _private_on_afs(place: Path, shown: str) -> None:
-    user = pwd.getpwuid(os.getuid()).pw_name
-    _fs("setacl", "-dir", str(place), "-clear", "-acl", user, "all")
+def _readers(path: Path) -> tuple[str | None, bool]:
+    """Why others than the user may read ``path``, a key or the directory of one, ``None`` if they
+    cannot; and whether that is known, or could not be looked at."""
+    shown = homed(str(path))
+    try:
+        found = os.lstat(path)
+    except OSError as exc:
+        return f"{shown} cannot be looked at: {exc.strerror or exc}", False
+    if not (stat.S_ISDIR(found.st_mode) or stat.S_ISREG(found.st_mode)):
+        return f"{shown} is a link, or no file", True
+    if found.st_uid != os.getuid():
+        return f"{shown} is not yours", True
+    if not _on_afs(path):
+        return (f"others may read {shown}" if found.st_mode & 0o077 else None), True
+    if not stat.S_ISDIR(found.st_mode):
+        return None, True  # modes protect nothing on AFS: the access list of its directory does
     granted = []
-    for line in _fs("listacl", str(place)).splitlines():
+    for line in _fs("listacl", str(path)).splitlines():
         if line.startswith("Negative rights"):  # what is denied: no reader
             break
         words = line.split()
         if line.startswith("  ") and len(words) == 2:
             granted.append(words[0])
-    if granted != [user]:
-        others = ", ".join(each for each in granted if each != user) or "its access list is unread"
-        raise AuthError(f"{shown} cannot be made yours alone on AFS ({others})")
+    if granted == [_user()]:
+        return None, True
+    others = ", ".join(each for each in granted if each != _user())
+    if others:
+        return f"others may read {shown}: {others}", True
+    return f"who may read {shown} is not known", False
+
+
+def _on_afs(path: Path) -> bool:
+    return os.path.realpath(path).startswith("/afs/")
+
+
+def _user() -> str:
+    return pwd.getpwuid(os.getuid()).pw_name
 
 
 def _fs(*words: str) -> str:

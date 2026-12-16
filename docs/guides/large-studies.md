@@ -111,6 +111,8 @@ CERN's `cern-get-keytab` asks for your password and makes a key from it, which k
 - **Your password changed:** run `k4opt auth setup` again. Studies that run go on with the new key;
   there is no need to start them again.
 - **Does it work?** `k4opt auth status` asks Kerberos.
+- **"others may read" your key:** k4opt does not use a key that someone else may have read. Change
+  your password, then run `k4opt auth setup` again.
 - **Remove the key:** `k4opt auth disable`. The key gives tickets as your password does until that
   changes: if someone else may have read it, change your password.
 - **You have a keytab already**, or your site makes them another way: `k4opt auth setup --keytab

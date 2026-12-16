@@ -35,7 +35,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
-from k4opt.credentials import credentials_named, secrets_in
+from k4opt.credentials import credentials_named, of_the_account, secrets_in
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.optimization import StudyResults
 from k4opt.publication.errors import PublicationError
@@ -1018,20 +1018,6 @@ def _from_environment(
         held.append(Held("code", piece.owner, piece.owner, why, requirement.id, False, (piece,)))
 
 
-_CREDENTIALS = (
-    ".ssh/",
-    ".gnupg/",
-    ".aws/",
-    ".kube/",
-    ".docker/",
-    ".netrc",
-    ".pgpass",
-    ".git-credentials",
-    ".config/k4opt/kerberos/",
-)
-"""What of a home directory holds the account's credentials: never offered, whatever read it."""
-
-
 def _from_input(
     requirement: Requirement,
     store: Store,
@@ -1080,7 +1066,7 @@ def _from_input(
     if name in _TOOLS:
         why = "an environment's marker"
         held.append(Held("inputs", "", name, why, requirement.id, False, (piece,)))
-    elif os.path.relpath(path, os.path.expanduser("~")).startswith(_CREDENTIALS):
+    elif any(map(of_the_account(), paths)):  # never offered, whatever read it
         why = "credentials of the account"
         held.append(Held("inputs", "", name, why, requirement.id, True, (piece,)))
     else:  # other home configuration (.rootrc) is an input like any, asked for with the inputs
