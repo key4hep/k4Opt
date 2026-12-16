@@ -201,10 +201,17 @@ def placed(
     # machine's filesystems is looked for; then where what is kept of them goes can be written
     scheduler.check(profile.settings or {}, None, None)
     unreachable = _unreachable(profile)
+    # where a link of this machine's own leads to what the jobs see, they are given that
+    output = _placement.seen_as(output.parent, unreachable) / output.name
+    args = argparse.Namespace(**{**vars(args), "output": str(output)})
+    if "directory" in (profile.settings or {}):
+        named = _placement.seen_as(Path((profile.settings or {})["directory"]), unreachable)
+        profile = replace(profile, settings={**(profile.settings or {}), "directory": named})
     early = profile
     if before is not None and not early.environment:  # its own: nothing of this shell's
         early = replace(early, environment=before.environment)
-    if not early.environment or "directory" not in (early.settings or {}):
+    # a new study's always: a home its jobs would not see is refused before anything is asked
+    if recorded is None or not early.environment or "directory" not in (early.settings or {}):
         early = _placement.settled(early, unreachable=unreachable)
     directory = _placement.directory_of(early)
     # what the profile says of its batch system (a flavour, a site's settings) is checked

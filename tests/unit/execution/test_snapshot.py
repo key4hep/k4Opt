@@ -409,8 +409,37 @@ def test_a_home_on_a_disk_of_this_machine_is_replaced_by_one_the_jobs_have(
     assert made.environment == (f"export HOME={shared}", "source /cvmfs/key4hep/setup.sh")
     assert made.htcondor == {"directory": shared / ".cache" / "k4opt" / "htcondor"}
     shared.rmdir()
-    with pytest.raises(ProfileError, match="found no home of yours on a filesystem"):
+    with pytest.raises(ProfileError, match="start k4opt with a directory of yours that they see"):
         _placement.settled(Profile("condor", "htcondor"), unreachable=seen(tmp_path / "home"))
+
+
+def test_a_home_behind_a_link_of_this_machine_is_the_shared_one_it_leads_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /global/homes -> /global/u1 at NERSC: the link is on the root filesystem, the home on GPFS
+    from k4opt.execution.batch._mounts import local_paths
+
+    home = tmp_path / "u1" / "j" / "jdoe"
+    home.mkdir(parents=True)
+    (tmp_path / "homes").symlink_to(tmp_path / "u1")
+    mounted = f"1 0 0:1 / / rw - overlay o rw\n2 1 0:2 / {tmp_path}/u1 rw - gpfs g rw\n"
+
+    def unreachable(paths: Any) -> list[str]:
+        return local_paths(list(paths), mounted)
+
+    monkeypatch.setenv("HOME", str(tmp_path / "homes" / "j" / "jdoe"))
+    monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/setup.sh")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    made = _placement.settled(Profile("hpc", "slurm"), unreachable=unreachable)
+    assert made.environment[0] == f"export HOME={home}"
+    assert (made.settings or {})["directory"] == home / ".cache" / "k4opt" / "slurm"
+    # one the jobs see as it is written stays as it is, links of their filesystem included
+    (home / "link").symlink_to(home)
+    assert _placement.seen_as(home / "link", unreachable) == home / "link"
+    # a link that leads to a disk of this machine is no way out
+    (tmp_path / "here").mkdir()
+    (tmp_path / "elsewhere").symlink_to(tmp_path / "here")
+    assert _placement.seen_as(tmp_path / "elsewhere", unreachable) == tmp_path / "elsewhere"
 
 
 class Terminal(io.StringIO):
