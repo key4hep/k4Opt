@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -1125,3 +1126,45 @@ def test_what_the_container_must_see_is_looked_for_with_the_ticket(tmp_path: Pat
     words = ran.read_text().splitlines()
     assert words[:2] == [_restart.ENV, f"KRB5CCNAME=FILE:{ticket}"]
     assert words.index("/bin/sh") > 1
+
+
+def test_eos_unseen_without_the_ticket_in_tmp_is_said_as_tmp_unseen(tmp_path: Path) -> None:
+    """A container that mounts /eos and not /tmp: EOS refuses a stat without the ticket."""
+    runtime = tmp_path / "runtime"
+    hidden = tmp_path / "tmp" / "k4opt-credentials"
+    runtime.write_text('#!/bin/sh\ncase " $* " in *" /eos/"*) ;; esac\nexec "$@" 2>/dev/null\n')
+    runtime.chmod(0o755)
+    with pytest.raises(RunError, match=r"does not see this machine's /tmp"):
+        _entry.check_container(
+            "p", (str(runtime),), ["/eos/user/j/jdoe/runs/s"], [hidden], hidden / "krb5cc"
+        )
+
+
+def test_a_native_htcondor_profile_finds_its_python_before_its_software_is_set_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell's python3 may be the one with the bindings: passed on to the k4opt set up."""
+    looked: list[str] = []
+    monkeypatch.setattr(_placement, "bindings_python", lambda: looked.append("looked") or "/p")
+    command: list[list[str]] = []
+
+    def execv(path: str, argv: list[str]) -> None:
+        command.append(argv)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(_entry.os, "execv", execv)
+    profile = Profile("c", "htcondor", jobs=1, software=Key4hep("nightly"))
+    monkeypatch.setattr(_entry, "write_entry", lambda *a: tmp_path / "entry.json")
+    monkeypatch.setattr(_entry, "recipe_of", lambda profile, recorded: ("true",))
+    monkeypatch.setattr(_entry, "where_written", lambda args: tmp_path)
+    monkeypatch.setattr(_entry, "study_identity", lambda args: None)
+    with pytest.raises(SystemExit):
+        _entry.enter(
+            profile,
+            _args(tmp_path / "study.yaml", output=str(tmp_path / "o")),
+            ["optimize"],
+            io.StringIO(),
+            None,
+            [],
+        )
+    assert looked == ["looked"]

@@ -944,7 +944,7 @@ def test_the_helpers_end_with_the_container_even_while_a_call_hangs(
         htcondor.closed_helpers()
         assert time.monotonic() - started < 5
         assert helper.wait(5) == -9  # killed
-        assert htcondor._HELPERS == {}
+        assert list(htcondor._HELPERS.values()) == [hung]  # left to the call that uses it
     finally:
         done.set()
         holder.join(5)  # the lock is free again for the tests that follow
@@ -1110,3 +1110,30 @@ def _bare_init(directory: Path) -> Any:
         real(self, htcondor.HTCondorSettings(directory, python=sys.executable), name, here=True)
 
     return init
+
+
+def test_a_new_ticket_is_given_though_the_last_one_failed_minutes_ago(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution.batch import htcondor
+
+    cache = tmp_path / "krb5cc"
+    cache.write_bytes(b"a ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{cache}")
+    jobs = htcondor.HTCondorJobs(
+        htcondor.HTCondorSettings(tmp_path, python=sys.executable), "s", here=True
+    )
+    asked: list[str] = []
+
+    def call(op: str, request: Mapping[str, Any]) -> Any:
+        asked.append(op)
+        if op == "credential" and len(asked) == 1:
+            raise SchedulerError("the credd does not answer")
+
+    monkeypatch.setattr(jobs, "_call", call)
+    jobs._given_credential(required=False)  # failed: not again for ten minutes ...
+    jobs._given_credential(required=False)
+    assert asked == ["credential"]
+    cache.write_bytes(b"a new ticket, made by kinit")  # ... unless it is another ticket
+    jobs._given_credential(required=False)
+    assert asked == ["credential", "credential"]

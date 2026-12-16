@@ -350,6 +350,13 @@ def check_container(
         raise RunError(
             f"{this} has no {SYSTEM_PYTHON}, which k4opt starts with: use an image that has it"
         )
+    if missing and ticket is not None and any(p.startswith(("/eos/", "/afs/")) for p in unseen):
+        # EOS and AFS are not seen without the ticket, which is in what it does not see
+        raise RunError(
+            f"{this} does not see this machine's /tmp, where k4opt gives it your Kerberos "
+            "ticket, which EOS and AFS need: mount /tmp there (its bind or volume option, such "
+            "as Apptainer's -B)"
+        )
     if unseen:
         raise RunError(
             f"{this} does not see what this machine does at the same "
@@ -481,6 +488,10 @@ def enter(
         raise
     try:
         if not container:
+            if profile.backend == "htcondor" and not (profile.settings or {}).get("python"):
+                # the Python with HTCondor's bindings, found in this shell before the software
+                # is set up (whose PATH may have none), is passed on (K4OPT_HTCONDOR_PYTHON)
+                _placement.bindings_python()
             command = entry_command(entry, container, recipe, directory, cwd, argv, what)
             os.execv(command[0], command)
         # a study may run longer than a ticket lasts: renewed here, where it is, and copied

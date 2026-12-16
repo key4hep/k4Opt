@@ -375,6 +375,7 @@ class HTCondorJobs:
         # when it may be tried again after it failed as the jobs were looked at (monotonic)
         self._credential_retry = float("-inf")
         self._credential_of: tuple[int, int, int] | None = None  # the ticket last given
+        self._credential_failed_of: tuple[int, int, int] | None = None  # and last refused
 
     # what a manager says of itself
 
@@ -516,16 +517,16 @@ class HTCondorJobs:
         now = time.monotonic()
         ticket = _ticket_stamp()
         changed = ticket is not None and ticket != self._credential_of  # a new one, since
-        if not self.settings.credential or (now - self._credential <= 3600 and not changed):
+        if now - self._credential <= 3600 and not changed:
             return  # this ticket, given within the hour: what a submission needs
-        if not required and now < self._credential_retry:
-            return  # failed as the jobs were looked at: not at every look
+        if not required and now < self._credential_retry and ticket == self._credential_failed_of:
+            return  # this ticket failed as the jobs were looked at: not at every look
         try:
             self._call("credential", {})
         except SchedulerError as exc:
             if required:
                 raise
-            self._credential_retry = now + CREDENTIAL_RETRY
+            self._credential_retry, self._credential_failed_of = now + CREDENTIAL_RETRY, ticket
             if not self._credential_failing:
                 self._credential_failing = True
                 print(
@@ -902,8 +903,11 @@ def closed_helpers() -> None:
     for: its helper is killed, and the call ends with it."""
     held = _HELPERS_LOCK.acquire(timeout=CLOSE_WAIT)
     try:
-        managers = list(_HELPERS.values())
-        _HELPERS.clear()
+        # under the lock, taken and cleared; without it (a call still under way, which may add
+        # one), only looked at: a copy made at once, and nothing changed of what the call uses
+        managers = list((_HELPERS if held else _HELPERS.copy()).values())
+        if held:
+            _HELPERS.clear()
     finally:
         if held:
             _HELPERS_LOCK.release()
