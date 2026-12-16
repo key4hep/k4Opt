@@ -357,7 +357,7 @@ def _evidence(
     if observed.get("level") in ("libraries", "none"):
         said = (
             f"{label} ran without strace: which files it read was not recorded, so no other study "
-            "can reuse its output (its results are not affected)"
+            "can reuse its output"
         )
         return observed, (said, said)
     if observed.get("level") != "files" or observed.get("complete") is not True:

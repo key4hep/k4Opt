@@ -449,12 +449,34 @@ def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
 
     none = said("none", None)
     assert none is not None and "strace is not installed" in none and _entry.IMAGE in none
-    assert "no other study can reuse their simulations" in none
+    assert "other studies cannot reuse the simulations" in none
+    assert "runs only with --observe libraries" in none  # refused otherwise: no promise it runs
     forbidden = said("forbidden", "echo not permitted >&2; exit 1")
     assert forbidden is not None and "not permitted" in forbidden and _entry.IMAGE not in forbidden
     # -o FILE is the directory the traces go to
     works = 'while [ "$1" != -o ]; do shift; done; echo > "$2.1"'
     assert said("works", works) is None
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        ("sys.exit('no image here')", "no image here"),
+        ("sys.exit(3)", "it ended with status 3"),
+        ("print('Key4hep is set up')", "it ended with status 0"),
+        ("import time; time.sleep(60)", "it did not answer within"),
+    ],
+)
+def test_a_check_of_strace_that_did_not_run_is_no_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, why: str
+) -> None:
+    from k4opt.software.recipe import Recipe
+
+    if "sleep" in body:
+        monkeypatch.setattr(_entry, "START_WAIT", 1.0)
+    recipe = Recipe(("true",)).write(tmp_path / "entry")
+    said = _entry.unobserved(_container(tmp_path, body), recipe, tmp_path)
+    assert said is not None and "could not be checked" in said and why in said
 
 
 # --- what the second review of #224 found

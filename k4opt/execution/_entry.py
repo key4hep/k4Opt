@@ -686,7 +686,7 @@ def try_container(command: str) -> list[str]:
     """Run k4opt on Key4hep's nightly in the container ``command`` starts, as a study on a profile
     that names it would, and end at once: what ``setup.sh --container`` shows. Raises
     :class:`RunError` or :class:`ProfileError` saying what would keep a study from running; what
-    a study there would do without is returned, to be said: its simulations reused by others
+    a study there would do without is returned, to be said: what ``strace`` records
     (:func:`unobserved`), batch jobs (:func:`check_relay`)."""
     from k4opt.execution._restart import PYTHON
 
@@ -716,40 +716,47 @@ IMAGE = "ghcr.io/key4hep/key4hep-images/alma9"
 OBSERVE_CHECK = (
     "from k4opt.program import unobservable\n"
     "why = unobservable('files')\n"
-    "if why: print('k4opt-unobserved', ' '.join(why.split()))\n"
+    "print('k4opt-observed', ' '.join((why or '').split()))\n"
 )
 
 
 def unobserved(container: Sequence[str], recipe: Path, directory: Path) -> str | None:
-    """Why the files a stage reads would not be recorded in ``container``, which has no
-    ``strace`` or forbids it (:func:`k4opt.program.unobservable`), for a person; ``None`` if they
-    would be, or if it does not say."""
+    """What a study goes without in ``container`` where no ``strace`` there records the files a
+    stage reads (none is installed, or it may not trace: :func:`k4opt.program.unobservable`), for
+    a person; ``None`` only if the check ran there and found that one does. A check that did not
+    run to its end is said as such: it tells neither."""
     from k4opt.execution._restart import PYTHON
 
     try:
         done = subprocess.run(
             [*container, *launcher(recipe, directory, [PYTHON, "-c", OBSERVE_CHECK])],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
             text=True,
             errors="replace",
             timeout=START_WAIT,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    marked = "k4opt-unobserved "  # the recipe may print lines of its own
-    why = [
-        line.removeprefix(marked) for line in done.stdout.splitlines() if line.startswith(marked)
-    ]
+    except subprocess.TimeoutExpired:
+        return f"{_UNCHECKED}: it did not answer within {START_WAIT / 60:g} min"
+    except OSError as exc:
+        return f"{_UNCHECKED}: {exc}"
+    marked = "k4opt-observed "  # the recipe may print lines of its own
+    said = [line for line in done.stdout.splitlines() if line.startswith(marked)]
+    if done.returncode != 0 or not said:
+        last = done.stderr.strip().splitlines()[-1:]
+        return f"{_UNCHECKED}: {last[0] if last else f'it ended with status {done.returncode}'}"
+    why = said[-1].removeprefix(marked).strip()
     if not why:
         return None
     return (
-        f"in the container, {why[-1]}: studies run there, with the same results, but k4opt cannot "
-        "record which files they read, so no other study can reuse their simulations"
-        + (f" ({IMAGE} is an image with strace)" if "not installed" in why[-1] else "")
+        f"in the container, {why}: other studies cannot reuse the simulations made there, and a "
+        "study whose parameters set values in files runs only with --observe libraries"
+        + (f" ({IMAGE} is an image with strace)" if "not installed" in why else "")
     )
+
+
+_UNCHECKED = "whether strace works in the container could not be checked"
 
 
 RELAY_CHECK = (

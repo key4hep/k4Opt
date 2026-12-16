@@ -86,8 +86,9 @@ An image of your own needs:
 - **The system libraries Key4hep is built for**: those of CERN's `HEP_OSlibs` package. Many
   AlmaLinux 9 images lack some of them. k4opt checks before it starts a study, and names the
   library that is missing.
-- **`strace`**, for k4opt to see which files each stage reads. Without it studies run, with a
-  warning, and other studies cannot reuse their simulations.
+- **`strace`**, for k4opt to see which files each stage reads. Without it, other studies cannot
+  reuse the simulations, and a study whose parameters set values in files runs only with
+  `--observe libraries`: k4opt then cannot tell whether a stage read those files.
 - **`/usr/bin/python3`**, any version from 3.6.
 
 ## Run Slurm jobs in a container
