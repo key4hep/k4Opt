@@ -25,6 +25,7 @@ resume runs on what the study was started with.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import pwd
@@ -54,7 +55,7 @@ from k4opt.execution.profiles import (
     runtime_seconds,
 )
 from k4opt.jsonio import publish
-from k4opt.terminal import Style, color, homed, interactive, step_done
+from k4opt.terminal import Steps, Style, color, homed, interactive, step_done
 
 LAUNCH = "K4OPT_LAUNCH"
 """The environment variable that names the launch of a k4opt started again under a recipe."""
@@ -332,12 +333,9 @@ def check_submitter(python: str | None) -> None:
         return
     if code != 3:  # the bindings are there, and could not be loaded
         why = next((line.strip() for line in said if "ERROR" in line), said[-1] if said else "")
-        ticket = (
-            "; you have no valid Kerberos ticket (klist): run kinit, then start k4opt again"
-            if _no_ticket()
-            else ""
-        )
-        raise RunError(f"HTCondor cannot be used from here: {why or 'it did not say why'}{ticket}")
+        if _no_ticket():  # what HTCondor says of it (Unauthorized 401) is no help
+            raise RunError(no_ticket("HTCondor, EOS and AFS need"))
+        raise RunError(f"HTCondor cannot be used from here: {why or 'it did not say why'}")
     inside = container()
     if inside is not None:
         raise RunError(
@@ -458,17 +456,14 @@ def kerberos() -> bool | None:
 
 def ensure_credentials(afs: bool) -> None:
     """Have what the files k4opt writes on AFS (``afs``) need of the user's credentials: a valid
-    Kerberos ticket (only a person can make one: :class:`RunError` asks for ``kinit``) and a token
+    Kerberos ticket (only a person can make one: :class:`RunError` says how) and a token
     for AFS, made from the ticket (``aklog``) if there is none. Nothing where nothing is on AFS:
     what the jobs themselves need is their batch system's to check
     (:attr:`~k4opt.execution.batch.Scheduler.check`)."""
     if not afs:
         return
     if kerberos() is False:
-        raise RunError(
-            "your Kerberos ticket has expired, and AFS needs one: run kinit (it asks for your "
-            "password), then the same command again"
-        )
+        raise RunError(no_ticket("AFS needs"))
     if _run(["tokens"]) is not None and not _has_token():
         _run(["aklog"])  # an AFS token from the ticket: nothing to type
 
@@ -494,20 +489,18 @@ def keep_credentials(
 ) -> threading.Thread | None:
     """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
     may be renewed) and the AFS token made from it, so that a study that runs longer than a
-    ticket lasts goes on; ``warn`` is told of each ticket once when it ends: a day before it can
-    no longer be renewed, and at once of one that cannot be renewed at all (the usual one after
-    ``ssh``). Nothing where there is no valid ticket to renew (none is used there), or where
-    ``k5start`` keeps it valid (:mod:`k4opt.execution._kerberos`)."""
+    ticket lasts goes on; ``warn`` is told once of each ticket that ends within a day and is not
+    renewed beyond: not at first, which was said as the study started (:func:`said_ticket`).
+    Nothing where there is no valid ticket to renew (none is used there), or where ``k5start``
+    keeps it valid (:mod:`k4opt.execution._kerberos`)."""
     if _kerberos.managed() or kerberos() is not True:
         return None
 
     def renew() -> None:
-        warned: float | None = None  # when the ticket last warned of ends
-        first = True
-        while True:
-            if not first:  # at once first: a ticket with less than ``every`` left is renewed
+        warned: float | None = None  # when the last ticket said to end does
+        for turn in itertools.count():
+            if turn:  # at once at first: a ticket with less than ``every`` left is renewed
                 time.sleep(every)
-            first = False
             _run(["kinit", "-R"])
             _run(["aklog"])
             ends = _ticket_end()
@@ -516,23 +509,50 @@ def keep_credentials(
             if warned is not None and abs(ends.at - warned) < 3600:
                 continue
             warned = ends.at
-            when = time.strftime("%d %b %H:%M", time.localtime(ends.at))
-            said = (
-                f"can be renewed only until {when}"
-                if ends.renewable
-                else f"ends {when} and cannot be renewed"
-            )
-            warn(
-                f"your Kerberos ticket {said}: run kinit on this machine before then, or the "
-                "study stops" + (SETUP if offered() else "")
-            )
+            if turn:
+                said = f"The study stops when your Kerberos ticket ends: {_day(ends.at)}"
+                todo = "To go on after that, stop it, run this, and start it again with --resume:"
+                warn(f"{said}\n{todo}\nk4opt auth setup" if offered() else said)
 
     thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
     thread.start()
     return thread
 
 
-SETUP = ". To keep it valid for every study, run k4opt auth setup once"
+def no_ticket(need: str) -> str:
+    """What is said where there is no valid Kerberos ticket, which ``need`` it ("AFS needs")."""
+    said = f"You have no valid Kerberos ticket, which {need}"
+    if offered():
+        return f"{said}\nTo have k4opt get one for every study, run once:\nk4opt auth setup"
+    return f"{said}\nGet one, then start k4opt again:\nkinit"
+
+
+def said_ticket(steps: Steps, profile: Profile, paths: Sequence[str | None]) -> bool:
+    """Say, as a study starts, when the user's Kerberos ticket ends, where the study needs one: for
+    HTCondor's jobs, or for one of ``paths`` (its file, its output) on EOS or AFS; whether it
+    needs one. Nothing is said where ``k5start`` keeps it valid, or there is no Kerberos. Where
+    HTCondor needs one and there is none, that is refused as HTCondor is checked."""
+    jobs = profile.backend == "htcondor" and (profile.settings or {}).get("credential", True)
+    files = any(
+        os.path.realpath(os.path.expanduser(path)).startswith(("/eos/", "/afs/"))
+        for path in paths
+        if path is not None
+    )
+    if not (jobs or files) or _kerberos.managed():
+        return False
+    valid = kerberos()
+    if valid is False and not jobs:
+        steps.warn(no_ticket("EOS and AFS need"))
+    ends = _ticket_end() if valid else None
+    if ends is not None:
+        said = f"The study stops when your Kerberos ticket ends: {_day(ends.at)}"
+        todo = "To have k4opt renew it for every study, run once:\nk4opt auth setup"
+        steps.warn(f"{said}\n{todo}" if offered() else said)
+    return True
+
+
+def _day(at: float) -> str:
+    return time.strftime("%d %b %H:%M", time.localtime(at))
 
 
 class TicketEnd(NamedTuple):
@@ -584,8 +604,9 @@ def _klist_time(text: str) -> float | None:
 
 
 LOGOUT = (
-    "This stops when you log out. To keep it running, start it inside a tmux that outlives your "
-    "login:\nloginctl enable-linger && systemd-run --scope --user tmux -L k4opt new -A -s study"
+    "The study stops when you log out\n"
+    "To keep it running, start it in a tmux of its own:\n"
+    "loginctl enable-linger && systemd-run --scope --user tmux -L k4opt new -A -s study"
 )
 """What is said to a person whose command :func:`ends_with_logout`. The ``tmux`` is one of its own
 (``-L``): a new session of one that runs already would be where that was started, in the login

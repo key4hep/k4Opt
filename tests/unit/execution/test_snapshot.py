@@ -25,6 +25,7 @@ import k4opt
 from k4opt.execution import RunError, _placement, _restart, _snapshot
 from k4opt.execution.profiles import Profile, ProfileError, profile_named
 from k4opt.software.recipe import Recipe, launcher
+from k4opt.terminal import Steps
 
 
 def workspace(root: Path) -> Path:
@@ -893,7 +894,7 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     _placement.ensure_credentials(afs=False)
     assert ["aklog"] not in ran
     answers["klist"] = 1  # no valid ticket: only a person can make one
-    with pytest.raises(RunError, match=r"Kerberos ticket has expired.*run kinit"):
+    with pytest.raises(RunError, match=r"no valid Kerberos ticket, which AFS needs"):
         _placement.ensure_credentials(afs=True)
     # nothing on AFS (a Slurm site with klist and no ticket): none is needed, none asked for
     _placement.ensure_credentials(afs=False)
@@ -919,8 +920,7 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     assert done.wait(10)
     assert ran[0] == ["klist", "-s"]  # a valid ticket is there to renew
     assert ran[1:5] == [["kinit", "-R"], ["aklog"], ["kinit", "-R"], ["aklog"]]
-    assert len(told) == 1 and "run kinit on this machine before then" in told[0]  # once
-    assert "can be renewed only until" in told[0]
+    assert told == []  # the one there was as the study started: said then
 
 
 def _warned(monkeypatch: pytest.MonkeyPatch, ends: list[_placement.TicketEnd | None]) -> list[str]:
@@ -944,34 +944,78 @@ def _warned(monkeypatch: pytest.MonkeyPatch, ends: list[_placement.TicketEnd | N
     return told
 
 
-def test_a_ticket_that_cannot_be_renewed_is_said_at_once_with_its_end(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # the one ssh brings: valid for a day, and nothing was said before the study stopped
-    at = time.time() + 24.5 * 3600
-    brought = _placement.TicketEnd(at, False)
-    told = _warned(monkeypatch, [brought, brought])
-    when = time.strftime("%d %b %H:%M", time.localtime(at))
-    assert told == [
-        f"your Kerberos ticket ends {when} and cannot be renewed: run kinit on this machine "
-        "before then, or the study stops"
-    ]
-
-
-def test_each_ticket_is_warned_of_once_and_one_that_lasts_never(
+def test_each_later_ticket_is_warned_of_once_and_one_that_lasts_never(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = time.time()
     lasting = _placement.TicketEnd(now + 5 * 86400, True)
+    login = _placement.TicketEnd(now + 80000, False)
     ends = [
+        _placement.TicketEnd(now + 3600, False),  # said as the study started
         lasting,
         None,  # klist did not say
-        _placement.TicketEnd(now + 3600, False),
-        lasting,  # kinit
-        _placement.TicketEnd(now + 80000, False),  # another login's
-        _placement.TicketEnd(now + 80000, False),
+        login,  # another login's, in its place
+        login,
     ]
-    assert len(_warned(monkeypatch, ends)) == 2
+    monkeypatch.setattr(_placement, "offered", lambda: True)
+    (said,) = _warned(monkeypatch, ends)
+    assert _placement._day(login.at) in said and "--resume" in said
+    assert said.endswith("\nk4opt auth setup") and "kinit" not in said
+
+
+SAID = _placement.said_ticket  # the other tests run without it (tests/conftest.py)
+
+
+def _said(
+    monkeypatch: pytest.MonkeyPatch,
+    ends: _placement.TicketEnd | None,
+    backend: str = "htcondor",
+    path: str = "/data/out",
+    offered: bool = True,
+    **settings: Any,
+) -> tuple[bool, str]:
+    """What a study that starts says of a ticket that ends as ``ends`` says; ``None``: no ticket."""
+    monkeypatch.setattr(_placement, "kerberos", lambda: ends is not None)
+    monkeypatch.setattr(_placement, "_ticket_end", lambda: ends)
+    monkeypatch.setattr(_placement, "offered", lambda: offered)
+    monkeypatch.delenv("K4OPT_KERBEROS", raising=False)
+    err = io.StringIO()
+    needed = SAID(Steps(err), Profile("p", backend, jobs=1, settings=settings), ["s.yaml", path])
+    return needed, err.getvalue()
+
+
+@pytest.mark.parametrize("renewable", [False, True], ids=["ssh", "kinit"])
+def test_a_study_that_starts_says_when_its_ticket_ends_and_names_the_setup(
+    monkeypatch: pytest.MonkeyPatch, renewable: bool
+) -> None:
+    ends = _placement.TicketEnd(time.time() + 80000, renewable)
+    needed, said = _said(monkeypatch, ends)
+    assert needed and f"when your Kerberos ticket ends: {_placement._day(ends.at)}" in said
+    assert "run once: k4opt auth setup" in said and "kinit" not in said
+
+
+@pytest.mark.parametrize("path", ["/eos/user/j/jdoe/out", "/afs/cern.ch/user/j/jdoe/out"])
+def test_a_study_on_this_machine_says_it_where_its_files_need_a_ticket(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    ends = _placement.TicketEnd(time.time() + 80000, False)
+    assert _said(monkeypatch, ends, "local") == (False, "")
+    assert _said(monkeypatch, ends, "htcondor", credential=False) == (False, "")
+    needed, said = _said(monkeypatch, ends, "local", path)
+    assert needed and "k4opt auth setup" in said
+    needed, said = _said(monkeypatch, None, "local", path)
+    assert needed and "no valid Kerberos ticket, which EOS and AFS need" in said
+    assert "k4opt auth setup" in said and "kinit" not in said
+
+
+def test_nothing_is_said_of_a_ticket_kept_valid_nor_of_a_setup_that_would_not_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ends = _placement.TicketEnd(time.time() + 80000, False)
+    _, said = _said(monkeypatch, ends, offered=False)  # a site without CERN's tools
+    assert "when your Kerberos ticket ends" in said and "auth setup" not in said
+    monkeypatch.setattr(_placement._kerberos, "managed", lambda: True)
+    assert _said(monkeypatch, ends) == (False, "")
 
 
 @pytest.mark.parametrize(

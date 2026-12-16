@@ -145,9 +145,7 @@ def placed(
         # a study may run longer than a ticket lasts: renewed while this process runs (in a
         # container, by the host, where the ticket is)
         if not _where.container():
-            _placement.keep_credentials(
-                lambda message: print(f"k4opt: warning: {message}", file=err)
-            )
+            _placement.keep_credentials(steps.warn)
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
             local: Workers = launch[_placement.LOCAL]["workers"]
             return local
@@ -172,15 +170,17 @@ def placed(
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
+    ticket = entered is None and _placement.said_ticket(steps, profile, [study, given])
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:
         if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
             _resume_here(args, workers, err, steps)  # returns only for a study started here
         _relay.claim()  # runs the study here, started again no more: its tasks get no relay
+        if ticket:
+            _placement.keep_credentials(steps.warn)
         return workers
-    if steps.live:  # what k4opt says, apart from the command it was given
-        print(file=err)
+    steps.apart()  # what k4opt says, from the command it was given
     capacity = args.jobs or profile.jobs
     if capacity is None:
         raise ProfileError(

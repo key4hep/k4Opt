@@ -493,7 +493,7 @@ def enter(
             os.execv(command[0], command)
         # a study may run longer than a ticket lasts: renewed here, where it is, and copied
         # anew for the container as it is (Ticket)
-        _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
+        _placement.keep_credentials(Steps(err).warn)
         if not relayed:
             command = entry_command(
                 entry, container, recipe, directory, cwd, argv, what, ticket=copied
@@ -535,8 +535,8 @@ def _copied(ticket: Ticket) -> Path:
     except OSError as exc:
         ticket.removed()
         raise RunError(
-            f"your Kerberos ticket ({ticket.source}) cannot be read ({exc.strerror}): run "
-            "kinit, then start k4opt again"
+            f"your Kerberos ticket ({ticket.source}) cannot be read: {exc.strerror}; log in again, "
+            "then start k4opt again"
         ) from exc
 
 

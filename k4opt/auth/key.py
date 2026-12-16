@@ -222,8 +222,9 @@ def _asked(new: Path) -> None:
 
 
 def _principal(keytab: Path) -> str:
-    """The account ``keytab`` is the key of: a person's, and no other's with it, which would be
-    kept, unseen, under that one's name."""
+    """The account ``keytab`` is the key of. One may be there under several names: CERN's holds
+    the login and the long one (``jdoe``, ``jane.doe``), so the login of who runs this is
+    taken. Of several others, none is guessed."""
     try:
         done = subprocess.run(
             ["klist", "-k", str(keytab)],
@@ -236,12 +237,17 @@ def _principal(keytab: Path) -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AuthError(f"klist, which reads a key, does not run: {exc}") from None
     rows = [line.split() for line in done.stdout.splitlines()]
-    found = sorted({row[1] for row in rows if len(row) == 2 and row[0].isdigit()})
-    if len(found) > 1:
-        raise AuthError(f"that keytab is of several accounts ({', '.join(found)}): give your own")
-    if not found or not _PRINCIPAL.fullmatch(found[0]):
-        raise AuthError("that file is no keytab of a person's account")
-    return found[0]
+    names = {row[1] for row in rows if len(row) == 2 and row[0].isdigit()}
+    found = sorted(name for name in names if _PRINCIPAL.fullmatch(name))
+    own = [name for name in found if name.partition("@")[0] == _user()]
+    if own or len(found) == 1:
+        return (own or found)[0]
+    if found:
+        raise AuthError(
+            f"that keytab is of several accounts, none of them yours ({', '.join(found)}): give "
+            "one of a single account"
+        )
+    raise AuthError("that file is no keytab of a person's account")
 
 
 # --- the user's alone
@@ -258,7 +264,8 @@ def _private(place: Path) -> Path:
         _own(place)  # first: what a link leads to is never changed
         os.chmod(place, 0o700)
     except OSError as exc:
-        raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}") from None
+        hint = " (AFS lets you write only after a fresh login: log in again)" * _on_afs(place)
+        raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}{hint}") from None
     if _on_afs(place):
         _fs("setacl", "-dir", str(place), "-clear", "-acl", _user(), "all")
     why, _ = _readers(place, directory=True)

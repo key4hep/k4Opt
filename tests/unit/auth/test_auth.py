@@ -215,10 +215,26 @@ def test_a_file_that_is_no_person_s_keytab_is_refused(
     assert code == 1 and "cannot be read" in err
 
 
-def test_a_keytab_of_several_accounts_is_refused(system: Path, tmp_path: Path) -> None:
-    given = _keytab(tmp_path, account=f"{ACCOUNT}+service@CERN.CH")
+def test_a_keytab_that_names_the_account_twice_is_the_login_s(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CERN's does: the login, and the long name. It was refused as one of several accounts."""
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    maker = system / keys.MAKER
+    maker.write_text(maker.read_text().replace("jdoe@CERN.CH:", "jane.doe@CERN.CH+jdoe@CERN.CH:"))
+    k5start = system / "k5start"  # a key of both names makes a ticket for the one asked for
+    k5start.write_text(k5start.read_text().replace("== account", "in account.split('+')"))
+    code, out, _ = _auth("setup")
+    assert code == 0 and f"a ticket for {ACCOUNT} was made" in out
+    key = saved()
+    assert key is not None and key.principal == ACCOUNT
+    assert _auth("status")[0] == 0
+
+
+def test_a_keytab_of_several_other_accounts_is_refused(system: Path, tmp_path: Path) -> None:
+    given = _keytab(tmp_path, account="a@CERN.CH+service@CERN.CH")
     code, _, err = _auth("setup", "--keytab", str(given))
-    assert code == 1 and f"several accounts ({ACCOUNT}, service@CERN.CH)" in err
+    assert code == 1 and "several accounts, none of them yours (a@CERN.CH, service@CERN.CH)" in err
     assert saved() is None
 
 

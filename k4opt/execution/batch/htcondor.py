@@ -1270,10 +1270,7 @@ def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None)
     # none: said as it is, a shell inside a container included
     _placement.check_submitter(None if python is None else str(python))
     if settings.get("credential", True) and _placement.kerberos() is False:
-        raise RunError(
-            "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "
-            "(it asks for your password), then the same command again"
-        )
+        raise RunError(_placement.no_ticket("HTCondor, EOS and AFS need"))
 
 
 def _client() -> dict[str, str]:

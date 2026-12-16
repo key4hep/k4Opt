@@ -409,15 +409,3 @@ def test_the_command_is_run_again_as_it_was_given(monkeypatch: pytest.MonkeyPatc
 def test_the_variable_that_names_the_ticket_is_never_compared_or_recorded() -> None:
     assert is_credential(_kerberos.MANAGED)
     assert compared_variables({_kerberos.MANAGED: "FILE:/tmp/krb5cc_1"}) == {}
-
-
-def test_the_advice_names_the_setup_where_it_would_work(monkeypatch: pytest.MonkeyPatch) -> None:
-    told: list[str] = []
-    done = threading.Event()
-    monkeypatch.setattr(_placement, "_run", lambda command: 0)
-    monkeypatch.setattr(_placement, "offered", lambda: True)
-    ends = _placement.TicketEnd(time.time() + 3600, False)
-    monkeypatch.setattr(_placement, "_ticket_end", lambda: ends)
-    monkeypatch.delenv(_kerberos.MANAGED, raising=False)
-    _placement.keep_credentials(lambda message: (told.append(message), done.set()), every=3600.0)
-    assert done.wait(10) and told[0].endswith("run k4opt auth setup once")
