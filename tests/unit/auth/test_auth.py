@@ -296,6 +296,35 @@ def test_a_place_that_is_not_the_user_s_alone_is_refused_before_the_password(
     monkeypatch.setattr(keys.os.path, "realpath", real)
 
 
+@pytest.mark.parametrize("wrong", ["link", "another's"])
+@pytest.mark.parametrize("afs", [False, True], ids=["local", "afs"])
+def test_nothing_is_changed_or_removed_in_a_directory_that_is_not_the_user_s_own(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: str, afs: bool
+) -> None:
+    """What a link led to had its access list on AFS cleared by setup, and its keys removed by
+    disable, before it was looked at."""
+    there = tmp_path / "shared"
+    (there / "new-abc").mkdir(parents=True)
+    (there / f"{ACCOUNT}.keytab").write_text("another use's")
+    there.chmod(0o755)
+    place = kerberos_directory()
+    place.parent.mkdir(parents=True)
+    if wrong == "link":
+        place.symlink_to(there)
+    else:
+        there.rename(place)
+        there = place
+        monkeypatch.setattr(keys.os, "getuid", lambda: there.stat().st_uid + 1)
+    monkeypatch.setattr(keys, "_asked", lambda new: pytest.fail("the password was asked for"))
+    monkeypatch.setattr(keys, "_fs", lambda *words: pytest.fail(f"fs was run: {words}"))
+    monkeypatch.setattr(keys, "_on_afs", lambda path: afs)
+    for command in ("setup", "disable"):
+        code, out, err = _auth(command)
+        assert code == 1 and out == "" and "is a link, or not a directory of yours" in err
+    assert sorted(os.listdir(there)) == [f"{ACCOUNT}.keytab", "new-abc"]
+    assert stat.S_IMODE(there.stat().st_mode) == 0o755
+
+
 def test_on_afs_the_access_list_says_who_reads_the_key(
     system: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -172,7 +172,10 @@ def made(keytab: Path | None = None) -> Key:
 
 
 def removed() -> Key | None:
-    """Remove the key that was set up; which it was, ``None`` if there was none."""
+    """Remove the key that was set up; which it was, ``None`` if there was none. Raises
+    :class:`AuthError`, with nothing removed, where its directory is not the user's own."""
+    with contextlib.suppress(FileNotFoundError, PermissionError):  # none, or as saved() says
+        _own(kerberos_directory())
     found = None
     while (key := saved()) is not None:
         found = key
@@ -246,8 +249,8 @@ def _private(place: Path) -> Path:
         raise AuthError(f"{shown} is on EOS, where others may read a key: set XDG_CONFIG_HOME")
     try:
         place.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if not place.is_symlink():  # never what a link leads to
-            os.chmod(place, 0o700)
+        _own(place)  # first: what a link leads to is never changed
+        os.chmod(place, 0o700)
     except OSError as exc:
         raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}") from None
     if _on_afs(place):
@@ -256,6 +259,17 @@ def _private(place: Path) -> Path:
     if why is not None:
         raise AuthError(f"a key cannot be kept safely: {why}")
     return place
+
+
+def _own(place: Path) -> None:
+    """Raise :class:`AuthError` unless ``place`` is a directory of the user's itself, no link to
+    one: nothing is changed or removed in another. ``OSError`` if it cannot be looked at."""
+    found = os.lstat(place)
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+        raise AuthError(
+            f"{homed(str(place))} is a link, or not a directory of yours: nothing in it is "
+            "changed. Remove it, then run k4opt auth setup"
+        )
 
 
 def _readers(path: Path) -> tuple[str | None, bool]:
