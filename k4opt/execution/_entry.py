@@ -716,7 +716,7 @@ IMAGE = "ghcr.io/key4hep/key4hep-images/alma9"
 OBSERVE_CHECK = (
     "from k4opt.program import unobservable\n"
     "why = unobservable('files')\n"
-    "print('k4opt-observed', ' '.join((why or '').split()))\n"
+    "print('k4opt-observed:' + ' '.join((why or '').split()))\n"
 )
 
 
@@ -741,7 +741,7 @@ def unobserved(container: Sequence[str], recipe: Path, directory: Path) -> str |
         return f"{_UNCHECKED}: it did not answer within {START_WAIT / 60:g} min"
     except OSError as exc:
         return f"{_UNCHECKED}: {exc}"
-    marked = "k4opt-observed "  # the recipe may print lines of its own
+    marked = "k4opt-observed:"  # the recipe may print lines of its own
     said = [line for line in done.stdout.splitlines() if line.startswith(marked)]
     if done.returncode != 0 or not said:
         last = done.stderr.strip().splitlines()[-1:]

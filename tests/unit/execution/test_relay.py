@@ -422,7 +422,7 @@ def test_a_container_that_drops_what_k4opt_passes_is_said_before_any_slurm_study
 
 
 def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     from k4opt.software.recipe import Recipe
 
@@ -456,6 +456,26 @@ def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
     # -o FILE is the directory the traces go to
     works = 'while [ "$1" != -o ]; do shift; done; echo > "$2.1"'
     assert said("works", works) is None
+
+
+@pytest.mark.parametrize("unobserved", [None, "no strace"])
+@pytest.mark.parametrize("unrelayed", [None, "no socket"])
+def test_setup_says_all_a_study_goes_without_in_the_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unobserved: str | None, unrelayed: str | None
+) -> None:
+    def check_relay(*given: object) -> None:
+        if unrelayed is not None:
+            raise RunError(unrelayed)
+
+    made = tmp_path / "payload"
+    made.mkdir()
+    monkeypatch.setattr(_entry, "payload", lambda: made)
+    monkeypatch.setattr(_entry, "check_container", lambda *given: [])
+    monkeypatch.setattr(_entry, "unobserved", lambda *given: unobserved)
+    monkeypatch.setattr(_entry, "check_relay", check_relay)
+    passes = str(_container(tmp_path, "sys.exit(0)")[0])
+    expected = [why for why in (unobserved, unrelayed) if why is not None]
+    assert _entry.try_container(passes) == expected
 
 
 @pytest.mark.parametrize(
