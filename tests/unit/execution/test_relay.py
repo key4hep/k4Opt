@@ -1051,3 +1051,25 @@ def test_a_credential_service_out_of_reach_does_not_keep_the_jobs_from_being_loo
     jobs.query(["1.0"])
     assert asked.count("credential") == 3
     assert "credential service" not in capsys.readouterr().err  # said once
+
+
+def test_a_new_ticket_is_given_to_the_credential_service_within_the_hour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One with fifteen minutes left was given; the user's kinit since is given at once."""
+    from k4opt.execution.batch import htcondor
+
+    cache = tmp_path / "krb5cc"
+    cache.write_bytes(b"a ticket that ends soon")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{cache}")
+    jobs = htcondor.HTCondorJobs(
+        htcondor.HTCondorSettings(tmp_path, python=sys.executable), "s", here=True
+    )
+    asked: list[str] = []
+    monkeypatch.setattr(jobs, "_call", lambda op, request: asked.append(op))
+    jobs._given_credential(required=True)
+    jobs._given_credential(required=True)
+    assert asked == ["credential"]  # the same ticket: within the hour, not again
+    cache.write_bytes(b"a new ticket, made by kinit")
+    jobs._given_credential(required=True)
+    assert asked == ["credential", "credential"]

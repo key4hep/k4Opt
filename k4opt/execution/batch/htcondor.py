@@ -374,6 +374,7 @@ class HTCondorJobs:
         self._credential_failing = False  # said once, until it is given again
         # when it may be tried again after it failed as the jobs were looked at (monotonic)
         self._credential_retry = float("-inf")
+        self._credential_of: tuple[int, int, int] | None = None  # the ticket last given
 
     # what a manager says of itself
 
@@ -506,8 +507,10 @@ class HTCondorJobs:
         :class:`SchedulerError`; the jobs are looked at all the same, said once, and it is given
         again :data:`CREDENTIAL_RETRY` seconds later."""
         now = time.monotonic()
-        if not self.settings.credential or now - self._credential <= 3600:
-            return  # given within the hour: what a submission needs
+        ticket = _ticket_stamp()
+        changed = ticket is not None and ticket != self._credential_of  # a new one, since
+        if not self.settings.credential or (now - self._credential <= 3600 and not changed):
+            return  # this ticket, given within the hour: what a submission needs
         if not required and now < self._credential_retry:
             return  # failed as the jobs were looked at: not at every look
         try:
@@ -526,6 +529,7 @@ class HTCondorJobs:
                 )
             return
         self._credential, self._credential_failing = time.monotonic(), False
+        self._credential_of = ticket
 
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
         wanted = {job: _id(job) for job in ids}
@@ -853,6 +857,21 @@ _NO_BINDINGS = (
     "to HTCondor (at CERN: lxplus), or name the Python that has them in a profile "
     "(htcondor: {python: ...})"
 )
+
+
+def _ticket_stamp() -> tuple[int, int, int] | None:
+    """The file of this process's Kerberos ticket as it is now (a new one is another), where it
+    is in a file; ``None`` otherwise (a keyring: given hourly, as condor_submit does)."""
+    named = os.environ.get("KRB5CCNAME") or f"FILE:/tmp/krb5cc_{os.getuid()}"
+    kind, colon, place = named.partition(":")
+    if colon and kind != "FILE":
+        return None
+    try:
+        found = os.stat(place if colon else named)
+    except OSError:
+        return None
+    return (found.st_ino, found.st_mtime_ns, found.st_size)
+
 
 CREDENTIAL_RETRY = 600.0
 """Seconds before the credential service, not reached as the jobs were looked at, is given the
