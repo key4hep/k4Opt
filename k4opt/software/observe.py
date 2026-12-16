@@ -19,9 +19,11 @@ files goes, the stage would find what it found. A file that could not be identif
 changed while the stage ran, never holds: what is not known is taken to differ.
 
 A footprint is *complete* when its traces could be read to the end: every file the run opened or
-looked for is in it. A path a process named relative to its working directory, where the trace
-does not say that directory (``access("name")``), is from the directory the program started in,
-so long as no process changed its own (``chdir``): after one did, such a path is not known.
+looked for is in it, but one a thread was opening or looking at when the program's end killed it,
+which it never had an answer about. A path a process named relative to its working directory, where
+the trace does not say that directory (``access("name")``), is from the directory the program
+started in, so long as no process changed its own (``chdir``): after one did, such a path is not
+known.
 Whether a path is there, looked at without opening it (``stat``, ``access``), is: one found must
 still be there, one not found must still not be, each as the call
 looked (a link followed, or the link itself: one that leads nowhere is not there, but is there as
@@ -137,6 +139,12 @@ _RESULT = re.compile(
 """What a call returned, as strace writes it after ``) = ``: a number, with the path of the
 descriptor (``3</usr/lib64/libc.so.6>``), or ``-1`` and the error (``-1 ENOENT (No such ...)``), or
 ``?`` for a process killed in the call."""
+_KILLED = re.compile(
+    rb"^(?P<call>[a-z0-9_]+|\?+)\(.*(?:= \?(?: <unavailable>)?|<detached \.\.\.>)$"
+)
+"""The last line of a thread that was killed in a call, as a program that ends kills those it left
+running: ``openat(...) = ?``, ``openat(...) = ? <unavailable>``, ``openat(... <detached ...>``, or
+``???() = ?`` for one killed before it made the call."""
 _STRING = rb'"([^"\\]*(?:\\.[^"\\]*)*)"'
 _DIRFD = re.compile(rb"^(?:AT_FDCWD|-?\d+)(?:<([^>\\]*(?:\\.[^>\\]*)*)>)?, " + _STRING)
 _NAMED = re.compile(rb"(?:(?:AT_FDCWD|-?\d+)(?:<([^>\\]*(?:\\.[^>\\]*)*)>)?, )?" + _STRING)
@@ -758,6 +766,34 @@ def _lines(trace: Path, prefix: str) -> Iterator[bytes]:
             yield from handle
 
 
+def _calls(lines: Iterable[bytes]) -> Iterator[tuple[bytes, bool]]:
+    """The calls in the ``lines`` of one process's trace, each with whether it is its last."""
+    held = None
+    for line in lines:
+        line = line.rstrip(b"\n")
+        if not line or line.startswith((b"+++", b"---")):
+            continue
+        if held is not None:
+            yield held, False
+        held = line
+    if held is not None:
+        yield held, True
+
+
+def _killed_looking(line: bytes) -> bool:
+    """Whether ``line``, the last of its process, is an open or a look at a path that the process
+    was killed in: it never had the answer, so nothing the run did came of it. Not for a call that
+    may have done something all the same (a file made or emptied, a rename, a connection, a
+    program started)."""
+    found = _KILLED.match(line)
+    if found is None:
+        return False
+    call = found["call"]
+    if call.startswith(b"open"):
+        return not (_WRITES.search(line) or _CREATES[0].search(line))
+    return call.startswith(b"?") or call in _LOOKS
+
+
 def _traced(trace: Path, cwd: Path | None = None) -> _Seen:
     """What the strace traces in ``trace`` say: each file is one process (``-ff``), whose calls
     are in the order it made them; those of two processes are in no known order. A path relative
@@ -769,9 +805,8 @@ def _traced(trace: Path, cwd: Path | None = None) -> _Seen:
     for path in sorted(trace.glob("t.*")):
         seen.mine = set()  # what this process wrote: what another did may have come later
         with path.open("rb") as handle:
-            for line in handle:
-                line = line.rstrip(b"\n")
-                if not line or line.startswith((b"+++", b"---")):
+            for line, last in _calls(handle):
+                if last and _killed_looking(line):
                     continue
                 before, assumed = seen.unread, seen.assumed
                 _line(seen, line)
