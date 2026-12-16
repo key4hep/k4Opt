@@ -787,3 +787,41 @@ def test_a_read_of_a_cache_that_failed_is_made_again(
     monkeypatch.setattr(_kerberos, "_ran", real)
     assert ticket.refreshed(now=ticket._made + 120)
     assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_a_ticket_that_could_not_be_renewed_says_its_expiry_however_long_it_might_be(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """30 minutes left, renewable for days, and the renewal failed: said, by its expiry."""
+    ticket = _kept(krb, terminal=False)
+    warned: list[str] = []
+    ticket._warn = warned.append
+    held = json.loads(ticket.cache.read_text())
+    ticket.cache.write_text(json.dumps({**held, "expires": time.time() + 1800}))
+    monkeypatch.setattr(_kerberos, "_renewed", lambda cache: False)  # Kerberos out of reach
+    assert not ticket.refreshed(now=ticket._made + _kerberos.RENEW)
+    assert len(warned) == 1 and "could not be made new, and expires at" in warned[0]
+    ticket.refreshed(now=ticket._made + _kerberos.RENEW + _kerberos.RETRY)
+    assert len(warned) == 1  # said once
+
+
+def test_the_k4opt_a_study_becomes_reads_its_ticket_again_if_klist_failed(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _kept(krb, terminal=False)
+    monkeypatch.setattr(_kerberos, "ADOPT_WAIT", 0.0)
+    real, fails = _kerberos._listed, [1]
+
+    def flaky(cache: str | None = None) -> Any:
+        if fails[0]:
+            fails[0] -= 1
+            return None, None
+        return real(cache)
+
+    monkeypatch.setattr(_kerberos, "_listed", flaky)
+    again = _kept(krb, ask=False, again=True)
+    assert again is not None and again.cache == first.cache  # kept new all the same
+    # klist never reads it: said, not silently given up
+    monkeypatch.setattr(_kerberos, "_listed", lambda cache=None: (None, None))
+    assert _kept(krb, ask=False, again=True) is None
+    assert "klist could not read this study's Kerberos ticket" in krb["said"]

@@ -72,6 +72,12 @@ it removes the ticket all the same."""
 ATTEMPTS = 3
 """Passwords asked for, at most, before the study goes on without a key."""
 
+ADOPT_ATTEMPTS = 3
+"""Reads of the study's ticket by the k4opt the study becomes, at most, :data:`ADOPT_WAIT`
+seconds apart, before it goes on without keeping it new."""
+
+ADOPT_WAIT = 1.0
+
 _PRINCIPAL = re.compile(r"[^\s@/]+(?:/[^\s@/]+)?@[^\s@]+")
 # what kinit says when the key is no longer the password's (it changed), not when Kerberos is
 # out of reach
@@ -463,6 +469,7 @@ class StudyTicket:
         self.source = source
         self._warn = warn
         self._warned = False
+        self._warned_failing = False  # said that it could not be made new and expires soon
         self._made = time.monotonic() if fresh else float("-inf")
         # when a new ticket was last tried for, and none made
         self._tried = float("-inf") if fresh else time.monotonic()
@@ -574,10 +581,27 @@ class StudyTicket:
         if made:
             self._made = now
             self._ends_at = self._end(now)
+            self._warned_failing = False
             _tokens()
         elif due:  # tried, and none made: tried again later, not at every look
             self._tried = now
+            self._said_failing()
         return made
+
+    def _said_failing(self) -> None:
+        """Warn once that the ticket could not be made new and expires within :data:`SOON`
+        twice over, by its own expiry: however long it might be renewed, it was not."""
+        if self._warned_failing:
+            return
+        held = _held(f"FILE:{self.cache}" if self.cache is not None else self.source)
+        if held is None or held.expires is None or held.expires >= 2 * SOON:
+            return
+        self._warned_failing = True
+        when = time.strftime("%d %b %H:%M", time.localtime(time.time() + held.expires))
+        self._warn(
+            f"your Kerberos ticket could not be made new, and expires at {when}: run kinit "
+            "before then, and the study goes on with the new ticket"
+        )
 
     def _newer(self, than: str) -> bool | None:
         """Whether the user's ticket is a valid one of the study's principal that lasts longer
@@ -690,8 +714,19 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
     if inherited is not None and not _owned(inherited):  # another study's: used as it is
         return None
     if inherited is not None:  # the k4opt this one was before made it: kept on
-        principal, _ = _listed(f"FILE:{inherited}")
+        principal = None
+        for attempt in range(ADOPT_ATTEMPTS):  # klist may fail for a moment
+            principal, _ = _listed(f"FILE:{inherited}")
+            if principal is not None:
+                break
+            if attempt + 1 < ADOPT_ATTEMPTS:
+                time.sleep(ADOPT_WAIT)
         if principal is None:
+            warn(
+                "klist could not read this study's Kerberos ticket: it is used as it is, and "
+                "not made new while the study runs; if it runs for longer than a day, start it "
+                "again"
+            )
             return None
         told = os.environ.get(KEY)
         found = [Path(told)] if told else []
