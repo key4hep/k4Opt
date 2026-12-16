@@ -1647,13 +1647,18 @@ def test_home_configuration_is_an_input_and_credentials_stay_behind(
     (home / ".ssh").mkdir(parents=True)
     (home / ".rootrc").write_text("Unix.*.Root.UseTTFonts: false\n")
     (home / ".ssh" / "config").write_text("Host lxplus\n")
-    for path in (home / ".rootrc", home / ".ssh" / "config"):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))  # not below the home
+    key = tmp_path / "settings" / "k4opt" / "kerberos" / "jdoe@CERN.CH.keytab"
+    key.parent.mkdir(parents=True)
+    key.write_text("the key of k4opt auth")
+    for path in (home / ".rootrc", home / ".ssh" / "config", key):
         add_input(study, path)
     monkeypatch.setenv("HOME", str(home))
     found = offer(load_results(study))
     assert ".rootrc" in [p.name for p in found.inputs]
     held = {h.name: h for h in found.held}
-    assert (held["config"].why, held["config"].needed) == ("credentials of the account", True)
+    for name in ("config", key.name):
+        assert (held[name].why, held[name].needed) == ("credentials of the account", True)
 
 
 # --- the last review: what each file is, wherever it appears -------------------------------------

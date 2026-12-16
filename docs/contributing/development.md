@@ -27,6 +27,15 @@ pre-commit run --all-files                            # ruff, mypy (strict), cod
 | `tests/fixtures/` | small realistic inputs, such as a mini geometry |
 | `tests/support/` | shared helpers, including fake `ddsim` and `k4run` |
 
+On a Slurm cluster, one integration test compares a CLD study run as jobs with the same study on
+two local workers. It needs an [execution profile](../reference/profiles.md) and a scratch
+directory, and submits about ten jobs (1 h and 4 GB each, two at once):
+
+```bash
+K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
+    pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
+```
+
 The visualization and dashboard tests need Plotly and Streamlit, which the stack lacks:
 
 ```bash

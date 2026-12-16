@@ -10,12 +10,6 @@ k4opt optimize STUDY --on slurm --runtime 1h --memory 4GB --jobs 4 --output $SCR
 k4opt evaluate STUDY --on slurm --runtime 1h --memory 4GB --output $SCRATCH/runs/one-candidate
 ```
 
-!!! note "Status"
-    Slurm support is tested against Slurm's own commands on a single-node Slurm 22.05 cluster,
-    and against simulated Slurm answers for the rest. It has not been run at NERSC or another
-    production site yet: the [check below](#check-your-setup-first) is the first thing to run
-    there, and its result is welcome as an issue on k4Opt.
-
 ## What you need
 
 - **A login node of the cluster**, where `sbatch`, `squeue`, `sacct` and `scancel` work.
@@ -26,7 +20,7 @@ k4opt evaluate STUDY --on slurm --runtime 1h --memory 4GB --output $SCRATCH/runs
 - **An output directory on a filesystem the compute nodes share** with the login node, such as
   a scratch filesystem. Jobs read and write the study there; a directory on a local disk of the
   login node (`/tmp`) is refused.
-- **A coordinator that keeps running** for as long as the study does (see
+- **A place where the command can keep running** for as long as the study does (see
   [Start the study](#start-the-study)).
 
 Your checkout can stay where it is. k4opt copies what the study runs (the workspace's files and
@@ -46,17 +40,8 @@ accounting can be read, and that Slurm would take a job of the profile (`sbatch 
 It then submits one short job that checks, on a compute node, that the software can be set up
 there and that the study's directories can be read and written, and only then the tasks.
 
-A k4Opt checkout also has a complete check, a CLD study compared with the same study on two
-local workers, which a site's maintainers can run with a [profile](#write-a-profile) and a
-scratch directory:
-
-```bash
-K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
-    pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
-```
-
-It submits at most two jobs at once (1 h and 4 GB each, about ten jobs in all), cancels the jobs
-of its own study whatever happens, and passes when both studies agree.
+If your cluster refuses something k4opt asks for, please
+[open an issue](https://github.com/key4hep/k4Opt/issues) with the message.
 
 ## Start the study
 
@@ -64,8 +49,8 @@ The command steers the study: it submits the jobs, waits for them and keeps the 
 to keep running until the study ends, also after you log out. On a login node, start it in
 `tmux` or `screen`. A study that runs for days is better started where long-running processes
 are allowed: at NERSC, a job of the `workflow` QOS (on request) started with `scrontab`. The
-coordinator needs little: one look at the queue per `poll` (30 s by default), the records it
-writes, and no computation of its own.
+command itself needs little: it computes nothing, and looks at the queue every 30 s (`poll` in a
+[profile](#write-a-profile)).
 
 k4opt asks how long one job may run and how much memory it may use, unless `--runtime` and
 `--memory` (or a profile) say it; without a terminal, both options are required. A job that
@@ -93,11 +78,10 @@ environment: the stack your shell has set up, and your Python packages. Anything
 hand in your shell is not in them, and so is not used. If your study needs such a step, write it
 in a [profile](#write-a-profile).
 
-Each task runs as one Slurm job named `k4opt.<study id>.<attempt>.end`, asking for one node, the
-processors the task keeps busy, the memory and run time you chose, and never a whole node unless
-your profile's QOS gives one. A job is given nothing of your shell's environment (no
-`SBATCH_*` or `SLURM_*` variable, no credential): it takes your user and home on the node it
-runs on, and sets up the software from the printed lines. `squeue --me` lists the jobs;
+Each task runs as one Slurm job. It asks for the processors the task keeps busy and the memory and
+run time you chose, and never for a whole node unless your profile's QOS gives one. Nothing of your
+shell's environment reaches a job: a `SBATCH_*` variable you set has no effect. `squeue --me` lists
+the jobs;
 `squeue --me -o "%i %T %k"` adds the comment k4opt gives each, the study's output name and the
 task.
 
@@ -117,10 +101,9 @@ with.
 
 If the command was killed or its machine went down, its jobs may still be queued or running. The
 next `--resume` finds them in the queue, however long ago they were submitted, and cancels them
-before it submits anything, also when you resume on another profile or with `--on local`. A
-job is cancelled by its id alone, as you, once the queue says it is still one of this study's:
-no other job of yours is touched. What a cancelled job had not finished is run again; nothing is
-counted twice.
+before it submits anything, also when you resume on another profile or with `--on local`. No other
+job of yours is touched. What a cancelled job had not finished is run again; nothing is counted
+twice.
 
 ## Write a profile
 
@@ -143,8 +126,8 @@ Every key is listed in the [profiles reference](../reference/profiles.md#slurm-p
 
 ### Perlmutter (NERSC), CPU nodes
 
-An illustrative profile, not yet run at NERSC; check it against NERSC's current documentation
-and your project before relying on it:
+A profile to start from. Put in your own project, and compare the limits with NERSC's current
+documentation:
 
 ```yaml
 schema_version: k4opt.profiles/v1alpha1
@@ -173,8 +156,8 @@ profiles:
   (`licenses: cvmfs`).
 - Perlmutter runs SLES, which Key4hep does not run on: add a container in which it does
   (`container: shifter --image=IMAGE --module=cvmfs`), and set k4opt up on the login node with
-  `source setup.sh --host` ([Run in a container](run-in-a-container.md)). This has not been tried
-  with Shifter yet.
+  `source setup.sh --host --container "shifter --image=IMAGE --module=cvmfs"`, which checks that
+  the container works ([Run in a container](run-in-a-container.md)).
 
 ## When something goes wrong
 

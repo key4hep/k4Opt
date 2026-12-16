@@ -43,6 +43,10 @@ An overview of what k4Opt does today, with where to read more.
 - `k4opt explain` says what a study will run before it runs.
 - **Parallel** worker processes on one machine, **resume** after an interruption.
   [Run large studies](../guides/large-studies.md)
+- **Batch systems**: the same study as [HTCondor](../guides/run-on-htcondor.md) or
+  [Slurm](../guides/run-on-slurm.md) jobs.
+- **Containers**, where Key4hep does not run on the machine itself.
+  [Run in a container](../guides/run-in-a-container.md)
 
 ## Results
 

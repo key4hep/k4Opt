@@ -14,7 +14,8 @@ study in locally.
 ## What you need
 
 - **The Key4hep stack set up in your shell**, as for a local study.
-- **A valid Kerberos ticket** (`klist`; `kinit` for a new one).
+- **A valid Kerberos ticket**: run `kinit`, or `k4opt auth setup` once and for all
+  ([how](large-studies.md#keep-your-kerberos-ticket-valid)).
 - **An output directory on EOS or AFS.** Jobs run on other machines and write their results
   there; a directory on a local disk (`/tmp`, a local `/home`) is refused.
 - **The study must fit between two updates of the software.** A study stops when its software
@@ -53,7 +54,7 @@ The command has to keep running until the study ends, also after you log out. On
 `tmux` through `systemd-run`: a `tmux` started on its own is ended when you log out.
 
 ```bash
-kinit                                              # a fresh Kerberos ticket
+k4opt auth setup                                   # once: keeps your Kerberos ticket valid
 loginctl enable-linger                             # once: what you start may outlive your login
 systemd-run --scope --user tmux -L k4opt new -s my-study
 k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
@@ -62,12 +63,11 @@ k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 `-L k4opt` starts a `tmux` apart from one you may have running, which could end with your login.
 To come back to the study, log in to the same machine and run `tmux -L k4opt attach -t my-study`.
 
-The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and AFS and to
-submit jobs. k4opt renews the ticket `kinit` makes for as long as Kerberos allows, five days at
-CERN, and warns you a day before that ends: for a longer study, run `kinit` again on the same
-machine before then. The ticket that `ssh` brings with you cannot be renewed and ends within a
-day. Logging in again can put it in place of the one `kinit` made, so run `kinit` after each login
-to that machine while the study runs.
+The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and AFS and to submit
+jobs. `k4opt auth setup` [keeps it valid](large-studies.md#keep-your-kerberos-ticket-valid),
+however long the study runs. Without it, run `kinit` before you start the study, and again after
+each login to that machine: the ticket lasts up to five days at CERN, and k4opt warns you a day
+before it ends.
 
 k4opt asks two questions, because nothing in a study says them:
 
@@ -117,13 +117,9 @@ Anything else you did by hand in your shell (a local build you added, a variable
 is not in them, and so is not used. If your study needs such a step, write it in a
 [profile](#write-a-profile).
 
-k4opt then:
-
-1. restarts itself in that environment, so that the command and its jobs run on the same
-   software;
-2. submits one short job that checks, on a machine of the batch system, that the software can be
-   set up there and that the study's directories can be read and written;
-3. submits the tasks, at most 100 at once (`--jobs N` to change).
+k4opt then submits one short job that checks, on a machine of the batch system, that the software
+can be set up there and that the study's directories can be read and written. The tasks follow, at
+most 100 at once (`--jobs N` to change).
 
 While it runs, the progress line shows the trials and the jobs:
 
@@ -152,9 +148,10 @@ A resumed study runs on what it was started with: the same environment and, if t
 copied, the same copy. The stack does not have to be set up in the shell you resume from. If you
 changed your checkout meanwhile, k4opt says how many files differ and does not use them; start a
 new study for changed code. The run time, the memory and the scratch disk are not part of the
-study: `--runtime`, `--memory` and the profile's `resources: disk` may be different on a resume. So may the profile: `--on` another HTCondor profile
-submits the jobs where that profile says, and `--on local` runs the rest of the study on this
-machine, still with the environment and the copy the study was started with.
+study: `--runtime`, `--memory` and the profile's `resources: disk` may be different on a resume. So
+may the profile: `--on` another HTCondor profile submits the jobs where that profile says, and
+`--on local` runs the rest of the study on this machine, still with the environment and the copy
+the study was started with.
 
 If the command was killed or its machine went down, its jobs may still be in the queue. The next
 `--resume` removes them before it submits anything, also when you resume on another profile or

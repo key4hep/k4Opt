@@ -191,3 +191,39 @@ k4opt publish [-h] --output PUBLICATION [--yes] [--include-inputs NAME] [--inclu
 | `--include NAME` | offer code that is held back (untracked and not used, binary); may be repeated (repeatable) |
 | `--exclude NAME` | leave out this file or package: the dashboard names it, on request; may be repeated (repeatable) |
 | `--include-large` | publish also what passes the budget of 10 MB per group |
+
+## `k4opt auth`
+
+Keep your Kerberos ticket valid for as long as studies run.
+
+```text
+k4opt auth [-h] ACTION ...
+```
+
+### `k4opt auth setup`
+
+Keep a key, readable by you alone, that new Kerberos tickets are made from while a study runs. CERN's cern-get-keytab asks for your password and makes it. Needed once, and again when your password changes.
+
+```text
+k4opt auth setup [-h] [--keytab FILE]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--keytab FILE` | keep a copy of this keytab instead of making one |
+
+### `k4opt auth status`
+
+Say whether a key is set up, whose it is, and whether Kerberos accepts it.
+
+```text
+k4opt auth status [-h]
+```
+
+### `k4opt auth disable`
+
+Remove the key. A study under way goes on until its ticket ends.
+
+```text
+k4opt auth disable [-h]
+```

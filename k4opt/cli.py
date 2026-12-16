@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import TextIO
 
 from k4opt import __version__
+from k4opt.auth import cli as auth_cli
 from k4opt.errors import K4OptError
 from k4opt.geometry import cli as geometry_cli
 from k4opt.optimization import cli as optimization_cli
@@ -34,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     problem_cli.register(commands)
     optimization_cli.register(commands)
     publication_cli.register(commands)
+    auth_cli.register(commands)
     return parser
 
 

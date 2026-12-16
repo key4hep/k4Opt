@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import k4opt
+from k4opt.credentials import of_the_account
 from k4opt.execution.errors import RunError
 from k4opt.hashing import read_sha256
 from k4opt.jsonio import replace
@@ -78,14 +79,20 @@ def workspace_files(root: Path) -> dict[str, Path]:
     """The files of the workspace ``root`` a snapshot takes, by path relative to it: never what
     k4opt wrote there (a study's or a candidate's directory, the copies in ``.k4opt``) nor a
     virtual environment, also where git does not ignore them, so that an output inside the
-    workspace is not copied into the next copy of it."""
+    workspace is not copied into the next copy of it; nor the account's own credentials
+    (:func:`~k4opt.credentials.of_the_account`), where a home directory is the workspace."""
     listed = _git_files(root)
     if listed is None:
         listed = _walked(root)
     else:
         none: dict[str, bool] = {}
         listed = [name for name in listed if not _generated(root, name, none)]
-    return {name: root / name for name in sorted(listed) if (root / name).is_file()}
+    secret = of_the_account()
+    return {
+        name: root / name
+        for name in sorted(listed)
+        if not secret(root / name) and (root / name).is_file()
+    }
 
 
 def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:

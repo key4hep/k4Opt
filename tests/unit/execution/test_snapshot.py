@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pwd
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1165,3 +1166,72 @@ def test_a_command_given_where_the_copy_holds_nothing_runs_from_the_copy_s_top(
     monkeypatch.chdir(workspace / "runs")
     here, there = cli._run_from(copy, tmp_path / "eos" / "out", lambda paths: [])
     assert here == workspace / "runs" and there == root / "workspace-0123456789abcdef"
+
+
+@pytest.mark.parametrize("git", [False, True], ids=["walked", "git"])
+@pytest.mark.parametrize("configured", ["home", "workspace"])
+def test_the_account_s_credentials_are_never_copied_for_a_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: bool, configured: str
+) -> None:
+    """A study in the home directory itself made that the workspace: the copy its jobs read, on a
+    filesystem others may read, held the key of k4opt auth and the SSH keys."""
+    home = tmp_path / "home"
+    root = home if configured == "home" else tmp_path / "work"
+    config = root / ".config" if configured == "home" else root / "settings"
+    monkeypatch.setenv("HOME", str(home))
+    if configured == "workspace":
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    else:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    kept = ["study.yaml", f"{config.relative_to(root)}/k4opt/profiles.yaml"]
+    secret = [config / "k4opt" / "kerberos" / "jdoe@CERN.CH.keytab"]
+    secret += [home / ".ssh" / "id_rsa", home / ".netrc", home / ".globus" / "userkey.pem"]
+    secret += [config / "k4opt" / "kerberos" / "left-behind"]
+    for path in [*(root / name for name in kept), *secret]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    if git:
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    assert sorted(_snapshot.workspace_files(root)) == sorted(kept)
+
+
+@pytest.mark.parametrize("git", [False, True], ids=["walked", "git"])
+def test_a_key_stays_behind_where_k4opt_is_not_told_where_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: bool
+) -> None:
+    """The copy is made by a k4opt that entered its profile's software, through the launcher,
+    which passes on no ``XDG_CONFIG_HOME``: the key in a workspace was copied again."""
+    root = tmp_path / "work"
+    place = root / "settings" / "k4opt" / "kerberos"
+    (place / "new-abc").mkdir(parents=True)
+    for path in (place / "jdoe@CERN.CH.keytab", place / "new-abc" / "new.keytab"):
+        path.write_text("x")
+    (root / "study.yaml").write_text("x")
+    if git:
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "settings"))
+    source = str(Path(k4opt.__file__).resolve().parents[1])
+    lines = [f"export PYTHONPATH={shlex.quote(os.pathsep.join([source, *filter(None, sys.path)]))}"]
+    if libraries := os.environ.get("LD_LIBRARY_PATH"):  # a stack's Python may need them
+        lines.append(f"export LD_LIBRARY_PATH={shlex.quote(libraries)}")
+    code = (
+        "import json, os, sys; from pathlib import Path; from k4opt.execution import _snapshot; "
+        "print(json.dumps([os.environ.get('XDG_CONFIG_HOME'), "
+        "sorted(_snapshot.workspace_files(Path(sys.argv[1])))]))"
+    )
+    recipe = Recipe(tuple(lines)).write(tmp_path)
+    command = launcher(recipe, tmp_path, [sys.executable, "-c", code, str(root)])
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.splitlines()[-1]) == [None, ["study.yaml"]]
+
+
+def test_a_home_reached_through_a_link_keeps_its_credentials_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "disk" / "jdoe"
+    (real / ".ssh").mkdir(parents=True)
+    (real / ".ssh" / "id_rsa").write_text("x")
+    (tmp_path / "home").symlink_to(real)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert _snapshot.workspace_files(real) == {}  # as a study's workspace is: by its real path

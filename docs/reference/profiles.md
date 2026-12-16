@@ -74,7 +74,7 @@ These keys are those of every batch profile, HTCondor's and Slurm's alike.
 | `retries` | How many times a task whose job was lost is run again. Default 2. |
 | `poll` | Seconds between two looks at the jobs. Default 30. |
 | `patience` | Seconds the scheduler may be unreachable before the jobs under way are given up and run again. Default 1800. |
-| `staging` | How code and results reach a job: `shared`, a filesystem the batch machines share with this one. The only value for now. |
+| `staging` | How code and results reach a job: `shared`, a filesystem the batch machines share with this one (the only value). |
 | `runtime` | How long one job may run: a duration such as `20m`, `8h`, `2d`. `--runtime` overrides it. |
 
 The settings of the batch system itself are in a section named after it: `htcondor:` on an
@@ -118,14 +118,14 @@ the jobs that left it).
 
 Nothing in a study says either, so neither is assumed. The run time: `--runtime` (a duration
 such as `20m`, `8h`, `2d`, or a flavour name), else the profile's `runtime`, else its
-`htcondor.flavour` or `htcondor.max_runtime`. The
-memory: `--memory` (`8GB`), else the profile's `resources.memory`. Otherwise each is asked at the
-terminal; without a terminal, the option is required.
+`htcondor.flavour` or `htcondor.max_runtime`. The memory: `--memory` (`8GB`), else the profile's
+`resources.memory`. Otherwise each is asked at the terminal; without a terminal, the option is
+required.
 
 A job that goes beyond either is stopped, and the study with it; the message says what it used
 and the option to resume with. k4opt never raises either by itself. A resume may give other
-values, since neither is part of the study. A study resumed on another kind of batch system keeps how long a job
-may run (an HTCondor flavour, in its duration); where nothing says it, it is asked for.
+values, since neither is part of the study. A study resumed on another kind of batch system keeps how long
+a job may run (an HTCondor flavour, in its duration); where nothing says it, it is asked for.
 
 ## What is settled automatically
 

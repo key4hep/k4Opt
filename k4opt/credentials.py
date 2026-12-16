@@ -13,8 +13,12 @@ and what a strategy of one's own gives a study to record (:mod:`k4opt.optimizati
 
 from __future__ import annotations
 
+import contextlib
+import os
+import pwd
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 
 # what names a credential: a name or a key that ends in one of these, in any case (DB_PASSWORD,
 # githubToken, private_key, JWT_SECRET_KEY, client-secret, credentials), alike in text and in a
@@ -55,7 +59,7 @@ _SECRETS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
 _CREDENTIAL_NAMES = re.compile(
     r"(?:^|/)(?:\.netrc|\.pgpass|\.htpasswd|\.envrc|id_(?:rsa|dsa|ecdsa|ed25519)|credentials"
     r"|\.env(?:\.(?!(?:example|sample|template|dist)$)[^/]+)?)$"
-    r"|\.(?:pem|p12|pfx|key)$"
+    r"|\.(?:pem|p12|pfx|key|keytab)$"
 )
 
 # a key that names a credential, and what such a key's value is when it is one: a word of 8 to
@@ -143,3 +147,49 @@ def suspected(value: object) -> Iterator[tuple[str, int, str, bytes]]:
     for path, key, item in _entries(value):
         if _keyed(key, item):
             yield path, 1, KEYED, str(item).encode()
+
+
+# what of a home directory holds the account's own credentials, whatever is in it
+_OF_THE_ACCOUNT = (
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".globus",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+)
+
+
+KEYTAB = ".keytab"
+"""How the name of a Kerberos key ends: the one ``k4opt auth`` keeps, and while it is made."""
+
+
+def kerberos_directory() -> Path:
+    """Where ``k4opt auth`` keeps the key Kerberos tickets are made from: in the user's
+    configuration directory (``$XDG_CONFIG_HOME``, ``~/.config``), beside the profiles."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(os.path.abspath(base)) / "k4opt" / "kerberos"
+
+
+def of_the_account() -> Callable[[str | os.PathLike[str]], bool]:
+    """What says whether a path is one of the account's own credentials (its SSH keys, a Kerberos
+    key), or in a directory of them: never copied for a job, never published. By where they are
+    in the user's home, as it is when this is called, followed through links or not; a Kerberos
+    key (``.keytab``) by its name, wherever it is: a k4opt started again under a recipe, or in a
+    container, is no longer told where ``k4opt auth`` keeps it."""
+    homes = {os.path.expanduser("~")}
+    with contextlib.suppress(KeyError):  # an account unknown here, in a container say
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)  # a recipe may set another HOME
+    places = [os.path.join(home, name) for home in homes for name in _OF_THE_ACCOUNT]
+    places.append(str(kerberos_directory()))  # with whatever is in it, where it is known
+    held = {*map(os.path.abspath, places), *map(os.path.realpath, places)}
+    below = tuple(f"{place}{os.sep}" for place in held)
+
+    def holds(path: str | os.PathLike[str]) -> bool:
+        name = os.path.abspath(path)
+        return name.endswith(KEYTAB) or f"{name}{os.sep}".startswith(below)
+
+    return holds

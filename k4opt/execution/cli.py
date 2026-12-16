@@ -113,11 +113,12 @@ def placed(
     process, which reads what was settled and settles nothing again. Raises
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
     that do not fit it, and :class:`~k4opt.execution.RunError` where the jobs could not run."""
-    from k4opt.execution import _entry, _placement, _restart, _where
+    from k4opt.execution import _entry, _kerberos, _placement, _restart, _where
     from k4opt.execution.batch import _relay
     from k4opt.execution.profiles import ProfileError, batch_of, local_workers, profile_named
 
     err, stdin = err or sys.stderr, stdin or sys.stdin
+    _kerberos.keep(args, err)  # first: what is read below may be on EOS or AFS
     study, given = getattr(args, "study", None), getattr(args, "output", None)
     # a resume of a study started with a launch runs from its copy: the study file given may be
     # gone, moved or renamed since

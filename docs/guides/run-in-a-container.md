@@ -6,14 +6,9 @@ Key4hep in a container for you: you start k4opt on the machine itself, and every
 reconstruction and evaluation runs in the container you name. You never enter the container or
 set Key4hep up yourself.
 
-The same profile works on any machine with a container runtime: Apptainer (Singularity),
-Shifter, podman-hpc, or a script of your own that runs a program in your container.
-
-!!! note "Status"
-    Studies on this machine (`backend: local`), Slurm jobs and HTCondor jobs run in a container.
-    This has been run with Apptainer, for studies on this machine and Slurm jobs. HTCondor jobs
-    in a container have not been run on a real pool yet, nor have Shifter and podman-hpc: the
-    check that `--container` makes below says whether your runtime works.
+This works for studies on one machine and for Slurm and HTCondor jobs. The container is started by
+a command you give: Apptainer (Singularity), Shifter, podman-hpc, or a script of your own that runs
+a program in your container.
 
 ## Set k4opt up on the machine
 
@@ -24,8 +19,8 @@ source setup.sh --host --container "apptainer exec -B /cvmfs /path/to/el9.sif"
 ```
 
 This needs no Key4hep on the machine. It sets up k4opt for this machine, then sets Key4hep up once
-in the container to check that the image has what Key4hep needs, and prints a profile to start
-from. `--container` is optional: leave it out to only set k4opt up.
+in the container to check that your container command works and the image has what Key4hep needs,
+and prints a profile to start from. `--container` is optional: leave it out to only set k4opt up.
 
 In a new shell, run `source setup.sh --host` again. Nothing is downloaded twice.
 
@@ -63,6 +58,8 @@ The container needs:
   `sw.hsf.org` for the stable releases.
 - **The same paths as the machine** for your k4Opt checkout, your workspace and the study's output.
   Apptainer mounts your home and the current directory by default; add others with `-B`.
+- **The machine's `/tmp`**, if the study uses EOS or AFS: k4opt hands your Kerberos ticket over
+  there. Apptainer mounts it by default.
 
 An image with all of it can be made from this definition (`apptainer build el9.sif el9.def`):
 
@@ -90,21 +87,18 @@ node, and k4opt, started on the login node, submits them with the login node's S
       slurm: {account: myproject, partition: cpu}
 ```
 
-Run it as any Slurm study ([Run on Slurm](run-on-slurm.md)). What k4opt needs of Slurm is
-checked on the login node before the container starts. k4opt then runs in the container, and
-asks the k4opt on the login node to run `sbatch`, `squeue`, `sacct` and `scancel` for it:
-nothing of Slurm has to be inside the container.
+Run it as any Slurm study ([Run on Slurm](run-on-slurm.md)). Nothing of Slurm has to be inside the
+container.
 
 - The container's program (`apptainer`) must be on the compute nodes too, at the same path as
   on the login node: the first job checks it before the study's.
-- Keep the k4opt on the login node running for the whole study, as for any Slurm study: inside
-  `tmux`. If it is stopped, the study stops, as with Ctrl-C. If it is killed, the k4opt in the
-  container stops by itself within about a minute, and `--resume` removes the jobs left behind.
+- Keep k4opt running on the login node for the whole study, as for any Slurm study: inside
+  `tmux`. If it is killed, `--resume` removes the jobs left behind.
 
 ## Run HTCondor jobs in a container
 
-An HTCondor profile takes `container:` as a Slurm one does, and works the same way: the k4opt
-started on the submit node runs HTCondor's client there for the one in the container.
+An HTCondor profile takes `container:` in the same way. Start k4opt on the submit node; nothing of
+HTCondor has to be inside the container.
 
 ```yaml
     condor-el9:
@@ -118,12 +112,9 @@ started on the submit node runs HTCondor's client there for the one in the conta
   own system. Say what else a machine needs to run your container in `htcondor.submit`'s
   `requirements` (the attribute your site advertises for it); the first job checks a machine
   before the study's.
-- Your Kerberos ticket reaches k4opt in the container, as it does without one: EOS and AFS
-  work there as on the machine. k4opt hands it over through `/tmp`, which Apptainer mounts by
-  default; with a container that does not see the machine's `/tmp`, mount it, or keep the
-  study's files off EOS and AFS. Each job is given its ticket by its batch system, as without a
-  container; whether your container sees it on the batch system's machines is your site's
-  (CERN's HTCondor pool has not been tried with one yet).
+- Each job is given its Kerberos ticket by HTCondor, and the container must see it there to reach
+  EOS and AFS. Run one candidate before a study to find out:
+  `k4opt evaluate STUDY --on condor-el9 --output DIR`.
 
 ## Choose the Key4hep build
 

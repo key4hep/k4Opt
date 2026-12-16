@@ -90,6 +90,37 @@ To come back to the study, log in to the same machine and run:
 tmux -L k4opt attach -t my-study
 ```
 
+## Keep your Kerberos ticket valid
+
+A study that uses EOS or AFS, or submits to HTCondor at CERN, needs a valid Kerberos ticket for as
+long as it runs. A ticket lasts one day, or up to five if it can be renewed. To keep it valid for
+longer, run once, on lxplus:
+
+```bash
+k4opt auth setup
+```
+
+It asks for your CERN password and keeps a key made from it (a *keytab*) in
+`~/.config/k4opt/kerberos`, readable by you alone; the password itself is not kept. From then on
+every `k4opt optimize` and `k4opt evaluate` renews its ticket, however long it runs, and says so as
+it starts:
+
+```
+  Kerberos   jdoe@CERN.CH, renewed automatically
+```
+
+- **Your password changed:** run `k4opt auth setup` again. Running studies pick up the new key.
+- **Check that it works:** `k4opt auth status`.
+- **Stop using it:** `k4opt auth disable` removes the key.
+- **You have a keytab already**, or your site is not CERN: `k4opt auth setup --keytab FILE`.
+
+Keep the key as safe as your password: whoever reads it can act as you until your password changes.
+If that may have happened, change your password, then run `k4opt auth setup` again.
+
+To keep a study running after you log out, you also need `tmux`, as [above](#run-in-the-background).
+
+## Disk space
+
 Put the output on a disk with enough space: each trial of the
 [first study](../getting-started/first-study.md) (1000 photons of 10 GeV in CLD) takes about
 40 MB, and nothing in a study directory is deleted.
