@@ -160,8 +160,8 @@ def placed(
         profile = profile_named(args.on)
     # the options that do not fit the profile: said before a container or Key4hep is started
     if not profile.batch:
-        for given, name in ((runtime, "--runtime"), (memory, "--memory")):
-            if given is not None:
+        for value, name in ((runtime, "--runtime"), (memory, "--memory")):
+            if value is not None:
                 raise ProfileError(
                     f"{name} is for a batch profile; {profile.name!r} runs on this machine"
                 )
@@ -170,14 +170,16 @@ def placed(
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
-    ticket = entered is None and _placement.said_ticket(steps, profile, [study, given])
+    ticket = _placement.needs_ticket(profile, [study, given])
+    if entered is None and ticket:  # once: not by the k4opt this one starts
+        _placement.said_ticket(steps, profile)
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:
         if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
             _resume_here(args, workers, err, steps)  # returns only for a study started here
         _relay.claim()  # runs the study here, started again no more: its tasks get no relay
-        if ticket:
+        if ticket and not _where.container():  # in one, the host renews it
             _placement.keep_credentials(steps.warn)
         return workers
     steps.apart()  # what k4opt says, from the command it was given

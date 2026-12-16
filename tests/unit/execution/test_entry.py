@@ -1103,16 +1103,16 @@ def test_the_ticket_is_needed_where_eos_or_afs_is_reached_the_jobs_directory_inc
     """A container that does not see /tmp is refused only where it needs the ticket: the jobs'
     directory settled in the container (the home's, on AFS at CERN) counts as what it reaches."""
     local = Profile("p", "local", container=("apptainer", "exec", "x.sif"))
-    assert not _entry.ticket_needed(local, [tmp_path, "/cvmfs/sw.hsf.org/setup.sh"])
-    assert _entry.ticket_needed(local, [tmp_path, "/eos/user/j/jdoe/runs/s"])
+    assert not _placement.on_eos_or_afs(local, [tmp_path, "/cvmfs/sw.hsf.org/setup.sh"])
+    assert _placement.on_eos_or_afs(local, [tmp_path, "/eos/user/j/jdoe/runs/s"])
     batch = Profile("b", "htcondor", jobs=1, container=("apptainer", "exec", "x.sif"))
-    monkeypatch.setattr(_entry, "jobs_directory", lambda profile: None)
-    assert not _entry.ticket_needed(batch, [tmp_path])
+    monkeypatch.setattr(_placement, "jobs_directory", lambda profile: None)
+    assert not _placement.on_eos_or_afs(batch, [tmp_path])
     monkeypatch.setattr(
-        _entry, "jobs_directory", lambda profile: Path("/afs/cern.ch/user/j/jdoe/.cache/k4opt")
+        _placement, "jobs_directory", lambda profile: Path("/afs/cern.ch/user/j/jdoe/.cache/k4opt")
     )
-    assert _entry.ticket_needed(batch, [tmp_path])
-    assert not _entry.ticket_needed(local, [tmp_path])  # no jobs: no directory of theirs
+    assert _placement.on_eos_or_afs(batch, [tmp_path])
+    assert not _placement.on_eos_or_afs(local, [tmp_path])  # no jobs: no directory of theirs
 
 
 def test_what_the_container_must_see_is_looked_for_with_the_ticket(tmp_path: Path) -> None:

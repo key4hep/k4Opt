@@ -333,9 +333,12 @@ def check_submitter(python: str | None) -> None:
         return
     if code != 3:  # the bindings are there, and could not be loaded
         why = next((line.strip() for line in said if "ERROR" in line), said[-1] if said else "")
-        if _no_ticket():  # what HTCondor says of it (Unauthorized 401) is no help
+        said_so = f"HTCondor cannot be used from here: {why or 'it did not say why'}"
+        if not _no_ticket():
+            raise RunError(said_so)
+        if any("Unauthorized 401" in line for line in said):  # the ticket: what it says is no help
             raise RunError(no_ticket("HTCondor, EOS and AFS need"))
-        raise RunError(f"HTCondor cannot be used from here: {why or 'it did not say why'}")
+        raise RunError(f"{said_so}\n{no_ticket('HTCondor may need')}")
     inside = container()
     if inside is not None:
         raise RunError(
@@ -511,7 +514,7 @@ def keep_credentials(
             warned = ends.at
             if turn:
                 said = f"The study stops when your Kerberos ticket ends: {_day(ends.at)}"
-                todo = "To go on after that, stop it, run this, and start it again with --resume:"
+                todo = "To go on after that, stop it, run this, and start it again:"
                 warn(f"{said}\n{todo}\nk4opt auth setup" if offered() else said)
 
     thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
@@ -527,28 +530,71 @@ def no_ticket(need: str) -> str:
     return f"{said}\nGet one, then start k4opt again:\nkinit"
 
 
-def said_ticket(steps: Steps, profile: Profile, paths: Sequence[str | None]) -> bool:
-    """Say, as a study starts, when the user's Kerberos ticket ends, where the study needs one: for
-    HTCondor's jobs, or for one of ``paths`` (its file, its output) on EOS or AFS; whether it
-    needs one. Nothing is said where ``k5start`` keeps it valid, or there is no Kerberos. Where
-    HTCondor needs one and there is none, that is refused as HTCondor is checked."""
-    jobs = profile.backend == "htcondor" and (profile.settings or {}).get("credential", True)
-    files = any(
+def jobs_directory(profile: Profile) -> Path | None:
+    """Where a batch profile keeps what its jobs are given: its own, or the one that would be
+    settled for it here (in the shared home), if there is one."""
+    named = profile_directory(profile)
+    if named is not None:
+        return named
+    from k4opt.execution.batch._mounts import local_paths
+
+    try:
+        home, _ = shared_home(local_paths)
+    except ProfileError:
+        return None
+    found = profile.scheduler.defaults(home).get("directory")
+    return None if found is None else Path(found)
+
+
+def profile_directory(profile: Profile) -> Path | None:
+    """Where a batch profile keeps what its jobs are given, if it says (else it is settled in the
+    container, from the home seen there)."""
+    named = (profile.settings or {}).get("directory")
+    return None if named is None else Path(named)
+
+
+def on_eos_or_afs(profile: Profile, paths: Sequence[Path | str]) -> bool:
+    """Whether one of ``paths``, or the directory of the jobs of ``profile`` (the one that would be
+    settled unless the profile names it), is on EOS or AFS, which need a Kerberos ticket."""
+    reached = [*paths, *([jobs_directory(profile)] if profile.batch else [])]
+    return any(
         os.path.realpath(os.path.expanduser(path)).startswith(("/eos/", "/afs/"))
-        for path in paths
+        for path in reached
         if path is not None
     )
-    if not (jobs or files) or _kerberos.managed():
+
+
+def _jobs_need(profile: Profile) -> bool:
+    """Whether the jobs of ``profile`` are given the user's Kerberos ticket: HTCondor's are."""
+    return profile.backend == "htcondor" and bool((profile.settings or {}).get("credential", True))
+
+
+def needs_ticket(profile: Profile, paths: Sequence[str | None]) -> bool:
+    """Whether a study on ``profile`` lasts only as long as the user's Kerberos ticket: it needs
+    one for HTCondor's jobs, or for what is on EOS or AFS of ``paths`` (its file, its output) and
+    the directory of its jobs, and no ``k5start`` keeps it valid."""
+    if _kerberos.managed():
         return False
+    given = [path for path in paths if path is not None]
+    return _jobs_need(profile) or on_eos_or_afs(profile, given)
+
+
+def said_ticket(steps: Steps, profile: Profile) -> None:
+    """Say, as a study that needs it starts (:func:`needs_ticket`), when the user's Kerberos ticket
+    ends, or that there is none; nothing where there is no Kerberos. Where HTCondor, or the
+    directory of the jobs on AFS, needs one and there is none, that is refused as they are checked
+    (:func:`ensure_credentials`)."""
     valid = kerberos()
-    if valid is False and not jobs:
+    refused = _jobs_need(profile) or (
+        profile.batch and str(jobs_directory(profile)).startswith("/afs/")
+    )
+    if valid is False and not refused:
         steps.warn(no_ticket("EOS and AFS need"))
     ends = _ticket_end() if valid else None
     if ends is not None:
         said = f"The study stops when your Kerberos ticket ends: {_day(ends.at)}"
         todo = "To have k4opt renew it for every study, run once:\nk4opt auth setup"
         steps.warn(f"{said}\n{todo}" if offered() else said)
-    return True
 
 
 def _day(at: float) -> str:

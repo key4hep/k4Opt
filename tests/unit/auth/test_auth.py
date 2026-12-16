@@ -239,6 +239,16 @@ def test_a_keytab_of_several_other_accounts_is_refused(system: Path, tmp_path: P
     assert saved() is None
 
 
+def test_a_keytab_of_the_login_at_several_sites_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    given = _keytab(tmp_path, account="jdoe@CERN.CH+jdoe@ANOTHER.ORG")
+    code, _, err = _auth("setup", "--keytab", str(given))
+    assert code == 1 and "at several sites (jdoe@ANOTHER.ORG, jdoe@CERN.CH)" in err
+    assert saved() is None
+
+
 def test_a_key_that_is_on_eos_since_is_not_used(
     system: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
