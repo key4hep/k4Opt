@@ -21,6 +21,7 @@ import tempfile
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1140,24 +1141,31 @@ def test_eos_unseen_without_the_ticket_in_tmp_is_said_as_tmp_unseen(tmp_path: Pa
         )
 
 
-def test_a_home_the_jobs_would_not_see_is_refused_before_the_container_starts(
+def test_a_home_of_the_container_s_own_is_not_judged_by_the_machine_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The recipe, or the container's command, may set a HOME the jobs see."""
     from k4opt.execution.batch import _mounts
 
     monkeypatch.setattr(
         _mounts, "local_paths", lambda paths, mountinfo=None: [f"{path}" for path in paths]
     )
-    log = tmp_path / "started.log"
-    (runtime,) = _runtime(tmp_path, f'echo started >> {log}; exec "$@"')
-    monkeypatch.setattr(_entry, "recipe_of", lambda profile, recorded: ("true",))
-    profile = Profile(
-        "hpc", "slurm", jobs=1, software=Key4hep("nightly"), container=(str(runtime),)
-    )
+    slurm = SimpleNamespace(title="Slurm", check=lambda *given: None)  # none here
+    monkeypatch.setattr(Profile, "scheduler", slurm)
+
+    class StartedError(Exception):
+        pass
+
+    def started(*args: Any, **kwargs: Any) -> None:
+        raise StartedError
+
+    monkeypatch.setattr(_entry, "check_container", started)
+    (runtime,) = _runtime(tmp_path, 'exec "$@"')
+    lines = ("export HOME=/shared/users/jdoe", "source /cvmfs/setup.sh")
+    profile = Profile("hpc", "slurm", jobs=1, environment=lines, container=(str(runtime),))
     args = _args(tmp_path / "study.yaml", output=str(tmp_path / "o"))
-    with pytest.raises(ProfileError, match="HOME=/shared/path k4opt"):
+    with pytest.raises(StartedError):
         _entry.enter(profile, args, ["optimize"], io.StringIO(), None, [])
-    assert not log.exists()
 
 
 def test_a_native_htcondor_profile_finds_its_python_before_its_software_is_set_up(
