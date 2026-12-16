@@ -8,6 +8,8 @@ in its own ``cli`` module (``k4opt geometry ...``, ``k4opt evaluate``). Exit cod
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import sys
 from collections.abc import Sequence
 from typing import TextIO
@@ -66,6 +68,10 @@ def main(
 ) -> int:
     out = stdout or sys.stdout
     err = stderr or sys.stderr
+    for stream in (out, err):  # a character it cannot write is a "?", never the end of a command
+        if isinstance(stream, io.TextIOWrapper) and stream.errors == "strict":
+            with contextlib.suppress(OSError, ValueError):  # as it is, then
+                stream.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
     # as it was given: what a command that starts itself again elsewhere runs again
     args.argv = list(sys.argv[1:] if argv is None else argv)

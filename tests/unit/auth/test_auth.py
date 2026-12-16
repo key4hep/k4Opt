@@ -239,13 +239,27 @@ def test_a_keytab_of_several_other_accounts_is_refused(system: Path, tmp_path: P
     assert saved() is None
 
 
-def test_a_keytab_of_the_login_at_several_sites_is_refused(
-    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("other", ["jdoe@ANOTHER.ORG", "else@ANOTHER.ORG", "host/a@ANOTHER.ORG"])
+def test_a_keytab_of_several_sites_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str
 ) -> None:
+    """All of it would be kept: what is of another site is no other name of the account."""
     monkeypatch.setattr(keys, "_user", lambda: "jdoe")
-    given = _keytab(tmp_path, account="jdoe@CERN.CH+jdoe@ANOTHER.ORG")
+    given = _keytab(tmp_path, account=f"jdoe@CERN.CH+{other}")
     code, _, err = _auth("setup", "--keytab", str(given))
-    assert code == 1 and "at several sites (jdoe@ANOTHER.ORG, jdoe@CERN.CH)" in err
+    assert code == 1 and "accounts of several sites" in err and other in err
+    assert saved() is None
+
+
+def test_what_was_done_is_said_where_the_output_takes_ascii_alone(
+    system: Path, tmp_path: Path
+) -> None:
+    """The key was removed, and the command then failed at the mark it says so with."""
+    assert _auth("setup", "--keytab", str(_keytab(tmp_path)))[0] == 0
+    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    assert main(["auth", "disable"], stdout=out, stderr=io.StringIO()) == 0
+    out.seek(0)
+    assert f"? Key of {ACCOUNT} removed" in out.read()
     assert saved() is None
 
 

@@ -224,7 +224,8 @@ def _asked(new: Path) -> None:
 def _principal(keytab: Path) -> str:
     """The account ``keytab`` is the key of. One may be there under several names: CERN's holds
     the login and the long one (``jdoe``, ``jane.doe``), so the login of who runs this is
-    taken. Of several others, or of that login at several sites, none is guessed."""
+    taken. Of several others none is guessed, and one that holds accounts of several sites is
+    refused: those are no names of one account, and all of it would be kept."""
     try:
         done = subprocess.run(
             ["klist", "-k", str(keytab)],
@@ -240,10 +241,10 @@ def _principal(keytab: Path) -> str:
     names = {row[1] for row in rows if len(row) == 2 and row[0].isdigit()}
     found = sorted(name for name in names if _PRINCIPAL.fullmatch(name))
     own = [name for name in found if name.partition("@")[0] == _user()]
-    if len(own) > 1:
+    if len({name.partition("@")[2] for name in names}) > 1:
         raise AuthError(
-            f"that keytab is of your login at several sites ({', '.join(own)}): give one of a "
-            "single site"
+            f"that keytab holds accounts of several sites ({', '.join(sorted(names))}): give one "
+            "of a single site"
         )
     if own or len(found) == 1:
         return (own or found)[0]
