@@ -140,7 +140,7 @@ def shared_home(unreachable: Unreachable) -> tuple[Path, bool]:
     raise ProfileError(
         f"your home directory, {home}, is on a disk of this machine, which the batch machines do "
         "not see; start k4opt with a directory of yours that they see as HOME: HOME=/shared/path "
-        "k4opt ... (your profiles are then read from its .config/k4opt/profiles.yaml)"
+        "k4opt ... (by default, your profiles are then read from its .config/k4opt/profiles.yaml)"
     )
 
 
