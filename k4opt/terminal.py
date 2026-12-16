@@ -156,7 +156,7 @@ class Steps:
         if rest:
             *todo, command = rest
             self.apart()
-            lines = [self.style.bold(first)]
+            lines = [self.style.bold(part) for part in _wrapped(first, most)]
             lines += [self.style.gray(part) for line in todo for part in _wrapped(line, most)]
             lines += [f"  {self.style.cyan(command)}"]  # never wrapped: it is copied
         else:
@@ -167,6 +167,12 @@ class Steps:
             self.apart()
         if self._step is not None:
             self._draw(self._step, "")
+
+    def warn_amid(self, message: str) -> None:
+        """:meth:`warn` of what comes up while a study runs: a blank line after it, as the progress
+        bar, drawn on the lines above the cursor, would be drawn over the warning."""
+        self.warn(message)
+        self.apart()
 
     def apart(self) -> None:
         """Leave one blank line before what is said next, however often this is asked for."""
@@ -214,7 +220,8 @@ def error_text(message: str, stream: TextIO) -> str:
     if rest:
         lines.append("")
     for line in rest:
-        if line.startswith("k4opt "):  # what to type, to be copied: never wrapped
+        # what to type, to be copied: never wrapped
+        if line.startswith("k4opt ") or line == "kinit":
             lines.append(f"      {style.cyan(line)}")
             continue
         indent = len(line) - len(line.lstrip())

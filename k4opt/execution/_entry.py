@@ -418,7 +418,9 @@ def enter(
             "  " + style.cyan("container".ljust(11)) + homed(shown),
             "  " + style.cyan("software".ljust(11)) + what,
         ]
-        print("\n".join(lines) + "\n", file=err)
+        print("\n".join(lines), file=err)
+        steps = Steps(err)
+        steps.apart()
         needed: list[Path | str] = [directory, CHECK, cwd]
         if study is not None:
             needed.append(study[0])
@@ -433,7 +435,6 @@ def enter(
             needed += [path for path in kept if path.exists()]
         elif profile.software is not None:
             needed += [profile.software.script, payload()]
-        steps = Steps(err)
         if relayed:  # what concerns this machine and the person, said here: not in a container
             written: list[Path | None] = []
             written += [profile_of(recorded).directory] if recorded is not None else []
@@ -493,7 +494,9 @@ def enter(
             os.execv(command[0], command)
         # a study may run longer than a ticket lasts: renewed here, where it is, and copied
         # anew for the container as it is (Ticket)
-        _placement.keep_credentials(Steps(err).warn)
+        paths = [getattr(args, "study", None), getattr(args, "output", None)]
+        known = _placement.needs_ticket(profile, paths)
+        _placement.keep_credentials(Steps(err).warn_amid if known else None)
         if not relayed:
             command = entry_command(
                 entry, container, recipe, directory, cwd, argv, what, ticket=copied

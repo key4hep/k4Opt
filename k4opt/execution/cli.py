@@ -145,7 +145,8 @@ def placed(
         # a study may run longer than a ticket lasts: renewed while this process runs (in a
         # container, by the host, where the ticket is)
         if not _where.container():
-            _placement.keep_credentials(steps.warn)
+            needed = _placement.needs_ticket(profile, [study, given])
+            _placement.keep_credentials(steps.warn_amid if needed else None)
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
             local: Workers = launch[_placement.LOCAL]["workers"]
             return local
@@ -180,7 +181,7 @@ def placed(
             _resume_here(args, workers, err, steps)  # returns only for a study started here
         _relay.claim()  # runs the study here, started again no more: its tasks get no relay
         if ticket and not _where.container():  # in one, the host renews it
-            _placement.keep_credentials(steps.warn)
+            _placement.keep_credentials(steps.warn_amid)
         return workers
     steps.apart()  # what k4opt says, from the command it was given
     capacity = args.jobs or profile.jobs

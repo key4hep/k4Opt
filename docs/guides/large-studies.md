@@ -113,6 +113,7 @@ it starts:
 - **Check that it works:** `k4opt auth status`.
 - **Stop using it:** `k4opt auth disable` removes the key.
 - **You have a keytab already**, or your site is not CERN: `k4opt auth setup --keytab FILE`.
+  k4opt keeps a copy of the whole file, so give it one that holds only your own account.
 
 Keep the key as safe as your password: whoever reads it can act as you until your password changes.
 If that may have happened, change your password, then run `k4opt auth setup` again.

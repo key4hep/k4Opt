@@ -240,13 +240,15 @@ def _principal(keytab: Path) -> str:
     rows = [line.split() for line in done.stdout.splitlines()]
     names = {row[1] for row in rows if len(row) == 2 and row[0].isdigit()}
     found = sorted(name for name in names if _PRINCIPAL.fullmatch(name))
+    if not found:
+        raise AuthError("that file is no keytab of a person's account")
     own = [name for name in found if name.partition("@")[0] == _user()]
     if len({name.partition("@")[2] for name in names}) > 1:
         raise AuthError(
             f"that keytab holds accounts of several sites ({', '.join(sorted(names))}): give one "
             "of a single site"
         )
-    if found and len(found) < len(names):
+    if len(found) < len(names):
         services = ", ".join(sorted(names.difference(found)))
         raise AuthError(
             f"that keytab holds more than a person's account ({services}): give one of your "
@@ -254,12 +256,10 @@ def _principal(keytab: Path) -> str:
         )
     if own or len(found) == 1:
         return (own or found)[0]
-    if found:
-        raise AuthError(
-            f"that keytab is of several accounts, none of them yours ({', '.join(found)}): give "
-            "one of a single account"
-        )
-    raise AuthError("that file is no keytab of a person's account")
+    raise AuthError(
+        f"that keytab is of several accounts, none of them yours ({', '.join(found)}): give one of "
+        "a single account"
+    )
 
 
 # --- the user's alone
@@ -276,7 +276,8 @@ def _private(place: Path) -> Path:
         _own(place)  # first: what a link leads to is never changed
         os.chmod(place, 0o700)
     except OSError as exc:
-        hint = " (AFS lets you write only after a fresh login: log in again)" * _on_afs(place)
+        denied = isinstance(exc, PermissionError) and _on_afs(place)  # not a full quota
+        hint = " (on AFS, log in again, or run kinit and then aklog)" if denied else ""
         raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}{hint}") from None
     if _on_afs(place):
         _fs("setacl", "-dir", str(place), "-clear", "-acl", _user(), "all")

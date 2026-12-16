@@ -3,6 +3,7 @@ its account and its password, and :data:`PASSWORD` is the one Kerberos accepts."
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import io
 import os
@@ -204,7 +205,9 @@ def test_a_keytab_there_is_can_be_kept_instead(
     assert os.listdir(kerberos_directory()) == ["service@CERN.CH.keytab"]
 
 
-@pytest.mark.parametrize("content", ["", "host/lxplus.cern.ch@CERN.CH:x", "-x@CERN.CH:x"])
+@pytest.mark.parametrize(
+    "content", ["", "host/a@CERN.CH:x", "-x@CERN.CH:x", "host/a@CERN.CH+host/b@ELSE.ORG:x"]
+)
 def test_a_file_that_is_no_person_s_keytab_is_refused(
     system: Path, tmp_path: Path, content: str
 ) -> None:
@@ -232,7 +235,10 @@ def test_a_keytab_that_names_the_account_twice_is_the_login_s(
     assert _auth("status")[0] == 0
 
 
-def test_a_keytab_of_several_other_accounts_is_refused(system: Path, tmp_path: Path) -> None:
+def test_a_keytab_of_several_other_accounts_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
     given = _keytab(tmp_path, account="a@CERN.CH+service@CERN.CH")
     code, _, err = _auth("setup", "--keytab", str(given))
     assert code == 1 and "several accounts, none of them yours (a@CERN.CH, service@CERN.CH)" in err
@@ -249,6 +255,24 @@ def test_a_keytab_of_several_sites_is_refused(
     code, _, err = _auth("setup", "--keytab", str(given))
     assert code == 1 and "accounts of several sites" in err and other in err
     assert saved() is None
+
+
+@pytest.mark.parametrize(
+    ("number", "afs", "hint"),
+    [(errno.EACCES, True, True), (errno.EDQUOT, True, False), (errno.EACCES, False, False)],
+)
+def test_a_new_login_is_advised_only_where_afs_denied_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int, afs: bool, hint: bool
+) -> None:
+    def mkdir(*args: Any, **more: Any) -> None:
+        raise OSError(number, os.strerror(number))
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    monkeypatch.setattr(keys, "_on_afs", lambda path: afs)
+    with pytest.raises(AuthError, match="cannot be made") as raised:
+        keys._private(tmp_path / "kerberos")
+    assert os.strerror(number) in str(raised.value)
+    assert ("log in again" in str(raised.value)) == hint
 
 
 def test_a_keytab_of_a_service_too_is_refused(

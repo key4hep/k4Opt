@@ -142,6 +142,20 @@ def test_a_warning_with_a_command_is_a_block_of_its_own() -> None:
     )
 
 
+def test_kinit_is_a_command_to_type_like_k4opt_s() -> None:
+    shown = error_text("No ticket\nGet one, then start k4opt again:\nkinit", Terminal())
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", shown)
+    assert "\n    Get one, then start k4opt again:\n      kinit\n" in plain
+
+
+def test_what_is_the_matter_is_wrapped_below_its_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("k4opt.terminal.width", lambda stream: 50)
+    stream = Terminal()
+    Steps(stream).warn("The study stops when your Kerberos ticket ends: 17 Dec 09:00\nRun:\nkinit")
+    plain = re.sub(r"\x1b\[[0-9;]*[mK]|\r", "", stream.getvalue())
+    assert "\n  ! The study stops when your Kerberos ticket\n    ends: 17 Dec 09:00\n" in plain
+
+
 def test_a_command_to_copy_is_never_wrapped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COLUMNS", "60")
     stream = Terminal()

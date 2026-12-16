@@ -488,12 +488,14 @@ RENEW_EVERY = 4 * 3600.0
 
 
 def keep_credentials(
-    warn: Callable[[str], None], every: float = RENEW_EVERY
+    warn: Callable[[str], None] | None, every: float = RENEW_EVERY
 ) -> threading.Thread | None:
     """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
     may be renewed) and the AFS token made from it, so that a study that runs longer than a
     ticket lasts goes on; ``warn`` is told once of each ticket that ends within a day and is not
     renewed beyond: not at first, which was said as the study started (:func:`said_ticket`).
+    ``None`` for a study not known to need one (:func:`needs_ticket`), whose ticket is renewed all
+    the same: what it reads elsewhere (its software, the files of its samples) may.
     Nothing where there is no valid ticket to renew (none is used there), or where ``k5start``
     keeps it valid (:mod:`k4opt.execution._kerberos`)."""
     if _kerberos.managed() or kerberos() is not True:
@@ -512,7 +514,7 @@ def keep_credentials(
             if warned is not None and abs(ends.at - warned) < 3600:
                 continue
             warned = ends.at
-            if turn:
+            if turn and warn is not None:
                 said = f"The study stops when your Kerberos ticket ends: {_day(ends.at)}"
                 todo = "To go on after that, stop it, run this, and start it again:"
                 warn(f"{said}\n{todo}\nk4opt auth setup" if offered() else said)

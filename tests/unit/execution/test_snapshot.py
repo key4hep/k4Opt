@@ -925,7 +925,9 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     assert told == []  # the one there was as the study started: said then
 
 
-def _warned(monkeypatch: pytest.MonkeyPatch, ends: list[_placement.TicketEnd | None]) -> list[str]:
+def _warned(
+    monkeypatch: pytest.MonkeyPatch, ends: list[_placement.TicketEnd | None], needed: bool = True
+) -> list[str]:
     """What is said of tickets that end as ``ends`` says, one at each renewal."""
     told: list[str] = []
     left, done = list(ends), threading.Event()
@@ -941,8 +943,8 @@ def _warned(monkeypatch: pytest.MonkeyPatch, ends: list[_placement.TicketEnd | N
     monkeypatch.setattr(_placement, "_run", lambda command: 0)
     monkeypatch.setattr(_placement, "_ticket_end", ending)
     monkeypatch.setattr(_placement.time, "sleep", sleep)
-    _placement.keep_credentials(told.append, every=0.0)
-    assert done.wait(10)
+    _placement.keep_credentials(told.append if needed else None, every=0.0)
+    assert done.wait(10)  # renewed each time, whether it is needed or not
     return told
 
 
@@ -963,6 +965,7 @@ def test_each_later_ticket_is_warned_of_once_and_one_that_lasts_never(
     (said,) = _warned(monkeypatch, ends)
     assert _placement._day(login.at) in said and "start it again" in said
     assert "--resume" not in said  # which k4opt evaluate does not have
+    assert _warned(monkeypatch, ends, needed=False) == []  # the study does not stop with it
     assert said.endswith("\nk4opt auth setup") and "kinit" not in said
 
 
@@ -1105,6 +1108,29 @@ def test_a_local_study_says_when_its_ticket_ends_once_and_renews_it_where_it_run
     needed = output.startswith("/eos/") and not managed
     assert err.getvalue().count("when your Kerberos ticket ends") == needed
     assert len(renewing) == (renewed and not managed)
+
+
+@pytest.mark.parametrize("output", ["/eos/user/j/jdoe/out", "/data/out"])
+def test_a_batch_study_s_ticket_is_renewed_and_warned_of_only_where_it_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> None:
+    """One whose files are all elsewhere was told, hours later, that it stops with the ticket."""
+    profile = Profile("p", "slurm", jobs=1, settings={"directory": "/data/jobs"})
+    launch = {"container": [], _placement.LOCAL: {"workers": 1}}
+    renewing: list[object] = []
+    monkeypatch.setenv(_placement.LAUNCH, str(tmp_path / "launch.json"))
+    monkeypatch.setenv(_restart.UNDER, "given")
+    monkeypatch.setattr(_placement, "read_launch", lambda path: launch)
+    monkeypatch.setattr(_placement, "profile_of", lambda launch: profile)
+    monkeypatch.setattr(_restart, "under", lambda profile: None)
+    monkeypatch.setattr(_where, "_CONTAINER", [()])
+    monkeypatch.setattr(_placement, "needs_ticket", NEEDS)
+    monkeypatch.setattr(_placement._kerberos, "managed", lambda: False)
+    monkeypatch.setattr(_placement, "keep_credentials", renewing.append)
+    args = argparse.Namespace(study=None, output=output, resume=False, on="p")
+    assert execution_cli.placed(args, 1, io.StringIO()) == 1
+    (warn,) = renewing
+    assert (warn is not None) == output.startswith("/eos/")
 
 
 def test_a_batch_study_says_when_its_ticket_ends_where_its_jobs_directory_needs_it(
