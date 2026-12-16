@@ -676,3 +676,64 @@ def test_a_key_others_may_read_is_not_used(
     ticket = _kept(krb, terminal=False)
     assert ticket is not None and ticket.key is None
     assert "others may read" in krb["said"] and "without it" in krb["said"]
+
+
+def test_a_kinit_that_renews_for_longer_is_taken_though_it_expires_as_late(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The study's ticket, just renewed, at the end of its renewals: the user's kinit expires as
+    late, and renews for days more."""
+    ticket = _kept(krb, terminal=False)
+    held = json.loads(ticket.cache.read_text())
+    ticket.cache.write_text(json.dumps({**held, "renew": time.time() + 3600}))
+    fresh = {**held, "renew": time.time() + 5 * 86400}
+    krb["user"].write_text(json.dumps(fresh))
+    assert ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_a_key_that_made_none_as_the_study_started_leaves_the_users_new_ticket_taken(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    monkeypatch.setenv("FAKE_KRB_DOWN", "1")  # Kerberos out of reach as the next study starts
+    ticket = _kept(krb, terminal=False)
+    assert ticket.key == _key()  # kept, tried again later
+    fresh = {**_ticket(), "expires": time.time() + 200_000}
+    krb["user"].write_text(json.dumps(fresh))
+    assert ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_a_key_given_to_the_k4opt_a_study_becomes_is_checked_where_it_is(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its HOME may be another: the key's own directory is checked, not the one found there."""
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    real = tmp_path / "elsewhere"
+    real.mkdir(mode=0o700)
+    (tmp_path / "linked").symlink_to(real)  # a directory that is a link: not one of the user's
+    moved = tmp_path / "linked" / _key().name
+    moved.write_bytes(_key().read_bytes())
+    moved.chmod(0o600)
+    os.environ[_kerberos.KEY] = str(moved)
+    _key().unlink()  # only the one it was given is there
+    ticket = _kept(krb, ask=False, again=True)
+    assert ticket.key is None
+    assert "k4opt does not use the key of your password kept there" in krb["said"]
+
+
+def test_a_new_ticket_klist_could_not_read_at_once_is_looked_at_again(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket = _kept(krb, terminal=False)
+    fresh = {**_ticket(), "expires": time.time() + 200_000}
+    krb["user"].write_text(json.dumps(fresh))
+    real = _kerberos._ran
+    monkeypatch.setattr(_kerberos, "_ran", lambda command, **kw: (None, ""))  # klist did not run
+    assert not ticket.refreshed(now=ticket._made + 60)
+    monkeypatch.setattr(_kerberos, "_ran", real)
+    assert ticket.refreshed(now=ticket._made + 120)  # the next look takes it
+    assert json.loads(ticket.cache.read_text()) == fresh

@@ -228,9 +228,15 @@ def _ends(cache: str) -> float | None:
 def _longer(cache: str, than: str) -> bool:
     """Whether the ticket in ``cache`` lasts longer than the one in ``than``: a cache that was
     written to need not hold a new one (a service's ticket added to it), and an older one must
-    never replace the study's, renewed since."""
+    never replace the study's, renewed since. Longer: it expires later, or may be renewed for
+    longer (a kinit just after the study's renewal expires as late, and renews for days more)."""
     ends, other = _ends(cache), _ends(than)
-    return ends is not None and (other is None or ends > other + 60)
+    if ends is None:
+        return False
+    if other is None or ends > other + 60:
+        return True
+    renewed, renewable = seconds_left(cache), seconds_left(than)
+    return renewed is not None and (renewable is None or renewed > renewable + 60)
 
 
 def _seconds_to(text: str) -> float | None:
@@ -420,6 +426,7 @@ class StudyTicket:
         *,
         fresh: bool = True,
         seen: bool = True,
+        failing: bool = False,
     ) -> None:
         """``fresh``: whether the ticket was made new as it was taken (else tried for again
         soon, after :data:`RETRY`, not after :data:`RENEW`). ``seen``: whether the user's ticket
@@ -435,7 +442,8 @@ class StudyTicket:
         # when a new ticket was last tried for, and none made
         self._tried = float("-inf") if fresh else time.monotonic()
         self._seen = self._stamp() if seen else None
-        self._failing = False  # whether the key made no ticket the last time it was tried
+        # whether the key made no ticket the last time it was tried (as the study started too)
+        self._failing = failing
         self._ends_at = self._end()  # when the ticket ends, on the monotonic clock
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -513,27 +521,26 @@ class StudyTicket:
         # without a key, or with one that made none the last time (Kerberos out of reach, the
         # key unreadable): the user's new ticket at every look, a renewal when due, as without
         # one; the key is tried again when due
-        if self.key is None or self._failing:
+        # the user's new ticket, at every look, with a key or without (it may make none for a
+        # while: Kerberos out of reach); a renewal when due, without a key, or with one that
+        # made none the last time it was tried
+        fallback = self.key is None or self._failing
+        if self.cache is not None or fallback:
             stamp = self._stamp()
             source = _file(self.source)
-            if (
-                self.cache is not None
-                and source is not None
-                and stamp != self._seen
-                and self.source is not None
-                and _valid(self.source)
-                and _listed(self.source)[0] == self.principal
-                and _longer(self.source, f"FILE:{self.cache}")
-            ):  # the user ran kinit: the study goes on with the new ticket
-                _copied(source, self.cache)
-                self._seen, made, self._warned = stamp, True, False  # its own end, said anew
-            elif stamp != self._seen:  # changed, by no new ticket (a service's added): kept
-                self._seen = stamp
-                if due:
-                    made = _renewed(self.cache) if self.cache is not None else _renewed_own()
-            elif due:
+            newer = None
+            if self.cache is not None and source is not None and stamp != self._seen:
+                newer = self._newer(f"FILE:{self.cache}")
+                if newer:  # the user ran kinit: the study goes on with the new ticket
+                    _copied(source, self.cache)
+                    self._seen, made, self._warned = stamp, True, False  # its end, said anew
+                elif newer is False:  # changed, by no new ticket (a service's added): kept
+                    self._seen = stamp
+                # None: klist said nothing (it did not run, or not in time): looked at again
+            if not made and due and fallback:
                 made = _renewed(self.cache) if self.cache is not None else _renewed_own()
-            self._said_end(made)
+            if fallback:
+                self._said_end(made)
         if made:
             self._made = now
             self._ends_at = self._end(now)
@@ -541,6 +548,30 @@ class StudyTicket:
         elif due:  # tried, and none made: tried again later, not at every look
             self._tried = now
         return made
+
+    def _newer(self, than: str) -> bool | None:
+        """Whether the user's ticket is a new one of the study's principal that lasts longer
+        than the one in ``than``; ``None`` where klist could not say (looked at again)."""
+        assert self.source is not None
+        status, said = _ran(["klist", self.source])
+        if status is None:
+            return None
+        principal = next(
+            (
+                line.split(":", 1)[1].strip()
+                for line in said.splitlines()
+                if line.startswith("Default principal:")
+            ),
+            None,
+        )
+        if principal is None:  # not read (kinit writing it, as it was looked at): again
+            return None
+        if principal != self.principal:
+            return False
+        valid, _ = _ran(["klist", "-s", self.source])
+        if valid is None or (valid == 0 and _ends(self.source) is None):
+            return None
+        return valid == 0 and _longer(self.source, than)
 
     def _said_end(self, made: bool) -> None:
         """Warn once, a day before the ticket can be kept valid no more; looked at again only
@@ -594,7 +625,7 @@ def _safe(key: Path | None, warn: Callable[[str], None]) -> Path | None:
     ``None``, said, if not: its tickets are then renewed without it."""
     if key is None:
         return None
-    why = _private(keys())
+    why = _private(key.parent)  # where it is: a k4opt started again may have another HOME
     if why is None:
         try:
             found = os.lstat(key)
@@ -647,7 +678,10 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
         kept = next((path for path in [*found, _key_of(principal)] if path.is_file()), None)
         kept = _safe(kept, warn)
         source = os.environ.get(SOURCE)
-        return StudyTicket(inherited, principal, kept, source, warn, seen=False).kept()
+        # whether its key makes tickets is not known here: renewed as without one until it does
+        return StudyTicket(
+            inherited, principal, kept, source, warn, seen=False, failing=kept is not None
+        ).kept()
     principal, source = _listed()
     if principal is None:  # no Kerberos here, or no ticket ever made
         return None
@@ -661,9 +695,11 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
     _swept(caches())
     cache = caches() / f"krb5cc-{os.getpid()}-{secrets.token_hex(8)}"
     made, changed, fresh = False, False, True
+    failing = False
     if key is not None:
         result = _from_key(key, principal, cache)
         made = result == "made"
+        failing = result == "failed"
         if result == "refused":  # the password changed since
             with contextlib.suppress(OSError):
                 key.unlink()
@@ -700,4 +736,4 @@ def keep(err: TextIO, stdin: TextIO, *, ask: bool = True) -> StudyTicket | None:
     else:
         os.environ.pop(KEY, None)
     _tokens()
-    return StudyTicket(cache, principal, key, source, warn, fresh=fresh).kept()
+    return StudyTicket(cache, principal, key, source, warn, fresh=fresh, failing=failing).kept()
