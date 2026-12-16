@@ -388,7 +388,7 @@ def test_the_restarted_coordinator_talks_to_the_htcondor_its_shell_named(
     monkeypatch.delenv("CONDOR_CONFIG")
     monkeypatch.delenv("_CONDOR_SCHEDD_HOST")
     monkeypatch.setenv(htcondor.CLIENT_SETTINGS, json.dumps(settings))
-    assert htcondor._environment()["CONDOR_CONFIG"] == "/afs/cern.ch/my/condor_config"
+    assert htcondor.helper_environment()["CONDOR_CONFIG"] == "/afs/cern.ch/my/condor_config"
     told = {htcondor.CLIENT_SETTINGS: json.dumps(settings), "MARKER": "made"}
     assert compared_variables(told) == {"MARKER": "made"}
 

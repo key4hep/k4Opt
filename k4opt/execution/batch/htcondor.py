@@ -9,8 +9,8 @@ launcher took it over) goes to :attr:`HTCondorSettings.directory`, which the sch
 write (AFS at CERN, whose schedds refuse such files on EOS).
 
 k4opt reaches the schedd through a helper process (:mod:`k4opt.execution.batch._htcondor_client`)
-run by the Python that has HTCondor's own bindings (``/usr/bin/python3`` by default, as at CERN),
-in an
+run by the Python that has HTCondor's own bindings (the profile's, or the first of this machine's
+that has them: :func:`k4opt.execution._placement.bindings_python`), in an
 environment of its own: the Key4hep stack's libraries and Python never reach it, and k4opt does not
 need the bindings itself. Every call is bounded (:attr:`HTCondorSettings.timeout`): one that does
 not answer in time kills the helper, and the next call starts another, which reaches the same
@@ -36,6 +36,8 @@ import re
 import selectors
 import signal
 import subprocess
+import sys
+import threading
 import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
@@ -50,6 +52,7 @@ from k4opt.execution.batch import (
     JobTags,
     Scheduler,
     SchedulerError,
+    _relay,
     register_manager,
 )
 from k4opt.execution.errors import RunError
@@ -190,7 +193,7 @@ class HTCondorSettings:
     max_runtime: int | None = None
     schedd: str | None = None
     pool: str | None = None
-    python: str = "/usr/bin/python3"
+    python: str | None = None
     timeout: float = 60.0
     submit: Mapping[str, str] = field(default_factory=dict)
     credential: bool = True
@@ -294,10 +297,16 @@ def arguments(argv: Collection[str]) -> str:
 def platform_requirement() -> str | None:
     """What a job's machine must be for the software set up here to be set up there alike: the
     same architecture and major version of the system (``/etc/os-release``), in HTCondor's
-    words; ``None`` where this machine does not say."""
+    words; ``None`` where this machine does not say. In a container (a k4opt whose batch system
+    is reached through a relay: :mod:`k4opt.execution.batch._relay`), the jobs run in the
+    container, which brings its system: the architecture alone. Whether a machine can run the
+    container is the site's to say (``htcondor.submit``'s ``requirements``), and the job that
+    checks where the jobs run (the preflight) shows it."""
     import platform
 
     arch = {"x86_64": "X86_64", "aarch64": "aarch64", "ppc64le": "ppc64le"}.get(platform.machine())
+    if arch is not None and _relay.current() is not None:
+        return f'(Arch == "{arch}")'
     major = None
     try:
         for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
@@ -335,12 +344,24 @@ class HTCondorJobs:
 
     name = "htcondor"
 
-    def __init__(self, settings: HTCondorSettings, name: str | None = None) -> None:
+    def __init__(
+        self, settings: HTCondorSettings, name: str | None = None, *, here: bool = False
+    ) -> None:
         """Jobs submitted with ``settings``; ``name`` is what ``condor_q`` shows them under (its
-        batch name), so that a person sees the jobs of a study as one line."""
+        batch name), so that a person sees the jobs of a study as one line. In a container their
+        helper runs on the machine that started this k4opt (:mod:`k4opt.execution.batch._relay`),
+        but ``here``: on that machine, for a k4opt in a container (:func:`answer`)."""
         self.settings = settings
         self.batch_name = None if name is None else _batch_name(name)
-        self._user = _user()
+        self._relay = None if here else _relay.current()
+        self._user = _own_user() if here else _user()
+        # the Python that runs the helper: the settings', else found here; in a container, by the
+        # machine that runs the helper, which says it with its first answer
+        self._python = settings.python
+        if self._python is None and self._relay is None:
+            from k4opt.execution._placement import bindings_python
+
+            self._python = bindings_python()
         self._schedd: str | None = settings.schedd  # once the first helper said it
         self._helper: subprocess.Popen[bytes] | None = None
         self._selector: selectors.DefaultSelector | None = None
@@ -350,12 +371,19 @@ class HTCondorJobs:
         self._born = time.time()  # no job it is asked about was submitted before
         # when the user's credential was last given to the schedd (monotonic; never, at first)
         self._credential = float("-inf")
+        self._credential_failing = False  # said once, until it is given again
+        # when it may be tried again after it failed as the jobs were looked at (monotonic)
+        self._credential_retry = float("-inf")
+        self._credential_of: tuple[int, int, int] | None = None  # the ticket last given
+        self._credential_failed_of: tuple[int, int, int] | None = None  # and last refused
 
     # what a manager says of itself
 
     @property
     def where(self) -> dict[str, str]:
-        where = {"kind": "htcondor", "user": self._user, "python": self.settings.python}
+        where = {"kind": "htcondor", "user": self._user}
+        if self._python is not None:
+            where["python"] = self._python
         schedd = self._schedd or self.settings.schedd
         if schedd:
             where["schedd"] = schedd
@@ -398,9 +426,7 @@ class HTCondorJobs:
                 f"({exc.filename})"
             ) from None
         self._submitted[f"attempt:{tags.attempt}"] = time.time()
-        if self.settings.credential and time.monotonic() - self._credential > 3600:
-            self._call("credential", {})  # as condor_submit does, at most hourly
-            self._credential = time.monotonic()
+        self._given_credential(required=True)
         answer = self._call("submit", {"description": description})
         cluster = answer.get("cluster") if isinstance(answer, dict) else None
         if not isinstance(cluster, int) or isinstance(cluster, bool):
@@ -474,10 +500,50 @@ class HTCondorJobs:
         """Where HTCondor writes what it keeps of the jobs of an owner."""
         return self.settings.directory / "jobs" / _named(tags.owner)
 
+    def _given_credential(self, *, required: bool) -> None:
+        """Give the schedd's credential service the user's Kerberos ticket (as this process has
+        it, made new while the study runs), as condor_submit does, at most hourly: on every
+        submission and every look at the jobs, so that jobs that run for days, with nothing
+        submitted meanwhile, are given new ones too. A job is not submitted without (``required``):
+        :class:`SchedulerError`; the jobs are looked at all the same, said once, and it is given
+        again :data:`CREDENTIAL_RETRY` seconds later."""
+        if not self.settings.credential:
+            return
+        if self._relay is not None:
+            # in a container, which need not see the ticket: the host, which does, says whether
+            # it is due (a new one, or an hour since), at each look as here
+            self._call("credential", {"required": required})
+            return
+        now = time.monotonic()
+        ticket = _ticket_stamp()
+        changed = ticket is not None and ticket != self._credential_of  # a new one, since
+        if now - self._credential <= 3600 and not changed:
+            return  # this ticket, given within the hour: what a submission needs
+        if not required and now < self._credential_retry and ticket == self._credential_failed_of:
+            return  # this ticket failed as the jobs were looked at: not at every look
+        try:
+            self._call("credential", {})
+        except SchedulerError as exc:
+            if required:
+                raise
+            self._credential_retry, self._credential_failed_of = now + CREDENTIAL_RETRY, ticket
+            if not self._credential_failing:
+                self._credential_failing = True
+                print(
+                    "k4opt: warning: HTCondor's credential service was not given your new "
+                    f"Kerberos ticket ({exc}); the jobs are looked at all the same, and it is "
+                    f"given again in {CREDENTIAL_RETRY / 60:g} min",
+                    file=sys.stderr,
+                )
+            return
+        self._credential, self._credential_failing = time.monotonic(), False
+        self._credential_of = ticket
+
     def query(self, ids: Collection[str]) -> Mapping[str, JobInfo]:
         wanted = {job: _id(job) for job in ids}
         if not wanted:
             return {}
+        self._given_credential(required=False)
         found = self._jobs(
             self._call("query", {"constraint": self._mine(), "projection": _PROJECTION})
         )
@@ -621,11 +687,35 @@ class HTCondorJobs:
     def _call(self, op: str, request: Mapping[str, Any]) -> Any:
         """The answer of the helper to ``op``, within :attr:`HTCondorSettings.timeout` seconds
         (the helper started first if there is none); :class:`SchedulerError` if it gives none in
-        time (the helper is then killed), says it failed, or is no answer."""
+        time (the helper is then killed), says it failed, or is no answer. In a container, the
+        helper runs on the machine that started this k4opt, which asks it as it would here
+        (:func:`answer`)."""
+        relay = self._relay
+        if relay is not None:
+            # what the settings say, never what was learned since: by it the host keeps one
+            # manager, which reaches its schedd as it does here (its own, by default: and its
+            # credential service with it), whatever it learned; its logs go where the host keeps
+            # them, not to this one's directory
+            helper = {
+                "python": self.settings.python,
+                "schedd": self.settings.schedd,
+                "pool": self.settings.pool,
+                "timeout": self.settings.timeout,
+            }
+            asked = {"op": op, "request": dict(request), "helper": helper}
+            said = relay.ask("htcondor", asked, self.settings.timeout)
+            # what the host learned, said where the jobs are (where): what a resume reaches
+            if isinstance(said.get("schedd"), str) and said["schedd"]:
+                self._schedd = said["schedd"]
+            if isinstance(said.get("python"), str) and said["python"]:
+                self._python = said["python"]
+            if "failed" in said:  # what it learned before it failed is kept all the same
+                raise SchedulerError(str(said["failed"]))
+            return said.get("ok")
         deadline = time.monotonic() + self.settings.timeout
         try:
             self._started(deadline)
-            self._send(json.dumps({"op": op, **request}).encode() + b"\n", deadline)
+            self._send(json.dumps({**request, "op": op}).encode() + b"\n", deadline)
             said = self._answer(deadline)
         except OSError as exc:  # it died, its pipe closed
             self._abandon()
@@ -645,13 +735,15 @@ class HTCondorJobs:
             return self._helper
         self._abandon()
         settings = self.settings
+        if self._python is None:
+            raise SchedulerError(_NO_BINDINGS)
         settings.directory.mkdir(parents=True, exist_ok=True)
         log = settings.directory / "htcondor-client.log"
         with open(log, "ab") as said:
             os.chmod(log, 0o600)
             self._helper = subprocess.Popen(
                 [
-                    settings.python,
+                    self._python,
                     "-I",
                     str(CLIENT),
                     str(os.getpid()),
@@ -668,7 +760,7 @@ class HTCondorJobs:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=said,
-                env=_environment(),
+                env=helper_environment(),
                 start_new_session=True,  # Ctrl-C reaches k4opt alone, whose cleanup asks it
                 cwd="/",
             )
@@ -756,8 +848,129 @@ _LIVE = (JobState.QUEUED, JobState.RUNNING, JobState.HELD)
 def _user() -> str:
     """The account this process runs as, which its jobs are submitted as: by its user id, never
     by ``LOGNAME`` or ``USER``, which a shell may leave as another's (the jobs of the account
-    would then be searched under a name that owns none, and found to be none)."""
+    would then be searched under a name that owns none, and found to be none). In a container,
+    that of the machine that runs the helper for it, which the schedd knows."""
+    relay = _relay.current()
+    if relay is not None:
+        return str(relay.ask("htcondor", {"whoami": True}, 60.0)["user"])
+    return _own_user()
+
+
+def _own_user() -> str:
     return pwd.getpwuid(os.getuid()).pw_name
+
+
+_NO_BINDINGS = (
+    "no Python here has HTCondor's bindings (htcondor2): start k4opt on a machine that submits "
+    "to HTCondor (at CERN: lxplus), or name the Python that has them in a profile "
+    "(htcondor: {python: ...})"
+)
+
+
+def _ticket_stamp() -> tuple[int, int, int] | None:
+    """The file of this process's Kerberos ticket as it is now (a new one is another), where it
+    is in a file; ``None`` otherwise (a keyring: given hourly, as condor_submit does)."""
+    named = os.environ.get("KRB5CCNAME") or f"FILE:/tmp/krb5cc_{os.getuid()}"
+    kind, colon, place = named.partition(":")
+    if colon and kind != "FILE":
+        return None
+    try:
+        found = os.stat(place if colon else named)
+    except OSError:
+        return None
+    return (found.st_ino, found.st_mtime_ns, found.st_size)
+
+
+CREDENTIAL_RETRY = 600.0
+"""Seconds before the credential service, not reached as the jobs were looked at, is given the
+ticket again."""
+
+OPS = ("submit", "query", "history", "remove", "credential")
+"""What the helper is asked (:mod:`k4opt.execution.batch._htcondor_client`)."""
+
+_HELPERS: dict[tuple[str | None, str, str | None, str | None, float], HTCondorJobs] = {}
+"""The managers that run a helper here for a k4opt in a container, by what they reach."""
+_HELPERS_LOCK = threading.Lock()
+
+
+CLOSE_WAIT = 1.0
+"""Seconds the end of the helpers waits for a call still answered, which no one reads now."""
+
+
+def closed_helpers() -> None:
+    """End the helpers run here for a k4opt in a container, once it ended: none is left to the
+    end of this process. A call still answered (by a schedd that does not answer) is not waited
+    for: its helper is killed, and the call ends with it."""
+    held = _HELPERS_LOCK.acquire(timeout=CLOSE_WAIT)
+    try:
+        # under the lock, taken and cleared; without it (a call still under way, which may add
+        # one), only looked at: a copy made at once, and nothing changed of what the call uses
+        managers = list((_HELPERS if held else _HELPERS.copy()).values())
+        if held:
+            _HELPERS.clear()
+    finally:
+        if held:
+            _HELPERS_LOCK.release()
+    for jobs in managers:
+        if held:
+            jobs.close()
+        elif (helper := jobs._helper) is not None and helper.returncode is None:
+            # as the call may drop it meanwhile; one reaped is no group to kill any more
+            # killed alone: the call that reads its pipes ends on their end, and closes them
+            # itself (closed here, under a read, they could be another file's by then)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(helper.pid, signal.SIGKILL)
+
+
+def answer(
+    asked: Mapping[str, Any], pythons: Collection[str | None], directory: Path
+) -> dict[str, Any]:
+    """What the machine that started a k4opt in a container answers its request to its
+    HTCondor helper (:mod:`k4opt.execution.batch._relay`): run by one of ``pythons`` (the
+    profile's, those of the schedds its study left jobs on; ``None``: the one found here), its
+    log in ``directory`` (this
+    machine's), asked one of :data:`OPS` with what the request gives, as a manager here asks
+    it (:meth:`HTCondorJobs._call`), its deadline and the kill of a helper that does not answer
+    included."""
+    if asked.get("whoami") is True:
+        return {"user": _own_user()}
+    op, request, helper = asked.get("op"), asked.get("request"), asked.get("helper")
+    if op not in OPS or not isinstance(request, dict) or not isinstance(helper, dict):
+        return {"error": f"{op!r} is no request k4opt makes of its HTCondor helper"}
+    python, timeout = helper.get("python"), helper.get("timeout")
+    if not (python is None or isinstance(python, str)) or python not in pythons:
+        return {"error": f"{python} is no Python that the profile or the study named"}
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int | float)
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        return {"error": f"{timeout!r} is no time a call of HTCondor may take"}
+    schedd, pool = helper.get("schedd"), helper.get("pool")
+    if not all(value is None or isinstance(value, str) for value in (schedd, pool)):
+        return {"error": "a schedd and a pool are named by text"}
+    # one manager by what was configured: it keeps what it learns (the schedd it reached, the
+    # Python found here) as it does for a k4opt here
+    key = (python, str(directory), schedd, pool, float(timeout))
+    with _HELPERS_LOCK:
+        if key not in _HELPERS:
+            settings = HTCondorSettings(
+                directory, schedd=schedd, pool=pool, python=python, timeout=float(timeout)
+            )
+            _HELPERS[key] = HTCondorJobs(settings, here=True)
+        jobs = _HELPERS[key]
+        if jobs._python is None:
+            return {"error": _NO_BINDINGS}
+        try:
+            if op == "credential":  # given when due, as the host sees the ticket
+                jobs._given_credential(required=request.get("required") is not False)
+                said = None
+            else:
+                said = jobs._call(str(op), request)
+            return {"ok": said, "schedd": jobs._schedd, "python": jobs._python}
+        except SchedulerError as exc:  # with the schedd it reached before: a resume's
+            return {"failed": str(exc), "schedd": jobs._schedd, "python": jobs._python}
 
 
 def _id(job: str) -> tuple[int, int]:
@@ -807,7 +1020,7 @@ def _told() -> dict[str, str]:
     return found | client_settings()
 
 
-def _environment() -> dict[str, str]:
+def helper_environment() -> dict[str, str]:
     """What the helper is given of this process's environment: who runs it, the credentials,
     HTCondor's own configuration (also as the shell a restarted k4opt came from said it,
     (:data:`CLIENT_SETTINGS`), the system's ``PATH``; nothing of a software stack."""
@@ -915,10 +1128,10 @@ def _from_where(where: Mapping[str, str]) -> HTCondorJobs:
     """A manager of the schedd ``where`` names (:attr:`HTCondorJobs.where`), to remove the jobs
     a study left there: its files go to k4opt's cache. Raises :class:`RunError` where another
     user submitted them: this one's search would find none of them, and say they are gone."""
-    user = where.get("user")
-    if user is not None and user != _user():
+    user, me = where.get("user"), _user()
+    if user is not None and user != me:
         raise RunError(
-            f"the jobs were submitted by {user}, not by {_user()}: only they can remove them, "
+            f"the jobs were submitted by {user}, not by {me}: only they can remove them, "
             "or resume the study"
         )
     directory = Path(os.path.expanduser("~/.cache/k4opt/htcondor"))
@@ -926,7 +1139,7 @@ def _from_where(where: Mapping[str, str]) -> HTCondorJobs:
         directory,
         schedd=where.get("schedd"),
         pool=where.get("pool"),
-        python=where.get("python", "/usr/bin/python3"),
+        python=where.get("python"),
     )
     return HTCondorJobs(settings)
 
@@ -1051,7 +1264,11 @@ def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None)
         return
     from k4opt.execution import _placement
 
-    _placement.check_submitter(str(settings.get("python", "/usr/bin/python3")))
+    if _relay.current() is not None:  # in a container: its host checked, where the helper runs
+        return
+    python = settings.get("python") or _placement.bindings_python()
+    # none: said as it is, a shell inside a container included
+    _placement.check_submitter(None if python is None else str(python))
     if settings.get("credential", True) and _placement.kerberos() is False:
         raise RunError(
             "your Kerberos ticket has expired, and the jobs, EOS and AFS need one: run kinit "
@@ -1060,8 +1277,15 @@ def _check(settings: Mapping[str, Any], runtime: int | None, memory: int | None)
 
 
 def _client() -> dict[str, str]:
+    from k4opt.execution import _placement
+
     client = _told()  # also as told: a k4opt started again may start itself again
-    return {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
+    said = {CLIENT_SETTINGS: json.dumps(client, sort_keys=True)} if client else {}
+    # the Python with the bindings this shell found, if it looked: the recipe's may have none
+    found = (_placement._BINDINGS[0] if _placement._BINDINGS else None) or os.environ.get(
+        _placement.FOUND_PYTHON
+    )  # also as told: one started again may start itself again, without looking
+    return said | ({_placement.FOUND_PYTHON: found} if found else {})
 
 
 def _described(settings: Mapping[str, Any]) -> list[tuple[str, str, str]]:

@@ -87,6 +87,7 @@ IGNORED = (
     # which batch system a coordinator's client talks to, as its shell said
     # (k4opt.execution.batch.Scheduler.client): none of a task's concern
     "K4OPT_HTCONDOR_CLIENT",
+    "K4OPT_HTCONDOR_PYTHON",
     "K4OPT_SLURM_CLIENT",
     # set by ROOT's Python in whatever process imports it, from the build
     "CPPYY_API_PATH",

@@ -812,7 +812,8 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     bare.chmod(0o755)
     with pytest.raises(RunError, match=r"has no HTCondor bindings .*at CERN: lxplus"):
         _placement.check_submitter(str(bare))
-    with pytest.raises(RunError, match="has no HTCondor bindings"):
+    # one that does not run at all (a profile named it wrong) is said as that
+    with pytest.raises(RunError, match=r"no-python, which runs HTCondor's helper, does not run"):
         _placement.check_submitter(str(tmp_path / "no-python"))
     # bindings that are there and cannot be loaded are not "no bindings": at CERN HTCondor's
     # configuration is read with a Kerberos ticket, and without one that was said as if the
@@ -837,6 +838,18 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*leave the container"):
         _placement.check_submitter(str(bare))
     _placement.check_submitter("/bin/true")  # a container that can submit is none of its concern
+    # no Python here has any (the default, nothing named): said as a container's too
+    with pytest.raises(RunError, match=r"inside a container \(Apptainer\).*no Python there has"):
+        _placement.check_submitter(None)
+    monkeypatch.delenv("APPTAINER_CONTAINER")
+    with pytest.raises(RunError, match=r"no Python here has HTCondor bindings .*at CERN: lxplus"):
+        _placement.check_submitter(None)
+    # asked as the helper runs, as bindings_python found it: not with the stack's libraries
+    stacked = tmp_path / "stacked-python"
+    stacked.write_text('#!/bin/sh\n[ -z "$LD_LIBRARY_PATH" ] || exit 3\n')
+    stacked.chmod(0o755)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/cvmfs/some/stack/lib")
+    _placement.check_submitter(str(stacked))
     # the command says it first: no question, nothing copied
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv(PROFILES, raising=False)

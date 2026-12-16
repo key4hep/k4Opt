@@ -246,23 +246,87 @@ _PROBE = (
 )
 
 
-def check_submitter(python: str) -> None:
-    """Raise :class:`RunError` unless HTCondor can be used from here with ``python``: asked
-    before anything else is, since nothing can be submitted otherwise. Says which it is: no
-    bindings (the usual reason is a shell inside a container), or bindings that cannot read
-    HTCondor's configuration, which at CERN needs a valid Kerberos ticket."""
+CANDIDATES = ("{k4opt}", "{path}", "/usr/bin/python3")
+"""Where the Python with HTCondor's bindings is looked for, in order, when a profile names none:
+the one that runs k4opt, the first ``python3`` on ``PATH``, and the system's (CERN installs the
+bindings as the system's packages)."""
+
+_BINDINGS: list[str | None] = []
+
+FOUND_PYTHON = "K4OPT_HTCONDOR_PYTHON"
+"""The environment variable that names the Python with HTCondor's bindings that the shell a
+k4opt was started from found (:func:`bindings_python`), for the k4opt it becomes under its
+software's recipe: its ``PATH`` and its own Python may have none. Never compared."""
+
+
+def bindings_python() -> str | None:
+    """The Python of this machine that has HTCondor's bindings (``htcondor2``): the first of
+    :data:`CANDIDATES` whose bindings load, in the environment the helper is given, by its
+    absolute path. Where none does, the first that has bindings that fail (they cannot read
+    HTCondor's configuration, or do not load at all), which :func:`check_submitter` then says
+    what is wrong with; ``None`` if none has any. Looked for once, and first the one the shell
+    this k4opt was started from found (:data:`FOUND_PYTHON`)."""
+    if not _BINDINGS:
+        working = failing = None
+        told = os.environ.get(FOUND_PYTHON)
+        for candidate in [*([told] if told else []), *candidates()]:
+            code, _ = _probed(candidate)
+            if code == 0:
+                working = candidate
+                break
+            if code not in (None, 3) and failing is None:  # 3: no bindings
+                failing = candidate
+        _BINDINGS.append(working or failing)
+    return _BINDINGS[0]
+
+
+def _probed(python: str) -> tuple[int | None, list[str]]:
+    """How ``python`` answers :data:`_PROBE` in the environment HTCondor's helper is given (a
+    stack's ``LD_LIBRARY_PATH`` can break the system's bindings), and what it said of it;
+    ``None`` if it does not run, or not in time."""
+    from k4opt.execution.batch.htcondor import helper_environment
+
     try:
         done = subprocess.run(
             [python, "-I", "-c", _PROBE],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",
+            env=helper_environment(),
             timeout=60,
             check=False,
         )
-        code, said = done.returncode, done.stderr.strip().splitlines()
     except (OSError, subprocess.TimeoutExpired) as exc:
-        code, said = 3, [str(exc)]
+        return None, [str(exc)]
+    return done.returncode, done.stderr.strip().splitlines()
+
+
+def candidates() -> list[str]:
+    """:data:`CANDIDATES` as they are on this machine, each once."""
+    named = {"{k4opt}": sys.executable, "{path}": shutil.which("python3") or ""}
+    found = [os.path.abspath(named.get(each, each)) for each in CANDIDATES if named.get(each, each)]
+    return list(dict.fromkeys(found))
+
+
+def check_submitter(python: str | None) -> None:
+    """Raise :class:`RunError` unless HTCondor can be used from here with ``python`` (``None``:
+    no Python here has HTCondor's bindings, :func:`bindings_python`): asked before anything else
+    is, since nothing can be submitted otherwise. Says which it is: no bindings (the usual reason
+    is a shell inside a container), or bindings that cannot read HTCondor's configuration, which
+    at CERN needs a valid Kerberos ticket. Asked as the helper runs."""
+    code, said = (3, []) if python is None else _probed(python)
+    if code is None:  # it does not run at all, or not in time: what it is, not "no bindings"
+        raise RunError(
+            f"{python}, which runs HTCondor's helper, does not run here "
+            f"({said[-1] if said else 'no reason given'}); name one that does in a profile "
+            "(htcondor: {python: ...})"
+        )
+    lacking = (
+        "no Python here has HTCondor bindings"
+        if python is None
+        else (f"{python} has no HTCondor bindings")
+    )
     if code == 0:
         return
     if code != 3:  # the bindings are there, and could not be loaded
@@ -277,11 +341,12 @@ def check_submitter(python: str) -> None:
     if inside is not None:
         raise RunError(
             f"this shell runs inside a container ({inside}), from which HTCondor jobs cannot be "
-            f"submitted ({python} has no HTCondor bindings there, and EOS and AFS may not be "
-            "mounted); leave the container and start k4opt on the machine itself"
+            f"submitted ({lacking.replace(' here ', ' there ')}"
+            f"{'' if python is None else ' there'}, and EOS and AFS may not be mounted); leave the "
+            "container and start k4opt on the machine itself"
         )
     raise RunError(
-        f"HTCondor jobs cannot be submitted from here: {python} has no HTCondor bindings "
+        f"HTCondor jobs cannot be submitted from here: {lacking} "
         "(htcondor2); start k4opt on a machine that submits to HTCondor (at CERN: lxplus), or "
         "name the Python that has them in a profile (htcondor: {python: ...})"
     )

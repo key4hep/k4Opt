@@ -297,9 +297,12 @@ def _enter(profile: Any, args: argparse.Namespace, err: TextIO) -> None:
     recorded = None
     left: list[dict[str, str]] = []  # the batch systems the study may still have jobs on
     output = getattr(args, "output", None)
-    if getattr(args, "resume", False) and isinstance(output, str):
+    if isinstance(output, str):
         directory = Path(os.path.abspath(Path(output).expanduser()))
-        recorded = _placement.read_launch(directory / LAUNCH_NAME)
+        if getattr(args, "resume", False):
+            recorded = _placement.read_launch(directory / LAUNCH_NAME)
+        # also for a new study: one in the directory of a start that came to nothing (killed as
+        # its first job ran) removes the jobs that start left first, through the relay
         if profile.container and directory.is_dir():
             left = _schedulers.active(directory)
     _entry.reached(profile, left)  # said before anything is set up

@@ -476,8 +476,11 @@ def test_a_job_this_manager_did_not_submit_is_looked_for_no_further_back_than_it
     helper = Helper(jobs, monkeypatch)
     assert jobs.query(["99.0"]) == {}
     assert jobs.find(TAGS.owner, "0" * 16) == []
-    assert [op for op, _ in helper.asked] == ["query", "history", "query", "history"]
-    for _, history in helper.asked[1::2]:
+    # the jobs looked at: the credential service is given the ticket first, at most hourly
+    asked = [(op, said) for op, said in helper.asked if op != "credential"]
+    assert [op for op, _ in helper.asked].count("credential") <= 1
+    assert [op for op, _ in asked] == ["query", "history", "query", "history"]
+    for _, history in asked[1::2]:
         cutoff = int(history["since"].removeprefix("EnteredCurrentStatus < "))
         assert cutoff == int(jobs._born - HISTORY_MARGIN)
 
@@ -713,7 +716,7 @@ def test_the_helper_s_environment_holds_no_software_stack(monkeypatch: pytest.Mo
     monkeypatch.setenv("PYTHONPATH", "/cvmfs/stack/python")
     monkeypatch.setenv("KRB5CCNAME", "FILE:/tmp/krb5cc_1")
     monkeypatch.setenv("_CONDOR_SCHEDD_HOST", "bigbird")
-    env = htcondor._environment()
+    env = htcondor.helper_environment()
     assert "LD_LIBRARY_PATH" not in env and "PYTHONPATH" not in env
     assert env["KRB5CCNAME"] == "FILE:/tmp/krb5cc_1" and env["_CONDOR_SCHEDD_HOST"] == "bigbird"
     assert env["PATH"] == "/usr/bin:/bin"

@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -49,6 +50,7 @@ from k4opt.execution.profiles import (
 from k4opt.software.errors import SoftwareError
 from k4opt.software.identity import compared_variables
 from k4opt.software.recipe import RECIPE_FAILED, Recipe, launcher
+from tests.support.stack import eventually
 
 REPO = Path(k4opt.__file__).resolve().parent.parent
 
@@ -214,10 +216,12 @@ def test_the_recipe_is_the_study_s_own_on_resume(
     assert _entry.recipe_of(own, None) == ("source /mine/setup.sh",)
 
 
-def test_htcondor_jobs_in_a_container_are_refused_before_anything_starts(tmp_path: Path) -> None:
-    profile = Profile("p", "htcondor", container=("apptainer",), software=Key4hep("nightly"))
-    with pytest.raises(ProfileError, match="cannot reach htcondor yet"):
-        _entry.enter(profile, argparse.Namespace(), [], sys.stderr)
+def test_both_batch_systems_are_reached_from_a_container(tmp_path: Path) -> None:
+    for kind in ("htcondor", "slurm"):
+        profile = Profile("p", kind, container=("apptainer",), software=Key4hep("nightly"))
+        assert _entry.reached(profile, []) == {kind}
+    local = Profile("p", "local", container=("apptainer",), software=Key4hep("nightly"))
+    assert _entry.reached(local, []) == set()  # no relay for a study on this machine alone
 
 
 def test_the_container_s_program_is_found_here_once(tmp_path: Path) -> None:
@@ -585,7 +589,7 @@ def test_an_entered_k4opt_runs_on_the_profile_it_was_given(
     assert _where.container() == ("/usr/bin/apptainer", "x.sif")
 
 
-def test_a_study_that_may_have_htcondor_jobs_left_is_not_resumed_in_a_container_yet(
+def test_a_study_that_may_have_htcondor_jobs_left_is_resumed_in_a_container_with_a_relay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from k4opt.execution.batch import _schedulers
@@ -598,8 +602,16 @@ def test_a_study_that_may_have_htcondor_jobs_left_is_not_resumed_in_a_container_
     _schedulers.mark(output, {"kind": "htcondor"}, "active", "someone")
     path = written(tmp_path, {"p": {"backend": "local", "container": "sh"}})
     monkeypatch.setenv(PROFILES, str(path))
-    with pytest.raises(ProfileError, match="cannot reach htcondor yet"):
-        placed(_args(study, output=str(output), resume=True), "inline")
+    entered: list[Any] = []
+
+    def enter(profile: Any, args: Any, argv: Any, err: Any, recorded: Any, left: Any) -> None:
+        entered.append(left)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(_entry, "enter", enter)
+    with pytest.raises(SystemExit):
+        placed(_args(study, output=str(output), resume=True, command="optimize"), "inline")
+    assert entered == [[{"kind": "htcondor"}]]  # the relay removes them, through the host
 
 
 # --- a container that cannot run what k4opt starts in it, and a build that is not there
@@ -618,6 +630,11 @@ def test_what_a_container_does_not_see_is_said_before_anything_runs_in_it(tmp_pa
     with pytest.raises(RunError, match="mount it there") as unseen:
         _entry.check_container("el9", through, [tmp_path, "/no such/place"])
     assert str(unseen.value).splitlines()[1:] == ["/no such/place"]
+    # what may be missing is said, not refused
+    assert _entry.check_container("el9", through, [tmp_path], ["/no such/place"]) == [
+        "/no such/place"
+    ]
+    assert _entry.check_container("el9", through, [tmp_path], [tmp_path]) == []
     broken = _runtime(tmp_path, "echo 'FATAL: no image' >&2; exit 255")
     with pytest.raises(RunError, match="does not start here:\nFATAL: no image"):
         _entry.check_container("el9", broken, [tmp_path])
@@ -805,7 +822,12 @@ def test_a_resume_in_a_container_sets_up_from_where_the_study_did(
     command = ran[0]
     # the study file is still the one given, from the directory it was given in
     assert str(Path.cwd() / "study.yaml") in command
-    shown = [*command[: command.index("/usr/bin/env")], "/bin/sh", "-c", "echo $SET_UP_FROM"]
+    inner = next(  # what the launcher runs: after the ticket it may be given first
+        at
+        for at, word in enumerate(command)
+        if word == "/usr/bin/env" and command[at + 1].startswith(f"{_entry.ENTRY}=")
+    )
+    shown = [*command[:inner], "/bin/sh", "-c", "echo $SET_UP_FROM"]
     done = subprocess.run(shown, capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr
 
@@ -942,7 +964,11 @@ def test_a_resume_in_a_container_checks_it_sees_what_the_study_kept(
     output, launch, _ = resumed
     asked: list[str] = []
     monkeypatch.setattr(
-        _entry, "check_container", lambda _name, _container, paths: asked.extend(map(str, paths))
+        _entry,
+        "check_container",
+        lambda _name, _container, paths, _optional=(), _ticket=None: (
+            asked.extend(map(str, paths)) or []
+        ),
     )
     kept = _placement.profile_of(launch).directory
     kept.mkdir(parents=True)
@@ -988,3 +1014,157 @@ def test_a_temporary_directory_that_cannot_be_written_is_said_as_k4opt_says_erro
     monkeypatch.setattr(tempfile, "gettempdir", lambda: "/no/tmp")
     with pytest.raises(RunError, match="/no/tmp cannot be written: Permission denied; give TMPDIR"):
         _entry.write_entry(Profile("p"), (), None, tmp_path)
+
+
+# --- the user's Kerberos ticket, given to the k4opt in a container
+
+
+def test_the_k4opt_in_a_container_is_given_a_copy_of_the_ticket_it_keeps_and_removes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the machine keeps it (lxplus: /run/user/UID) a container may not see."""
+    source = tmp_path / "run" / "krb5cc"
+    source.parent.mkdir()
+    source.write_bytes(b"ticket 1")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
+    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path / "tmp")
+    monkeypatch.setattr(_entry.Ticket, "REFRESH", 0.05)
+    (tmp_path / "tmp").mkdir()
+    ticket = _entry.Ticket.of_user()
+    assert ticket is not None and ticket.source == source
+    ticket.prepared()
+    ticket.prepared()  # there already: kept
+    # on the machine's /tmp, never in the home (on AFS, file modes protect nothing)
+    assert ticket.directory == tmp_path / "tmp" / f"k4opt-credentials-{os.getuid()}"
+    assert ticket.directory.stat().st_mode & 0o777 == 0o700
+    copy = ticket.copied()
+    assert copy.parent == ticket.directory
+    assert copy.read_bytes() == b"ticket 1"
+    assert copy.stat().st_mode & 0o777 == 0o600
+    source.write_bytes(b"ticket 2, renewed")  # renewed within a second of the copy: seen too
+    assert eventually(lambda: copy.read_bytes() == b"ticket 2, renewed")
+    ticket.removed()
+    assert not copy.exists()
+    ticket._made_again()  # a renewal seen as it is removed makes no copy again
+    assert list(ticket.directory.iterdir()) == []
+    command = _entry.entry_command(
+        tmp_path / "e.json", ("/bin/sh",), ("true",), tmp_path, tmp_path, [], "x", ticket=copy
+    )
+    assert f"KRB5CCNAME=FILE:{copy}" in command
+    # from the start: the launcher and the recipe (on EOS) are read with it, also by a runtime
+    # that passes on no variable of the host's
+    assert command[1:3] == [_restart.ENV, f"KRB5CCNAME=FILE:{copy}"]
+    # a ticket in a keyring cannot be copied: nothing is given then, as before
+    monkeypatch.setenv("KRB5CCNAME", "KEYRING:persistent:113791")
+    assert _entry.Ticket.of_user() is None
+
+
+def test_a_ticket_is_given_only_in_a_directory_of_the_user_s_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name in /tmp that someone else made first, or opened to others, is not written."""
+    source = tmp_path / "krb5cc"
+    source.write_bytes(b"ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
+    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path)
+    ticket = _entry.Ticket.of_user()
+    assert ticket is not None
+    ticket.directory.mkdir(mode=0o755)
+    ticket.directory.chmod(0o755)
+    with pytest.raises(RunError, match="not a directory that only you can read: remove it"):
+        ticket.prepared()
+    ticket.directory.rmdir()
+    ticket.directory.symlink_to(tmp_path)
+    with pytest.raises(RunError, match="only you can read"):
+        ticket.prepared()
+
+
+def test_a_ticket_that_cannot_be_read_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "krb5cc"
+    source.write_bytes(b"ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{source}")
+    monkeypatch.setattr(_entry.Ticket, "PLACE", tmp_path)
+    ticket = _entry.Ticket.of_user()
+    assert ticket is not None
+    ticket.prepared()
+    source.chmod(0)
+    if os.access(source, os.R_OK):
+        pytest.skip("this user reads any file")
+    with pytest.raises(PermissionError):
+        ticket.copied()
+    assert list(ticket.directory.iterdir()) == []
+
+
+def test_the_ticket_is_needed_where_eos_or_afs_is_reached_the_jobs_directory_included(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A container that does not see /tmp is refused only where it needs the ticket: the jobs'
+    directory settled in the container (the home's, on AFS at CERN) counts as what it reaches."""
+    local = Profile("p", "local", container=("apptainer", "exec", "x.sif"))
+    assert not _entry.ticket_needed(local, [tmp_path, "/cvmfs/sw.hsf.org/setup.sh"])
+    assert _entry.ticket_needed(local, [tmp_path, "/eos/user/j/jdoe/runs/s"])
+    batch = Profile("b", "htcondor", jobs=1, container=("apptainer", "exec", "x.sif"))
+    monkeypatch.setattr(_entry, "jobs_directory", lambda profile: None)
+    assert not _entry.ticket_needed(batch, [tmp_path])
+    monkeypatch.setattr(
+        _entry, "jobs_directory", lambda profile: Path("/afs/cern.ch/user/j/jdoe/.cache/k4opt")
+    )
+    assert _entry.ticket_needed(batch, [tmp_path])
+    assert not _entry.ticket_needed(local, [tmp_path])  # no jobs: no directory of theirs
+
+
+def test_what_the_container_must_see_is_looked_for_with_the_ticket(tmp_path: Path) -> None:
+    """On EOS, a path is seen only with a ticket: the check is made with the one given."""
+    ran = tmp_path / "ran"
+    runtime = tmp_path / "runtime"
+    runtime.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {ran}\nexec "$@"\n')
+    runtime.chmod(0o755)
+    ticket = tmp_path / "krb5cc-copy"
+    assert _entry.check_container("p", (str(runtime),), [tmp_path], (), ticket) == []
+    words = ran.read_text().splitlines()
+    assert words[:2] == [_restart.ENV, f"KRB5CCNAME=FILE:{ticket}"]
+    assert words.index("/bin/sh") > 1
+
+
+def test_eos_unseen_without_the_ticket_in_tmp_is_said_as_tmp_unseen(tmp_path: Path) -> None:
+    """A container that mounts /eos and not /tmp: EOS refuses a stat without the ticket."""
+    runtime = tmp_path / "runtime"
+    hidden = tmp_path / "tmp" / "k4opt-credentials"
+    runtime.write_text('#!/bin/sh\ncase " $* " in *" /eos/"*) ;; esac\nexec "$@" 2>/dev/null\n')
+    runtime.chmod(0o755)
+    with pytest.raises(RunError, match=r"does not see this machine's /tmp"):
+        _entry.check_container(
+            "p", (str(runtime),), ["/eos/user/j/jdoe/runs/s"], [hidden], hidden / "krb5cc"
+        )
+
+
+def test_a_native_htcondor_profile_finds_its_python_before_its_software_is_set_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell's python3 may be the one with the bindings: passed on to the k4opt set up."""
+    looked: list[str] = []
+    monkeypatch.setattr(_placement, "bindings_python", lambda: looked.append("looked") or "/p")
+    command: list[list[str]] = []
+
+    def execv(path: str, argv: list[str]) -> None:
+        command.append(argv)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(_entry.os, "execv", execv)
+    profile = Profile("c", "htcondor", jobs=1, software=Key4hep("nightly"))
+    monkeypatch.setattr(_entry, "write_entry", lambda *a: tmp_path / "entry.json")
+    monkeypatch.setattr(_entry, "recipe_of", lambda profile, recorded: ("true",))
+    monkeypatch.setattr(_entry, "where_written", lambda args: tmp_path)
+    monkeypatch.setattr(_entry, "study_identity", lambda args: None)
+    with pytest.raises(SystemExit):
+        _entry.enter(
+            profile,
+            _args(tmp_path / "study.yaml", output=str(tmp_path / "o")),
+            ["optimize"],
+            io.StringIO(),
+            None,
+            [],
+        )
+    assert looked == ["looked"]
