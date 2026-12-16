@@ -682,11 +682,12 @@ def helper_logs() -> Path:
     return Path(os.path.expanduser("~/.cache/k4opt/htcondor"))
 
 
-def try_container(command: str) -> str | None:
+def try_container(command: str) -> list[str]:
     """Run k4opt on Key4hep's nightly in the container ``command`` starts, as a study on a profile
     that names it would, and end at once: what ``setup.sh --container`` shows. Raises
     :class:`RunError` or :class:`ProfileError` saying what would keep a study from running; what
-    keeps only batch jobs from running in it (:func:`check_relay`) is returned, to be said."""
+    a study there would do without is returned, to be said: its simulations reused by others
+    (:func:`unobserved`), batch jobs (:func:`check_relay`)."""
     from k4opt.execution._restart import PYTHON
 
     container = resolved_container(container_words(command, "--container"))
@@ -700,11 +701,55 @@ def try_container(command: str) -> str | None:
     )
     if done.returncode != 0:
         raise RunError("Key4hep's nightly cannot run k4opt in that container (see above)")
+    why = unobserved(container, recipe, directory)
+    lacking = [] if why is None else [why]
     try:
         check_relay(container, recipe, directory)
     except RunError as exc:
-        return str(exc)
-    return None
+        lacking.append(str(exc))
+    return lacking
+
+
+IMAGE = "ghcr.io/key4hep/key4hep-images/alma9"
+"""An image that has all a study needs of one: Key4hep's own, which the documentation names."""
+
+OBSERVE_CHECK = (
+    "from k4opt.program import unobservable\n"
+    "why = unobservable('files')\n"
+    "if why: print('k4opt-unobserved', ' '.join(why.split()))\n"
+)
+
+
+def unobserved(container: Sequence[str], recipe: Path, directory: Path) -> str | None:
+    """Why the files a stage reads would not be recorded in ``container``, which has no
+    ``strace`` or forbids it (:func:`k4opt.program.unobservable`), for a person; ``None`` if they
+    would be, or if it does not say."""
+    from k4opt.execution._restart import PYTHON
+
+    try:
+        done = subprocess.run(
+            [*container, *launcher(recipe, directory, [PYTHON, "-c", OBSERVE_CHECK])],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            timeout=START_WAIT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    marked = "k4opt-unobserved "  # the recipe may print lines of its own
+    why = [
+        line.removeprefix(marked) for line in done.stdout.splitlines() if line.startswith(marked)
+    ]
+    if not why:
+        return None
+    return (
+        f"in the container, {why[-1]}: studies run there, with the same results, but k4opt cannot "
+        "record which files they read, so no other study can reuse their simulations"
+        + (f" ({IMAGE} is an image with strace)" if "not installed" in why[-1] else "")
+    )
 
 
 RELAY_CHECK = (

@@ -421,6 +421,42 @@ def test_a_container_that_drops_what_k4opt_passes_is_said_before_any_slurm_study
         _entry.check_relay(drops, recipe, tmp_path)
 
 
+def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.software.recipe import Recipe
+
+    through = _container(tmp_path, "os.execv(sys.argv[1], sys.argv[1:])")
+
+    def said(name: str, strace: str | None) -> str | None:
+        bin_ = tmp_path / name
+        bin_.mkdir()
+        (bin_ / "python").symlink_to(sys.executable)
+        (bin_ / "true").symlink_to("/usr/bin/true")
+        if strace is not None:
+            (bin_ / "strace").write_text(f"#!/bin/sh\n{strace}\n")
+            (bin_ / "strace").chmod(0o755)
+        packages = os.pathsep.join(path for path in sys.path if path)
+        recipe = Recipe(
+            (
+                "echo Key4hep is set up",
+                f"export PATH={bin_}",
+                f"export PYTHONPATH={packages}",
+                f"export LD_LIBRARY_PATH={os.environ.get('LD_LIBRARY_PATH', '')}",
+            )
+        ).write(tmp_path / "entry")
+        return _entry.unobserved(through, recipe, tmp_path)
+
+    none = said("none", None)
+    assert none is not None and "strace is not installed" in none and _entry.IMAGE in none
+    assert "no other study can reuse their simulations" in none
+    forbidden = said("forbidden", "echo not permitted >&2; exit 1")
+    assert forbidden is not None and "not permitted" in forbidden and _entry.IMAGE not in forbidden
+    # -o FILE is the directory the traces go to
+    works = 'while [ "$1" != -o ]; do shift; done; echo > "$2.1"'
+    assert said("works", works) is None
+
+
 # --- what the second review of #224 found
 
 

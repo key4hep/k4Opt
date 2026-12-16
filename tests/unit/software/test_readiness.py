@@ -280,6 +280,20 @@ def test_a_stage_that_ran_without_saying_what_it_used_leaves_a_gap(
     assert "does not say what it used" in readiness.gaps[0]
 
 
+@pytest.mark.parametrize("level", ["libraries", "none"])
+def test_a_stage_that_ran_without_strace_is_said_to_have(
+    tmp_path: Path, stack: Path, level: str
+) -> None:
+    study_on(tmp_path / "study", stack)
+    record = summary()
+    stage = record["samples"]["pi0"]["stages"]["reconstruction"]
+    stage["observed"] = {"level": level, "complete": False}
+    readiness = requirements(tmp_path / "study", IDENTITY, [record])
+    assert readiness.status == INCOMPLETE
+    assert "pi0/reconstruction ran without strace" in readiness.gaps[0]
+    assert "its results are not affected" in readiness.gaps[0]
+
+
 def test_a_reused_stage_is_what_the_stage_that_made_it_used(tmp_path: Path, stack: Path) -> None:
     prefix = build(checkout(tmp_path))
     study_on(tmp_path / "study", stack, variables(prefix))

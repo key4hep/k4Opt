@@ -134,12 +134,29 @@ schema_version: k4opt.profiles/v1alpha1
 profiles:
   perlmutter:
     backend: slurm
+    container: shifter --image=id:ID --module=cvmfs
     jobs: 50
     runtime: 4h
     poll: 120                     # NERSC asks that the queue is not looked at too often
     resources: {memory: 4GB}
-    slurm: {account: m1234, qos: shared, constraint: cpu}
+    slurm: {account: m1234, qos: shared, constraint: cpu, licenses: cvmfs}
 ```
+
+- `container`: Perlmutter runs SLES, which Key4hep does not run on, so the jobs run in a Shifter
+  container. On the login node, fetch Key4hep's image and print its ID, which takes the place of
+  `ID` here and in the profile:
+
+    ```bash
+    shifterimg pull docker:ghcr.io/key4hep/key4hep-images/alma9:latest
+    shifterimg lookup docker:ghcr.io/key4hep/key4hep-images/alma9:latest
+    ```
+
+    Then set k4opt up, which checks that the container works
+    ([Run in a container](run-in-a-container.md)):
+
+    ```bash
+    source setup.sh --host --container "shifter --image=id:ID --module=cvmfs"
+    ```
 
 - `constraint: cpu` is required on Perlmutter: a job without a constraint is refused.
 - `account`: your NERSC project. Give it always: a default set in Iris does not apply to every
@@ -151,13 +168,8 @@ profiles:
   rarely needs.
 - Put the output on `$SCRATCH`. The study's small files in `~/.cache/k4opt/slurm` are read from
   the global home, which compute nodes mount.
-- CVMFS is mounted on login and compute nodes; check that the Key4hep repository you set up
-  from is among those NERSC provides, and whether your jobs need to ask for it
-  (`licenses: cvmfs`).
-- Perlmutter runs SLES, which Key4hep does not run on: add a container in which it does
-  (`container: shifter --image=IMAGE --module=cvmfs`), and set k4opt up on the login node with
-  `source setup.sh --host --container "shifter --image=IMAGE --module=cvmfs"`, which checks that
-  the container works ([Run in a container](run-in-a-container.md)).
+- `licenses: cvmfs` holds jobs back while CVMFS is not available on the compute nodes, instead of
+  starting them to fail.
 
 ## When something goes wrong
 
