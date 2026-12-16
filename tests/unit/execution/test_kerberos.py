@@ -737,3 +737,53 @@ def test_a_new_ticket_klist_could_not_read_at_once_is_looked_at_again(
     monkeypatch.setattr(_kerberos, "_ran", real)
     assert ticket.refreshed(now=ticket._made + 120)  # the next look takes it
     assert json.loads(ticket.cache.read_text()) == fresh
+
+
+def test_the_k4opt_a_study_becomes_says_no_end_before_its_key_was_tried(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A site whose tickets last less than a day and are not renewed: a key that works makes new
+    ones, which the k4opt started again does not know before it tried it."""
+    _typed(monkeypatch, PASSWORD)
+    first = _kept(krb)
+    first.cache.write_text(json.dumps({**_ticket(renewable=False), "expires": time.time() + 7200}))
+    again = _kept(krb, ask=False, again=True)
+    assert "run kinit before then" not in krb["said"]
+    warned: list[str] = []
+    again._warn = warned.append
+    assert again.refreshed(now=again._made + _kerberos.RENEW)  # tried: it makes them
+    assert again._key_tried and not again._failing and warned == []
+
+
+def test_a_ticket_that_renews_for_longer_but_expires_at_once_is_not_taken(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket = _kept(krb, terminal=False)
+    held = json.loads(ticket.cache.read_text())
+    soon = {**_ticket(), "expires": time.time() + 30, "renew": time.time() + 6 * 86400}
+    krb["user"].write_text(json.dumps(soon))
+    assert not ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == held
+
+
+def test_a_read_of_a_cache_that_failed_is_made_again(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A klist that fails at any of its reads leaves the user's new ticket to the next look."""
+    ticket = _kept(krb, terminal=False)
+    fresh = {**_ticket(), "expires": time.time() + 200_000}
+    krb["user"].write_text(json.dumps(fresh))
+    real, reads = _kerberos._ran, [0]
+
+    def second_read_fails(command: Any, **kw: Any) -> Any:
+        if command[0] == "klist":
+            reads[0] += 1
+            if reads[0] == 2:
+                return None, ""
+        return real(command, **kw)
+
+    monkeypatch.setattr(_kerberos, "_ran", second_read_fails)
+    assert not ticket.refreshed(now=ticket._made + 60)
+    monkeypatch.setattr(_kerberos, "_ran", real)
+    assert ticket.refreshed(now=ticket._made + 120)
+    assert json.loads(ticket.cache.read_text()) == fresh

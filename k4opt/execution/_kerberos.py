@@ -30,6 +30,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
@@ -196,47 +197,71 @@ def _tokens() -> None:
     _ran(["aklog"])
 
 
+@dataclass(frozen=True)
+class _Held:
+    """What a ticket cache holds, as ``klist`` read it once: whose it is, and in seconds from
+    now when the ticket that grants the others expires and until when it may be renewed (each
+    ``None`` where it does not say)."""
+
+    principal: str | None
+    expires: float | None
+    renews: float | None
+
+    @property
+    def valid(self) -> bool:
+        return self.expires is not None and self.expires > 0
+
+    def lasts_longer_than(self, other: _Held) -> bool:
+        """Longer: it expires later, or as late and may be renewed for longer (a kinit just
+        after the study's renewal); never one that expires sooner, whatever its renewals."""
+        if self.expires is None:
+            return False
+        if other.expires is None or self.expires > other.expires + 60:
+            return True
+        if self.expires < other.expires - 60:
+            return False
+        return self.renews is not None and (other.renews is None or self.renews > other.renews + 60)
+
+
+def _held(cache: str | None = None) -> _Held | None:
+    """What ``cache`` (the default: the user's) holds, read once; ``None`` where ``klist`` could
+    not say (it did not run, or not in time, or the cache could not be read as it was being
+    written): to be looked at again, not taken as no ticket."""
+    status, said = _ran(["klist", *([cache] if cache else [])])
+    if status is None:
+        return None
+    principal = expires = renews = None
+    granting = False  # whether the ticket the lines are of is the one that grants the others
+    for line in said.splitlines():
+        words = line.split()
+        if line.startswith("Default principal:"):
+            principal = line.split(":", 1)[1].strip()
+        elif len(words) >= 5 and "@" in words[4]:  # a ticket's own line (afs@CERN.CH too)
+            granting = words[4].startswith("krbtgt/")
+            if granting and expires is None:
+                expires = _seconds_to(f"{words[2]} {words[3]}")
+        elif "renew until" in line and granting and renews is None:
+            renews = _seconds_to(line.split("renew until", 1)[1].strip())
+    if principal is None:
+        return None
+    return _Held(principal, expires, renews)
+
+
 def seconds_left(cache: str | None = None) -> float | None:
     """Seconds until the ticket in ``cache`` (the default: the user's) ends for good, if
     ``klist`` says: until it can be renewed no more, or, one that cannot be renewed (a ticket
     forwarded by ``ssh`` may not), until it expires."""
-    _, said = _ran(["klist", *([cache] if cache else [])])
-    expires = None
-    granting = False  # whether the ticket the lines are of is the one that grants the others
-    for line in said.splitlines():
-        words = line.split()
-        if len(words) >= 5 and "@" in words[4]:  # a ticket's own line (afs@CERN.CH too)
-            granting = words[4].startswith("krbtgt/")
-            if granting and expires is None:
-                expires = _seconds_to(f"{words[2]} {words[3]}")
-        elif "renew until" in line and granting:
-            return _seconds_to(line.split("renew until", 1)[1].strip())
-    return expires
+    held = _held(cache)
+    if held is None:
+        return None
+    return held.renews if held.renews is not None else held.expires
 
 
 def _ends(cache: str) -> float | None:
     """Seconds until the ticket that grants the others, in ``cache``, expires, if ``klist``
-    says: which of two tickets lasts longer."""
-    _, said = _ran(["klist", cache])
-    for line in said.splitlines():
-        words = line.split()
-        if len(words) >= 5 and words[4].startswith("krbtgt/"):
-            return _seconds_to(f"{words[2]} {words[3]}")
-    return None
-
-
-def _longer(cache: str, than: str) -> bool:
-    """Whether the ticket in ``cache`` lasts longer than the one in ``than``: a cache that was
-    written to need not hold a new one (a service's ticket added to it), and an older one must
-    never replace the study's, renewed since. Longer: it expires later, or may be renewed for
-    longer (a kinit just after the study's renewal expires as late, and renews for days more)."""
-    ends, other = _ends(cache), _ends(than)
-    if ends is None:
-        return False
-    if other is None or ends > other + 60:
-        return True
-    renewed, renewable = seconds_left(cache), seconds_left(than)
-    return renewed is not None and (renewable is None or renewed > renewable + 60)
+    says."""
+    held = _held(cache)
+    return None if held is None else held.expires
 
 
 def _seconds_to(text: str) -> float | None:
@@ -444,6 +469,10 @@ class StudyTicket:
         self._seen = self._stamp() if seen else None
         # whether the key made no ticket the last time it was tried (as the study started too)
         self._failing = failing
+        # whether the key was tried by this process: until then, a key that may well work is
+        # no reason to say the ticket ends (the k4opt a study becomes does not know)
+        # (a study's own k4opt tried it as it started: seen)
+        self._key_tried = key is None or seen
         self._ends_at = self._end()  # when the ticket ends, on the monotonic clock
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -511,6 +540,7 @@ class StudyTicket:
             result = _from_key(self.key, self.principal, self.cache)
             made = result == "made"
             self._failing = result == "failed"
+            self._key_tried = True
             if result == "refused":
                 self.key = None
                 self._warn(
@@ -550,34 +580,24 @@ class StudyTicket:
         return made
 
     def _newer(self, than: str) -> bool | None:
-        """Whether the user's ticket is a new one of the study's principal that lasts longer
-        than the one in ``than``; ``None`` where klist could not say (looked at again)."""
+        """Whether the user's ticket is a valid one of the study's principal that lasts longer
+        than the one in ``than`` (:meth:`_Held.lasts_longer_than`), each cache read once;
+        ``None`` where klist could not say: looked at again, never taken as no newer."""
         assert self.source is not None
-        status, said = _ran(["klist", self.source])
-        if status is None:
+        theirs, ours = _held(self.source), _held(than)
+        if theirs is None or ours is None:
             return None
-        principal = next(
-            (
-                line.split(":", 1)[1].strip()
-                for line in said.splitlines()
-                if line.startswith("Default principal:")
-            ),
-            None,
-        )
-        if principal is None:  # not read (kinit writing it, as it was looked at): again
-            return None
-        if principal != self.principal:
+        if theirs.principal != self.principal or not theirs.valid:
             return False
-        valid, _ = _ran(["klist", "-s", self.source])
-        if valid is None or (valid == 0 and _ends(self.source) is None):
-            return None
-        return valid == 0 and _longer(self.source, than)
+        return theirs.lasts_longer_than(ours)
 
     def _said_end(self, made: bool) -> None:
         """Warn once, a day before the ticket can be kept valid no more; looked at again only
         for a ticket made new (a ticket renewed in a keyring after the user's kinit may end
         later than the one warned of)."""
         if self._warned and not made:
+            return
+        if self.key is not None and not self._key_tried:
             return
         left = seconds_left(None if self.cache is None else f"FILE:{self.cache}")
         if left is not None and left >= 86400:
