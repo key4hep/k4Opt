@@ -41,7 +41,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
-from k4opt.execution import _snapshot
+from k4opt.auth.key import offered
+from k4opt.execution import _kerberos, _snapshot
 from k4opt.execution.batch import kinds
 from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import (
@@ -495,8 +496,9 @@ def keep_credentials(
     may be renewed) and the AFS token made from it, so that a study that runs longer than a
     ticket lasts goes on; ``warn`` is told of each ticket once when it ends: a day before it can
     no longer be renewed, and at once of one that cannot be renewed at all (the usual one after
-    ``ssh``). Nothing where there is no valid ticket to renew (none is used there)."""
-    if kerberos() is not True:
+    ``ssh``). Nothing where there is no valid ticket to renew (none is used there), or where
+    ``k5start`` keeps it valid (:mod:`k4opt.execution._kerberos`)."""
+    if _kerberos.managed() or kerberos() is not True:
         return None
 
     def renew() -> None:
@@ -522,12 +524,15 @@ def keep_credentials(
             )
             warn(
                 f"your Kerberos ticket {said}: run kinit on this machine before then, or the "
-                "study stops"
+                "study stops" + (SETUP if offered() else "")
             )
 
     thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
     thread.start()
     return thread
+
+
+SETUP = ". To keep it valid for every study, run k4opt auth setup once"
 
 
 class TicketEnd(NamedTuple):

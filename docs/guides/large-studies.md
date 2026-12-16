@@ -83,6 +83,37 @@ loginctl enable-linger    # once: what you start may outlive your login
 systemd-run --scope --user tmux new -s my-study
 ```
 
+## Keep your Kerberos ticket valid
+
+A study that reads or writes EOS or AFS, or submits to HTCondor at CERN, needs a valid Kerberos
+ticket for as long as it runs. A ticket lasts about a day, and can be renewed for five days at
+most. For longer studies, or to stop thinking about it, set up a key once, on lxplus:
+
+```bash
+k4opt auth setup
+```
+
+CERN's `cern-get-keytab` asks for your password and makes a key from it, which k4opt keeps in
+`~/.config/k4opt/kerberos`, readable by you alone. From then on every `k4opt optimize` and
+`k4opt evaluate` gets new tickets by itself, however long it runs, and says so as it starts:
+
+```
+  Kerberos   jdoe@CERN.CH, renewed automatically
+```
+
+- **Your password changed:** run `k4opt auth setup` again. Studies that run go on with the new key;
+  there is no need to start them again.
+- **Does it work?** `k4opt auth status` asks Kerberos.
+- **Remove the key:** `k4opt auth disable`. The key gives tickets as your password does until that
+  changes: if someone else may have read it, change your password.
+- **You have a keytab already**, or your site makes them another way: `k4opt auth setup --keytab
+  FILE` keeps a copy of it.
+
+The study still has to [outlive your login](#run-in-the-background): a key keeps its ticket valid,
+not the study running.
+
+## Disk space
+
 Put the output on a disk with enough space: each trial of the
 [first study](../getting-started/first-study.md) (1000 photons of 10 GeV in CLD) takes about
 40 MB, and nothing in a study directory is deleted.

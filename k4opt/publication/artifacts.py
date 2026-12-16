@@ -1027,6 +1027,7 @@ _CREDENTIALS = (
     ".netrc",
     ".pgpass",
     ".git-credentials",
+    ".config/k4opt/kerberos/",
 )
 """What of a home directory holds the account's credentials: never offered, whatever read it."""
 

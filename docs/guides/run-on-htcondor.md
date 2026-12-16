@@ -60,7 +60,11 @@ k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
 
 The study needs a valid Kerberos ticket for as long as it runs, to reach EOS and AFS and to
-submit jobs. k4opt renews the ticket `kinit` makes for as long as Kerberos allows, five days at
+submit jobs. For a study of more than a day, run `k4opt auth setup` once: k4opt then
+[keeps the ticket valid](large-studies.md#keep-your-kerberos-ticket-valid) however long a study
+runs, and you need no `kinit`.
+
+Without it, k4opt renews the ticket `kinit` makes for as long as Kerberos allows, five days at
 CERN, and warns you a day before that ends: for a longer study, run `kinit` again on the same
 machine before then. The ticket that `ssh` brings with you cannot be renewed and ends within a
 day. Logging in again can put it in place of the one `kinit` made, so run `kinit` after each login

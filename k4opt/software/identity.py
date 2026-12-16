@@ -110,6 +110,7 @@ CREDENTIALS = (
     "X509_USER_KEY",
     "BEARER_TOKEN",
     "BEARER_TOKEN_FILE",
+    "K4OPT_KERBEROS",  # the ticket k5start keeps valid for a study (k4opt.execution._kerberos)
 )
 """The environment variables that hold a credential, or say where one is (a Kerberos cache, a
 grid proxy, a token), besides those whose name names one

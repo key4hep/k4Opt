@@ -1,0 +1,286 @@
+"""``k4opt auth``, with the system's programs played by scripts: a keytab is a text file that holds
+its account and its password, and :data:`PASSWORD` is the one Kerberos accepts."""
+
+from __future__ import annotations
+
+import io
+import os
+import pwd
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.auth import AuthError, Key, saved
+from k4opt.auth import key as keys
+from k4opt.cli import main
+
+ACCOUNT = "jdoe@CERN.CH"
+PASSWORD = "correct horse"
+
+K5START = """\
+args = sys.argv[1:]
+account, _, password = open(args[args.index("-f") + 1]).read().partition(":")
+cache = args[args.index("-k") + 1].removeprefix("FILE:")
+said = os.environ.get("FAKE_SAYS")
+if said or password != os.environ["FAKE_PASSWORD"]:
+    sys.exit(f"k5start: error getting credentials: {said or 'Preauthentication failed'}")
+assert args[-1] == account
+open(cache, "w").write("a ticket")
+"""
+
+KLIST = """\
+account = open(sys.argv[-1]).read().partition(":")[0]
+print(f"Keytab name: FILE:{sys.argv[-1]}\\nKVNO Principal\\n---- ---------")
+print(f"   1 {account}\\n   1 {account}") if "@" in account else None
+"""
+
+# as CERN's does: it may fail after it made the key, and says nothing of a wrong password
+MAKER = """\
+args = sys.argv[1:]
+typed = os.environ["FAKE_TYPED"]
+if not typed:
+    print("Error: A password needs to be entered :)")
+    sys.exit(1)
+if typed != "wrong":
+    open(args[args.index("--keytab") + 1], "w").write(f"jdoe@CERN.CH:{typed}")
+    print("Keytab file saved")
+sys.exit(1)
+"""
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.fixture
+def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The directory of the programs, with an account and a configuration directory of its own."""
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    for name, body in (("k5start", K5START), ("klist", KLIST), (keys.MAKER, MAKER)):
+        program = programs / name
+        program.write_text(f"#!{sys.executable}\nimport os, sys\n{body}")
+        program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("FAKE_PASSWORD", PASSWORD)
+    monkeypatch.setenv("FAKE_TYPED", PASSWORD)
+    monkeypatch.setattr(
+        keys,
+        "system_environment",
+        lambda: {k: v for k, v in os.environ.items() if k == "PATH" or k.startswith("FAKE_")},
+    )
+    return programs
+
+
+def _auth(*words: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), Terminal()
+    code = main(["auth", *words], stdout=out, stderr=err)
+    said = err.getvalue().replace("\x1b[0m", "").replace("\x1b[1m", "")
+    return code, out.getvalue(), " ".join(said.split())  # as it is wrapped or not
+
+
+def _keytab(tmp_path: Path, password: str = PASSWORD, account: str = ACCOUNT) -> Path:
+    path = tmp_path / "mine.keytab"
+    path.write_text(f"{account}:{password}")
+    return path
+
+
+def test_setup_keeps_a_key_that_the_user_alone_can_read(system: Path) -> None:
+    assert saved() is None
+    code, out, err = _auth("setup")
+    assert code == 0 and f"a ticket for {ACCOUNT} was made" in out
+    assert "asks for your password" in err and "Ctrl-C to cancel" in err
+    key = saved()
+    assert key == Key(ACCOUNT, keys.directory() / f"{ACCOUNT}.keytab")
+    assert stat.S_IMODE(key.path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(keys.directory().stat().st_mode) == 0o700
+    assert os.listdir(keys.directory()) == [key.path.name]  # nothing else is left of it
+    code, out, _ = _auth("status")
+    assert code == 0 and ACCOUNT in out and "Kerberos accepts" in out
+
+
+@pytest.mark.parametrize(
+    ("typed", "said"),
+    [
+        ("wrong", "no key was made; the password was probably wrong"),
+        ("", "no key was made: Error: A password needs to be entered"),
+        ("outdated", "Kerberos makes no ticket with the new key"),
+    ],
+)
+def test_a_setup_that_fails_says_why_and_leaves_the_key_there_was(
+    system: Path, monkeypatch: pytest.MonkeyPatch, typed: str, said: str
+) -> None:
+    assert _auth("setup")[0] == 0
+    key = saved()
+    assert key is not None
+    before = key.path.read_text()
+    monkeypatch.setenv("FAKE_TYPED", typed)
+    code, _, err = _auth("setup")
+    assert code == 1 and said in err
+    assert saved() == key and key.path.read_text() == before
+    assert os.listdir(keys.directory()) == [key.path.name]
+
+
+def test_a_setup_cancelled_at_the_prompt_changes_nothing(
+    system: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cancelled(new: Path) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(keys, "_asked", cancelled)
+    code, _, err = _auth("setup")
+    assert code == 1 and "cancelled" in err
+    assert saved() is None and os.listdir(keys.directory()) == []
+
+
+def test_a_keytab_there_is_can_be_kept_instead(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (system / keys.MAKER).unlink()  # a site without CERN's program
+    monkeypatch.setattr(keys, "maker", lambda: None)
+    code, _, err = _auth("setup")
+    assert code == 1 and "--keytab FILE" in err
+    out, err_ = io.StringIO(), io.StringIO()  # nothing is asked: no terminal is needed
+    given = _keytab(tmp_path)
+    assert main(["auth", "setup", "--keytab", str(given)], stdout=out, stderr=err_) == 0
+    key = saved()
+    assert key is not None and key.principal == ACCOUNT and given.exists()
+    # another account's takes its place
+    _keytab(tmp_path, account="service@CERN.CH")
+    assert main(["auth", "setup", "--keytab", str(given)], stdout=out, stderr=err_) == 0
+    assert os.listdir(keys.directory()) == ["service@CERN.CH.keytab"]
+
+
+@pytest.mark.parametrize("content", ["", "host/lxplus.cern.ch@CERN.CH:x"])
+def test_a_file_that_is_no_person_s_keytab_is_refused(
+    system: Path, tmp_path: Path, content: str
+) -> None:
+    path = tmp_path / "other"
+    path.write_text(content)
+    code, _, err = _auth("setup", "--keytab", str(path))
+    assert code == 1 and "no keytab of a person's account" in err
+    code, _, err = _auth("setup", "--keytab", str(tmp_path / "not-there"))
+    assert code == 1 and "cannot be read" in err
+
+
+def test_setup_needs_a_terminal_and_k5start(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    err = io.StringIO()
+    assert main(["auth", "setup"], stdout=io.StringIO(), stderr=err) == 1
+    assert "run it in a terminal" in err.getvalue()
+    monkeypatch.setattr(keys, "k5start", lambda: None)
+    code, _, said = _auth("setup")
+    assert code == 1 and "use lxplus" in said
+    assert "password" not in said  # nothing is announced that will not be asked
+    assert not keys.directory().exists()
+
+
+def test_status_says_why_a_key_makes_no_ticket(
+    system: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, out, _ = _auth("status")
+    assert code == 0 and "No key is set up" in out
+    assert _auth("setup")[0] == 0
+    monkeypatch.setenv("FAKE_PASSWORD", "changed since")
+    code, _, err = _auth("status")
+    assert code == 1 and "Preauthentication failed" in err and "run k4opt auth setup" in err
+
+
+def test_checking_a_key_leaves_the_user_s_ticket_alone(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket = tmp_path / "krb5cc"
+    ticket.write_text("the user's")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{ticket}")
+    assert _auth("setup")[0] == 0 and _auth("status")[0] == 0
+    monkeypatch.setenv("FAKE_TYPED", "outdated")
+    assert _auth("setup")[0] == 1
+    assert ticket.read_text() == "the user's"
+
+
+def test_disable_removes_the_key_and_what_a_killed_setup_left(system: Path) -> None:
+    assert _auth("setup")[0] == 0
+    left = keys.directory() / "new-abc"
+    left.mkdir()
+    (left / "key").write_text("half made")
+    code, out, _ = _auth("disable")
+    assert code == 0 and ACCOUNT in out
+    assert saved() is None and os.listdir(keys.directory()) == []
+    assert "No key is set up" in _auth("disable")[1]
+
+
+def test_a_kerberos_that_does_not_answer_is_said(
+    system: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("k5start", 60)
+
+    monkeypatch.setattr(keys.subprocess, "run", slow)
+    assert Key(ACCOUNT, Path("key")).refused() == "Kerberos did not answer within 60 s"
+
+
+# --- where it is kept
+
+
+def test_a_directory_others_can_read_is_closed(system: Path) -> None:
+    keys.directory().mkdir(parents=True)
+    keys.directory().chmod(0o755)
+    assert _auth("setup")[0] == 0
+    assert stat.S_IMODE(keys.directory().stat().st_mode) == 0o700
+
+
+def test_a_place_that_is_not_the_user_s_alone_is_refused_before_the_password(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "_asked", lambda new: pytest.fail("the password was asked for"))
+    keys.directory().parent.mkdir(parents=True)
+    keys.directory().symlink_to(tmp_path)  # a link: what it leads to may be anyone's
+    with pytest.raises(AuthError, match="not a directory of yours"):
+        keys.made()
+    keys.directory().unlink()
+    real = os.path.realpath
+    monkeypatch.setattr(keys.os.path, "realpath", lambda path: f"/eos/user/j/jdoe{path}")
+    with pytest.raises(AuthError, match="is on EOS"):
+        keys.made()
+    monkeypatch.setattr(keys.os.path, "realpath", real)
+
+
+def test_on_afs_the_access_list_says_who_reads_the_key(
+    system: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = pwd.getpwuid(os.getuid()).pw_name
+    listed = [f"Access list for X is\nNormal rights:\n  {user} rlidwka\n"]
+    ran: list[tuple[str, ...]] = []
+
+    def fs(*words: str) -> str:
+        ran.append(words)
+        return listed[0] if words[0] == "listacl" else ""
+
+    monkeypatch.setattr(keys, "_fs", fs)
+    monkeypatch.setattr(keys.os.path, "realpath", lambda path: f"/afs/cern.ch/user/j/jdoe{path}")
+    assert keys.made().principal == ACCOUNT
+    assert ran[0][0] == "setacl" and ran[0][-2:] == (user, "all") and "-clear" in ran[0]
+    listed[0] += "  system:administrators rlidwka\nNegative rights:\n  someone rl\n"
+    with pytest.raises(AuthError, match=r"yours alone on AFS \(system:administrators\)"):
+        keys.made()
+    listed[0] = ""  # not read: not known to be the user's alone
+    with pytest.raises(AuthError, match="access list is unread"):
+        keys.made()
+
+
+def test_the_system_s_programs_see_nothing_of_a_software_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the stack's PYTHONHOME makes cern-get-keytab, a script of the system's Python, crash
+    for name in ("PYTHONHOME", "PYTHONPATH", "LD_LIBRARY_PATH"):
+        monkeypatch.setenv(name, "/cvmfs/stack")
+    given = keys.system_environment()
+    assert not any("/cvmfs" in value for value in given.values())
+    assert given["PATH"].startswith("/usr/sbin:")
