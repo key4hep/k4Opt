@@ -175,7 +175,7 @@ def made(keytab: Path | None = None) -> Key:
 def removed() -> Key | None:
     """Remove the key that was set up; which it was, ``None`` if there was none. Raises
     :class:`AuthError`, with nothing removed, where its directory is not the user's own."""
-    with contextlib.suppress(FileNotFoundError, PermissionError):  # none, or as saved() says
+    with contextlib.suppress(OSError):  # none there, or what saved() says of it
         _own(kerberos_directory())
     found = None
     while (key := saved()) is not None:
@@ -202,17 +202,18 @@ def _asked(new: Path) -> None:
     try:
         # it asks at the terminal, whatever its output is; its exit status says little (it may
         # fail after it made the key, and say nothing of a wrong password): the file does
-        done = subprocess.run(
+        # not run(), which kills it at once on Ctrl-C, before it turns the terminal's echo on
+        with subprocess.Popen(
             [program, "--user", "--login", _user(), "--keytab", str(new)],
             env=system_environment(),
             stdout=subprocess.PIPE,
             text=True,
-            check=False,
-        )
+        ) as asking:
+            assert asking.stdout is not None
+            said = asking.stdout.read().strip()
     except OSError as exc:
         raise AuthError(f"{program} does not run: {exc.strerror or exc}") from None
     if not new.is_file():
-        said = done.stdout.strip()
         raise AuthError(
             "no key was made"
             + (f": {said}" if said else "; the password was probably wrong, so try again")

@@ -3,12 +3,15 @@ its account and its password, and :data:`PASSWORD` is the one Kerberos accepts."
 
 from __future__ import annotations
 
+import fcntl
 import io
 import os
+import pty
 import pwd
 import stat
 import subprocess
 import sys
+import termios
 from pathlib import Path
 from typing import Any
 
@@ -139,6 +142,47 @@ def test_a_setup_cancelled_at_the_prompt_changes_nothing(
     code, _, err = _auth("setup")
     assert code == 1 and "cancelled" in err
     assert saved() is None and os.listdir(kerberos_directory()) == []
+
+
+def test_ctrl_c_at_the_prompt_leaves_the_terminal_as_it_was(system: Path) -> None:
+    """The program that asks turned its echo off, and is given the time to turn it on again: it
+    was killed at once, and what the person typed from then on was not shown."""
+    (system / keys.MAKER).write_text(
+        f"#!{sys.executable}\n"
+        "import sys, termios, time\n"
+        "before = termios.tcgetattr(0)\n"
+        "quiet = termios.tcgetattr(0)\n"
+        "quiet[3] &= ~termios.ECHO\n"
+        "termios.tcsetattr(0, termios.TCSANOW, quiet)\n"
+        "try:\n"
+        "    print('Password:', file=sys.stderr, flush=True)\n"
+        "    time.sleep(30)\n"
+        "except KeyboardInterrupt:\n"
+        "    time.sleep(0.1)  # a busy machine\n"
+        "    termios.tcsetattr(0, termios.TCSANOW, before)\n"
+    )
+    ours, theirs = pty.openpty()
+    child = os.fork()
+    if child == 0:  # pragma: no cover - another process
+        os.setsid()
+        fcntl.ioctl(theirs, termios.TIOCSCTTY, 0)
+        for descriptor in (0, 1, 2):
+            os.dup2(theirs, descriptor)
+        status = 99
+        try:
+            status = main(["auth", "setup"], stdout=sys.__stdout__, stderr=os.fdopen(2, "w"))
+        finally:
+            os._exit(status)
+    shown = b""
+    while b"Password:" not in shown:
+        shown += os.read(ours, 4096)
+    assert not termios.tcgetattr(theirs)[3] & termios.ECHO
+    os.write(ours, b"\x03")
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 1
+    assert termios.tcgetattr(theirs)[3] & termios.ECHO
+    os.close(ours)
+    os.close(theirs)
 
 
 def test_a_keytab_there_is_can_be_kept_instead(
@@ -324,7 +368,7 @@ def test_nothing_is_changed_or_removed_in_a_directory_that_is_not_the_user_s_own
     disable, before it was looked at."""
     there = tmp_path / "shared"
     (there / "new-abc").mkdir(parents=True)
-    (there / f"{ACCOUNT}.keytab").write_text("another use's")
+    (there / f"{ACCOUNT}.keytab").write_text("another user's")
     there.chmod(0o755)
     place = kerberos_directory()
     place.parent.mkdir(parents=True)

@@ -265,7 +265,7 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
 
     with os.fdopen(read, encoding="utf-8", errors="replace") as lines:
         for line in filter(str.strip, lines):
-            if line.startswith(_start_kept.STARTED):
+            if not started and line.startswith(_start_kept.STARTED):
                 started = True
                 study.started(int(line.split()[1]))
                 _said_kept(key, err)
