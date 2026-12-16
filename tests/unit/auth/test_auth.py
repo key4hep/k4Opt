@@ -251,12 +251,23 @@ def test_a_keytab_of_several_sites_is_refused(
     assert saved() is None
 
 
+def test_a_keytab_of_a_service_too_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    given = _keytab(tmp_path, account="jdoe@CERN.CH+host/a.cern.ch@CERN.CH")
+    code, _, err = _auth("setup", "--keytab", str(given))
+    assert code == 1 and "more than a person's account (host/a.cern.ch@CERN.CH)" in err
+    assert saved() is None
+
+
+@pytest.mark.parametrize("errors", ["strict", "surrogateescape"])  # the latter: the C locale's
 def test_what_was_done_is_said_where_the_output_takes_ascii_alone(
-    system: Path, tmp_path: Path
+    system: Path, tmp_path: Path, errors: str
 ) -> None:
     """The key was removed, and the command then failed at the mark it says so with."""
     assert _auth("setup", "--keytab", str(_keytab(tmp_path)))[0] == 0
-    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors=errors)
     assert main(["auth", "disable"], stdout=out, stderr=io.StringIO()) == 0
     out.seek(0)
     assert f"? Key of {ACCOUNT} removed" in out.read()
