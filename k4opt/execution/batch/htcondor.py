@@ -506,6 +506,13 @@ class HTCondorJobs:
         submitted meanwhile, are given new ones too. A job is not submitted without (``required``):
         :class:`SchedulerError`; the jobs are looked at all the same, said once, and it is given
         again :data:`CREDENTIAL_RETRY` seconds later."""
+        if not self.settings.credential:
+            return
+        if self._relay is not None:
+            # in a container, which need not see the ticket: the host, which does, says whether
+            # it is due (a new one, or an hour since), at each look as here
+            self._call("credential", {"required": required})
+            return
         now = time.monotonic()
         ticket = _ticket_stamp()
         changed = ticket is not None and ticket != self._credential_of  # a new one, since
@@ -952,7 +959,11 @@ def answer(
         if jobs._python is None:
             return {"error": _NO_BINDINGS}
         try:
-            said = jobs._call(str(op), request)
+            if op == "credential":  # given when due, as the host sees the ticket
+                jobs._given_credential(required=request.get("required") is not False)
+                said = None
+            else:
+                said = jobs._call(str(op), request)
             return {"ok": said, "schedd": jobs._schedd, "python": jobs._python}
         except SchedulerError as exc:  # with the schedd it reached before: a resume's
             return {"failed": str(exc), "schedd": jobs._schedd, "python": jobs._python}

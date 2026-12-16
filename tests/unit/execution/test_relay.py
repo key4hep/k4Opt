@@ -1073,3 +1073,40 @@ def test_a_new_ticket_is_given_to_the_credential_service_within_the_hour(
     cache.write_bytes(b"a new ticket, made by kinit")
     jobs._given_credential(required=True)
     assert asked == ["credential", "credential"]
+
+
+def test_in_a_container_the_host_says_when_a_credential_is_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The container need not see the ticket (no /tmp of the host's): the host does."""
+    from k4opt.execution.batch import htcondor
+
+    cache = tmp_path / "krb5cc"
+    cache.write_bytes(b"a ticket")
+    monkeypatch.setenv("KRB5CCNAME", f"FILE:{cache}")
+    given: list[str] = []
+    monkeypatch.setattr(htcondor.HTCondorJobs, "_call", lambda self, op, request: given.append(op))
+    asked = {
+        "op": "credential",
+        "request": {"required": False},
+        "helper": {"python": None, "timeout": 60},
+    }
+    monkeypatch.setattr(htcondor, "_HELPERS", {})
+    monkeypatch.setattr(htcondor.HTCondorJobs, "__init__", _bare_init(tmp_path))
+    for _ in range(3):
+        assert htcondor.answer(asked, {None}, tmp_path)["ok"] is None
+    assert given == ["credential"]  # once: the same ticket, within the hour
+    cache.write_bytes(b"a new ticket, made by kinit")
+    htcondor.answer(asked, {None}, tmp_path)
+    assert given == ["credential", "credential"]
+
+
+def _bare_init(directory: Path) -> Any:
+    from k4opt.execution.batch import htcondor
+
+    real = htcondor.HTCondorJobs.__init__
+
+    def init(self: Any, settings: Any, name: Any = None, *, here: bool = False) -> None:
+        real(self, htcondor.HTCondorSettings(directory, python=sys.executable), name, here=True)
+
+    return init
