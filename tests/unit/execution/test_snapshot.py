@@ -16,6 +16,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -395,7 +396,9 @@ def test_a_home_on_a_disk_of_this_machine_is_replaced_by_one_the_jobs_have(
     monkeypatch.setenv("KEY4HEP_STACK", "/cvmfs/key4hep/setup.sh")
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
     monkeypatch.setattr(
-        _placement.pwd, "getpwuid", lambda uid: type("P", (), {"pw_name": "someone"})
+        _placement.pwd,
+        "getpwuid",
+        lambda uid: SimpleNamespace(pw_name="someone", pw_dir="/home/someone"),
     )
     monkeypatch.setattr(_placement, "HOMES", (str(tmp_path / "afs" / "{initial}" / "{user}"),))
     made = _placement.settled(Profile("condor", "htcondor"), unreachable=seen(tmp_path / "home"))
