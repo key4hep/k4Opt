@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -163,6 +164,46 @@ def test_the_lines_that_could_not_be_read_are_kept(tmp_path: Path) -> None:
 def test_a_short_call_strace_pads_to_its_column_is_read(tmp_path: Path, line: str) -> None:
     # strace starts what a call returned at column 40, padding a short call with spaces
     assert footprint(traces(tmp_path / "raw", STARTED, line), "files", []).complete
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'openat(AT_FDCWD</work>, "/etc/hosts", O_RDONLY) = ?',
+        'openat(AT_FDCWD</work>, "/etc/hosts", O_RDONLY) = ? <unavailable>',
+        'openat(AT_FDCWD</work>, "/etc/hosts", O_RDONLY <detached ...>',
+        'stat("/etc/hosts",  <unfinished ...>)   = ?',
+        'stat("/etc/hosts", )                    = ? <unavailable>',
+        'newfstatat(AT_FDCWD</work>, "/etc/hosts",  <detached ...>',
+        "???()                                   = ?",
+    ],
+)
+def test_a_call_a_thread_was_killed_in_as_the_program_ended_is_no_input(
+    tmp_path: Path, line: str
+) -> None:
+    raw = traces(tmp_path / "raw", STARTED)
+    found = footprint(traces(raw, line, name="t.2"), "files", [])
+    assert found.complete and "/etc/hosts" not in {*found.read, *found.missing, *found.found}
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # it went on: what strace could not read is not the end of it
+        ("???()                                   = ?", 'stat("/etc/hosts", {st_mode=0}) = 0'),
+        ('openat(AT_FDCWD</work>, "/x", O_RDONLY <detached ...>', failed("/y")),
+        # these may have done something, answered or not
+        ('openat(AT_FDCWD</work>, "/x", O_WRONLY|O_CREAT|O_TRUNC, 0666 <detached ...>',),
+        ('rename("/a", "/b" <detached ...>',),
+        ("connect(3<socket:[1]>, {sa_family=AF_INET, sin_port=htons(80)} <detached ...>",),
+        ('execve("/usr/bin/cat", ["cat"], 0x7ffc /* 1 var */ <detached ...>',),
+    ],
+)
+def test_a_call_that_may_have_done_something_is_still_not_read(
+    tmp_path: Path, lines: tuple[str, ...]
+) -> None:
+    raw = traces(tmp_path / "raw", STARTED)
+    assert not footprint(traces(raw, *lines, name="t.2"), "files", []).complete
 
 
 def test_a_relative_lookup_is_where_its_process_was(tmp_path: Path) -> None:
@@ -1055,6 +1096,29 @@ def test_a_real_run_is_observed_with_its_children(tmp_path: Path) -> None:
     assert str(work / "made") not in found.read  # its own
     assert any(path.endswith("/cat") for path in found.ran)  # a child's program
     assert run.stdout.read_text() == "x"  # the program's own output, as ever
+
+
+@strace
+def test_a_run_that_ends_while_its_threads_look_at_files_is_observed_completely(
+    tmp_path: Path,
+) -> None:
+    code = (
+        "import os, threading, time\n"
+        "def look():\n"
+        "    while True:\n"
+        "        os.stat('/etc/passwd')\n"
+        "for _ in range(4):\n"
+        "    threading.Thread(target=look, daemon=True).start()\n"
+        "time.sleep(0.05)\n"
+        "os._exit(0)\n"
+    )
+    for number in range(10):  # where the end finds each thread is chance
+        work = tmp_path / str(number)
+        work.mkdir()
+        run = program.run(sys.executable, ["-c", code], workdir=work, logs=LOGS, observe="files")
+        assert run.error is None and run.trace is not None
+        found = footprint(run.trace, "files", [work])
+        assert found.complete, found.unreadable
 
 
 @strace

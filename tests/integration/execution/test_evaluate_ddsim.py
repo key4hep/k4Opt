@@ -28,6 +28,7 @@ from k4opt.execution import EvaluationSession, Rejected
 from k4opt.problem import load_problem, parse_problem
 from k4opt.record import CheckedRecord
 from k4opt.software import Software
+from k4opt.software.observe import load
 from tests.support.common import scientific
 from tests.support.evaluators import CELL_COUNT
 from tests.support.geometry import CLD_COMPACT
@@ -394,6 +395,12 @@ def test_pi0_example_gives_the_same_record_with_four_workers(
     print(f"pi0 example: {one['elapsed_seconds']:.1f} s inline, ", end="")
     print(f"{four['elapsed_seconds']:.1f} s with four")
     assert four["environment"]["observed"]["execution"] == {"backend": "process", "workers": 4}
+    for run in (one, four):  # said by the lines it could not read, not by a record that differs
+        for sample in run["samples"].values():
+            footprint = load(
+                Path(run["run_dir"]) / sample["stages"]["simulation"]["logs"]["footprint"]
+            )
+            assert footprint.complete, footprint.unreadable
     # ROOT writes the same events a few bytes apart (its files carry when and where they were
     # written), so the outputs' sizes and hashes differ; everything else, the stages' signatures
     # included, is the same
