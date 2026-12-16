@@ -145,9 +145,8 @@ def placed(
         # a study may run longer than a ticket lasts: renewed while this process runs (in a
         # container, by the host, where the ticket is)
         if not _where.container():
-            _placement.keep_credentials(
-                lambda message: print(f"k4opt: warning: {message}", file=err)
-            )
+            needed = _placement.needs_ticket(profile, [study, given])
+            _placement.keep_credentials(steps.warn_amid if needed else None)
         if _placement.LOCAL in launch:  # a batch study resumed on this machine, as it was started
             local: Workers = launch[_placement.LOCAL]["workers"]
             return local
@@ -162,8 +161,8 @@ def placed(
         profile = profile_named(args.on)
     # the options that do not fit the profile: said before a container or Key4hep is started
     if not profile.batch:
-        for given, name in ((runtime, "--runtime"), (memory, "--memory")):
-            if given is not None:
+        for value, name in ((runtime, "--runtime"), (memory, "--memory")):
+            if value is not None:
                 raise ProfileError(
                     f"{name} is for a batch profile; {profile.name!r} runs on this machine"
                 )
@@ -172,15 +171,19 @@ def placed(
         raise ProfileError(
             f"--workers is for this machine; {profile.name!r} runs batch jobs (--jobs)"
         )
+    ticket = _placement.needs_ticket(profile, [study, given])
+    if entered is None and ticket:  # once: not by the k4opt this one starts
+        _placement.said_ticket(steps, profile)
     if entered is None and profile.entered:
         _enter(profile, args, err)  # returns only for a resume that runs on its own recipe
     if not profile.batch:
         if getattr(args, "resume", False) and getattr(args, "output", None) is not None:
             _resume_here(args, workers, err, steps)  # returns only for a study started here
         _relay.claim()  # runs the study here, started again no more: its tasks get no relay
+        if ticket and not _where.container():  # in one, the host renews it
+            _placement.keep_credentials(steps.warn_amid)
         return workers
-    if steps.live:  # what k4opt says, apart from the command it was given
-        print(file=err)
+    steps.apart()  # what k4opt says, from the command it was given
     capacity = args.jobs or profile.jobs
     if capacity is None:
         raise ProfileError(

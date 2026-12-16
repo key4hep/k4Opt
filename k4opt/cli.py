@@ -8,6 +8,8 @@ in its own ``cli`` module (``k4opt geometry ...``, ``k4opt evaluate``). Exit cod
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import sys
 from collections.abc import Sequence
 from typing import TextIO
@@ -61,11 +63,25 @@ def shadowing_install() -> str | None:
     )
 
 
+def _writable(stream: TextIO) -> None:
+    """Have ``stream`` write a character that it cannot (a mark in ASCII, a file name that is no
+    text) as a ``?``, where it would end the command instead, after what that did."""
+    if not isinstance(stream, io.TextIOWrapper):
+        return
+    try:
+        "\u2714\udcff".encode(stream.encoding, stream.errors or "strict")
+    except UnicodeEncodeError:
+        with contextlib.suppress(OSError, ValueError):  # as it is, then
+            stream.reconfigure(errors="replace")
+
+
 def main(
     argv: Sequence[str] | None = None, *, stdout: TextIO | None = None, stderr: TextIO | None = None
 ) -> int:
     out = stdout or sys.stdout
     err = stderr or sys.stderr
+    for stream in (out, err):
+        _writable(stream)
     args = build_parser().parse_args(argv)
     # as it was given: what a command that starts itself again elsewhere runs again
     args.argv = list(sys.argv[1:] if argv is None else argv)

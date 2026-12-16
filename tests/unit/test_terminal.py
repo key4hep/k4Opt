@@ -116,18 +116,52 @@ def test_a_path_in_an_error_is_never_cut_at_a_hyphen(monkeypatch: pytest.MonkeyP
     assert not any(line.rstrip().endswith("-") for line in shown.splitlines())
 
 
-def test_a_warning_with_a_command_sets_the_command_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_warning_with_a_command_is_a_block_of_its_own() -> None:
+    said = "The study stops when you log out\nTo keep it running, use tmux:\ntmux new -s study"
     stream = Terminal()
-    Steps(stream).warn("This stops when you log out. To keep it running:\ntmux new -s study")
-    assert screen(stream.getvalue()) == [
-        "  ! This stops when you log out. To keep it running:",
+    steps = Steps(stream, clock=lambda: 0.0)
+    steps.apart()
+    steps.warn(said)
+    steps.apart()
+    steps.warn(said)
+    steps("copying")
+    block = [
+        "",
+        "  ! The study stops when you log out",
+        "    To keep it running, use tmux:",
         "      tmux new -s study",
     ]
+    shown = re.sub(r"\x1b\[[0-9;]*[mK]|\r", "", stream.getvalue()).split("\n")
+    assert shown == [*block, *block, "", "  … copying"]  # one blank line around each
     piped = io.StringIO()
-    Steps(piped).warn("This stops when you log out. To keep it running:\ntmux new -s study")
+    Steps(piped).apart()
+    Steps(piped).warn(said)
     assert piped.getvalue() == (
-        "k4opt: warning: This stops when you log out. To keep it running: tmux new -s study\n"
+        "k4opt: warning: The study stops when you log out. To keep it running, use tmux: "
+        "tmux new -s study\n"
     )
+
+
+def test_kinit_is_a_command_to_type_like_k4opt_s() -> None:
+    shown = error_text("No ticket\nGet one, then start k4opt again:\nkinit", Terminal())
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", shown)
+    assert "\n    Get one, then start k4opt again:\n      kinit\n" in plain
+
+
+def test_what_is_the_matter_is_wrapped_below_its_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("k4opt.terminal.width", lambda stream: 50)
+    stream = Terminal()
+    Steps(stream).warn("The study stops when your Kerberos ticket ends: 17 Dec 09:00\nRun:\nkinit")
+    plain = re.sub(r"\x1b\[[0-9;]*[mK]|\r", "", stream.getvalue())
+    assert "\n  ! The study stops when your Kerberos ticket\n    ends: 17 Dec 09:00\n" in plain
+
+
+def test_a_command_to_copy_is_never_wrapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "60")
+    stream = Terminal()
+    command = "loginctl enable-linger && systemd-run --scope --user tmux -L k4opt new -A -s study"
+    Steps(stream).warn(f"It stops\nTo keep it running:\n{command}")
+    assert command in stream.getvalue()
 
 
 def test_a_deeply_indented_line_of_an_error_is_still_said(monkeypatch: pytest.MonkeyPatch) -> None:

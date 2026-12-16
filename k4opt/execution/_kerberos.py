@@ -289,16 +289,17 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
     raise RunError(
         f"Kerberos makes no ticket with the key of {key.principal}: "
         f"{said[-1] if said else f'k5start ended with status {code}'}\n"
-        "If your password changed, run k4opt auth setup"
+        "If your password changed, run:\nk4opt auth setup"
     )
 
 
 def _said_kept(key: Key, err: TextIO) -> None:
     style = Style(color(err))
     if interactive(err):
-        shown = "  " + style.cyan("Kerberos".ljust(11)) + f"{key.principal}, renewed automatically"
+        shown = f"  {style.green('✔')} Kerberos ticket of {style.bold(key.principal)}"
+        shown += style.gray(", renewed automatically")
     else:
-        shown = f"k4opt: Kerberos: {key.principal}, renewed automatically"
+        shown = f"k4opt: Kerberos ticket of {key.principal}, renewed automatically"
     _shown(shown, err)
 
 

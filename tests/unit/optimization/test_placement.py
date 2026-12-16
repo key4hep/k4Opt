@@ -830,9 +830,19 @@ def test_a_shell_that_cannot_submit_is_told_so_before_anything_is_asked(
     monkeypatch.setattr(_placement, "_no_ticket", lambda: True)
     with pytest.raises(RunError) as raised:
         _placement.check_submitter(str(broken))
-    assert "HTCondor cannot be used from here" in str(raised.value)
-    assert "Unauthorized 401" in str(raised.value) and "run kinit" in str(raised.value)
-    assert "no HTCondor bindings" not in str(raised.value)
+    assert "no valid Kerberos ticket, which HTCondor, EOS and AFS need" in str(raised.value)
+    assert "Unauthorized" not in str(raised.value)  # what it meant is said in its place
+    monkeypatch.setattr(_placement, "offered", lambda: True)
+    with pytest.raises(RunError, match=r"run once:\nk4opt auth setup$") as raised:
+        _placement.check_submitter(str(broken))
+    assert "kinit" not in str(raised.value)
+    # what is no matter of the ticket is said, whether there is one or not
+    unlinked = tmp_path / "unlinked-python"
+    unlinked.write_text("#!/bin/sh\necho 'ImportError: libcondor_utils.so' >&2\nexit 1\n")
+    unlinked.chmod(0o755)
+    with pytest.raises(RunError, match=r"from here: ImportError: libcondor_utils\.so\n") as raised:
+        _placement.check_submitter(str(unlinked))
+    assert "no valid Kerberos ticket, which HTCondor may need" in str(raised.value)
     monkeypatch.setattr(_placement, "_no_ticket", lambda: False)
     with pytest.raises(RunError, match="Unauthorized 401") as raised:
         _placement.check_submitter(str(broken))

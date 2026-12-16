@@ -19,7 +19,7 @@ from k4opt.optimization._show import _summary, render_results, render_trial
 from k4opt.problem.plan import Kind, TaskId
 from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
 from k4opt.software.readiness import Check, Requirement
-from k4opt.terminal import STEP_WIDTH, Style
+from k4opt.terminal import STEP_WIDTH, Steps, Style
 from tests.support.evaluators import TRADE_OFF
 from tests.support.studies import after_outline, recorded_parts, write_study
 from tests.unit.optimization.conftest import RADIUS, problem_document
@@ -80,6 +80,20 @@ def progress(
 ) -> Progress:
     out = out if out is not None else Terminal()
     return Progress(trials, out, out, bar=True, color=color, interval=3600, clock=clock)
+
+
+@pytest.mark.parametrize("more", ["", "\nTo go on, run:\nk4opt auth setup"], ids=["line", "block"])
+def test_a_warning_while_a_study_runs_is_not_drawn_over_by_the_bar(more: str) -> None:
+    """It is said by a thread that knows of no bar, whose second line the cursor is on."""
+    out = Terminal()
+    shown = Progress(2, out, out, bar=True, color=False, interval=3600, clock=Clock())
+    shown.status("opening the study: its problem")  # a second line below the bar
+    assert shown._drawn == 2
+    Steps(out).warn_amid(f"The study stops when your Kerberos ticket ends{more}")
+    shown._draw()
+    said = "\n".join(screen(out.getvalue()))
+    assert "! The study stops when your Kerberos ticket ends" in said
+    assert "k4opt auth setup" in said or not more
 
 
 def test_a_trial_is_one_line_and_its_values_are_shown_to_6_significant_digits() -> None:

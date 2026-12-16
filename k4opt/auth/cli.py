@@ -17,7 +17,7 @@ from typing import TextIO
 from k4opt.auth import key as keys
 from k4opt.auth.errors import AuthError
 from k4opt.credentials import kerberos_directory
-from k4opt.terminal import homed, is_tty
+from k4opt.terminal import Style, color, homed, is_tty
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -56,28 +56,32 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def cmd_setup(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    where = homed(str(kerberos_directory()))
     if args.keytab is None:
         if not is_tty(err):
             raise AuthError("setup asks for your password: run it in a terminal")
         keys.prepared(making=True)
-        print(
-            "\n  Studies can keep their Kerberos ticket valid for as long as they run.\n"
-            f"  CERN's {keys.MAKER} asks for your password and makes a key from it, kept in\n"
-            f"  {where}, readable by you alone. Ctrl-C to cancel.\n",
-            file=err,
-            flush=True,
+        style = Style(color(err))
+        where = homed(str(kerberos_directory()))
+        rows = (
+            ("asks for", f"your CERN password, once {style.gray(f'(through {keys.MAKER})')}"),
+            ("keeps", f"a key made from it {style.gray(f'(in {where}, readable by you alone)')}"),
         )
+        print(f"\n  {style.bold('Keep your Kerberos ticket valid while studies run')}", file=err)
+        for label, text in rows:
+            print(f"    {style.cyan(f'{label:<10}')}{text}", file=err)
+        print(f"    {style.gray('Ctrl-C to cancel')}\n", file=err, flush=True)
     try:
         key = keys.made(None if args.keytab is None else Path(args.keytab).expanduser())
     except KeyboardInterrupt:
         print("\nk4opt: cancelled; nothing was changed", file=err)
         return 1
-    print(
-        f"Done: a ticket for {key.principal} was made with the key.\n"
-        "Your studies now renew it by themselves. Run this again when your password changes;\n"
-        "k4opt auth disable removes the key.",
-        file=out,
+    _done(
+        out,
+        f"Key set up for {key.principal}",
+        "Every study now renews its Kerberos ticket by itself.",
+        ("k4opt auth setup", "again, when your password changes"),
+        ("k4opt auth status", "to check the key"),
+        ("k4opt auth disable", "to remove it"),
     )
     return 0
 
@@ -85,7 +89,10 @@ def cmd_setup(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def cmd_status(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     key = keys.saved()
     if key is None:
-        print("No key is set up: studies use your own Kerberos ticket (k4opt auth setup)", file=out)
+        style = Style(color(out))
+        print(f"\n  {style.yellow('!')} {style.bold('No key is set up')}", file=out)
+        print(f"    {style.gray('Studies stop when your Kerberos ticket ends.')}\n", file=out)
+        print(f"    {_command(style, 'k4opt auth setup', 'to have it renewed')}\n", file=out)
         return 0
     exposed = key.exposed()
     if exposed is not None:
@@ -94,12 +101,12 @@ def cmd_status(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if refused is not None:
         raise AuthError(
             f"Kerberos makes no ticket with the key of {key.principal}: {refused}\n"
-            "If your password changed, run k4opt auth setup"
+            "If your password changed, run:\nk4opt auth setup"
         )
-    print(
-        f"Studies renew the Kerberos ticket of {key.principal} by themselves\n"
-        f"({homed(str(key.path))}, which Kerberos accepts)",
-        file=out,
+    _done(
+        out,
+        f"{key.principal}: Kerberos accepts the key",
+        "Every study renews its Kerberos ticket by itself.",
     )
     return 0
 
@@ -109,9 +116,25 @@ def cmd_disable(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if key is None:
         print("No key is set up", file=out)
         return 0
-    print(
-        f"The key of {key.principal} is removed. Studies under way go on until their ticket ends,\n"
-        "within about a day; new ones use your own ticket.",
-        file=out,
+    _done(
+        out,
+        f"Key of {key.principal} removed",
+        "Studies under way go on until their ticket ends, within about a day.",
     )
     return 0
+
+
+def _done(out: TextIO, what: str, meaning: str, *commands: tuple[str, str]) -> None:
+    """Say ``what`` was done, what it means for the person, and the ``commands`` that go on from
+    there, each with what it is for."""
+    style = Style(color(out))
+    print(f"\n  {style.green('✔')} {style.bold(what)}\n    {style.gray(meaning)}", file=out)
+    if commands:
+        print(file=out)
+    for command, purpose in commands:
+        print(f"    {_command(style, command, purpose)}", file=out)
+    print(file=out)
+
+
+def _command(style: Style, command: str, purpose: str) -> str:
+    return f"{style.cyan(f'{command:<20}')}{style.gray(purpose)}"

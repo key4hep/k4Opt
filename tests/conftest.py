@@ -26,3 +26,4 @@ def no_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(_kerberos, "keep", lambda args, err: None)
     monkeypatch.setattr(_placement, "offered", lambda: False)
+    monkeypatch.setattr(_placement, "needs_ticket", lambda profile, paths: False)

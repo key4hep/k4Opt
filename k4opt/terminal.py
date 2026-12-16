@@ -129,6 +129,7 @@ class Steps:
         self.clock = clock
         self._step: str | None = None
         self._began = 0.0
+        self._blank = False  # whether the last line written is a blank one
 
     def __call__(self, message: str) -> None:
         step, _, detail = printable(message).partition(": ")
@@ -141,22 +142,43 @@ class Steps:
         self._draw(step, detail)
 
     def warn(self, message: str) -> None:
-        """Say ``message`` as a warning, above the step under way; a line after its first (a
-        command to type) is set apart below it."""
+        """Say ``message`` as a warning, above the step under way. One of three lines is a block
+        of its own: what is the matter, in a few words, what to do about it, and the command that
+        does it, to be copied."""
+        first, *rest = [printable(line.strip()) for line in homed(message).split("\n")]
         if not self.live:
-            said = " ".join(part.strip() for part in message.split("\n"))
-            print(f"k4opt: warning: {printable(said)}", file=self.stream, flush=True)
+            said = f"{first}. {' '.join(rest)}" if rest else first
+            print(f"k4opt: warning: {said}", file=self.stream, flush=True)
             return
         self.stream.write("\r\x1b[2K")
-        first, *rest = homed(message).split("\n")
-        lines = _wrapped(printable(first), max((width(self.stream) or 100) - 6, 40))
-        # what to type stands apart from what it is for
-        lines += [f"  {self.style.cyan(printable(line.strip()))}" for line in rest]
-        print(
-            f"  {self.style.bold(self.style.yellow('!'))} " + "\n    ".join(lines), file=self.stream
-        )
+        mark = f"  {self.style.bold(self.style.yellow('!'))} "
+        most = max((width(self.stream) or 100) - 6, 40)
+        if rest:
+            *todo, command = rest
+            self.apart()
+            lines = [self.style.bold(part) for part in _wrapped(first, most)]
+            lines += [self.style.gray(part) for line in todo for part in _wrapped(line, most)]
+            lines += [f"  {self.style.cyan(command)}"]  # never wrapped: it is copied
+        else:
+            lines = _wrapped(first, most)
+        print(mark + "\n    ".join(lines), file=self.stream)
+        self._blank = False
+        if rest:
+            self.apart()
         if self._step is not None:
             self._draw(self._step, "")
+
+    def warn_amid(self, message: str) -> None:
+        """:meth:`warn` of what comes up while a study runs: a blank line after it, as the progress
+        bar, drawn on the lines above the cursor, would be drawn over the warning."""
+        self.warn(message)
+        self.apart()
+
+    def apart(self) -> None:
+        """Leave one blank line before what is said next, however often this is asked for."""
+        if self.live and not self._blank:
+            print(file=self.stream)
+            self._blank = True
 
     def done(self, ok: bool = True) -> None:
         """Mark the step under way done, or failed."""
@@ -180,6 +202,7 @@ class Steps:
         if detail:
             painted += f"  {self.style.gray(detail)}"
         self.stream.write(f"\r\x1b[2K{painted}")
+        self._blank = False
         self.stream.flush()
 
 
@@ -197,6 +220,10 @@ def error_text(message: str, stream: TextIO) -> str:
     if rest:
         lines.append("")
     for line in rest:
+        # what to type, to be copied: never wrapped
+        if line.startswith("k4opt ") or line == "kinit":
+            lines.append(f"      {style.cyan(line)}")
+            continue
         indent = len(line) - len(line.lstrip())
         wrapped = _wrapped(line.strip(), max(most - indent, 20)) or [""]
         lines += [f"    {' ' * indent}{part}" for part in wrapped]

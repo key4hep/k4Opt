@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
 from k4opt.execution import _placement
-from k4opt.execution._placement import profile_of, writable
+from k4opt.execution._placement import jobs_directory, profile_directory, profile_of, writable
 from k4opt.execution._snapshot import PAYLOAD_MARKER
 from k4opt.execution._supervise import supervise
 from k4opt.execution.batch import _relay, htcondor, slurm
@@ -418,7 +418,9 @@ def enter(
             "  " + style.cyan("container".ljust(11)) + homed(shown),
             "  " + style.cyan("software".ljust(11)) + what,
         ]
-        print("\n".join(lines) + "\n", file=err)
+        print("\n".join(lines), file=err)
+        steps = Steps(err)
+        steps.apart()
         needed: list[Path | str] = [directory, CHECK, cwd]
         if study is not None:
             needed.append(study[0])
@@ -433,7 +435,6 @@ def enter(
             needed += [path for path in kept if path.exists()]
         elif profile.software is not None:
             needed += [profile.software.script, payload()]
-        steps = Steps(err)
         if relayed:  # what concerns this machine and the person, said here: not in a container
             written: list[Path | None] = []
             written += [profile_of(recorded).directory] if recorded is not None else []
@@ -457,7 +458,7 @@ def enter(
             copied = None if ticket is None else _copied(ticket)
             given = [] if ticket is None else [ticket.directory]
             if check_container(profile.name, container, needed, given, copied):
-                if ticket_needed(profile, needed):  # without it otherwise
+                if _placement.on_eos_or_afs(profile, needed):  # without it otherwise
                     raise RunError(
                         f"the container of profile {profile.name!r} does not see this machine's "
                         "/tmp, where k4opt gives it your Kerberos ticket, which EOS and AFS need: "
@@ -493,7 +494,9 @@ def enter(
             os.execv(command[0], command)
         # a study may run longer than a ticket lasts: renewed here, where it is, and copied
         # anew for the container as it is (Ticket)
-        _placement.keep_credentials(lambda message: print(f"k4opt: warning: {message}", file=err))
+        paths = [getattr(args, "study", None), getattr(args, "output", None)]
+        known = _placement.needs_ticket(profile, paths)
+        _placement.keep_credentials(Steps(err).warn_amid if known else None)
         if not relayed:
             command = entry_command(
                 entry, container, recipe, directory, cwd, argv, what, ticket=copied
@@ -535,17 +538,9 @@ def _copied(ticket: Ticket) -> Path:
     except OSError as exc:
         ticket.removed()
         raise RunError(
-            f"your Kerberos ticket ({ticket.source}) cannot be read ({exc.strerror}): run "
-            "kinit, then start k4opt again"
+            f"your Kerberos ticket ({ticket.source}) cannot be read: {exc.strerror}; log in again, "
+            "then start k4opt again"
         ) from exc
-
-
-def ticket_needed(profile: Profile, needed: Sequence[Path | str]) -> bool:
-    """Whether the k4opt in the container needs the user's Kerberos ticket: where what it is
-    ``needed`` to see, or the directory of its jobs (the one settled in the container unless the
-    profile names it), is on EOS or AFS."""
-    reached = [*needed, *([jobs_directory(profile)] if profile.batch else [])]
-    return any(str(path).startswith(("/eos/", "/afs/")) for path in reached if path is not None)
 
 
 RELAYED = ("slurm", "htcondor")
@@ -660,29 +655,6 @@ def reached(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str]:
             f"{unrelayed} yet: run without a container, or on Slurm or HTCondor"
         )
     return systems
-
-
-def jobs_directory(profile: Profile) -> Path | None:
-    """Where a batch profile keeps what its jobs are given: its own, or the one that would be
-    settled for it here (in the shared home), if there is one."""
-    named = profile_directory(profile)
-    if named is not None:
-        return named
-    from k4opt.execution.batch._mounts import local_paths
-
-    try:
-        home, _ = _placement.shared_home(local_paths)
-    except ProfileError:
-        return None
-    found = profile.scheduler.defaults(home).get("directory")
-    return None if found is None else Path(found)
-
-
-def profile_directory(profile: Profile) -> Path | None:
-    """Where a batch profile keeps what its jobs are given, if it says (else it is settled in the
-    container, from the home seen there)."""
-    named = (profile.settings or {}).get("directory")
-    return None if named is None else Path(named)
 
 
 def commands_of(profile: Profile, left: Sequence[Mapping[str, str]]) -> set[str | None]:

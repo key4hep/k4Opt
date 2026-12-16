@@ -3,11 +3,13 @@ its account and its password, and :data:`PASSWORD` is the one Kerberos accepts."
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import io
 import os
 import pty
 import pwd
+import re
 import stat
 import subprocess
 import sys
@@ -86,7 +88,7 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _auth(*words: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), Terminal()
     code = main(["auth", *words], stdout=out, stderr=err)
-    said = err.getvalue().replace("\x1b[0m", "").replace("\x1b[1m", "")
+    said = re.sub(r"\x1b\[[0-9;]*m", "", err.getvalue())
     return code, out.getvalue(), " ".join(said.split())  # as it is wrapped or not
 
 
@@ -99,15 +101,15 @@ def _keytab(tmp_path: Path, password: str = PASSWORD, account: str = ACCOUNT) ->
 def test_setup_keeps_a_key_that_the_user_alone_can_read(system: Path) -> None:
     assert saved() is None
     code, out, err = _auth("setup")
-    assert code == 0 and f"a ticket for {ACCOUNT} was made" in out
-    assert "asks for your password" in err and "Ctrl-C to cancel" in err
+    assert code == 0 and f"Key set up for {ACCOUNT}" in out
+    assert "your CERN password" in err and "Ctrl-C to cancel" in err
     key = saved()
     assert key == Key(ACCOUNT, kerberos_directory() / f"{ACCOUNT}.keytab")
     assert stat.S_IMODE(key.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(kerberos_directory().stat().st_mode) == 0o700
     assert os.listdir(kerberos_directory()) == [key.path.name]  # nothing else is left of it
     code, out, _ = _auth("status")
-    assert code == 0 and ACCOUNT in out and "Kerberos accepts" in out
+    assert code == 0 and f"{ACCOUNT}: Kerberos accepts the key" in out
 
 
 @pytest.mark.parametrize(
@@ -203,7 +205,9 @@ def test_a_keytab_there_is_can_be_kept_instead(
     assert os.listdir(kerberos_directory()) == ["service@CERN.CH.keytab"]
 
 
-@pytest.mark.parametrize("content", ["", "host/lxplus.cern.ch@CERN.CH:x", "-x@CERN.CH:x"])
+@pytest.mark.parametrize(
+    "content", ["", "host/a@CERN.CH:x", "-x@CERN.CH:x", "host/a@CERN.CH+host/b@ELSE.ORG:x"]
+)
 def test_a_file_that_is_no_person_s_keytab_is_refused(
     system: Path, tmp_path: Path, content: str
 ) -> None:
@@ -215,10 +219,82 @@ def test_a_file_that_is_no_person_s_keytab_is_refused(
     assert code == 1 and "cannot be read" in err
 
 
-def test_a_keytab_of_several_accounts_is_refused(system: Path, tmp_path: Path) -> None:
-    given = _keytab(tmp_path, account=f"{ACCOUNT}+service@CERN.CH")
+def test_a_keytab_that_names_the_account_twice_is_the_login_s(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CERN's does: the login, and the long name. It was refused as one of several accounts."""
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    maker = system / keys.MAKER
+    maker.write_text(maker.read_text().replace("jdoe@CERN.CH:", "jane.doe@CERN.CH+jdoe@CERN.CH:"))
+    k5start = system / "k5start"  # a key of both names makes a ticket for the one asked for
+    k5start.write_text(k5start.read_text().replace("== account", "in account.split('+')"))
+    code, out, _ = _auth("setup")
+    assert code == 0 and f"Key set up for {ACCOUNT}" in out
+    key = saved()
+    assert key is not None and key.principal == ACCOUNT
+    assert _auth("status")[0] == 0
+
+
+def test_a_keytab_of_several_other_accounts_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    given = _keytab(tmp_path, account="a@CERN.CH+service@CERN.CH")
     code, _, err = _auth("setup", "--keytab", str(given))
-    assert code == 1 and f"several accounts ({ACCOUNT}, service@CERN.CH)" in err
+    assert code == 1 and "several accounts, none of them yours (a@CERN.CH, service@CERN.CH)" in err
+    assert saved() is None
+
+
+@pytest.mark.parametrize("other", ["jdoe@ANOTHER.ORG", "else@ANOTHER.ORG", "host/a@ANOTHER.ORG"])
+def test_a_keytab_of_several_sites_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    """All of it would be kept: what is of another site is no other name of the account."""
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    given = _keytab(tmp_path, account=f"jdoe@CERN.CH+{other}")
+    code, _, err = _auth("setup", "--keytab", str(given))
+    assert code == 1 and "accounts of several sites" in err and other in err
+    assert saved() is None
+
+
+@pytest.mark.parametrize(
+    ("number", "afs", "hint"),
+    [(errno.EACCES, True, True), (errno.EDQUOT, True, False), (errno.EACCES, False, False)],
+)
+def test_a_new_login_is_advised_only_where_afs_denied_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int, afs: bool, hint: bool
+) -> None:
+    def mkdir(*args: Any, **more: Any) -> None:
+        raise OSError(number, os.strerror(number))
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    monkeypatch.setattr(keys, "_on_afs", lambda path: afs)
+    with pytest.raises(AuthError, match="cannot be made") as raised:
+        keys._private(tmp_path / "kerberos")
+    assert os.strerror(number) in str(raised.value)
+    assert ("log in again" in str(raised.value)) == hint
+
+
+def test_a_keytab_of_a_service_too_is_refused(
+    system: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "_user", lambda: "jdoe")
+    given = _keytab(tmp_path, account="jdoe@CERN.CH+host/a.cern.ch@CERN.CH")
+    code, _, err = _auth("setup", "--keytab", str(given))
+    assert code == 1 and "more than a person's account (host/a.cern.ch@CERN.CH)" in err
+    assert saved() is None
+
+
+@pytest.mark.parametrize("errors", ["strict", "surrogateescape"])  # the latter: the C locale's
+def test_what_was_done_is_said_where_the_output_takes_ascii_alone(
+    system: Path, tmp_path: Path, errors: str
+) -> None:
+    """The key was removed, and the command then failed at the mark it says so with."""
+    assert _auth("setup", "--keytab", str(_keytab(tmp_path)))[0] == 0
+    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors=errors)
+    assert main(["auth", "disable"], stdout=out, stderr=io.StringIO()) == 0
+    out.seek(0)
+    assert f"? Key of {ACCOUNT} removed" in out.read()
     assert saved() is None
 
 
@@ -254,7 +330,7 @@ def test_status_says_why_a_key_makes_no_ticket(
     assert _auth("setup")[0] == 0
     monkeypatch.setenv("FAKE_PASSWORD", "changed since")
     code, _, err = _auth("status")
-    assert code == 1 and "Preauthentication failed" in err and "run k4opt auth setup" in err
+    assert code == 1 and "Preauthentication failed" in err and "run: k4opt auth setup" in err
 
 
 def test_a_key_that_cannot_be_looked_at_is_neither_none_nor_removed(

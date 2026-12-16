@@ -222,8 +222,10 @@ def _asked(new: Path) -> None:
 
 
 def _principal(keytab: Path) -> str:
-    """The account ``keytab`` is the key of: a person's, and no other's with it, which would be
-    kept, unseen, under that one's name."""
+    """The account ``keytab`` is the key of. One may be there under several names: CERN's holds
+    the login and the long one (``jdoe``, ``jane.doe``), so the login of who runs this is
+    taken. Of several others none is guessed, and one that holds accounts of several sites, or a
+    service's too, is refused: those are no names of one account, and all of it would be kept."""
     try:
         done = subprocess.run(
             ["klist", "-k", str(keytab)],
@@ -236,12 +238,28 @@ def _principal(keytab: Path) -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AuthError(f"klist, which reads a key, does not run: {exc}") from None
     rows = [line.split() for line in done.stdout.splitlines()]
-    found = sorted({row[1] for row in rows if len(row) == 2 and row[0].isdigit()})
-    if len(found) > 1:
-        raise AuthError(f"that keytab is of several accounts ({', '.join(found)}): give your own")
-    if not found or not _PRINCIPAL.fullmatch(found[0]):
+    names = {row[1] for row in rows if len(row) == 2 and row[0].isdigit()}
+    found = sorted(name for name in names if _PRINCIPAL.fullmatch(name))
+    if not found:
         raise AuthError("that file is no keytab of a person's account")
-    return found[0]
+    own = [name for name in found if name.partition("@")[0] == _user()]
+    if len({name.partition("@")[2] for name in names}) > 1:
+        raise AuthError(
+            f"that keytab holds accounts of several sites ({', '.join(sorted(names))}): give one "
+            "of a single site"
+        )
+    if len(found) < len(names):
+        services = ", ".join(sorted(names.difference(found)))
+        raise AuthError(
+            f"that keytab holds more than a person's account ({services}): give one of your "
+            "account alone"
+        )
+    if own or len(found) == 1:
+        return (own or found)[0]
+    raise AuthError(
+        f"that keytab is of several accounts, none of them yours ({', '.join(found)}): give one of "
+        "a single account"
+    )
 
 
 # --- the user's alone
@@ -258,7 +276,9 @@ def _private(place: Path) -> Path:
         _own(place)  # first: what a link leads to is never changed
         os.chmod(place, 0o700)
     except OSError as exc:
-        raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}") from None
+        denied = isinstance(exc, PermissionError) and _on_afs(place)  # not a full quota
+        hint = " (on AFS, log in again, or run kinit and then aklog)" if denied else ""
+        raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}{hint}") from None
     if _on_afs(place):
         _fs("setacl", "-dir", str(place), "-clear", "-acl", _user(), "all")
     why, _ = _readers(place, directory=True)
