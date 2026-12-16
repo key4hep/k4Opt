@@ -164,7 +164,12 @@ class _Study:
     """The command ``k5start`` (``keeper``) runs, as this process, which the person started, stops
     it: by a signal that came to this process alone, once. One sent to their process group reached
     the command too. ``k5start``, in that group, has it blocked, and so pending, which says which
-    it was."""
+    it was: from then on, one sent to this process alone is not passed on either, as the command
+    is stopping already.
+
+    An interrupt is passed on as ``SIGTERM``: to k4opt it is the same request, and where the
+    command is the host of a container, that one takes any ``SIGINT`` for a terminal's, which the
+    container got as well (:mod:`k4opt.execution._supervise`)."""
 
     def __init__(self) -> None:
         self.keeper: subprocess.Popen[bytes] | None = None
@@ -197,7 +202,8 @@ class _Study:
     def _send(self, signum: int) -> None:
         if self.process is not None:
             with contextlib.suppress(ProcessLookupError):
-                signal.pidfd_send_signal(self.process, signum)
+                passed = signal.SIGTERM if signum == signal.SIGINT else signum
+                signal.pidfd_send_signal(self.process, passed)
 
 
 def _pending(pid: int, signum: int) -> bool:

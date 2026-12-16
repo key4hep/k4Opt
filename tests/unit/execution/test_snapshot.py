@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pwd
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1191,6 +1192,37 @@ def test_the_account_s_credentials_are_never_copied_for_a_job(
     if git:
         subprocess.run(["git", "init", "-q", str(root)], check=True)
     assert sorted(_snapshot.workspace_files(root)) == sorted(kept)
+
+
+@pytest.mark.parametrize("git", [False, True], ids=["walked", "git"])
+def test_a_key_stays_behind_where_k4opt_is_not_told_where_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: bool
+) -> None:
+    """The copy is made by a k4opt that entered its profile's software, through the launcher,
+    which passes on no ``XDG_CONFIG_HOME``: the key in a workspace was copied again."""
+    root = tmp_path / "work"
+    place = root / "settings" / "k4opt" / "kerberos"
+    (place / "new-abc").mkdir(parents=True)
+    for path in (place / "jdoe@CERN.CH.keytab", place / "new-abc" / "new.keytab"):
+        path.write_text("x")
+    (root / "study.yaml").write_text("x")
+    if git:
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "settings"))
+    source = str(Path(k4opt.__file__).resolve().parents[1])
+    lines = [f"export PYTHONPATH={shlex.quote(os.pathsep.join([source, *filter(None, sys.path)]))}"]
+    if libraries := os.environ.get("LD_LIBRARY_PATH"):  # a stack's Python may need them
+        lines.append(f"export LD_LIBRARY_PATH={shlex.quote(libraries)}")
+    code = (
+        "import json, os, sys; from pathlib import Path; from k4opt.execution import _snapshot; "
+        "print(json.dumps([os.environ.get('XDG_CONFIG_HOME'), "
+        "sorted(_snapshot.workspace_files(Path(sys.argv[1])))]))"
+    )
+    recipe = Recipe(tuple(lines)).write(tmp_path)
+    command = launcher(recipe, tmp_path, [sys.executable, "-c", code, str(root)])
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.splitlines()[-1]) == [None, ["study.yaml"]]
 
 
 def test_a_home_reached_through_a_link_keeps_its_credentials_too(

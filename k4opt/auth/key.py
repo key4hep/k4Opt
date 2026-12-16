@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from k4opt.auth.errors import AuthError
-from k4opt.credentials import kerberos_directory
+from k4opt.credentials import KEYTAB, kerberos_directory
 from k4opt.terminal import homed
 
 MAKER = "cern-get-keytab"
@@ -93,8 +93,8 @@ def saved() -> Key | None:
             f"{exc.strerror or exc} (on AFS, run kinit and then aklog)"
         ) from None
     for name in names:
-        principal, dot, kind = name.rpartition(".")
-        if dot and kind == "keytab" and _PRINCIPAL.fullmatch(principal):
+        principal = name.removesuffix(KEYTAB)
+        if principal != name and _PRINCIPAL.fullmatch(principal):
             return Key(principal, kerberos_directory() / name)
     return None
 
@@ -163,9 +163,9 @@ def made(keytab: Path | None = None) -> Key:
         refused = key.refused()
         if refused is not None:
             raise AuthError(f"Kerberos makes no ticket with the new key: {refused}")
-        kept = Key(key.principal, place / f"{key.principal}.keytab")
+        kept = Key(key.principal, place / f"{key.principal}{KEYTAB}")
         os.replace(new, kept.path)
-    for other in place.glob("*.keytab"):
+    for other in place.glob(f"*{KEYTAB}"):
         if other != kept.path:
             other.unlink()
     return kept
@@ -189,7 +189,7 @@ def removed() -> Key | None:
 def _scratch(place: Path) -> Iterator[Path]:
     """A name in ``place`` for a key being made, gone afterwards unless it was renamed."""
     with tempfile.TemporaryDirectory(dir=place, prefix="new-") as scratch:
-        yield Path(scratch) / "key"
+        yield Path(scratch) / f"new{KEYTAB}"  # never copied with a workspace
 
 
 def _asked(new: Path) -> None:
