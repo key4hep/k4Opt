@@ -213,10 +213,7 @@ def placed(
         raise RunError("; ".join(unseen))
     _placement.writable(directory)
     if not _where.container() and _placement.ends_with_logout():
-        steps.warn(
-            "This stops when you log out. To keep it running, start it inside tmux:\n"
-            "systemd-run --scope --user tmux new -s study"
-        )
+        steps.warn(_placement.LOGOUT)
     unreachable = _unreachable(profile)
     copy: _placement.Copied | None
     if recorded is not None and before is not None:  # what the jobs run as then; where, as now

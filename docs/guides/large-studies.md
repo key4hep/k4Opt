@@ -79,6 +79,7 @@ On lxplus, run long studies inside `tmux`, started through `systemd-run` so that
 logout (a `tmux` started on its own is ended with your session):
 
 ```bash
+loginctl enable-linger    # once: what you start may outlive your login
 systemd-run --scope --user tmux new -s my-study
 ```
 

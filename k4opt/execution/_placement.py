@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, NamedTuple, TextIO
 
 from k4opt.execution import _snapshot
 from k4opt.execution.batch import kinds
@@ -493,13 +493,14 @@ def keep_credentials(
 ) -> threading.Thread | None:
     """Renew, every ``every`` seconds while this process runs, the Kerberos ticket (as long as it
     may be renewed) and the AFS token made from it, so that a study that runs longer than a
-    ticket lasts goes on; ``warn`` is told once a day before the ticket can no longer be. Nothing
-    where there is no valid ticket to renew (none is used there)."""
+    ticket lasts goes on; ``warn`` is told of each ticket once when it ends: a day before it can
+    no longer be renewed, and at once of one that cannot be renewed at all (the usual one after
+    ``ssh``). Nothing where there is no valid ticket to renew (none is used there)."""
     if kerberos() is not True:
         return None
 
     def renew() -> None:
-        warned = False
+        warned: float | None = None  # when the ticket last warned of ends
         first = True
         while True:
             if not first:  # at once first: a ticket with less than ``every`` left is renewed
@@ -507,22 +508,39 @@ def keep_credentials(
             first = False
             _run(["kinit", "-R"])
             _run(["aklog"])
-            left = _seconds_left()
-            if left is not None and left < 86400 and not warned:
-                warned = True
-                warn(
-                    "your Kerberos ticket can be renewed only until "
-                    f"{time.strftime('%d %b %H:%M', time.localtime(time.time() + left))}: run "
-                    "kinit on this machine before then, or the study stops"
-                )
+            ends = _ticket_end()
+            if ends is None or (ends.renewable and ends.at - time.time() >= 86400):
+                continue
+            if warned is not None and abs(ends.at - warned) < 3600:
+                continue
+            warned = ends.at
+            when = time.strftime("%d %b %H:%M", time.localtime(ends.at))
+            said = (
+                f"can be renewed only until {when}"
+                if ends.renewable
+                else f"ends {when} and cannot be renewed"
+            )
+            warn(
+                f"your Kerberos ticket {said}: run kinit on this machine before then, or the "
+                "study stops"
+            )
 
     thread = threading.Thread(target=renew, name="k4opt-credentials", daemon=True)
     thread.start()
     return thread
 
 
-def _seconds_left() -> float | None:
-    """Seconds until the Kerberos ticket can no longer be renewed, if ``klist`` says."""
+class TicketEnd(NamedTuple):
+    """When the Kerberos ticket ends for good (seconds since the epoch): until when it may be
+    renewed, if it is ``renewable``, else when it expires."""
+
+    at: float
+    renewable: bool
+
+
+def _ticket_end() -> TicketEnd | None:
+    """When the user's ticket ends, if ``klist`` says: that of the ticket the others are made
+    from (``krbtgt/``), whatever is listed of the others."""
     try:
         done = subprocess.run(
             ["klist"],
@@ -534,24 +552,59 @@ def _seconds_left() -> float | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
+    expires = renews = None
+    granting = False  # whether the line is of the ticket the others are made from
     for line in done.stdout.splitlines():
-        if "renew until" in line:
-            text = line.split("renew until", 1)[1].strip()
-            for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
-                try:
-                    return time.mktime(time.strptime(text, form)) - time.time()
-                except ValueError:
-                    continue
+        words = line.split()
+        if len(words) >= 5 and "@" in words[4]:  # a ticket: from, until, what it is for
+            granting = words[4].startswith("krbtgt/") and expires is None
+            if granting:
+                expires = _klist_time(f"{words[2]} {words[3]}")
+        elif granting and "renew until" in line:
+            renews = _klist_time(line.split("renew until", 1)[1])
+    if renews is not None:
+        return TicketEnd(renews, True)
+    return None if expires is None else TicketEnd(expires, False)
+
+
+def _klist_time(text: str) -> float | None:
+    """The time ``klist`` writes as ``text`` (what may follow it, the ticket's flags, aside)."""
+    said = " ".join(text.split(",")[0].split())
+    for form in ("%m/%d/%Y %H:%M:%S", "%m/%d/%y %H:%M:%S"):
+        try:
+            return time.mktime(time.strptime(said, form))
+        except ValueError:
+            continue
     return None
 
 
+LOGOUT = (
+    "This stops when you log out. To keep it running, start it inside a tmux that outlives your "
+    "login:\nloginctl enable-linger && systemd-run --scope --user tmux new -s study"
+)
+"""What is said to a person whose command :func:`ends_with_logout`."""
+
+LINGER = Path("/var/lib/systemd/linger")
+"""Where systemd keeps, as a file of their name each, the users whose processes outlive their
+last login (``loginctl enable-linger``)."""
+
+
 def ends_with_logout() -> bool:
-    """Whether this process belongs to a login session that ends its processes when the person
-    logs out (systemd: ``KillUserProcesses``), as a command started in a plain terminal or a
-    plain ``tmux`` does."""
+    """Whether this process ends as the person logs out: it belongs to a login session that ends
+    its processes then (systemd: ``KillUserProcesses``), as a command started in a plain
+    terminal or a plain ``tmux`` does, or to the person's own systemd (``systemd-run --user``),
+    which ends with their last login unless they linger (:data:`LINGER`)."""
     try:
         cgroup = Path("/proc/self/cgroup").read_text(encoding="utf-8")
     except OSError:
+        return False
+    if f"/user@{os.getuid()}.service/" in cgroup:
+        try:
+            os.stat(LINGER / pwd.getpwuid(os.getuid()).pw_name)
+        except FileNotFoundError:
+            return True
+        except (OSError, KeyError):  # not known
+            return False
         return False
     if "/session-" not in cgroup:
         return False
