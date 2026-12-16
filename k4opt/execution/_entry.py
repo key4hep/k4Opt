@@ -442,10 +442,7 @@ def enter(
                 afs=any(str(path).startswith("/afs/") for path in written if path is not None)
             )
             if _placement.ends_with_logout():
-                steps.warn(
-                    "This stops when you log out. To keep it running, start it inside tmux:\n"
-                    "systemd-run --scope --user tmux new -s study"
-                )
+                steps.warn(_placement.LOGOUT)
         if relayed and profile.batch:  # before anything else: its commands answer here
             steps(f"checking {profile.scheduler.title} here")
             try:

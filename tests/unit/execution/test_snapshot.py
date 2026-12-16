@@ -7,10 +7,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -898,7 +900,8 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     # while a study runs: renewed every few hours, and told a day before it can no longer be
     ran.clear()
     told: list[str] = []
-    monkeypatch.setattr(_placement, "_seconds_left", lambda: 3600.0)
+    ending = _placement.TicketEnd(time.time() + 3600, True)
+    monkeypatch.setattr(_placement, "_ticket_end", lambda: ending)
     rounds, done = [0], threading.Event()
 
     def sleep(seconds: float) -> None:
@@ -913,6 +916,84 @@ def test_credentials_are_made_where_no_password_is_needed_and_asked_for_where_on
     assert ran[0] == ["klist", "-s"]  # a valid ticket is there to renew
     assert ran[1:5] == [["kinit", "-R"], ["aklog"], ["kinit", "-R"], ["aklog"]]
     assert len(told) == 1 and "run kinit on this machine before then" in told[0]  # once
+    assert "can be renewed only until" in told[0]
+
+
+def _warned(monkeypatch: pytest.MonkeyPatch, ends: list[_placement.TicketEnd | None]) -> list[str]:
+    """What is said of tickets that end as ``ends`` says, one at each renewal."""
+    told: list[str] = []
+    left, done = list(ends), threading.Event()
+
+    def ending() -> _placement.TicketEnd | None:
+        return left.pop(0)
+
+    def sleep(seconds: float) -> None:
+        if not left:
+            done.set()
+            threading.Event().wait()  # for good (a daemon thread)
+
+    monkeypatch.setattr(_placement, "_run", lambda command: 0)
+    monkeypatch.setattr(_placement, "_ticket_end", ending)
+    monkeypatch.setattr(_placement.time, "sleep", sleep)
+    _placement.keep_credentials(told.append, every=0.0)
+    assert done.wait(10)
+    return told
+
+
+def test_a_ticket_that_cannot_be_renewed_is_said_at_once_with_its_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the one ssh brings: valid for a day, and nothing was said before the study stopped
+    at = time.time() + 24.5 * 3600
+    brought = _placement.TicketEnd(at, False)
+    told = _warned(monkeypatch, [brought, brought])
+    when = time.strftime("%d %b %H:%M", time.localtime(at))
+    assert told == [
+        f"your Kerberos ticket ends {when} and cannot be renewed: run kinit on this machine "
+        "before then, or the study stops"
+    ]
+
+
+def test_each_ticket_is_warned_of_once_and_one_that_lasts_never(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = time.time()
+    lasting = _placement.TicketEnd(now + 5 * 86400, True)
+    ends = [
+        lasting,
+        None,  # klist did not say
+        _placement.TicketEnd(now + 3600, False),
+        lasting,  # kinit
+        _placement.TicketEnd(now + 80000, False),  # another login's
+        _placement.TicketEnd(now + 80000, False),
+    ]
+    assert len(_warned(monkeypatch, ends)) == 2
+
+
+@pytest.mark.parametrize(
+    ("listed", "end", "renewable"),
+    [
+        ("\trenew until 12/21/2026 08:00:00\n", "12/21/2026 08:00:00", True),
+        ("\trenew until 12/21/26 08:00:00, Flags: FRIA\n", "12/21/2026 08:00:00", True),
+        ("", "12/17/2026 09:00:00", False),
+    ],
+)
+def test_when_a_ticket_ends_is_that_of_the_one_the_others_are_made_from(
+    monkeypatch: pytest.MonkeyPatch, listed: str, end: str, renewable: bool
+) -> None:
+    said = (
+        "Ticket cache: FILE:/tmp/krb5cc\nDefault principal: jdoe@CERN.CH\n\n"
+        "Valid starting       Expires              Service principal\n"
+        f"12/16/2026 08:00:00  12/17/2026 09:00:00  krbtgt/CERN.CH@CERN.CH\n{listed}"
+        "12/16/2026 08:01:00  12/16/2026 19:00:00  afs@CERN.CH\n"
+        "\trenew until 12/20/2026 08:00:00\n"  # another's: says nothing of it
+    )
+    done = subprocess.CompletedProcess(["klist"], 0, stdout=said, stderr="")
+    monkeypatch.setattr(_placement.subprocess, "run", lambda *a, **k: done)
+    at = time.mktime(time.strptime(end, "%m/%d/%Y %H:%M:%S"))
+    assert _placement._ticket_end() == _placement.TicketEnd(at, renewable)
+    done.stdout = "klist: No credentials cache found\n"
+    assert _placement._ticket_end() is None
 
 
 def test_a_command_that_ends_with_the_login_is_told(
@@ -933,8 +1014,19 @@ def test_a_command_that_ends_with_the_login_is_told(
     conf.write_text("[Login]\nKillUserProcesses=no\n")
     assert not _placement.ends_with_logout()
     conf.write_text("KillUserProcesses=yes\n")
-    cgroup.write_text("0::/user.slice/user-1.slice/user@1.service/app.slice/run-u7.scope\n")
-    assert not _placement.ends_with_logout()  # started through systemd-run: it outlives a logout
+    # started through systemd-run: it outlives a logout only for a user who lingers
+    linger = tmp_path / "linger"
+    monkeypatch.setattr(_placement, "LINGER", linger)
+    cgroup.write_text(f"0::/user.slice/user@{os.getuid()}.service/app.slice/run-u7.scope\n")
+    assert _placement.ends_with_logout()
+    assert "loginctl enable-linger" in _placement.LOGOUT
+    assert "tmux -L" in _placement.LOGOUT  # never a session of a tmux that ends with the login
+    linger.mkdir()
+    assert _placement.ends_with_logout()
+    (linger / pwd.getpwuid(os.getuid()).pw_name).touch()
+    assert not _placement.ends_with_logout()
+    cgroup.write_text("0::/system.slice/slurmstepd.scope/job_1\n")  # a job: no login to end
+    assert not _placement.ends_with_logout()
 
 
 def test_copied_packages_are_kept_as_the_distributions_they_are_not_file_by_file(
@@ -1016,8 +1108,6 @@ def test_a_private_file_is_never_readable_by_others_while_it_is_copied(
 def test_an_expired_afs_token_is_none_and_credentials_are_renewed_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time as time_
-
     listed = "User's (AFS ID 12345) tokens for afs@cern.ch [Expires Dec 13 10:00]\n"
     expired = "User's (AFS ID 12345) tokens for afs@cern.ch [>> Expired <<]\n"
     for said, has in ((listed, True), (expired, False), ("--End of list--\n", False)):
@@ -1027,12 +1117,12 @@ def test_an_expired_afs_token_is_none_and_credentials_are_renewed_at_once(
     # a ticket with less left than the time between two renewals: renewed at once, not after it
     ran: list[list[str]] = []
     monkeypatch.setattr(_placement, "_run", lambda command: ran.append(command) or 0)
-    monkeypatch.setattr(_placement, "_seconds_left", lambda: None)
+    monkeypatch.setattr(_placement, "_ticket_end", lambda: None)
     _placement.keep_credentials(lambda message: None, every=3600.0)
     for _ in range(100):
         if ["kinit", "-R"] in ran:
             break
-        time_.sleep(0.01)
+        time.sleep(0.01)
     assert ["kinit", "-R"] in ran and ["aklog"] in ran
 
 
