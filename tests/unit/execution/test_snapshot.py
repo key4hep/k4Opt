@@ -1185,7 +1185,8 @@ def test_the_account_s_credentials_are_never_copied_for_a_job(
         monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     kept = ["study.yaml", f"{config.relative_to(root)}/k4opt/profiles.yaml"]
     secret = [config / "k4opt" / "kerberos" / "jdoe@CERN.CH.keytab"]
-    secret += [home / ".ssh" / "id_rsa", home / ".netrc"]
+    secret += [home / ".ssh" / "id_rsa", home / ".netrc", home / ".globus" / "userkey.pem"]
+    secret += [config / "k4opt" / "kerberos" / "left-behind"]
     for path in [*(root / name for name in kept), *secret]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x")

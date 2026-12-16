@@ -34,9 +34,10 @@ open(cache, "w").write("a ticket")
 """
 
 KLIST = """\
-account = open(sys.argv[-1]).read().partition(":")[0]
+accounts = open(sys.argv[-1]).read().partition(":")[0]
 print(f"Keytab name: FILE:{sys.argv[-1]}\\nKVNO Principal\\n---- ---------")
-print(f"   1 {account}\\n   1 {account}") if "@" in account else None
+for account in accounts.split("+"):
+    print(f"   1 {account}\\n   1 {account}") if "@" in account else None
 """
 
 # as CERN's does: it may fail after it made the key, and says nothing of a wrong password
@@ -158,7 +159,7 @@ def test_a_keytab_there_is_can_be_kept_instead(
     assert os.listdir(kerberos_directory()) == ["service@CERN.CH.keytab"]
 
 
-@pytest.mark.parametrize("content", ["", "host/lxplus.cern.ch@CERN.CH:x"])
+@pytest.mark.parametrize("content", ["", "host/lxplus.cern.ch@CERN.CH:x", "-x@CERN.CH:x"])
 def test_a_file_that_is_no_person_s_keytab_is_refused(
     system: Path, tmp_path: Path, content: str
 ) -> None:
@@ -168,6 +169,24 @@ def test_a_file_that_is_no_person_s_keytab_is_refused(
     assert code == 1 and "no keytab of a person's account" in err
     code, _, err = _auth("setup", "--keytab", str(tmp_path / "not-there"))
     assert code == 1 and "cannot be read" in err
+
+
+def test_a_keytab_of_several_accounts_is_refused(system: Path, tmp_path: Path) -> None:
+    given = _keytab(tmp_path, account=f"{ACCOUNT}+service@CERN.CH")
+    code, _, err = _auth("setup", "--keytab", str(given))
+    assert code == 1 and f"several accounts ({ACCOUNT}, service@CERN.CH)" in err
+    assert saved() is None
+
+
+def test_a_key_that_is_on_eos_since_is_not_used(
+    system: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The home, or the configuration directory, moved there: its modes say nothing."""
+    assert _auth("setup")[0] == 0
+    key = saved()
+    assert key is not None and key.exposed() is None
+    monkeypatch.setattr(keys.os.path, "realpath", lambda path: f"/eos/user/j/jdoe{path}")
+    assert "is on EOS" in (key.exposed() or "")
 
 
 def test_setup_needs_a_terminal_and_k5start(

@@ -156,6 +156,7 @@ _OF_THE_ACCOUNT = (
     ".aws",
     ".kube",
     ".docker",
+    ".globus",
     ".netrc",
     ".pgpass",
     ".git-credentials",
@@ -183,6 +184,7 @@ def of_the_account() -> Callable[[str | os.PathLike[str]], bool]:
     with contextlib.suppress(KeyError):  # an account unknown here, in a container say
         homes.add(pwd.getpwuid(os.getuid()).pw_dir)  # a recipe may set another HOME
     places = [os.path.join(home, name) for home in homes for name in _OF_THE_ACCOUNT]
+    places.append(str(kerberos_directory()))  # with whatever is in it, where it is known
     held = {*map(os.path.abspath, places), *map(os.path.realpath, places)}
     below = tuple(f"{place}{os.sep}" for place in held)
 

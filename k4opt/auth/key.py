@@ -26,7 +26,8 @@ from k4opt.terminal import homed
 MAKER = "cern-get-keytab"
 """CERN's program that asks for an account's password and makes its key."""
 
-_PRINCIPAL = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+")
+# never one that starts as an option of k5start does
+_PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*")
 _TIMEOUT = 60.0  # seconds one of the system's programs may take
 
 
@@ -42,7 +43,7 @@ class Key:
         to do; ``None`` if they cannot have. Only looked at: made private now, it may have been
         read before."""
         for path in (self.path.parent, self.path):
-            why, known = _readers(path)
+            why, known = _readers(path, directory=path != self.path)
             if why is not None:
                 todo = (
                     "it may have been read, so change your password, then run k4opt auth setup"
@@ -215,11 +216,13 @@ def _asked(new: Path) -> None:
         raise AuthError(
             "no key was made"
             + (f": {said}" if said else "; the password was probably wrong, so try again")
+            + (f" ({MAKER} takes none with a ' in it)" if not said else "")
         )
 
 
 def _principal(keytab: Path) -> str:
-    """The account ``keytab`` is the key of."""
+    """The account ``keytab`` is the key of: a person's, and no other's with it, which would be
+    kept, unseen, under that one's name."""
     try:
         done = subprocess.run(
             ["klist", "-k", str(keytab)],
@@ -231,11 +234,13 @@ def _principal(keytab: Path) -> str:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AuthError(f"klist, which reads a key, does not run: {exc}") from None
-    for line in done.stdout.splitlines():
-        words = line.split()
-        if len(words) == 2 and words[0].isdigit() and _PRINCIPAL.fullmatch(words[1]):
-            return words[1]
-    raise AuthError("that file is no keytab of a person's account")
+    rows = [line.split() for line in done.stdout.splitlines()]
+    found = sorted({row[1] for row in rows if len(row) == 2 and row[0].isdigit()})
+    if len(found) > 1:
+        raise AuthError(f"that keytab is of several accounts ({', '.join(found)}): give your own")
+    if not found or not _PRINCIPAL.fullmatch(found[0]):
+        raise AuthError("that file is no keytab of a person's account")
+    return found[0]
 
 
 # --- the user's alone
@@ -255,7 +260,7 @@ def _private(place: Path) -> Path:
         raise AuthError(f"{shown} cannot be made: {exc.strerror or exc}") from None
     if _on_afs(place):
         _fs("setacl", "-dir", str(place), "-clear", "-acl", _user(), "all")
-    why, _ = _readers(place)
+    why, _ = _readers(place, directory=True)
     if why is not None:
         raise AuthError(f"a key cannot be kept safely: {why}")
     return place
@@ -272,21 +277,23 @@ def _own(place: Path) -> None:
         )
 
 
-def _readers(path: Path) -> tuple[str | None, bool]:
-    """Why others than the user may read ``path``, a key or the directory of one, ``None`` if they
-    cannot; and whether that is known, or could not be looked at."""
+def _readers(path: Path, *, directory: bool) -> tuple[str | None, bool]:
+    """Why others than the user may read ``path``, a key or the ``directory`` of one, ``None`` if
+    they cannot; and whether that is known, or could not be looked at."""
     shown = homed(str(path))
     try:
         found = os.lstat(path)
     except OSError as exc:
         return f"{shown} cannot be looked at: {exc.strerror or exc}", False
-    if not (stat.S_ISDIR(found.st_mode) or stat.S_ISREG(found.st_mode)):
-        return f"{shown} is a link, or no file", True
+    if not (stat.S_ISDIR if directory else stat.S_ISREG)(found.st_mode):
+        return f"{shown} is a link, or no {'directory' if directory else 'file'}", True
+    if os.path.realpath(path).startswith("/eos/"):  # whatever its modes say
+        return f"{shown} is on EOS, where others may read it", True
     if found.st_uid != os.getuid():
         return f"{shown} is not yours", True
     if not _on_afs(path):
         return (f"others may read {shown}" if found.st_mode & 0o077 else None), True
-    if not stat.S_ISDIR(found.st_mode):
+    if not directory:
         return None, True  # modes protect nothing on AFS: the access list of its directory does
     granted = []
     for line in _fs("listacl", str(path)).splitlines():

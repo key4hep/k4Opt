@@ -242,11 +242,12 @@ def test_an_outage_is_said_once_and_an_afs_complaint_does_not_hide_it(
     started: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     down = "k5start: error getting credentials: Cannot contact any KDC"
-    monkeypatch.setenv("FAKE_COMPLAINS", json.dumps(["aklog: no tokens", down, down, down]))
+    monkeypatch.setenv("FAKE_COMPLAINS", json.dumps(["", "aklog: no tokens", down, down, down]))
     code, shown, _ = _ran(started)
     assert code == 7
     assert shown.count("could not be renewed") == 1 and "Cannot contact any KDC" in shown
     assert shown.count("no new AFS token (aklog: no tokens)") == 1
+    assert shown.count("no new AFS token") == 1  # an empty line says nothing
 
 
 def test_another_outage_is_said_again(monkeypatch: pytest.MonkeyPatch, started: Path) -> None:
@@ -362,6 +363,38 @@ def test_a_study_never_runs_as_another_account_than_the_shell_s(
     monkeypatch.setattr(_kerberos, "_principal", lambda: "service@CERN.CH")
     with pytest.raises(RunError, match=rf"that of service@CERN\.CH, and studies run as {ACCOUNT}"):
         _kept(monkeypatch)
+
+
+def test_whose_ticket_it_is_is_asked_without_a_stack_s_libraries(
+    started: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: Any
+) -> None:
+    """With them, klist may fail, and a study ran as another account than the shell's."""
+    (tmp_path / "bin" / "klist").write_text(
+        "#!/bin/sh\n"
+        '[ -z "$LD_LIBRARY_PATH" ] || { echo "klist: symbol lookup error" >&2; exit 127; }\n'
+        'echo "Default principal: service@CERN.CH"\n'
+    )
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/cvmfs/stack/lib")
+    assert _kerberos._principal() == "service@CERN.CH"
+    assert capfd.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize(("sent", "passed"), [(signal.SIGINT, []), (signal.SIGTERM, [15])])
+def test_once_k5start_is_gone_its_process_id_is_not_asked(
+    monkeypatch: pytest.MonkeyPatch, sent: int, passed: list[int]
+) -> None:
+    """It may be another process's by then; a terminal's Ctrl-C reached the study already."""
+
+    class Gone:
+        pid, returncode = 1, -9
+
+    study = _kerberos._Study()
+    study.keeper, study.process = Gone(), 0  # type: ignore[assignment]
+    sent_on: list[int] = []
+    monkeypatch.setattr(study, "_send", sent_on.append)
+    monkeypatch.setattr(_kerberos, "_pending", lambda *_: pytest.fail("its id was looked up"))
+    study.stopped(sent, None)
+    assert sent_on == passed
 
 
 def test_the_command_is_run_again_as_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -58,8 +58,8 @@ IN_A_JOB = ("_CONDOR_JOB_AD", "SLURM_JOB_ID")
 and the user's key, which it may see in their home, is never used there."""
 
 ASIDE = ("LD_LIBRARY_PATH", "LD_PRELOAD")
-"""The variables ``k5start`` is started without, and its command with: a software stack's, whose
-Kerberos libraries it would take for the system's."""
+"""The variables ``k5start`` and ``klist`` are started without, and the study with: a software
+stack's, whose Kerberos libraries they would take for the system's."""
 
 OUTAGE = 600.0
 """Seconds without a complaint of ``k5start`` (one a minute while it makes no ticket) after which
@@ -125,20 +125,26 @@ def _command(given: Sequence[str]) -> list[str]:
 
 def _principal() -> str | None:
     """Whose valid ticket the user has, if ``klist`` says."""
-    try:
-        if subprocess.run(["klist", "-s"], timeout=60, check=False).returncode != 0:
-            return None
-        done = subprocess.run(
-            ["klist"],
+    env = {name: value for name, value in os.environ.items() if name not in ASIDE}
+
+    def klist(*options: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["klist", *options],
+            env={**env, "LC_ALL": "C"},
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
-            env={**os.environ, "LC_ALL": "C"},
         )
+
+    try:
+        if klist("-s").returncode != 0:
+            return None
+        said = klist().stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
-    for line in done.stdout.splitlines():
+    for line in said.splitlines():
         if line.startswith("Default principal:"):
             return line.split(":", 1)[1].strip()
     return None
@@ -191,7 +197,10 @@ class _Study:
             self.keeper.kill()
             return
         time.sleep(0.05)  # one sent to the group reaches its processes one after another
-        if not _pending(self.keeper.pid, signum):
+        if self.keeper.returncode is not None:  # gone (killed): no longer there to say which
+            if signum != signal.SIGINT:  # taken for a terminal's, which the command got as well
+                self._send(signum)
+        elif not _pending(self.keeper.pid, signum):
             self._send(signum)
 
     def ended(self) -> None:
@@ -240,8 +249,9 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
     finally:
         os.close(write)
         os.close(errors)
-        for signum in _start_kept.STOPPING:
-            signal.signal(signum, study.stopped)
+        if study.keeper is not None:
+            for signum in _start_kept.STOPPING:
+                signal.signal(signum, study.stopped)
         signal.pthread_sigmask(signal.SIG_SETMASK, before)
     started = False
     said: list[str] = []  # before the command started
@@ -254,7 +264,7 @@ def _run(program: str, key: Key, command: Sequence[str], err: TextIO) -> int:
         last[who] = now
 
     with os.fdopen(read, encoding="utf-8", errors="replace") as lines:
-        for line in lines:
+        for line in filter(str.strip, lines):
             if line.startswith(_start_kept.STARTED):
                 started = True
                 study.started(int(line.split()[1]))
