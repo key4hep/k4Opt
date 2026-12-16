@@ -122,6 +122,7 @@ def krb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, A
     monkeypatch.setenv("KRB5CCNAME", f"FILE:{user}")
     monkeypatch.delenv(_kerberos.SOURCE, raising=False)
     monkeypatch.delenv(_kerberos.KEY, raising=False)
+    monkeypatch.setattr(_kerberos, "_EXPOSED", [False])
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     caches = tmp_path / "tmp" / "k4opt-credentials"
     caches.parent.mkdir()
@@ -675,7 +676,8 @@ def test_a_key_others_may_read_is_not_used(
     _key().chmod(0o644)
     ticket = _kept(krb, terminal=False)
     assert ticket is not None and ticket.key is None
-    assert "others may read" in krb["said"] and "without it" in krb["said"]
+    assert "others may read" in krb["said"] and "Change your password" in krb["said"]
+    assert not _key().exists()
 
 
 def test_a_kinit_that_renews_for_longer_is_taken_though_it_expires_as_late(
@@ -722,7 +724,8 @@ def test_a_key_given_to_the_k4opt_a_study_becomes_is_checked_where_it_is(
     _key().unlink()  # only the one it was given is there
     ticket = _kept(krb, ask=False, again=True)
     assert ticket.key is None
-    assert "k4opt does not use the key of your password kept there" in krb["said"]
+    assert "k4opt removed the key of your password kept there" in krb["said"]
+    assert not moved.exists()  # never trusted again
 
 
 def test_a_new_ticket_klist_could_not_read_at_once_is_looked_at_again(
@@ -904,4 +907,59 @@ def test_a_key_on_afs_that_cannot_be_read_without_a_ticket_is_said_and_not_asked
     monkeypatch.setattr(Path, "stat", refused)
     asked = _typed(monkeypatch)
     _kept(krb)
-    assert asked == [] and "Run kinit once, then the same command again" in krb["said"]
+    assert asked == [] and "the key k4opt keeps of your password cannot be read" in krb["said"]
+
+
+def test_a_key_others_could_read_is_removed_and_no_password_is_asked_in_that_study(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At a terminal too: the directory as it was found, the key gone, nothing asked."""
+    _typed(monkeypatch, PASSWORD)
+    _kept(krb)
+    _kerberos.keys().chmod(0o755)
+    asked = _typed(monkeypatch)
+    ticket = _kept(krb)  # at a terminal
+    assert asked == [] and ticket.key is None and not _key().exists()
+    assert stat.S_IMODE(_kerberos.keys().stat().st_mode) == 0o755
+    again = _kept(krb, ask=False, again=True)  # nor trusted by the k4opt it becomes
+    assert again.key is None
+
+
+def test_what_is_taken_of_the_users_ticket_is_the_copy_that_was_looked_at(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replaced as it is read (another principal's): what was looked at is what is taken."""
+    ticket = _kept(krb, terminal=False)
+    held = json.loads(ticket.cache.read_text())
+    krb["user"].write_text(json.dumps({**_ticket(), "expires": time.time() + 200_000}))
+    real = _kerberos._copied
+
+    def replaced(source: Path, cache: Path) -> None:
+        real(source, cache)
+        if cache.name.endswith(".user"):  # it changed just as it was copied
+            cache.write_text(json.dumps(_ticket(principal="other@CERN.CH")))
+
+    monkeypatch.setattr(_kerberos, "_copied", replaced)
+    assert not ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == held
+    assert sorted(path.name for path in krb["caches"].iterdir()) == [ticket.cache.name]
+
+
+def test_a_study_s_ticket_removed_is_made_again_though_the_users_did_not_change(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket = _kept(krb, terminal=False)
+    ticket.cache.unlink()  # a cleaning of /tmp
+    assert ticket.refreshed(now=ticket._made + 60)
+    assert json.loads(ticket.cache.read_text()) == json.loads(krb["user"].read_text())
+
+
+def test_a_ticket_that_cannot_be_copied_is_said_and_used_as_it_is(
+    krb: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(source: Path, cache: Path) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_kerberos, "_copied", full)
+    assert _kept(krb, terminal=False) is None
+    assert "could not be copied (No space left on device)" in krb["said"]
