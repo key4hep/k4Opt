@@ -682,11 +682,12 @@ def helper_logs() -> Path:
     return Path(os.path.expanduser("~/.cache/k4opt/htcondor"))
 
 
-def try_container(command: str) -> str | None:
+def try_container(command: str) -> list[str]:
     """Run k4opt on Key4hep's nightly in the container ``command`` starts, as a study on a profile
     that names it would, and end at once: what ``setup.sh --container`` shows. Raises
     :class:`RunError` or :class:`ProfileError` saying what would keep a study from running; what
-    keeps only batch jobs from running in it (:func:`check_relay`) is returned, to be said."""
+    a study there would do without is returned, to be said: what ``strace`` records
+    (:func:`unobserved`), batch jobs (:func:`check_relay`)."""
     from k4opt.execution._restart import PYTHON
 
     container = resolved_container(container_words(command, "--container"))
@@ -700,11 +701,62 @@ def try_container(command: str) -> str | None:
     )
     if done.returncode != 0:
         raise RunError("Key4hep's nightly cannot run k4opt in that container (see above)")
+    why = unobserved(container, recipe, directory)
+    lacking = [] if why is None else [why]
     try:
         check_relay(container, recipe, directory)
     except RunError as exc:
-        return str(exc)
-    return None
+        lacking.append(str(exc))
+    return lacking
+
+
+IMAGE = "ghcr.io/key4hep/key4hep-images/alma9"
+"""An image that has all a study needs of one: Key4hep's own, which the documentation names."""
+
+OBSERVE_CHECK = (
+    "from k4opt.program import unobservable\n"
+    "why = unobservable('files')\n"
+    "print('k4opt-observed:' + ' '.join((why or '').split()))\n"
+)
+
+
+def unobserved(container: Sequence[str], recipe: Path, directory: Path) -> str | None:
+    """What a study goes without in ``container`` where no ``strace`` there records the files a
+    stage reads (none is installed, or it may not trace: :func:`k4opt.program.unobservable`), for
+    a person; ``None`` only if the check ran there and found that one does. A check that did not
+    run to its end is said as such: it tells neither."""
+    from k4opt.execution._restart import PYTHON
+
+    try:
+        done = subprocess.run(
+            [*container, *launcher(recipe, directory, [PYTHON, "-c", OBSERVE_CHECK])],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=START_WAIT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"{_UNCHECKED}: it did not answer within {START_WAIT / 60:g} min"
+    except OSError as exc:
+        return f"{_UNCHECKED}: {exc}"
+    marked = "k4opt-observed:"  # the recipe may print lines of its own
+    said = [line for line in done.stdout.splitlines() if line.startswith(marked)]
+    if done.returncode != 0 or not said:
+        last = done.stderr.strip().splitlines()[-1:]
+        return f"{_UNCHECKED}: {last[0] if last else f'it ended with status {done.returncode}'}"
+    why = said[-1].removeprefix(marked).strip()
+    if not why:
+        return None
+    return (
+        f"in the container, {why}: other studies cannot reuse the simulations made there, and a "
+        "study whose parameters set values in files needs --observe libraries (or none)"
+        + (f" ({IMAGE} is an image with strace)" if "not installed" in why else "")
+    )
+
+
+_UNCHECKED = "whether strace works in the container could not be checked"
 
 
 RELAY_CHECK = (

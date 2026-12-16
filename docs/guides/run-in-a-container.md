@@ -10,6 +10,24 @@ This works for studies on one machine and for Slurm and HTCondor jobs. The conta
 a command you give: Apptainer (Singularity), Shifter, podman-hpc, or a script of your own that runs
 a program in your container.
 
+## Get an image
+
+Key4hep's AlmaLinux 9 image, `ghcr.io/key4hep/key4hep-images/alma9`, has everything a study needs.
+Fetch it once, with Apptainer:
+
+```bash
+apptainer build el9.sif docker://ghcr.io/key4hep/key4hep-images/alma9:latest
+```
+
+or with Shifter, where the second command prints the image's ID, for the container command below:
+
+```bash
+shifterimg pull docker:ghcr.io/key4hep/key4hep-images/alma9:latest
+shifterimg lookup docker:ghcr.io/key4hep/key4hep-images/alma9:latest
+```
+
+To use another image, see [what it needs](#use-another-image).
+
 ## Set k4opt up on the machine
 
 In your k4Opt checkout, on the machine itself (outside any container):
@@ -19,7 +37,7 @@ source setup.sh --host --container "apptainer exec -B /cvmfs /path/to/el9.sif"
 ```
 
 This needs no Key4hep on the machine. It sets up k4opt for this machine, then sets Key4hep up once
-in the container to check that your container command works and the image has what Key4hep needs,
+in the container to check that your container command works and the image has what a study needs,
 and prints a profile to start from. `--container` is optional: leave it out to only set k4opt up.
 
 In a new shell, run `source setup.sh --host` again. Nothing is downloaded twice.
@@ -43,17 +61,17 @@ the program. Some examples:
 | Runtime | `container:` |
 | --- | --- |
 | Apptainer | `apptainer exec -B /cvmfs /path/to/el9.sif` |
-| Shifter | `shifter --image=IMAGE --module=cvmfs` |
+| Shifter | `shifter --image=id:ID --module=cvmfs` |
 | A script of yours | `/home/me/bin/run-in-el9` |
 
-The container needs:
+With Shifter, give the image by its ID, not its name: Shifter looks a name up each time a container
+starts, and every job starts one.
 
-- **The system libraries Key4hep is built for**: those of CERN's `HEP_OSlibs` package. Many
-  AlmaLinux 9 images lack some of them. k4opt checks before it starts a study, and names the
-  library that is missing.
-- **`strace`**, for k4opt to see which files each stage reads. Without it studies run, with a
-  warning, and other studies cannot reuse their simulations.
-- **`/usr/bin/python3`**, any version from 3.6.
+k4opt runs the command as it is written, without a shell: write paths out (no `$SCRATCH`, no
+`~`).
+
+The container must see:
+
 - **`/cvmfs`**, with `sw-nightlies.hsf.org` and `sft-nightlies.cern.ch` for the nightly builds, or
   `sw.hsf.org` for the stable releases.
 - **The same paths as the machine** for your k4Opt checkout, your workspace and the study's output.
@@ -61,18 +79,17 @@ The container needs:
 - **The machine's `/tmp`**, if the study uses EOS or AFS: k4opt hands your Kerberos ticket over
   there. Apptainer mounts it by default.
 
-An image with all of it can be made from this definition (`apptainer build el9.sif el9.def`):
+### Use another image
 
-```text
-Bootstrap: docker
-From: gitlab-registry.cern.ch/sft/docker/alma9:latest
+An image of your own needs:
 
-%post
-    dnf install -y strace
-```
-
-k4opt runs the command as it is written, without a shell: write paths out (no `$SCRATCH`, no
-`~`).
+- **The system libraries Key4hep is built for**: those of CERN's `HEP_OSlibs` package. Many
+  AlmaLinux 9 images lack some of them. k4opt checks before it starts a study, and names the
+  library that is missing.
+- **`strace`**, for k4opt to see which files each stage reads. Without it, other studies cannot
+  reuse the simulations, and a study whose parameters set values in files needs
+  `--observe libraries` (or `none`): k4opt then cannot tell whether a stage read those files.
+- **`/usr/bin/python3`**, any version from 3.6.
 
 ## Run Slurm jobs in a container
 
@@ -174,4 +191,4 @@ weekday's slot) in the profile, so that the resume sets up the same build.
 k4opt records the build of Key4hep, the system inside the container (its release and glibc) and
 every program a stage ran, and refuses to mix them within a study. It does not see what else an
 image tag stands for: an image rebuilt under the same tag with other system libraries looks the
-same to it. Prefer an image that does not change (a `.sif` file, an image by its digest).
+same to it. Prefer an image that does not change (a `.sif` file, an image by its ID or digest).

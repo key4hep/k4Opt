@@ -354,6 +354,12 @@ def _evidence(
     if not isinstance(observed, Mapping):
         said = f"{label} ran its program, and its record does not say what it used"
         return None, (said, said)
+    if observed.get("level") in ("libraries", "none"):
+        said = (
+            f"{label} ran without strace: which files it read was not recorded, so no other study "
+            "can reuse its output"
+        )
+        return observed, (said, said)
     if observed.get("level") != "files" or observed.get("complete") is not True:
         said = f"{label} was not observed completely"
         return observed, (said, said)
