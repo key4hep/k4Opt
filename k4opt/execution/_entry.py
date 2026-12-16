@@ -751,7 +751,7 @@ def unobserved(container: Sequence[str], recipe: Path, directory: Path) -> str |
         return None
     return (
         f"in the container, {why}: other studies cannot reuse the simulations made there, and a "
-        "study whose parameters set values in files runs only with --observe libraries"
+        "study whose parameters set values in files needs --observe libraries (or none)"
         + (f" ({IMAGE} is an image with strace)" if "not installed" in why else "")
     )
 

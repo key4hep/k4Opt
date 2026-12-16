@@ -450,7 +450,7 @@ def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
     none = said("none", None)
     assert none is not None and "strace is not installed" in none and _entry.IMAGE in none
     assert "other studies cannot reuse the simulations" in none
-    assert "runs only with --observe libraries" in none  # refused otherwise: no promise it runs
+    assert "needs --observe libraries (or none)" in none  # refused otherwise: no promise it runs
     forbidden = said("forbidden", "echo not permitted >&2; exit 1")
     assert forbidden is not None and "not permitted" in forbidden and _entry.IMAGE not in forbidden
     # -o FILE is the directory the traces go to
