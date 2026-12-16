@@ -523,6 +523,31 @@ def test_a_study_of_a_local_workspace_is_started_from_a_copy_the_jobs_see(
     assert not output.exists()
 
 
+def test_an_output_and_a_directory_behind_a_link_of_this_machine_are_where_it_leads(
+    unset: Path,
+    restarts: list[tuple[Any, list[str], Path, Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = unset / "shared" / "eos"
+    shared.mkdir(parents=True)
+    (unset / "local" / "link").symlink_to(shared)
+    link = unset / "local" / "link"
+    profiles = unset / "profiles.yaml"
+    mine = {"backend": "htcondor", "jobs": 2, "htcondor": {"directory": str(link / "ops")}}
+    profiles.write_text(
+        yaml.safe_dump({"schema_version": SCHEMA_VERSION, "profiles": {"mine": mine}})
+    )
+    monkeypatch.setenv(PROFILES, str(profiles))
+    study = local_study(unset / "local" / "hub")
+    argv = ["optimize", str(study), "--output", str(link / "scan"), "--on", "mine"]
+    with pytest.raises(RestartedError):
+        run(*argv, "--runtime", "1h", "--memory", "4GB")
+    ((profile, command, _, _),) = restarts
+    assert f"--output={shared / 'scan'}" in command
+    assert profile.settings["directory"] == shared / "ops"
+    assert (shared / ".k4opt" / "snapshots").is_dir()
+
+
 def test_without_a_terminal_the_run_time_is_required_and_nothing_is_copied(
     unset: Path, restarts: list[tuple[Any, list[str], Path, Path]]
 ) -> None:

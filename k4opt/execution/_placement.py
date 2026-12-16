@@ -112,22 +112,35 @@ def local_python() -> list[Path]:
     return found
 
 
+def seen_as(path: Path, unreachable: Unreachable) -> Path:
+    """``path`` (absolute) as the batch system's machines see it: as it is written, or, where only
+    a link on its way lies on a disk of this machine (a site's ``/homes`` that leads to a shared
+    filesystem), where it leads, which needs no link there. As it is written if they see
+    neither."""
+    if not unreachable([path]):
+        return path
+    leads = Path(os.path.realpath(path))
+    return path if unreachable([leads]) else leads
+
+
 def shared_home(unreachable: Unreachable) -> tuple[Path, bool]:
     """The home directory the jobs have, and whether a recipe must say it: this process's, if the
-    batch system's machines see it; otherwise the first there is of the sites' conventions
-    (:data:`HOMES`). Raises :class:`~k4opt.execution.profiles.ProfileError` if none is found."""
-    home = Path(os.path.expanduser("~"))
+    batch system's machines see it (:func:`seen_as`); otherwise the first there is of the sites'
+    conventions (:data:`HOMES`). Raises :class:`~k4opt.execution.profiles.ProfileError` if none
+    is found."""
+    given = Path(os.path.expanduser("~"))
+    home = seen_as(given, unreachable)
     if not unreachable([home]):
-        return home, False
+        return home, home != given
     user = pwd.getpwuid(os.getuid()).pw_name
     for pattern in HOMES:
         candidate = Path(pattern.format(user=user, initial=user[:1]))
         if candidate.is_dir() and not unreachable([candidate]):
             return candidate, True
     raise ProfileError(
-        f"your home directory, {home}, is on a disk of this machine, and k4opt found no home of "
-        "yours on a filesystem the batch system's machines see; say it in a profile "
-        "(environment: [export HOME=...], and the directory of its batch system's section)"
+        f"your home directory, {home}, is on a disk of this machine, which the batch machines do "
+        "not see; start k4opt with a directory of yours that they see as HOME: HOME=/shared/path "
+        "k4opt ... (your profiles are then read from its .config/k4opt/profiles.yaml)"
     )
 
 

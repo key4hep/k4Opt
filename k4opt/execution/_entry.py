@@ -411,6 +411,10 @@ def enter(
     if ticket is not None:
         ticket.prepared()  # seen in the container: checked below
     style = Style(color(err))
+    if container and profile.batch and profile_directory(profile) is None:
+        from k4opt.execution.batch._mounts import local_paths
+
+        _placement.shared_home(local_paths)  # its jobs' files go there: refused before it starts
     if container:
         shown = " ".join(shlex.quote(word) for word in profile.container)
         lines = [

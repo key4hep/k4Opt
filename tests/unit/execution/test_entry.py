@@ -1140,6 +1140,26 @@ def test_eos_unseen_without_the_ticket_in_tmp_is_said_as_tmp_unseen(tmp_path: Pa
         )
 
 
+def test_a_home_the_jobs_would_not_see_is_refused_before_the_container_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution.batch import _mounts
+
+    monkeypatch.setattr(
+        _mounts, "local_paths", lambda paths, mountinfo=None: [f"{path}" for path in paths]
+    )
+    log = tmp_path / "started.log"
+    (runtime,) = _runtime(tmp_path, f'echo started >> {log}; exec "$@"')
+    monkeypatch.setattr(_entry, "recipe_of", lambda profile, recorded: ("true",))
+    profile = Profile(
+        "hpc", "slurm", jobs=1, software=Key4hep("nightly"), container=(str(runtime),)
+    )
+    args = _args(tmp_path / "study.yaml", output=str(tmp_path / "o"))
+    with pytest.raises(ProfileError, match="HOME=/shared/path k4opt"):
+        _entry.enter(profile, args, ["optimize"], io.StringIO(), None, [])
+    assert not log.exists()
+
+
 def test_a_native_htcondor_profile_finds_its_python_before_its_software_is_set_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
