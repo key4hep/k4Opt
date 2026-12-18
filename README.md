@@ -34,6 +34,12 @@ This simulates photons in the CLD calorimeter at two cell sizes and reports how 
 measured photon direction against the number of fired cells: a complete study in about three
 minutes. [Continue with the getting-started guide](https://key4hep.github.io/k4Opt/getting-started/).
 
+To start a study of your own, with a small working example to change:
+
+```bash
+k4opt init my-study
+```
+
 ## Documentation
 
 - [Getting started](https://key4hep.github.io/k4Opt/getting-started/): installation, a first
