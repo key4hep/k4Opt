@@ -200,6 +200,22 @@ def test_runs_without_a_record_are_found_below_a_directory(
     assert len(fake.calls) == made
 
 
+def test_a_stage_file_where_no_run_has_one_makes_no_run_and_hides_none(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    interrupt: Interrupt,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stray = tmp_path / "a" / "b" / "c" / "attempts"
+    interrupt(problem_file, stray / "run")
+    (stray / f"{'a' * 16}.stage.json").write_text("{}")
+    assert run_directories(tmp_path / "a") == [stray / "run"]
+    # nearer the top of the filesystem than a run's could be
+    monkeypatch.setattr(os, "walk", lambda *args, **given: [("/attempts", [], ["x.stage.json"])])
+    assert run_directories(Path("/")) == []
+
+
 def test_a_lost_candidate_is_evaluated_again_without_simulating_again(
     tmp_path: Path,
     problem_file: Path,
@@ -498,6 +514,7 @@ def test_a_study_s_records_are_not_read_as_interrupted_runs(
         assert session.recover({tmp_path / "a": TRIAL}) == 0
 
 
+@pytest.mark.parametrize("observe", ["files", "none"])
 @pytest.mark.parametrize("through", ["itself", "a link"])
 @pytest.mark.parametrize("recorded", [True, False])
 def test_a_stage_of_the_study_is_its_own_though_reuse_names_it_too(
@@ -507,19 +524,21 @@ def test_a_stage_of_the_study_is_its_own_though_reuse_names_it_too(
     interrupt: Interrupt,
     recorded: bool,
     through: str,
+    observe: Observation,
 ) -> None:
     # --reuse of a directory that holds the study --resume goes on with: what it needs of another
-    # study (here, files observed) is not asked of its own stages
+    # study (files observed) is not asked of its own stages, and the record names them as its own,
+    # so that the study can be moved
     run, named = tmp_path / "runs" / "s", tmp_path / "runs"
     if recorded:
-        with EvaluationSession.open(problem_file, [cell_count()], observe="none") as session:
+        with EvaluationSession.open(problem_file, [cell_count()], observe=observe) as session:
             evaluated(session, run)
     else:
-        interrupt(problem_file, run, observe="none")
+        interrupt(problem_file, run, observe=observe)
     if through == "a link":
         named = tmp_path / "linked"
         named.symlink_to(tmp_path / "runs")
-    with EvaluationSession.open(problem_file, [cell_count()], observe="none") as session:
+    with EvaluationSession.open(problem_file, [cell_count()], observe=observe) as session:
         assert session.reuse([named]) == 1
         own = session.reuse([run], resumed=True) if recorded else session.recover({run: TRIAL})
         assert own == 1

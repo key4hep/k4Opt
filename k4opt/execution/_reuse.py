@@ -286,14 +286,15 @@ class Reuse:
 
     def add(self, signature: str, source: Source) -> bool:
         """Keep ``source`` for the stages with ``signature``, after those kept already; whether
-        it was not kept yet (by its file). One of the study itself takes the place of the same
-        file kept as another study's (``across``), as a directory named to be reused that holds
-        the study has it: it needs no more than the study's own stages do."""
+        it was not kept yet (by its file, where links to it lead). One of the study itself takes
+        the place of the same file kept as another study's (``across``), as a directory named to
+        be reused that holds the study has it: it needs no more than the study's own stages do."""
         sources = self._sources.setdefault(signature, {})
-        kept = sources.get(source.path)
+        file = Path(os.path.realpath(source.path))
+        kept = sources.get(file)
         if kept is not None and (source.across or not kept.across):
             return False
-        sources[source.path] = source
+        sources[file] = source
         return True
 
     def runners(self, signature: str) -> tuple[Hashable, ...]:
@@ -462,14 +463,21 @@ def run_directories(directory: Path) -> list[Path]:
         if SUMMARY_NAME in files and is_run(Path(parent) / SUMMARY_NAME):
             found.add(Path(parent))
             children.clear()  # a run directory holds no other
-        elif os.path.basename(parent) == ATTEMPTS and any(name.endswith(KEPT) for name in files):
-            # <run>/samples/<sample>/<stage>/attempts: nothing a task made is looked at
-            run = Path(parent).parents[3]
+        elif any(name.endswith(KEPT) for name in files) and (run := _run_of(Path(parent))):
             if directory in (run, *run.parents):
                 found.add(run)
-            children.clear()
+            children.clear()  # nothing a task made is looked at
         children.sort()
     return sorted(found)
+
+
+def _run_of(attempts: Path) -> Path | None:
+    """The run directory of which ``attempts`` holds the attempts of a stage
+    (``<run>/samples/<sample>/<stage>/attempts``), ``None`` if it is no such place."""
+    above = attempts.parents
+    if attempts.name != ATTEMPTS or len(above) < 4 or above[2].name != "samples":
+        return None
+    return above[3]
 
 
 def is_run(path: Path, *, strict: bool = False) -> bool:
