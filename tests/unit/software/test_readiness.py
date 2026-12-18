@@ -310,6 +310,25 @@ def test_a_reused_stage_is_what_the_stage_that_made_it_used(tmp_path: Path, stac
     assert gone.status == INCOMPLETE and "whose record does not say" in gone.gaps[0]
 
 
+@pytest.mark.parametrize("run_dir", [".", "../trial-000004"])
+def test_a_stage_recovered_from_a_run_without_a_record_says_itself_what_it_used(
+    tmp_path: Path, stack: Path, run_dir: str
+) -> None:
+    # of the candidate's own earlier evaluation, or another's: no record is looked for
+    prefix = build(checkout(tmp_path))
+    study_on(tmp_path / "study", stack, variables(prefix))
+    made = summary(local=[str(prefix / "lib")])["samples"]["pi0"]["stages"]["reconstruction"]
+    reused = {"run_dir": run_dir, "task": "pi0/reconstruction", "attempt": "a" * 16}
+    stage = {"reused": reused | {"observed": made["observed"]}, "status": "done"}
+    record = {"samples": {"pi0": {"stages": {"reconstruction": stage}}}}
+    readiness = requirements(tmp_path / "study", IDENTITY, [record])
+    package = next(r for r in readiness.requirements if r.kind == "package")
+    assert package.used_by == ("pi0/reconstruction",) and readiness.status == REBUILD
+    del stage["reused"]["observed"]  # type: ignore[attr-defined]
+    unknown = requirements(tmp_path / "study", IDENTITY, [record])
+    assert unknown.status == INCOMPLETE and "does not say what it used" in unknown.gaps[0]
+
+
 def test_a_used_build_with_untracked_files_not_kept_is_incomplete(
     tmp_path: Path, stack: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

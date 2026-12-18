@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -209,6 +210,46 @@ def test_a_nested_study_run_as_batch_jobs_reuses_its_stages_as_its_workers_do(
     made = [r for r in jobs.submitted if r.tags.task == "gamma/simulation"]
     assert len(made) == 3  # once per radius, the first lost once: every other one reused
     assert not jobs.live()
+
+
+def test_a_study_interrupted_on_a_batch_system_submits_no_simulation_it_finished(
+    tmp_path: Path, jobs: FakeJobs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # resumed on the same batch system, or on this machine: where a stage ran plays no part. One
+    # job at a time: of two candidates whose geometries end out of order, each simulates
+    from k4opt.execution import _session
+
+    stack.install(monkeypatch)
+    problem, output = nested_problem(tmp_path / "nested.yaml"), tmp_path / "s"
+    document = yaml.safe_load(problem.read_text())
+    del document["optimization"]["inner"]["objective"]  # both levels judged by the simulation
+    problem.write_text(yaml.safe_dump(document))
+    grid = {RADIUS: [300.0], "x": [1.5, 1.0, 2.0]}
+    given = {"trials": 1, "strategy": "grid", "grid": grid, "events": 2}
+    implementations = [cell_count(), candidate_check()]
+
+    def stopped(*args: Any) -> None:
+        raise KeyboardInterrupt
+
+    def simulated() -> int:
+        return len([r for r in jobs.submitted if r.tags.task == "gamma/simulation"])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_session, "publish", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            optimize_problem(problem, implementations, output, workers=batch(jobs, 1), **given)
+    assert simulated() == 1 and not jobs.live()
+    shutil.copytree(output, tmp_path / "here")
+    for where, workers, more in ((output, batch(jobs, 1), 1), (tmp_path / "here", 2, 0)):
+        submitted = simulated()
+        study = optimize_problem(
+            problem, implementations, where, workers=workers, resume=True, **given
+        )
+        assert [t.status for t in study.trials] == ["valid"]
+        assert simulated() == submitted + more  # the new events of the selected trial alone
+        first = json.loads(next(where.glob("inner/*/trial-000000/summary.json")).read_text())
+        reused = first["samples"]["gamma"]["stages"]["simulation"]["reused"]
+        assert reused["ran"]["job"] and reused["attempt"]
 
 
 REPOSITORY = Path(__file__).resolve().parents[3]

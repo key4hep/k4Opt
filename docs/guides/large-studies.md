@@ -55,7 +55,8 @@ events, seed, files, programs and software. See [Reuse](../concepts/reuse.md).
 
 A study that was interrupted (Ctrl-C, a closed session, a crash) continues where it stopped. The
 trials that had no result yet are evaluated again, with the same values and events, before any new
-one:
+one. Simulations and reconstructions they had finished are
+[reused](../concepts/reuse.md#what-survives-an-interruption), not run again:
 
 ```bash
 k4opt optimize STUDY --resume --output runs/my-study

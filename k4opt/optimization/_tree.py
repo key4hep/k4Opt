@@ -320,6 +320,9 @@ class Tree:
         self._nodes: dict[str, _Node] = {}
         self._opened: list[LedgerWriter] | None = None  # while studies open: their ledgers
         self._runs: dict[Path, None] = {}  # the run directories of the trials checked, in order
+        # those of the trials without a record, with the study and the number of each
+        self._unrecorded: dict[Path, dict[str, Any]] = {}
+        self.recovered = 0  # the stages found finished in them, to be reused if they hold up
         with self._opening():
             ledger = read_study_ledger(directory, document) if resume else None
             validated = self._validate(directory, document, scope, ledger, resume, made=strategy)
@@ -328,6 +331,7 @@ class Tree:
             if resume:  # every record of every level held up: their stages serve, wherever;
                 # refused before anything is written: inputs or a geometry changed since
                 session.reuse(self.runs, resumed=True)
+                self.recovered = session.recover(self._unrecorded)
             kept = {level: custom.kept() for level, custom in self._customs.items()}
             self._root = self._commit(validated, trials, progress, keeper=keeper, keeps=kept)
 
@@ -418,6 +422,10 @@ class Tree:
                 validated.children[entry.number] = self._child(
                     directory, document, scope, entry.number, entry.values
                 )
+        for entry in [] if ledger is None else ledger.entries:
+            run = directory / trial_directory(entry.number)
+            if run not in self._runs:
+                self._unrecorded[run] = {"study": document["id"], "trial": entry.number}
         return validated
 
     def _keep_runs(self, directory: Path, results: Iterable[TrialResult]) -> None:

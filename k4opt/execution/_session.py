@@ -31,7 +31,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from k4opt.errors import is_dir, is_file, is_io_failure, realpath
+from k4opt.errors import K4OptError, is_dir, is_file, is_io_failure, realpath
 from k4opt.evaluation import (
     CandidateKey,
     CandidateRejected,
@@ -55,10 +55,11 @@ from k4opt.execution._binding import (
     _context,
     implementations_of,
 )
-from k4opt.execution._drive import WAIT, Activity, Wait, _drive, _Run
+from k4opt.execution._drive import ATTEMPT, WAIT, Activity, Wait, _drive, _Run, recover
+from k4opt.execution._kept import keep_stage
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._process import ProcessBackend
-from k4opt.execution._publish import RunOutcome, publish, seen_here
+from k4opt.execution._publish import RunOutcome, check_candidate_refs, publish, seen_here
 from k4opt.execution._reconstruction import DryRuns, try_reconstruction
 from k4opt.execution._reuse import REUSED, Reuse, is_run, resolved, run_directories
 from k4opt.execution._schedule import Scheduler
@@ -831,6 +832,17 @@ class EvaluationSession:
             self._baseline.remember(externals, added)
         return self._reuse.index(runs, across=not resumed)
 
+    def recover(self, interrupted: Mapping[Path, Mapping[str, Json]]) -> int:
+        """Let the stages of this session's candidates reuse what the study it resumes finished
+        in trials that have no record: how many stages that adds, each checked only when one
+        would reuse it, as a recorded one of the study is (:meth:`reuse`). ``interrupted`` gives
+        the run directory of each such trial with what it was evaluated for (its study and
+        number, as its record's ``run`` would say): a stage made for anything else is left out.
+        Only what a coordinator accepted and kept counts
+        (:func:`~k4opt.execution._kept.keep_stage`), and no record is read here: those of the
+        study are :meth:`reuse`'s, with all it checks of them."""
+        return sum(self._reuse.recover(run, made_for) for run, made_for in interrupted.items())
+
     def check_limits(self) -> None:
         """Raise :class:`~k4opt.execution.RunError` if this session could not keep the time
         limits of the problem's evaluations: inline, nothing stops an evaluation that runs in
@@ -1127,6 +1139,7 @@ class EvaluationSession:
             activity,
             sign=self._sign,
             reuse=self._reuse,
+            keep=self._keep,
         )
         # the candidates whose evaluation was lost, by workspace: one that reused a stage of
         # theirs is lost with them, not refused
@@ -1155,6 +1168,8 @@ class EvaluationSession:
                     if isinstance(exc, LostError):
                         lost[run.workspace.id] = exc
                     self._reuse.withdraw(run.workspace.id)  # no record says where they come from
+                    if isinstance(exc, LostError):  # evaluated again: not without its stages
+                        recover(run, self._reuse)
                     release(run)
                     yield request, exc
                     continue
@@ -1264,6 +1279,37 @@ class EvaluationSession:
         except RunError as exc:  # of the kind it is: a ProvenanceError stays one
             run_dir = run.workspace.root
             raise type(exc)(f"{exc} (the candidate in {run_dir} was not recorded)") from None
+
+    def _keep(
+        self, run: _Run, result: TaskResult, results: Mapping[TaskId, TaskResult], outcome: str
+    ) -> None:
+        """Keep the accepted stage that ended with ``result``
+        (:func:`~k4opt.execution._kept.keep_stage`), if its signature still says what it was
+        made from: nothing the session identified changed, nor what only its candidate's geometry
+        refers to. What the stages before it made was looked at where it ran, before and after;
+        what it read besides, and its output, are checked when it is reused.
+
+        It is kept for what may come after the candidate, so nothing here stops the candidate: a
+        change is refused when its record is published, as ever, and where the file cannot be
+        written the stage is only not found again."""
+        root, task = run.workspace.root, run.specs[result.id].task
+        assert root is not None
+        assert task.directory is not None
+        with contextlib.suppress(K4OptError, OSError):
+            self._baseline.verify_stages()
+            if GEOMETRY in results:
+                check_candidate_refs(run, self._baseline, results[GEOMETRY])
+            keep_stage(
+                root,
+                task.directory,
+                task.id,
+                str(result.provenance[ATTEMPT]),
+                outcome,
+                run.workspace.id,
+                run.reference,
+                run.signatures[task.id],
+                result.provenance.get("ran"),
+            )
 
     def _sign(
         self, run: _Run, task: Task, results: Mapping[TaskId, TaskResult]

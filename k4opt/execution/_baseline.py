@@ -379,13 +379,21 @@ class Baseline:
         written, which a change since the session opened refuses. ``made`` are the paths the
         stages of the candidate to be recorded made, as those of the study
         (:meth:`check_looked`)."""
+        self.verify_stages(local)
+        self._verify_implementations()
+        self._verify_observed(made)
+
+    def verify_stages(self, local: bool = True) -> None:
+        """The part of :meth:`verify` that the signature of every stage rests on
+        (:mod:`k4opt.record.signature`): the software, k4opt's code, the programs and the files
+        the stages read are what they were when the session opened, so a stage that ended since was
+        made from what its signature says. It takes as long however many candidates the session
+        recorded: what their stages read is no part of it."""
         self._verify_environment(local)
         check_code()
         self._verify_programs()
         self.verify_inputs()
         self._verify_externals()
-        self._verify_implementations()
-        self._verify_observed(made)
 
     def _verify_observed(self, made: Collection[str]) -> None:
         """Each undeclared input a record names is what it was (:meth:`remember_observed`), and

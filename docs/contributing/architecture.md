@@ -62,6 +62,11 @@ attempt a record uses. The first outcome file written for an attempt is its outc
 the coordinator's note that it gave the attempt up. A late or duplicate execution can only fill a
 directory nobody reads.
 
+**A finished stage outlives its candidate.** Once the coordinator has accepted a stage, and checked
+that what its signature says still holds, it writes `attempts/<id>.stage.json` (never changed or
+removed). A resume, `--reuse` and the next evaluation of a lost candidate find the stage there and
+check it as they check a recorded one; see `k4opt/execution/_kept.py` and `_reuse.py`.
+
 **A lost evaluation is no result.** A task killed from outside, a job a batch system evicted or
 lost, a node with other software: none of these says anything about the candidate. The coordinator
 retries the task as a new attempt (`Backend.retries`), and if that is not enough the trial stays

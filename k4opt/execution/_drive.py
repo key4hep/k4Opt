@@ -226,6 +226,11 @@ type Sign = Callable[[_Run, Task, Mapping[TaskId, TaskResult]], Mapping[str, Jso
 """The signature of a task of a candidate, from the results of what it reads, ``None`` for one
 that has none (:mod:`k4opt.record.signature`): what the coordinator attaches to its result."""
 
+type Keep = Callable[[_Run, TaskResult, Mapping[TaskId, TaskResult], str], None]
+"""Told of each stage of a candidate that made its output, once the coordinator accepted its
+attempt (from the results of the candidate so far, and the SHA-256 of the attempt's outcome): keeps
+it for later evaluations, whatever becomes of the candidate."""
+
 _WAIT = 0.2  # seconds the coordinator waits for a task to end before it looks around again
 
 
@@ -250,6 +255,7 @@ def _drive(
     activity: Callable[[Activity], None] | None = None,
     sign: Sign | None = None,
     reuse: Reuse | None = None,
+    keep: Keep | None = None,
 ) -> Generator[_Run]:
     """Run the tasks of candidates until there are none left; yield each candidate once all its
     tasks ended (``results``), or once its work raised (``error``: its other tasks are stopped).
@@ -282,6 +288,10 @@ def _drive(
     would otherwise wait for them while the later waits for another of the earlier's). Each task
     may run as long as its description says
     (:attr:`~k4opt.execution._tasks.TaskSpec.timeout`), which the backend enforces.
+
+    ``keep`` is told of each stage that made its output, once accepted. The stages kept of a
+    candidate whose evaluation is lost stand in for others again at once, as recorded ones
+    (:meth:`~k4opt.execution._reuse.Reuse.recover`): it is evaluated again, without them.
     """
     pulling = True
     paused = False  # the source waits for a candidate to end before it gives another
@@ -357,6 +367,8 @@ def _drive(
         release()
         if reuse is not None:  # what was parked on its stages runs itself
             settling.extend(reuse.forget(key))
+            if isinstance(error, LostError):
+                recover(run, reuse)
 
     def submit(run: _Run, task: Task) -> None:
         """Describe ``task`` of ``run`` and hand it to the backend."""
@@ -486,6 +498,8 @@ def _drive(
                         f"{task.id.label}: attempt {spec.attempt} could not be accepted in "
                         f"{root / directory}: {exc.strerror or exc}"
                     ) from None
+                if signature is not None and keep is not None and made(task, result, key, root):
+                    keep(run, result, scheduler.results(key), sha256)
         except Exception as exc:  # the coordinator's checks of it, and its acceptance
             stop(run, as_loss(exc, task.id.label))  # which ends the stages it ran for others
             return
@@ -592,6 +606,13 @@ def _drive(
             for run in (*runs.values(), *held, *ended):
                 reuse.forget(run.workspace.id)
         runs.clear()
+
+
+def recover(run: _Run, reuse: Reuse) -> None:
+    """Let the stages kept of ``run``, whose evaluation was lost, stand in for others."""
+    root, made_for = run.workspace.root, run.reference
+    if root is not None:
+        reuse.recover(root, made_for if isinstance(made_for, Mapping) else None)
 
 
 def _give_up(run: _Run, tasks: Collection[TaskId], backend: Backend) -> None:
