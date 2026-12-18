@@ -215,7 +215,8 @@ def test_a_nested_study_run_as_batch_jobs_reuses_its_stages_as_its_workers_do(
 def test_a_study_interrupted_on_a_batch_system_submits_no_simulation_it_finished(
     tmp_path: Path, jobs: FakeJobs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # resumed on the same batch system, or on this machine: where a stage ran plays no part
+    # resumed on the same batch system, or on this machine: where a stage ran plays no part. One
+    # job at a time: of two candidates whose geometries end out of order, each simulates
     from k4opt.execution import _session
 
     stack.install(monkeypatch)
@@ -236,10 +237,10 @@ def test_a_study_interrupted_on_a_batch_system_submits_no_simulation_it_finished
     with monkeypatch.context() as patched:
         patched.setattr(_session, "publish", stopped)
         with pytest.raises(KeyboardInterrupt):
-            optimize_problem(problem, implementations, output, workers=batch(jobs), **given)
+            optimize_problem(problem, implementations, output, workers=batch(jobs, 1), **given)
     assert simulated() == 1 and not jobs.live()
     shutil.copytree(output, tmp_path / "here")
-    for where, workers, more in ((output, batch(jobs), 1), (tmp_path / "here", 2, 0)):
+    for where, workers, more in ((output, batch(jobs, 1), 1), (tmp_path / "here", 2, 0)):
         submitted = simulated()
         study = optimize_problem(
             problem, implementations, where, workers=workers, resume=True, **given
