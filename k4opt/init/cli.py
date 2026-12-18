@@ -53,12 +53,14 @@ def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if name is None:
         print("\nk4opt: cancelled; nothing was created", file=err)
         return 1
+    if not name.strip():  # "$UNSET", say: never this directory unasked
+        raise InitError(f"the workspace needs a name:\nk4opt init {SUGGESTED}")
     try:
         directory = Path(name).expanduser()
     except RuntimeError:  # ~somebody
         raise InitError(f"{name}: there is no such home directory") from None
     root = create_workspace(directory)
-    if not directory.exists():  # new/../w, whose new was not made: nowhere a shell can go
+    if ".." in directory.parts:  # which a shell's cd takes back by name, not through a link
         directory = root
     here = os.path.samefile(root, ".")
     where = "in this directory" if here else printable(directory)

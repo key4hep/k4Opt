@@ -275,6 +275,23 @@ def test_a_path_through_a_directory_that_is_not_there_is_the_one_checked(tmp_pat
     assert f"cd {shlex.quote(str((tmp_path / 'v').resolve()))}\n" in out
 
 
+def test_the_printed_cd_leads_through_a_link_to_the_workspace(tmp_path: Path) -> None:
+    (tmp_path / "actual" / "child").mkdir(parents=True)
+    (tmp_path / "study").mkdir()  # where a shell's cd link/../study goes
+    (tmp_path / "link").symlink_to("actual/child")
+    status, out, _ = run("init", "link/../study")
+    made = tmp_path / "actual" / "study"
+    assert status == 0 and files(made) == MADE and files(tmp_path / "study") == set()
+    assert f"cd {shlex.quote(str(made.resolve()))}\n" in out
+
+
+@pytest.mark.parametrize("name", ["", "  "])
+def test_an_empty_name_is_not_the_current_directory(tmp_path: Path, name: str) -> None:
+    status, _, err = run("init", name)
+    assert status == 1 and "the workspace needs a name" in err
+    assert tree(tmp_path) == {}
+
+
 @pytest.mark.parametrize("name", ["problems", "studies", "evaluators"])
 def test_a_directory_that_is_a_workspace_of_its_own_is_refused(tmp_path: Path, name: str) -> None:
     (tmp_path / "w" / name).mkdir(parents=True)
