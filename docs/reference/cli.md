@@ -16,7 +16,7 @@ k4opt init [-h] [DIR]
 
 | Argument | Meaning |
 | --- | --- |
-| `DIR` | the directory to make the workspace in, created if it does not exist (default: the current directory) |
+| `DIR` | the directory to make the workspace in, created if it does not exist; . is the current one. Asked for at the terminal if left out |
 
 ## `k4opt geometry`
 

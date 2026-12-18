@@ -23,7 +23,8 @@ my-study/
 └── evaluators/example.py        what is measured, in Python
 ```
 
-Without a name, `k4opt init` uses the current directory. It never replaces a file.
+Without a name, `k4opt init` asks for one; `k4opt init .` uses the current directory. It never
+replaces a file.
 
 Its question is that of the [quickstart](quickstart.md), with a shorter evaluator: for each photon,
 how far the measured direction is off (`direction_error`) and how many cells it hits (`cells_hit`).

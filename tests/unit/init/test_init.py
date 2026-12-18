@@ -8,6 +8,7 @@ import math
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -109,15 +110,60 @@ def test_a_new_workspace_is_complete_and_the_printed_cd_leads_to_it(
     check_usable(tmp_path / name)
 
 
-@pytest.mark.parametrize("arguments", [(), (".",)])
-def test_the_current_directory_becomes_a_workspace_without_a_cd(
-    tmp_path: Path, arguments: tuple[str, ...]
-) -> None:
-    status, out, _ = run("init", *arguments)
+def test_a_name_that_looks_like_an_option_is_none_of_cd(tmp_path: Path) -> None:
+    status, out, _ = run("init", "./-test")
+    assert status == 0 and files(tmp_path / "-test") == MADE
+    assert "    cd ./-test\n" in out
+
+
+def test_the_current_directory_becomes_a_workspace_without_a_cd(tmp_path: Path) -> None:
+    status, out, _ = run("init", ".")
     assert status == 0
     assert files(tmp_path) == MADE
     assert "Created workspace in this directory" in out
     assert "cd " not in out
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("typed", "made"),
+    [("ecal study\n", "ecal study"), ("  b \n", "b"), ("\n", "my-study"), (".\n", ".")],
+)
+def test_a_name_left_out_is_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, typed: str, made: str
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(typed))
+    status, out, _ = run("init")
+    assert status == 0
+    assert "Name your workspace" in out and "Name [my-study] " in out
+    assert files(tmp_path / made) == MADE
+
+
+def test_leaving_the_question_creates_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Interrupted(Terminal):
+        def readline(self, *_: object) -> str:
+            raise KeyboardInterrupt
+
+    for stream in (Terminal(""), Interrupted()):  # Ctrl-D, Ctrl-C
+        monkeypatch.setattr(sys, "stdin", stream)
+        status, _, err = run("init")
+        assert status == 1 and "cancelled; nothing was created" in err
+    assert tree(tmp_path) == {}
+
+
+def test_without_a_terminal_a_name_must_be_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("ignored\n"))
+    status, _, err = run("init")
+    assert status == 1 and "the workspace needs a name:\nk4opt init my-study" in err
+    assert tree(tmp_path) == {}
 
 
 def test_the_output_names_every_file_and_the_whole_first_workflow() -> None:
@@ -133,10 +179,6 @@ def test_the_output_names_every_file_and_the_whole_first_workflow() -> None:
 
 
 def test_a_terminal_gets_colors(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Terminal(io.StringIO):
-        def isatty(self) -> bool:
-            return True
-
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
     out = Terminal()
@@ -151,7 +193,7 @@ def test_other_files_and_a_gitignore_are_kept(tmp_path: Path) -> None:
     (tmp_path / "problems").mkdir()
     (tmp_path / "problems" / "other.yaml").write_text("x: 1\n")
     before = tree(tmp_path)
-    assert run("init")[0] == 0
+    assert run("init", ".")[0] == 0
     after = tree(tmp_path)
     assert {name: after[name] for name in before} == before
     assert files(tmp_path) == MADE | {"notes.md", "problems/other.yaml"}
@@ -217,6 +259,38 @@ def test_what_is_in_the_way_is_named_and_nothing_is_written(
     assert tree(tmp_path) == before
 
 
+def test_a_path_through_a_directory_that_is_not_there_is_the_one_checked(tmp_path: Path) -> None:
+    # once new is made, new/../w is w: what is in w is seen before anything is written
+    (tmp_path / "w").mkdir()
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "w" / "problems").symlink_to("../outside")
+    before = tree(tmp_path)
+    status, _, err = run("init", "new/../w")
+    assert status == 1 and "w/problems is a link" in err
+    assert tree(tmp_path) == before
+
+    status, out, _ = run("init", "new/../v")
+    assert status == 0 and files(tmp_path / "v") == MADE
+    assert not (tmp_path / "new").exists()
+    assert f"cd {shlex.quote(str((tmp_path / 'v').resolve()))}\n" in out
+
+
+@pytest.mark.parametrize("name", ["problems", "studies", "evaluators"])
+def test_a_directory_that_is_a_workspace_of_its_own_is_refused(tmp_path: Path, name: str) -> None:
+    (tmp_path / "w" / name).mkdir(parents=True)
+    (tmp_path / "w" / name / ROOT_MARKER).touch()
+    before = tree(tmp_path)
+    status, _, err = run("init", "w")
+    assert status == 1 and f"w/{name} is a workspace of its own" in err
+    assert tree(tmp_path) == before
+
+
+def test_an_unknown_home_is_an_error(tmp_path: Path) -> None:
+    status, _, err = run("init", "~no-such-user-here")
+    assert status == 1 and "~no-such-user-here: there is no such home directory" in err
+    assert tree(tmp_path) == {}
+
+
 def test_a_file_above_the_directory_is_named(tmp_path: Path) -> None:
     (tmp_path / "file").write_text("mine")
     status, _, err = run("init", "file/a/b")
@@ -238,15 +312,16 @@ def failing(monkeypatch: pytest.MonkeyPatch, call: int, error: BaseException) ->
     monkeypatch.setattr(k4opt.init, "publish", write)
 
 
+@pytest.mark.parametrize("given", ["w", "new/../w"])
 @pytest.mark.parametrize("call", range(1, len(MADE) + 1))
 def test_a_failed_write_leaves_the_directory_as_it_was(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: int, given: str
 ) -> None:
     (tmp_path / "w" / "studies").mkdir(parents=True)
     (tmp_path / "w" / "notes.md").write_text("mine")
     before = tree(tmp_path)
     failing(monkeypatch, call, OSError(28, "No space left on device"))
-    status, _, err = run("init", "w")
+    status, _, err = run("init", given)
     assert status == 1 and "w: the workspace cannot be created: No space left on device" in err
     assert tree(tmp_path) == before
 

@@ -9,11 +9,15 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
+import sys
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.init import create_workspace
-from k4opt.terminal import Style, color, printable
+from k4opt.init import InitError, create_workspace
+from k4opt.terminal import Style, color, is_tty, printable
+
+SUGGESTED = "my-study"
+"""The name of a workspace whose maker gives none."""
 
 CONTENTS = (
     ("problems/example.yaml", "Detector and parameters"),
@@ -37,23 +41,32 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "directory",
         metavar="DIR",
         nargs="?",
-        default=".",
-        help="the directory to make the workspace in, created if it does not exist (default: "
-        "the current directory)",
+        help="the directory to make the workspace in, created if it does not exist; . is the "
+        "current one. Asked for at the terminal if left out",
     )
     parser.set_defaults(func=cmd_init)
 
 
 def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    directory = Path(args.directory).expanduser()
-    create_workspace(directory)
     style = Style(color(out))
-    here = os.path.samefile(directory, ".")
-    name = "in this directory" if here else printable(directory)
-    print(f"\n  {style.green('✔')} {style.bold(f'Created workspace {name}')}\n", file=out)
+    name = _asked(out, style) if args.directory is None else args.directory
+    if name is None:
+        print("\nk4opt: cancelled; nothing was created", file=err)
+        return 1
+    try:
+        directory = Path(name).expanduser()
+    except RuntimeError:  # ~somebody
+        raise InitError(f"{name}: there is no such home directory") from None
+    root = create_workspace(directory)
+    if not directory.exists():  # new/../w, whose new was not made: nowhere a shell can go
+        directory = root
+    here = os.path.samefile(root, ".")
+    where = "in this directory" if here else printable(directory)
+    print(f"\n  {style.green('✔')} {style.bold(f'Created workspace {where}')}\n", file=out)
     for path, what in CONTENTS:
         print(f"    {path:<28}{style.gray(what)}", file=out)
-    inspect = [] if here else [f"cd {shlex.quote(str(directory))}"]
+    to = f"./{directory}" if str(directory).startswith("-") else str(directory)  # no option of cd
+    inspect = [] if here else [f"cd {shlex.quote(to)}"]
     inspect.append("k4opt explain studies/example.yaml")
     run = [
         "k4opt optimize studies/example.yaml --workers 2 --output runs/example",
@@ -65,3 +78,19 @@ def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             print(f"    {style.cyan(line)}", file=out)
     print(file=out)
     return 0
+
+
+def _asked(out: TextIO, style: Style) -> str | None:
+    """The name typed at the terminal, :data:`SUGGESTED` for an empty one, ``None`` if the
+    question was left (Ctrl-C, Ctrl-D); refuses when there is no one to ask."""
+    if not is_tty(sys.stdin):
+        raise InitError(f"the workspace needs a name:\nk4opt init {SUGGESTED}")
+    print(f"\n  {style.bold('Name your workspace')}", file=out)
+    print(f"    {style.gray('A directory of this name is created; . uses this one.')}\n", file=out)
+    question = f"    {style.cyan('Name')} {style.gray(f'[{SUGGESTED}]')} "
+    print(question, end="", file=out, flush=True)
+    try:
+        line = sys.stdin.readline()
+    except KeyboardInterrupt:
+        return None
+    return (line.strip() or SUGGESTED) if line else None

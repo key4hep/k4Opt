@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 
-from k4opt.errors import K4OptError, exists, is_dir, make_dirs
+from k4opt.errors import K4OptError, exists, is_dir, make_dirs, realpath
 from k4opt.jsonio import publish
 from k4opt.workspace import ROOT_MARKER
 
@@ -43,8 +43,9 @@ class InitError(K4OptError):
     """A workspace cannot be made where it was asked for."""
 
 
-def create_workspace(directory: Path) -> None:
-    """Make ``directory`` (new, or with files of other names) a workspace that holds one study.
+def create_workspace(directory: Path) -> Path:
+    """Make ``directory`` (new, or with files of other names) a workspace that holds one study,
+    and return where it really is (links and ``..`` resolved).
 
     Nothing that exists is replaced; a ``.gitignore`` is kept as it is. Raises
     :class:`InitError` before anything is written for what is in the way, and for a write that
@@ -52,19 +53,23 @@ def create_workspace(directory: Path) -> None:
     written: list[Path] = []
     made: list[Path] = []
     try:
-        _check(directory)
+        # one path for what is checked, written and removed: ``new/../w`` leads elsewhere once
+        # ``new`` is made
+        root = Path(realpath(directory))
+        _check(directory, root)
         template = files("k4opt.init") / "template"
         contents = {name: (template / source).read_bytes() for name, source in FILES.items()}
-        if not exists(directory / ".gitignore", follow=False):
+        if not exists(root / ".gitignore", follow=False):
             contents[".gitignore"] = GITIGNORE.encode()
         contents[ROOT_MARKER] = b""  # last: the directory is a workspace once it is complete
         for name, content in contents.items():
-            path = directory / name
+            path = root / name
             missing = [p for p in (path.parent, *path.parent.parents) if not exists(p)]
             made += reversed(missing)
             make_dirs(path.parent)
             publish(path, content)
             written.append(path)
+        return root
     except BaseException as exc:
         # only what this call made, and no directory that holds anything else by now
         for path in reversed(written):
@@ -80,26 +85,34 @@ def create_workspace(directory: Path) -> None:
         raise
 
 
-def _check(directory: Path) -> None:
-    """Raise :class:`InitError` for anything in ``directory`` that is in the way."""
-    for path in (directory, *directory.parents):
-        if exists(path, follow=False):
-            if not is_dir(path):
-                raise InitError(f"{path} is not a directory")
-            break
-    if exists(directory / ROOT_MARKER, follow=False):
+def _check(directory: Path, root: Path) -> None:
+    """Raise :class:`InitError` for anything in the way of a workspace in ``directory``, which is
+    ``root`` with its links followed."""
+    for given in (directory, root):  # as given: a link that leads nowhere is not one to follow
+        for path in (given, *given.parents):
+            if exists(path, follow=False):
+                if not is_dir(path):
+                    raise InitError(f"{path} is not a directory")
+                break
+    if exists(root / ROOT_MARKER, follow=False):
         raise InitError(
             f"{_named(directory)} is already a k4opt workspace (it has a {ROOT_MARKER})\n"
             "Add your study to it, or start a workspace in another directory."
         )
     for name in sorted({os.path.dirname(name) for name in FILES}):
-        path = directory / name
+        path, shown = root / name, (directory if exists(directory) else root) / name
         # a workspace reads no configuration through a link out of it (k4opt.workspace)
         if path.is_symlink():
-            raise InitError(f"{path} is a link; a workspace needs a directory of its own there")
+            raise InitError(f"{shown} is a link; a workspace needs a directory of its own there")
         if exists(path) and not is_dir(path):
-            raise InitError(f"{path} is a file; a workspace needs a directory there")
-    taken = [name for name in FILES if exists(directory / name, follow=False)]
+            raise InitError(f"{shown} is a file; a workspace needs a directory there")
+        # its files would belong to that workspace, not to this one
+        if exists(path / ROOT_MARKER, follow=False):
+            raise InitError(
+                f"{shown} is a workspace of its own (it has a {ROOT_MARKER})\n"
+                "Start the workspace in another directory."
+            )
+    taken = [name for name in FILES if exists(root / name, follow=False)]
     if taken:
         raise InitError(
             f"{_named(directory)} already has {', '.join(taken)}, which would not be replaced\n"
