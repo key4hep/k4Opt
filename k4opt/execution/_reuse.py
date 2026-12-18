@@ -228,7 +228,8 @@ class Reuse:
     # the signatures of the sources of this session's candidates not yet published, by record
     _unpublished: dict[str, set[str]] = field(default_factory=dict)
     _published: set[str] = field(default_factory=set)  # this session's records published
-    _read: set[Path] = field(default_factory=set)  # where the records read are, symlinks resolved
+    # where the records read are, symlinks resolved: whether each was read as another study's
+    _read: dict[Path, bool] = field(default_factory=dict)
     # why each output of an earlier session may not serve, None if it may: checked once, by its
     # file and whether it is another study's
     _verdicts: dict[tuple[Path, bool], str | None] = field(default_factory=dict)
@@ -285,9 +286,12 @@ class Reuse:
 
     def add(self, signature: str, source: Source) -> bool:
         """Keep ``source`` for the stages with ``signature``, after those kept already; whether
-        it was not kept yet (by its file)."""
+        it was not kept yet (by its file). One of the study itself takes the place of the same
+        file kept as another study's (``across``), as a directory named to be reused that holds
+        the study has it: it needs no more than the study's own stages do."""
         sources = self._sources.setdefault(signature, {})
-        if source.path in sources:
+        kept = sources.get(source.path)
+        if kept is not None and (source.across or not kept.across):
             return False
         sources[source.path] = source
         return True
@@ -365,17 +369,18 @@ class Reuse:
         schema or that do not hold up, and stages without these are left out. A record read
         once is not read again, whatever path reaches it (a symlink, or the directory it leads
         to): a published record never changes. Its outputs are kept where the first path that
-        reached it puts them."""
+        reached it puts them. Only one read as another study's is read once more as the study's
+        own (:meth:`add`)."""
         kept = 0
         for run_dir in run_dirs:
             path = Path(run_dir)
             real = Path(os.path.realpath(path))
-            if real in self._read:
+            if real in self._read and (across or not self._read[real]):
                 continue
             if not (path / SUMMARY_NAME).is_file():  # it may hold more the next time
                 kept += self.recover(path, across=across)
                 continue
-            self._read.add(real)
+            self._read[real] = across
             for signature, source in _recorded(path):
                 kept += self.add(signature, replace(source, across=across))
         return kept
@@ -522,8 +527,7 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
     if not isinstance(stage, Mapping) or stage.get("status") != DONE:
         return None
     attempt = None
-    if REUSED in stage:
-        reused = stage[REUSED]
+    if (reused := stage.get(REUSED)) is not None:
         attempt, record, task = reused.get("attempt"), reused["record"], reused["task"]
         if attempt is None or resolved(run_dir, reused["run_dir"]) != resolved(run_dir, "."):
             return None

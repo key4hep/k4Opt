@@ -117,6 +117,18 @@ def test_a_resume_simulates_nothing_an_interrupted_trial_finished(
     assert len(fake.calls) == 6
 
 
+def test_a_resume_that_reuses_the_directory_of_its_study_too_simulates_nothing_again(
+    tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = simulation.install(monkeypatch)
+    runs, output = tmp_path / "runs", tmp_path / "runs" / "s"
+    interrupted(monkeypatch, 1, lambda: grid(problem, output, observe="none"))
+    grid(problem, output, resume=True, observe="none", reuse=[runs])
+    assert len(fake.calls) == 3
+    own = reused(output, 1)
+    assert own is not None and own["run_dir"] == "."
+
+
 def test_a_study_with_nothing_to_find_again_says_nothing(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

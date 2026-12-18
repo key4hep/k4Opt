@@ -23,6 +23,7 @@ from k4opt.execution._kept import read_stage, stage_files
 from k4opt.execution._reuse import Reuse, run_directories
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.problem import load_problem
+from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.signature import digest
 from tests.support import simulation, stack
@@ -68,13 +69,21 @@ def interrupt(monkeypatch: pytest.MonkeyPatch) -> Interrupt:
     """Evaluate the candidate into a directory, with what was finished there before, and stop the
     session once its tasks ended, before its record is written, as Ctrl-C then does."""
 
-    def stop(problem: Path, output: Path, evaluator: Any = None, **request: Any) -> None:
+    def stop(
+        problem: Path,
+        output: Path,
+        evaluator: Any = None,
+        observe: Observation = "files",
+        **request: Any,
+    ) -> None:
         def stopped(*args: Any) -> None:
             raise KeyboardInterrupt
 
         with monkeypatch.context() as patched:
             patched.setattr(_session, "publish", stopped)
-            with EvaluationSession.open(problem, [evaluator or cell_count()]) as session:
+            with EvaluationSession.open(
+                problem, [evaluator or cell_count()], observe=observe
+            ) as session:
                 session.recover({output: request.get("run", TRIAL)})
                 with pytest.raises(KeyboardInterrupt):
                     evaluated(session, output, **request)
@@ -487,6 +496,53 @@ def test_a_study_s_records_are_not_read_as_interrupted_runs(
         kept.unlink()
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
         assert session.recover({tmp_path / "a": TRIAL}) == 0
+
+
+@pytest.mark.parametrize("through", ["itself", "a link"])
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_stage_of_the_study_is_its_own_though_reuse_names_it_too(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    interrupt: Interrupt,
+    recorded: bool,
+    through: str,
+) -> None:
+    # --reuse of a directory that holds the study --resume goes on with: what it needs of another
+    # study (here, files observed) is not asked of its own stages
+    run, named = tmp_path / "runs" / "s", tmp_path / "runs"
+    if recorded:
+        with EvaluationSession.open(problem_file, [cell_count()], observe="none") as session:
+            evaluated(session, run)
+    else:
+        interrupt(problem_file, run, observe="none")
+    if through == "a link":
+        named = tmp_path / "linked"
+        named.symlink_to(tmp_path / "runs")
+    with EvaluationSession.open(problem_file, [cell_count()], observe="none") as session:
+        assert session.reuse([named]) == 1
+        own = session.reuse([run], resumed=True) if recorded else session.recover({run: TRIAL})
+        assert own == 1
+        assert session.reuse([named]) == 0  # and stays its own
+        evaluated(session, tmp_path / "b")
+    assert len(fake.calls) == 1
+    reused = stages(tmp_path / "b")["simulation"]["reused"]
+    assert (reused["run_dir"], reused["by_footprint"]) == ("../runs/s", False)
+
+
+def test_a_record_that_says_it_reused_nothing_is_one_of_a_stage_that_ran(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    run = tmp_path / "a"
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        evaluated(session, run)
+    record = json.loads((run / SUMMARY_NAME).read_text())
+    record["samples"]["gamma"]["stages"]["simulation"]["reused"] = None
+    (run / SUMMARY_NAME).write_text(json.dumps(record))
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        assert session.reuse([run]) == 1
+        evaluated(session, tmp_path / "b")
+    assert len(fake.calls) == 1
 
 
 # what binds the file of a stage to what the stage made
