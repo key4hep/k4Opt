@@ -427,7 +427,13 @@ def _reused(
     if attempt is not None and not (isinstance(attempt, str) and ATTEMPT_ID.fullmatch(attempt)):
         raise RecordError(f"{at}: reused.attempt {attempt!r} is no attempt id")
     if "observed" in item:
-        _mapping(item["observed"], f"{at}: reused.observed")
+        observed = _mapping(item["observed"], f"{at}: reused.observed")
+        if observed.get("footprint") is not None:
+            _mapping(observed["footprint"], f"{at}: reused.observed.footprint")
+    if item.get("footprint") is not None:
+        footprint = _mapping(item["footprint"], f"{at}: reused.footprint")
+        for key in ("path", "sha256"):
+            _text(footprint.get(key), f"{at}: reused.footprint.{key}")
     held = item.get("unverified", [])
     if not isinstance(held, (list, tuple)) or not all(isinstance(file, str) for file in held):
         raise RecordError(f"{at}: reused.unverified must be a list of files, got {held!r}")

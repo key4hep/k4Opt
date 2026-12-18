@@ -3,6 +3,7 @@ again, held to what a recorded stage is, and only as what its coordinator accept
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -599,7 +600,14 @@ def test_a_stage_put_together_from_two_is_none(
 
 @pytest.mark.parametrize(
     ("key", "value", "said"),
-    [("attempt", "../x", "is no attempt id"), ("observed", "files", "reused.observed")],
+    [
+        ("attempt", "../x", "is no attempt id"),
+        ("observed", "files", "reused.observed"),
+        ("observed", {"footprint": "x"}, "reused.observed.footprint"),
+        ("footprint", "x", "reused.footprint"),
+        ("footprint", {}, "reused.footprint.path"),
+        ("footprint", {"path": "footprint.json.gz"}, "reused.footprint.sha256"),
+    ],
 )
 def test_a_record_whose_recovered_stage_does_not_hold_up_is_refused(
     tmp_path: Path,
@@ -607,17 +615,71 @@ def test_a_record_whose_recovered_stage_does_not_hold_up_is_refused(
     fake: simulation.FakeDdsim,
     interrupt: Interrupt,
     key: str,
-    value: str,
+    value: Any,
     said: str,
 ) -> None:
-    interrupt(problem_file, tmp_path / "a")
+    run = tmp_path / "a"
+    interrupt(problem_file, run)
     with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        session.recover({tmp_path / "a": TRIAL})
-        evaluated(session, tmp_path / "b")
-    record = json.loads((tmp_path / "b" / SUMMARY_NAME).read_text())
+        session.recover({run: TRIAL})
+        evaluated(session, run)
+    record = json.loads((run / SUMMARY_NAME).read_text())
     record["samples"]["gamma"]["stages"]["simulation"]["reused"][key] = value
     with pytest.raises(RecordError, match=said):
         CheckedRecord.from_summary(load_problem(problem_file), record)
+    (run / SUMMARY_NAME).write_text(json.dumps(record))
+    assert Reuse().index([run]) == 0  # no source, and no error
+
+
+def test_a_recovered_stage_is_held_to_its_footprint_whatever_its_record_leaves_out(
+    tmp_path: Path, problem_file: Path, calibration: Path, interrupt: Interrupt
+) -> None:
+    run = tmp_path / "a"
+    interrupt(problem_file, run)
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        session.recover({run: TRIAL})
+        evaluated(session, run)
+    record = json.loads((run / SUMMARY_NAME).read_text())
+    stage = record["samples"]["gamma"]["stages"]["simulation"]
+    del stage["reused"]["observed"]
+    (run / SUMMARY_NAME).write_text(json.dumps(record))
+    calibration.write_text('{"scale": 1.10}\n')
+    reuse = Reuse()
+    assert reuse.index([run], across=False) == 1
+    assert reuse.find(stage["signature"]["sha256"]) is None
+    assert "calibration.json changed" in str(reuse.refusal(stage["signature"]["sha256"]))
+
+
+@pytest.mark.parametrize("how", ["dangling", "unreadable"])
+def test_a_stage_file_that_cannot_be_looked_at_hides_no_other(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    interrupt: Interrupt,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    run = tmp_path / "a"
+    interrupt(problem_file, run)
+    (kept,) = stage_files(run)
+    other = kept.with_name("f" * 16 + ".stage.json")
+    if how == "dangling":
+        other.symlink_to(tmp_path / "nowhere")
+    else:
+        other.write_text("{}")
+        stat = Path.stat
+
+        def failing(path: Path, **given: Any) -> os.stat_result:
+            if path == other:
+                raise OSError(errno.EIO, "Input/output error", str(path))
+            return stat(path, **given)
+
+        monkeypatch.setattr(Path, "stat", failing)
+    assert kept in stage_files(run)
+    with EvaluationSession.open(problem_file, [cell_count()]) as session:
+        assert session.recover({run: TRIAL}) == 1
+        evaluated(session, tmp_path / "b")
+    assert len(fake.calls) == 1
 
 
 def test_the_outcome_a_kept_stage_names_is_the_one_accepted(

@@ -12,6 +12,7 @@ costs none of the stages it finished: :mod:`k4opt.execution._reuse` finds them
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from collections.abc import Mapping
@@ -96,9 +97,12 @@ def keep_stage(
 def stage_files(root: Path) -> list[Path]:
     """The files of the accepted stages in the run directory ``root`` (:func:`keep_stage`), of
     every evaluation there, the newest first: a stage made again was made since an earlier output
-    of it did not hold up. Raises :class:`OSError` if one cannot be looked at."""
-    found = root.glob(f"samples/*/*/{ATTEMPTS}/*{KEPT}")
-    return sorted(found, key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    of it did not hold up. One that cannot be looked at is left out, and hides no other."""
+    found = []
+    for path in root.glob(f"samples/*/*/{ATTEMPTS}/*{KEPT}"):
+        with contextlib.suppress(OSError):
+            found.append((path.stat().st_mtime_ns, path))
+    return [path for _, path in sorted(found, reverse=True)]
 
 
 def read_stage(path: Path) -> KeptStage | None:

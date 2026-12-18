@@ -391,11 +391,7 @@ class Reuse:
         study is not taken for this study's own. No record is read, whatever lies there; what
         cannot be read is left out, and its stage runs."""
         kept = set()
-        try:
-            files = stage_files(run_dir)
-        except OSError:
-            return 0
-        for file in files:
+        for file in stage_files(run_dir):
             stage = read_stage(file)
             if stage is None or not _made_for(stage.run, made_for):
                 continue
@@ -571,17 +567,20 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
 
 def _as_made(stage: Mapping[str, Any], reused: Mapping[str, Any]) -> dict[str, Any]:
     """A recorded ``stage`` that ``reused`` what an earlier evaluation of its candidate made in
-    the same run directory, as a record of that evaluation would have said it."""
+    the same run directory, as a record of that evaluation would have said it. Its footprint is
+    the one ``reused`` names, whatever else is said of how it was observed."""
     output = stage_output(str(reused["task"]).partition("/")[2])
-    footprint, observed = reused.get("footprint"), reused.get("observed")
+    footprint = reused.get("footprint")
+    observed = {**reused.get("observed", {}), "undeclared": reused.get("undeclared", {})}
+    if footprint is not None:
+        held = observed.get("footprint") or {}
+        observed["footprint"] = {**held, "sha256": footprint["sha256"]}
     return {
         SIGNATURE: stage.get(SIGNATURE),
         "outputs": {output: {key: reused.get(key) for key in ("path", "bytes", "sha256")}},
         "events_read": stage.get("events_read"),
         "logs": {} if footprint is None else {"footprint": footprint["path"]},
-        "observed": None
-        if observed is None
-        else {**observed, "undeclared": reused.get("undeclared", {})},
+        "observed": observed,
         "unverified": reused.get("unverified", ()),
         "ran": reused.get("ran"),
     }

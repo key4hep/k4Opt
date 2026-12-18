@@ -283,7 +283,7 @@ def test_a_coordinator_killed_as_it_takes_a_simulation(
     assert sum(reused(output, n) is not None for n in range(3)) == 2 * (1 - again)
 
 
-@pytest.mark.parametrize("on", ["resume", "reuse"])
+@pytest.mark.parametrize("on", ["resume", pytest.param("reuse", marks=needs_tracing)])
 def test_a_nested_study_interrupted_at_every_level_simulates_once(
     tmp_path: Path,
     write_problem: Callable[..., Path],
