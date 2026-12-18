@@ -12,6 +12,7 @@ import pytest
 PACKAGE = Path(__file__).resolve().parents[2] / "k4opt"
 # each component may use only those before it
 ORDER = (
+    "init",
     "auth",
     "geometry",
     "ddsim",

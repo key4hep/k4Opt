@@ -13,6 +13,7 @@ geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, pr
 
 | Component | Responsibility |
 | --- | --- |
+| `init` | Write a new workspace with one small study (`k4opt init`). |
 | `geometry` | Find the addressable values of a DD4hep compact geometry and write a candidate's copy. |
 | `ddsim`, `k4run` | Run one simulation or reconstruction, with protected options and logs. |
 | `software` | Identify the software a stage runs on, and observe the files it reads. |
@@ -35,9 +36,10 @@ publications like any user.
 from what is searched, on which events and by which criteria (the study). One problem serves many
 studies, and their results compare.
 
-**Evaluators are plain classes, and k4opt ships none.** There is no registry and no base class
+**Evaluators are plain classes, and none is built in.** There is no registry and no base class
 requirement. What to measure is a physics decision, and its code lives with the physics: in a
-workspace or in k4OptHub.
+workspace or in k4OptHub. `k4opt init` writes a small one into a new workspace, as the user's
+own file.
 
 **A stage runs once, and only once.** Every stage has a signature, the hash of everything it is
 made from. Equal signatures share one output, within a study, across a resume, and across studies

@@ -6,8 +6,8 @@ Python class that reads the output of one stage (or nothing, for a cost model co
 parameters) and returns **metrics**, each with a unit and, where it can, a statistical
 uncertainty.
 
-k4Opt ships no evaluators: what to measure is the physicist's decision. The examples in
-`examples/workspace/evaluators/` and the evaluators of
+k4Opt has no built-in evaluators: what to measure is the physicist's decision. The one in a new
+workspace (`k4opt init`), the examples in `examples/workspace/evaluators/` and the evaluators of
 [k4OptHub](../hub/index.md) are starting points.
 
 ## What an evaluator does not do

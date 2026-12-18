@@ -40,7 +40,7 @@ where = ["."]
 include = ["k4opt*"]
 
 [tool.setuptools.package-data]
-k4opt = ["py.typed"]
+k4opt = ["py.typed", "init/template/*"]
 
 # Supported development-tool minimums; hook and bootstrap versions are pinned separately.
 [project.optional-dependencies]

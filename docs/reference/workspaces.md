@@ -5,7 +5,8 @@
 Every path a problem or study names (an included fragment, an evaluator, a strategy, an event
 file) is relative to its **workspace root**, never to the current directory. The root is the
 nearest directory above the file that contains an empty file named `.k4opt-root`, or the file's
-own directory if there is none.
+own directory if there is none. `k4opt init` makes a new workspace with one small study
+([Adapt a study](../getting-started/adapt.md#start-your-own-workspace)).
 
 ```text
 examples/workspace/

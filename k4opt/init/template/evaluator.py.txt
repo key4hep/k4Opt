@@ -1,0 +1,69 @@
+"""What is measured: how well the calorimeter sees where a photon went, and with how many cells.
+
+k4opt simulates the photons first and then calls evaluate() with the simulated events. After a
+change in this file only, the simulation does not have to run again:
+
+    k4opt optimize studies/example.yaml --reuse runs/example --output runs/example-2
+"""
+
+import numpy as np
+
+from k4opt.evaluation import Collection, Evaluator
+
+
+class PhotonShower(Evaluator):
+    name = "photon_shower"  # as in problems/example.yaml
+    version = "1"  # count up when you change what a metric means
+    stage = "simulation"  # read the events after the simulation
+
+    # What to read from each event. The problem says which hits; the particles have a default.
+    collections = {
+        "hits": Collection("SimCalorimeterHit"),
+        "particles": Collection("MCParticle", default="MCParticles"),
+    }
+
+    # What is measured, with its unit ("1" for a plain number). A study uses these names.
+    metrics = {
+        "direction_error": "mrad",
+        "cells_hit": "1",
+        # Idea 5: add a metric of your own. It needs two lines: this one, and one below.
+        # "energy_in_cells": "GeV",
+    }
+
+    def evaluate(self, request):
+        values = {metric: [] for metric in self.metrics}
+
+        for event in self.events(request):
+            # The photon that was shot, as the simulation knows it: the truth.
+            photon = next(p for p in event.particles if p.getGeneratorStatus() == 1)
+            if photon.isDecayedInTracker():
+                continue  # it became an electron pair before the calorimeter
+
+            # The measurement: the center of the shower, each cell weighted by its energy (in GeV).
+            energies = [hit.getEnergy() for hit in event.hits]
+            if sum(energies) <= 0:
+                continue  # it missed the calorimeter
+            positions = [xyz(hit.getPosition()) for hit in event.hits]
+            center = np.average(positions, axis=0, weights=energies)
+
+            # Compare the two. Photons start at the origin, so the center is also a direction.
+            values["direction_error"].append(1000 * angle(center, xyz(photon.getMomentum())))
+            values["cells_hit"].append(len(event.hits))
+            # values["energy_in_cells"].append(sum(energies))
+
+        if not values["cells_hit"]:
+            self.invalid("no photon reached the calorimeter")
+
+        # One value per photon: k4opt takes the mean and its statistical uncertainty.
+        return values
+
+
+def xyz(vector):
+    """A position or momentum of an event as a numpy array."""
+    return np.array([vector.x, vector.y, vector.z])
+
+
+def angle(a, b):
+    """The angle between two directions, in radians."""
+    cosine = a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+    return np.arccos(np.clip(cosine, -1, 1))

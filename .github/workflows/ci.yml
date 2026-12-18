@@ -170,6 +170,18 @@ jobs:
           python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization \
             tests/unit/dashboard tests/unit/test_components.py tests/unit/test_deployment.py
 
+      # a wheel with its declared dependencies only, as a user without Key4hep installs it
+      - name: Start a workspace from a minimal installation, outside the checkout
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "${RUNNER_TEMP}/wheel" .
+          python -m venv "${RUNNER_TEMP}/minimal"
+          "${RUNNER_TEMP}/minimal/bin/pip" install "${RUNNER_TEMP}"/wheel/k4opt-*.whl
+          cd "${RUNNER_TEMP}"
+          minimal/bin/python -c "import importlib.util as u; assert not any(map(u.find_spec, ('numpy', 'optuna', 'podio')))"
+          minimal/bin/k4opt init "my study"
+          cd "my study"
+          ../minimal/bin/k4opt explain studies/example.yaml | grep "grid of 2 points"
+
       - name: Type-check the dashboard
         working-directory: dashboard
         run: |

@@ -1,0 +1,47 @@
+# The experiment: a detector, the particles shot at it, what can be changed and how it is measured.
+# Which values to try is not said here but in studies/example.yaml, so that several studies can
+# share one problem.
+
+schema_version: k4opt.problem/v1alpha1
+
+# The CLD detector, one of those that come with Key4hep (in the directory $K4GEO).
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+
+# What a study can change. The name (ecal_cell_size) is yours to choose; the target is the name of
+# the value in the detector's files. To find others:
+#
+#   k4opt geometry inspect FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml --filter ECal
+parameters:
+  ecal_cell_size:
+    title: ECAL cell size  # for figures
+    type: continuous
+    unit: mm
+    default: geometry  # the detector's own value, if a study does not say
+    targets: {geometry: ECal_cell_size}
+
+  # Idea 3: change the simulation too, not only the detector. Below this range (in mm), Geant4 does
+  # not track new electrons and photons one by one. A study can then also search range_cut.
+  # range_cut:
+  #   title: Range cut
+  #   type: continuous
+  #   unit: mm
+  #   default: 0.7
+  #   targets: {simulation: physics.rangecut}
+
+# The particles: single photons of 10 GeV, shot from the center into the middle of the barrel.
+samples:
+  gamma_10gev:
+    title: 10 GeV γ
+    generation:
+      particle: gamma
+      energy: {value: 10, unit: GeV}  # Idea 4: another energy; rename the sample to match
+      direction: {distribution: uniform, theta: [80, 100], phi: [0, 360], unit: deg}
+    simulation:
+      physics.list: FTFP_BERT  # any option of ddsim, the simulation program of Key4hep
+
+# How they are measured: a Python class, and which hits of the detector it gets.
+evaluators:
+  photon_shower:
+    implementation: evaluators/example.py:PhotonShower
+    stage: simulation
+    collections: {hits: ECalBarrelCollection}

@@ -1,0 +1,44 @@
+# START HERE. The question: how large should the cells of an electromagnetic calorimeter be?
+# Small cells measure better where a photon went, but there are more of them to read out.
+#
+#   studies/example.yaml    which cell sizes to try, and what makes one better (this file)
+#   problems/example.yaml   the detector, the photons shot at it, and what can be changed
+#   evaluators/example.py   what is measured, in Python
+#
+# See what will run, run it (a few minutes, needs Key4hep), and look at the result:
+#
+#   k4opt explain studies/example.yaml
+#   k4opt optimize studies/example.yaml --workers 2 --output runs/example
+#   k4opt study show runs/example
+#
+# Then make it yours. Each "Idea" below is a next step: remove the "# " in front of its code.
+
+schema_version: k4opt.study/v1alpha1
+problem: problems/example.yaml
+
+# 50 photons show that everything works, but the uncertainties are large.
+# Use 1000 or more for a result you want to show to others.
+events: {gamma_10gev: 50}
+seed: 1  # the same seed shoots the same photons, so that the cell sizes are compared fairly
+
+optimization:
+  parameters:
+    # in mm; 5.1 is what the CLD detector uses. Add more values to see the trend.
+    ecal_cell_size: {values: [5.1, 20.0]}
+
+  # What makes a cell size better. These two pull in opposite directions, so there may be no single
+  # best one: k4opt reports the best compromises, the "Pareto front". Choosing one is up to you.
+  objectives:
+    - {stage: simulation, metric: direction_error, direction: minimize}
+    - {stage: simulation, metric: cells_hit, direction: minimize}
+
+  # Idea 1: accept only cell sizes that measure the direction well enough.
+  # constraints:
+  #   - {stage: simulation, metric: direction_error, max: 1.2, unit: mrad}
+
+  strategy: {name: grid}  # try every value above
+
+  # Idea 2: let an optimizer choose the cell sizes. Replace the strategy above by these two lines,
+  # and the values of ecal_cell_size by a range: {range: [2.5, 20.0]}
+  # strategy: {name: optuna, seed: 1}
+  # trials: 20

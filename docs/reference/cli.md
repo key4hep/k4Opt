@@ -6,6 +6,18 @@ Every command prints its own help with `--help`, which is where this page comes 
 status: 0 on success, 1 for an error k4opt reports (`✘` and the message in a terminal,
 `k4opt: error:` and the message in a log), 2 for a usage error.
 
+## `k4opt init`
+
+Start a workspace of your own: a directory with one small study that runs as it is (a problem, a study and an evaluator in Python), with ideas for changing it into yours. Existing files are never replaced. Needs no Key4hep; running the study does.
+
+```text
+k4opt init [-h] [DIR]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `DIR` | the directory to make the workspace in, created if it does not exist; . is the current one. Asked for at the terminal if left out |
+
 ## `k4opt geometry`
 
 Read a DD4hep compact geometry and what it includes. Nothing runs.
