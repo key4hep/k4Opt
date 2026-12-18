@@ -2,7 +2,8 @@
 
 Every time a task that writes files is handed out to run, it runs as a new *attempt*, named by an
 id no other attempt of the task has (:func:`new_attempt`). In the task's directory (the plan's
-``samples/gamma/simulation``) an attempt has three entries in ``attempts/``:
+``samples/gamma/simulation``) an attempt has three entries in ``attempts/``, and one more if it
+made an accepted stage:
 
 * ``<attempt>.claim``: created exclusively by whatever runs the attempt, before anything of it is
   written (:func:`claim`). A second execution of the same attempt (a batch system that starts an
@@ -14,7 +15,9 @@ id no other attempt of the task has (:func:`new_attempt`). In the task's directo
   another (:func:`publish_outcome`). The first one written is the attempt's, whoever writes it:
   what ran the attempt, once it ended, or the coordinator, which gives up an attempt that left
   none by writing that it was ``abandoned`` (:func:`abandon`). Exclusive creation decides which
-  came first; an execution of the attempt that ends after it was given up can write nothing.
+  came first; an execution of the attempt that ends after it was given up can write nothing;
+* ``<attempt>.stage.json``: what the stage it made was made from, written by the coordinator once
+  it accepted the attempt and never changed or removed (:mod:`k4opt.execution._kept`).
 
 Only the coordinator decides which attempt is the task's: it writes ``accepted.json`` in the
 task's directory (:func:`accept`), naming the attempt and the SHA-256 of its outcome. Records,
@@ -68,7 +71,7 @@ import secrets
 import socket
 import time
 import traceback
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -88,7 +91,7 @@ from k4opt.execution.errors import (
 )
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
-from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId
+from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
 from k4opt.record.results import DONE, PeakMemory
 
 ACCEPTED = "accepted.json"
@@ -617,12 +620,17 @@ def _identity(spec: TaskSpec) -> dict[str, Any]:
     return {"workspace": spec.workspace, "task": _task(spec.task.id), "attempt": spec.attempt}
 
 
-def _named(outcome: TaskOutcome, spec: TaskSpec) -> list[tuple[str, Path]]:
+def _given(spec: TaskSpec) -> set[Path | None]:
+    """The input the caller gave the task ``spec`` describes: a file supplied for a stage, a
+    geometry given ready."""
+    return {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+
+
+def _named(outcome: TaskOutcome, given: Collection[Path | None]) -> list[tuple[str, Path]]:
     """Every file the framework names of ``outcome``, by where it names it: its output, logs,
     what it made, what an evaluation returned, and the compact file and manifest of a geometry it
-    made; never the input the caller gave the task (a file supplied for a stage, a geometry given
-    ready), which is outside the workspace by its absolute path."""
-    given = {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+    made; never the input the caller gave the task (``given``, :func:`_given`), which is outside
+    the workspace by its absolute path."""
     named: list[tuple[str, Path | None]] = []
     output = outcome.output
     if not (output is not None and output.is_absolute() and output in given):
@@ -631,7 +639,7 @@ def _named(outcome: TaskOutcome, spec: TaskSpec) -> list[tuple[str, Path]]:
     named += [(f"made.{name}", made.path) for name, made in outcome.made.items()]
     if outcome.result is not None:
         named += [(f"result.{name}", path) for name, path in outcome.result.artifacts.items()]
-    if spec.task.id.kind is Kind.GEOMETRY:
+    if outcome.task.kind is Kind.GEOMETRY:
         for key in ("compact", "manifest"):
             value = outcome.provenance.get(key)
             if value is not None:
@@ -644,12 +652,19 @@ def _check_own(outcome: TaskOutcome, spec: TaskSpec) -> None:
     describes and every file it names (:func:`_named`) lies in the attempt's own directory, as
     written: none is another attempt's, nor outside the workspace. Where their links lead is
     checked against the workspace itself (:func:`check_resolved`)."""
-    label = spec.task.id.label
-    if outcome.task != spec.task.id:
-        raise RunError(f"{label}: an outcome of {outcome.task.label}")
     own = spec.own
     assert own is not None  # an attempt is of a task that writes
-    for what, path in _named(outcome, spec):
+    _check_files(outcome, spec.task.id, own, _given(spec))
+
+
+def _check_files(
+    outcome: TaskOutcome, task: TaskId, own: str, given: Collection[Path | None] = ()
+) -> None:
+    """:func:`_check_own`, of an attempt of ``task`` whose own directory is ``own``."""
+    label = task.label
+    if outcome.task != task:
+        raise RunError(f"{label}: an outcome of {outcome.task.label}")
+    for what, path in _named(outcome, given):
         if not _inside(path, own):
             raise RunError(f"{label}: its {what} {path} is not in its attempt's directory {own}")
     if outcome.workdir is not None and outcome.workdir.as_posix() != own:
@@ -663,11 +678,23 @@ def check_resolved(outcome: TaskOutcome, spec: TaskSpec, root: Path) -> None:
     attempt is refused as a file named there would be. A workspace below a symlinked directory
     is followed alike on both sides. A link the filesystem cannot read now says nothing of where
     it leads: :class:`~k4opt.execution.errors.InfrastructureLossError`."""
-    label = spec.task.id.label
-    own, directory, attempt = spec.own, spec.task.directory, spec.attempt
-    assert own is not None
+    directory, attempt = spec.task.directory, spec.attempt
     assert directory is not None
     assert attempt is not None
+    _check_links(outcome, root, directory, attempt, _given(spec))
+
+
+def _check_links(
+    outcome: TaskOutcome,
+    root: Path,
+    directory: str,
+    attempt: str,
+    given: Collection[Path | None] = (),
+) -> None:
+    """:func:`check_resolved`, of the ``attempt`` of the task whose directory is
+    ``directory``."""
+    label = outcome.task.label
+    own = attempt_directory(directory, attempt)
 
     def leads(path: Path) -> Path:
         try:
@@ -680,7 +707,7 @@ def check_resolved(outcome: TaskOutcome, spec: TaskSpec, root: Path) -> None:
     real = leads(root / own)
     if real != leads(root / directory / ATTEMPTS) / attempt:
         raise RunError(f"{label}: its attempt's directory {root / own} leads to {real}")
-    for what, path in _named(outcome, spec):
+    for what, path in _named(outcome, given):
         resolved = leads(root / path)
         if resolved == real or not resolved.is_relative_to(real):
             raise RunError(

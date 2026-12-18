@@ -2,9 +2,9 @@
 
 Skipped without ``$K4GEO``, ``ddsim``, ``podio`` or Optuna. Runs the example study
 (``studies/cld-ecal-granularity.yaml``, in a copy of the example workspace) for two candidates of
-a few events each, then resumes it for one more; then for four candidates two at a time, resumed
-with one job; and a grid and a compass search of its problem; about six minutes, mostly ddsim
-start-up.
+a few events each, then resumes it for one more; for one, interrupted once it is simulated; then
+for four candidates two at a time, resumed with one job; and a grid and a compass search of its
+problem; about seven minutes, mostly ddsim start-up.
 Verify by hand with::
 
     source setup.sh && pytest tests/integration/optimization -m integration -s
@@ -85,6 +85,36 @@ def optimize(study: Path, output: Path, *argv: str) -> str:
     code = main(["optimize", str(study), "--output", str(output), *argv], stdout=out, stderr=err)
     assert code == 0, out.getvalue() + err.getvalue()
     return out.getvalue()
+
+
+def test_a_study_interrupted_after_its_simulation_does_not_simulate_again(
+    problem: Path, study: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.execution import _session
+
+    pytest.importorskip("optuna")
+    output = tmp_path / "study"
+
+    def stopped(*args: Any) -> None:  # every task ended, and the record is not written yet
+        raise KeyboardInterrupt
+
+    def simulated() -> int:
+        return len(list(output.glob("trial-000000/samples/*/simulation/attempts/*.claim")))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_session, "publish", stopped)
+        command = ["optimize", str(study), "--output", str(output), "--trials", "1"]
+        out, err = io.StringIO(), io.StringIO()
+        assert main(command, stdout=out, stderr=err) == 1
+    assert "--resume" in err.getvalue() and simulated() == 1
+    optimize(study, output, "--trials", "1", "--resume")
+    assert simulated() == 1
+    summary = json.loads((output / "trial-000000" / "summary.json").read_text())
+    CheckedRecord.from_summary(load_problem(problem), summary)
+    stage = summary["samples"]["gamma_10gev"]["stages"]["simulation"]
+    assert summary["status"] == "valid" and stage["events_read"] == EVENTS
+    assert stage["reused"]["attempt"] and stage["reused"]["run_dir"] == "."
+    assert stage["reused"]["observed"]["complete"] is True  # another study could reuse it too
 
 
 def test_a_study_of_the_example_runs_resumes_and_keeps_its_records(

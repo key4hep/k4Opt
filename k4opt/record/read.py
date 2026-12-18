@@ -423,6 +423,11 @@ def _reused(
         _text(item.get(key), f"{at}: reused.{key}")
     if not isinstance(item.get("sha256"), str):
         raise RecordError(f"{at}: reused an output without its SHA-256")
+    attempt = item.get("attempt")  # what made it, if no record said so
+    if attempt is not None and not (isinstance(attempt, str) and ATTEMPT_ID.fullmatch(attempt)):
+        raise RecordError(f"{at}: reused.attempt {attempt!r} is no attempt id")
+    if "observed" in item:
+        _mapping(item["observed"], f"{at}: reused.observed")
     held = item.get("unverified", [])
     if not isinstance(held, (list, tuple)) or not all(isinstance(file, str) for file in held):
         raise RecordError(f"{at}: reused.unverified must be a list of files, got {held!r}")

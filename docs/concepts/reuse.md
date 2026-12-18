@@ -17,12 +17,36 @@ What this means in practice:
   reconstructions; a nested study tuning the reconstruction for each geometry shares one
   simulation among the reconstruction settings of each geometry, plus one simulation of new events
   per geometry to evaluate the selected setting again (`k4opt explain` shows the plan).
-- **Resuming** a study reuses every stage its trials completed.
+- **Resuming** a study reuses every stage its trials completed, also those of trials that were
+  interrupted before they had a result (below).
 - **Earlier runs and studies** can be offered with `--reuse DIR`, for example to refine a
   search on the same events.
 
 A reused output is checked by its SHA-256 before use. The record of the candidate that reused it
 says where it came from, so every result can still be traced to the run that made each file.
+
+## What survives an interruption
+
+A stage is kept as soon as it has ended and k4opt has accepted its output. If the study stops later
+(Ctrl-C, a crash, a lost batch job, an error in an evaluator), that stage is not lost:
+
+| When the study stopped | What happens next |
+| --- | --- |
+| The simulation had ended, the reconstruction or an evaluator had not | The simulation is reused. |
+| The simulation was still running | It runs again from the start. |
+| A batch job ended while k4opt itself was not running | It runs again: nothing had accepted its output. |
+| The output was deleted or changed since, or a file the stage read changed | It runs again. |
+
+- `k4opt optimize STUDY --resume --output DIR` continues **the same study** and finds these stages
+  by itself. It says how many it found, and checks each one when a trial needs it.
+- `--reuse DIR` offers them to **another study**, for example after you corrected an evaluator.
+  Another study reuses a stage only if k4opt recorded every file it read (`--observe files`, the
+  default) and it used no network.
+
+The record of a trial that reused such a stage names the attempt that made it
+(`reused.attempt`), and counts no run time for it.
+
+Both need the software the stage ran on: after a change of the environment, nothing is reused.
 
 When something a stage depends on changes (a new nightly, an edited evaluator, another seed), its
 signature changes and it runs again. Reuse never trades correctness for time.

@@ -193,6 +193,24 @@ def _seen(path: Path, sha256: object, stage: str) -> Footprint:
     )
 
 
+def check_candidate_refs(run: _Run, baseline: Baseline, geometry: TaskResult) -> None:
+    """Raise :class:`ProvenanceError` if a reference only the ``geometry`` of ``run`` names reads
+    other files now than when the candidate started."""
+    run_dir, externals = run.workspace.root, candidate_reads(geometry)
+    assert run_dir is not None
+    built = run.specs.get(GEOMETRY)  # the geometry's attempt's own directory
+    own = GEOMETRY.name if built is None or built.own is None else built.own
+    compact = baseline.problem.source.compact
+    now = candidate_externals(compact, run_dir / own, run.own_refs, baseline.externals)
+    if plain(now) != plain(externals):
+        refs = dict.fromkeys([*externals, *now])
+        changed = [ref for ref in refs if now.get(ref) != externals.get(ref)]
+        raise ProvenanceError(
+            f"geometry: {', '.join(changed)} does not read the files it read when the "
+            "candidate started"
+        )
+
+
 def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> RunOutcome:
     """The record of the candidate ``run`` of a session that evaluates with ``baseline``,
     checked and written into its run directory; ``execution`` says how its tasks ran.
@@ -204,7 +222,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     (or a file below the geometry's root only it reaches is another), or a stage would now find a
     path one of its stages, or of a candidate recorded before, looked for in vain, which no stage
     of the study made: that raises :class:`ProvenanceError`."""
-    spec, source = baseline.spec, baseline.problem.source
+    spec = baseline.spec
     run_dir = run.workspace.root
     assert run_dir is not None
     record = _finish_plan(run)
@@ -241,16 +259,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
                 f"{', '.join(looks)} is not there where the candidate's record is written, so "
                 "the record could not say what it holds"
             )
-        built = run.specs.get(GEOMETRY)  # the geometry's attempt's own directory
-        own = GEOMETRY.name if built is None or built.own is None else built.own
-        now = candidate_externals(source.compact, run_dir / own, run.own_refs, baseline.externals)
-        if plain(now) != plain(externals):
-            refs = dict.fromkeys([*externals, *now])
-            changed = [ref for ref in refs if now.get(ref) != externals.get(ref)]
-            raise ProvenanceError(
-                f"geometry: {', '.join(changed)} does not read the files it read when the "
-                "candidate started"
-            )
+        check_candidate_refs(run, baseline, geometry)
         # again, now: a candidate recorded while this one ran may have read other files
         baseline.check_read(externals, added)
         inputs = observed_inputs(record.results.values())

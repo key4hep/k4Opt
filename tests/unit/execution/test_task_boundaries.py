@@ -858,7 +858,7 @@ def test_a_program_s_time_limit_counts_from_when_it_runs(
 @pytest.mark.parametrize(
     ("where", "name", "error"),
     [
-        ("_publish", "candidate_externals", "include"),
+        ("_publish", "check_candidate_refs", "include"),
         ("_publish", "looked_for", "oserror"),
         ("_session", "publish", "materialization"),
     ],

@@ -352,6 +352,9 @@ def _run_study(
             strategy=made,
         )
         try:
+            if status is not None and tree.recovered:
+                stages = "stage" if tree.recovered == 1 else "stages"
+                status(f"Found {tree.recovered} completed {stages} from interrupted trials")
             had = len(tree.ledger.ledger.entries)
             if resume and had >= total:
                 warn(

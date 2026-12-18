@@ -34,7 +34,9 @@ DIR/
 ```
 
 Each task runs in its own attempt directory; `accepted.json` beside `attempts/` names the attempt
-the record uses. Paths in `summary.json` are relative to the candidate directory, so a run can be
+the record uses. `attempts/<id>.stage.json` says what a finished stage was made from, so that it can
+be [reused](../concepts/reuse.md#what-survives-an-interruption) even if the candidate never gets a
+record. Paths in `summary.json` are relative to the candidate directory, so a run can be
 moved or archived.
 
 ## `summary.json`

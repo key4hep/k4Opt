@@ -334,6 +334,12 @@ def _evidence(
         if origin is None:
             break
         reused = stage["reused"]
+        if reused.get("attempt") is not None:  # made by a candidate without a record: said here
+            seen = reused.get("observed")
+            if isinstance(seen, Mapping):
+                seen = {**seen, "undeclared": reused.get("undeclared") or {}}
+            stage = {"argv": (), "observed": seen}
+            break
         where = str(origin)
         run = origin
         if where not in cache:
