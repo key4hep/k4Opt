@@ -56,7 +56,8 @@ def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not name.strip():  # "$UNSET", say: never this directory unasked
         raise InitError(f"the workspace needs a name:\nk4opt init {SUGGESTED}")
     try:
-        directory = Path(name).expanduser()
+        # only as typed: Path takes the ./ off ./~name, a directory here
+        directory = Path(name).expanduser() if name.startswith("~") else Path(name)
     except RuntimeError:  # ~somebody
         raise InitError(f"{name}: there is no such home directory") from None
     root = create_workspace(directory)
@@ -85,7 +86,7 @@ def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def _asked(out: TextIO, style: Style) -> str | None:
     """The name typed at the terminal, :data:`SUGGESTED` for an empty one, ``None`` if the
     question was left (Ctrl-C, Ctrl-D); refuses when there is no one to ask."""
-    if not is_tty(sys.stdin):
+    if not (is_tty(sys.stdin) and is_tty(out)):  # a question in a file is one nobody sees
         raise InitError(f"the workspace needs a name:\nk4opt init {SUGGESTED}")
     print(f"\n  {style.bold('Name your workspace')}", file=out)
     print(f"    {style.gray('A directory of this name is created; . uses this one.')}\n", file=out)

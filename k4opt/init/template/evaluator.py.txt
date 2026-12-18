@@ -36,11 +36,13 @@ class PhotonShower(Evaluator):
         for event in self.events(request):
             # The photon that was shot, as the simulation knows it: the truth.
             photon = next(p for p in event.particles if p.getGeneratorStatus() == 1)
-            if photon.isDecayedInTracker() or not len(event.hits):
-                continue  # it became an electron pair before the calorimeter, or missed it
+            if photon.isDecayedInTracker():
+                continue  # it became an electron pair before the calorimeter
 
             # The measurement: the center of the shower, each cell weighted by its energy (in GeV).
             energies = [hit.getEnergy() for hit in event.hits]
+            if sum(energies) <= 0:
+                continue  # it missed the calorimeter
             positions = [xyz(hit.getPosition()) for hit in event.hits]
             center = np.average(positions, axis=0, weights=energies)
 

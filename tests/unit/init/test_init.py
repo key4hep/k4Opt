@@ -137,9 +137,10 @@ def test_a_name_left_out_is_asked_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, typed: str, made: str
 ) -> None:
     monkeypatch.setattr(sys, "stdin", Terminal(typed))
-    status, out, _ = run("init")
-    assert status == 0
-    assert "Name your workspace" in out and "Name [my-study] " in out
+    monkeypatch.setenv("NO_COLOR", "1")
+    out = Terminal()
+    assert main(["init"], stdout=out, stderr=io.StringIO()) == 0
+    assert "Name your workspace" in out.getvalue() and "Name [my-study] " in out.getvalue()
     assert files(tmp_path / made) == MADE
 
 
@@ -152,17 +153,27 @@ def test_leaving_the_question_creates_nothing(
 
     for stream in (Terminal(""), Interrupted()):  # Ctrl-D, Ctrl-C
         monkeypatch.setattr(sys, "stdin", stream)
-        status, _, err = run("init")
-        assert status == 1 and "cancelled; nothing was created" in err
+        err = io.StringIO()
+        assert main(["init"], stdout=Terminal(), stderr=err) == 1
+        assert "cancelled; nothing was created" in err.getvalue()
     assert tree(tmp_path) == {}
 
 
-def test_without_a_terminal_a_name_must_be_given(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("stdin", "stdout"), [(io.StringIO, Terminal), (Terminal, io.StringIO)], ids=["in", "out"]
+)
+def test_without_a_terminal_to_ask_on_a_name_must_be_given(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stdin: type[io.StringIO],
+    stdout: type[io.StringIO],
 ) -> None:
-    monkeypatch.setattr(sys, "stdin", io.StringIO("ignored\n"))
-    status, _, err = run("init")
-    assert status == 1 and "the workspace needs a name:\nk4opt init my-study" in err
+    # k4opt init > log: the question would go to the file, and the command wait for its answer
+    monkeypatch.setattr(sys, "stdin", stdin("ignored\n"))
+    out, err = stdout(), io.StringIO()
+    assert main(["init"], stdout=out, stderr=err) == 1
+    assert out.getvalue() == ""
+    assert "the workspace needs a name:\nk4opt init my-study" in err.getvalue()
     assert tree(tmp_path) == {}
 
 
@@ -300,6 +311,27 @@ def test_a_directory_that_is_a_workspace_of_its_own_is_refused(tmp_path: Path, n
     status, _, err = run("init", "w")
     assert status == 1 and f"w/{name} is a workspace of its own" in err
     assert tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("name", ["~", "~no-such-user-here"])
+def test_a_tilde_below_this_directory_is_no_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    status, out, _ = run("init", f"./{name}")
+    assert status == 0 and files(tmp_path) == {f"{name}/{made}" for made in MADE}
+    assert f"cd '{name}'" in out  # quoted: the shell takes it for no home either
+
+
+def test_a_home_is_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert run("init", "~/study")[0] == 0
+    assert files(tmp_path / "home" / "study") == MADE
+
+
+def test_a_failure_here_names_this_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    failing(monkeypatch, 1, OSError(28, "No space left on device"))
+    assert "this directory: the workspace cannot be created" in run("init", ".")[2]
 
 
 def test_an_unknown_home_is_an_error(tmp_path: Path) -> None:
@@ -473,6 +505,7 @@ def test_the_evaluator_measures_the_direction_and_counts_cells(
         event((0, 0.2)),
         event((500, 9.0), converted=True),  # left out, as is one that missed
         event(),
+        event((500, 0.0)),  # or whose hits hold no energy
     )
     measured = {m.metric: m.value for m in result.measurements}
     assert measured == {

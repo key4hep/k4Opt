@@ -14,6 +14,7 @@ import contextlib
 import os
 from collections.abc import Mapping
 from importlib.resources import files
+from itertools import takewhile
 from pathlib import Path
 
 from k4opt.errors import K4OptError, exists, is_dir, make_dirs, realpath
@@ -64,8 +65,8 @@ def create_workspace(directory: Path) -> Path:
         contents[ROOT_MARKER] = b""  # last: the directory is a workspace once it is complete
         for name, content in contents.items():
             path = root / name
-            missing = [p for p in (path.parent, *path.parent.parents) if not exists(p)]
-            made += reversed(missing)
+            above = (path.parent, *path.parent.parents)
+            made += reversed(list(takewhile(lambda p: not exists(p), above)))
             make_dirs(path.parent)
             publish(path, content)
             written.append(path)
@@ -80,7 +81,7 @@ def create_workspace(directory: Path) -> Path:
                 path.rmdir()
         if isinstance(exc, OSError):
             raise InitError(
-                f"{directory}: the workspace cannot be created: {exc.strerror or exc}"
+                f"{_named(directory)}: the workspace cannot be created: {exc.strerror or exc}"
             ) from exc
         raise
 
