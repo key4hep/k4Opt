@@ -29,6 +29,3 @@ pytest-cov==7.1.0
 # not autoloaded, see pyproject.toml), with execnet, which xdist starts its workers with.
 pytest-xdist==3.9.0
 execnet==2.1.2
-# CI splits the integration tests into shards of about equal time, by the durations in
-# tests/integration/durations.json: python -m pytest -p pytest_split.plugin --splits N --group I
-pytest-split==0.11.0
