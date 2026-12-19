@@ -1,7 +1,6 @@
 import { useRef } from "react";
-import type { Entry } from "../publication";
+import { type Entry, namesOf } from "../publication";
 import { count, when } from "../results/format";
-import { shortName } from "../results/read";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -13,12 +12,13 @@ interface Props {
 
 /** The published studies, to choose one from. */
 export function StudyList({ entries, current, onChoose }: Props) {
+  const names = namesOf(entries);
   return (
     <ul className="studies">
       {entries.map((entry) => (
         <li key={entry.id}>
           <button type="button" aria-current={entry.id === current} onClick={() => onChoose(entry)}>
-            <strong>{shortName(entry)}</strong>
+            <strong>{names.get(entry.id)}</strong>
             <span>
               {entry.detector} · {count(entry.trials, "trial")} · published{" "}
               {when(entry.published).split(",")[0]}

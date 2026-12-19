@@ -49,10 +49,12 @@ export function useOpening<About>() {
     },
     [],
   );
-  /** Show no study. */
+  /** Show no study, and none asked for before: an answer that comes later is not shown. */
   const close = useCallback(() => {
+    openings.current += 1;
     setOpened(null);
     setSelected(null);
+    setBusy(false);
   }, []);
   return { close, opened, selected, setSelected, problem, setProblem, isBusy, open };
 }

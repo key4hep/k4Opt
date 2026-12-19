@@ -530,3 +530,66 @@ test("going back to a study that does not load leaves no other in its place", as
   expect(page.url()).toContain(synthetic.id);
   problems.length = 0; // the browser's own words on the 502
 });
+
+test("the study shown while another comes back takes no selection, and one given up stays so", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/${quickstart.id}/**`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goBack(); // the address names quickstart, while trade is still shown
+  await expect(page.getByRole("status")).toContainText("Loading the study");
+  await row(page, 3).dispatchEvent("click"); // a click, or a key, that comes through
+  await expect(row(page, 3)).toHaveAttribute("aria-selected", "false");
+  expect(page.url()).toContain(quickstart.id);
+  release();
+  await shows(page, EXAMPLE, 0);
+  expect(page.url()).toContain(quickstart.id);
+  expect(page.url()).not.toContain("trial=3");
+
+  // asked for, then given up for an address that names nothing: it does not come back
+  let late = () => {};
+  const later = new Promise<void>((resolve) => {
+    late = resolve;
+  });
+  await page.route(`**/${synthetic.id}/**`, async (route) => {
+    await later;
+    await route.fallback();
+  });
+  await page.goForward();
+  await expect(page.getByRole("status")).toContainText("Loading the study");
+  await page.evaluate(() => {
+    history.pushState(null, "", "?study=nothing&snapshot=0");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.getByRole("alert")).toContainText("the address names no study");
+  late();
+  await page.waitForTimeout(400);
+  await expect(page.locator(".plot")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("the controls of a figure that cannot be drawn are off", async ({ page }) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  study.trials[0].assessment.objectives[0].unit = "cm"; // a in two units: never on one scale
+  await open(page, json("units.json", study));
+  const reset = page.getByRole("button", { name: "Reset the axes" });
+  const download = page.getByRole("button", { name: "Download as PNG" });
+  const across = page.getByLabel("Horizontal axis");
+  const first = await across.inputValue();
+  await across.selectOption("parameter:radius");
+  await expect(points(page).first()).toBeVisible();
+  await expect(download).toBeEnabled();
+  await across.selectOption(first); // a again
+  await expect(page.locator(".plot.notice")).toContainText("recorded in several units");
+  await expect(reset).toBeDisabled();
+  await expect(download).toBeDisabled();
+  await across.selectOption("parameter:radius");
+  await expect(download).toBeEnabled();
+});

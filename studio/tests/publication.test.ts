@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchCatalog, fetchStudy, linkTo, readCatalog, readLink } from "../src/publication";
+import {
+  fetchCatalog,
+  fetchStudy,
+  linkTo,
+  namesOf,
+  readCatalog,
+  readLink,
+} from "../src/publication";
 import catalog from "./catalog.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
@@ -130,6 +137,23 @@ describe("a study larger than Studio opens", () => {
     );
     await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("cannot be reached");
   });
+});
+
+it("tells runs of one study apart in a list, and calls the others by their names", () => {
+  const entries = readCatalog(catalog);
+  const [trade, quick] = entries;
+  if (!trade || !quick) throw new Error("two studies");
+  const again = {
+    ...quick,
+    id: quick.id.replace("c0d5f75f", "1234abcd"),
+    name: "quickstart-1234abcd",
+  };
+  expect([...namesOf([trade, quick, again]).values()]).toEqual([
+    "trade",
+    "quickstart · c0d5f75f",
+    "quickstart · 1234abcd",
+  ]);
+  expect([...namesOf(entries).values()]).toEqual(["trade", "quickstart"]);
 });
 
 describe("a link", () => {

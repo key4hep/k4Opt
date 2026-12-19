@@ -9,6 +9,7 @@ import {
   parseResults,
   ReadError,
   type Results,
+  shortName,
   text,
 } from "./results/read";
 
@@ -61,6 +62,20 @@ export function readCatalog(data: unknown): Entry[] {
       };
     })
     .sort((a, b) => b.published.localeCompare(a.published));
+}
+
+/** What each study is called in a list: its name without the end of its id, but where two would be
+ * called alike, with it. */
+export function namesOf(entries: Entry[]): Map<string, string> {
+  const short = new Map(entries.map((entry) => [entry.id, shortName(entry)]));
+  const counts = new Map<string, number>();
+  for (const name of short.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return new Map(
+    entries.map(({ id }) => {
+      const name = short.get(id) ?? id;
+      return [id, (counts.get(name) ?? 0) > 1 ? `${name} · ${id.slice(0, 8)}` : name];
+    }),
+  );
 }
 
 /** The bytes at `path` of the publication. The path is made here, never taken from what is read. */

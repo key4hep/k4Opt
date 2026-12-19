@@ -35,7 +35,8 @@ interface Props {
   hovered: TrialRef | null;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
-  onReady: (actions: PlotActions) => void;
+  /** What the controls do once Plotly has drawn the figure; `null` once it is gone. */
+  onReady: (actions: PlotActions | null) => void;
 }
 
 /** A figure, drawn by Plotly: the one place Studio calls it. */
@@ -96,6 +97,7 @@ export function Plot(props: Props) {
     });
     resized.observe(plot);
     return () => {
+      latest.current.onReady(null);
       resized.disconnect();
       plotly.purge(plot);
     };

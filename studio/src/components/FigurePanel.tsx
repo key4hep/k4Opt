@@ -60,6 +60,8 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
   }, [results, quantities, choice, theme]);
 
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
+  // the controls of the plot shown; none while a figure cannot be drawn
+  const plotted = drawn instanceof DrawError ? null : actions;
   const toggle = () => void (full ? document.exitFullscreen() : panel.current?.requestFullscreen());
   return (
     <section className="figure" aria-label="Figure" ref={panel}>
@@ -104,12 +106,18 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
               <Icon name={mode} />
             </button>
           ))}
-          <Tool name="reset" label="Reset the axes" onClick={() => actions?.reset()} />
+          <Tool
+            name="reset"
+            label="Reset the axes"
+            isOff={plotted === null}
+            onClick={() => plotted?.reset()}
+          />
           <Tool
             name="download"
             label="Download as PNG"
+            isOff={plotted === null}
             onClick={() =>
-              actions?.download(
+              plotted?.download(
                 `${called(choice.y)} ${called(choice.x)}`.replaceAll(/[^\p{L}\p{N}]+/gu, "-"),
               )
             }
@@ -228,6 +236,7 @@ const NAMES: Record<Group, string> = {
 function Tool(props: {
   name: Parameters<typeof Icon>[0]["name"];
   label: string;
+  isOff?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -236,6 +245,7 @@ function Tool(props: {
       className="button square quiet"
       aria-label={props.label}
       title={props.label}
+      disabled={props.isOff}
       onClick={props.onClick}
     >
       <Icon name={props.name} />

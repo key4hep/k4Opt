@@ -121,6 +121,11 @@ main.study[data-inspector="false"] {
   background: var(--sunken);
   color: var(--text);
 }
+.button:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
 .small {
   height: 22px;
   margin-right: -8px;
@@ -636,6 +641,9 @@ code {
 .app[aria-busy="true"] main.study {
   opacity: 0.45;
   transition: opacity 0.15s 0.25s;
+}
+.app[aria-busy="true"] main.study > :not(.overview) {
+  pointer-events: none; /* the choice of another study stays at hand */
 }
 .busy {
   height: 2px;

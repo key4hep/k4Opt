@@ -2,7 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { Page } from "../components/Page";
 import { StudyList, StudyMenu } from "../components/StudyList";
 import { StudyView } from "../components/StudyView";
-import { type Entry, fetchCatalog, fetchStudy, type Link, linkTo, readLink } from "../publication";
+import {
+  type Entry,
+  fetchCatalog,
+  fetchStudy,
+  type Link,
+  linkTo,
+  namesOf,
+  readLink,
+} from "../publication";
 import { ReadError, shortName, type TrialRef } from "../results/read";
 import { useTheme } from "../theme";
 import { useDroppedFile } from "../useDroppedFile";
@@ -68,12 +76,15 @@ export function Published() {
     return () => window.removeEventListener("popstate", moved);
   }, [follow, entries]);
 
+  // while another study is on its way the address may name it already: the one still shown takes no
+  // selection, which would name it there again (and the page shows it as taking none)
   const select = useCallback(
     (ref: TrialRef) => {
+      if (isBusy) return;
       setSelected(ref);
       if (opened) history.replaceState(null, "", linkTo({ ...opened.about, trial: ref[1] }));
     },
-    [opened, setSelected],
+    [opened, isBusy, setSelected],
   );
   // a file of the reader's is not opened here, where the page has a connection: not even looked at
   const isDragging = useDroppedFile(useCallback(() => location.assign(LOCAL), []));
@@ -103,7 +114,7 @@ export function Published() {
           onSelect={select}
           title={
             <StudyMenu
-              name={shortName(opened.results)}
+              name={namesOf(entries).get(opened.results.id) ?? shortName(opened.results)}
               entries={entries}
               current={opened.about.id}
               onChoose={choose}
