@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Page } from "../components/Page";
 import { StudyList, StudyMenu } from "../components/StudyList";
 import { StudyView } from "../components/StudyView";
@@ -26,6 +26,18 @@ export function Published() {
     useOpening<Link>();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [isOut, setOut] = useState(false);
+  // what is on screen now, for what is asked for later
+  const shown = useRef({ opened, selected });
+  shown.current = { opened, selected };
+
+  /** Make the address name the study on screen, if it names another: whichever request failed, the
+   * address and what is shown agree. */
+  const nameShown = useCallback(() => {
+    const { opened: now, selected: chosen } = shown.current;
+    const link = readLink(location.search);
+    if (!now || (link && link.id === now.about.id && link.snapshot === now.about.snapshot)) return;
+    history.replaceState(null, "", linkTo({ ...now.about, trial: chosen?.[1] ?? null }));
+  }, []);
 
   /** Show a study chosen on the page, and name it in the address once it is there. */
   const show = useCallback(
@@ -33,8 +45,9 @@ export function Published() {
       const link = { id: entry.id, snapshot: entry.snapshot, trial: null };
       const went = await open(() => fetchStudy(link, entry.sha256), link, null);
       if (went === "opened") history[how](null, "", linkTo(link));
+      else if (went === "failed") nameShown(); // as after a Back whose study did not come
     },
-    [open],
+    [open, nameShown],
   );
 
   /** Show what the address names. If that fails, nothing else stays in its place: the address always
@@ -121,10 +134,10 @@ export function Published() {
             />
           }
           origin={{
-            short: isLatest ? "Published" : "Published, an earlier version",
+            short: isLatest ? "Published" : "Published, not the catalog's version",
             whole: isLatest
               ? "k4Opt checked this study when it was published, and the file has the checksum the catalog gives."
-              : "k4Opt checked this study when it was published. It has been published again since; this file has the digits of the checksum that name the earlier version.",
+              : "k4Opt checked this study when it was published. This snapshot is not the one the catalog names now, usually because the study was published again since; this file has the digits of the checksum that name it.",
             isChecked: true,
           }}
         />

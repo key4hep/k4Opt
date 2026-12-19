@@ -22,7 +22,9 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
   const body = useRef<HTMLTableSectionElement>(null);
   const chosen = selected?.[1] ?? null;
 
-  // bring the selected row into view within the table, below its heading; never by moving the page
+  // bring the selected row into view within the table, below its heading, when it is chosen and when
+  // the rows are sorted; never by moving the page
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sorting moves the row, which is looked up here
   useEffect(() => {
     const view = body.current?.closest("section");
     const row = body.current?.querySelector<HTMLElement>(`[data-trial="${chosen}"]`);
@@ -33,7 +35,7 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
       row.offsetTop + row.offsetHeight - view.clientHeight,
     ];
     view.scrollTop = Math.max(lowest, Math.min(view.scrollTop, highest));
-  }, [chosen]);
+  }, [chosen, rows]);
 
   const move = (event: KeyboardEvent) => {
     const at = rows.findIndex((trial) => trial.number === chosen);

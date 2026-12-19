@@ -593,3 +593,57 @@ test("the controls of a figure that cannot be drawn are off", async ({ page }) =
   await across.selectOption("parameter:radius");
   await expect(download).toBeEnabled();
 });
+
+test("a study that fails after a Back leaves the address naming the one on screen", async ({
+  page,
+}) => {
+  // a third study in the catalog, whose snapshot is not there
+  const listed = structuredClone(catalog);
+  const gone = {
+    ...listed.studies[0],
+    id: quickstart.id.replace("c0d5f75f", "0000aaaa"),
+    name: "gone-0000aaaa",
+  };
+  listed.studies.push(gone);
+  await page.route("**/data/catalog.json", (route) => route.fulfill({ json: listed }));
+  await page.goto(address(quickstart));
+  await choose(page, "trade");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/${quickstart.id}/**`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goBack(); // the address names quickstart, while trade is still shown
+  await expect(page.getByRole("status")).toContainText("Loading the study");
+  await page.locator(".chooser").click();
+  await page.locator(".menu").getByRole("button", { name: "gone" }).click();
+  await expect(page.getByRole("alert")).toContainText("no such study");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  expect(page.url()).toContain(synthetic.id);
+  release(); // the answer for quickstart comes, after it was given up
+  await page.waitForTimeout(400);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  expect(page.url()).toContain(synthetic.id);
+  problems.length = 0; // the browser's own words on the 404
+});
+
+test("the selected row stays in view when the table is sorted", async ({ page }) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  study.trials = Array.from({ length: 80 }, (_, number) => ({
+    ...study.trials[number % 8],
+    number,
+  }));
+  await open(page, json("long.json", study));
+  await row(page, 2).click();
+  await page.getByRole("button", { name: "Trial", exact: true }).click(); // descending: 79 first
+  const inView = await row(page, 2).evaluate((element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    const heading = element.closest("table")?.tHead?.getBoundingClientRect().bottom ?? 0;
+    const end = element.closest("section")?.getBoundingClientRect().bottom ?? 0;
+    return top >= heading - 1 && bottom <= end + 1;
+  });
+  expect(inView).toBe(true);
+});
