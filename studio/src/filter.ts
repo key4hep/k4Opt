@@ -82,21 +82,27 @@ export function parsed(text: string, unit: string | null): number | null {
 }
 
 /** `value` in the few digits Studio gives a number, where they are all of it, and in full where not:
- * a cut reads as it applies. */
-export function precisely(value: number, unit: string | null): string {
+ * a cut reads as it applies. With an SI prefix only if it is of no `unit`. */
+function digits(value: number, unit: string | null): string {
   const short = number(value);
-  const said = unit === null && parsed(short, null) === value ? short : exact(value);
-  return unit === null ? said : `${said} ${unit}`;
+  return unit === null && parsed(short, null) === value ? short : exact(value);
+}
+
+/** The same with its unit. */
+export function precisely(value: number, unit: string | null): string {
+  return unit === null ? digits(value, unit) : `${digits(value, unit)} ${unit}`;
 }
 
 /** What `cut` asks of `quantity`: `Readout channels ≤ 150 M`. */
 export function cutText(quantity: Quantity, cut: Cut, unit: string | null): string {
-  if ("choices" in cut)
-    return `${quantity.called}: ${[...cut.choices].map(exact).join(", ") || "none"}`;
+  if ("choices" in cut) {
+    const names = [...cut.choices].map(exact).join(", ");
+    return `${quantity.called}: ${names === "" ? "none" : unit === null ? names : `${names} ${unit}`}`;
+  }
   const { low, high } = cut;
   if (low !== null && low === high) return `${quantity.called} = ${precisely(low, unit)}`;
   if (low !== null && high !== null)
-    return `${quantity.called} ${precisely(low, null)} to ${precisely(high, unit)}`;
+    return `${quantity.called} ${digits(low, unit)} to ${precisely(high, unit)}`;
   return low === null
     ? `${quantity.called} ≤ ${precisely(high ?? Number.POSITIVE_INFINITY, unit)}`
     : `${quantity.called} ≥ ${precisely(low, unit)}`;
@@ -113,7 +119,9 @@ export function filterText(
     const cut = filter.cuts.get(quantity.key);
     return cut ? [cutText(quantity, cut, unitsOf(quantity, trials)[0] ?? null)] : [];
   });
-  const left = [...filter.without].map((group) => NAMES[group]);
+  const left = (Object.keys(NAMES) as Group[])
+    .filter((group) => filter.without.has(group))
+    .map((group) => NAMES[group]);
   if (left.length > 0) asked.push(`without ${left.join(", ")}`);
   return `${matching.size} of ${trials.length} trials match: ${asked.join("; ")}`;
 }

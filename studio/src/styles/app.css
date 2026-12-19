@@ -435,6 +435,7 @@ dt {
 
 /* Which trials are kept: one line above the plot */
 .cuts {
+  --chip: 24px;
   display: flex;
   gap: 2px 8px;
   align-items: center;
@@ -461,7 +462,7 @@ dt {
   flex-wrap: wrap;
   gap: 4px 6px;
   min-width: 0;
-  max-height: 24px;
+  max-height: var(--chip);
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -473,7 +474,7 @@ dt {
 .cuts li {
   display: inline-flex;
   max-width: 100%;
-  height: 24px;
+  height: var(--chip);
   border-radius: var(--radius);
   background: var(--accent-wash);
 }
@@ -522,7 +523,8 @@ label.check > input {
   accent-color: var(--accent);
 }
 .sheet.editor {
-  width: 320px;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
   margin: 0;
   font-size: 13px;
 }
@@ -1040,6 +1042,12 @@ code {
 }
 /* A finger needs more room than a pointer */
 @media (pointer: coarse) {
+  .cuts {
+    --chip: 36px;
+  }
+  .cuts li button:last-child {
+    padding: 0 12px;
+  }
   .button {
     height: 40px;
   }

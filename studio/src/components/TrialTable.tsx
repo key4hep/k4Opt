@@ -46,10 +46,9 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
     () =>
       results.trials.length > WHOLE
         ? columns.map((column) =>
-            results.trials.reduce((longest, trial) => {
-              const text = column.text(trial);
-              return text.length > longest.length ? text : longest;
-            }, ""),
+            results.trials.reduce((widest, trial) =>
+              column.text(trial).length > column.text(widest).length ? trial : widest,
+            ),
           )
         : null,
     [results, columns],
@@ -79,7 +78,8 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
     row.focus();
   });
 
-  // which rows are in sight, whether the table scrolls or, in a narrow window, the page
+  // which rows are in sight, whether the table scrolls or, in a narrow window, the page. Looked up with
+  // other rows as well, which move what is in sight without any scrolling
   useEffect(() => {
     if (!isPart) return;
     const scrolled = () => {
@@ -88,14 +88,17 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
       const seen = Math.max(0, view.getBoundingClientRect().top);
       const top = Math.floor((seen - body.current.getBoundingClientRect().top) / high.current);
       const next = Math.max(0, Math.min(top - AROUND, rows.length - DRAWN));
-      if (Math.abs(next - from) < AROUND / 2) return;
+      // in steps, but to the first and the last row at once
+      const isEnd = next === 0 || next === rows.length - DRAWN;
+      if (next === from || (!isEnd && Math.abs(next - from) < AROUND / 2)) return;
       // a row that has the keyboard gives it to the table before it goes
       if (body.current.contains(document.activeElement)) view.focus({ preventScroll: true });
       setFirst(next);
     };
+    scrolled();
     document.addEventListener("scroll", scrolled, { capture: true, passive: true });
     return () => document.removeEventListener("scroll", scrolled, { capture: true });
-  }, [isPart, from, rows.length]);
+  }, [isPart, from, rows]);
 
   // a table wider than its panel ends above the footer, which would cover its scrollbar
   useEffect(() => {
@@ -161,7 +164,7 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
           <tfoot aria-hidden="true">
             <tr className="widths">
               {columns.map((column, index) => (
-                <td key={column.key}>{widest[index]}</td>
+                <td key={column.key}>{contentOf(column, widest[index] as Trial)}</td>
               ))}
             </tr>
           </tfoot>
@@ -169,6 +172,10 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
       </table>
     </section>
   );
+}
+
+function contentOf(column: Column, trial: Trial) {
+  return column.key === "outcome" ? <Outcome trial={trial} /> : column.text(trial);
 }
 
 /** The room of the rows that are not drawn. */
@@ -232,7 +239,7 @@ const TrialRow = memo(function TrialRow(props: RowProps) {
     >
       {columns.map((column) => (
         <td key={column.key} data-numeric={column.numeric}>
-          {column.key === "outcome" ? <Outcome trial={trial} /> : column.text(trial)}
+          {contentOf(column, trial)}
         </td>
       ))}
     </tr>

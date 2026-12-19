@@ -105,17 +105,18 @@ describe("a cut in words", () => {
     expect(of(a, { low: null, high: 400 })).toBe("a ≤ 400 mm");
     expect(of(a, { low: 300, high: 400 })).toBe("a 300 to 400 mm");
     expect(of(a, { low: 300, high: 300 })).toBe("a = 300 mm");
+    expect(of(a, { low: 10000, high: 20000 })).toBe("a 10000 to 20000 mm"); // no 10 k of mm
     expect(of(radius, { choices: new Set([300, 500]) })).toBe("radius: 300, 500");
   });
 
   it("goes with an image, which stands alone", () => {
     const filter: Filter = {
       ...cut([a, { low: null, high: 400 }], [b, { low: 0.003, high: null }]),
-      without: new Set(["infeasible"]),
+      without: new Set(["none", "infeasible"]),
     };
     const matching = new Set([0, 7]);
     expect(filterText(filter, quantities, results.trials, matching)).toBe(
-      "2 of 8 trials match: a ≤ 400 mm; b ≥ 0.003 1/mm; without infeasible",
+      "2 of 8 trials match: a ≤ 400 mm; b ≥ 0.003 1/mm; without infeasible, no result",
     );
   });
 });

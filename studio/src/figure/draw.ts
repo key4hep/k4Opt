@@ -64,6 +64,8 @@ export interface Figure {
   axes: { x: Attributes; y: Attributes };
   /** The titles of the axes and of the colors, as plain text. */
   titles: { x: string; y: string; color: string | null };
+  /** The values the colors reach from and to: of every trial that has a place, kept or not. */
+  shades: readonly [low: number, high: number] | null;
   /** The trials left out and not drawn, as they would be: where the selected one is, if it is one. */
   excluded: Attributes[];
   /** What the figure does not show, or shows only in part. */
@@ -254,9 +256,10 @@ export function draw(
     const excluded = of(group).filter((trial) => !matches(trial));
     if (excluded.length > 0 && !kept?.showsExcluded) unseen.push(marks(excluded, () => false));
     if (excluded.length > 0)
-      // unseen, with their error bars: they keep the axes and the colors as wide as without a filter
+      // unseen, with their error bars: they keep the axes as wide as without a filter
       room.push({
-        ...marks(outermost(excluded, [x, y, ...(shades ? [shades] : [])]), () => true),
+        ...marks(outermost(excluded, [x, y]), () => true),
+        customdata: undefined, // they stand for no trial
         uid: `${group}-room`,
         opacity: 0,
         hoverinfo: "skip",
@@ -274,12 +277,23 @@ export function draw(
       y: titleOf(y, unitOf(y, drawable)),
       color: shade && titleOf(shade, unitOf(shade, shaded)),
     },
+    shades: shade && reachOf(shade, shaded),
     notes: notesOf(results, drawable, matches, front.length > 0 && !isWhole, objectives.length),
   };
 }
 
-/** Those of `trials` at the ends of a quantity, with their uncertainties: all an axis or a scale of
- * colors depends on. Of names to choose from, one of each. */
+/** The lowest and the highest value `trials` recorded of `quantity`. */
+function reachOf(quantity: Quantity, trials: Trial[]): readonly [number, number] | null {
+  let [low, high] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  for (const trial of trials) {
+    const value = quantity.value(trial);
+    if (typeof value === "number") [low, high] = [Math.min(low, value), Math.max(high, value)];
+  }
+  return low < high ? [low, high] : null; // of one value alone, Plotly makes a scale itself
+}
+
+/** Those of `trials` at the ends of a quantity, with their uncertainties: all an axis depends on. Of
+ * names to choose from, one of each. */
 function outermost(trials: Trial[], quantities: Quantity[]): Trial[] {
   const ends = new Set<Trial>();
   for (const quantity of quantities) {

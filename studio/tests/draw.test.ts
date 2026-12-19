@@ -123,6 +123,26 @@ describe("what a reader chooses beyond that", () => {
     }
   });
 
+  it("keeps the colors where they are, which are of the measured values alone", () => {
+    const data: Any = structuredClone(synthetic);
+    const [first, , , , other] = data.trials; // of 300 and 350 mm
+    other.assessment.objectives[0].uncertainty = 340; // reaches lower and higher than any value
+    const wide = readResults(data);
+    const asked = plain({ x: "parameter:radius", y: "trial", color: axes.x });
+    const shades = [true, false].map(
+      (showsExcluded) =>
+        draw(wide, quantitiesOf(wide), asked, color, {
+          matching: new Set([first.number]),
+          showsExcluded,
+        }).shades,
+    );
+    expect(draw(wide, quantitiesOf(wide), asked, color).shades).toEqual([250, 400]);
+    expect(shades).toEqual([
+      [250, 400],
+      [250, 400],
+    ]);
+  });
+
   it("says of the trials kept alone which have no place on the axes", () => {
     const notes = (matching: number[]) =>
       draw(results, quantities, plain(axes), color, {

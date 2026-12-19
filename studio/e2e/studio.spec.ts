@@ -898,6 +898,9 @@ test("many cuts take one line of a laptop, and the plot keeps its height", async
   expect(await height()).toBeGreaterThanOrEqual(280);
   await more.click();
   await expect(page.getByRole("button", { name: /^Remove the cut/ }).last()).toBeInViewport();
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(matches(page)).toHaveText("All 8 trials");
+  await expect(page.getByRole("button", { name: /more$|^Fewer$/ })).toHaveCount(0);
 });
 
 test("of many trials a phone draws those it is scrolled to", async ({ page }) => {
@@ -962,3 +965,124 @@ test("of many trials the rows in sight are drawn, and every one is reached", asy
   await page.getByRole("region", { name: "Trials" }).evaluate((view) => view.scrollTo(0, 0));
   await expect(page.locator("tr[data-trial]").first()).toHaveAttribute("data-trial", "999");
 });
+
+/** A study of `count` trials, those of the synthetic one over and over. */
+function many(count: number) {
+  const study = read("../tests/fixtures/synthetic.json");
+  study.trials = Array.from({ length: count }, (_, number) => ({
+    ...structuredClone(study.trials[number % 8]),
+    number,
+  }));
+  return study;
+}
+
+test("a long table shows its rows when other cuts make it short and long again", async ({
+  page,
+}) => {
+  await open(page, json("many.json", many(1000)));
+  await row(page, 0).click();
+  await page.keyboard.press("End"); // the selected trial is one no cut below keeps
+  await expect(row(page, 999)).toBeInViewport();
+  await keep(page, "Trial", "", "150"); // drawn whole
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(page.locator("tr[data-trial]")).toHaveCount(151);
+  const table = page.getByRole("region", { name: "Trials" });
+  await table.evaluate((view) => view.scrollTo(0, 0));
+  await keep(page, "Trial", "", "500"); // in part again
+  await expect(matches(page)).toHaveText("501 of 1000 trials match");
+  await expect(row(page, 0)).toBeInViewport();
+  await table.evaluate((view) => view.scrollTo(0, view.scrollHeight));
+  await expect(row(page, 500)).toBeInViewport();
+  await keep(page, "Trial", "", "150");
+  await expect(row(page, 150)).toBeInViewport();
+});
+
+test("a long table scrolled little by little shows its first and its last row", async ({
+  page,
+}) => {
+  await open(page, json("many.json", many(1000)));
+  const table = page.getByRole("region", { name: "Trials" });
+  const to = async (trial: number) => {
+    await table.evaluate((view, top) => view.scrollTo(0, top), trial * 32);
+    await page.waitForTimeout(100);
+  };
+  for (const trial of [60, 35, 0]) await to(trial);
+  await expect(row(page, 0)).toBeInViewport();
+  for (const trial of [900, 915, 2000]) await to(trial);
+  await expect(row(page, 999)).toBeInViewport();
+});
+
+test("an image has room for every cut it was made with", async ({ page }) => {
+  const study = many(8);
+  const [first, second] = study.study.optimization.objectives;
+  first.title = "Energy resolution of 50 GeV photons in the barrel";
+  second.title = "Number of readout channels of the electromagnetic calorimeter";
+  await open(page, json("long.json", study));
+  /** The height of the downloaded image, as its header says it. */
+  const height = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download as PNG" }).click(),
+    ]);
+    return readFileSync(await download.path()).readUInt32BE(20) / 2;
+  };
+  const before = await height();
+  await keep(page, "Trial", "0", "1234567");
+  expect(await height()).toBe(before + 16);
+  await keep(page, first.title, "123.456789", "456.789123");
+  await keep(page, second.title, "0.000123456", "0.98765432");
+  expect(await height()).toBeGreaterThanOrEqual(before + 32);
+});
+
+test("a cut is made, changed and removed without a mouse", async ({ page }) => {
+  await choose(page, "trade");
+  const add = page.getByRole("button", { name: "Cut", exact: true });
+  await add.focus();
+  await page.keyboard.press("Enter");
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  const quantity = editor.getByLabel("Keep trials by");
+  await expect(quantity).toBeFocused();
+  const [button, form] = [await add.boundingBox(), await editor.boundingBox()];
+  expect(form?.y).toBeCloseTo((button?.y ?? 0) + (button?.height ?? 0) + 6, 0); // right below it
+  expect(form?.x).toBeCloseTo(button?.x ?? 0, 0);
+  // another quantity leaves the keyboard where it is
+  await quantity.selectOption({ label: "b" });
+  await expect(quantity).toBeFocused();
+  await quantity.selectOption({ label: "a" });
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("300");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("400");
+  await page.keyboard.press("Enter");
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+  await expect(add).toBeFocused();
+  await page.getByRole("button", { name: /^Remove the cut a/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(matches(page)).toHaveText("All 8 trials");
+  await expect(add).toBeFocused();
+});
+
+test("without any outcome, it is an outcome that is asked for", async ({ page }) => {
+  await choose(page, "trade");
+  for (const name of [/^Pareto front \d/, /^feasible/, /^infeasible/, /^no result/])
+    await page.locator(".groups").getByRole("button", { name }).click();
+  await expect(matches(page)).toHaveText("0 of 8 trials match. Keep an outcome again.");
+});
+
+for (const [where, viewport, count] of [
+  ["a phone held sideways", { width: 844, height: 390 }, 8],
+  ["a small laptop, of many choices", { width: 1280, height: 600 }, 150],
+] as const)
+  test(`the form of a cut stays in the window of ${where}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const study = many(count);
+    if (count > 8)
+      for (const [at, trial] of study.trials.entries()) trial.candidate.radius = 100 + at;
+    await open(page, json("choices.json", study));
+    await page.getByRole("button", { name: "Cut", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Cut" });
+    await editor.getByLabel("Keep trials by").selectOption({ label: "radius" });
+    await expect(editor).toBeInViewport({ ratio: 1 });
+    await editor.getByRole("button", { name: "Apply" }).scrollIntoViewIfNeeded();
+    await expect(editor.getByRole("button", { name: "Apply" })).toBeInViewport({ ratio: 1 });
+  });

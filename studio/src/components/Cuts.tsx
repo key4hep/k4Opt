@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Quantity } from "../figure/draw";
 import { type Cut, cutText, EVERYTHING, type Filter, parsed, unitsOf, withCut } from "../filter";
 import { count, exact, type Scalar } from "../results/format";
@@ -18,24 +18,50 @@ interface Props {
 export function Cuts({ quantities, trials, filter, matching, onChange }: Props) {
   const list = useRef<HTMLUListElement>(null);
   const editor = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState({ key: "", time: 0 });
   const [folded, setFolded] = useState(0);
   const [isWhole, setWhole] = useState(false);
-  const cuts = quantities.flatMap((quantity) => {
-    const cut = filter.cuts.get(quantity.key);
-    return cut ? [{ quantity, cut }] : [];
-  });
+  const add = useRef<HTMLButtonElement>(null);
+  // whether a control that had the keyboard may be gone with what it did
+  const leaves = useRef(false);
+  const change = (next: Filter) => {
+    leaves.current = true;
+    onChange(next);
+  };
+  const cuts = useMemo(
+    () =>
+      quantities.flatMap((quantity) => {
+        const cut = filter.cuts.get(quantity.key);
+        if (!cut) return [];
+        const unit = unitsOf(quantity, trials)[0] ?? null;
+        return [{ key: quantity.key, text: cutText(quantity, cut, unit) }];
+      }),
+    [quantities, trials, filter.cuts],
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once the filter is another
+  useEffect(() => {
+    if (leaves.current && document.activeElement === document.body) add.current?.focus();
+    leaves.current = false;
+  }, [filter]);
 
   // one line of cuts, so that the plot keeps its height: those that fall below it are counted, never
   // just out of sight
   // biome-ignore lint/correctness/useExhaustiveDependencies: another cut moves the others
   useEffect(() => {
     const element = list.current;
-    if (!element) return;
+    if (!element) {
+      setFolded(0);
+      setWhole(false);
+      return;
+    }
     const measure = () => {
       const items = [...element.children] as HTMLElement[];
       const top = items[0]?.offsetTop ?? 0;
-      setFolded(items.filter((item) => item.offsetTop > top + 4).length);
+      const below = items.filter((item) => item.offsetTop > top + 4).length;
+      setFolded(below);
+      if (below === 0) setWhole(false);
     };
     const resized = new ResizeObserver(measure);
     resized.observe(element);
@@ -43,15 +69,39 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
     return () => resized.disconnect();
   }, [filter.cuts]);
 
+  // below what opened it, or above, or where the window has room
+  const place = useCallback(() => {
+    const box = opener.current?.getBoundingClientRect();
+    const panel = editor.current;
+    if (!box || !panel) return;
+    const { width, height } = panel.getBoundingClientRect();
+    const lowest = window.innerHeight - height - 12;
+    const above = box.top - height - 6;
+    const top = box.bottom + 6 <= lowest ? box.bottom + 6 : above >= 12 ? above : lowest;
+    panel.style.top = `${Math.max(12, top)}px`;
+    panel.style.left = `${Math.max(12, Math.min(box.left, window.innerWidth - width - 12))}px`;
+  }, []);
   const edit = (key: string, from: HTMLElement) => {
     const panel = editor.current;
     if (!panel) return;
-    setEditing({ key, time: Date.now() }); // its fields start from the cut there is
-    const { bottom, left } = from.getBoundingClientRect();
-    panel.style.top = `${bottom + 6}px`;
-    panel.style.left = `${Math.max(12, Math.min(left, window.innerWidth - 332))}px`;
+    setEditing(({ time }) => ({ key, time: time + 1 })); // its fields start from the cut there is
+    opener.current = from;
     panel.showPopover();
+    place();
   };
+
+  // and again once another quantity has made it longer
+  useEffect(() => {
+    const panel = editor.current;
+    if (!panel) return;
+    const resized = new ResizeObserver(place);
+    resized.observe(panel, { box: "border-box" });
+    window.addEventListener("resize", place);
+    return () => {
+      resized.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [place]);
   return (
     <div className="cuts" data-whole={isWhole}>
       <p aria-live="polite">
@@ -60,37 +110,35 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
         ) : (
           <>
             <strong>{matching.size}</strong> of {count(trials.length, "trial")} match
-            {matching.size === 0 && ". Remove or relax a cut."}
+            {matching.size === 0 &&
+              (cuts.length > 0 ? ". Remove or relax a cut." : ". Keep an outcome again.")}
           </>
         )}
       </p>
       {cuts.length > 0 && (
         <ul ref={list} aria-label="Cuts">
-          {cuts.map(({ quantity, cut }) => {
-            const text = cutText(quantity, cut, unitsOf(quantity, trials)[0] ?? null);
-            return (
-              <li key={quantity.key}>
-                <button
-                  type="button"
-                  title="Change this cut"
-                  onClick={(event) => edit(quantity.key, event.currentTarget)}
-                >
-                  {text}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Remove the cut ${text}`}
-                  title="Remove this cut"
-                  onClick={() => onChange(withCut(filter, quantity.key, null))}
-                >
-                  <Icon name="close" />
-                </button>
-              </li>
-            );
-          })}
+          {cuts.map(({ key, text }) => (
+            <li key={key}>
+              <button
+                type="button"
+                title="Change this cut"
+                onClick={(event) => edit(key, event.currentTarget)}
+              >
+                {text}
+              </button>
+              <button
+                type="button"
+                aria-label={`Remove the cut ${text}`}
+                title="Remove this cut"
+                onClick={() => change(withCut(filter, key, null))}
+              >
+                <Icon name="close" />
+              </button>
+            </li>
+          ))}
         </ul>
       )}
-      {(folded > 0 || isWhole) && (
+      {folded > 0 && (
         <button
           type="button"
           className="button quiet small fold"
@@ -102,6 +150,7 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
       <button
         type="button"
         className="button quiet small"
+        ref={add}
         onClick={(event) => edit(quantities[0]?.key ?? "", event.currentTarget)}
       >
         <Icon name="add" />
@@ -112,7 +161,7 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
           <button
             type="button"
             className="button quiet small"
-            onClick={() => onChange({ ...EVERYTHING, showsExcluded: filter.showsExcluded })}
+            onClick={() => change({ ...EVERYTHING, showsExcluded: filter.showsExcluded })}
           >
             Clear
           </button>
@@ -134,8 +183,8 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
           trials={trials}
           cuts={filter.cuts}
           onCut={(key, cut) => {
-            onChange(withCut(filter, key, cut));
-            editor.current?.hidePopover();
+            editor.current?.hidePopover(); // which gives the keyboard back to what opened it
+            change(withCut(filter, key, cut));
           }}
         />
       </div>
@@ -154,6 +203,8 @@ function Editor(props: {
   const { start, quantities, trials, cuts, onCut } = props;
   const [key, setKey] = useState(start);
   const [problem, setProblem] = useState<string | null>(null);
+  const first = useRef<HTMLSelectElement>(null);
+  useEffect(() => first.current?.focus(), []); // as it opens
   const quantity = quantities.find((each) => each.key === key);
   if (!quantity) return null;
   const units = unitsOf(quantity, trials);
@@ -182,10 +233,11 @@ function Editor(props: {
     else onCut(key, low === null && high === null ? null : { low, high });
   };
   return (
-    <form onSubmit={submit} key={key}>
+    <form onSubmit={submit}>
       <label className="field">
         Keep trials by
         <select
+          ref={first}
           value={key}
           onChange={(event) => {
             setKey(event.target.value);
@@ -202,7 +254,7 @@ function Editor(props: {
       {units.length > 1 ? (
         <p>It is recorded in several units, which no one range compares.</p>
       ) : quantity.isCategorical ? (
-        <fieldset aria-label={quantity.called}>
+        <fieldset aria-label={quantity.called} key={key}>
           {choices.map((choice, at) => (
             <label className="check" key={exact(choice)}>
               <input
@@ -216,7 +268,7 @@ function Editor(props: {
           ))}
         </fieldset>
       ) : (
-        <div className="range">
+        <div className="range" key={key}>
           {(["low", "high"] as const).map((end) => (
             <label className="field" key={end}>
               {end === "low" ? "From" : "To"}
@@ -226,7 +278,7 @@ function Editor(props: {
                 type="text"
                 autoComplete="off"
                 placeholder="any"
-                defaultValue={cut && end in cut ? written((cut as never)[end]) : ""}
+                defaultValue={cut && "low" in cut ? written(cut[end]) : ""}
               />
             </label>
           ))}

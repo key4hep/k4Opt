@@ -62,6 +62,11 @@ export function FigurePanel(props: Props) {
     }
   }, [results, quantities, x, y, color, kept, theme]);
 
+  const filtered = useMemo(
+    () => kept && filterText(filter, quantities, results.trials, kept.matching),
+    [filter, quantities, results, kept],
+  );
+
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
   // the controls of the plot shown; none while a figure cannot be drawn
   const plotted = drawn instanceof DrawError ? null : actions;
@@ -152,7 +157,7 @@ export function FigurePanel(props: Props) {
         <Plot
           {...shared}
           figure={drawn}
-          filtered={kept && filterText(filter, quantities, results.trials, kept.matching)}
+          filtered={filtered}
           theme={theme}
           revision={`${opening}/${x}/${y}`}
           dragmode={dragmode}

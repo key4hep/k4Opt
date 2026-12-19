@@ -4,6 +4,7 @@ import {
   imageDataOf,
   imageLayoutOf,
   layoutOf,
+  linesOf,
   pointOf,
   withRoom,
   withSelection,
@@ -76,6 +77,15 @@ describe("the surroundings of a figure", () => {
     expect(layout.xaxis).not.toHaveProperty("title");
   });
 
+  it("give the colors the ends the figure says", () => {
+    const shaded = draw(results, quantities, { ...choice, color: choice.x }, color);
+    const [cmin, cmax] = shaded.shades ?? [];
+    expect(cmin).toBeLessThan(cmax ?? 0);
+    const asked = { color, dragmode: "pan", revision: "" };
+    expect(layoutOf(shaded, asked)).toMatchObject({ coloraxis: { cmin, cmax } });
+    expect(imageLayoutOf(shaded, color)).toMatchObject({ coloraxis: { cmin, cmax } });
+  });
+
   it("say everything in an image, which stands alone", () => {
     const part = draw(results, quantities, { ...choice, x: "parameter:ecal_cell_size" }, color);
     expect(imageLayoutOf(part, color)).toMatchObject({
@@ -96,6 +106,18 @@ it("shows every mark in full in the key of an image, also of a trace that starts
     { x: [null], marker: { opacity: 1 } },
   ]);
   expect(imageDataOf(figure.data)).toEqual(figure.data);
+});
+
+it("breaks a note into lines with room, and loses nothing of it", () => {
+  const fits = (line: string) => line.length <= 12;
+  expect(linesOf("2 of 8 trials match", fits)).toEqual(["2 of 8", "trials match"]);
+  expect(linesOf("a gamma_10gev/calo.photon b", fits)).toEqual([
+    "a",
+    "gamma_10gev/",
+    "calo.photon",
+    "b",
+  ]);
+  expect(linesOf("short", fits)).toEqual(["short"]);
 });
 
 it("leaves room beside every line of a hover text, and its words as they are", () => {
