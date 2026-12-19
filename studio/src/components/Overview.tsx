@@ -1,17 +1,20 @@
 import { example } from "../examples";
 import { number, when } from "../results/format";
-import { type Results, summary } from "../results/read";
+import { type Parameter, type Results, summary } from "../results/read";
 import { Icon } from "./Icon";
 
 /** What the study asks and what it is made of, as far as its record or the example says. */
 export function Overview({ results, isExample }: { results: Results; isExample: boolean }) {
   const goals = results.objectives.map((o) => `${o.direction} ${o.called}`).join(", ");
-  const searched = results.parameters
-    .filter((p) => p.searched)
-    .map((p) => (p.domain === null ? p.called : `${p.called}: ${p.domain}`));
+  const domains = (role: Parameter["role"]) =>
+    results.parameters
+      .filter((p) => p.role === role)
+      .map((p) => (p.domain === null ? p.called : `${p.called}: ${p.domain}`))
+      .join("; ");
   const facts = [
     ["Detector", results.detector],
-    ["Varies", searched.join("; ")],
+    ["Varies", domains("searched")],
+    ["Tunes for each trial", domains("tuned")],
     ["Optimizes", goals],
     ["Per trial", results.events],
     ["Search", results.strategy],
@@ -47,13 +50,9 @@ export function Overview({ results, isExample }: { results: Results; isExample: 
 }
 
 function Provenance({ results, isExample }: { results: Results; isExample: boolean }) {
-  const held = results.parameters.filter((p) => !p.searched);
-  const first = results.trials[0];
-  const fixed = held.flatMap((p): [string, string][] => {
-    const values = new Set(results.trials.map((trial) => trial.candidate.get(p.name)));
-    const value = first?.candidate.get(p.name);
-    return values.size === 1 && value !== undefined ? [[p.called, number(value, p.unit)]] : [];
-  });
+  const fixed = results.parameters.flatMap((p) =>
+    p.held === null ? [] : [[`Fixed, ${p.called}`, number(p.held, p.unit)]],
+  );
   return (
     <div id="provenance" popover="auto" className="sheet">
       <div className="heading">
@@ -78,7 +77,7 @@ function Provenance({ results, isExample }: { results: Results; isExample: boole
           ["Recorded name", results.name],
           ["Problem", results.problem],
           ["Started", when(results.created)],
-          ...fixed.map(([name, value]) => [`Held, ${name}`, value]),
+          ...fixed,
           ...results.provenance,
           ["Studio", __REVISION__],
         ].map(([name, value]) => (

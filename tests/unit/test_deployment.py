@@ -121,24 +121,32 @@ def test_studio_is_checked_when_something_it_depends_on_changes(
 
 
 @pytest.mark.parametrize(
-    ("results", "needed", "passes"),
+    ("needed", "ended", "passes"),
     [
-        ("success success success success", "true", True),
-        ("success skipped skipped skipped", "false", True),
-        ("success success failure success", "true", False),
-        ("success success cancelled success", "true", False),
-        ("success skipped skipped skipped", "true", False),
-        ("failure skipped skipped skipped", "", False),
+        ("true", {}, True),
+        ("false", {"build": "skipped", "examples": "skipped", "container": "skipped"}, True),
+        ("true", {"build": "failure"}, False),
+        ("true", {"examples": "cancelled"}, False),
+        ("true", {"container": "skipped"}, False),
+        ("false", {"build": "skipped", "examples": "failure", "container": "skipped"}, False),
+        ("", {"changes": "failure"}, False),
+        ("true", {"changes": "cancelled"}, False),
     ],
 )
 def test_the_required_check_passes_only_if_every_job_did_or_none_was_needed(
-    tmp_path: Path, results: str, needed: str, passes: bool
+    tmp_path: Path, needed: str, ended: dict[str, str], passes: bool
 ) -> None:
     jobs = workflow("studio.yml")["jobs"]
     required = jobs["studio"]
-    assert required["if"] == "always()" and set(required["needs"]) == set(jobs) - {"studio"}
+    others = set(jobs) - {"studio"}
+    assert required["if"] == "always()" and set(required["needs"]) == others
     (step,) = required["steps"]
-    assert (run_step(step, tmp_path, RESULTS=results, NEEDED=needed) == 0) is passes
+    # each job by its name: the order GitHub lists the results of several in is not documented
+    given = {"NEEDED": "${{ needs.changes.outputs.studio }}"}
+    given |= {job.upper(): f"${{{{ needs.{job}.result }}}}" for job in others}
+    assert step["env"] == given
+    results = {job.upper(): ended.get(job, "success") for job in others}
+    assert (run_step(step, tmp_path, NEEDED=needed, **results) == 0) is passes
 
 
 def test_the_deployment_runs_the_exact_image_built_and_only_once_provisioned() -> None:

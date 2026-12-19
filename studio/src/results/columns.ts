@@ -8,6 +8,8 @@ export interface Column {
   unit: string | null;
   numeric: boolean;
   value: (trial: Trial) => Scalar | null;
+  /** What sets values apart that are not to be compared: their unit, where a column has several. */
+  group?: (trial: Trial) => string;
   text: (trial: Trial) => string;
 }
 
@@ -51,14 +53,16 @@ export function columnsOf(results: Results): Column[] {
       };
     }),
     ...results.objectives.map((o): Column => {
-      const units = new Set(trials.flatMap((t) => t.objectives.get(o.label)?.unit ?? []));
+      const unitOf = (trial: Trial) => shownUnit(trial.objectives.get(o.label)?.unit ?? null);
+      const units = new Set(trials.filter((t) => t.objectives.has(o.label)).map(unitOf));
       const unit = units.size === 1 ? ([...units][0] ?? null) : null; // of several, in each cell
       return {
         key: `objective:${o.label}`,
         heading: o.called,
-        unit: shownUnit(unit),
+        unit,
         numeric: true,
         value: (trial) => trial.objectives.get(o.label)?.value ?? null,
+        ...(units.size > 1 && { group: (trial) => unitOf(trial) ?? "" }),
         text: (trial) => {
           const held = trial.objectives.get(o.label);
           return held ? without(number(held.value, held.unit, held.uncertainty), unit) : "—";
@@ -78,17 +82,20 @@ export function columnsOf(results: Results): Column[] {
 
 /** `text` without `unit` at its end, which the heading of its column says. */
 function without(text: string, unit: string | null): string {
-  const shown = shownUnit(unit);
-  return shown === null ? text : text.slice(0, -shown.length - 1);
+  const ending = ` ${shownUnit(unit)}`;
+  return unit !== null && text.endsWith(ending) ? text.slice(0, -ending.length) : text;
 }
 
-/** `trials` in the order `sorting` asks: equal ones by number, those without a value last. */
+/** `trials` in the order of `column`: equal ones by number, those without a value last, and values in
+ * several units unit by unit. */
 export function sorted(trials: Trial[], column: Column, descending: boolean): Trial[] {
   const sign = descending ? -1 : 1;
   return [...trials].sort((a, b) => {
     const [x, y] = [column.value(a), column.value(b)];
     if (x === null || y === null)
       return Number(x === null) - Number(y === null) || a.number - b.number;
+    const apart = column.group?.(a).localeCompare(column.group(b));
+    if (apart) return apart;
     const order =
       typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
     return sign * order || a.number - b.number;

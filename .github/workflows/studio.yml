@@ -142,12 +142,19 @@ jobs:
     steps:
       - name: Every job passed, or was not needed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
           NEEDED: ${{ needs.changes.outputs.studio }}
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+          EXAMPLES: ${{ needs.examples.result }}
+          CONTAINER: ${{ needs.container.result }}
         run: |
-          echo "${RESULTS} (needed: ${NEEDED})"
+          echo "needed: ${NEEDED}; changes ${CHANGES}, build ${BUILD}, examples ${EXAMPLES}, container ${CONTAINER}"
+          test "${CHANGES}" = success
           case "${NEEDED}" in
-            true) test "${RESULTS}" = "success success success success" ;;
-            false) test "${RESULTS}" = "success skipped skipped skipped" ;;
+            true) expected=success ;;
+            false) expected=skipped ;;
             *) exit 1 ;;
           esac
+          test "${BUILD}" = "${expected}"
+          test "${EXAMPLES}" = "${expected}"
+          test "${CONTAINER}" = "${expected}"

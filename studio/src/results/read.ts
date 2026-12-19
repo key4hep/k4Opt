@@ -17,9 +17,12 @@ export interface Parameter {
   name: string;
   called: string;
   unit: string | null;
-  searched: boolean;
-  /** The values the study searches it in, in words; none of a parameter it holds. */
+  /** Whether this study searches it, a study of a level below tunes it for each trial, or it has
+   * one value for every trial (`held`). */
+  role: "searched" | "tuned" | "fixed";
+  /** The values it is searched or tuned in, in words; none of a fixed one. */
   domain: string | null;
+  held: Scalar | null;
 }
 
 export interface Objective {
@@ -108,6 +111,8 @@ function text(value: unknown, where: string): string {
 }
 
 function finite(value: unknown, where: string): number {
+  if (typeof value === "bigint")
+    refuse(where, `is ${value}, a whole number too large for a browser to hold exactly`);
   return typeof value === "number" && Number.isFinite(value)
     ? value
     : refuse(where, "is missing or is not a number");
@@ -134,11 +139,22 @@ function scalar(value: unknown, where: string): Scalar {
 export function parseResults(source: string): Results {
   let data: unknown;
   try {
-    data = JSON.parse(source);
+    data = JSON.parse(source, exactly);
   } catch {
     throw new ReadError("the file is not JSON, or is cut short");
   }
   return readResults(data);
+}
+
+/** What `JSON.parse` makes of a value: a whole number too large for JavaScript to hold is kept digit
+ * by digit. Only a seed, which Studio shows as it is, may be one (`provenance`). */
+function exactly(key: string, value: unknown, context?: { source?: string }): unknown {
+  if (typeof value !== "number" || !Number.isInteger(value) || Number.isSafeInteger(value))
+    return value;
+  const written = context?.source;
+  if (written === undefined)
+    return key === "seed" ? "too large for this browser to show exactly" : value;
+  return /^-?\d+$/.test(written) ? BigInt(written) : value;
 }
 
 export function readResults(data: unknown): Results {
@@ -155,6 +171,7 @@ export function readResults(data: unknown): Results {
   const scope = fields(study.scope, "scope");
   const optimization = fields(study.optimization, "optimization");
   const searched = list(scope.searched, "scope.searched");
+  const fixed = fields(scope.fixed, "scope.fixed");
 
   const samples = Object.entries(fields(problem.samples ?? {}, "problem.samples")).map(
     ([name, entry]) => ({
@@ -171,7 +188,6 @@ export function readResults(data: unknown): Results {
         name,
         title: optional(held.title, `${at}'s title`, text),
         unit: optional(held.unit, `${at}'s unit`, text),
-        searched: searched.includes(name),
       };
     },
   );
@@ -212,13 +228,19 @@ export function readResults(data: unknown): Results {
       .replace(/^.*\//, "")
       .replace(/\.xml$/, ""),
     created: text(study.created, "study.created"),
-    parameters: declared.map(({ name, unit, searched }) => ({
-      name,
-      called: calledParameters.get(name) ?? name,
-      unit,
-      searched,
-      domain: searched ? domainOf(domains[level]?.[name], unit, `the domain of ${name}`) : null,
-    })),
+    parameters: declared.map(({ name, unit }) => {
+      const held = optional(fixed[name], `the fixed value of ${name}`, scalar);
+      const domain = domains.slice(level).find((each) => each[name] !== undefined)?.[name];
+      return {
+        name,
+        called: calledParameters.get(name) ?? name,
+        unit,
+        // as the record says, never from the values of the trials, which may agree by chance
+        role: searched.includes(name) ? "searched" : held === null ? "tuned" : "fixed",
+        domain: held === null ? domainOf(domain, unit, `the domain of ${name}`) : null,
+        held,
+      };
+    }),
     objectives: own.map(({ label, direction }) => ({
       label,
       called: calledObjectives.get(label) ?? label,
@@ -358,7 +380,7 @@ function trial(
 function provenance(study: Fields, statistics: Fields, exhausted: unknown): [string, string][] {
   const rows: [string, string][] = [];
   const add = (name: string, value: unknown) => {
-    if (typeof value === "string" || typeof value === "number") rows.push([name, String(value)]);
+    if (["string", "number", "bigint"].includes(typeof value)) rows.push([name, String(value)]);
   };
   const k4opt = fields(study.k4opt ?? {}, "k4opt");
   const git = fields(k4opt.git ?? {}, "k4opt.git");
@@ -378,6 +400,27 @@ function provenance(study: Fields, statistics: Fields, exhausted: unknown): [str
   for (const { role, name, sha256 } of sources)
     add(`Source, ${role}`, `${name} · sha256 ${sha256}`);
   return rows;
+}
+
+/** How far the tuning of `trial` by its study of the level below got, in words; none of a trial that
+ * stands for no such study. A trial without a selected one may just not be there yet. */
+export function tuning(trial: Trial): string | null {
+  if (trial.inner === null) return null;
+  const study = `an inner study of ${count(trial.inner.trials, "trial")}`;
+  const { selected } = trial.inner;
+  if (trial.outcome === "unscored") return `Tuned by ${study}, which found no feasible one.`;
+  if (selected === null)
+    return trial.outcome === "running"
+      ? `Being tuned by ${study} so far.`
+      : `Tuned by ${study}, of which none was selected.`;
+  const chosen = `Tuned by ${study}, which selected its trial ${selected}.`;
+  if (trial.record === null)
+    return trial.outcome === "running"
+      ? `${chosen} Its values are still to be measured again for this trial.`
+      : `${chosen} This trial has no measurement of its own.`;
+  return trial.objectives.size > 0
+    ? `${chosen} The values above were measured again for this trial.`
+    : `${chosen} Measuring them again ended as ${trial.outcome}.`;
 }
 
 /** How the trials ended, in words: `8 trials: 4 feasible, 2 infeasible`. */

@@ -9,8 +9,10 @@ import {
   type Results,
   readResults,
   stagesOf,
+  type Trial,
   trialOf,
   trialRef,
+  tuning,
 } from "../src/results/read";
 import expected from "./expected.json";
 import synthetic from "./fixtures/synthetic.json";
@@ -188,6 +190,146 @@ describe("the table", () => {
       "—",
       "350",
     ]);
+  });
+});
+
+describe("values of one objective in several units", () => {
+  const withUnits = (...units: (string | null)[]) => {
+    const data = copy();
+    for (const [trial, unit] of units.entries()) {
+      const [a] = data.trials[[0, 1, 4, 5][trial] as number].assessment.objectives;
+      a.unit = unit;
+    }
+    data.trials = [0, 1, 4, 5].map((n) => data.trials[n]);
+    const results = readResults(data);
+    const column = columnsOf(results).find((c) => c.heading === "a");
+    if (!column) throw new Error("no column");
+    return { column, results, texts: results.trials.map(column.text) };
+  };
+  it("keep every digit, and each its own unit", () => {
+    const { column, texts } = withUnits("mm", null, "mm", "cm");
+    expect(column.unit).toBeNull();
+    expect(texts).toEqual(["300 ± 12 mm", "500 ± 0", "350 mm", "450 cm"]);
+    // one unit, and values without any: nothing is cut from those
+    const { column: mixed, texts: each } = withUnits("mrad", null, "mrad", null);
+    expect(mixed.unit).toBeNull();
+    expect(each).toEqual(["300 ± 12 mrad", "500 ± 0", "350 mrad", "450"]);
+  });
+  it("are sorted unit by unit, never across units", () => {
+    const { column, results } = withUnits("mm", null, "mm", "cm");
+    const order = (descending: boolean) =>
+      sorted(results.trials, column, descending).map((t) => column.text(t));
+    expect(order(false)).toEqual(["500 ± 0", "450 cm", "300 ± 12 mm", "350 mm"]);
+    expect(order(true)).toEqual(["500 ± 0", "450 cm", "350 mm", "300 ± 12 mm"]);
+  });
+  it("say no unit once, whether it is recorded as 1 or not at all", () => {
+    const { column, texts } = withUnits("1", null, "1", null);
+    expect([column.unit, column.group]).toEqual([null, undefined]);
+    expect(texts).toEqual(["300 ± 12", "500 ± 0", "350", "450"]);
+  });
+});
+
+/** The synthetic study as the outer level of a nested one: `threshold` is tuned for each `radius`,
+ * and `field` is fixed. */
+const nested = (): Any => {
+  const data = copy();
+  const { definition } = data.study.problem;
+  definition.parameters.threshold = { type: "continuous" };
+  definition.parameters.field = { type: "continuous", unit: "T" };
+  data.study.scope.fixed = { field: 2 };
+  data.study.optimization.inner = {
+    parameters: { threshold: { values: [0.1, 0.5] } },
+    objective: data.study.optimization.objectives[0],
+    strategy: { name: "grid" },
+  };
+  for (const trial of data.trials) {
+    Object.assign(trial.candidate, { threshold: 0.1, field: 2 }); // the same by chance
+    trial.inner = { trials: [{}, {}] };
+    trial.selected = { study: "inner", trial: 0, values: { threshold: 0.1 } };
+  }
+  return data;
+};
+
+describe("a nested study", () => {
+  const roles = (data: Any) =>
+    readResults(data).parameters.map((p) => [p.name, p.role, p.domain, p.held]);
+
+  it("tells what it searches, what is tuned below it, and what is fixed, by its record", () => {
+    expect(roles(nested())).toEqual([
+      ["radius", "searched", "8 values", null],
+      ["threshold", "tuned", "0.1, 0.5", null],
+      ["field", "fixed", null, 2],
+    ]);
+  });
+
+  it("knows the level of an inner study: what was searched above it is fixed in it", () => {
+    const data = nested();
+    const scope = { level: 1, searched: ["threshold"], fixed: { field: 2, radius: 300 } };
+    Object.assign(data.study.scope, scope);
+    expect(roles(data)).toEqual([
+      ["radius", "fixed", null, 300],
+      ["threshold", "searched", "0.1, 0.5", null],
+      ["field", "fixed", null, 2],
+    ]);
+  });
+
+  const told = (change: object) => {
+    const data = nested();
+    Object.assign(data.trials[0], change);
+    return tuning(readResults(data).trials[0] as Trial);
+  };
+  const unrecorded = { assessment: null, record: null, tasks: {}, elapsed_seconds: null };
+  it.each([
+    [
+      "still tuned",
+      { ...unrecorded, outcome: "running", selected: null },
+      "Being tuned by an inner study of 2 trials so far.",
+    ],
+    [
+      "without a feasible inner trial",
+      { ...unrecorded, outcome: "unscored", selected: null },
+      "Tuned by an inner study of 2 trials, which found no feasible one.",
+    ],
+    [
+      "selected, not yet evaluated",
+      { ...unrecorded, outcome: "running" },
+      "Tuned by an inner study of 2 trials, which selected its trial 0. Its values are still to be measured again for this trial.",
+    ],
+    [
+      "selected and evaluated again",
+      {},
+      "Tuned by an inner study of 2 trials, which selected its trial 0. The values above were measured again for this trial.",
+    ],
+    [
+      "stopped by an error before a selection",
+      { ...unrecorded, outcome: "error", selected: null },
+      "Tuned by an inner study of 2 trials, of which none was selected.",
+    ],
+    ["of a study without levels", { inner: null, selected: null }, null],
+  ])("says how far a trial got: %s", (_, change, words) => expect(told(change)).toBe(words));
+
+  it("says that measuring the selected values again failed", () => {
+    const data = nested(); // trial 3 is the failed one
+    expect(tuning(readResults(data).trials[3] as Trial)).toMatch(/again ended as failed\.$/);
+  });
+});
+
+describe("whole numbers JavaScript cannot hold", () => {
+  const seeded = (seed: string) =>
+    JSON.stringify(copy()).replace(/"statistics":\{"seed":null/, `"statistics":{"seed":${seed}`);
+  const seedOf = (results: Results) => new Map(results.provenance).get("Seed");
+
+  it("leave a seed as it was recorded, digit by digit", () => {
+    for (const seed of ["7", "9007199254740993", "340282366920938463463374607431768211455"])
+      expect(seedOf(parseResults(seeded(seed)))).toBe(seed);
+  });
+  it("are refused as a measured value, which would be shown altered", () => {
+    const source = JSON.stringify(copy()).replace('"value":300', '"value":9007199254740993');
+    expect(() => parseResults(source)).toThrow(/is 9007199254740993, a whole number too large/);
+  });
+  it("are told from a large measurement, which is no whole number but a rounded one", () => {
+    const source = JSON.stringify(copy()).replace('"value":300', '"value":1e+17');
+    expect(() => parseResults(source)).not.toThrow();
   });
 });
 

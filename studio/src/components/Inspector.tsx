@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
-import { count, duration, number, type Scalar } from "../results/format";
-import { type Results, stagesOf, type Trial } from "../results/read";
+import { duration, number, type Scalar } from "../results/format";
+import { type Results, stagesOf, type Trial, tuning } from "../results/read";
 import { Outcome } from "./Outcome";
+
+const ROLES = {
+  searched: "searched by this study",
+  tuned: "tuned for each trial by a study of the level below",
+  fixed: "the same for every trial of this study",
+};
 
 /** Everything the export says of the selected trial. */
 export function Inspector({ results, trial }: { results: Results; trial: Trial | null }) {
@@ -11,6 +17,7 @@ export function Inspector({ results, trial }: { results: Results; trial: Trial |
         <p className="notice">Select a trial in the figure or the table to see what it measured.</p>
       </aside>
     );
+  const tuned = tuning(trial);
   const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
   return (
     <aside className="inspector" aria-label="Selected trial">
@@ -47,7 +54,7 @@ export function Inspector({ results, trial }: { results: Results; trial: Trial |
             <Row
               key={parameter.name}
               name={parameter.called}
-              hint={parameter.searched ? parameter.name : `${parameter.name}, held by the study`}
+              hint={`${parameter.name}, ${ROLES[parameter.role]}`}
               value={value === undefined ? "no value" : number(value, parameter.unit)}
               missing={value === undefined}
             >
@@ -57,14 +64,7 @@ export function Inspector({ results, trial }: { results: Results; trial: Trial |
         })}
       </Section>
 
-      {trial.inner && (
-        <p className="note">
-          Tuned by an inner study of {count(trial.inner.trials, "trial")}
-          {trial.inner.selected === null
-            ? ", which found no feasible one."
-            : `; its trial ${trial.inner.selected} was selected and measured again for the values above.`}
-        </p>
-      )}
+      {tuned && <p className="note">{tuned}</p>}
 
       {trial.limits.length > 0 && (
         <Section title="Constraints">
