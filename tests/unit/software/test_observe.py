@@ -307,13 +307,55 @@ def test_what_the_stage_made_was_given_or_wrote_is_no_input(tmp_path: Path) -> N
     assert found.read == {} and found.missing == ()
 
 
-def test_a_file_removed_while_it_was_open_is_the_file_it_was(tmp_path: Path) -> None:
-    gone = tmp_path / "scratch"
+removed = pytest.mark.parametrize(
+    "gone", ["<{} (deleted)>", "<{}>(deleted)"], ids=["older strace", "strace 6"]
+)
+"""How strace writes the path of a descriptor whose file was removed."""
+
+
+@removed
+def test_a_file_removed_while_it_was_open_is_the_file_it_was(tmp_path: Path, gone: str) -> None:
+    scratch = tmp_path / "scratch"
+    at = gone.format(scratch)
     line = (
-        f'openat(AT_FDCWD</work>, "{gone}", O_RDWR|O_CREAT|O_EXCL, 0600) = 3<{gone} (deleted)>\n'
-        f'openat(AT_FDCWD</work>, "{gone}", O_RDONLY) = 4<{gone} (deleted)>'
+        f'openat(AT_FDCWD</work>, "{scratch}", O_RDWR|O_CREAT|O_EXCL, 0600) = 3{at}\n'
+        f'openat(AT_FDCWD</work>, "{scratch}", O_RDONLY) = 4{at}'
     )
-    assert footprint(traces(tmp_path / "raw", line), "files", []).read == {}
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [])
+    assert found.complete and str(scratch) not in found.read
+
+
+@removed
+def test_a_file_said_to_be_removed_that_is_there_is_an_input(tmp_path: Path, gone: str) -> None:
+    data = tmp_path / "inel20_48"  # as CVMFS may say of a file it still has
+    data.write_text("x")
+    line = f'openat(AT_FDCWD</work>, "{data}", O_RDONLY) = 19{gone.format(data)}'
+    found = footprint(traces(tmp_path / "raw", STARTED, line), "files", [])
+    assert found.complete and found.read[str(data)] == identity(str(data))
+
+
+@removed
+def test_a_path_from_a_directory_said_to_be_removed_is_found_there(
+    tmp_path: Path, gone: str
+) -> None:
+    (tmp_path / "there").write_text("x")
+    at = gone.format(tmp_path)
+    found = footprint(
+        traces(
+            tmp_path / "raw",
+            STARTED,
+            f'openat(6{at}, "there", O_RDONLY) = 7<{tmp_path}/there>',
+            f'openat(6{at}, "absent", O_RDONLY) = -1 ENOENT (No such file or directory)',
+            f'newfstatat(AT_FDCWD{at}, "unseen", 0x7f, 0) = -1 ENOENT (No such file or directory)',
+            f'mkdirat(6{at}, "made", 0777) = 0',
+            f'openat(AT_FDCWD</work>, "{tmp_path}/made", O_RDONLY) = 8<{tmp_path}/made>',
+        ),
+        "files",
+        [],
+    )
+    assert found.complete and str(tmp_path / "there") in found.read
+    assert found.missing == (str(tmp_path / "absent"), str(tmp_path / "unseen"))
+    assert str(tmp_path / "made") not in found.read  # its own
 
 
 def test_paths_are_read_as_strace_escapes_them(tmp_path: Path) -> None:
@@ -1096,6 +1138,30 @@ def test_a_real_run_is_observed_with_its_children(tmp_path: Path) -> None:
     assert str(work / "made") not in found.read  # its own
     assert any(path.endswith("/cat") for path in found.ran)  # a child's program
     assert run.stdout.read_text() == "x"  # the program's own output, as ever
+
+
+@strace
+def test_a_real_run_that_uses_what_it_removed_is_observed_completely(tmp_path: Path) -> None:
+    code = (
+        "import os\n"
+        "file = os.open('scratch', os.O_RDWR | os.O_CREAT)\n"
+        "os.mkdir('directory')\n"
+        "directory = os.open('directory', os.O_RDONLY)\n"
+        "os.unlink('scratch')\n"
+        "os.rmdir('directory')\n"
+        "os.open(f'/proc/self/fd/{file}', os.O_RDONLY)\n"
+        "try:\n"
+        "    os.open('absent', os.O_RDONLY, dir_fd=directory)\n"
+        "except FileNotFoundError:\n"
+        "    pass\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    run = program.run(sys.executable, ["-c", code], workdir=work, logs=LOGS, observe="files")
+    assert run.error is None and run.trace is not None
+    assert any(b"(deleted)" in each.read_bytes() for each in run.trace.glob("t.*"))
+    found = footprint(run.trace, "files", [work])
+    assert found.complete, found.unreadable
 
 
 @strace

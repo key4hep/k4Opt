@@ -133,8 +133,12 @@ _MOVES = frozenset((b"chdir", b"fchdir"))
 not place is relative (``access("name")``)."""
 _CALLS = _MAKES | _SENDS | _LOOKS | _MOVES
 _CALLS |= {b"open", b"openat", b"openat2", b"execve", b"execveat", b"socket"}
+_GONE = rb"(?:\(deleted\))?"
+"""What strace writes after the path of a descriptor whose file was removed: ``3</path>(deleted)``.
+Older ones leave what the kernel says, within it: ``3</path (deleted)>`` (:data:`_DELETED`)."""
 _RESULT = re.compile(
-    rb"^(?P<ret>-?\d+|\?)(?:<(?P<fd>[^>\\]*(?:\\.[^>\\]*)*)>)?(?: (?P<errno>E[A-Z0-9]+)\b.*)?$"
+    rb"^(?P<ret>-?\d+|\?)(?:<(?P<fd>[^>\\]*(?:\\.[^>\\]*)*)>" + _GONE + rb")?"
+    rb"(?: (?P<errno>E[A-Z0-9]+)\b.*)?$"
 )
 """What a call returned, as strace writes it after ``) = ``: a number, with the path of the
 descriptor (``3</usr/lib64/libc.so.6>``), or ``-1`` and the error (``-1 ENOENT (No such ...)``), or
@@ -146,8 +150,10 @@ _KILLED = re.compile(
 running: ``openat(...) = ?``, ``openat(...) = ? <unavailable>``, ``openat(... <detached ...>``, or
 ``???() = ?`` for one killed before it made the call."""
 _STRING = rb'"([^"\\]*(?:\\.[^"\\]*)*)"'
-_DIRFD = re.compile(rb"^(?:AT_FDCWD|-?\d+)(?:<([^>\\]*(?:\\.[^>\\]*)*)>)?, " + _STRING)
-_NAMED = re.compile(rb"(?:(?:AT_FDCWD|-?\d+)(?:<([^>\\]*(?:\\.[^>\\]*)*)>)?, )?" + _STRING)
+_PLACE = rb"(?:AT_FDCWD|-?\d+)(?:<([^>\\]*(?:\\.[^>\\]*)*)>" + _GONE + rb")?, "
+"""The directory a call starts from, as strace writes it before the path."""
+_DIRFD = re.compile(rb"^" + _PLACE + _STRING)
+_NAMED = re.compile(rb"(?:" + _PLACE + rb")?" + _STRING)
 _PATH = re.compile(rb"^" + _STRING)
 _ESCAPE = re.compile(rb"\\(x[0-9a-fA-F]{2}|[0-7]{1,3}|.)")
 _SIMPLE = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"v": b"\v", b"f": b"\f"}
@@ -211,7 +217,8 @@ _SPECIAL = "special"
 _LISTED = "names:"
 """What the identity of a directory starts with."""
 _DELETED = " (deleted)"
-"""What the kernel adds to the path of a descriptor whose file was removed."""
+"""What the kernel adds to the path of a descriptor whose file was removed. A file on CVMFS that is
+still there can be said to be too: what it is now says whether it is."""
 
 
 def _unescape(text: bytes) -> str:
@@ -228,6 +235,11 @@ def _unescape(text: bytes) -> str:
         return _SIMPLE.get(code, code)
 
     return os.fsdecode(_ESCAPE.sub(one, text))
+
+
+def _descriptor(path: bytes) -> str:
+    """The path of a descriptor as strace writes it, without what says its file was removed."""
+    return _unescape(path).removesuffix(_DELETED)
 
 
 def _under(path: str, roots: Iterable[str]) -> bool:
@@ -601,7 +613,7 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
     if call == b"open":
         base, given = None, _unescape(found.group(1))
     else:
-        base = None if found.group(1) is None else _unescape(found.group(1))
+        base = None if found.group(1) is None else _descriptor(found.group(1))
         given = _unescape(found.group(2))
     flags = args[found.end() :]
     # where the system looked: a .. after a link is not undone
@@ -611,7 +623,7 @@ def _opened(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
         if fd is None:
             seen.unread += 1
             return
-        path = _unescape(fd).removesuffix(_DELETED)
+        path = _descriptor(fd)
         if named is None:  # what it was opened by, and whether by a link: unknown, if it matters
             seen.unresolved.append(path)
         if _WRITES.search(flags) or all(flag.search(flags) for flag in _CREATES):
@@ -651,7 +663,7 @@ def _started(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
     if plain is not None:
         base, given = None, _unescape(found.group(1))
     else:
-        base = None if found.group(1) is None else _unescape(found.group(1))
+        base = None if found.group(1) is None else _descriptor(found.group(1))
         given = _unescape(found.group(2))
     path = _resolved(seen, given, base, _here(found))
     if path is None:
@@ -703,7 +715,7 @@ def _made(seen: _Seen, args: bytes, match: re.Match[bytes]) -> None:
     if not names:
         return
     named = names[-1]
-    base = None if named.group(1) is None else _unescape(named.group(1))
+    base = None if named.group(1) is None else _descriptor(named.group(1))
     path = _resolved(seen, _unescape(named.group(2)), base, _here(named))
     if path is not None:
         for each in (path, os.path.normpath(path)):
@@ -722,7 +734,7 @@ def _looked(seen: _Seen, call: bytes, args: bytes, match: re.Match[bytes]) -> No
     if call in (b"stat", b"lstat", b"access"):
         base, given = None, _unescape(found.group(1))
     else:
-        base = None if found.group(1) is None else _unescape(found.group(1))
+        base = None if found.group(1) is None else _descriptor(found.group(1))
         given = _unescape(found.group(2))
     if not given:
         return
