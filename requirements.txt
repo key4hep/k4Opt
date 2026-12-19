@@ -27,7 +27,7 @@ iniconfig==2.3.1
 pytest-cov==7.1.0
 # The tests run on every available core: python -m pytest -p xdist -n auto (plugins are named,
 # not autoloaded, see pyproject.toml), with execnet, which xdist starts its workers with.
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 execnet==2.1.2
 # CI splits the integration tests into shards of about equal time, by the durations in
 # tests/integration/durations.json: python -m pytest -p pytest_split.plugin --splits N --group I
