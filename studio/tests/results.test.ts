@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { columnsOf, sorted } from "../src/results/columns";
-import { duration, number, type Scalar, when } from "../src/results/format";
+import { duration, number, parameterText, type Scalar, when } from "../src/results/format";
 import { measured, titled } from "../src/results/names";
 import {
   parseResults,
@@ -26,6 +26,9 @@ describe("values read as k4opt words them", () => {
   it.each(expected.numbers as [Scalar, string | null, number | null, string][])(
     "%s in %s ± %s",
     (value, unit, uncertainty, text) => expect(number(value, unit, uncertainty)).toBe(text),
+  );
+  it.each(expected.choices as [Scalar, string][])("the choice %s", (value, text) =>
+    expect(parameterText({ isCategorical: true, unit: null }, value)).toBe(text),
   );
   it.each(expected.durations as [number, string][])("%s seconds", (seconds, text) =>
     expect(duration(seconds)).toBe(text),
@@ -58,7 +61,7 @@ describe.each([
       ]);
       const parameters = results.parameters.flatMap((p) => {
         const value = trial.candidate.get(p.name);
-        return value === undefined ? [] : [[p.called, number(value, p.unit)]];
+        return value === undefined ? [] : [[p.called, parameterText(p, value)]];
       });
       expect(Object.fromEntries(parameters)).toEqual(held.parameters);
       const objectives = results.objectives.flatMap((o) => {
@@ -360,6 +363,12 @@ describe("whole numbers JavaScript cannot hold", () => {
     const source = JSON.stringify(copy()).replace('"value":300', '"value":1e+17');
     expect(() => parseResults(source)).not.toThrow();
   });
+});
+
+it("says the values a study searches with every digit", () => {
+  const data = copy();
+  data.study.optimization.parameters.radius = { values: [10001, 10002] };
+  expect(readResults(data).parameters[0]?.domain).toBe("10001, 10002");
 });
 
 describe("the events of a trial", () => {

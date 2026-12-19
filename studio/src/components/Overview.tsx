@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { number, when } from "../results/format";
+import { parameterText, when } from "../results/format";
 import { type Fact, type Parameter, type Results, summary } from "../results/read";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
@@ -70,7 +70,7 @@ export function Overview({ results, title, origin, isOpen, onToggle }: Props) {
 
 function Provenance({ results, said }: { results: Results; said: string }) {
   const fixed = results.parameters.flatMap((p): Fact[] =>
-    p.held === null ? [] : [{ name: `Fixed, ${p.called}`, value: number(p.held, p.unit) }],
+    p.held === null ? [] : [{ name: `Fixed, ${p.called}`, value: parameterText(p, p.held) }],
   );
   return (
     <div id="provenance" popover="auto" className="sheet">

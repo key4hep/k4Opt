@@ -1,6 +1,13 @@
 import { type ReactNode, useState } from "react";
-import { duration, number, type Scalar } from "../results/format";
-import { type ObjectiveValue, type Results, stagesOf, type Trial, tuning } from "../results/read";
+import { duration, exact, number, parameterText, type Scalar } from "../results/format";
+import {
+  type ObjectiveValue,
+  type Parameter,
+  type Results,
+  stagesOf,
+  type Trial,
+  tuning,
+} from "../results/read";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
 import { Outcome } from "./Outcome";
@@ -45,7 +52,7 @@ export function Inspector({ results, trial, isOpen, onToggle }: Props) {
 }
 
 function Details({ results, trial }: { results: Results; trial: Trial }) {
-  const [exact, setExact] = useState(false);
+  const [isExact, setExact] = useState(false);
   const tuned = tuning(trial);
   const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
   return (
@@ -58,9 +65,9 @@ function Details({ results, trial }: { results: Results; trial: Trial }) {
           <button
             type="button"
             className="button quiet small"
-            aria-pressed={exact}
+            aria-pressed={isExact}
             title="Show every digit that was recorded"
-            onClick={() => setExact(!exact)}
+            onClick={() => setExact(!isExact)}
           >
             Exact values
           </button>
@@ -76,7 +83,7 @@ function Details({ results, trial }: { results: Results; trial: Trial }) {
               value={held ? number(held.value, held.unit, held.uncertainty) : "not measured"}
               missing={!held}
             >
-              {held && noteOf(held, exact)}
+              {held && noteOf(held, isExact)}
             </Row>
           );
         })}
@@ -90,10 +97,10 @@ function Details({ results, trial }: { results: Results; trial: Trial }) {
               key={parameter.name}
               name={parameter.called}
               hint={`${parameter.name}, ${ROLES[parameter.role]}`}
-              value={value === undefined ? "no value" : number(value, parameter.unit)}
+              value={value === undefined ? "no value" : parameterText(parameter, value)}
               missing={value === undefined}
             >
-              {exact && value !== undefined && rounded(value) && String(value)}
+              {isExact && value !== undefined && isRounded(parameter, value) && exact(value)}
             </Row>
           );
         })}
@@ -160,15 +167,17 @@ function Details({ results, trial }: { results: Results; trial: Trial }) {
 
 /** What is said under a measured value: every digit of it if asked, and always that it has no
  * uncertainty. */
-function noteOf({ value, uncertainty }: ObjectiveValue, exact: boolean): string | null {
+function noteOf({ value, uncertainty }: ObjectiveValue, isExact: boolean): string | null {
   if (uncertainty === null)
-    return exact ? `${value}, no uncertainty recorded` : "no uncertainty recorded";
-  return exact ? `${value} ± ${uncertainty}` : null;
+    return isExact ? `${value}, no uncertainty recorded` : "no uncertainty recorded";
+  return isExact ? `${value} ± ${uncertainty}` : null;
 }
 
-/** Whether `value` is worded with fewer digits than it was recorded with. */
-function rounded(value: Scalar): boolean {
-  return typeof value === "number" && Number(number(value, "unit").replace(" unit", "")) !== value;
+/** Whether the value of `parameter` is shown with fewer digits than it was recorded with. */
+function isRounded(parameter: Parameter, value: Scalar): boolean {
+  return (
+    parameterText(parameter, value) !== parameterText({ ...parameter, isCategorical: true }, value)
+  );
 }
 
 function Section(props: { title: string; action?: ReactNode; children: ReactNode }) {

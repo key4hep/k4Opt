@@ -8,6 +8,7 @@ import {
   type Group,
   quantitiesOf,
 } from "../src/figure/draw";
+import { columnsOf } from "../src/results/columns";
 import { readResults } from "../src/results/read";
 import expected from "./figures.json";
 import quickstart from "./fixtures/quickstart.json";
@@ -110,6 +111,38 @@ describe("what a reader chooses beyond that", () => {
       color,
     );
     expect(scales.x.categoryarray).toEqual(["250", "300", "350", "400", "450", "500"]);
+  });
+
+  it("gives choices that round alike a place and a name of their own", () => {
+    const data: Any = structuredClone(synthetic);
+    const choices = [10001, 10002, 0.12341, 0.12342];
+    for (const [at, trial] of [0, 1, 4, 5].entries())
+      data.trials[trial].candidate.radius = choices[at];
+    const close = readResults(data);
+    const found = draw(
+      close,
+      quantitiesOf(close),
+      plain({ x: "parameter:radius", y: axes.y }),
+      color,
+    );
+    expect(found.axes.x.categoryarray).toEqual([
+      "0.12341",
+      "0.12342",
+      "250",
+      "400",
+      "10001",
+      "10002",
+    ]);
+    const marks = found.data.filter((trace) => trace.mode === "markers") as Any[];
+    const places = marks.flatMap((trace) => trace.x);
+    expect(new Set(places).size).toBe(places.length); // no two trials of other choices share one
+    const hovers = marks.flatMap((trace) => trace.hovertext).join();
+    for (const choice of choices) expect(hovers).toContain(`radius = ${choice}<br>`);
+    const column = columnsOf(close).find((each) => each.heading === "radius");
+    expect(close.trials.slice(0, 2).map((trial) => column?.text(trial))).toEqual([
+      "10001",
+      "10002",
+    ]);
   });
 
   it("refuses values in several units, by name", () => {

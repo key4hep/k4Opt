@@ -278,44 +278,6 @@ dt {
   min-height: 0;
   background: var(--surface);
 }
-.toolbar {
-  display: flex;
-  gap: 8px 16px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px 0 16px;
-}
-.views {
-  display: flex;
-  min-width: 0;
-  padding: 2px;
-  overflow-x: auto;
-  border-radius: 8px;
-  background: var(--sunken);
-}
-.views label {
-  position: relative;
-  padding: 3px 11px;
-  border-radius: var(--radius);
-  color: var(--muted);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.1s;
-}
-.views label:hover {
-  color: var(--text);
-}
-.views label:has(:checked) {
-  background: var(--raised);
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 1px 2px #0000000f;
-  color: var(--text);
-}
-.views label:has(:focus-visible) {
-  outline: 2px solid var(--accent);
-}
 .tools {
   display: flex;
   flex: none;
@@ -324,9 +286,9 @@ dt {
 .key {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 18px;
+  gap: 2px 16px;
   align-items: center;
-  padding: 8px 20px 0 12px;
+  padding: 10px 12px 0;
 }
 .groups {
   display: flex;
@@ -846,9 +808,6 @@ code {
   .small {
     height: 32px;
   }
-  .views label {
-    padding: 9px 13px;
-  }
   .brand {
     min-height: 40px;
   }
@@ -856,9 +815,6 @@ code {
 @media (max-width: 560px) {
   .docs {
     display: none;
-  }
-  .toolbar {
-    flex-wrap: wrap;
   }
   .facts {
     display: grid;

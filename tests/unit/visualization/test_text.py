@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from k4opt.visualization.text import duration, number, when
+from k4opt.visualization.text import choice, duration, number, when
 
 
 @pytest.mark.parametrize(
@@ -46,6 +46,20 @@ def test_a_number_is_worded_to_four_significant_digits(
 )
 def test_a_duration_reads_in_its_largest_units(seconds: float, shown: str) -> None:
     assert duration(seconds) == shown
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "shown"),
+    [
+        (10001, None, "10001"),
+        (10002.0, "1", "10002"),
+        (0.12341, "mm", "0.12341 mm"),
+        (True, None, "True"),
+        ("thin", None, "thin"),
+    ],
+)
+def test_a_choice_is_never_rounded(value: object, unit: str | None, shown: str) -> None:
+    assert choice(value, unit) == shown
 
 
 def test_a_time_is_a_date_in_utc() -> None:

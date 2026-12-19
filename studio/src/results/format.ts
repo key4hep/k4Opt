@@ -54,6 +54,23 @@ export function number(
   return shown === null ? text : `${text} ${shown}`;
 }
 
+/** A value as it is, with every digit. */
+export function exact(value: Scalar): string {
+  if (typeof value === "boolean") return value ? "True" : "False";
+  return String(value);
+}
+
+/** The value of a parameter: a number rounded, but a choice as it is, a name among others, which
+ * rounding could make another's. */
+export function parameterText(
+  { isCategorical, unit }: { isCategorical: boolean; unit: string | null },
+  value: Scalar,
+): string {
+  if (!isCategorical) return number(value, unit);
+  const shown = shownUnit(unit);
+  return shown === null ? exact(value) : `${exact(value)} ${shown}`;
+}
+
 function roundedToEven(value: number): number {
   const below = Math.floor(value);
   return value - below === 0.5 ? below + (below % 2) : Math.round(value);

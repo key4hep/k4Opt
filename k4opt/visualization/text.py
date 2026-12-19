@@ -47,6 +47,15 @@ def number(value: object, of: str | None = None, uncertainty: float | None = Non
     return f"{text} {shown}" if shown else text
 
 
+def choice(value: object, of: str | None = None) -> str:
+    """``value`` of a categorical parameter in the unit ``of``, as it is: a name among others, which
+    rounding could make another's (``10001`` and ``10002`` are no ``10 k``)."""
+    whole = isinstance(value, float) and value.is_integer() and abs(value) < 1e16
+    text = str(int(value)) if whole else str(value)  # type: ignore[call-overload]
+    shown = unit(of)
+    return f"{text} {shown}" if shown else text
+
+
 def duration(seconds: float) -> str:
     """``seconds`` as a duration reads: ``0.2 ms``, ``4.1 s``, ``29 min 16 s``, ``2 h 05 min``."""
     if seconds < 1:

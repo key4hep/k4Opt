@@ -589,7 +589,8 @@ def _hover(results: StudyResults, trial: TrialResult, front: set[int], called: N
     lines = [f"<b>trial {trial.number}</b>: {state}"]
     for parameter in results.problem.parameters:
         if parameter.name in trial.candidate:
-            value = _number(trial.candidate[parameter.name], parameter.unit)
+            worded = text.choice if parameter.kind == "categorical" else text.number
+            value = html.escape(worded(trial.candidate[parameter.name], parameter.unit))
             lines.append(f"{html.escape(called.parameter(parameter.name))} = {value}")
     assessment = trial.assessment
     if assessment is not None and assessment.objectives is not None:

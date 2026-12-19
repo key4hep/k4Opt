@@ -9,6 +9,9 @@ export interface Opened<About> {
   about: About;
 }
 
+/** How asking for a study went; `overtaken` when another was asked for since. */
+type Outcome = "opened" | "failed" | "overtaken";
+
 /** The one study a page shows, the trial selected of it, and why the last one was not opened. */
 export function useOpening<About>() {
   const [opened, setOpened] = useState<Opened<About> | null>(null);
@@ -18,15 +21,15 @@ export function useOpening<About>() {
   const openings = useRef(0);
 
   /** Open the study `read` gives, unless another was asked for since, with `trial` selected: the
-   * first on the Pareto front if it names none. Says whether it did. */
+   * first on the Pareto front if it names none. Says how that went. */
   const open = useCallback(
-    async (read: () => Promise<Results>, about: About, trial: number | null): Promise<boolean> => {
+    async (read: () => Promise<Results>, about: About, trial: number | null): Promise<Outcome> => {
       openings.current += 1;
       const opening = openings.current;
       setBusy(true);
       try {
         const results = await read();
-        if (opening !== openings.current) return false;
+        if (opening !== openings.current) return "overtaken";
         const { id, trials } = results;
         const first =
           trial === null
@@ -36,15 +39,20 @@ export function useOpening<About>() {
         setSelected(first ? [id, first.number] : null);
         setProblem(trial !== null && !first ? `the study has no trial ${trial}` : null);
         setBusy(false);
-        return true;
+        return "opened";
       } catch (error) {
-        if (opening !== openings.current) return false;
+        if (opening !== openings.current) return "overtaken";
         setProblem(error instanceof ReadError ? error.message : "it could not be read");
         setBusy(false);
-        return false;
+        return "failed";
       }
     },
     [],
   );
-  return { opened, selected, setSelected, problem, setProblem, isBusy, open };
+  /** Show no study. */
+  const close = useCallback(() => {
+    setOpened(null);
+    setSelected(null);
+  }, []);
+  return { close, opened, selected, setSelected, problem, setProblem, isBusy, open };
 }

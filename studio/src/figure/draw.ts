@@ -4,7 +4,7 @@
 // It arranges what the study recorded and works nothing out: which trials are feasible and which are
 // on the Pareto front is the study's own.
 
-import { count, number, type Scalar, shownUnit } from "../results/format";
+import { count, exact, number, parameterText, type Scalar, shownUnit } from "../results/format";
 import type { Results, Trial } from "../results/read";
 
 export type Attributes = Record<string, unknown>;
@@ -229,10 +229,10 @@ export function draw(
   };
 }
 
-/** Where `trial` is on an axis: a name to choose from as it reads, not as a number. */
+/** Where `trial` is on an axis: a choice by its name, as it is, so that no two share a place. */
 function placed(quantity: Quantity, trial: Trial): Scalar | null {
   const value = quantity.value(trial);
-  return quantity.isCategorical && value !== null ? number(value) : value;
+  return quantity.isCategorical && value !== null ? exact(value) : value;
 }
 
 /** The scale of an axis: numbers, or names in their order. */
@@ -243,7 +243,7 @@ function scaleOf(quantity: Quantity, trials: Trial[]): Attributes {
   return {
     type: "category",
     categoryorder: "array",
-    categoryarray: values.map((value) => number(value)),
+    categoryarray: values.map((value) => exact(value)),
   };
 }
 
@@ -258,9 +258,9 @@ function notesOf(results: Results, drawable: Trial[], isPart: boolean, objective
     );
   }
   const missing = new Map<string, number>();
+  const held = new Set(drawable);
   for (const trial of results.trials)
-    if (!drawable.includes(trial))
-      missing.set(trial.outcome, (missing.get(trial.outcome) ?? 0) + 1);
+    if (!held.has(trial)) missing.set(trial.outcome, (missing.get(trial.outcome) ?? 0) + 1);
   if (missing.size > 0) {
     const counts = [...missing]
       .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -291,7 +291,7 @@ function hoverOf(results: Results, trial: Trial): string {
   const lines = [`<b>trial ${trial.number}</b>: ${escaped(state)}`];
   for (const p of results.parameters) {
     const value = trial.candidate.get(p.name);
-    if (value !== undefined) lines.push(escaped(`${p.called} = ${number(value, p.unit)}`));
+    if (value !== undefined) lines.push(escaped(`${p.called} = ${parameterText(p, value)}`));
   }
   if (trial.objectives.size > 0) {
     for (const o of results.objectives) {

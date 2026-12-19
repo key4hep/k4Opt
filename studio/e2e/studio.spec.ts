@@ -156,9 +156,11 @@ test("the zoom outlives a selection, a sort and the theme, not another view", as
   await expect.poll(ticks).toEqual(whole);
 
   await page.mouse.wheel(0, -300);
-  await page.locator(".views label").nth(2).click();
+  const across = page.getByLabel("Horizontal axis");
+  const first = await across.inputValue();
+  await across.selectOption("parameter:ecal_cell_size");
   await expect(page.getByLabel("Vertical axis")).toHaveValue(/fired_cells/);
-  await page.locator(".views label").nth(0).click();
+  await across.selectOption(first);
   await expect.poll(ticks).toEqual(whole);
 });
 
@@ -268,10 +270,10 @@ test("a phone opens at the top, and choosing a point does not move the page", as
   await expect(points(page).first()).toBeVisible();
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  await page.evaluate(() => window.scrollTo(0, 150));
+  await page.evaluate(() => window.scrollTo(0, 100));
   await points(page).nth(1).click({ force: true });
   await expect(row(page, 1)).toHaveAttribute("aria-selected", "true");
-  expect(await page.evaluate(() => window.scrollY)).toBe(150);
+  expect(await page.evaluate(() => window.scrollY)).toBe(100);
 });
 
 test("the selected row stays in view in a long table, clear of its heading", async ({ page }) => {
@@ -378,8 +380,6 @@ test("any two quantities are drawn, in any color, and groups are shown or hidden
   const { outline, marks } = await places(page);
   expect(outline).toEqual(marks[1]);
   await page.getByRole("button", { name: "Reset the axes" }).click();
-  await page.locator(".views label").first().click();
-  await expect(page.getByLabel("Horizontal axis")).toHaveValue(/analysis\/a$/);
 });
 
 test("a file of one's own is drawn and shown like any other", async ({ page }) => {
@@ -508,4 +508,25 @@ test("a study that takes its time is seen to, and the last one asked for is show
   await page.waitForTimeout(300);
   await shows(page, EXAMPLE, 0);
   expect(page.url()).toContain(quickstart.id);
+});
+
+test("going back to a study that does not load leaves no other in its place", async ({ page }) => {
+  await choose(page, "trade");
+  await shows(page, "synthetic", 0);
+  await page.route(`**/${quickstart.id}/**`, (route) => route.fulfill({ status: 502 }));
+  await page.goBack();
+  await expect(page.getByRole("alert")).toContainText("cannot be reached just now");
+  expect(page.url()).toContain(quickstart.id); // the address names it, and nothing else is shown
+  await expect(page.locator(".plot")).toHaveCount(0);
+  await expect(page.locator(".start .studies button")).toHaveCount(2);
+  await page.goForward();
+  await shows(page, "synthetic", 0);
+
+  // chosen on the page, it is the address that stays
+  await page.locator(".chooser").click();
+  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await shows(page, "synthetic", 0);
+  expect(page.url()).toContain(synthetic.id);
+  problems.length = 0; // the browser's own words on the 502
 });

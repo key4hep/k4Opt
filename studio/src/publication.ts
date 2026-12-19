@@ -24,8 +24,9 @@ export interface Entry {
   detector: string;
   trials: number;
   published: string;
-  /** The first digits of the SHA-256 of its current snapshot, which name it. */
+  /** The first digits of the SHA-256 of its current snapshot, which name it, and all of them. */
   snapshot: string;
+  sha256: string;
 }
 
 /** What an address names: a study, which of its snapshots, and a trial of it. */
@@ -56,6 +57,7 @@ export function readCatalog(data: unknown): Entry[] {
         trials: finite(held.trials, `${id}'s trials`),
         published: text(held.published, `${id}'s publication`),
         snapshot: digest.slice(0, 16),
+        sha256: digest,
       };
     })
     .sort((a, b) => b.published.localeCompare(a.published));
@@ -71,9 +73,30 @@ async function read(path: string): Promise<ArrayBuffer> {
   }
   if (response.status === 404) throw new ReadError("the publication holds no such study");
   if (!response.ok) throw new ReadError("the published studies cannot be reached just now");
-  if (Number(response.headers.get("Content-Length") ?? 0) > LARGEST)
-    throw new ReadError("the study is larger than Studio opens");
-  return response.arrayBuffer();
+  return withinLimit(response);
+}
+
+/** The bytes of `response`, as long as they are no more than Studio opens. They are counted as they
+ * come: what a server says of their number may be missing, or that of their compressed form. */
+async function withinLimit(response: Response): Promise<ArrayBuffer> {
+  const tooLarge = () =>
+    new ReadError(`the study is larger than the ${LARGEST / 1024 ** 2} MB Studio opens`);
+  if (Number(response.headers.get("Content-Length") ?? 0) > LARGEST) throw tooLarge();
+  const reader = response.body?.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  try {
+    for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+      size += part.value.byteLength;
+      if (size > LARGEST) throw tooLarge();
+      parts.push(part.value);
+    }
+  } catch (error) {
+    void reader?.cancel().catch(() => {});
+    if (error instanceof ReadError) throw error;
+    throw new ReadError("the published studies cannot be reached just now"); // broken off
+  }
+  return new Blob(parts).arrayBuffer();
 }
 
 export async function fetchCatalog(): Promise<Entry[]> {
@@ -87,14 +110,18 @@ export async function fetchCatalog(): Promise<Entry[]> {
   return readCatalog(data);
 }
 
-/** The study `id` as its `snapshot` holds it, once its bytes are those its name says. */
-export async function fetchStudy({ id, snapshot }: Omit<Link, "trial">): Promise<Results> {
+/** The study `id` as its `snapshot` holds it, once its bytes have the checksum `sha256`, which the
+ * catalog gives of the current one; of an earlier one only the digits that name it are known. */
+export async function fetchStudy(
+  { id, snapshot }: Omit<Link, "trial">,
+  sha256: string = snapshot,
+): Promise<Results> {
   const bytes = await read(`studies/${id}/snapshots/${snapshot}.json`);
   if (globalThis.crypto?.subtle === undefined)
     throw new ReadError("a published study can be checked only on a page served over HTTPS");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const found = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (!found.startsWith(snapshot))
+  if (!found.startsWith(sha256) || !found.startsWith(snapshot))
     throw new ReadError("the study is not the one that was published: its checksum differs");
   const results = parseResults(new TextDecoder().decode(bytes));
   if (results.id !== id) throw new ReadError("the snapshot holds another study");

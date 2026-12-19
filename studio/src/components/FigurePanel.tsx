@@ -59,26 +59,37 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
     }
   }, [results, quantities, choice, theme]);
 
-  const views = viewsOf(quantities);
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
   const toggle = () => void (full ? document.exitFullscreen() : panel.current?.requestFullscreen());
   return (
     <section className="figure" aria-label="Figure" ref={panel}>
-      <div className="toolbar">
-        <fieldset className="views">
-          <legend className="hidden">View</legend>
-          {views.map(({ title, x, y }) => (
-            <label key={title}>
-              <input
-                type="radio"
-                name="view"
-                checked={choice.x === x && choice.y === y}
-                onChange={() => setChoice({ ...choice, x, y })}
-              />
-              <span>{title}</span>
-            </label>
-          ))}
-        </fieldset>
+      <div className="key">
+        <Axis
+          label="Vertical axis"
+          quantities={quantities}
+          trials={results.trials}
+          value={choice.y}
+          onChange={(y) => setChoice({ ...choice, y })}
+        />
+        <Groups results={results} choice={choice} onChange={setChoice} />
+        <label className="pick">
+          <span>Color</span>
+          <select
+            aria-label="Color"
+            value={choice.color ?? ""}
+            onChange={(event) => setChoice({ ...choice, color: event.target.value || null })}
+          >
+            <option value="">by outcome</option>
+            {quantities
+              .filter((quantity) => !quantity.isCategorical)
+              .map((quantity) => (
+                <option key={quantity.key} value={quantity.key}>
+                  {quantity.kind === "trial" ? "by trial number" : `by ${quantity.called}`}
+                </option>
+              ))}
+          </select>
+          <Icon name="down" />
+        </label>
         <div className="tools">
           {(["zoom", "pan"] as const).map((mode) => (
             <button
@@ -109,34 +120,6 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
             onClick={toggle}
           />
         </div>
-      </div>
-      <div className="key">
-        <Axis
-          label="Vertical axis"
-          quantities={quantities}
-          trials={results.trials}
-          value={choice.y}
-          onChange={(y) => setChoice({ ...choice, y })}
-        />
-        <Groups results={results} choice={choice} onChange={setChoice} />
-        <label className="pick">
-          <span>Color</span>
-          <select
-            aria-label="Color"
-            value={choice.color ?? ""}
-            onChange={(event) => setChoice({ ...choice, color: event.target.value || null })}
-          >
-            <option value="">by outcome</option>
-            {quantities
-              .filter((quantity) => !quantity.isCategorical)
-              .map((quantity) => (
-                <option key={quantity.key} value={quantity.key}>
-                  {quantity.kind === "trial" ? "by trial number" : `by ${quantity.called}`}
-                </option>
-              ))}
-          </select>
-          <Icon name="down" />
-        </label>
       </div>
       {drawn instanceof DrawError ? (
         <p className="plot notice" role="status">
@@ -170,19 +153,6 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
       </div>
     </section>
   );
-}
-
-/** The views offered by name: the first two objectives against each other, and each of the first
- * objectives against the first parameter. Any other is chosen by its axes. */
-function viewsOf(quantities: Quantity[]): { title: string; x: string; y: string }[] {
-  const objectives = quantities.filter((q) => q.kind === "objective");
-  const other = quantities.find((q) => q.kind !== "objective");
-  const single = objectives
-    .slice(0, 3)
-    .map((o) => ({ title: o.called, x: other?.key ?? "trial", y: o.key }));
-  return objectives.length > 1
-    ? [{ title: "Trade-off", ...firstAxes(quantities) }, ...single]
-    : single;
 }
 
 /** The title of an axis, which is also the choice of what it shows. */

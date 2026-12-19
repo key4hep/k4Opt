@@ -4,7 +4,7 @@
 // Whether the values hold up (the identity of the study, the judgment of every trial, the Pareto
 // front) is k4opt's to say: StudyResults.from_dict checks it.
 
-import { count, number, type Scalar, shownUnit } from "./format";
+import { count, exact, type Scalar, shownUnit } from "./format";
 import { type Measured, measured, titled } from "./names";
 
 export const FORMAT = "k4opt.study-results/1";
@@ -290,10 +290,10 @@ function domainOf(value: unknown, unit: string | null, where: string): string | 
   const shown = shownUnit(unit);
   const inUnit = (words: string) => (shown === null ? words : `${words} ${shown}`);
   if (held.values !== undefined) {
-    const values = list(held.values, where).map((v) => number(scalar(v, where), "1"));
+    const values = list(held.values, where).map((v) => exact(scalar(v, where)));
     return values.length > 4 ? `${values.length} values` : inUnit(values.join(", "));
   }
-  const ends = list(held.range, where).map((v) => number(finite(v, where)));
+  const ends = list(held.range, where).map((v) => exact(finite(v, where)));
   return inUnit(ends.join(" to "));
 }
 

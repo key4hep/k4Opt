@@ -8,7 +8,8 @@ import catalog from "./catalog.json";
 type Any = any;
 const bytes = readFileSync(new URL("./fixtures/quickstart.json", import.meta.url));
 const ID = "c0d5f75f-99ce-40cc-8321-865439728624";
-const SNAPSHOT = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+const SHA256 = createHash("sha256").update(bytes).digest("hex");
+const SNAPSHOT = SHA256.slice(0, 16);
 
 afterEach(() => void vi.unstubAllGlobals());
 const answer = (body: BodyInit | null, init?: ResponseInit) => {
@@ -31,6 +32,7 @@ describe("the catalog k4opt writes", () => {
       trials: 2,
       published: "2026-12-01T12:00:00+00:00",
       snapshot: SNAPSHOT,
+      sha256: SHA256,
     });
   });
 
@@ -75,8 +77,58 @@ describe("a published study", () => {
     answer(bytes);
     const other = ID.replace("c0d5", "c0d6");
     await expect(fetchStudy({ id: other, snapshot: SNAPSHOT })).rejects.toThrow("another study");
+    answer(bytes);
+    const digest = `${SNAPSHOT}${"0".repeat(48)}`; // the catalog's, the same but after its name
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT }, digest)).rejects.toThrow("checksum");
+    expect((await fetchStudy({ id: ID, snapshot: SNAPSHOT }, SHA256)).id).toBe(ID);
     answer(null, { status: 404 });
     await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("no such study");
+  });
+});
+
+describe("a study larger than Studio opens", () => {
+  const MB = new Uint8Array(1024 ** 2);
+  /** A body of `size` MB that is made as it is read, and how much of it was. */
+  const endless = (size: number) => {
+    const made = { MB: 0 };
+    const body = new ReadableStream({
+      pull(controller) {
+        if (made.MB === size) return controller.close();
+        made.MB += 1;
+        controller.enqueue(MB);
+      },
+    });
+    return { body, made };
+  };
+
+  it.each([
+    ["says nothing of its size", undefined],
+    ["tells that of its compressed form", { "Content-Length": "1000" }],
+  ])("is given up as it comes, where the server %s", async (_, headers) => {
+    const { body, made } = endless(500);
+    answer(body, { headers });
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow(
+      "larger than the 50 MB",
+    );
+    expect(made.MB).toBeLessThan(60); // the rest was never asked for
+  });
+
+  it("is not even begun where the server says so", async () => {
+    const { body, made } = endless(500);
+    answer(body, { headers: { "Content-Length": String(51 * 1024 ** 2) } });
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow(
+      "larger than the 50 MB",
+    );
+    expect(made.MB).toBeLessThan(3);
+  });
+
+  it("is told from one that breaks off", async () => {
+    answer(
+      new ReadableStream({
+        pull: (controller) => controller.error(new TypeError("connection lost")),
+      }),
+    );
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("cannot be reached");
   });
 });
 

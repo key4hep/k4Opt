@@ -1,4 +1,4 @@
-import { duration, number, type Scalar, shownUnit } from "./format";
+import { duration, number, parameterText, type Scalar, shownUnit } from "./format";
 import type { Results, Trial } from "./read";
 
 /** A column of the table of trials: what it is sorted by, and how that reads. */
@@ -51,7 +51,7 @@ export function columnsOf(results: Results): Column[] {
         value: held,
         text: (trial) => {
           const value = held(trial);
-          return value === null ? "—" : without(number(value, p.unit), p.unit);
+          return value === null ? "—" : without(parameterText(p, value), p.unit);
         },
       };
     }),

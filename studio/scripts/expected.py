@@ -21,7 +21,7 @@ from typing import Any
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.publication import CATALOG_NAME, publish
 from k4opt.visualization import axis_choices, color_choices, default_axes, trials_figure
-from k4opt.visualization.text import duration, number, when
+from k4opt.visualization.text import choice, duration, number, when
 
 STUDIO = Path(__file__).resolve().parent.parent
 STUDIES = [STUDIO / "tests" / "fixtures" / f"{name}.json" for name in ("quickstart", "synthetic")]
@@ -52,6 +52,7 @@ NUMBERS: list[tuple[object, str | None, float | None]] = [
     ("tungsten", None, None),
     (True, None, None),
 ]
+CHOICES = (10001, 10002, 20.0, 0.12341, -3, 0.0001, True, "thin")
 SECONDS = (0, 0.00021178, 0.0625, 1, 4.12, 59.96, 60, 166.87, 89.5, 90.5, 3599.6, 7512, 100000)
 TIMES = ("2026-12-09T00:33:53+00:00", "2026-11-03T16:29:25+01:00", "then")
 
@@ -129,7 +130,9 @@ def _trial(results: StudyResults, trial: TrialResult) -> dict[str, object]:
         "outcome": trial.outcome,
         "pareto": trial.number in results.pareto,
         "parameters": {
-            called.parameter(p.name): number(trial.candidate[p.name], p.unit)
+            called.parameter(p.name): (choice if p.kind == "categorical" else number)(
+                trial.candidate[p.name], p.unit
+            )
             for p in results.problem.parameters
             if p.name in trial.candidate
         },
@@ -181,6 +184,7 @@ def made() -> dict[Path, dict[str, object]]:
     return {
         EXPECTED: {
             "numbers": [[*given, number(*given)] for given in NUMBERS],
+            "choices": [[value, choice(value)] for value in CHOICES],
             "durations": [[seconds, duration(seconds)] for seconds in SECONDS],
             "times": [[time, when(time)] for time in TIMES],
             "studies": {name: worded(results) for name, results in studies.items()},

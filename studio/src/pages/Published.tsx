@@ -14,17 +14,39 @@ const LOCAL = "local.html";
  * passed on: the snapshot in it keeps showing what it showed, whatever is published later. */
 export function Published() {
   const [theme, setTheme] = useTheme();
-  const { opened, selected, setSelected, problem, setProblem, isBusy, open } = useOpening<Link>();
+  const { opened, selected, setSelected, problem, setProblem, isBusy, open, close } =
+    useOpening<Link>();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [isOut, setOut] = useState(false);
 
-  /** Show what `link` names; `how` says what becomes of the address. */
+  /** Show a study chosen on the page, and name it in the address once it is there. */
   const show = useCallback(
-    async (link: Link, how: "pushState" | "replaceState" | null) => {
-      const found = await open(() => fetchStudy(link), link, link.trial);
-      if (found && how) history[how](null, "", linkTo(link));
+    async (entry: Entry, how: "pushState" | "replaceState") => {
+      const link = { id: entry.id, snapshot: entry.snapshot, trial: null };
+      const went = await open(() => fetchStudy(link, entry.sha256), link, null);
+      if (went === "opened") history[how](null, "", linkTo(link));
     },
     [open],
+  );
+
+  /** Show what the address names. If that fails, nothing else stays in its place: the address always
+   * names what is shown. */
+  const follow = useCallback(
+    async (known: Entry[]) => {
+      const link = readLink(location.search);
+      const [newest] = known;
+      if (link === null) {
+        if (newest) await show(newest, "replaceState");
+      } else if (link === undefined) {
+        close();
+        setProblem("the address names no study as Studio names one");
+      } else {
+        const current = known.find((e) => e.id === link.id && e.snapshot === link.snapshot);
+        const went = await open(() => fetchStudy(link, current?.sha256), link, link.trial);
+        if (went === "failed") close();
+      }
+    },
+    [open, close, show, setProblem],
   );
 
   const load = useCallback(async () => {
@@ -32,26 +54,19 @@ export function Published() {
     try {
       const found = await fetchCatalog();
       setEntries(found);
-      const link = readLink(location.search);
-      const [newest] = found;
-      if (link) await show(link, null);
-      else if (link === undefined) setProblem("the address names no study as Studio names one");
-      else if (newest) await show({ ...newest, trial: null }, "replaceState");
+      await follow(found);
     } catch (error) {
       setProblem(error instanceof ReadError ? error.message : "the catalog could not be read");
       setOut(true);
     }
-  }, [show, setProblem]);
+  }, [follow, setProblem]);
 
   useEffect(() => void load(), [load]);
   useEffect(() => {
-    const moved = () => {
-      const link = readLink(location.search);
-      if (link) void show(link, null);
-    };
+    const moved = () => void follow(entries ?? []);
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
-  }, [show]);
+  }, [follow, entries]);
 
   const select = useCallback(
     (ref: TrialRef) => {
@@ -63,7 +78,7 @@ export function Published() {
   // a file of the reader's is not opened here, where the page has a connection: not even looked at
   const isDragging = useDroppedFile(useCallback(() => location.assign(LOCAL), []));
 
-  const choose = (entry: Entry) => void show({ ...entry, trial: null }, "pushState");
+  const choose = (entry: Entry) => void show(entry, "pushState");
   const current = entries?.find((entry) => entry.id === opened?.about.id);
   const isLatest = current?.snapshot === opened?.about.snapshot;
   return (
@@ -96,8 +111,9 @@ export function Published() {
           }
           origin={{
             short: isLatest ? "Published" : "Published, an earlier version",
-            whole:
-              "k4Opt checked this study when it was published, and the file is the one that was: its checksum says so.",
+            whole: isLatest
+              ? "k4Opt checked this study when it was published, and the file has the checksum the catalog gives."
+              : "k4Opt checked this study when it was published. It has been published again since; this file has the digits of the checksum that name the earlier version.",
             isChecked: true,
           }}
         />
