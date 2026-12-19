@@ -1398,3 +1398,71 @@ test("the lines have room on a laptop, on a phone and on the whole screen", asyn
   const acts = await page.locator(".catch").evaluate((each) => getComputedStyle(each).touchAction);
   expect(acts).toBe("auto"); // beside the axes, a finger scrolls
 });
+
+test("the end of a range that is not moved keeps every digit it was written with", async ({
+  page,
+}) => {
+  await openLines(page, GRID);
+  const title = "Pandora ECAL hit threshold"; // 0.1, 0.5 and 1
+  await keep(page, title, "0.5001", "0.8");
+  await expect(matches(page)).toHaveText("0 of 12 trials match. Remove or relax a cut.");
+  await drag(page, title, 0.8, 0.9);
+  await expect(cutTexts(page)).toHaveText([/ 0\.5001 to 0\.9\d*$/]);
+  await expect(matches(page)).toHaveText("0 of 12 trials match. Remove or relax a cut.");
+  await keep(page, title, "0.2", "0.7999");
+  await drag(page, title, 0.2, 0.3);
+  await expect(cutTexts(page)).toHaveText([/ 0\.3\d* to 0\.7999$/]);
+  // past the other end, they change places
+  await drag(page, title, 0.3, 0.95);
+  await expect(cutTexts(page)).toHaveText([/ 0\.7999 to 0\.9\d*$/]);
+});
+
+test("a trial of one value alone is pointed at and selected on its axis, cut or not", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/grid.json"); // made up: one parameter, and a trial that failed
+  delete study.study.problem.definition.parameters.ecal_mip_threshold;
+  study.study.scope.searched = ["ecal_cell_size"];
+  for (const trial of study.trials) delete trial.candidate.ecal_mip_threshold;
+  const failed = study.trials[11];
+  Object.assign(failed, { outcome: "failed", status: "failed", pareto: false });
+  failed.candidate.ecal_cell_size = 6; // of 2 to 10
+  failed.assessment.objectives = null;
+  await openLines(page, json("failed.json", study));
+  const place = async () => {
+    const box = await axis(page, "ECAL cell size").locator(".stem").boundingBox();
+    if (!box) throw new Error("no axis");
+    return [box.x, box.y + box.height / 2] as const;
+  };
+  await page.mouse.move(...(await place()));
+  await expect(page.getByRole("tooltip")).toContainText("trial 11: failed");
+  await page.mouse.click(...(await place()));
+  const heading = inspector(page).getByRole("heading", { name: "Trial 11", exact: true });
+  await expect(heading).toBeVisible();
+  await row(page, 0).click();
+  await expect(heading).toHaveCount(0);
+
+  await keep(page, "ECAL cell size", "9", "");
+  await page.mouse.click(...(await place())); // the mark, not the place beside the range
+  await expect(heading).toBeVisible();
+  await expect(cutTexts(page)).toHaveText(["ECAL cell size ≥ 9 mm"]);
+  const [x, y] = await place();
+  await page.mouse.click(x, y - 40);
+  await expect(matches(page)).toHaveText("All 12 trials");
+});
+
+test("the key of an image has the rows it needs, also from a phone", async ({ page }) => {
+  await openLines(page, GRID);
+  const height = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download as PNG" }).click(),
+    ]);
+    const shown = (await page.locator(".parallel").boundingBox())?.height ?? 0;
+    return readFileSync(await download.path()).readUInt32BE(20) / 2 - Math.round(shown);
+  };
+  const wide = await height();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await page.locator(".parallel").boundingBox())?.width).toBe(390);
+  await expect.poll(height).toBe(wide + 22);
+});

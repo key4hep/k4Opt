@@ -14,9 +14,16 @@ import {
 import { pageColors, type Theme } from "../figure/figure";
 import { ParallelPlot } from "../figure/ParallelPlot";
 import { Plot, type PlotActions } from "../figure/Plot";
-import { hasLines, notesOf, parallelOf, type Scale, STROKES, shadeAt } from "../figure/parallel";
+import {
+  hasLines,
+  notesOf,
+  parallelOf,
+  type Scale,
+  STROKES,
+  shadeAt,
+  textsOf,
+} from "../figure/parallel";
 import { type Filter, filterText } from "../filter";
-import { number } from "../results/format";
 import type { Results, Trial, TrialRef } from "../results/read";
 import { Axes } from "./Axes";
 import { Cuts } from "./Cuts";
@@ -308,17 +315,18 @@ function Stroke({ group, isShaded }: { group: Group; isShaded: boolean }) {
 /** What the colors of the lines say. */
 function ScaleBar({ title, low, high, wanted }: Scale) {
   const color = pageColors();
+  const [least, most] = textsOf([low, high]);
   const steps = [0, 0.2, 0.4, 0.6, 0.8, 1].map((place) => shadeAt(place, color)).join(", ");
   return (
     <p className="scale">
       {title}
-      <small>{number(low)}</small>
+      <small>{least}</small>
       <i
         style={{
           background: `linear-gradient(to ${wanted === "low" ? "left" : "right"}, ${steps})`,
         }}
       />
-      <small>{number(high)}</small>
+      <small>{most}</small>
     </p>
   );
 }

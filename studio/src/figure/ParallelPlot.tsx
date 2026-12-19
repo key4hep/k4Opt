@@ -17,6 +17,7 @@ import {
   ALONE,
   type Axis,
   heightAt,
+  isMarkAt,
   type Line,
   nearest,
   type Parallel,
@@ -53,6 +54,7 @@ export function ParallelPlot(props: Props) {
   const { results, parallel, filter, kept, theme, label, selected, hovered } = props;
   const { onFilter, onSelect, onHover } = props;
   const node = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const [back, front] = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)];
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [pointed, setPointed] = useState<{ line: Line; x: number; y: number } | null>(null);
@@ -109,7 +111,7 @@ export function ParallelPlot(props: Props) {
   }, []);
 
   const find = (event: PointerEvent) => {
-    const box = event.currentTarget.getBoundingClientRect();
+    const box = (inner.current ?? event.currentTarget).getBoundingClientRect();
     const [x, y] = [event.clientX - box.left, event.clientY - box.top];
     return { line: nearest(parallel, at, [x, y], kept), x, y };
   };
@@ -119,6 +121,13 @@ export function ParallelPlot(props: Props) {
     setPointed(line && { line, x, y });
     if ((line?.trial.number ?? null) !== (hovered?.[1] ?? null))
       onHover(line && [results.id, line.trial.number]);
+  };
+  /** Select the line at a click: on an axis with a cut, a mark alone, as a click there takes it away. */
+  const pick = (event: PointerEvent, isCut: boolean) => {
+    const { line, x, y } = find(event);
+    if (!line || (isCut && !isMarkAt(line, at, [x, y]))) return false;
+    onSelect([results.id, line.trial.number]);
+    return true;
   };
   const leave = () => {
     setPointed(null);
@@ -130,7 +139,7 @@ export function ParallelPlot(props: Props) {
   return (
     // biome-ignore lint/a11y/useSemanticElements: no set of fields
     <div className="plot parallel" ref={node} role="group" aria-label={label}>
-      <div className="lines" style={{ width: at.width, height: at.height }}>
+      <div className="lines" ref={inner} style={{ width: at.width, height: at.height }}>
         <canvas ref={back} />
         <canvas ref={front} />
         <svg width={at.width} height={at.height} aria-hidden="true">
@@ -141,10 +150,7 @@ export function ParallelPlot(props: Props) {
           className="catch"
           onPointerMove={point}
           onPointerLeave={leave}
-          onClick={(event) => {
-            const { line } = find(event as unknown as PointerEvent);
-            if (line) onSelect([results.id, line.trial.number]);
-          }}
+          onClick={(event) => pick(event as unknown as PointerEvent, false)}
           aria-hidden="true"
         />
         {axes.map((axis, index) => (
@@ -156,6 +162,9 @@ export function ParallelPlot(props: Props) {
             at={at}
             cut={filter.cuts.get(axis.key)}
             onCut={(cut) => onFilter(withCut(filter, axis.key, cut))}
+            onPoint={point}
+            onLeave={leave}
+            onPick={pick}
           />
         ))}
         {pointed && (
@@ -224,10 +233,16 @@ function Facts(props: { x: number; y: number; at: Places; children: ReactNode })
 const BEYOND = 8; // pixels an axis can be taken hold of beyond its ends
 const GRIP = 7; // pixels: so near to an end of a range it is that end that is moved
 
+/** An end of a range: where it is, and its value, unless it is still to be found for that place. */
+interface End {
+  place: number;
+  value?: number | null;
+}
+
 interface Drag {
   from: number;
-  /** What moves: one end, the other staying at `rest`, or the range as a whole. */
-  rest: number | null;
+  /** What moves: one end, the other staying as it is, or the range as a whole. */
+  rest: End | null;
   range: [number, number] | null;
   hasMoved: boolean;
 }
@@ -240,8 +255,12 @@ function AxisOf(props: {
   at: Places;
   cut: Cut | undefined;
   onCut: (cut: Cut | null) => void;
+  onPoint: (event: PointerEvent) => void;
+  onLeave: () => void;
+  /** Select what is at a click, if there is something to select. */
+  onPick: (event: PointerEvent, isCut: boolean) => boolean;
 }) {
-  const { axis, x, room, at, cut, onCut } = props;
+  const { axis, x, room, at, cut, onCut, onPoint, onLeave, onPick } = props;
   const drag = useRef<Drag | null>(null);
   const height = at.bottom - at.top;
   const range = rangeOf(axis, cut);
@@ -254,13 +273,16 @@ function AxisOf(props: {
     return place < end ? 0 : place > 1 - end ? 1 : place;
   };
   /** Keep what is between two places; an end at the end of the axis is open. */
-  const keep = (a: number, b: number) => {
-    const [low, high] = [Math.min(a, b), Math.max(a, b)];
-    if (low <= 0 && high >= 1) return onCut(null);
-    onCut({
-      low: low <= 0 ? null : valueAt(axis, low, height),
-      high: high >= 1 ? null : valueAt(axis, high, height),
-    });
+  const keep = (...ends: [End, End]) => {
+    const [lower, upper] = ends.sort((a, b) => a.place - b.place);
+    // an end that is not moved keeps its value, to every digit it was written with
+    const endOf = ({ place, value }: End, open: boolean) =>
+      value !== undefined ? value : open ? null : valueAt(axis, place, height);
+    const [low, high] = [endOf(lower, lower.place <= 0), endOf(upper, upper.place >= 1)];
+    if (low === null && high === null) return onCut(null);
+    // one that comes within a pixel of the other may be rounded past it
+    const isTurned = low !== null && high !== null && low > high;
+    onCut(isTurned ? { low: high, high: low } : { low, high });
   };
   const start = (event: PointerEvent) => {
     if (event.button !== 0) return;
@@ -269,27 +291,37 @@ function AxisOf(props: {
     const from = placed(event);
     const near = GRIP / height;
     const [low, high] = range ?? [Number.NaN, Number.NaN];
-    if (Math.abs(from - high) <= near) drag.current = { from, rest: low, range, hasMoved: false };
-    else if (Math.abs(from - low) <= near)
-      drag.current = { from, rest: high, range, hasMoved: false };
-    else if (from > low && from < high) drag.current = { from, rest: null, range, hasMoved: false };
-    else drag.current = { from, rest: from, range: null, hasMoved: false };
+    const held = cut && !("choices" in cut) ? cut : { low: null, high: null };
+    const [lower, upper] = [
+      { place: low, value: held.low },
+      { place: high, value: held.high },
+    ];
+    let rest: End | null = { place: from }; // a new range, from here
+    let isNew = false;
+    if (Math.abs(from - high) <= near) rest = lower;
+    else if (Math.abs(from - low) <= near) rest = upper;
+    else if (from > low && from < high) rest = null;
+    else isNew = true;
+    drag.current = { from, rest, range: isNew ? null : range, hasMoved: false };
+    onLeave();
   };
   const move = (event: PointerEvent) => {
     const held = drag.current;
-    if (!held) return;
+    if (!held) return onPoint(event);
     const to = placed(event);
     if (!held.hasMoved && Math.abs(to - held.from) * height < 4) return;
     held.hasMoved = true;
-    if (held.rest !== null) return keep(held.rest, to);
+    if (held.rest !== null) return keep(held.rest, { place: to });
     const [low, high] = held.range ?? [0, 1];
     const by = Math.min(1 - high, Math.max(-low, to - held.from));
-    keep(low + by, high + by);
+    keep({ place: low + by }, { place: high + by });
   };
-  const end = () => {
-    // a click beside the range, or on an axis without one, keeps everything on it
-    if (drag.current && !drag.current.hasMoved && drag.current.range === null && cut) onCut(null);
+  const end = (event: PointerEvent) => {
+    const held = drag.current;
     drag.current = null;
+    if (!held || held.hasMoved || event.type === "pointercancel") return;
+    // a click selects, as beside the axis; but beside a range it keeps everything on the axis
+    if (!onPick(event, cut !== undefined) && cut && held.range === null) onCut(null);
   };
   const choose = (choice: Scalar) => {
     const held = new Set(cut && "choices" in cut ? cut.choices : []);
@@ -341,6 +373,7 @@ function AxisOf(props: {
           onPointerMove={move}
           onPointerUp={end}
           onPointerCancel={end}
+          onPointerLeave={onLeave}
           aria-hidden="true"
         >
           {range && (

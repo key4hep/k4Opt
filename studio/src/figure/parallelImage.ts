@@ -1,7 +1,6 @@
 // The lines of a study as an image that stands alone: what the page says beside them is in it.
 
 import type { Cut, Filter } from "../filter";
-import { number } from "../results/format";
 import { GROUPS, type Group, type Kept, type Quantity } from "./draw";
 import { linesOf, NOTE } from "./figure";
 import {
@@ -15,6 +14,7 @@ import {
   placesOf,
   STROKES,
   shadeAt,
+  textsOf,
 } from "./parallel";
 
 type Color = (name: string) => string;
@@ -36,6 +36,94 @@ export function titleLines(text: string, rows: number, fits: (line: string) => b
   return [...lines.slice(0, rows - 1), `${last}…`];
 }
 
+const ROW = 22; // pixels
+const SPACE = 18;
+
+/** Which of entries so wide stand in which row of `room`, in their order; one wider than that alone. */
+export function rowsOf(widths: number[], room: number): number[][] {
+  const rows: number[][] = [];
+  let left = Number.NEGATIVE_INFINITY;
+  widths.forEach((width, entry) => {
+    if (width > left) {
+      rows.push([]);
+      left = room;
+    }
+    rows.at(-1)?.push(entry);
+    left -= width + SPACE;
+  });
+  return rows;
+}
+
+interface Entry {
+  width: number;
+  draw: (x: number, y: number) => void;
+}
+
+/** Which line is which, and what their colors say. */
+function keyOf(
+  { lines, scale }: Parallel,
+  context: CanvasRenderingContext2D,
+  color: Color,
+  font: (size: number) => void,
+  room: number,
+): Entry[] {
+  const entries: Entry[] = [];
+  const wide = (text: string, size: number) => {
+    font(size);
+    return context.measureText(text).width;
+  };
+  const say = (text: string, size: number, name: string, x: number, y: number) => {
+    font(size);
+    context.fillStyle = color(name);
+    context.fillText(text, x, y);
+  };
+  if (scale) {
+    const ends = textsOf([scale.low, scale.high]);
+    const [low = "", high = ""] = ends;
+    const bar = 8 + wide(low, 12) + 6 + 120 + 6 + wide(high, 12);
+    const [title = ""] = titleLines(scale.title, 1, (line) => wide(line, 13) <= room - bar);
+    const width = wide(title, 13);
+    entries.push({
+      width: width + bar,
+      draw: (x, y) => {
+        say(title, 13, "text", x, y);
+        say(low, 12, "muted", x + width + 8, y);
+        const from = x + width + 8 + wide(low, 12) + 6;
+        const ramp = context.createLinearGradient(from, 0, from + 120, 0);
+        for (let step = 0; step <= 10; step += 1)
+          ramp.addColorStop(
+            step / 10,
+            shadeAt(scale.wanted === "low" ? 1 - step / 10 : step / 10, color),
+          );
+        context.fillStyle = ramp;
+        context.fillRect(from, y - 5, 120, 10);
+        say(high, 12, "muted", from + 126, y);
+      },
+    });
+  }
+  for (const group of Object.keys(GROUPS) as Group[]) {
+    if (!lines.some((line) => line.group === group)) continue;
+    const isShaded = scale !== null && (group === "front" || group === "feasible");
+    const { width, dash } = STROKES[group];
+    const { called } = GROUPS[group];
+    entries.push({
+      width: 30 + wide(called, 13),
+      draw: (x, y) => {
+        context.strokeStyle = color(isShaded ? "ramp-4" : GROUPS[group].color);
+        context.lineWidth = width;
+        context.setLineDash(dash);
+        context.beginPath();
+        context.moveTo(x, y);
+        context.lineTo(x + 24, y);
+        context.stroke();
+        context.setLineDash([]);
+        say(called, 13, "text", x + 30, y);
+      },
+    });
+  }
+  return entries;
+}
+
 export function imageOf(
   parallel: Parallel,
   asked: {
@@ -49,7 +137,7 @@ export function imageOf(
   },
 ): HTMLCanvasElement {
   const { filter, kept, color } = asked;
-  const { axes, lines, scale } = parallel;
+  const { axes, lines } = parallel;
   const at: Places = placesOf(axes.length, asked.width, asked.height);
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -61,7 +149,12 @@ export function imageOf(
   const notes = asked.notes.flatMap((note) =>
     linesOf(note, (line) => context.measureText(line).width <= at.width - 32),
   );
-  const key = 34; // above the axes
+  const entries = keyOf(parallel, context, color, font, at.width - 32);
+  const rows = rowsOf(
+    entries.map(({ width }) => width),
+    at.width - 32,
+  );
+  const key = 12 + ROW * Math.max(1, rows.length); // above the axes
   const full = key + at.height + 12 + NOTE.height * notes.length + 10;
   const sharp = 2;
   canvas.width = at.width * sharp;
@@ -70,48 +163,13 @@ export function imageOf(
   context.fillStyle = color("surface");
   context.fillRect(0, 0, at.width, full);
   context.textBaseline = "middle";
-
-  // which line is which, or what their colors say
-  let x = 16;
-  const say = (text: string, name: string) => {
-    context.fillStyle = color(name);
-    context.fillText(text, x, 18);
-    x += context.measureText(text).width;
-  };
-  font(13);
-  if (scale) {
-    say(`${scale.title}  `, "text");
-    font(12);
-    say(number(scale.low), "muted");
-    const ramp = context.createLinearGradient(x + 6, 0, x + 126, 0);
-    for (let step = 0; step <= 10; step += 1)
-      ramp.addColorStop(
-        step / 10,
-        shadeAt(scale.wanted === "low" ? 1 - step / 10 : step / 10, color),
-      );
-    context.fillStyle = ramp;
-    context.fillRect(x + 6, 13, 120, 10);
-    x += 132;
-    say(number(scale.high), "muted");
-    x += 20;
-    font(13);
-  }
-  for (const group of Object.keys(GROUPS) as Group[]) {
-    if (!lines.some((line) => line.group === group)) continue;
-    const isShaded = scale !== null && (group === "front" || group === "feasible");
-    const { width, dash } = STROKES[group];
-    context.strokeStyle = color(isShaded ? "ramp-4" : GROUPS[group].color);
-    context.lineWidth = width;
-    context.setLineDash(dash);
-    context.beginPath();
-    context.moveTo(x, 18);
-    context.lineTo(x + 24, 18);
-    context.stroke();
-    context.setLineDash([]);
-    x += 30;
-    say(GROUPS[group].called, "text");
-    x += 18;
-  }
+  rows.forEach((row, index) => {
+    let x = 16;
+    for (const entry of row) {
+      entries[entry]?.draw(x, 18 + ROW * index);
+      x += (entries[entry]?.width ?? 0) + SPACE;
+    }
+  });
 
   context.translate(0, key);
   const { faint, strong } = parted(lines, kept);

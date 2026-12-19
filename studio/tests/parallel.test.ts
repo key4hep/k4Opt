@@ -5,6 +5,7 @@ import {
   hasLines,
   heightAt,
   inOrder,
+  isMarkAt,
   nearest,
   notesOf,
   parallelOf,
@@ -15,6 +16,7 @@ import {
   valueAt,
   wayOf,
 } from "../src/figure/parallel";
+import { rowsOf } from "../src/figure/parallelImage";
 import { exact } from "../src/results/format";
 import { readResults } from "../src/results/read";
 import grid from "./fixtures/grid.json";
@@ -156,6 +158,32 @@ describe("the axes", () => {
     expect(channels?.detail).toBe("minimize ↓");
   });
 
+  it("tell values close together apart, in as many digits as it takes", () => {
+    const ticksOf = (values: number[]) => {
+      const data: Any = structuredClone(grid);
+      for (const [at, trial] of data.trials.entries())
+        trial.candidate.ecal_cell_size = values[at % values.length];
+      const results = readResults(data);
+      const quantities = quantitiesOf(results);
+      const { axes, lines } = parallelOf(results, quantities, axesOf(quantities), null);
+      for (const line of lines) {
+        expect(line.places[0]).toBeGreaterThanOrEqual(0);
+        expect(line.places[0]).toBeLessThanOrEqual(1);
+      }
+      return axes[0]?.ticks.map(({ text }) => text) ?? [];
+    };
+    expect(ticksOf([5, 5.00009, 5.0002])).toEqual(["5", "5.00005", "5.0001", "5.00015", "5.0002"]);
+    expect(ticksOf([123456789, 123456791])).toEqual([
+      "123456789",
+      "123456789.5",
+      "123456790",
+      "123456790.5",
+      "123456791",
+    ]);
+    // the next number there is: no round one parts them
+    expect(ticksOf([5, 5.000000000000001])).toEqual(["5", "5.000000000000001"]);
+  });
+
   it("have one value in their middle, if it is the only one", () => {
     const data: Any = structuredClone(grid);
     for (const trial of data.trials) trial.candidate.ecal_cell_size = 5.1;
@@ -251,6 +279,28 @@ describe("a line", () => {
     ]);
   });
 
+  it("has no color, and the figure no scale, where no feasible trial has a value to color by", () => {
+    const data: Any = structuredClone(grid);
+    for (const trial of data.trials) Object.assign(trial, { outcome: "infeasible", pareto: false });
+    const none = readResults(data);
+    const all = quantitiesOf(none);
+    const parallel = parallelOf(none, all, axesOf(all), shadeOf(all));
+    expect(parallel.scale).toBeNull();
+    expect(parallel.lines.map((line) => line.shade)).toEqual(Array(12).fill(null));
+    expect(notesOf(none, parallel, null)).toEqual([
+      "No colors by π⁰ photons resolved: no feasible trial has a value of it",
+    ]);
+  });
+
+  it("is a mark within reach of a point where one value stands alone", () => {
+    const [x = 0] = at.xs;
+    const line = of(2);
+    const y = heightAt(at, Number(line.places[0]));
+    expect(isMarkAt(line, at, [x + 5, y - 5])).toBe(true);
+    expect(isMarkAt(line, at, [x + 5, y - 20])).toBe(false);
+    expect(isMarkAt(of(0), at, [x, heightAt(at, Number(of(0).places[0]))])).toBe(false);
+  });
+
   it("has a color between the lowest and the highest value, kept or not", () => {
     const [a] = quantities;
     const { lines, scale } = parallelOf(results, quantities, axesOf(quantities), a?.key ?? null);
@@ -265,4 +315,11 @@ describe("a line", () => {
 it("knows no place for what is no choice", () => {
   const axis = { key: "", called: "", detail: "", choices: ["a", "b"], ticks: [], low: 0, high: 1 };
   expect([placeOf(axis, "b"), placeOf(axis, "c"), placeOf(axis, null)]).toEqual([1, null, null]);
+});
+
+it("puts what does not fit in a row of an image into the next", () => {
+  expect(rowsOf([100, 100, 100], 400)).toEqual([[0, 1, 2]]);
+  expect(rowsOf([300, 150, 100], 400)).toEqual([[0], [1, 2]]);
+  expect(rowsOf([900, 100], 400)).toEqual([[0], [1]]);
+  expect(rowsOf([], 400)).toEqual([]);
 });

@@ -6,6 +6,7 @@
 // Here is all of it but the page: where axes, ticks and lines are, which line is nearest, and how they
 // are painted, on the page and in an image alike.
 
+import { parsed } from "../filter";
 import { exact, number, type Scalar, shownUnit } from "../results/format";
 import type { Results, Trial } from "../results/read";
 import {
@@ -121,10 +122,14 @@ export function parallelOf(
   const units = new Set(shaded.filter((t) => shade?.value(t) !== null).map((t) => shade?.unit(t)));
   if (shade !== null && units.size > 1)
     left.push(`No colors by ${shade.called}: it is recorded in several units`);
-  const isColored = shade !== null && units.size <= 1;
-  const reach = isColored ? reachOf(shade, shaded) : null;
-  const only = isColored ? shaded.map(shade.value).find((value) => typeof value === "number") : 0;
-  const [low, high] = reach ?? [Number(only ?? 0), Number(only ?? 0)];
+  const values = shaded.map((trial) => shade?.value(trial)).filter((v) => typeof v === "number");
+  if (shade !== null && values.length === 0)
+    left.push(`No colors by ${shade.called}: no feasible trial has a value of it`);
+  const isColored = shade !== null && units.size <= 1 && values.length > 0;
+  const [low, high] = values.reduce(
+    ([least, most], value) => [Math.min(least, value), Math.max(most, value)],
+    [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+  );
   const wanted =
     shade === null || shade.direction === null
       ? null
@@ -172,12 +177,30 @@ function axisOf(quantity: Quantity, unit: string | null, trials: Trial[]): Axis 
   }
   const step = roundStep((most - least) / 5);
   const [from, to] = [Math.floor(least / step), Math.ceil(most / step)];
-  const [low, high] = [clean(from * step), clean(to * step)];
-  const ticks = Array.from({ length: to - from + 1 }, (_, at) => ({
-    at: at / (to - from),
-    text: number(clean((from + at) * step)),
-  }));
-  return { key, called, detail, choices: null, low, high, ticks };
+  const round = Array.from({ length: to - from + 1 }, (_, at) => clean((from + at) * step));
+  const [low, high] = [round[0] ?? least, round.at(-1) ?? most];
+  // values so close that no round number parts them are the ends themselves
+  const isWhole = low <= least && high >= most && new Set(round).size === round.length;
+  const written = isWhole ? round : [least, most];
+  const texts = textsOf(written);
+  return {
+    key,
+    called,
+    detail,
+    choices: null,
+    low: written[0] ?? least,
+    high: written.at(-1) ?? most,
+    ticks: texts.map((text, at) => ({ at: spread(at, texts.length), text })),
+  };
+}
+
+/** `values` as Studio writes a number, in a few digits, if each is told from the others by them, and
+ * in full if not. */
+export function textsOf(values: number[]): string[] {
+  const short = values.map((value) => number(value));
+  const areTold = new Set(short).size === new Set(values).size;
+  const areMeant = short.every((text, at) => parsed(text, null) === values[at]);
+  return areTold && (areMeant || values.length <= 2) ? short : values.map(exact);
 }
 
 const spread = (at: number, count: number) => (count > 1 ? at / (count - 1) : 0.5);
@@ -189,7 +212,7 @@ function roundStep(rough: number): number {
 }
 
 /** `value` without what counting in steps that are no binary fraction leaves at its end. */
-const clean = (value: number) => Number(value.toPrecision(12));
+const clean = (value: number) => Number(value.toPrecision(15));
 
 /** Where `value` is on `axis`, from 0 to 1. */
 export function placeOf(axis: Axis, value: Scalar | null): number | null {
@@ -259,7 +282,8 @@ export function wayOf({ places }: Line, at: Places): { pieces: Point[][]; alone:
 /** How large the mark of a value that stands alone is. */
 export const ALONE = 4;
 
-const NEAR = 8; // pixels
+const NEAR = 8; // pixels above or below a line
+const BESIDE = 22; // and beside an axis, where a value may stand alone: as far as a finger takes hold of it
 
 /** The line nearest to a point, of those kept first: the others are found only where none of them is. */
 export function nearest(
@@ -271,8 +295,8 @@ export function nearest(
   const after = at.xs.findIndex((each) => each >= x);
   const right = after < 0 ? at.xs.length - 1 : Math.max(1, after);
   const [from, to] = [at.xs[right - 1] ?? 0, at.xs[right] ?? 0];
-  const along = to > from ? (x - from) / (to - from) : 0;
-  if (along < -0.1 || along > 1.1) return null;
+  const along = to > from ? Math.min(1, Math.max(0, (x - from) / (to - from))) : 0;
+  if (x < from - BESIDE || x > to + BESIDE) return null;
   const found: { line: Line | null; far: number }[] = [true, false].map(() => ({
     line: null,
     far: NEAR,
@@ -284,13 +308,20 @@ export function nearest(
     const [a, b] = [line.places[right - 1] ?? null, line.places[right] ?? null];
     let place: number;
     if (a !== null && b !== null) place = a + along * (b - a);
-    else if (a !== null && x - from <= NEAR) place = a;
-    else if (b !== null && to - x <= NEAR) place = b;
+    else if (a !== null && x - from <= BESIDE) place = a;
+    else if (b !== null && to - x <= BESIDE) place = b;
     else continue;
     const far = Math.abs(heightAt(at, place) - y);
     if (best && far < best.far) Object.assign(best, { line, far });
   }
   return found[0]?.line ?? found[1]?.line ?? null;
+}
+
+/** Whether `line` has a value that stands alone within reach of a point: a mark on an axis. */
+export function isMarkAt(line: Line, at: Places, [x, y]: [number, number]): boolean {
+  return wayOf(line, at).alone.some(
+    ([across, up]) => Math.abs(across - x) <= BESIDE && Math.abs(up - y) <= NEAR,
+  );
 }
 
 /** What there is to say of the lines beside them. */
