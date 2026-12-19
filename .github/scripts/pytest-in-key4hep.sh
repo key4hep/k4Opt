@@ -29,6 +29,10 @@ docker run --rm --init \
         echo "::endgroup::"
     fi
 
+    # ends this shell if setting up takes more than 20 min; the limits of the jobs leave room for it
+    .github/scripts/watch-setup.sh $$ &
+    watcher=$!
+
     echo "::group::Set-up key4hep"
     source setup.sh
     echo "::endgroup::"
@@ -36,6 +40,8 @@ docker run --rm --init \
     echo "::group::Install k4opt"
     pip install --no-build-isolation --no-deps ".[test]"
     echo "::endgroup::"
+
+    kill "${watcher}"
 
     python -m pytest -p xdist -n auto "${tests[@]}" --durations=20 \
         --cov --cov-report=xml:/workspace/coverage.xml \
