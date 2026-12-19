@@ -1,33 +1,29 @@
-"""Write what Studio is expected to show, by asking k4opt: the tests compare Studio with it.
+"""k4Opt Studio shows what k4opt says: its own tests (``studio/tests``) compare it with files that
+hold what k4opt makes of the studies in ``studio/tests/fixtures``, and the test here fails when
+such a file is not what k4opt makes today. After a change that is meant, write them again:
 
-    pip install -r studio/requirements.txt && pip install --no-deps -e .
-    python studio/scripts/expected.py          # write the files
-    python studio/scripts/expected.py --check  # fail if a file is not what k4opt makes today
+    K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 
-``tests/expected.json`` holds every value of the studies in ``tests/fixtures`` as k4opt words it;
-``tests/figures.json`` what ``k4opt.visualization.trials_figure`` draws of them on every pair of
-axes and in every color; ``tests/catalog.json`` the catalog of a publication of them.
+``expected.json`` holds every value of the studies as k4opt words it; ``figures.json`` what
+``trials_figure`` draws of them on every pair of axes and in every color; ``catalog.json`` the
+catalog of a publication of them.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
-import tempfile
+import os
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.publication import CATALOG_NAME, publish
 from k4opt.visualization import axis_choices, color_choices, default_axes, trials_figure
 from k4opt.visualization.text import choice, duration, number, when
 
-STUDIO = Path(__file__).resolve().parent.parent
-STUDIES = [STUDIO / "tests" / "fixtures" / f"{name}.json" for name in ("quickstart", "synthetic")]
-EXPECTED = STUDIO / "tests" / "expected.json"
-FIGURES = STUDIO / "tests" / "figures.json"
-CATALOG = STUDIO / "tests" / "catalog.json"
+TESTS = Path(__file__).resolve().parents[3] / "studio" / "tests"
 
 # numbers whose wording is easily got wrong: ties (rounded to even), exponents, prefixes, limits
 NUMBERS: list[tuple[object, str | None, float | None]] = [
@@ -42,6 +38,8 @@ NUMBERS: list[tuple[object, str | None, float | None]] = [
     (1234567, "mm", None),
     (1234567, "1", 12345.6),
     (9999.4, None, None),
+    (9999.6, None, None),
+    (-9999.6, None, 12.0),
     (999950, None, None),
     (999949, None, None),
     (10000, None, None),
@@ -186,13 +184,12 @@ def _trial(results: StudyResults, trial: TrialResult) -> dict[str, object]:
     }
 
 
-def catalog(studies: dict[str, StudyResults]) -> dict[str, object]:
+def catalog(studies: dict[str, StudyResults], directory: Path) -> dict[str, object]:
     """The catalog ``k4opt publish`` writes of ``studies``, published a day after each other."""
-    with tempfile.TemporaryDirectory() as directory:
-        for results in studies.values():
-            publish(results, directory)
-        data: dict[str, Any] = json.loads(Path(directory, CATALOG_NAME).read_text("utf-8"))
-        days = {results.id: day for day, results in enumerate(studies.values(), start=1)}
+    for results in studies.values():
+        publish(results, directory)
+    data: dict[str, Any] = json.loads((directory / CATALOG_NAME).read_text(encoding="utf-8"))
+    days = {results.id: day for day, results in enumerate(studies.values(), start=1)}
     data["studies"].sort(key=lambda entry: days[entry["id"]])
     for entry in data["studies"]:
         entry["published"] = f"2026-12-0{days[entry['id']]}T12:00:00+00:00"
@@ -200,45 +197,38 @@ def catalog(studies: dict[str, StudyResults]) -> dict[str, object]:
     return data
 
 
-def made() -> dict[Path, dict[str, object]]:
-    """Every file this script writes, by path."""
-    studies = {
-        path.stem: StudyResults.from_dict(json.loads(path.read_bytes()))  # checked, as any result
-        for path in STUDIES
-    }
+@pytest.fixture
+def studies() -> dict[str, StudyResults]:
     return {
-        EXPECTED: {
+        name: StudyResults.from_dict(json.loads((TESTS / "fixtures" / f"{name}.json").read_bytes()))
+        for name in ("quickstart", "synthetic")
+    }
+
+
+def test_studio_is_compared_with_what_k4opt_makes_today(
+    studies: dict[str, StudyResults], tmp_path: Path
+) -> None:
+    made = {
+        "expected.json": {
             "numbers": [[*given, number(*given)] for given in NUMBERS],
             "choices": [[value, choice(value)] for value in CHOICES],
             "durations": [[seconds, duration(seconds)] for seconds in SECONDS],
             "times": [[time, when(time)] for time in TIMES],
             "studies": {name: worded(results) for name, results in studies.items()},
         },
-        CATALOG: catalog(studies),
-        FIGURES: {name: drawn(results) for name, results in studies.items()},
+        "figures.json": {name: drawn(results) for name, results in studies.items()},
+        "catalog.json": catalog(studies, tmp_path),
     }
-
-
-def _same(path: Path, content: dict[str, object]) -> bool:
-    return path.is_file() and json.loads(path.read_text(encoding="utf-8")) == json.loads(
-        json.dumps(content)
-    )
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--check", action="store_true", help="write nothing, fail on a difference")
-    check = parser.parse_args().check
-    stale = [(path, content) for path, content in made().items() if not _same(path, content)]
-    for path, content in stale:
-        if not check:
-            text = json.dumps(content, ensure_ascii=False, indent=1) + "\n"
-            path.write_text(text, encoding="utf-8")
-        print(f"{'not current' if check else 'written'}: {path.relative_to(STUDIO)}")
-    if check and stale:
-        print("run python studio/scripts/expected.py and commit what it writes", file=sys.stderr)
-    return 1 if check and stale else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    texts = {
+        name: json.dumps(content, ensure_ascii=False, indent=1) + "\n"
+        for name, content in made.items()
+    }
+    if os.environ.get("K4OPT_WRITE_STUDIO"):
+        for name, text in texts.items():
+            (TESTS / name).write_text(text, encoding="utf-8")
+    stale = [
+        name
+        for name, text in texts.items()
+        if json.loads((TESTS / name).read_text(encoding="utf-8")) != json.loads(text)
+    ]
+    assert not stale, "not what k4opt makes today: write them again, as this file's docstring says"

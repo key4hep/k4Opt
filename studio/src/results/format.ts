@@ -44,8 +44,8 @@ export function number(
   let text: string;
   if (typeof value === "boolean") text = value ? "True" : "False";
   else if (typeof value === "string") text = value;
-  else if (shown === null && Math.abs(value) >= 1e4) {
-    // by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k
+  else if (shown === null && Math.abs(Number(digitsOf(value, 4))) >= 1e4) {
+    // by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k, and 9999.6 as 10 k
     const rounded = Math.abs(Number(digitsOf(value, 4)));
     const [factor, prefix] = PREFIXES.find(([size]) => rounded >= size) ?? [1, ""];
     const spread = uncertainty === null ? "" : ` ± ${digitsOf(uncertainty / factor, 2)}`;

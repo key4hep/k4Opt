@@ -45,7 +45,7 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 | `src/components/` | the parts of a page |
 | `src/styles/tokens.css` | every color and font, light and dark |
 | `nginx.conf`, `publication.conf`, `start.sh` | the server of the container |
-| `scripts/` | what the tests compare Studio with, written by k4opt; the test of the container |
+| `tests/*.json` | what the tests compare Studio with, written by k4opt |
 
 A trial is named by its study's id and its number, `[id, number]`, everywhere: in the selection, the
 table and the `customdata` of a figure's points. Never by its place in a list.

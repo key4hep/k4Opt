@@ -544,7 +544,7 @@ test("the study shown while another comes back takes no selection, and one given
   });
   await page.route(`**/${quickstart.id}/**`, async (route) => {
     await held;
-    await route.fallback();
+    await route.fallback().catch(() => {}); // broken off by then
   });
   await page.goBack(); // the address names quickstart, while trade is still shown
   await expect(page.getByRole("status")).toContainText("Loading the study");
@@ -563,7 +563,7 @@ test("the study shown while another comes back takes no selection, and one given
   });
   await page.route(`**/${synthetic.id}/**`, async (route) => {
     await later;
-    await route.fallback();
+    await route.fallback().catch(() => {}); // broken off by then
   });
   await page.goForward();
   await expect(page.getByRole("status")).toContainText("Loading the study");
@@ -617,7 +617,7 @@ test("a study that fails after a Back leaves the address naming the one on scree
   });
   await page.route(`**/${quickstart.id}/**`, async (route) => {
     await held;
-    await route.fallback();
+    await route.fallback().catch(() => {}); // broken off by then
   });
   await page.goBack(); // the address names quickstart, while trade is still shown
   await expect(page.getByRole("status")).toContainText("Loading the study");
@@ -668,7 +668,7 @@ test("a study that fails leaves the address naming the trial on screen, too", as
   });
   await page.route(`**/${quickstart.id}/**`, async (route) => {
     await held;
-    await route.fallback();
+    await route.fallback().catch(() => {}); // broken off by then
   });
   // an entry of the history for the same study, another trial: the address names trial 1, while
   // trial 0 is still shown

@@ -153,6 +153,14 @@ jobs:
           python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization \
             tests/unit/test_components.py tests/unit/test_deployment.py
 
+      - name: The Python package holds nothing of Studio
+        run: |
+          python -m pip install build==1.6.1
+          python -m build --outdir "${RUNNER_TEMP}/dist" .
+          python -m zipfile -l "${RUNNER_TEMP}"/dist/k4opt-*.whl > "${RUNNER_TEMP}/files"
+          tar -tf "${RUNNER_TEMP}"/dist/k4opt-*.tar.gz >> "${RUNNER_TEMP}/files"
+          if grep -i "studio/" "${RUNNER_TEMP}/files"; then exit 1; fi
+
       # a wheel with its declared dependencies only, as a user without Key4hep installs it
       - name: Start a workspace from a minimal installation, outside the checkout
         run: |

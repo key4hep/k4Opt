@@ -10,7 +10,7 @@ import { useOpening } from "../useOpening";
  * here stays in the browser, and nothing of it is kept or put into the address. */
 export function Local() {
   const [theme, setTheme] = useTheme();
-  const { opened, selected, setSelected, problem, setProblem, open } = useOpening<null>();
+  const { opened, selected, setSelected, problem, setProblem, isBusy, open } = useOpening<null>();
   const openFile = useCallback(
     (file: File) =>
       void open(
@@ -45,6 +45,7 @@ export function Local() {
     <Page
       theme={theme}
       onTheme={setTheme}
+      isBusy={isBusy}
       problem={problem}
       onDismiss={() => setProblem(null)}
       action={

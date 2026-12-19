@@ -23,6 +23,8 @@ from k4opt.visualization.text import choice, duration, number, when
         (12345, "mm", None, "12345 mm"),
         (12345.0, "mm", None, "12345 mm"),  # JSON read in a browser tells no 1.0 from 1
         (12340, None, None, "12.34 k"),
+        (9999.4, None, None, "9999"),
+        (9999.6, None, None, "10 k"),
         (999950, None, None, "1 M"),
         (999949, None, None, "999.9 k"),
         (-0.5, "mm", None, "-0.5 mm"),

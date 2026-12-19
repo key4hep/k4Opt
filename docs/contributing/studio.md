@@ -42,17 +42,20 @@ After a change of one of them in Python, write down again what Studio is compare
 
 ```bash
 pip install -r studio/requirements.txt && pip install --no-deps -e .
-python studio/scripts/expected.py
+pip install pytest pytest-cov
+K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 ```
 
-The `studio` check fails while that is not current.
+Without the variable, the same test fails while that is not current.
 
 ## The container
 
 ```bash
 docker build -t k4opt-studio studio
 docker run --rm -p 8080:8080 k4opt-studio
-studio/scripts/container.sh k4opt-studio   # what it serves and passes on, and what it does not
+
+# what it serves and passes on, and what it does not
+K4OPT_STUDIO_IMAGE=k4opt-studio python -m pytest tests/unit/test_studio_container.py
 ```
 
 Node.js builds the files and an unprivileged Nginx serves them on port 8080, as any user and with

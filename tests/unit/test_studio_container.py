@@ -1,0 +1,128 @@
+"""k4Opt Studio's container, started as OpenShift starts it beside a small publication: what it
+serves and passes on, and what it does not. Only where ``K4OPT_STUDIO_IMAGE`` names its image:
+
+    docker build -t k4opt-studio studio
+    K4OPT_STUDIO_IMAGE=k4opt-studio python -m pytest tests/unit/test_studio_container.py
+"""
+
+from __future__ import annotations
+
+import functools
+import http.client
+import http.server
+import os
+import subprocess
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+IMAGE = os.environ.get("K4OPT_STUDIO_IMAGE")
+PORT = 8080
+
+pytestmark = pytest.mark.skipif(not IMAGE, reason="K4OPT_STUDIO_IMAGE names no image to start")
+
+
+class Publication(http.server.ThreadingHTTPServer):
+    """The files of a directory, each answer with a cookie, and what was asked for: the path and
+    the names of the headers of every request."""
+
+    def __init__(self, directory: Path) -> None:
+        asked: list[tuple[str, set[str]]] = []
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def do_GET(self) -> None:
+                asked.append((self.path, {name.lower() for name in self.headers}))
+                super().do_GET()
+
+            def end_headers(self) -> None:
+                self.send_header("Set-Cookie", "session=1")
+                super().end_headers()
+
+        super().__init__(("127.0.0.1", 0), functools.partial(Handler, directory=str(directory)))
+        self.asked = asked
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+@contextmanager
+def container(publication: str) -> Iterator[None]:
+    """The image run by an arbitrary user with nothing writable but ``/tmp``, once it answers."""
+    name = f"k4opt-studio-{uuid.uuid4()}"
+    options = ["--network", "host", "--user", "54321:0", "--read-only", "--tmpfs", "/tmp"]
+    options += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+    options += ["-e", f"STUDIO_PUBLICATION={publication}"]
+    try:
+        subprocess.run(["docker", "run", "-d", "--name", name, *options, str(IMAGE)], check=True)
+        for _ in range(60):
+            try:
+                if ask("/healthz")[:2] == (200, "ok\n"):
+                    break
+            except OSError:
+                pass
+            time.sleep(0.5)
+        else:
+            subprocess.run(["docker", "logs", name])
+            raise AssertionError("the container does not answer its health probe")
+        yield
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def ask(path: str, method: str = "GET", **headers: str) -> tuple[int, str, http.client.HTTPMessage]:
+    """The container's answer to ``path``, which is sent as it is written."""
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    try:
+        connection.request(method, path, headers=headers)
+        answer = connection.getresponse()
+        return answer.status, answer.read().decode(), answer.headers
+    finally:
+        connection.close()
+
+
+def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_path: Path) -> None:
+    study = f"studies/{uuid.uuid4()}"
+    snapshot = f"{study}/snapshots/0123456789abcdef.json"
+    files = {"catalog.json": "{}", snapshot: '{"a": "study"}', "private/notes.json": "secret"}
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    publication = Publication(tmp_path)
+    try:
+        with container(f"http://127.0.0.1:{publication.server_port}"):
+            assert [ask(page)[0] for page in ("/", "/local.html")] == [200, 200]
+
+            # nothing of the reader reaches the publication, and no cookie of it the reader
+            found = ask("/data/catalog.json?reader=1", Cookie="reader=1", Authorization="reader")
+            assert found[:2] == (200, "{}")
+            ((path, names),) = publication.asked
+            assert path == "/catalog.json" and names <= {"host", "user-agent", "connection"}
+            status, text, headers = ask(f"/data/{snapshot}")
+            assert (status, text) == (200, files[snapshot])
+            assert headers["Cache-Control"] == "public, max-age=31536000, immutable"
+            assert "Set-Cookie" not in headers
+
+            for other in (
+                "",
+                "private/notes.json",
+                f"{study}/",
+                f"{study}/snapshots/ffffffffffffffff.json",  # there is none
+                f"{study}/../../private/notes.json",
+                f"{study}/snapshots/..%2f..%2f..%2fprivate%2fnotes.json",
+            ):
+                assert ask(f"/data/{other}")[0] == 404, other
+            for method, name in (("POST", "catalog.json"), ("PUT", snapshot)):
+                assert ask(f"/data/{name}", method)[0] == 403, method
+
+            publication.stop()  # what was read stays at hand, and the rest of Studio works
+            assert ask(f"/data/{snapshot}")[:2] == (200, files[snapshot])
+            assert ask("/local.html")[0] == 200
+    finally:
+        publication.stop()
