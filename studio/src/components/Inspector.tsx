@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { duration, number, type Scalar } from "../results/format";
-import { type Results, stagesOf, type Trial, tuning } from "../results/read";
+import { type ObjectiveValue, type Results, stagesOf, type Trial, tuning } from "../results/read";
+import { Copy } from "./Copy";
+import { Icon } from "./Icon";
 import { Outcome } from "./Outcome";
 
 const ROLES = {
@@ -9,25 +11,61 @@ const ROLES = {
   fixed: "the same for every trial of this study",
 };
 
-/** Everything the export says of the selected trial. */
-export function Inspector({ results, trial }: { results: Results; trial: Trial | null }) {
-  if (trial === null)
-    return (
-      <aside className="inspector" aria-label="Selected trial">
-        <p className="notice">Select a trial in the figure or the table to see what it measured.</p>
-      </aside>
-    );
-  const tuned = tuning(trial);
-  const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
+interface Props {
+  results: Results;
+  trial: Trial | null;
+  isOpen: boolean;
+  onToggle: () => void;
+}
+
+/** Everything the export says of the selected trial. Closed, it leaves the room to the figure. */
+export function Inspector({ results, trial, isOpen, onToggle }: Props) {
   return (
     <aside className="inspector" aria-label="Selected trial">
       <div className="heading">
-        <h2>Trial {trial.number}</h2>
-        <Outcome trial={trial} />
+        {trial && <h2>Trial {trial.number}</h2>}
+        {trial && <Outcome trial={trial} />}
+        <button
+          type="button"
+          className="button square quiet"
+          onClick={onToggle}
+          aria-expanded={isOpen}
+          aria-label="Trial details"
+          title={isOpen ? "Hide the trial's details" : "Show the trial's details"}
+        >
+          <Icon name="panel" />
+        </button>
       </div>
+      {isOpen && trial && <Details results={results} trial={trial} />}
+      {isOpen && !trial && (
+        <p className="notice">Select a trial in the figure or the table to see what it measured.</p>
+      )}
+    </aside>
+  );
+}
+
+function Details({ results, trial }: { results: Results; trial: Trial }) {
+  const [exact, setExact] = useState(false);
+  const tuned = tuning(trial);
+  const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
+  return (
+    <>
       {trial.message && <p className="message">{trial.message}</p>}
 
-      <Section title="Objectives">
+      <Section
+        title="Objectives"
+        action={
+          <button
+            type="button"
+            className="button quiet small"
+            aria-pressed={exact}
+            title="Show every digit that was recorded"
+            onClick={() => setExact(!exact)}
+          >
+            Exact values
+          </button>
+        }
+      >
         {results.objectives.map((objective) => {
           const held = trial.objectives.get(objective.label);
           return (
@@ -38,10 +76,7 @@ export function Inspector({ results, trial }: { results: Results; trial: Trial |
               value={held ? number(held.value, held.unit, held.uncertainty) : "not measured"}
               missing={!held}
             >
-              {held &&
-                (held.uncertainty === null
-                  ? `${held.value}, no uncertainty recorded`
-                  : `${held.value} ± ${held.uncertainty}`)}
+              {held && noteOf(held, exact)}
             </Row>
           );
         })}
@@ -58,7 +93,7 @@ export function Inspector({ results, trial }: { results: Results; trial: Trial |
               value={value === undefined ? "no value" : number(value, parameter.unit)}
               missing={value === undefined}
             >
-              {value !== undefined && rounded(value) && String(value)}
+              {exact && value !== undefined && rounded(value) && String(value)}
             </Row>
           );
         })}
@@ -109,14 +144,26 @@ export function Inspector({ results, trial }: { results: Results; trial: Trial |
 
       {trial.record && (
         <Section title="Record">
-          <div className="record">
-            <code>{trial.record.id}</code>
-            <code>sha256 {trial.record.sha256}</code>
+          <div className="row">
+            <span>Id</span>
+            <Copy name="record's id" text={trial.record.id} />
+          </div>
+          <div className="row">
+            <span>SHA-256</span>
+            <Copy name="record's SHA-256" text={trial.record.sha256} />
           </div>
         </Section>
       )}
-    </aside>
+    </>
   );
+}
+
+/** What is said under a measured value: every digit of it if asked, and always that it has no
+ * uncertainty. */
+function noteOf({ value, uncertainty }: ObjectiveValue, exact: boolean): string | null {
+  if (uncertainty === null)
+    return exact ? `${value}, no uncertainty recorded` : "no uncertainty recorded";
+  return exact ? `${value} ± ${uncertainty}` : null;
 }
 
 /** Whether `value` is worded with fewer digits than it was recorded with. */
@@ -124,10 +171,14 @@ function rounded(value: Scalar): boolean {
   return typeof value === "number" && Number(number(value, "unit").replace(" unit", "")) !== value;
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section(props: { title: string; action?: ReactNode; children: ReactNode }) {
+  const { title, action, children } = props;
   return (
     <section>
-      <h3>{title}</h3>
+      <header>
+        <h3>{title}</h3>
+        {action}
+      </header>
       {children}
     </section>
   );

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { type TrialRef, trialRef } from "../results/read";
+import { useNarrow } from "../theme";
 import {
   type Figure,
   pageColors,
   pointOf,
   surroundings,
   type Theme,
+  withRoom,
   withSelection,
 } from "./figure";
 
@@ -40,6 +42,7 @@ interface Props {
 export function Plot(props: Props) {
   const { figure, theme, revision, dragmode, label, selected, hovered } = props;
   const node = useRef<HTMLDivElement>(null);
+  const isNarrow = useNarrow();
   const latest = useRef(props);
   latest.current = props; // what Plotly's handlers, attached once, call
   const [plotly, setPlotly] = useState<Plotly | null>(null);
@@ -62,11 +65,11 @@ export function Plot(props: Props) {
     const color = pageColors();
     void plotly.react(
       node.current,
-      withSelection(figure, selected, color("text")),
-      surroundings(figure, color, dragmode, revision),
+      withRoom(withSelection(figure, selected, color("text"))),
+      surroundings(figure, { color, dragmode, revision, isNarrow }),
       { displayModeBar: false, scrollZoom: true, doubleClick: "reset", showTips: false },
     );
-  }, [plotly, figure, selected, theme, dragmode, revision]);
+  }, [plotly, figure, selected, theme, dragmode, revision, isNarrow]);
 
   // after the first drawing: what the user does in the plot, its size, and its end
   useEffect(() => {

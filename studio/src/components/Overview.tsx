@@ -1,10 +1,18 @@
 import { example } from "../examples";
 import { number, when } from "../results/format";
-import { type Parameter, type Results, summary } from "../results/read";
+import { type Fact, type Parameter, type Results, shortName, summary } from "../results/read";
+import { Copy } from "./Copy";
 import { Icon } from "./Icon";
 
+interface Props {
+  results: Results;
+  isExample: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
+}
+
 /** What the study asks and what it is made of, as far as its record or the example says. */
-export function Overview({ results, isExample }: { results: Results; isExample: boolean }) {
+export function Overview({ results, isExample, isOpen, onToggle }: Props) {
   const goals = results.objectives.map((o) => `${o.direction} ${o.called}`).join(", ");
   const domains = (role: Parameter["role"]) =>
     results.parameters
@@ -23,35 +31,50 @@ export function Overview({ results, isExample }: { results: Results; isExample: 
   return (
     <section className="overview" aria-label="Study">
       <div className="heading">
-        <h1>{isExample ? example.title : results.name}</h1>
+        <h1>{shortName(results)}</h1>
         <span className="origin" data-checked={isExample}>
           {isExample ? "Example, checked by k4Opt" : "Your file, not checked by k4Opt"}
         </span>
-        <button type="button" className="button quiet" popoverTarget="provenance">
-          Provenance
-        </button>
+        {!isOpen && <span className="summary">{summary(results)}</span>}
+        <div className="actions">
+          <button type="button" className="button quiet" popoverTarget="provenance">
+            Provenance
+          </button>
+          <button
+            type="button"
+            className="button square quiet"
+            onClick={onToggle}
+            aria-expanded={isOpen}
+            aria-label="Study details"
+            title={isOpen ? "Hide the study's details" : "Show the study's details"}
+          >
+            <Icon name={isOpen ? "up" : "down"} />
+          </button>
+        </div>
       </div>
-      {isExample && (
+      {isOpen && isExample && (
         <p className="question">
           {example.question} <span>{example.note}</span>
         </p>
       )}
-      <dl className="facts">
-        {facts.map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      {isOpen && (
+        <dl className="facts">
+          {facts.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <Provenance results={results} isExample={isExample} />
     </section>
   );
 }
 
 function Provenance({ results, isExample }: { results: Results; isExample: boolean }) {
-  const fixed = results.parameters.flatMap((p) =>
-    p.held === null ? [] : [[`Fixed, ${p.called}`, number(p.held, p.unit)]],
+  const fixed = results.parameters.flatMap((p): Fact[] =>
+    p.held === null ? [] : [{ name: `Fixed, ${p.called}`, value: number(p.held, p.unit) }],
   );
   return (
     <div id="provenance" popover="auto" className="sheet">
@@ -74,16 +97,18 @@ function Provenance({ results, isExample }: { results: Results; isExample: boole
       </p>
       <dl>
         {[
-          ["Recorded name", results.name],
-          ["Problem", results.problem],
-          ["Started", when(results.created)],
+          { name: "Recorded name", value: results.name },
+          { name: "Problem", value: results.problem },
+          { name: "Started", value: when(results.created) },
           ...fixed,
           ...results.provenance,
-          ["Studio", __REVISION__],
-        ].map(([name, value]) => (
-          <div key={name}>
+          { name: "Studio", digest: __REVISION__ },
+        ].map(({ name, value, digest }: Fact) => (
+          <div key={`${name} ${value}`}>
             <dt>{name}</dt>
-            <dd>{value}</dd>
+            <dd>
+              {value} {digest && <Copy name={`digest of ${value ?? name}`} text={digest} />}
+            </dd>
           </div>
         ))}
       </dl>

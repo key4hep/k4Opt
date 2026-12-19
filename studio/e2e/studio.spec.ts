@@ -3,6 +3,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const expected = read("../tests/expected.json").studies;
+const EXAMPLE = "quickstart";
 const SYNTHETIC = new URL("../tests/fixtures/synthetic.json", import.meta.url).pathname;
 
 const problems: string[] = [];
@@ -47,6 +48,8 @@ async function shows(page: Page, study: string, number: number) {
   await expect(page.locator("tr[aria-selected=true]")).toHaveCount(1);
   await expect(row(page, number)).toHaveAttribute("aria-selected", "true");
   const panel = inspector(page);
+  const exact = panel.getByRole("button", { name: "Exact values" });
+  if ((await exact.getAttribute("aria-pressed")) === "false") await exact.click();
   await expect(panel.getByRole("heading", { name: `Trial ${number}`, exact: true })).toBeVisible();
   for (const [name, value] of Object.entries<string>(trial.parameters))
     await expect(
@@ -65,26 +68,26 @@ async function shows(page: Page, study: string, number: number) {
 }
 
 test("a click on a point, a row and the arrow keys select the same trials", async ({ page }) => {
-  await shows(page, "quickstart", 0); // the first on the front, from the start
+  await shows(page, EXAMPLE, 0); // the first on the front, from the start
   await points(page).nth(1).click({ force: true });
-  await shows(page, "quickstart", 1);
+  await shows(page, EXAMPLE, 1);
   const { outline, marks } = await places(page);
   expect(outline).toEqual(marks[1]);
   await row(page, 0).click();
-  await shows(page, "quickstart", 0);
+  await shows(page, EXAMPLE, 0);
   await page.keyboard.press("ArrowDown");
-  await shows(page, "quickstart", 1);
+  await shows(page, EXAMPLE, 1);
   await expect(row(page, 1)).toBeFocused();
 });
 
 test("sorting moves the rows and never the selection", async ({ page }) => {
   await page.getByRole("button", { name: "Fired cells" }).click();
   await expect(page.locator("tbody tr").first()).toHaveAttribute("data-trial", "1");
-  await shows(page, "quickstart", 0);
+  await shows(page, EXAMPLE, 0);
   await points(page).first().click({ force: true });
-  await shows(page, "quickstart", 0); // the point's own trial, not the first row
+  await shows(page, EXAMPLE, 0); // the point's own trial, not the first row
   await page.locator("tbody tr").first().click();
-  await shows(page, "quickstart", 1);
+  await shows(page, EXAMPLE, 1);
   const { outline, marks } = await places(page);
   expect(outline).toEqual(marks[1]);
 });
@@ -118,7 +121,7 @@ test("the zoom outlives a selection, a sort and the theme, not another view", as
 
   await page.mouse.wheel(0, -300);
   await page.locator(".views label").nth(2).click();
-  await expect(page.locator(".plot .ytitle")).toContainText("Fired cells");
+  await expect(page.locator(".plot .annotation").last()).toContainText("Fired cells");
   await page.locator(".views label").nth(0).click();
   await expect.poll(ticks).toEqual(whole);
 });
@@ -145,7 +148,7 @@ test("a file of the user's shows every trial, without the figure of another stud
 
   await page.getByRole("button", { name: "Show the example" }).click();
   await expect(points(page)).toHaveCount(2);
-  await shows(page, "quickstart", 0);
+  await shows(page, EXAMPLE, 0);
 });
 
 test("a file that cannot be opened says why and leaves the open study alone", async ({ page }) => {
@@ -154,7 +157,7 @@ test("a file that cannot be opened says why and leaves the open study alone", as
   await expect(alert).toContainText("not JSON, or is cut short");
   await open(page, json("other.json", { format: "k4opt.study-results/2" }));
   await expect(alert).toContainText("this version of Studio reads k4opt.study-results/1");
-  await shows(page, "quickstart", 0);
+  await shows(page, EXAMPLE, 0);
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(alert).toHaveCount(0);
 });
@@ -231,7 +234,7 @@ test("the figure fills the screen, and is downloaded as an image", async ({ page
   await points(page).nth(1).click({ force: true });
   await page.getByRole("button", { name: "Leave full screen" }).click();
   await expect.poll(width).toBe(before);
-  await shows(page, "quickstart", 1);
+  await shows(page, EXAMPLE, 1);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download as PNG" }).click(),
@@ -241,12 +244,92 @@ test("the figure fills the screen, and is downloaded as an image", async ({ page
 
 test("a narrow window shows everything without scrolling sideways", async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 800 });
-  await expect(inspector(page)).toBeVisible();
+  await page.reload(); // as it opens on a phone: the table right below the figure
+  await expect(points(page).first()).toBeVisible();
+  await expect(inspector(page)).toContainText("Trial 0");
+  await expect(inspector(page)).not.toContainText("Objectives");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(400);
   const plot = page.locator(".plot .main-svg").first();
   await expect.poll(async () => (await plot.boundingBox())?.width).toBe(400);
   await row(page, 1).click();
-  await shows(page, "quickstart", 1);
+  await page.getByRole("button", { name: "Trial details" }).click();
+  await shows(page, EXAMPLE, 1);
+});
+
+test("the panels are resized by dragging and by keyboard, and stay so for another study", async ({
+  page,
+}) => {
+  const width = async () => Math.round((await inspector(page).boundingBox())?.width ?? 0);
+  const table = page.getByRole("region", { name: "Trials" });
+  const height = async () => Math.round((await table.boundingBox())?.height ?? 0);
+  const [initialWidth, initialHeight] = [await width(), await height()];
+  const side = page.getByRole("separator", { name: "Width of the selected trial" });
+  const box = await side.boundingBox();
+  if (!box) throw new Error("no edge");
+  await page.mouse.move(box.x + 4, 500);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 96, 500, { steps: 4 });
+  await page.mouse.up();
+  expect(Math.abs((await width()) - initialWidth - 100)).toBeLessThan(8);
+  const dragged = await width();
+  // the plot takes what is left
+  const plot = page.locator(".plot");
+  const drawn = page.locator(".plot .main-svg").first();
+  const widthOf = async (part: Locator) => Math.round((await part.boundingBox())?.width ?? 0);
+  await expect.poll(async () => (await widthOf(drawn)) - (await widthOf(plot))).toBe(0);
+
+  await page.getByRole("separator", { name: "Height of the table" }).focus();
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowUp");
+  expect(await height()).toBe(initialHeight + 4 * 24);
+
+  await open(page, SYNTHETIC);
+  await expect(page.locator(".no-figure")).toBeVisible();
+  expect(await width()).toBe(dragged);
+  await side.dblclick();
+  expect(await width()).toBe(initialWidth);
+});
+
+test("the study's and the trial's details make room, and come back", async ({ page }) => {
+  const plot = page.locator(".plot");
+  const before = await plot.boundingBox();
+  await page.getByRole("button", { name: "Study details" }).click();
+  await expect(page.getByText("Detector", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("2 trials: 2 feasible")).toBeVisible();
+  await page.getByRole("button", { name: "Trial details" }).click();
+  const after = await plot.boundingBox();
+  expect(after?.width).toBeGreaterThan((before?.width ?? 0) + 250);
+  expect(after?.height).toBeGreaterThan((before?.height ?? 0) + 60);
+  await page.getByRole("button", { name: "Trial details" }).click();
+  await shows(page, EXAMPLE, 0);
+});
+
+test("a record is named in short and copied whole", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { id } = read("../src/examples/quickstart.json").trials[0].record;
+  await expect(inspector(page).getByText(`${id.slice(0, 8)}…`)).toBeVisible();
+  await page.getByRole("button", { name: "Copy the record's id" }).click();
+  await expect(page.getByRole("button", { name: "record's id copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+});
+
+test("the logo leads back to the start of Studio", async ({ page }) => {
+  await open(page, SYNTHETIC);
+  await expect(page.locator(".plot")).toHaveCount(0);
+  await page.getByRole("button", { name: "k4Opt Studio" }).click();
+  await shows(page, EXAMPLE, 0);
+});
+
+test("a small laptop leaves the figure room, with the study's details a click away", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.reload();
+  await expect(points(page).first()).toBeVisible();
+  const height = async () => (await page.locator(".plot .nsewdrag").boundingBox())?.height ?? 0;
+  await expect.poll(height).toBeGreaterThan(250);
+  await page.getByRole("button", { name: "Study details" }).click();
+  await expect(page.getByText("CLD_o2_v09")).toBeVisible();
+  await expect.poll(height).toBeGreaterThan(150);
 });
 
 test("a phone opens at the top, and choosing a point does not move the page", async ({ page }) => {
@@ -257,7 +340,7 @@ test("a phone opens at the top, and choosing a point does not move the page", as
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await page.evaluate(() => window.scrollTo(0, 150));
   await points(page).nth(1).click({ force: true });
-  await shows(page, "quickstart", 1);
+  await expect(row(page, 1)).toHaveAttribute("aria-selected", "true");
   expect(await page.evaluate(() => window.scrollY)).toBe(150);
 });
 

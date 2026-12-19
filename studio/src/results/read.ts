@@ -85,7 +85,14 @@ export interface Results {
   outcomes: [outcome: string, trials: number][];
   events: string;
   strategy: string;
-  provenance: [name: string, value: string][];
+  /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
+  provenance: Fact[];
+}
+
+export interface Fact {
+  name: string;
+  value?: string;
+  digest?: string;
 }
 
 export class ReadError extends Error {}
@@ -388,28 +395,32 @@ function trial(
 }
 
 /** What the study was made with, as far as its record says. */
-function provenance(study: Fields, statistics: Fields, exhausted: unknown): [string, string][] {
-  const rows: [string, string][] = [];
-  const add = (name: string, value: unknown) => {
-    if (["string", "number", "bigint"].includes(typeof value)) rows.push([name, String(value)]);
+function provenance(study: Fields, statistics: Fields, exhausted: unknown): Fact[] {
+  const rows: Fact[] = [];
+  const add = (name: string, value: unknown, digest?: unknown) => {
+    const fact: Fact = { name };
+    if (["string", "number", "bigint"].includes(typeof value) && value !== "")
+      fact.value = String(value);
+    if (typeof digest === "string") fact.digest = digest;
+    if (fact.value !== undefined || fact.digest !== undefined) rows.push(fact);
   };
   const k4opt = fields(study.k4opt ?? {}, "k4opt");
   const git = fields(k4opt.git ?? {}, "k4opt.git");
   const build = fields(fields(study.software ?? {}, "software").build ?? {}, "software.build");
-  add("Study", study.id);
   add(
     "k4opt",
-    [k4opt.version, git.commit, git.dirty === true && "with changes"].filter(Boolean).join(" · "),
+    [k4opt.version, git.dirty === true && "with changes"].filter(Boolean).join(" "),
+    git.commit,
   );
   add("Key4hep", [build.release, build.platform].filter(Boolean).join(" · "));
   add("Key4hep built", build.built);
   add("Seed", statistics.seed);
   if (typeof exhausted === "boolean")
     add("Search", exhausted ? "complete: nothing more to propose" : "could propose more trials");
-  add("Identity", study.identity);
   const sources = list(study.sources ?? [], "sources").map((s) => fields(s, "source"));
-  for (const { role, name, sha256 } of sources)
-    add(`Source, ${role}`, `${name} · sha256 ${sha256}`);
+  for (const { role, name, sha256 } of sources) add(`Source, ${role}`, name, sha256);
+  add("Study id", undefined, study.id);
+  add("Identity", undefined, study.identity);
   return rows;
 }
 
@@ -432,6 +443,12 @@ export function tuning(trial: Trial): string | null {
   return trial.objectives.size > 0
     ? `${chosen} The values above were measured again for this trial.`
     : `${chosen} Measuring them again ended as ${trial.outcome}.`;
+}
+
+/** The name of a study without the start of its id, which k4opt adds to tell two runs apart. */
+export function shortName({ id, name }: Results): string {
+  const ending = `-${id.slice(0, 8)}`;
+  return name.endsWith(ending) ? name.slice(0, -ending.length) : name;
 }
 
 /** How the trials ended, in words: `8 trials: 4 feasible, 2 infeasible`. */

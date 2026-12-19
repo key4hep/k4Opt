@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import quickstart from "../src/examples/quickstart.json";
+import example from "../src/examples/quickstart.json";
 import { columnsOf, sorted } from "../src/results/columns";
 import { duration, number, type Scalar, when } from "../src/results/format";
 import { measured, titled } from "../src/results/names";
@@ -8,6 +8,7 @@ import {
   parseResults,
   type Results,
   readResults,
+  shortName,
   stagesOf,
   type Trial,
   trialOf,
@@ -33,7 +34,7 @@ describe("values read as k4opt words them", () => {
 });
 
 describe.each([
-  ["quickstart", quickstart, expected.studies.quickstart],
+  ["quickstart", example, expected.studies.quickstart],
   ["synthetic", synthetic, expected.studies.synthetic],
 ] as [string, unknown, Any][])("the export of %s", (_, data, study) => {
   const results = readResults(data);
@@ -334,7 +335,8 @@ it("reads a parameter named as something every object of JavaScript has", () => 
 describe("whole numbers JavaScript cannot hold", () => {
   const seeded = (seed: string) =>
     JSON.stringify(copy()).replace(/"statistics":\{"seed":null/, `"statistics":{"seed":${seed}`);
-  const seedOf = (results: Results) => new Map(results.provenance).get("Seed");
+  const seedOf = (results: Results) =>
+    results.provenance.find((fact) => fact.name === "Seed")?.value;
 
   it("leave a seed as it was recorded, digit by digit", () => {
     for (const seed of ["7", "9007199254740993", "340282366920938463463374607431768211455"])
@@ -361,6 +363,12 @@ describe("whole numbers JavaScript cannot hold", () => {
 });
 
 describe("names", () => {
+  it("calls a study by its recorded name, without the start of its id", () => {
+    const results = readResults(example);
+    expect([results.name, shortName(results)]).toEqual(["quickstart-c0d5f75f", "quickstart"]);
+    expect(shortName({ ...results, name: "scan-2026" })).toBe("scan-2026"); // a name of one's own
+  });
+
   it("never calls two things alike", () => {
     const samples = titled([
       { name: "g10", title: "10 GeV γ" },

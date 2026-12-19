@@ -4,6 +4,7 @@ import { Header } from "./components/Header";
 import { Icon } from "./components/Icon";
 import { Inspector } from "./components/Inspector";
 import { Overview } from "./components/Overview";
+import { Splitter } from "./components/Splitter";
 import { TrialTable } from "./components/TrialTable";
 import { example } from "./examples";
 import { belongs, type View } from "./figure/figure";
@@ -16,7 +17,7 @@ import {
   type TrialRef,
   trialOf,
 } from "./results/read";
-import { useTheme } from "./theme";
+import { narrow, useTheme } from "./theme";
 
 /** The study shown, replaced as a whole: nothing of the one before it stays. */
 interface Opened {
@@ -34,6 +35,9 @@ export function App() {
   const [selected, setSelected] = useState<TrialRef | null>(null);
   const [hovered, setHovered] = useState<TrialRef | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // how the page is arranged stays from one study to the next
+  const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
+  const [inspector, setInspector] = useState(() => !narrow.matches);
   const openings = useRef(0);
 
   /** Open what `read` gives, unless something else was asked for since. */
@@ -86,7 +90,8 @@ export function App() {
         theme={theme}
         onTheme={setTheme}
         onFile={openFile}
-        onExample={opened?.isExample === false ? openExample : null}
+        onExample={openExample}
+        isExample={opened?.isExample !== false}
       />
       {problem !== null && (
         <div className="problem" role="alert">
@@ -104,8 +109,13 @@ export function App() {
         </div>
       )}
       {opened !== null && (
-        <main key={opened.opening}>
-          <Overview results={opened.results} isExample={opened.isExample} />
+        <main key={opened.opening} data-inspector={inspector}>
+          <Overview
+            results={opened.results}
+            isExample={opened.isExample}
+            isOpen={overview}
+            onToggle={() => setOverview(!overview)}
+          />
           {opened.views ? (
             <FigurePanel
               views={opened.views}
@@ -119,7 +129,21 @@ export function App() {
           ) : (
             <NoFigure />
           )}
-          <Inspector results={opened.results} trial={trialOf(opened.results, selected)} />
+          <Inspector
+            results={opened.results}
+            trial={trialOf(opened.results, selected)}
+            isOpen={inspector}
+            onToggle={() => setInspector(!inspector)}
+          />
+          {inspector && (
+            <Splitter
+              panel=".inspector"
+              axis="x"
+              property="--inspector"
+              label="Width of the selected trial"
+              smallest={260}
+            />
+          )}
           <TrialTable
             results={opened.results}
             selected={selected}
@@ -127,6 +151,15 @@ export function App() {
             onSelect={setSelected}
             onHover={setHovered}
           />
+          {opened.views && (
+            <Splitter
+              panel=".trials"
+              axis="y"
+              property="--trials"
+              label="Height of the table"
+              smallest={100}
+            />
+          )}
         </main>
       )}
       {dragging && <div className="drop">Drop a result to open it. It stays in this browser.</div>}

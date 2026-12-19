@@ -4,7 +4,6 @@
 import type { View } from "../figure/figure";
 
 export const example = {
-  title: "CLD ECAL cell size",
   question:
     "How does the cell size of the CLD electromagnetic calorimeter trade the measured photon direction against the number of cells that fire?",
   note: "Demonstration of the workflow: 50 photons per cell size are too few for a measurement.",

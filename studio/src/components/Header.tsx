@@ -5,15 +5,16 @@ interface Props {
   theme: Theme;
   onTheme: (theme: Theme) => void;
   onFile: (file: File) => void;
-  /** Back to the bundled study; not given while it is open. */
-  onExample: (() => void) | null;
+  /** Open the bundled study, the page Studio starts with. */
+  onExample: () => void;
+  isExample: boolean;
 }
 
-export function Header({ theme, onTheme, onFile, onExample }: Props) {
+export function Header({ theme, onTheme, onFile, onExample, isExample }: Props) {
   const other = theme === "dark" ? "light" : "dark";
   return (
     <header className="header">
-      <a className="brand" href="https://key4hep.github.io/k4Opt/" rel="noreferrer">
+      <button type="button" className="brand" onClick={onExample} title="Back to the start">
         <svg viewBox="-46 -74 136 136" aria-hidden="true">
           <path
             transform="scale(.8)"
@@ -25,9 +26,17 @@ export function Header({ theme, onTheme, onFile, onExample }: Props) {
         <span>
           k4<b>Opt</b> Studio
         </span>
-      </a>
+      </button>
       <div className="actions">
-        {onExample && (
+        <a
+          className="button quiet"
+          href="https://key4hep.github.io/k4Opt/guides/inspect-results/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Docs
+        </a>
+        {!isExample && (
           <button type="button" className="button quiet" onClick={onExample}>
             Show the example
           </button>

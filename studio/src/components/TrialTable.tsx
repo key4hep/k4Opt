@@ -84,6 +84,7 @@ function Heading(props: { column: Column; sorting: Sorting; onSort: (sorting: So
     <th aria-sort={order} data-numeric={column.numeric} scope="col">
       <button
         type="button"
+        title={column.source}
         onClick={() => onSort({ key: column.key, descending: active && !sorting.descending })}
       >
         {column.heading}

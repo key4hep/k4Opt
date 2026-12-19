@@ -1,16 +1,25 @@
 import type { Trial } from "../results/read";
 
-/** How a trial ended, by the mark the figures draw it with and in words. */
+// The marks of trials with values are those of the figures; the others, which the figures draw
+// alike, each have a shape of their own, so that none is told by color alone.
+const CIRCLE = "M6 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z";
+const MARKS: Record<string, string> = {
+  infeasible: "M2.5 2.5l7 7M9.5 2.5l-7 7",
+  invalid: `${CIRCLE}M3.2 8.8l5.6-5.6`,
+  failed: "M6 1.8 10.6 10H1.4ZM6 5v2",
+  error: "M6 1.8 10.6 10H1.4ZM6 5v2",
+  rejected: `${CIRCLE}M4 6h4`,
+  malformed: "M2.5 2.5h7v7h-7Z",
+  running: "M6 2a4 4 0 1 1-4 4",
+};
+
+/** How a trial ended, by a mark and in words. */
 export function Outcome({ trial }: { trial: Trial }) {
   const kind = trial.pareto ? "pareto" : trial.outcome;
   return (
     <span className="outcome" data-kind={kind}>
       <svg viewBox="0 0 12 12" aria-hidden="true">
-        {kind === "infeasible" ? (
-          <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
-        ) : (
-          <circle cx="6" cy="6" r="4" />
-        )}
+        <path d={MARKS[kind] ?? CIRCLE} />
       </svg>
       {trial.pareto ? "Pareto front" : trial.outcome}
     </span>

@@ -9,6 +9,11 @@ const PATHS = {
     "M8 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3",
   dark: "M13.5 9.6A6 6 0 0 1 6.4 2.5a6 6 0 1 0 7.1 7.1Z",
   close: "M4 4l8 8M12 4l-8 8",
+  copy: "M5.5 5.5h7v7h-7ZM10.5 5.5v-2h-7v7h2",
+  done: "M3 8.5 6.5 12 13 4.5",
+  up: "M4 10l4-4 4 4",
+  down: "M4 6l4 4 4-4",
+  panel: "M2.5 3.5h11v9h-11ZM10 3.5v9",
 } as const;
 
 export function Icon({ name }: { name: keyof typeof PATHS }) {

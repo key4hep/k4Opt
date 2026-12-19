@@ -6,6 +6,8 @@ export interface Column {
   key: string;
   heading: string;
   unit: string | null;
+  /** What it shows in full, as the study names it. */
+  source?: string;
   numeric: boolean;
   value: (trial: Trial) => Scalar | null;
   /** What sets values apart that are not to be compared: their unit, where a column has several. */
@@ -44,6 +46,7 @@ export function columnsOf(results: Results): Column[] {
         key: `parameter:${p.name}`,
         heading: p.called,
         unit: shownUnit(p.unit),
+        source: `parameter ${p.name}`,
         numeric: trials.every((trial) => typeof (held(trial) ?? 0) === "number"),
         value: held,
         text: (trial) => {
@@ -60,6 +63,7 @@ export function columnsOf(results: Results): Column[] {
         key: `objective:${o.label}`,
         heading: o.called,
         unit,
+        source: `${o.label}, to ${o.direction}`,
         numeric: true,
         value: (trial) => trial.objectives.get(o.label)?.value ?? null,
         ...(units.size > 1 && { group: (trial) => unitOf(trial) ?? "" }),

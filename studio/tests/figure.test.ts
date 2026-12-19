@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
 import figures from "../src/examples/quickstart.figures.json";
-import quickstart from "../src/examples/quickstart.json";
+import example from "../src/examples/quickstart.json";
 import {
   belongs,
   type Figure,
   pointOf,
   surroundings,
   type View,
+  withRoom,
   withSelection,
 } from "../src/figure/figure";
 import { readResults } from "../src/results/read";
 import synthetic from "./fixtures/synthetic.json";
 
 const views = figures.views as unknown as View[];
-const results = readResults(quickstart);
+const results = readResults(example);
 const view = views[0] as View;
 
 describe("the bundled figures", () => {
@@ -30,10 +31,10 @@ describe("the bundled figures", () => {
   });
 
   it("hold their numbers as plain lists, with the uncertainties of the result", () => {
-    const [residual] = results.objectives;
+    const [resolved] = results.objectives;
     for (const each of [view.light, view.dark]) {
       const trace = each.data.find((t) => t.customdata) as Record<string, never>;
-      const recorded = results.trials.map((t) => t.objectives.get(residual?.label ?? ""));
+      const recorded = results.trials.map((t) => t.objectives.get(resolved?.label ?? ""));
       expect(trace.x).toEqual(recorded.map((m) => m?.value));
       expect(trace.error_x).toMatchObject({ array: recorded.map((m) => m?.uncertainty), width: 0 });
     }
@@ -84,16 +85,33 @@ describe("the selected trial", () => {
 it("gives a figure Studio's surroundings and keeps its axes and units", () => {
   type Layout = Record<string, unknown> & { xaxis: { title: { text: string } } };
   const given = view.light.layout as Layout;
-  const layout = surroundings(view.light, (name) => `<${name}>`, "pan", "3/0") as Layout;
-  const [called = "", source = ""] = given.xaxis.title.text.split("<br>");
-  expect(called).toBe("Angular residual [mrad], minimize");
-  expect(layout.xaxis.title.text).toContain(called);
-  expect(layout.xaxis.title.text).toContain(source.replace(/<.*?>/g, ""));
+  const layout = surroundings(view.light, {
+    color: (name) => `<${name}>`,
+    dragmode: "pan",
+    revision: "3/0",
+    isNarrow: false,
+  }) as Layout;
+  expect(given.xaxis.title.text).toContain("Angular residual [mrad], minimize<br>");
+  expect(layout.xaxis.title.text).toBe("Angular residual [mrad], minimize");
+  // the title of the vertical axis, upright above it, beside what the figure notes itself
+  const notes = (given.annotations ?? []) as object[];
+  expect(layout.annotations).toEqual([
+    ...notes,
+    expect.objectContaining({ text: "Fired cells, minimize", x: 0, y: 1 }),
+  ]);
   expect(layout).toMatchObject({
     uirevision: "3/0",
     dragmode: "pan",
     paper_bgcolor: "<surface>",
-    legend: given.legend,
   });
   expect(layout).not.toHaveProperty("title"); // the page names the study
+});
+
+it("leaves room beside every line of a hover text, and its words as they are", () => {
+  const [trace] = withRoom([{ hovertext: ["<b>trial 1</b>: feasible<br>a = 5 ± 0 mm"] }]);
+  const [text = ""] = (trace?.hovertext ?? []) as string[];
+  expect(text.split("<br>").every((line) => /^\u00a0\u00a0\S.*\S\u00a0\u00a0$/.test(line))).toBe(
+    true,
+  );
+  expect(text.replaceAll("\u00a0", "")).toBe("<b>trial 1</b>: feasible<br>a = 5 ± 0 mm");
 });

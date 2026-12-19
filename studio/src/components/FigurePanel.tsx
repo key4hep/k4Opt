@@ -116,21 +116,13 @@ trials_figure(study).show()`;
 
 /** Said in place of the figures of a result that comes without any. */
 export function NoFigure() {
-  const [copied, setCopied] = useState(false);
   return (
-    <section className="no-figure" aria-label="Figure">
-      <p>
-        <strong>This file holds no figure.</strong> k4Opt draws the figures of a study in Python;
-        these lines also check the file:
-      </p>
+    <details className="no-figure">
+      <summary>
+        This file holds no figure. <span>Draw it in Python</span>
+      </summary>
+      <p>k4Opt draws the figures of a study, and checks the file as it reads it:</p>
       <pre>{DRAW}</pre>
-      <button
-        type="button"
-        className="button"
-        onClick={() => void navigator.clipboard.writeText(DRAW).then(() => setCopied(true))}
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </section>
+    </details>
   );
 }
