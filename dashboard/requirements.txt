@@ -39,7 +39,7 @@ starlette==1.10.0
 streamlit==1.68.0
 typing_extensions==4.16.0
 tzdata==2026.6
-urllib3==2.8.0
+urllib3==2.8.1
 uvicorn==0.58.0
 watchdog==6.0.0
 websockets==17.4
