@@ -6,7 +6,6 @@ k4opt runs inside the Key4hep stack, which `source setup.sh` sets up ([Installat
 | --- | --- |
 | `K4GEO` | The installed k4geo tree. Problem geometries are relative to it. Set by the stack. |
 | `KEY4HEP_STACK` | The active stack. Recorded with every run; a study resumes only on the same software. |
-| `K4OPT_DASHBOARD_DATA` | The publication the dashboard shows: a directory or an HTTP(S) URL. |
 | `NO_COLOR` | Turns colored terminal output off. |
 | `XDG_CONFIG_HOME` | Where `k4opt/profiles.yaml` is read from ([execution profiles](profiles.md)), and where [`k4opt auth setup`](../guides/large-studies.md#keep-your-kerberos-ticket-valid) keeps its key. Default `~/.config`. |
 | `K4OPT_PROFILES` | A profiles file to read instead. |

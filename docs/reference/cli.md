@@ -201,7 +201,7 @@ k4opt publish [-h] --output PUBLICATION [--yes] [--include-inputs NAME] [--inclu
 | `--yes` | approve the code listed without asking; inputs still need --include-inputs |
 | `--include-inputs NAME` | publish this input file, also one held back, without asking; may be repeated (repeatable) |
 | `--include NAME` | offer code that is held back (untracked and not used, binary); may be repeated (repeatable) |
-| `--exclude NAME` | leave out this file or package: the dashboard names it, on request; may be repeated (repeatable) |
+| `--exclude NAME` | leave out this file or package, which is then named as on request; may be repeated (repeatable) |
 | `--include-large` | publish also what passes the budget of 10 MB per group |
 
 ## `k4opt auth`

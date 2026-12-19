@@ -290,8 +290,8 @@ def measurement_of(
 
 @dataclass(frozen=True, slots=True)
 class RecordedTask:
-    """One task of a candidate as its record holds it, read back and checked: what a strategy,
-    a reader of a study and the dashboard know of how it ran.
+    """One task of a candidate as its record holds it, read back and checked: what a strategy
+    and a reader of a study know of how it ran.
 
     ``id`` names the task (its kind, name and sample; ``id.label`` is ``gamma/simulation``,
     ``gamma/calo.photon``), ``status`` is how it ended (``done``, ``failed`` or ``blocked`` for

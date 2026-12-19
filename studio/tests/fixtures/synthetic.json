@@ -1,0 +1,970 @@
+{
+  "format": "k4opt.study-results/1",
+  "study": {
+    "schema": "k4opt.study/1",
+    "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
+    "created": "2026-12-19T18:21:10+00:00",
+    "identity": "290456646347546469315d233903bfdf0fdc684c2967e4b1f364273383a8266f",
+    "name": "trade-d174480d",
+    "problem": {
+      "definition": {
+        "schema_version": "k4opt.problem/v1alpha1",
+        "name": "trade",
+        "geometry": "compact/det_v1/det_v1.xml",
+        "parameters": {
+          "radius": {
+            "type": "categorical",
+            "choices": [
+              300,
+              500,
+              170,
+              120,
+              350,
+              450,
+              250,
+              400
+            ],
+            "targets": {
+              "geometry": "InnerTracker_Barrel_radius_1",
+              "evaluators": {
+                "test.trade_off": "x"
+              }
+            }
+          }
+        },
+        "evaluators": {
+          "test.trade_off": {
+            "version": "1",
+            "settings": {
+              "failed_below": 150,
+              "invalid_below": 200
+            }
+          }
+        }
+      }
+    },
+    "statistics": {
+      "seed": null,
+      "events": {}
+    },
+    "inputs": {},
+    "implementations": {
+      "test.trade_off": {
+        "name": "test.trade_off",
+        "version": "1",
+        "class": "TradeOff",
+        "stage": null,
+        "metrics": [
+          {
+            "stage": "analysis",
+            "metric": "a",
+            "unit": "mm"
+          },
+          {
+            "stage": "analysis",
+            "metric": "b",
+            "unit": "1/mm"
+          }
+        ],
+        "artifacts": null,
+        "roles": null,
+        "source": {
+          "bytes": 904,
+          "sha256": "f2ce46b479f2d7ed838cdcd9f43cfd796bbf0734b5ae60522a841020a9a91590",
+          "helpers": {},
+          "executed": true,
+          "revision": {
+            "commit": "c9f69ff68522b8413e80cc49d89dde6067e0c7f3",
+            "dirty": true
+          }
+        }
+      }
+    },
+    "geometry": {
+      "compact": "compact/det_v1/det_v1.xml",
+      "fingerprint": "e4c9b0a8bdb25645c7c7de8968f8ac0d64c9740aae096e47acfbb7dd6b22f1c0",
+      "targets": [
+        {
+          "parameter": "radius",
+          "target": "constants.InnerTracker_Barrel_radius_1",
+          "file": "compact/det_v1/tracker.xml",
+          "locator": "/lccdd/define/constant[2]",
+          "attribute": "value",
+          "value": "400*mm"
+        }
+      ],
+      "externals": {
+        "${DD4hepINSTALL}/DDDetectors/compact/detector_types.xml": {
+          "sha256": null
+        }
+      }
+    },
+    "programs": {},
+    "software": {
+      "id": "1d73f9d38b015d7b39a40feec9882cdc177218ed4eda293e070b72eab28e7fb6",
+      "build": {
+        "kind": "lcg",
+        "release": "devkey-head",
+        "platform": "x86_64-el9-gcc16-opt",
+        "built": "Sat Nov  7 04:17:32 2026",
+        "digests": {
+          "setup": "7208e37ff5b49b724ca59a63a8c849053391c2dd1033a5a08c1504cee132793c",
+          "LCG_externals": "f2458c1b8d446025125ebd5caa870b23dc8cd1a1ed7440d1151be10f1e2e0e54",
+          "LCG_contrib": "001b8e3222b4ab5f13027c10f2b6b88cacf3bea6ec1d3572f55e40054687e48d"
+        }
+      },
+      "system": {
+        "os": "el9",
+        "glibc": "2.34",
+        "architecture": "x86_64"
+      }
+    },
+    "k4opt": {
+      "version": "0.1.0",
+      "sha256": "d0007f83c24df894dddb7a2cf4028b9c5ff3fcc0b576c067b381a354069a7ffa",
+      "git": {
+        "commit": "c9f69ff68522b8413e80cc49d89dde6067e0c7f3",
+        "dirty": true
+      }
+    },
+    "scope": {
+      "level": 0,
+      "searched": [
+        "radius"
+      ],
+      "fixed": {},
+      "replicate": 0,
+      "parent": null,
+      "path": []
+    },
+    "optimization": {
+      "fixed": {},
+      "objectives": [
+        {
+          "evaluator": "test.trade_off",
+          "stage": "analysis",
+          "metric": "a",
+          "direction": "minimize"
+        },
+        {
+          "evaluator": "test.trade_off",
+          "stage": "analysis",
+          "metric": "b",
+          "direction": "minimize"
+        }
+      ],
+      "constraints": [
+        {
+          "evaluator": "test.trade_off",
+          "stage": "analysis",
+          "metric": "a",
+          "max": 400,
+          "unit": "mm"
+        }
+      ],
+      "parameters": {
+        "radius": {
+          "values": [
+            300,
+            500,
+            170,
+            120,
+            350,
+            450,
+            250,
+            400
+          ]
+        }
+      },
+      "strategy": {
+        "name": "grid",
+        "inherited": false
+      }
+    },
+    "sources": [
+      {
+        "role": "study",
+        "name": "synthetic.study.yaml",
+        "bytes": 356,
+        "sha256": "e94950acdc669c605ca159eda18cb05c953b91f19d081f662ecd2aed1a569bb1"
+      },
+      {
+        "role": "problem",
+        "name": "synthetic.problem.yaml",
+        "bytes": 436,
+        "sha256": "88a0f80ad6a999cb1959d7abec6cb1b33c2b040bc58334f83b174b838132b015"
+      }
+    ],
+    "strategy": {
+      "name": "grid",
+      "values": {
+        "radius": [
+          300,
+          500,
+          170,
+          120,
+          350,
+          450,
+          250,
+          400
+        ]
+      },
+      "points": 8
+    }
+  },
+  "outcomes": {
+    "feasible": 4,
+    "infeasible": 2,
+    "invalid": 1,
+    "failed": 1,
+    "rejected": 0,
+    "malformed": 0,
+    "unscored": 0,
+    "error": 0,
+    "running": 0
+  },
+  "exhausted": true,
+  "pareto": [
+    0,
+    4,
+    6
+  ],
+  "trials": [
+    {
+      "number": 0,
+      "status": "valid",
+      "outcome": "feasible",
+      "recovered": false,
+      "candidate": {
+        "radius": 300
+      },
+      "assessment": {
+        "feasible": true,
+        "objectives": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "direction": "minimize",
+            "value": 300,
+            "unit": "mm",
+            "uncertainty": 12.5
+          },
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "b",
+            "direction": "minimize",
+            "value": 0.0033333333333333335,
+            "unit": "1/mm",
+            "uncertainty": 0.00025
+          }
+        ],
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": 300,
+            "uncertainty": 12.5,
+            "margin": -100.0,
+            "scale": 1,
+            "normalized": -100.0,
+            "satisfied": true
+          }
+        ]
+      },
+      "elapsed_seconds": 0.0399282556027174,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.022278929129242897,
+          "peak_memory_bytes": {
+            "process": 85409792,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.0001904517412185669,
+          "peak_memory_bytes": {
+            "process": 85409792,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "analysis",
+              "metric": "a",
+              "value": 300,
+              "unit": "mm",
+              "uncertainty": 12.5
+            },
+            {
+              "stage": "analysis",
+              "metric": "b",
+              "value": 0.0033333333333333335,
+              "unit": "1/mm",
+              "uncertainty": 0.00025
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "cd79a56f-0f9f-41f6-8b5d-abe0d438a7ce",
+        "sha256": "5939866c7e29eefe16db070c7d24de318e7c6319945cfac168a97af6d963c2e2"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": true
+    },
+    {
+      "number": 1,
+      "status": "valid",
+      "outcome": "infeasible",
+      "recovered": false,
+      "candidate": {
+        "radius": 500
+      },
+      "assessment": {
+        "feasible": false,
+        "objectives": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "direction": "minimize",
+            "value": 500,
+            "unit": "mm",
+            "uncertainty": 0
+          },
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "b",
+            "direction": "minimize",
+            "value": 0.002,
+            "unit": "1/mm",
+            "uncertainty": null
+          }
+        ],
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": 500,
+            "uncertainty": 0,
+            "margin": 100.0,
+            "scale": 1,
+            "normalized": 100.0,
+            "satisfied": false
+          }
+        ]
+      },
+      "elapsed_seconds": 0.03925925865769386,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.022944431751966476,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 4.400871694087982e-05,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "analysis",
+              "metric": "a",
+              "value": 500,
+              "unit": "mm",
+              "uncertainty": 0
+            },
+            {
+              "stage": "analysis",
+              "metric": "b",
+              "value": 0.002,
+              "unit": "1/mm",
+              "uncertainty": null
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "4198b2eb-71ad-4191-b663-47547cc6e766",
+        "sha256": "c1492c06377c0cce12a91a2e3137eb8938cca83ad35ec472c627f14c48d1a0c1"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": false
+    },
+    {
+      "number": 2,
+      "status": "invalid",
+      "outcome": "invalid",
+      "recovered": false,
+      "candidate": {
+        "radius": 170
+      },
+      "assessment": {
+        "feasible": null,
+        "objectives": null,
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": null,
+            "uncertainty": null,
+            "margin": null,
+            "scale": 1,
+            "normalized": null,
+            "satisfied": null
+          }
+        ]
+      },
+      "elapsed_seconds": 0.038837336003780365,
+      "message": "test.trade_off invalid: x = 170 is below invalid_below",
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.02177071012556553,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "invalid",
+          "required": true,
+          "message": "x = 170 is below invalid_below",
+          "elapsed_seconds": 4.0922313928604126e-05,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        }
+      },
+      "record": {
+        "id": "ebdccdaf-9b27-4ab4-91a2-6ece6921790e",
+        "sha256": "63a8b851619251efaf25006ee3e5185d11b423ed150e01ff393855cde4a761ab"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": false
+    },
+    {
+      "number": 3,
+      "status": "failed",
+      "outcome": "failed",
+      "recovered": false,
+      "candidate": {
+        "radius": 120
+      },
+      "assessment": {
+        "feasible": null,
+        "objectives": null,
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": null,
+            "uncertainty": null,
+            "margin": null,
+            "scale": 1,
+            "normalized": null,
+            "satisfied": null
+          }
+        ]
+      },
+      "elapsed_seconds": 0.037800176069140434,
+      "message": "test.trade_off failed: x = 120 is below failed_below",
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.021704312413930893,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "failed",
+          "required": true,
+          "message": "x = 120 is below failed_below",
+          "elapsed_seconds": 3.672949969768524e-05,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        }
+      },
+      "record": {
+        "id": "523d3f10-bf91-410b-baf2-03f8226fb528",
+        "sha256": "dc01ed4577860c95924f5db4a67e68743f25e2750d32baf4c279e8a357838b79"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": false
+    },
+    {
+      "number": 4,
+      "status": "valid",
+      "outcome": "feasible",
+      "recovered": false,
+      "candidate": {
+        "radius": 350
+      },
+      "assessment": {
+        "feasible": true,
+        "objectives": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "direction": "minimize",
+            "value": 350,
+            "unit": "mm",
+            "uncertainty": null
+          },
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "b",
+            "direction": "minimize",
+            "value": 0.002857142857142857,
+            "unit": "1/mm",
+            "uncertainty": null
+          }
+        ],
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": 350,
+            "uncertainty": null,
+            "margin": -50.0,
+            "scale": 1,
+            "normalized": -50.0,
+            "satisfied": true
+          }
+        ]
+      },
+      "elapsed_seconds": 0.040636444464325905,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.02389839105308056,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 5.2852556109428406e-05,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "analysis",
+              "metric": "a",
+              "value": 350,
+              "unit": "mm",
+              "uncertainty": null
+            },
+            {
+              "stage": "analysis",
+              "metric": "b",
+              "value": 0.002857142857142857,
+              "unit": "1/mm",
+              "uncertainty": null
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "d7925173-694e-4522-9f30-b563b514aff0",
+        "sha256": "6479edffa0e9f85e25a52525bcd459435be2f85019d3d35afb149fe4a3687c63"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": true
+    },
+    {
+      "number": 5,
+      "status": "valid",
+      "outcome": "infeasible",
+      "recovered": false,
+      "candidate": {
+        "radius": 450
+      },
+      "assessment": {
+        "feasible": false,
+        "objectives": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "direction": "minimize",
+            "value": 450,
+            "unit": "mm",
+            "uncertainty": null
+          },
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "b",
+            "direction": "minimize",
+            "value": 0.0022222222222222222,
+            "unit": "1/mm",
+            "uncertainty": 0.0001
+          }
+        ],
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": 450,
+            "uncertainty": null,
+            "margin": 50.0,
+            "scale": 1,
+            "normalized": 50.0,
+            "satisfied": false
+          }
+        ]
+      },
+      "elapsed_seconds": 0.03990890271961689,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.023424958810210228,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 5.2873045206069946e-05,
+          "peak_memory_bytes": {
+            "process": 85413888,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "analysis",
+              "metric": "a",
+              "value": 450,
+              "unit": "mm",
+              "uncertainty": null
+            },
+            {
+              "stage": "analysis",
+              "metric": "b",
+              "value": 0.0022222222222222222,
+              "unit": "1/mm",
+              "uncertainty": 0.0001
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "ebfda329-625b-47fc-ae79-8a0c26da2346",
+        "sha256": "678186540670387f5e09ff243110e65e1d30054de855350bdb63295db65a7c9a"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": false
+    },
+    {
+      "number": 6,
+      "status": "valid",
+      "outcome": "feasible",
+      "recovered": false,
+      "candidate": {
+        "radius": 250
+      },
+      "assessment": {
+        "feasible": true,
+        "objectives": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "direction": "minimize",
+            "value": 250,
+            "unit": "mm",
+            "uncertainty": null
+          },
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "b",
+            "direction": "minimize",
+            "value": 0.004,
+            "unit": "1/mm",
+            "uncertainty": null
+          }
+        ],
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": 250,
+            "uncertainty": null,
+            "margin": -150.0,
+            "scale": 1,
+            "normalized": -150.0,
+            "satisfied": true
+          }
+        ]
+      },
+      "elapsed_seconds": 0.040631093084812164,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.023373156785964966,
+          "peak_memory_bytes": {
+            "process": 85417984,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 6.074830889701843e-05,
+          "peak_memory_bytes": {
+            "process": 85417984,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "analysis",
+              "metric": "a",
+              "value": 250,
+              "unit": "mm",
+              "uncertainty": null
+            },
+            {
+              "stage": "analysis",
+              "metric": "b",
+              "value": 0.004,
+              "unit": "1/mm",
+              "uncertainty": null
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "78cc443e-29a6-47ec-84ab-98ae3e22029c",
+        "sha256": "62126c4b41cce893215008128e8f815aa110c176ecbf05fc089e04964727baee"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": true
+    },
+    {
+      "number": 7,
+      "status": "valid",
+      "outcome": "feasible",
+      "recovered": false,
+      "candidate": {
+        "radius": 400
+      },
+      "assessment": {
+        "feasible": true,
+        "objectives": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "direction": "minimize",
+            "value": 400,
+            "unit": "mm",
+            "uncertainty": null
+          },
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "b",
+            "direction": "minimize",
+            "value": 0.0035,
+            "unit": "1/mm",
+            "uncertainty": null
+          }
+        ],
+        "limits": [
+          {
+            "evaluator": "test.trade_off",
+            "sample": null,
+            "stage": "analysis",
+            "metric": "a",
+            "bound": "max",
+            "limit": 400,
+            "unit": "mm",
+            "value": 400,
+            "uncertainty": null,
+            "margin": 0.0,
+            "scale": 1,
+            "normalized": 0.0,
+            "satisfied": true
+          }
+        ]
+      },
+      "elapsed_seconds": 0.03997299447655678,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.023546328768134117,
+          "peak_memory_bytes": {
+            "process": 85417984,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "test.trade_off": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 5.101226270198822e-05,
+          "peak_memory_bytes": {
+            "process": 85417984,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "analysis",
+              "metric": "a",
+              "value": 400,
+              "unit": "mm",
+              "uncertainty": null
+            },
+            {
+              "stage": "analysis",
+              "metric": "b",
+              "value": 0.0035,
+              "unit": "1/mm",
+              "uncertainty": null
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "54f84e49-e03f-42b0-8635-089c2854a7b6",
+        "sha256": "c7251964ce7a7acd325b966e30696600bbb7cb2c9c6f263789409995550ad779"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": false
+    }
+  ]
+}

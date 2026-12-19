@@ -1,0 +1,57 @@
+# k4Opt Studio
+
+Look at detector optimization studies in the browser: their trials on any two objectives or parameters,
+in a sortable table, and one by one with values, uncertainties, constraints, timing and provenance.
+
+It is at [k4opt-dashboard.app.cern.ch](https://k4opt-dashboard.app.cern.ch/), with the published studies and
+a page for your own, which never leave your browser.
+
+## Develop
+
+You need Node.js 24 or newer, and nothing of Key4hep or CERN.
+
+```bash
+cd studio
+npm ci            # install
+npm run dev       # run it, reloading as you edit, with the published studies
+npm run lint      # npm run format fixes what it can
+npm run typecheck
+npm test          # unit tests
+npm run build     # into dist/, static files for any web server and any path
+npx playwright install chromium  # once
+npm run e2e       # tests of the build in a browser
+```
+
+**On lxplus, or any home directory on AFS or EOS,** work in a clone on the local disk. The packages
+are about 200 MB in 1,800 files, the test browser as much again:
+
+```bash
+git clone https://github.com/key4hep/k4Opt.git /tmp/$USER/k4Opt && cd /tmp/$USER/k4Opt/studio
+export npm_config_cache=/tmp/$USER/npm PLAYWRIGHT_BROWSERS_PATH=/tmp/$USER/playwright
+```
+
+The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows another publication, and
+`k4opt publish` with a local web server makes one to try.
+
+## Where things are
+
+| Path | Holds |
+| --- | --- |
+| `index.html`, `src/pages/Published.tsx` | the published studies |
+| `local.html`, `src/pages/Local.tsx` | results from the reader's disk, on a page without any connection |
+| `src/publication.ts` | asking for the catalog and the studies: the one place that connects |
+| `src/results/` | reading an export, naming and wording its values, the table's columns; no React |
+| `src/figure/` | drawing the trials (`draw.ts`), and Plotly, which `Plot.tsx` alone calls |
+| `src/components/` | the parts of a page |
+| `src/styles/tokens.css` | every color and font, light and dark |
+| `nginx.conf`, `publication.conf`, `start.sh` | the server of the container |
+| `tests/*.json` | what the tests compare Studio with, written by k4opt |
+
+A trial is named by its study's id and its number, `[id, number]`, everywhere: in the selection, the
+table and the `customdata` of a figure's points. Never by its place in a list.
+
+Which rules Studio shares with k4Opt, and how it is deployed, is in
+[the documentation](https://key4hep.github.io/k4Opt/contributing/studio/).
+
+`tests/fixtures/quickstart.json` is a real run of `examples/workspace/studies/quickstart.yaml`, of 50
+photons, and `synthetic.json` holds made-up numbers. Neither is part of the website.

@@ -37,23 +37,29 @@ trials_figure(study).write_html("trials.html")
 ```
 
 `trials_figure` draws the trials on two objectives (or parameters), marking feasible, infeasible
-and Pareto-optimal trials; hovering over a trial shows its values with their uncertainties. `history_figure`, `parallel_figure`,
-`slice_figure`, `rank_figure` and `edf_figure` give other views
+and Pareto-optimal trials, with their uncertainties as error bars; hovering over a trial shows its
+values. `history_figure`, `parallel_figure`, `slice_figure`, `rank_figure` and `edf_figure` give
+other views
 ([Python API](../reference/python-api.md#figures)).
 
-## In the dashboard
+## In the browser
 
-The dashboard shows published studies: the Pareto front, trade-offs against a reference trial,
-every trial, and the software each needs. To look at your own studies locally:
+[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation: its trials on
+any two of its objectives and parameters, a table of them you can sort, and for the selected trial its
+values with their uncertainties, its constraints, timing and provenance.
+
+**Published studies.** Choose one by its name. The titles of the axes choose what is drawn, and the key
+above the figure hides or shows the trials of an outcome. The address always names what you see: copy it
+to show someone else the same study and trial.
+
+**Your own results.** Export the study, choose **Open your results**, and drop the file there:
 
 ```bash
-pip install -r dashboard/requirements.txt
-k4opt publish runs/cell-size-scan --output published/
-K4OPT_DASHBOARD_DATA=published/ streamlit run dashboard/app.py
+k4opt study export runs/cell-size-scan --format json --output cell-size-scan.json
 ```
 
-The pipeline view also needs Graphviz (`dot`). For sharing studies with others, see
-[Share and reproduce](share-and-reproduce.md).
+The file stays in your browser: that page cannot connect to anything, and keeps nothing after you close
+it. Studio does not check the values of your file, which `load_results` and `StudyResults.from_dict` do.
 
 ## In Python
 

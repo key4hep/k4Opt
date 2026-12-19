@@ -41,6 +41,7 @@ from k4opt.publication.errors import (
 )
 from k4opt.publication.exposure import Finding, local_paths
 from k4opt.publication.read import Publication, open_publication
+from k4opt.publication.rerun import rerun_missing, rerun_steps
 from k4opt.publication.sheet import (
     PublishedArtifact,
     PublishedFile,
@@ -73,6 +74,8 @@ __all__ = [
     "offer",
     "open_publication",
     "publish",
+    "rerun_missing",
+    "rerun_steps",
     "scan",
     "sections",
 ]

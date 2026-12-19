@@ -1,0 +1,58 @@
+/* The colors, type and measures of Studio. The figures read the colors, too (figure/figure.ts). */
+:root {
+  color-scheme: light;
+  --font:
+    "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  --page: #f7f8f8;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --sunken: #f1f3f3;
+  --text: #16191d;
+  --muted: #5f6772;
+  --border: #e5e8ea;
+  --border-strong: #cfd4d9;
+  --grid: #eceff1;
+  --accent: #0e7a42;
+  --accent-wash: #16b05f1a;
+  --front: #2a78d6;
+  --feasible: #898781;
+  --infeasible: #eb6834;
+  --ramp-1: #86b6ef;
+  --ramp-2: #5598e7;
+  --ramp-3: #2a78d6;
+  --ramp-4: #1c5cab;
+  --ramp-5: #104281;
+  --ramp-6: #0d366b;
+  --bad: #c2410c;
+  --shadow: 0 12px 40px #16191d26;
+
+  --radius: 6px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0c0e11;
+  --surface: #121519;
+  --raised: #1b2026;
+  --sunken: #1a1e24;
+  --text: #e8ebee;
+  --muted: #929ba6;
+  --border: #22272e;
+  --border-strong: #363d47;
+  --grid: #1f242b;
+  --accent: #3fcf84;
+  --accent-wash: #3fcf8424;
+  --front: #3987e5;
+  --infeasible: #d95926;
+  --ramp-1: #184f95;
+  --ramp-2: #256abf;
+  --ramp-3: #3987e5;
+  --ramp-4: #6da7ec;
+  --ramp-5: #9ec5f4;
+  --ramp-6: #cde2fb;
+  --bad: #fb8a4c;
+  --shadow: 0 12px 40px #000000a6;
+}

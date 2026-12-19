@@ -1,0 +1,8 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "files": {
+    "includes": ["**", "!dist", "!**/*.md", "!test-results", "!tests/**/*.json"]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "linter": { "rules": { "preset": "recommended", "style": { "noDescendingSpecificity": "off" } } }
+}

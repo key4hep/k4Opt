@@ -446,7 +446,7 @@ _LEGEND = (
     ("evaluator", "evaluation"),
     ("measured", "objective or constraint"),
 )
-_PAGE = 980  # pixels wide the figure is sized for: as wide as the dashboard's page
+_PAGE = 980  # pixels wide the figure is sized for: about the width of a page
 _DENSEST = 1.6  # pixels per point at most, so that a small graph is not drawn huge
 _HEIGHTS = (220, 720)  # pixels the graph is drawn in, at least and at most, before zooming
 _STEP = 12.0  # points between the transparent markers that make a task clickable

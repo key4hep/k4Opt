@@ -1,19 +1,21 @@
-"""The dashboard's container, its OpenShift manifests and its workflows agree with each other: one
-name, one port, one health path, the exact image built, nothing run as root, no TLS check skipped,
-and no deployment without its credentials."""
+"""k4Opt Studio's container, its OpenShift manifests and its workflows agree with each other: one
+name, one port, one health path, the exact image built, nothing run as root or writable, no TLS
+check skipped, no deployment without its credentials, and one check that can be required."""
 
 from __future__ import annotations
 
 import os
 import re
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME, NAMESPACE, PORT, HEALTH = "k4opt-dashboard", "k4opt", 8080, "/_stcore/health"
+NAME, NAMESPACE, PORT, HEALTH = "k4opt-dashboard", "k4opt", 8080, "/healthz"
 IMAGE = "ghcr.io/key4hep/k4opt-dashboard"
 DATA = "https://k4opt-data.web.cern.ch"
 
@@ -44,10 +46,13 @@ def test_the_manifests_name_one_service_on_one_port_with_its_health_probes() -> 
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert container["securityContext"] == {
         "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
         "capabilities": {"drop": ["ALL"]},
     }
     assert set(container["resources"]) == {"requests", "limits"}
-    assert {e["name"]: e["value"] for e in container["env"]} == {"K4OPT_DASHBOARD_DATA": DATA}
+    assert {e["name"]: e["value"] for e in container["env"]} == {"STUDIO_PUBLICATION": DATA}
+    (mount,), (volume,) = container["volumeMounts"], pod["volumes"]
+    assert mount == {"name": volume["name"], "mountPath": "/tmp"} and "emptyDir" in volume
     assert deployment["spec"]["selector"]["matchLabels"] == service["spec"]["selector"]
     assert service["spec"]["ports"][0]["targetPort"] == PORT == route["spec"]["port"]["targetPort"]
     assert route["spec"]["to"] == {"kind": "Service", "name": NAME}
@@ -59,34 +64,176 @@ def test_the_manifests_name_one_service_on_one_port_with_its_health_probes() -> 
     assert route["metadata"]["annotations"] == {"haproxy.router.openshift.io/ip_whitelist": ""}
 
 
-def test_the_image_serves_the_port_with_graphviz_without_optuna_and_as_any_user() -> None:
-    dockerfile = (ROOT / "dashboard" / "Dockerfile").read_text()
-    assert f"EXPOSE {PORT}" in dockerfile and f'"--server.port={PORT}"' in dockerfile
-    assert re.search(r"^FROM \S+:3\.\d+-slim@sha256:[0-9a-f]{64}$", dockerfile, re.MULTILINE)
-    assert re.search(r"^USER 1001$", dockerfile, re.MULTILINE)
-    assert "chmod -R g=u /app" in dockerfile and "HOME=/tmp" in dockerfile
-    assert "apt-get install -y --no-install-recommends graphviz" in dockerfile  # lays graphs out
-    requirements = (ROOT / "dashboard" / "requirements.txt").read_text().splitlines()
-    pinned = [line for line in requirements if line and not line.startswith("#")]
-    assert all(re.fullmatch(r"[A-Za-z0-9_.-]+==\S+", line) for line in pinned)
-    names = {line.split("==")[0].lower() for line in pinned}
-    assert {"streamlit", "plotly", "lxml", "pyyaml", "rich"} <= names
-    assert not names & {"optuna", "optuna-dashboard", "podio", "sqlalchemy"}
+def test_the_image_serves_the_built_files_on_the_port_as_any_user() -> None:
+    dockerfile = (ROOT / "studio" / "Dockerfile").read_text()
+    images = re.findall(r"^FROM (\S+)", dockerfile, re.MULTILINE)
+    assert [re.sub(r":.*", "", image) for image in images] == [
+        "docker.io/library/node",
+        "docker.io/nginxinc/nginx-unprivileged",
+    ]
+    assert all(re.search(r"@sha256:[0-9a-f]{64}$", image) for image in images)
+    assert "npm ci" in dockerfile and re.search(r"^USER 101$", dockerfile, re.MULTILINE)
+    assert f"EXPOSE {PORT}" in dockerfile
+    nginx = (ROOT / "studio" / "nginx.conf").read_text()
+    assert f"listen {PORT};" in nginx and f"location = {HEALTH} " in nginx
+    written = re.findall(
+        r"^\s*(?:pid|\w+_temp_path|proxy_cache_path) ([^\s;]+)", nginx, re.MULTILINE
+    )
+    assert len(written) == 7 and all(path.startswith("/tmp/") for path in written)
 
 
-def test_the_dashboard_job_tests_on_the_python_the_image_runs(tmp_path: Path) -> None:
-    # read from the image's FROM line, never written twice: a bump of the image moves the tests
-    dockerfile = (ROOT / "dashboard" / "Dockerfile").read_text()
-    (python,) = re.findall(r"^FROM \S+/python:(3\.\d+)-slim@", dockerfile, re.MULTILINE)
-    steps = workflow("ci.yml")["jobs"]["dashboard"]["steps"]
-    (read,) = (step for step in steps if step.get("id") == "image")
+def test_the_server_passes_on_the_files_k4opt_publishes_and_no_others() -> None:
+    from k4opt.publication import CATALOG_NAME
+    from k4opt.publication.catalog import sheet_path, snapshot_path
+
+    nginx = (ROOT / "studio" / "nginx.conf").read_text()
+    (exact,) = re.findall(r"location = (/data/\S+) ", nginx)
+    (pattern,) = re.findall(r'location ~ "(\^/data/[^"]+)"', nginx)
+    passed = re.compile(pattern.replace("(?<", "(?P<"))
+    study, digest = str(uuid.uuid4()), "0123456789abcdef" * 4
+    assert exact == f"/data/{CATALOG_NAME}"
+    found = passed.search(f"/data/{snapshot_path(study, digest)}")
+    assert found is not None and found["published"] == snapshot_path(study, digest)
+    for other in (
+        sheet_path(study, digest),
+        f"studies/{study}/",
+        f"studies/{study}/../../notes/snapshots/{digest[:16]}.json",
+        f"{snapshot_path(study, digest)}/x",
+        f"x/{snapshot_path(study, digest)}",
+    ):
+        assert not passed.search(f"/data/{other}"), other
+
+
+@pytest.mark.parametrize(
+    ("address", "started"),
+    [
+        (None, True),
+        ("https://studies.example.org/k4opt/", True),
+        ("http://127.0.0.1:8000", True),
+        ("studies.example.org", False),
+        ("file:///etc", False),
+        ('https://x"; } server { listen 1; }', False),
+        ("https://x\nroot /;", False),
+        ("https://x\ny", False),  # a second line of nothing but letters
+    ],
+)
+def test_the_container_starts_only_with_the_address_of_a_publication(
+    tmp_path: Path, address: str | None, started: bool
+) -> None:
+    script = (ROOT / "studio" / "start.sh").read_text().replace("/tmp/", f"{tmp_path}/")
+    environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    (tmp_path / "nginx").write_text("#!/bin/sh\n")
+    (tmp_path / "nginx").chmod(0o755)
+    environment.pop("STUDIO_PUBLICATION", None)
+    if address is not None:
+        environment["STUDIO_PUBLICATION"] = address
+    done = subprocess.run(["sh", "-c", script], env=environment, capture_output=True, text=True)
+    assert (done.returncode == 0) is started, done.stderr
+    if started:
+        written = (tmp_path / "publication.conf").read_text()
+        assert f'default "{(address or DATA).rstrip("/")}";' in written
+        assert len(written.splitlines()) == 2
+
+
+def test_the_planning_notes_never_reach_the_image() -> None:
+    # they are not in the repository, but may lie beside Studio's files where an image is built
+    assert "*.md" in (ROOT / "studio" / ".dockerignore").read_text().splitlines()
+
+
+def run_step(step: dict[str, Any], directory: Path, **environment: str) -> int:
+    command = ["bash", "-e", "-o", "pipefail", "-c", step["run"]]
+    return subprocess.run(command, cwd=directory, env={**os.environ, **environment}).returncode
+
+
+@pytest.mark.parametrize(
+    ("changed", "needed"),
+    [
+        ("studio/src/App.tsx", True),
+        ("studio/requirements.txt", True),
+        ("k4opt/visualization/trials.py", True),
+        ("k4opt/optimization/_results.py", True),
+        ("k4opt/frozen.py", True),
+        ("pyproject.toml", True),
+        ("openshift/deployment.yaml", True),
+        (".github/workflows/studio.yml", True),
+        ("tests/unit/test_studio_container.py", True),
+        ("k4opt/execution/_work.py", False),
+        ("docs/index.md", False),
+        ("tests/unit/auth/test_cli.py", False),
+    ],
+)
+def test_studio_is_checked_when_something_it_depends_on_changes(
+    tmp_path: Path, changed: str, needed: bool
+) -> None:
+    (step,) = (s for s in workflow("studio.yml")["jobs"]["changes"]["steps"] if "run" in s)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "0", "--allow-empty"], cwd=tmp_path, check=True)
+    (tmp_path / changed).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / changed).write_text("x")
+    subprocess.run([*git, "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "1"], cwd=tmp_path, check=True)
     output = tmp_path / "output"
-    environment = {**os.environ, "GITHUB_OUTPUT": str(output)}
-    subprocess.run(["bash", "-e", "-c", read["run"]], cwd=ROOT, env=environment, check=True)
-    assert output.read_text() == f"python={python}\n"
-    (setup,) = (step for step in steps if step.get("uses", "").startswith("actions/setup-python@"))
-    assert setup["with"] == {"python-version": "${{ steps.image.outputs.python }}"}
-    assert steps.index(read) < steps.index(setup)
+    environment = {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "pull_request"}
+    assert run_step(step, tmp_path, RUNNER_TEMP=str(tmp_path), **environment) == 0
+    assert output.read_text() == f"studio={str(needed).lower()}\n"
+
+
+def test_a_push_of_several_commits_is_checked_for_all_of_them(tmp_path: Path) -> None:
+    (step,) = (s for s in workflow("studio.yml")["jobs"]["changes"]["steps"] if "run" in s)
+    assert "github.event.before" in step["env"]["BEFORE"]
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
+    commits = []
+    for changed in ("README.md", "studio/src/App.tsx", "docs/index.md"):
+        (tmp_path / changed).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / changed).write_text("x")
+        subprocess.run([*git, "add", "."], cwd=tmp_path, check=True)
+        subprocess.run([*git, "commit", "-qm", changed], cwd=tmp_path, check=True)
+        commits.append(
+            subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+            ).stdout.strip()
+        )
+    output = tmp_path / "output"
+    environment = {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "push"}
+    # the last commit alone changes nothing of Studio's; the one before it does
+    assert run_step(step, tmp_path, RUNNER_TEMP=str(tmp_path), BEFORE="", **environment) == 0
+    assert output.read_text() == "studio=false\n"
+    output.unlink()
+    assert (
+        run_step(step, tmp_path, RUNNER_TEMP=str(tmp_path), BEFORE=commits[0], **environment) == 0
+    )
+    assert output.read_text() == "studio=true\n"
+
+
+@pytest.mark.parametrize(
+    ("needed", "ended", "passes"),
+    [
+        ("true", {}, True),
+        ("false", {"build": "skipped", "container": "skipped"}, True),
+        ("true", {"build": "failure"}, False),
+        ("true", {"build": "cancelled"}, False),
+        ("true", {"container": "skipped"}, False),
+        ("false", {"build": "skipped", "container": "failure"}, False),
+        ("", {"changes": "failure"}, False),
+        ("true", {"changes": "cancelled"}, False),
+    ],
+)
+def test_the_required_check_passes_only_if_every_job_did_or_none_was_needed(
+    tmp_path: Path, needed: str, ended: dict[str, str], passes: bool
+) -> None:
+    jobs = workflow("studio.yml")["jobs"]
+    required = jobs["studio"]
+    others = set(jobs) - {"studio"}
+    assert required["if"] == "always()" and set(required["needs"]) == others
+    (step,) = required["steps"]
+    # each job by its name: the order GitHub lists the results of several in is not documented
+    given = {"NEEDED": "${{ needs.changes.outputs.studio }}"}
+    given |= {job.upper(): f"${{{{ needs.{job}.result }}}}" for job in others}
+    assert step["env"] == given
+    results = {job.upper(): ended.get(job, "success") for job in others}
+    assert (run_step(step, tmp_path, NEEDED=needed, **results) == 0) is passes
 
 
 def test_the_deployment_runs_the_exact_image_built_and_only_once_provisioned() -> None:
@@ -94,6 +241,7 @@ def test_the_deployment_runs_the_exact_image_built_and_only_once_provisioned() -
     assert deploy["env"] == {"IMAGE": IMAGE, "NAMESPACE": NAMESPACE}
     on = deploy[True]  # YAML reads the key "on" as true
     assert set(on) == {"push", "workflow_dispatch"} and on["push"]["branches"] == ["main"]
+    assert "studio/**" in on["push"]["paths"] and "openshift/**" in on["push"]["paths"]
     image, job = deploy["jobs"]["image"], deploy["jobs"]["deploy"]
     assert image["permissions"] == {"contents": "read", "packages": "write"}
     assert "permissions" not in job and deploy["permissions"] == {"contents": "read"}

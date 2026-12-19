@@ -7,8 +7,8 @@ units and uncertainties on hover; :func:`history_figure` draws an objective in t
 trials were proposed; :func:`parallel_figure`, :func:`slice_figure`, :func:`rank_figure` and
 :func:`edf_figure` how its parameters act on its objectives. Nothing here interprets the study
 again: feasibility and the front are the study's own. It uses Plotly (``pip install
-'k4opt[plot]'``), no optimizer's plotting, and works the same in a notebook and in the
-dashboard.
+'k4opt[plot]'``), no optimizer's plotting, and works the same in a notebook and in
+k4Opt Studio.
 
 How a candidate is evaluated is its task graph (:func:`task_graph`), read from the problem's plan:
 what each parameter sets, each sample's stages, what each evaluation reads, and the evaluations the

@@ -8,7 +8,7 @@
   </a>
   <br><br>
   <b>Detector optimization studies on the Key4hep software stack</b><br>
-  📖 <a href="https://key4hep.github.io/k4Opt/">Read the docs</a> &nbsp;·&nbsp; 👉 <a href="https://k4opt-dashboard.app.cern.ch/">Open the dashboard</a> &nbsp;·&nbsp; 🧩 <a href="https://key4hep.github.io/k4Opt/hub/">Browse k4OptHub</a>
+  📖 <a href="https://key4hep.github.io/k4Opt/">Read the docs</a> &nbsp;·&nbsp; 👉 <a href="https://k4opt-dashboard.app.cern.ch/">Open k4Opt Studio</a> &nbsp;·&nbsp; 🧩 <a href="https://key4hep.github.io/k4Opt/hub/">Browse k4OptHub</a>
 </p>
 
 <br>

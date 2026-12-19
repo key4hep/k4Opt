@@ -1,0 +1,200 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  fetchCatalog,
+  fetchStudy,
+  linkTo,
+  namesOf,
+  readCatalog,
+  readLink,
+} from "../src/publication";
+import catalog from "./catalog.json";
+
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
+type Any = any;
+const bytes = readFileSync(new URL("./fixtures/quickstart.json", import.meta.url));
+const ID = "c0d5f75f-99ce-40cc-8321-865439728624";
+const SHA256 = createHash("sha256").update(bytes).digest("hex");
+const SNAPSHOT = SHA256.slice(0, 16);
+
+afterEach(() => void vi.unstubAllGlobals());
+const answer = (body: BodyInit | null, init?: ResponseInit) => {
+  const asked = vi.fn(async (_path: string, _how: RequestInit) => new Response(body, init));
+  vi.stubGlobal("fetch", asked);
+  return asked;
+};
+
+describe("the catalog k4opt writes", () => {
+  it("lists the studies, the last published first, by name, detector and snapshot", () => {
+    const entries = readCatalog(catalog);
+    expect(entries.map((entry) => entry.name.replace(/-[0-9a-f]+$/, ""))).toEqual([
+      "trade",
+      "quickstart",
+    ]);
+    expect(entries[1]).toEqual({
+      id: ID,
+      name: "quickstart-c0d5f75f",
+      detector: "CLD_o2_v09",
+      trials: 2,
+      published: "2026-12-01T12:00:00+00:00",
+      snapshot: SNAPSHOT,
+      sha256: SHA256,
+    });
+  });
+
+  it.each([
+    ["of another format", (c: Any) => Object.assign(c, { format: "k4opt.catalog/2" }), /format/],
+    ["without studies", (c: Any) => Object.assign(c, { studies: null }), /not a list/],
+    ["with a path for an id", (c: Any) => Object.assign(c.studies[0], { id: "../x" }), /by no id/],
+    [
+      "with another path for a digest",
+      (c: Any) => Object.assign(c.studies[0].snapshot, { sha256: "../../x" }),
+      /by no id or digest/,
+    ],
+  ])("is refused %s", (_, change, message) => {
+    const changed = structuredClone(catalog);
+    change(changed);
+    expect(() => readCatalog(changed)).toThrow(message);
+  });
+
+  it("says so when it cannot be reached", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+    await expect(fetchCatalog()).rejects.toThrow("cannot be reached just now");
+    answer("gateway", { status: 502 });
+    await expect(fetchCatalog()).rejects.toThrow("cannot be reached just now");
+    answer("<html>");
+    await expect(fetchCatalog()).rejects.toThrow("is not JSON");
+  });
+});
+
+describe("a published study", () => {
+  it("is asked for by its names alone, and opened once its checksum holds", async () => {
+    const asked = answer(bytes);
+    expect((await fetchStudy({ id: ID, snapshot: SNAPSHOT })).name).toBe("quickstart-c0d5f75f");
+    expect(asked).toHaveBeenCalledWith(`data/studies/${ID}/snapshots/${SNAPSHOT}.json`, {
+      credentials: "omit",
+      redirect: "error",
+    });
+  });
+
+  it("is refused when a byte of it changed, or it is another study's", async () => {
+    answer(Buffer.from(bytes.toString().replace("5.1", "5.2")));
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("checksum differs");
+    answer(bytes);
+    const other = ID.replace("c0d5", "c0d6");
+    await expect(fetchStudy({ id: other, snapshot: SNAPSHOT })).rejects.toThrow("another study");
+    answer(bytes);
+    const digest = `${SNAPSHOT}${"0".repeat(48)}`; // the catalog's, the same but after its name
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT }, digest)).rejects.toThrow("checksum");
+    expect((await fetchStudy({ id: ID, snapshot: SNAPSHOT }, SHA256)).id).toBe(ID);
+    answer(null, { status: 404 });
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("no such study");
+  });
+});
+
+describe("a study larger than Studio opens", () => {
+  const MB = new Uint8Array(1024 ** 2);
+  /** A body of `size` MB that is made as it is read, and how much of it was. */
+  const endless = (size: number) => {
+    const made = { MB: 0 };
+    const body = new ReadableStream({
+      pull(controller) {
+        if (made.MB === size) return controller.close();
+        made.MB += 1;
+        controller.enqueue(MB);
+      },
+    });
+    return { body, made };
+  };
+
+  it.each([
+    ["says nothing of its size", undefined],
+    ["tells that of its compressed form", { "Content-Length": "1000" }],
+  ])("is given up as it comes, where the server %s", async (_, headers) => {
+    const { body, made } = endless(500);
+    answer(body, { headers });
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow(
+      "larger than the 50 MB",
+    );
+    expect(made.MB).toBeLessThan(60); // the rest was never asked for
+  });
+
+  it("is not even begun where the server says so", async () => {
+    const { body, made } = endless(500);
+    answer(body, { headers: { "Content-Length": String(51 * 1024 ** 2) } });
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow(
+      "larger than the 50 MB",
+    );
+    expect(made.MB).toBeLessThan(3);
+  });
+
+  it("is broken off when it is given up", async () => {
+    const made = { MB: 0 };
+    // as a browser does: the body of an answer stops with its request
+    const asked = vi.fn(async (_path: string, how: RequestInit) => {
+      const body = new ReadableStream({
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 2)); // as a network brings it
+          if (how.signal?.aborted) return controller.error(new DOMException("", "AbortError"));
+          made.MB += 1;
+          controller.enqueue(MB);
+        },
+      });
+      return new Response(body);
+    });
+    vi.stubGlobal("fetch", asked);
+    const given = new AbortController();
+    const reading = fetchStudy({ id: ID, snapshot: SNAPSHOT }, SNAPSHOT, given.signal);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    given.abort();
+    await expect(reading).rejects.toThrow();
+    expect(asked.mock.calls[0]?.[1].signal).toBe(given.signal);
+    expect(made.MB).toBeLessThan(20);
+  });
+
+  it("is told from one that breaks off", async () => {
+    answer(
+      new ReadableStream({
+        pull: (controller) => controller.error(new TypeError("connection lost")),
+      }),
+    );
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("cannot be reached");
+  });
+});
+
+it("tells runs of one study apart in a list, and calls the others by their names", () => {
+  const entries = readCatalog(catalog);
+  const [trade, quick] = entries;
+  if (!trade || !quick) throw new Error("two studies");
+  const again = {
+    ...quick,
+    id: quick.id.replace("c0d5f75f", "1234abcd"),
+    name: "quickstart-1234abcd",
+  };
+  expect([...namesOf([trade, quick, again]).values()]).toEqual([
+    "trade",
+    "quickstart · c0d5f75f",
+    "quickstart · 1234abcd",
+  ]);
+  expect([...namesOf(entries).values()]).toEqual(["trade", "quickstart"]);
+});
+
+describe("a link", () => {
+  it("names a study, its snapshot and a trial, and reads back", () => {
+    const link = { id: ID, snapshot: SNAPSHOT, trial: 12 };
+    expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&trial=12`);
+    expect(readLink(linkTo(link))).toEqual(link);
+    expect(readLink(linkTo({ ...link, trial: null }))).toEqual({ ...link, trial: null });
+    expect(readLink("")).toBeNull();
+  });
+
+  it.each([
+    `?study=${ID}`,
+    `?study=https://x.y/z&snapshot=${SNAPSHOT}`,
+    `?study=../../x&snapshot=${SNAPSHOT}`,
+    `?study=${ID}&snapshot=../x`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&trial=-1`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&trial=1e3`,
+  ])("is none of Studio's: %s", (search) => expect(readLink(search)).toBeUndefined());
+});

@@ -1,0 +1,11 @@
+# What k4opt draws its figures with where the Key4hep stack is not (the tests Studio is compared in),
+# every package pinned: k4opt's own dependencies and Plotly. Studio itself needs none of them.
+lxml==6.2.1
+markdown-it-py==4.4.0
+mdurl==0.1.2
+narwhals==2.31.0
+packaging==26.4
+plotly==7.2.0
+Pygments==2.21.0
+PyYAML==6.0.5
+rich==15.0.0

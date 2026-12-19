@@ -1436,10 +1436,7 @@ def test_an_earlier_approval_of_one_of_two_equal_inputs_covers_only_that_one(
 def test_a_build_published_with_options_in_part_is_not_all_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "dashboard"))
-    import tables
+    from k4opt.publication import rerun_missing
 
     results = load_results(fresh(tmp_path, monkeypatch))
     release = offer(results).release(code=True)
@@ -1452,7 +1449,7 @@ def test_a_build_published_with_options_in_part_is_not_all_there(
     entry = publish(results, tmp_path / "pub", release=replace(release, pieces=pieces))
     sheet = open_publication(tmp_path / "pub").software(entry)
     assert sheet is not None
-    assert "ddmarlinpandora build options" in tables.rerun_missing(sheet)
+    assert "ddmarlinpandora build options" in rerun_missing(sheet)
 
 
 def test_republishing_a_studys_json_form_keeps_its_sheet(

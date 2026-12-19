@@ -1,0 +1,8 @@
+# What the build does not need, and the local planning notes, which are nobody else's
+node_modules
+dist
+test-results
+playwright-report
+e2e
+tests
+*.md

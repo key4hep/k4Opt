@@ -139,5 +139,5 @@ nav:
       - Development: contributing/development.md
       - Architecture: contributing/architecture.md
       - Documentation: contributing/documentation.md
-      - Dashboard deployment: contributing/dashboard.md
+      - k4Opt Studio: contributing/studio.md
   - Roadmap: roadmap.md

@@ -1,0 +1,65 @@
+{
+ "format": "k4opt.catalog/1",
+ "studies": [
+  {
+   "id": "c0d5f75f-99ce-40cc-8321-865439728624",
+   "name": "quickstart-c0d5f75f",
+   "problem": "cld-ecal-granularity",
+   "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "key4hep": "LCG devkey-head, built Tue Dec 8 02:09:23 2026",
+   "created": "2026-12-09T00:33:53+00:00",
+   "published": "2026-12-01T12:00:00+00:00",
+   "trials": 2,
+   "outcomes": {
+    "feasible": 2,
+    "infeasible": 0,
+    "invalid": 0,
+    "failed": 0,
+    "rejected": 0,
+    "malformed": 0,
+    "unscored": 0,
+    "error": 0,
+    "running": 0
+   },
+   "parameters": 1,
+   "objectives": 2,
+   "constraints": 0,
+   "snapshot": {
+    "path": "studies/c0d5f75f-99ce-40cc-8321-865439728624/snapshots/5be3a0db18650e81.json",
+    "sha256": "5be3a0db18650e81d6ebc633c58db1a3b94c6995327325743a639bb396ddda80",
+    "bytes": 12985
+   },
+   "software": null
+  },
+  {
+   "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
+   "name": "trade-d174480d",
+   "problem": "trade",
+   "geometry": "compact/det_v1/det_v1.xml",
+   "key4hep": "LCG devkey-head, built Sat Nov 7 04:17:32 2026",
+   "created": "2026-12-19T18:21:10+00:00",
+   "published": "2026-12-02T12:00:00+00:00",
+   "trials": 8,
+   "outcomes": {
+    "feasible": 4,
+    "infeasible": 2,
+    "invalid": 1,
+    "failed": 1,
+    "rejected": 0,
+    "malformed": 0,
+    "unscored": 0,
+    "error": 0,
+    "running": 0
+   },
+   "parameters": 1,
+   "objectives": 2,
+   "constraints": 1,
+   "snapshot": {
+    "path": "studies/d174480d-c1af-467f-ae1c-70917b5b9262/snapshots/ede7d77072fc9ce8.json",
+    "sha256": "ede7d77072fc9ce88d2ad37e7134dfa0539698be60c088ba895c966e6152a098",
+    "bytes": 24952
+   },
+   "software": null
+  }
+ ]
+}

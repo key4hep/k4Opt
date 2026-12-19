@@ -9,7 +9,7 @@ the framework, and small, self-contained examples that demonstrate it.
 - [Development](development.md): set up, test, and open a pull request.
 - [Architecture](architecture.md): how k4opt is organized, and the decisions behind it.
 - [Documentation](documentation.md): how these pages are written, built and checked.
-- [Dashboard deployment](dashboard.md): the dashboard's container and its deployment.
+- [k4Opt Studio](studio.md): the web interface, its container and its deployment.
 
 Report problems and propose features in the
 [issue tracker](https://github.com/key4hep/k4Opt/issues).

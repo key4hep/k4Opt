@@ -43,7 +43,7 @@ for trial in study.trials:
 files nor the Key4hep stack. `StudyResults.to_dict()` is the JSON export.
 
 `trade_offs(study, reference, rules)` compares every trial with the trial numbered `reference`
-under rules you state (`Rule`), as the dashboard's trade-off view does.
+under rules you state (`Rule`).
 
 ## Figures
 
@@ -79,4 +79,5 @@ of a level below has an `id` of its own.
 | `k4opt.problem.load_problem(path)` | Read a problem and resolve its geometry targets against `$K4GEO`. |
 | `k4opt.record.CheckedRecord.from_summary(path)` | Read one `summary.json`, checked. |
 | `k4opt.publication.open_publication(dir_or_url)` | Read a publication: its catalog and studies. |
+| `k4opt.publication.rerun_steps(sheet)`, `rerun_missing(sheet)` | What a rerun of a published study takes, and what of it is not published. |
 | `k4opt.evaluation.load_evaluator("FILE.py:Class")` | Load an evaluator class. |

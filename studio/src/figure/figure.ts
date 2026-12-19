@@ -1,0 +1,181 @@
+// A drawn figure (draw.ts) as Plotly shows it on the page, with the selected trial marked, and as an
+// image that stands alone.
+
+import { type TrialRef, trialRef } from "../results/read";
+import { type Attributes, escaped, type Figure } from "./draw";
+
+export type Theme = "light" | "dark";
+type Color = (name: string) => string;
+
+/** The trials a trace draws, point by point; none of a line, which draws no trial. */
+function trialsOf(trace: Attributes): (TrialRef | null)[] {
+  return Array.isArray(trace.customdata) ? trace.customdata.map(trialRef) : [];
+}
+
+/** Where `selected` is drawn: the place of its trace and of its point in it. */
+export function pointOf(
+  data: Attributes[],
+  selected: TrialRef | null,
+): { curveNumber: number; pointNumber: number } | null {
+  if (selected === null) return null;
+  for (const [curveNumber, trace] of data.entries()) {
+    const pointNumber = trialsOf(trace).findIndex(
+      (ref) => ref?.[0] === selected[0] && ref[1] === selected[1],
+    );
+    if (pointNumber >= 0) return { curveNumber, pointNumber };
+  }
+  return null;
+}
+
+/** `data` and the mark of `selected` once more on top, outlined. It is no larger than the mark under
+ * it, so that the axes, whose range depends on every mark, stay where they are. */
+export function withSelection(
+  data: Attributes[],
+  selected: TrialRef | null,
+  outline: string,
+): Attributes[] {
+  const point = pointOf(data, selected);
+  const trace = point && data[point.curveNumber];
+  if (!point || !trace) return data;
+  const at = (values: unknown) => [(values as unknown[])[point.pointNumber]];
+  const marker = trace.marker as Attributes;
+  const isOpen = String(marker.symbol).endsWith("-open"); // drawn in its color alone
+  const shaded = Array.isArray(marker.color) ? at(marker.color) : marker.color;
+  return [
+    ...data,
+    {
+      type: "scatter",
+      mode: "markers",
+      uid: "selected",
+      x: at(trace.x),
+      y: at(trace.y),
+      marker: {
+        ...marker,
+        color: isOpen ? outline : shaded,
+        line: { width: 3, color: outline },
+      },
+      hoverinfo: "skip", // the mark under it answers
+      showlegend: false,
+    },
+  ];
+}
+
+/** The colors of the page, by the names of its style sheet (styles/tokens.css). */
+export function pageColors(): Color {
+  const style = getComputedStyle(document.documentElement);
+  return (name) => style.getPropertyValue(`--${name}`).trim();
+}
+
+function axisOf(color: Color): Attributes {
+  return {
+    gridcolor: color("grid"),
+    linecolor: color("border-strong"),
+    zeroline: false,
+    ticks: "outside",
+    ticklen: 5,
+    tickcolor: "transparent",
+    tickfont: { color: color("muted"), size: 12 },
+    automargin: true,
+  };
+}
+
+/** What the figure on the page and its image have in common. */
+function shared(figure: Figure, color: Color): Attributes {
+  const ramp = [1, 2, 3, 4, 5, 6].map((step) => color(`ramp-${step}`));
+  return {
+    paper_bgcolor: color("surface"),
+    plot_bgcolor: color("surface"),
+    font: { family: color("font"), color: color("text"), size: 13 },
+    ...(figure.titles.color !== null && {
+      coloraxis: {
+        colorscale: ramp.map((step, index) => [index / (ramp.length - 1), step]),
+        colorbar: {
+          title: { text: escaped(figure.titles.color), side: "right" },
+          thickness: 10,
+          outlinewidth: 0,
+          tickfont: { color: color("muted"), size: 12 },
+        },
+      },
+    }),
+  };
+}
+
+/** The layout of `figure` on the page, which names the axes and the trials beside the plot. Plotly
+ * keeps the zoom as long as `revision` stays the same. */
+export function layoutOf(
+  figure: Figure,
+  { color, dragmode, revision }: { color: Color; dragmode: string; revision: string },
+): Attributes {
+  const axis = {
+    ...axisOf(color),
+    // the values of the point under the pointer, read off both axes
+    showspikes: true,
+    spikemode: "toaxis",
+    spikesnap: "hovered data",
+    spikethickness: 1,
+    spikedash: "dot",
+    spikecolor: color("muted"),
+  };
+  return {
+    ...shared(figure, color),
+    xaxis: { ...axis, showgrid: false, showline: true, ...figure.axes.x },
+    yaxis: { ...axis, ...figure.axes.y },
+    showlegend: false,
+    autosize: true,
+    dragmode,
+    uirevision: revision,
+    margin: { l: 16, r: 20, t: 10, b: 28 },
+    hovermode: "closest",
+    hoverdistance: 24,
+    hoverlabel: {
+      bgcolor: color("raised"),
+      bordercolor: color("border-strong"),
+      font: { family: color("font"), color: color("text"), size: 13 },
+      align: "left",
+    },
+  };
+}
+
+/** The layout of `figure` as an image, which says itself what its axes and marks are. */
+export function imageLayoutOf(figure: Figure, color: Color): Attributes {
+  const axis = { ...axisOf(color), showline: true };
+  const title = (text: string) => ({ text: escaped(text), standoff: 12 });
+  return {
+    ...shared(figure, color),
+    xaxis: { ...axis, showgrid: false, title: title(figure.titles.x), ...figure.axes.x },
+    yaxis: { ...axis, title: title(figure.titles.y), ...figure.axes.y },
+    legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom" },
+    showlegend: true,
+    margin: { l: 70, r: 30, t: 50, b: 70 + 16 * figure.notes.length },
+    annotations: figure.notes.map((note, line) => ({
+      text: escaped(note),
+      xref: "paper",
+      yref: "paper",
+      x: 0,
+      y: 0,
+      yshift: -58 - 16 * line,
+      xanchor: "left",
+      yanchor: "top",
+      showarrow: false,
+      font: { size: 12, color: color("muted") },
+    })),
+  };
+}
+
+/** The hover texts of `data` with room at their sides, which Plotly leaves none. */
+export function withRoom(data: Attributes[]): Attributes[] {
+  const room = "\u00a0\u00a0";
+  return data.map((trace) =>
+    Array.isArray(trace.hovertext)
+      ? {
+          ...trace,
+          hovertext: trace.hovertext.map((text: string) =>
+            text
+              .split("<br>")
+              .map((line) => room + line + room)
+              .join("<br>"),
+          ),
+        }
+      : trace,
+  );
+}

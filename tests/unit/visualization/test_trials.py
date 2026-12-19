@@ -272,8 +272,7 @@ assert not [m for m, held in sys.modules.items() if m.startswith("optuna") and h
 
 
 def without_template(figure: str) -> dict[str, Any]:
-    """A figure's data and layout, without the template a process makes the default (Streamlit
-    sets its own when it is imported)."""
+    """A figure's data and layout, without the template a process makes the default."""
     data: dict[str, Any] = json.loads(figure)
     data["layout"].pop("template", None)
     return data
@@ -527,3 +526,13 @@ def test_the_notes_keep_their_distance_from_the_axis_however_tall_the_figure_is(
     (note,) = figure.layout.annotations
     assert (note.yref, note.y, note.yanchor) == ("paper", 0, "top")  # from the axis, in pixels
     assert -figure.layout.margin.b < note.yshift < 0
+
+
+def test_choices_that_round_alike_are_told_apart_on_hover() -> None:
+    parameter = {"type": "categorical", "choices": [10001, 10002]}
+    study = study_of(("minimize",), [("feasible", [1.0]), ("feasible", [2.0])], parameter=parameter)
+    hovers = [text for t in trials_figure(study).data for text in t.hovertext or ()]
+    assert sorted(line for text in hovers for line in text.split("<br>") if RADIUS in line) == [
+        f"{RADIUS} = 10001",
+        f"{RADIUS} = 10002",
+    ]

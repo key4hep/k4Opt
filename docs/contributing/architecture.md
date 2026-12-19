@@ -27,8 +27,8 @@ geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, pr
 
 Shared modules at the top level (`errors`, `yamlio`, `xmlio`, `jsonio`, `hashing`, `revision`,
 `program`, `terminal`) serve all components. A component uses another only through its public API
-or its non-underscore modules. The dashboard (`dashboard/`) is not a component: it reads
-publications like any user.
+or its non-underscore modules. [k4Opt Studio](studio.md) (`studio/`) is not a component:
+it shows what they export.
 
 ## Design decisions
 
@@ -47,7 +47,7 @@ with `--reuse`. Reuse can never change a result, only the time it takes.
 
 **Records are the truth.** Every candidate's `summary.json` is read back from disk and checked
 before a study keeps it; a study's ledger (`trials.jsonl`) names each record by its hash.
-Everything that reads a study back (`k4opt study`, publication, the dashboard, a strategy's
+Everything that reads a study back (`k4opt study`, publication, the figures, a strategy's
 feedback) reads these records, never memory of the run.
 
 **Resume only what is identical.** A study resumes only with the same problem, study, code, input

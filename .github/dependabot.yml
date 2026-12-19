@@ -4,9 +4,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # the dashboard's requirements are updated by their own entry below, not twice
+    # Studio's requirements are updated by their own entry below, not twice
     exclude-paths:
-      - "dashboard/**"
+      - "studio/**"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -16,14 +16,18 @@ updates:
     schedule:
       interval: "weekly"
   - package-ecosystem: "pip"
-    directory: "/dashboard"
+    directory: "/studio"
     schedule:
       interval: "weekly"
-    ignore:
-      # Streamlit (1.66.1) requires watchdog<7; drop this once a release allows it
-      - dependency-name: "watchdog"
-        versions: [">=7"]
   - package-ecosystem: "docker"
-    directory: "/dashboard"
+    directory: "/studio"
     schedule:
       interval: "weekly"
+  - package-ecosystem: "npm"
+    directory: "/studio"
+    schedule:
+      interval: "monthly"
+    groups:  # one pull request, which Studio's checks run on once
+      studio:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

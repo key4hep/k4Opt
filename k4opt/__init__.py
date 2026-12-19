@@ -16,7 +16,7 @@ own public API, errors and command group:
   read publications from a directory or over HTTP(S).
 * :mod:`k4opt.visualization` - Plotly figures of a study's results.
 
-The Streamlit dashboard of published studies lives outside the package, in ``dashboard/``.
+k4Opt Studio, which shows studies in a browser, lives outside the package, in ``studio/``.
 
 Shared pieces live at the top level: :mod:`k4opt.errors`, the helpers :mod:`k4opt.frozen`,
 :mod:`k4opt.yamlio`, :mod:`k4opt.jsonio` and :mod:`k4opt.revision`, and the ``k4opt`` command

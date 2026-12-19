@@ -1,5 +1,5 @@
 """What the parameters, samples, objectives and constraints of a problem are called, wherever they
-are shown to a person (a study's outline, the figures, the dashboard): the ``title`` the problem
+are shown to a person (a study's outline, the figures, k4Opt Studio): the ``title`` the problem
 gives one, its name otherwise, and never two of a kind alike.
 
 A parameter or a sample is called by its title, or its name; two parameters (or two samples)

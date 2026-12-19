@@ -1,7 +1,7 @@
 """Internal: what a study will do, as a picture in the terminal, before anything of it runs.
 
 ``k4opt explain`` prints it, and ``k4opt optimize`` when a new study starts. It follows from the
-study alone (:class:`~k4opt.optimization._spec.StudySpec`) and draws what the dashboard draws
+study alone (:class:`~k4opt.optimization._spec.StudySpec`) and draws what the figures draw
 (:func:`~k4opt.optimization.graph.study_graph`), top to bottom::
 
     cld-pi0-nested · problem cld-pi0 ─────────────────────────────────────────────
@@ -63,7 +63,7 @@ from k4opt.problem.plan import Kind, TaskId, judged_plan
 from k4opt.problem.statistics import Statistics, counted, described_events
 from k4opt.terminal import printable, width
 
-# the colors of the dashboard's graph, as a terminal has them
+# the colors of the graph's figure, as a terminal has them
 PARAMETER, SAMPLE, EVALUATOR, MEASURED = "blue", "magenta", "cyan", "dark_orange"
 UP, DOWN, HEADING, QUIET = "green", "red", "bold", "dim"
 GUIDE = 4  # columns a level of a tree takes (``├── ``)

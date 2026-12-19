@@ -1,0 +1,474 @@
+{
+  "format": "k4opt.study-results/1",
+  "study": {
+    "schema": "k4opt.study/1",
+    "id": "c0d5f75f-99ce-40cc-8321-865439728624",
+    "created": "2026-12-09T00:33:53+00:00",
+    "identity": "2be9f8ff9be2cbfc8786fc4cf51bed8f2d00ae7542e7268342204b480c55012e",
+    "name": "quickstart-c0d5f75f",
+    "problem": {
+      "definition": {
+        "schema_version": "k4opt.problem/v1alpha1",
+        "name": "cld-ecal-granularity",
+        "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+        "parameters": {
+          "ecal_cell_size": {
+            "title": "ECAL cell size",
+            "type": "continuous",
+            "unit": "mm",
+            "default": "geometry",
+            "targets": {
+              "geometry": "ECal_cell_size"
+            }
+          }
+        },
+        "samples": {
+          "gamma_10gev": {
+            "title": "10 GeV \u03b3",
+            "generation": {
+              "executor": "gun",
+              "particle": "gamma",
+              "energy": {
+                "value": 10,
+                "unit": "GeV"
+              },
+              "direction": {
+                "distribution": "uniform",
+                "theta": [
+                  80,
+                  100
+                ],
+                "phi": [
+                  0,
+                  360
+                ],
+                "unit": "deg"
+              }
+            },
+            "simulation": {
+              "executor": "ddsim",
+              "physics.list": "FTFP_BERT"
+            }
+          }
+        },
+        "evaluators": {
+          "calo.photon": {
+            "stage": "simulation",
+            "samples": [
+              "gamma_10gev"
+            ],
+            "collections": {
+              "hits": "ECalBarrelCollection"
+            },
+            "settings": {
+              "threshold": {
+                "value": 70,
+                "unit": "keV"
+              }
+            }
+          }
+        }
+      }
+    },
+    "statistics": {
+      "seed": 1,
+      "events": {
+        "gamma_10gev": 50
+      }
+    },
+    "inputs": {},
+    "implementations": {
+      "calo.photon": {
+        "name": "calo.photon",
+        "version": "1",
+        "class": "CaloPhoton",
+        "stage": "simulation",
+        "metrics": [
+          {
+            "stage": "simulation",
+            "metric": "ecal_barrel.angular_residual",
+            "unit": "mrad"
+          },
+          {
+            "stage": "simulation",
+            "metric": "ecal_barrel.fired_cells",
+            "unit": "1"
+          }
+        ],
+        "artifacts": null,
+        "roles": null,
+        "source": {
+          "bytes": 5169,
+          "sha256": "a43a0ffbc70bf1a8aeb26601870e795ee39ba29aee257d0da17e6907909a0bb8",
+          "helpers": {},
+          "executed": true,
+          "revision": {
+            "commit": "c77e0d244a3392734ba50d43e1c31b9312ccce8e",
+            "dirty": false
+          }
+        }
+      }
+    },
+    "geometry": {
+      "compact": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+      "fingerprint": "333bd96808bcd6c0509f4380e1b2e73c12db6f2c958b7253c3d6bf03e327bca4",
+      "targets": [
+        {
+          "parameter": "ecal_cell_size",
+          "target": "constants.ECal_cell_size",
+          "file": "FCCee/CLD/compact/CLD_o2_v09/ECalBarrel_o2_v01_03.xml",
+          "locator": "/lccdd/define/constant",
+          "attribute": "value",
+          "value": "5.1*mm"
+        }
+      ],
+      "externals": {
+        "${DD4hepINSTALL}/DDDetectors/compact/detector_types.xml": {
+          "sha256": "e54242c3ee38e06a6bd85c16d7a31105d6ee659b44c4e821408a5154bfa27bff",
+          "files": {}
+        }
+      }
+    },
+    "programs": {
+      "ddsim": {
+        "bytes": 707,
+        "sha256": "2e5baf2f6918f1b4cefc7805a43e86fafe380e663893db7a65223ea18399b96f",
+        "interpreter": {
+          "bytes": 19104,
+          "sha256": "152336c2e9b74b5a8955441bdce11d0af7268954471f8d89a6ac8c1f220bfbcc"
+        }
+      }
+    },
+    "software": {
+      "id": "8444e4d34e4d66f3fd62b987d8efd3d27864d214ca65049e0d1c0eca82b0dfaf",
+      "build": {
+        "kind": "lcg",
+        "release": "devkey-head",
+        "platform": "x86_64-el9-gcc16-opt",
+        "built": "Tue Dec  8 02:09:23 2026",
+        "digests": {
+          "setup": "dc9842a04ac6959d9cc15f096546de8d1d4ceda61819f64fbf0f3335de3573f4",
+          "LCG_externals": "40b2e3f23e07e443493227f905b207f7459029e04968db51f9c9c446e7337741",
+          "LCG_contrib": "c75c62e350730d6f460884821582e3504b8177b38bebb16ba397ad8774b0ffc6"
+        }
+      },
+      "system": {
+        "os": "rhel 9",
+        "glibc": "2.34",
+        "architecture": "x86_64"
+      }
+    },
+    "k4opt": {
+      "version": "0.1.0",
+      "sha256": "ee64e39ea893882c4c63f1773e57c203310f81a5f9172f46928e2b0c8fc09be0",
+      "git": {
+        "commit": "c77e0d244a3392734ba50d43e1c31b9312ccce8e",
+        "dirty": false
+      }
+    },
+    "scope": {
+      "level": 0,
+      "searched": [
+        "ecal_cell_size"
+      ],
+      "fixed": {},
+      "replicate": 0,
+      "parent": null,
+      "path": []
+    },
+    "optimization": {
+      "fixed": {},
+      "objectives": [
+        {
+          "sample": "gamma_10gev",
+          "evaluator": "calo.photon",
+          "title": "Angular residual",
+          "stage": "simulation",
+          "metric": "ecal_barrel.angular_residual",
+          "direction": "minimize"
+        },
+        {
+          "sample": "gamma_10gev",
+          "evaluator": "calo.photon",
+          "title": "Fired cells",
+          "stage": "simulation",
+          "metric": "ecal_barrel.fired_cells",
+          "direction": "minimize"
+        }
+      ],
+      "constraints": [],
+      "parameters": {
+        "ecal_cell_size": {
+          "values": [
+            5.1,
+            20.0
+          ]
+        }
+      },
+      "strategy": {
+        "name": "grid",
+        "inherited": false
+      }
+    },
+    "sources": [
+      {
+        "role": "study",
+        "name": "studies/quickstart.yaml",
+        "bytes": 733,
+        "sha256": "7984d553404a820eebe86ae27486da1c99eb394eb1ae0dace62c7b946330e623"
+      },
+      {
+        "role": "problem",
+        "name": "problems/cld-ecal-granularity.yaml",
+        "bytes": 2041,
+        "sha256": "fbf9e1e68544402e1d2d7a8a3f50b1ec0e570841834d7b3e06a243d1262e66dd"
+      }
+    ],
+    "strategy": {
+      "name": "grid",
+      "values": {
+        "ecal_cell_size": [
+          5.1,
+          20.0
+        ]
+      },
+      "points": 2
+    }
+  },
+  "outcomes": {
+    "feasible": 2,
+    "infeasible": 0,
+    "invalid": 0,
+    "failed": 0,
+    "rejected": 0,
+    "malformed": 0,
+    "unscored": 0,
+    "error": 0,
+    "running": 0
+  },
+  "exhausted": true,
+  "pareto": [
+    0,
+    1
+  ],
+  "trials": [
+    {
+      "number": 0,
+      "status": "valid",
+      "outcome": "feasible",
+      "recovered": false,
+      "candidate": {
+        "ecal_cell_size": 5.1
+      },
+      "assessment": {
+        "feasible": true,
+        "objectives": [
+          {
+            "evaluator": "calo.photon",
+            "sample": "gamma_10gev",
+            "stage": "simulation",
+            "metric": "ecal_barrel.angular_residual",
+            "direction": "minimize",
+            "value": 0.9504594229470124,
+            "unit": "mrad",
+            "uncertainty": 0.16720956598670694
+          },
+          {
+            "evaluator": "calo.photon",
+            "sample": "gamma_10gev",
+            "stage": "simulation",
+            "metric": "ecal_barrel.fired_cells",
+            "direction": "minimize",
+            "value": 333.219512195122,
+            "unit": "1",
+            "uncertainty": 2.72555928364901
+          }
+        ],
+        "limits": []
+      },
+      "elapsed_seconds": 166.87010152079165,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.06028316542506218,
+          "peak_memory_bytes": {
+            "process": 65916928,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "gamma_10gev/generation": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.00021178275346755981,
+          "peak_memory_bytes": {
+            "process": 65429504,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "gamma_10gev/simulation": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 161.61706984229386,
+          "peak_memory_bytes": {
+            "process": 826179584,
+            "program": 3174993920
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "gamma_10gev/calo.photon": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.6803968530148268,
+          "peak_memory_bytes": {
+            "process": 1026281472,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "simulation",
+              "metric": "ecal_barrel.angular_residual",
+              "value": 0.9504594229470124,
+              "unit": "mrad",
+              "uncertainty": 0.16720956598670694
+            },
+            {
+              "stage": "simulation",
+              "metric": "ecal_barrel.fired_cells",
+              "value": 333.219512195122,
+              "unit": "1",
+              "uncertainty": 2.72555928364901
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "12da63ae-f0f3-4078-885f-60e07159959d",
+        "sha256": "9a47c84ff39613a14dd9b9fcb0884744628997b0630079a23e5583c44d58c1f2"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": true
+    },
+    {
+      "number": 1,
+      "status": "valid",
+      "outcome": "feasible",
+      "recovered": false,
+      "candidate": {
+        "ecal_cell_size": 20.0
+      },
+      "assessment": {
+        "feasible": true,
+        "objectives": [
+          {
+            "evaluator": "calo.photon",
+            "sample": "gamma_10gev",
+            "stage": "simulation",
+            "metric": "ecal_barrel.angular_residual",
+            "direction": "minimize",
+            "value": 1.3923874445788944,
+            "unit": "mrad",
+            "uncertainty": 0.1843610874012286
+          },
+          {
+            "evaluator": "calo.photon",
+            "sample": "gamma_10gev",
+            "stage": "simulation",
+            "metric": "ecal_barrel.fired_cells",
+            "direction": "minimize",
+            "value": 154.8780487804878,
+            "unit": "1",
+            "uncertainty": 2.0387092766195622
+          }
+        ],
+        "limits": []
+      },
+      "elapsed_seconds": 180.27583025209606,
+      "message": null,
+      "tasks": {
+        "geometry": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.05996705964207649,
+          "peak_memory_bytes": {
+            "process": 68448256,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "gamma_10gev/generation": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 8.135288953781128e-05,
+          "peak_memory_bytes": {
+            "process": 65437696,
+            "program": null
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "gamma_10gev/simulation": {
+          "status": "done",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 165.12245141901076,
+          "peak_memory_bytes": {
+            "process": 827580416,
+            "program": 3190366208
+          },
+          "reused": false,
+          "measurements": []
+        },
+        "gamma_10gev/calo.photon": {
+          "status": "valid",
+          "required": true,
+          "message": null,
+          "elapsed_seconds": 0.6313423067331314,
+          "peak_memory_bytes": {
+            "process": 1026531328,
+            "program": null
+          },
+          "reused": false,
+          "measurements": [
+            {
+              "stage": "simulation",
+              "metric": "ecal_barrel.angular_residual",
+              "value": 1.3923874445788944,
+              "unit": "mrad",
+              "uncertainty": 0.1843610874012286
+            },
+            {
+              "stage": "simulation",
+              "metric": "ecal_barrel.fired_cells",
+              "value": 154.8780487804878,
+              "unit": "1",
+              "uncertainty": 2.0387092766195622
+            }
+          ]
+        }
+      },
+      "record": {
+        "id": "59dc5f8a-9314-4692-af78-2b6605d79528",
+        "sha256": "06b4140326a5a31c4e42494faf5ed9f9b65042822dc633ac7d930d6ed397d778"
+      },
+      "selected": null,
+      "inner": null,
+      "pareto": true
+    }
+  ]
+}
