@@ -39,9 +39,11 @@ def study_of(
     units: list[str] | None = None,
     constraint: float | None = None,
     parameter: dict[str, Any] | None = None,
+    uncertainties: list[list[float | None]] | None = None,
 ) -> StudyResults:
     """A study of objectives ``analysis/m0``, ``m1``, ... in these directions, each trial
-    ``(outcome, values)``; with ``constraint``, the limit ``m0 <= constraint``."""
+    ``(outcome, values)``, with the ``uncertainties`` of its values, if given; with
+    ``constraint``, the limit ``m0 <= constraint``."""
     objectives = [("analysis", f"m{i}", d) for i, d in enumerate(directions)]
     limits = (
         [] if constraint is None else [{"stage": "analysis", "metric": "m0", "max": constraint}]
@@ -58,7 +60,15 @@ def study_of(
             results.append(TrialResult(number, status, candidate, message=f"{outcome} here"))
             continue
         measured = tuple(
-            ObjectiveValue(EVALUATOR, "analysis", f"m{i}", d, v, (units or ["mm"] * 9)[number])
+            ObjectiveValue(
+                EVALUATOR,
+                "analysis",
+                f"m{i}",
+                d,
+                v,
+                (units or ["mm"] * 9)[number],
+                uncertainties[number][i] if uncertainties else None,
+            )
             for i, (d, v) in enumerate(zip(directions, values, strict=True))
         )
         bound = (
@@ -289,7 +299,8 @@ def test_the_feasible_trials_are_shaded_by_a_value_and_the_front_is_a_diamond() 
     infeasible = traces(shaded)["infeasible (a limit violated)"]
     assert infeasible.marker.coloraxis is None  # its own color: it is not to be compared
     assert shaded.layout.coloraxis.colorbar.title.text == RADIUS  # its title, no source line
-    assert traces(shaded)["Pareto front"].line.color == "#898781"  # the shade is the points'
+    # the shade is the points'
+    assert traces(shaded)["Pareto front"].line.color == "rgba(137, 135, 129, 0.4)"
     by_number = trials_figure(study, color=TRIAL, dark=True)
     assert list(traces(by_number)["feasible"].marker.color) == [2]
     assert by_number.layout.coloraxis.colorscale[0][1] == "#184f95"  # near the dark surface
@@ -407,3 +418,112 @@ def test_the_model_of_a_study_of_a_level_below_is_what_that_level_runs(
     assert graph["parameter:radius"].details == (f"fixed: {radius:.4g}",)  # no unit
     whole = {node.id for node in task_graph(top, stack=False).nodes}
     assert {"gamma/test.cell_count", "gamma/simulation"} <= whole
+
+
+def bars(trace: Any, axis: str) -> list[float | None] | None:
+    """The lengths of the error bars of ``trace`` along ``axis`` (``x`` or ``y``), ``None`` if it
+    draws none."""
+    drawn = trace[f"error_{axis}"].array
+    return None if drawn is None else list(drawn)
+
+
+def test_each_objective_has_its_own_uncertainty_as_its_error_bar() -> None:
+    study = study_of(
+        ("minimize", "minimize"),
+        [("feasible", [1, 9]), ("feasible", [9, 1])],
+        uncertainties=[[0.1, 0.9], [0.2, 0.8]],
+    )
+    m0, m1 = axis_choices(study)[:2]
+    front = traces(trials_figure(study))["on the Pareto front"]
+    assert (bars(front, "x"), bars(front, "y")) == ([0.1, 0.2], [0.9, 0.8])
+    assert front.error_x.type == front.error_y.type == "data"  # lengths, no percentages
+    assert front.error_x.symmetric is not False and front.error_x.arrayminus is None
+    turned = traces(trials_figure(study, m1, m0))["on the Pareto front"]
+    assert (bars(turned, "x"), bars(turned, "y")) == ([0.9, 0.8], [0.1, 0.2])
+
+
+def test_a_parameter_has_no_error_bars_on_either_axis() -> None:
+    study = study_of(
+        ("minimize",), [("feasible", [1]), ("feasible", [2])], uncertainties=[[3], [4]]
+    )
+    objective, parameter = axis_choices(study)
+    shown = traces(trials_figure(study))  # the objective against the parameter
+    assert bars(shown["on the Pareto front"], "x") is None
+    assert bars(shown["on the Pareto front"], "y") == [3] and bars(shown["feasible"], "y") == [4]
+    turned = traces(trials_figure(study, objective, parameter))["feasible"]
+    assert bars(turned, "x") == [4] and bars(turned, "y") is None
+
+
+def test_an_uncertainty_of_zero_is_recorded_and_a_missing_one_is_not() -> None:
+    import plotly.io as pio
+
+    study = study_of(
+        ("minimize", "minimize"),
+        [("feasible", [1, 9]), ("feasible", [5, 5]), ("feasible", [9, 1])],
+        uncertainties=[[0.5, None], [None, None], [0, None]],
+    )
+    figure = trials_figure(study)
+    for drawn in (figure, pio.from_json(figure.to_json())):  # as a page reads it, too
+        front = traces(drawn)["on the Pareto front"]
+        assert bars(front, "x") == [0.5, None, 0]
+        assert bars(front, "y") is None  # no trial recorded one: no error bars at all
+        # Plotly.js draws None as a bar of no length: only without caps does it leave no mark
+        assert front.error_x.width == 0
+    recorded, missing, zero = traces(figure)["on the Pareto front"].hovertext
+    assert "m0 = 1 ± 0.5 mm" in recorded
+    assert "m0 = 5 mm" in missing and "±" not in missing
+    assert "m0 = 9 ± 0 mm" in zero
+
+
+def test_only_highlighted_trials_and_the_reference_keep_their_error_bars() -> None:
+    study = study_of(
+        ("minimize", "minimize"),
+        [("feasible", [1, 9]), ("feasible", [5, 5]), ("feasible", [9, 1]), ("feasible", [9, 9])],
+        uncertainties=[[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]],
+    )
+    shown = traces(trials_figure(study, highlight=[2], reference=0))
+    front = shown["on the Pareto front"]
+    assert numbers(front) == [0, 1, 2]
+    assert (bars(front, "x"), bars(front, "y")) == ([0.1, None, 0.5], [0.2, None, 0.6])
+    assert bars(shown["feasible"], "x") is None and bars(shown["feasible"], "y") is None
+    ring = shown["reference: trial 0"]  # around the mark, which has the bars
+    assert bars(ring, "x") is None and bars(ring, "y") is None
+
+
+@pytest.mark.parametrize("options", [{}, {"color": TRIAL}, {"dark": True}])
+def test_every_error_bar_is_on_the_trial_its_point_names(options: dict[str, Any]) -> None:
+    # every group in the study's order turn by turn, the front not in the order of its line
+    trials = [
+        ("feasible", [9, 1]),
+        ("infeasible", [20, 2]),
+        ("feasible", [9, 9]),
+        ("failed", None),
+        ("feasible", [1, 9]),
+        ("infeasible", [30, 3]),
+        ("feasible", [8, 8]),
+        ("feasible", [4, 4]),
+    ]
+    recorded = [[0.1 * n if n != 4 else None, 0.01 * n if n != 5 else 0] for n in range(8)]
+    study = study_of(("minimize", "minimize"), trials, constraint=10, uncertainties=recorded)
+    figure = trials_figure(study, **options)
+    marks = [trace for trace in figure.data if trace.customdata is not None]
+    assert [numbers(trace) for trace in marks] == [[0, 4, 7], [2, 6], [1, 5]]
+    for trace in marks:
+        points = zip(
+            trace.customdata, trace.x, trace.y, bars(trace, "x"), bars(trace, "y"), strict=True
+        )
+        for (study_id, number), x, y, along_x, along_y in points:
+            m0, m1 = study.trial(number).assessment.objectives
+            assert study_id == study.id and (x, y) == (m0.value, m1.value)
+            assert (along_x, along_y) == (m0.uncertainty, m1.uncertainty) == tuple(recorded[number])
+    line = traces(figure)["Pareto front"]
+    assert bars(line, "x") is None and bars(line, "y") is None
+    assert line.line.color != marks[0].error_x.color  # it runs along the bars: they stay visible
+
+
+def test_the_notes_keep_their_distance_from_the_axis_however_tall_the_figure_is() -> None:
+    study = study_of(("minimize", "minimize"), [("feasible", [1, 2]), ("failed", None)])
+    figure = trials_figure(study)
+    (note,) = figure.layout.annotations
+    assert (note.yref, note.y, note.yanchor) == ("paper", 0, "top")  # from the axis, in pixels
+    assert -figure.layout.margin.b < note.yshift < 0

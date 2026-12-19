@@ -12,11 +12,13 @@ or ``parameter:<name>``. A trial is drawn when it has a value on both axes, as o
   has
   no objective value, so it appears only where both axes are parameters.
 
-Every other trial is counted below the plot, by outcome. When the axes are exactly the two
-objectives of a two-objective study, the front is joined by its step line, the boundary of what
-it dominates; otherwise the figure says that it shows a projection of the front. Colored by a
-value (:func:`color_choices`: the trial number, an objective or a numeric parameter), the front
-and the feasible trials take the palette's sequential blue, the front as diamonds.
+Every other trial is counted below the plot, by outcome. An objective's recorded uncertainty is an
+error bar on its axis; a trial that recorded none has no bar, and its hover shows none. When the
+axes are exactly the two objectives of a two-objective study, the front is joined by its step line,
+the boundary of what it dominates; otherwise the figure says that it shows a projection of the
+front. Colored by a value (:func:`color_choices`: the trial number, an objective or a numeric
+parameter), the front and the feasible trials take the palette's sequential blue, the front as
+diamonds.
 
 :func:`history_figure` draws an objective against the trial number, the order the trials were
 proposed in, each trial as above; for a study of one objective, with the best feasible value so
@@ -39,6 +41,7 @@ import plotly.graph_objects as go
 from k4opt.evaluation import Scalar
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.problem import Names, Objective, Parameter
+from k4opt.visualization._draw import wash
 from k4opt.visualization.errors import VisualizationError
 
 OBJECTIVE, PARAMETER = "objective:", "parameter:"
@@ -97,6 +100,14 @@ class _Axis:
         assert trial.assessment is not None
         assert trial.assessment.objectives is not None
         return trial.assessment.objectives[self.index].unit
+
+    def uncertainty(self, trial: TrialResult) -> int | float | None:
+        """The uncertainty ``trial`` recorded of the objective's value, ``None`` if it recorded
+        none; a parameter has none."""
+        assessment = trial.assessment
+        if self.parameter is not None or assessment is None or assessment.objectives is None:
+            return None
+        return assessment.objectives[self.index].uncertainty
 
     def signed(self, trial: TrialResult) -> float:
         """The objective's value of ``trial``, negated if larger is better: smaller is better."""
@@ -205,8 +216,8 @@ def trials_figure(
         figure,
         results,
         groups,
-        horizontal.value,
-        vertical.value,
+        horizontal,
+        vertical,
         shade,
         dark=dark,
         highlight=None if highlight is None else set(highlight) | {reference},
@@ -252,7 +263,8 @@ def trials_figure(
                 line={
                     "shape": "hv",
                     "width": 2,
-                    "color": _COLORS[dark]["front" if shade is None else "muted"],
+                    # paler than the error bars it may run along, which it would hide otherwise
+                    "color": wash(_COLORS[dark]["front" if shade is None else "muted"], 0.4),
                 },
                 name="Pareto front",
                 hoverinfo="skip",
@@ -295,8 +307,8 @@ def history_figure(
         figure,
         results,
         groups,
-        lambda t: t.number,
-        axis.value,
+        None,
+        axis,
         None,
         dark=dark,
         front="best" if single else "on the Pareto front",
@@ -393,16 +405,17 @@ def _mark(
     figure: go.Figure,
     results: StudyResults,
     groups: Mapping[str, Sequence[TrialResult]],
-    x: Callable[[TrialResult], Scalar | None],
-    y: Callable[[TrialResult], Scalar | None],
+    x: _Axis | None,
+    y: _Axis,
     shade: _Shade | None,
     *,
     dark: bool,
     front: str = "on the Pareto front",
     highlight: Collection[int | None] | None = None,
 ) -> None:
-    """A trace of markers for each group of trials, the front and the feasible trials shaded by
-    ``shade``, if any; every trial not in ``highlight``, if given, faint."""
+    """A trace of markers for each group of trials, against their number if ``x`` is ``None``, with
+    the recorded uncertainties as error bars; the front and the feasible trials shaded by
+    ``shade``, if any; every trial not in ``highlight``, if given, faint and without error bars."""
     colors = _COLORS[dark]
     numbers = set(results.pareto)
     called = results.names
@@ -430,10 +443,14 @@ def _mark(
             marker |= {"color": [shade.value(t) for t in trials], "coloraxis": "coloraxis"}
         if highlight is not None:
             marker["opacity"] = [1.0 if t.number in highlight else _FAINT for t in trials]
+        # a shaded mark has a color of its own, which no bar takes: the bars of a trace share one
+        bar = colors["muted"] if "coloraxis" in marker else color
         figure.add_trace(
             go.Scatter(
-                x=[x(t) for t in trials],
-                y=[y(t) for t in trials],
+                x=[t.number if x is None else x.value(t) for t in trials],
+                y=[y.value(t) for t in trials],
+                error_x=None if x is None else _bars(x, trials, bar, highlight),
+                error_y=_bars(y, trials, bar, highlight),
                 mode="markers",
                 name=name,
                 marker=marker,
@@ -442,6 +459,28 @@ def _mark(
                 hoverinfo="text",
             )
         )
+
+
+def _bars(
+    axis: _Axis,
+    trials: Sequence[TrialResult],
+    color: str,
+    highlight: Collection[int | None] | None,
+) -> dict[str, Any] | None:
+    """The error bars of ``trials`` along ``axis``, in their order: none of a trial without a
+    recorded uncertainty or not in ``highlight``, if given; ``None`` if no trial has one."""
+    lengths = [
+        axis.uncertainty(t) if highlight is None or t.number in highlight else None for t in trials
+    ]
+    if all(length is None for length in lengths):
+        return None
+    return {
+        "type": "data",
+        "array": lengths,
+        "color": color,
+        "thickness": 1.5,
+        "width": 0,  # no caps: Plotly.js takes None for 0, and would draw those of a missing bar
+    }
 
 
 def _shaded(
@@ -488,7 +527,8 @@ def _annotate(figure: go.Figure, drawn: Sequence[TrialResult], notes: Sequence[s
             xref="paper",
             yref="paper",
             x=0,
-            y=-0.24,
+            y=0,
+            yshift=-60,  # below the axis title, however tall the figure is drawn
             xanchor="left",
             yanchor="top",
             align="left",
