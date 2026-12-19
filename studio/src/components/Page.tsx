@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Theme } from "../figure/figure";
+import { Footer } from "./Footer";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -14,7 +15,7 @@ interface Props {
   children: ReactNode;
 }
 
-/** What both pages of Studio have in common: the header, and why something was not opened. */
+/** What both pages of Studio have in common: the header, why something was not opened, and the footer. */
 export function Page(props: Props) {
   const { theme, onTheme, action, isBusy = false, problem, onDismiss, children } = props;
   const other = theme === "dark" ? "light" : "dark";
@@ -76,6 +77,7 @@ export function Page(props: Props) {
         </div>
       )}
       {children}
+      <Footer />
     </div>
   );
 }
