@@ -102,6 +102,12 @@ function fields(value: unknown, where: string): Fields {
   return value as Fields;
 }
 
+/** What `held` says of `name`, a name of the study's: not what every object of JavaScript has by one,
+ * such as `constructor`. */
+function own(held: Fields, name: string): unknown {
+  return Object.hasOwn(held, name) ? held[name] : undefined;
+}
+
 function list(value: unknown, where: string): unknown[] {
   return Array.isArray(value) ? value : refuse(where, "is missing or is not a list");
 }
@@ -112,7 +118,7 @@ function text(value: unknown, where: string): string {
 
 function finite(value: unknown, where: string): number {
   if (typeof value === "bigint")
-    refuse(where, `is ${value}, a whole number too large for a browser to hold exactly`);
+    refuse(where, "is a whole number too large for this browser to hold exactly");
   return typeof value === "number" && Number.isFinite(value)
     ? value
     : refuse(where, "is missing or is not a number");
@@ -153,7 +159,8 @@ function exactly(key: string, value: unknown, context?: { source?: string }): un
     return value;
   const written = context?.source;
   if (written === undefined)
-    return key === "seed" ? "too large for this browser to show exactly" : value;
+    // a browser that does not say how a number is written: it may have been altered already
+    return key === "seed" ? "too large for this browser to show exactly" : BigInt(value);
   return /^-?\d+$/.test(written) ? BigInt(written) : value;
 }
 
@@ -169,6 +176,7 @@ export function readResults(data: unknown): Results {
   const study = fields(form.study, "study");
   const problem = fields(fields(study.problem, "problem").definition, "problem.definition");
   const scope = fields(study.scope, "scope");
+  const geometry = fields(study.geometry, "geometry"); // by its file, whatever the problem sets in it
   const optimization = fields(study.optimization, "optimization");
   const searched = list(scope.searched, "scope.searched");
   const fixed = fields(scope.fixed, "scope.fixed");
@@ -206,7 +214,7 @@ export function readResults(data: unknown): Results {
   }
   const calledObjectives = measured(levels.flat(), calledSamples);
   const level = finite(scope.level, "scope.level");
-  const own = levels[level] ?? refuse("scope.level", "is no level of the study");
+  const ownLevel = levels[level] ?? refuse("scope.level", "is no level of the study");
   const constraints = list(optimization.constraints, "optimization.constraints");
   const calledConstraints = measured(
     constraints.map((c) => criterion(c, "constraint")),
@@ -224,13 +232,16 @@ export function readResults(data: unknown): Results {
     id: text(study.id, "study.id"),
     name: text(study.name, "study.name"),
     problem: text(problem.name, "problem.name"),
-    detector: text(problem.geometry, "problem.geometry")
+    detector: text(geometry.compact, "geometry.compact")
       .replace(/^.*\//, "")
       .replace(/\.xml$/, ""),
     created: text(study.created, "study.created"),
     parameters: declared.map(({ name, unit }) => {
-      const held = optional(fixed[name], `the fixed value of ${name}`, scalar);
-      const domain = domains.slice(level).find((each) => each[name] !== undefined)?.[name];
+      const held = optional(own(fixed, name), `the fixed value of ${name}`, scalar);
+      const domain = domains
+        .slice(level)
+        .map((each) => own(each, name))
+        .find((each) => each !== undefined);
       return {
         name,
         called: calledParameters.get(name) ?? name,
@@ -241,7 +252,7 @@ export function readResults(data: unknown): Results {
         held,
       };
     }),
-    objectives: own.map(({ label, direction }) => ({
+    objectives: ownLevel.map(({ label, direction }) => ({
       label,
       called: calledObjectives.get(label) ?? label,
       direction,

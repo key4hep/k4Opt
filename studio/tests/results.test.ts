@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import quickstart from "../src/examples/quickstart.json";
 import { columnsOf, sorted } from "../src/results/columns";
 import { duration, number, type Scalar, when } from "../src/results/format";
@@ -314,6 +314,23 @@ describe("a nested study", () => {
   });
 });
 
+it("reads a study whose problem also sets values in the geometry", () => {
+  const data = copy();
+  const file = data.study.problem.definition.geometry;
+  data.study.problem.definition.geometry = { file, set: { "constants.Size": "2*mm" } };
+  expect(readResults(data).detector).toBe("det_v1");
+  expect(readResults(copy()).detector).toBe("det_v1");
+});
+
+it("reads a parameter named as something every object of JavaScript has", () => {
+  const source = JSON.stringify(copy()).replaceAll('"radius"', '"constructor"');
+  const [parameter] = parseResults(source).parameters;
+  expect(parameter).toMatchObject({ name: "constructor", role: "searched", domain: "8 values" });
+  const without = JSON.parse(source);
+  without.study.optimization.parameters = {};
+  expect(readResults(without).parameters[0]).toMatchObject({ domain: null, held: null });
+});
+
 describe("whole numbers JavaScript cannot hold", () => {
   const seeded = (seed: string) =>
     JSON.stringify(copy()).replace(/"statistics":\{"seed":null/, `"statistics":{"seed":${seed}`);
@@ -325,7 +342,17 @@ describe("whole numbers JavaScript cannot hold", () => {
   });
   it("are refused as a measured value, which would be shown altered", () => {
     const source = JSON.stringify(copy()).replace('"value":300', '"value":9007199254740993');
-    expect(() => parseResults(source)).toThrow(/is 9007199254740993, a whole number too large/);
+    expect(() => parseResults(source)).toThrow(/a is a whole number too large for this browser/);
+  });
+  it("are not shown altered by a browser that does not say how a number is written", () => {
+    const parse = JSON.parse;
+    vi.spyOn(JSON, "parse").mockImplementation((source, reviver) =>
+      parse(source, reviver && ((key, value) => reviver.call({}, key, value))),
+    );
+    const source = JSON.stringify(copy()).replace('"value":300', '"value":9007199254740993');
+    expect(() => parseResults(source)).toThrow(/a is a whole number too large for this browser/);
+    expect(seedOf(parseResults(seeded("9007199254740993")))).toMatch(/^too large for this browser/);
+    vi.restoreAllMocks();
   });
   it("are told from a large measurement, which is no whole number but a rounded one", () => {
     const source = JSON.stringify(copy()).replace('"value":300', '"value":1e+17');

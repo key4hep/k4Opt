@@ -226,6 +226,8 @@ test("the figure fills the screen, and is downloaded as an image", async ({ page
   const before = await width();
   await page.getByRole("button", { name: "Full screen" }).click();
   await expect.poll(width).toBeGreaterThan(before + 200);
+  const drawn = page.locator(".plot .main-svg").first(); // redrawn a moment after
+  await expect.poll(async () => (await drawn.boundingBox())?.width).toBe(await width());
   await points(page).nth(1).click({ force: true });
   await page.getByRole("button", { name: "Leave full screen" }).click();
   await expect.poll(width).toBe(before);
@@ -245,4 +247,40 @@ test("a narrow window shows everything without scrolling sideways", async ({ pag
   await expect.poll(async () => (await plot.boundingBox())?.width).toBe(400);
   await row(page, 1).click();
   await shows(page, "quickstart", 1);
+});
+
+test("a phone opens at the top, and choosing a point does not move the page", async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.reload();
+  await expect(points(page).first()).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.evaluate(() => window.scrollTo(0, 150));
+  await points(page).nth(1).click({ force: true });
+  await shows(page, "quickstart", 1);
+  expect(await page.evaluate(() => window.scrollY)).toBe(150);
+});
+
+test("the selected row stays in view in a long table, clear of its heading", async ({ page }) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  study.trials = Array.from({ length: 80 }, (_, number) => ({
+    ...study.trials[number % 8],
+    number,
+  }));
+  await open(page, json("long.json", study));
+  await expect(row(page, 79)).toHaveCount(1);
+  const inView = (trial: number) =>
+    row(page, trial).evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      const heading = element.closest("table")?.tHead?.getBoundingClientRect().bottom ?? 0;
+      const end = element.closest("section")?.getBoundingClientRect().bottom ?? 0;
+      return top >= heading - 1 && bottom <= end + 1;
+    });
+  await row(page, 0).click();
+  await page.keyboard.press("End");
+  await expect(row(page, 79)).toHaveAttribute("aria-selected", "true");
+  expect(await inView(79)).toBe(true);
+  for (let trial = 78; trial >= 40; trial -= 1) await page.keyboard.press("ArrowUp");
+  await expect(row(page, 40)).toHaveAttribute("aria-selected", "true");
+  expect(await inView(40)).toBe(true);
 });

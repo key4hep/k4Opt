@@ -22,11 +22,17 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
   const body = useRef<HTMLTableSectionElement>(null);
   const chosen = selected?.[1] ?? null;
 
+  // bring the selected row into view within the table, below its heading; never by moving the page
   useEffect(() => {
-    if (chosen !== null)
-      body.current
-        ?.querySelector(`[data-trial="${chosen}"]`)
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const view = body.current?.closest("section");
+    const row = body.current?.querySelector<HTMLElement>(`[data-trial="${chosen}"]`);
+    if (!view || !row) return;
+    const heading = row.closest("table")?.tHead?.offsetHeight ?? 0;
+    const [highest, lowest] = [
+      row.offsetTop - heading,
+      row.offsetTop + row.offsetHeight - view.clientHeight,
+    ];
+    view.scrollTop = Math.max(lowest, Math.min(view.scrollTop, highest));
   }, [chosen]);
 
   const move = (event: KeyboardEvent) => {
