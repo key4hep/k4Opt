@@ -1466,3 +1466,40 @@ test("the key of an image has the rows it needs, also from a phone", async ({ pa
   await expect.poll(async () => (await page.locator(".parallel").boundingBox())?.width).toBe(390);
   await expect.poll(height).toBe(wide + 22);
 });
+
+test("titles at the sides and what is said of a line are whole, also of a figure that scrolls", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/grid.json");
+  const { parameters } = study.study.problem.definition;
+  parameters.ecal_cell_size.title = "Size of the cells of the electromagnetic calorimeter";
+  study.study.optimization.objectives[1].title = "Readout channels of the whole calorimeter";
+  await openLines(page, json("long.json", study));
+  const inside = (selector: string) =>
+    page.evaluate((selector) => {
+      const edge = document.querySelector(".lines")?.getBoundingClientRect();
+      return [...document.querySelectorAll(selector)].every((each) => {
+        const box = each.getBoundingClientRect();
+        return edge && box.left >= edge.left - 1 && box.right <= edge.right + 1;
+      });
+    }, selector);
+  expect(await inside(".axis-of .title, .axis-of .tick")).toBe(true);
+
+  // wider than the window: pointed at near its right edge, though left in the figure
+  await page.setViewportSize({ width: 600, height: 500 });
+  await page.getByRole("button", { name: /^Axes/ }).click();
+  await page.getByRole("dialog", { name: "Axes" }).getByLabel("Trial").check();
+  await page.keyboard.press("Escape");
+  await page.locator(".parallel").scrollIntoViewIfNeeded();
+  const stem = page.locator(".axis-of .stem").nth(3);
+  await expect(async () => {
+    const box = await stem.boundingBox();
+    if (!box) throw new Error("no axis");
+    await page.mouse.move(box.x - 60, box.y + 20);
+    for (let y = box.y; y < box.y + box.height; y += 6) {
+      await page.mouse.move(box.x - 30, y);
+      if ((await page.getByRole("tooltip").count()) > 0) break;
+    }
+    await expect(page.getByRole("tooltip")).toBeInViewport({ ratio: 1, timeout: 300 });
+  }).toPass({ timeout: 8000 });
+});

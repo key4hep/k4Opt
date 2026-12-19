@@ -16,6 +16,7 @@ import type { PlotActions } from "./Plot";
 import {
   ALONE,
   type Axis,
+  everyOf,
   heightAt,
   isMarkAt,
   type Line,
@@ -25,6 +26,8 @@ import {
   paint,
   parted,
   placesOf,
+  sharpnessOf,
+  titleRoom,
   valueAt,
   wayOf,
 } from "./parallel";
@@ -73,8 +76,8 @@ export function ParallelPlot(props: Props) {
 
   const { axes, lines } = parallel;
   const at = useMemo(
-    () => placesOf(axes.length, size.width, size.height),
-    [axes.length, size.width, size.height],
+    () => placesOf(axes, size.width, size.height),
+    [axes, size.width, size.height],
   );
   const { strong } = useMemo(() => parted(lines, kept), [lines, kept]);
   // the faint ones are all lines, below those kept: they stay as they are while a range is drawn
@@ -117,8 +120,8 @@ export function ParallelPlot(props: Props) {
   };
   const point = (event: PointerEvent) => {
     if (event.buttons > 0 || event.pointerType === "touch") return;
-    const { line, x, y } = find(event);
-    setPointed(line && { line, x, y });
+    const { line } = find(event);
+    setPointed(line && { line, x: event.clientX, y: event.clientY });
     if ((line?.trial.number ?? null) !== (hovered?.[1] ?? null))
       onHover(line && [results.id, line.trial.number]);
   };
@@ -134,7 +137,7 @@ export function ParallelPlot(props: Props) {
     onHover(null);
   };
   const of = (ref: TrialRef | null) =>
-    ref === null ? undefined : lines.find((line) => line.trial.number === ref[1]);
+    ref?.[0] === results.id ? lines.find((line) => line.trial.number === ref[1]) : undefined;
   const [chosen, shown] = [of(selected), of(hovered)];
   return (
     // biome-ignore lint/a11y/useSemanticElements: no set of fields
@@ -158,7 +161,7 @@ export function ParallelPlot(props: Props) {
             key={axis.key}
             axis={axis}
             x={at.xs[index] ?? 0}
-            room={(at.xs[1] ?? at.width) - (at.xs[0] ?? 0) - 12}
+            room={titleRoom(at, index)}
             at={at}
             cut={filter.cuts.get(axis.key)}
             onCut={(cut) => onFilter(withCut(filter, axis.key, cut))}
@@ -168,7 +171,7 @@ export function ParallelPlot(props: Props) {
           />
         ))}
         {pointed && (
-          <Facts x={pointed.x} y={pointed.y} at={at}>
+          <Facts x={pointed.x} y={pointed.y}>
             {factsOf(results, pointed.line.trial).map((fact, row) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: two lines may read alike
               <span key={row}>
@@ -188,8 +191,7 @@ export function ParallelPlot(props: Props) {
 function prepared(canvas: HTMLCanvasElement | null, at: Places): CanvasRenderingContext2D | null {
   const context = canvas?.getContext("2d") ?? null;
   if (!canvas || !context || at.width === 0 || at.height === 0) return null;
-  const most = Math.min(16_000 / at.width, Math.sqrt(16_000_000 / (at.width * at.height)));
-  const sharp = Math.min(window.devicePixelRatio || 1, most);
+  const sharp = sharpnessOf(at.width, at.height, window.devicePixelRatio || 1);
   canvas.width = Math.round(at.width * sharp);
   canvas.height = Math.round(at.height * sharp);
   context.scale(sharp, sharp);
@@ -212,19 +214,20 @@ function Way({ line, at, kind }: { line: Line; at: Places; kind: "selected" | "h
   );
 }
 
-/** What there is to know of the line pointed at, beside the pointer and within the figure. */
-function Facts(props: { x: number; y: number; at: Places; children: ReactNode }) {
-  const { x, y, at, children } = props;
-  const isRight = x > at.width / 2;
+/** What there is to know of the line pointed at, beside the pointer and within the window, whichever
+ * part of the figure is in sight. */
+function Facts({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+  const tip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!tip.current) return;
+    const { width, height } = tip.current.getBoundingClientRect();
+    const left = x + 14 + width <= window.innerWidth - 8 ? x + 14 : x - 14 - width;
+    const top = Math.min(y + 8, window.innerHeight - height - 8);
+    tip.current.style.left = `${Math.max(8, left)}px`;
+    tip.current.style.top = `${Math.max(8, top)}px`;
+  });
   return (
-    <div
-      className="tip"
-      role="tooltip"
-      style={{
-        [isRight ? "right" : "left"]: (isRight ? at.width - x : x) + 14,
-        [y > at.height / 2 ? "bottom" : "top"]: y > at.height / 2 ? at.height - y : y,
-      }}
-    >
+    <div className="tip" role="tooltip" ref={tip}>
       {children}
     </div>
   );
@@ -298,8 +301,9 @@ function AxisOf(props: {
     ];
     let rest: End | null = { place: from }; // a new range, from here
     let isNew = false;
-    if (Math.abs(from - high) <= near) rest = lower;
-    else if (Math.abs(from - low) <= near) rest = upper;
+    const [toHigh, toLow] = [Math.abs(from - high), Math.abs(from - low)];
+    if (toHigh <= near && toHigh <= toLow) rest = lower;
+    else if (toLow <= near) rest = upper;
     else if (from > low && from < high) rest = null;
     else isNew = true;
     drag.current = { from, rest, range: isNew ? null : range, hasMoved: false };
@@ -330,7 +334,7 @@ function AxisOf(props: {
     onCut(held.size === 0 || held.size === axis.choices?.length ? null : { choices: held });
   };
   // of many names, as many as there is room for: all of them are in the form of a cut
-  const every = Math.max(1, Math.ceil((axis.ticks.length * 15) / Math.max(height, 1)));
+  const every = everyOf(axis, at);
   return (
     <div className="axis-of" style={{ left: x }} data-axis={axis.key}>
       <div className="title" style={{ width: room }} title={`${axis.called} ${axis.detail}`}>
@@ -344,7 +348,7 @@ function AxisOf(props: {
         const choice = axis.choices?.[tick];
         if (choice === undefined)
           return (
-            <span key={text} className="tick" style={{ top }}>
+            <span key={place} className="tick" style={{ top }}>
               {text}
             </span>
           );
@@ -357,7 +361,13 @@ function AxisOf(props: {
             style={{ top }}
             aria-pressed={isKept}
             aria-label={`${axis.called}: ${text}`}
-            title={`Keep the trials with ${text}`}
+            title={
+              !cut
+                ? `Keep only the trials with ${text}`
+                : isKept
+                  ? `Leave out ${text}`
+                  : `Keep ${text}, too`
+            }
             onClick={() => choose(choice)}
           >
             {text}

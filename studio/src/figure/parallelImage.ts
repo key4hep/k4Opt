@@ -5,6 +5,7 @@ import { GROUPS, type Group, type Kept, type Quantity } from "./draw";
 import { linesOf, NOTE } from "./figure";
 import {
   type Axis,
+  everyOf,
   heightAt,
   type Parallel,
   type Places,
@@ -14,7 +15,9 @@ import {
   placesOf,
   STROKES,
   shadeAt,
+  sharpnessOf,
   textsOf,
+  titleRoom,
 } from "./parallel";
 
 type Color = (name: string) => string;
@@ -138,7 +141,7 @@ export function imageOf(
 ): HTMLCanvasElement {
   const { filter, kept, color } = asked;
   const { axes, lines } = parallel;
-  const at: Places = placesOf(axes.length, asked.width, asked.height);
+  const at: Places = placesOf(axes, asked.width, asked.height);
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
   if (!context) throw new Error("no canvas");
@@ -156,9 +159,9 @@ export function imageOf(
   );
   const key = 12 + ROW * Math.max(1, rows.length); // above the axes
   const full = key + at.height + 12 + NOTE.height * notes.length + 10;
-  const sharp = 2;
-  canvas.width = at.width * sharp;
-  canvas.height = full * sharp; // which clears its state: the fonts are set from here on
+  const sharp = sharpnessOf(at.width, full, 2);
+  canvas.width = Math.round(at.width * sharp);
+  canvas.height = Math.round(full * sharp); // which clears its state: the fonts are set from here on
   context.scale(sharp, sharp);
   context.fillStyle = color("surface");
   context.fillRect(0, 0, at.width, full);
@@ -177,11 +180,11 @@ export function imageOf(
   paint(context, strong, at, color, false);
   axes.forEach((axis, index) => {
     const along = at.xs[index] ?? 0;
-    const gap = (at.xs[1] ?? at.width) - (at.xs[0] ?? 0) - 12;
+    const room = titleRoom(at, index);
     context.textAlign = "center";
     context.fillStyle = color("text");
     font(12, 500);
-    const title = titleLines(axis.called, 2, (line) => context.measureText(line).width <= gap);
+    const title = titleLines(axis.called, 2, (line) => context.measureText(line).width <= room);
     title.forEach((line, row) => {
       context.fillText(line, along, (title.length > 1 ? 4 : 12) + 14 * row);
     });
@@ -202,7 +205,10 @@ export function imageOf(
     }
     context.textAlign = "right";
     font(11);
-    axis.ticks.forEach(({ at: place, text }, tick) => {
+    const every = everyOf(axis, at);
+    axis.ticks.forEach(({ at: place, text: whole }, tick) => {
+      if (tick % every !== 0) return;
+      const [text = ""] = titleLines(whole, 1, (line) => context.measureText(line).width <= 150);
       const isKept =
         !cut || !("choices" in cut) || !axis.choices || cut.choices.has(axis.choices[tick] ?? "");
       const y = heightAt(at, place);

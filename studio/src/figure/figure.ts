@@ -194,6 +194,7 @@ export function imageLayoutOf(figure: Figure, page: Color): Attributes {
   // an image is drawn without the fonts of the page: what is measured in them would be cut off
   const color: Color = (name) => (name === "font" ? systemFonts(page) : page(name));
   const rows = figure.titles.y.split("\n").length;
+  const below = 18 * (figure.titles.x.split("\n").length - 1);
   const axis = { ...axisOf(color), showline: true };
   const title = (text: string) => ({ text: escaped(text).replaceAll("\n", "<br>"), standoff: 12 });
   return {
@@ -202,14 +203,19 @@ export function imageLayoutOf(figure: Figure, page: Color): Attributes {
     yaxis: { ...axis, title: title(figure.titles.y), ...figure.axes.y },
     legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom" },
     showlegend: true,
-    margin: { l: 70 + 18 * (rows - 1), r: 30, t: 50, b: 70 + NOTE.height * figure.notes.length },
+    margin: {
+      l: 70 + 18 * (rows - 1),
+      r: 30,
+      t: 50,
+      b: 70 + below + NOTE.height * figure.notes.length,
+    },
     annotations: figure.notes.map((note, line) => ({
       text: escaped(note),
       xref: "paper",
       yref: "paper",
       x: 0,
       y: 0,
-      yshift: -58 - NOTE.height * line,
+      yshift: -58 - below - NOTE.height * line,
       xanchor: "left",
       yanchor: "top",
       align: "left",

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { type Kept, quantitiesOf } from "../src/figure/draw";
 import {
   axesOf,
+  everyOf,
+  faintOf,
   hasLines,
   heightAt,
   inOrder,
@@ -13,6 +15,9 @@ import {
   placeOf,
   placesOf,
   shadeOf,
+  sharpnessOf,
+  strengthOf,
+  titleRoom,
   valueAt,
   wayOf,
 } from "../src/figure/parallel";
@@ -123,6 +128,7 @@ describe("the axes", () => {
     expect(start(10, 3)).toEqual(["p0", "p1", "p2", "p3", "p4", "m0", "m1", "m2"]);
     expect(start(3, 2)).toEqual(["p0", "p1", "p2", "m0", "m1"]);
     expect(start(4, 9)).toEqual(["p0", "p1", "m0", "m1", "m2", "m3", "m4", "m5"]);
+    expect(start(1, 9)).toEqual(["p0", "m0", "m1", "m2", "m3", "m4", "m5", "m6"]);
   });
 
   it("are worth it from three on", () => {
@@ -173,6 +179,9 @@ describe("the axes", () => {
       return axes[0]?.ticks.map(({ text }) => text) ?? [];
     };
     expect(ticksOf([5, 5.00009, 5.0002])).toEqual(["5", "5.00005", "5.0001", "5.00015", "5.0002"]);
+    // 0.3 / 0.1 is less than 3 to a computer, and 0.14 / 0.02 more than 7
+    expect(ticksOf([0.3, 0.8])).toEqual(["0.3", "0.4", "0.5", "0.6", "0.7", "0.8"]);
+    expect(ticksOf([0.06, 0.14])).toEqual(["0.06", "0.08", "0.1", "0.12", "0.14"]);
     expect(ticksOf([123456789, 123456791])).toEqual([
       "123456789",
       "123456789.5",
@@ -211,6 +220,7 @@ describe("the axes", () => {
     expect(valueAt(axis, 0.37512345, 250)).toBe(150000000);
     expect(valueAt(axis, 0.5015, 250)).toBe(200000000); // a pixel beside it
     expect(valueAt({ ...axis, high: 0.8 }, 0.6, 250)).toBe(0.48);
+    expect(valueAt({ ...axis, low: 5, high: 5 }, 0.6, 250)).toBe(5);
     for (const [low, high] of [
       [2.5, 20],
       [-3e-7, 1e-6],
@@ -228,7 +238,9 @@ describe("the axes", () => {
 describe("a line", () => {
   const results = readResults(synthetic);
   const quantities = quantitiesOf(results);
-  const at = placesOf(3, 1000, 300);
+  const placed = (keys: string[], width = 1000) =>
+    placesOf(parallelOf(results, quantities, keys, null).axes, width, 300);
+  const at = placed(axesOf(quantities));
   const of = (number: number, keys = axesOf(quantities)) => {
     const { lines } = parallelOf(results, quantities, keys, null);
     const line = lines.find((each) => each.trial.number === number);
@@ -246,7 +258,7 @@ describe("a line", () => {
     expect(invalid.pieces).toEqual([]);
     expect(invalid.alone.map(([x]) => x)).toEqual([at.xs[0]]);
     const keys = ["trial", ...axesOf(quantities)];
-    const more = wayOf(of(2, keys), placesOf(4, 1000, 300));
+    const more = wayOf(of(2, keys), placed(keys));
     expect([more.pieces.map((piece) => piece.length), more.alone]).toEqual([[2], []]);
   });
 
@@ -265,6 +277,31 @@ describe("a line", () => {
     expect(found(y(one), { ...kept, showsExcluded: false })).toBeNull();
     const between = { ...parallel, lines: [one, { ...other, places: one.places }] };
     expect(nearest(between, at, [middle, y(one)], kept)?.trial.number).toBe(4);
+  });
+
+  it("is met as easily where it is steep, and not where it is not", () => {
+    const parallel = parallelOf(results, quantities, axesOf(quantities), null);
+    const [left = 0, right = 0] = at.xs;
+    const steep = { ...of(0), places: [0, 1, 1] };
+    const alone = { ...parallel, lines: [steep] };
+    const slope = (at.bottom - at.top) / (right - left);
+    const x = (left + right) / 2;
+    const y = (at.top + at.bottom) / 2;
+    const beside = 7 * Math.hypot(1, slope); // seven pixels from the line, and more above it
+    expect(nearest(alone, at, [x, y + beside], null)).toBe(steep);
+    expect(nearest(alone, at, [x, y + beside + 2 * slope + 2], null)).toBeNull();
+    expect(nearest(alone, at, [left - 30, at.bottom], null)).toBeNull(); // it ends at the axis
+  });
+
+  it("is a mark to be met on the only axis there is", () => {
+    const keys = ["parameter:radius"];
+    const parallel = parallelOf(results, quantities, keys, null);
+    const one = placed(keys);
+    const [x = 0] = one.xs;
+    const line = of(2, keys);
+    const y = heightAt(one, Number(line.places[0]));
+    expect(nearest(parallel, one, [x + 5, y], null)?.trial.number).toBe(2);
+    expect(nearest(parallel, one, [x - 60, y], null)).toBeNull();
   });
 
   it("is counted where it has no value on any axis shown", () => {
@@ -322,4 +359,42 @@ it("puts what does not fit in a row of an image into the next", () => {
   expect(rowsOf([300, 150, 100], 400)).toEqual([[0], [1, 2]]);
   expect(rowsOf([900, 100], 400)).toEqual([[0], [1]]);
   expect(rowsOf([], 400)).toEqual([]);
+});
+
+describe("what is written beside the axes", () => {
+  const axis = (texts: string[]) => ({
+    ...{ key: "", called: "", detail: "", choices: texts, low: 0, high: 1 },
+    ticks: texts.map((text, at) => ({ at, text })),
+  });
+
+  it("has room at the sides of the figure, title and values", () => {
+    const [short, long] = ["1", "a-rather-long-name"].map((text) =>
+      placesOf([axis([text]), axis([]), axis([])], 1000, 300),
+    );
+    if (!short || !long) throw new Error("no places");
+    expect(long.xs[0]).toBeGreaterThan((short.xs[0] ?? 0) + 40);
+    for (const at of [short, long])
+      for (const [index, x] of at.xs.entries()) {
+        expect(x - titleRoom(at, index) / 2).toBeGreaterThanOrEqual(0);
+        expect(x + titleRoom(at, index) / 2).toBeLessThanOrEqual(at.width);
+      }
+  });
+
+  it("is not written over each other", () => {
+    const many = axis(Array.from({ length: 100 }, (_, at) => `${at}`));
+    const at = placesOf([many, many], 1000, 300);
+    expect((at.bottom - at.top) / (100 / everyOf(many, at))).toBeGreaterThanOrEqual(14);
+    expect(everyOf(axis(["a", "b"]), at)).toBe(1);
+  });
+});
+
+it("draws a trial left out fainter than one that is kept, of however many", () => {
+  for (const lines of [1, 30, 800, 10_000, 100_000])
+    expect(faintOf(lines)).toBeLessThan(strengthOf(lines) / 2);
+});
+
+it("keeps a canvas within what a browser allows", () => {
+  expect(sharpnessOf(1000, 400, 2)).toBe(2);
+  const sharp = sharpnessOf(12_000, 400, 2);
+  expect(12_000 * sharp).toBeLessThanOrEqual(16_000);
 });

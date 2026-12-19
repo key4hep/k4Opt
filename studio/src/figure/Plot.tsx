@@ -110,7 +110,7 @@ export function Plot(props: Props) {
           scale: 2,
           filename,
           width,
-          height: height + NOTE.height * notes.length,
+          height: height + NOTE.height * notes.length + 18 * (x.split("\n").length - 1),
         });
       },
     });

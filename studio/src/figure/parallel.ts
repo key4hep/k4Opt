@@ -73,7 +73,7 @@ export function axesOf(quantities: Quantity[]): string[] {
   const parameters = varied.filter((quantity) => quantity.kind === "parameter");
   const objectives = varied
     .filter((quantity) => quantity.kind === "objective")
-    .slice(0, parameters.length > 0 ? FIRST - 2 : FIRST);
+    .slice(0, FIRST - Math.min(2, parameters.length));
   return [...parameters.slice(0, FIRST - objectives.length), ...objectives].map(({ key }) => key);
 }
 
@@ -176,7 +176,7 @@ function axisOf(quantity: Quantity, unit: string | null, trials: Trial[]): Axis 
     return { key, called, detail, choices: null, low: only ?? 0, high: only ?? 0, ticks };
   }
   const step = roundStep((most - least) / 5);
-  const [from, to] = [Math.floor(least / step), Math.ceil(most / step)];
+  const [from, to] = [Math.floor(clean(least / step)), Math.ceil(clean(most / step))];
   const round = Array.from({ length: to - from + 1 }, (_, at) => clean((from + at) * step));
   const [low, high] = [round[0] ?? least, round.at(-1) ?? most];
   // values so close that no round number parts them are the ends themselves
@@ -228,6 +228,7 @@ export function placeOf(axis: Axis, value: Scalar | null): number | null {
 /** The value at `place` of a scale `height` pixels high: the roundest there is within a pixel, as no
  * hand draws the end of a range more exactly, and it is what is then said of it. */
 export function valueAt(axis: Axis, place: number, height: number): number {
+  if (axis.high <= axis.low) return axis.low;
   const value = axis.low + place * (axis.high - axis.low);
   const pixel = (axis.high - axis.low) / Math.max(1, height);
   for (let power = Math.ceil(Math.log10(axis.high - axis.low)); ; power -= 1)
@@ -248,17 +249,41 @@ export interface Places {
 }
 
 const SIDE = 64; // beside the first and the last axis, for what is written there
+const WIDEST = 170; // what is written beside an axis at most
 const GAP = 124; // between two axes at least: with more of them, the figure is wider than its place
 
-export function placesOf(axes: number, width: number, height: number): Places {
-  const gap = axes > 1 ? Math.max(GAP, (width - 2 * SIDE) / (axes - 1)) : 0;
+export function placesOf(axes: Axis[], width: number, height: number): Places {
+  const count = axes.length;
+  // the first axis has what is written beside it at the edge of the figure, the others between lines
+  const longest = Math.max(0, ...(axes[0]?.ticks.map(({ text }) => text.length) ?? []));
+  const left = Math.max(SIDE, Math.min(WIDEST, longest * 6.5 + 18));
+  const gap = count > 1 ? Math.max(GAP, (width - left - SIDE) / (count - 1)) : 0;
   return {
-    xs: Array.from({ length: axes }, (_, at) => (axes > 1 ? SIDE + at * gap : width / 2)),
+    xs: Array.from({ length: count }, (_, at) => (count > 1 ? left + at * gap : width / 2)),
     top: 46,
     bottom: Math.max(60, height - 12),
-    width: Math.max(width, axes > 1 ? 2 * SIDE + gap * (axes - 1) : 0),
+    width: Math.max(width, count > 1 ? left + SIDE + gap * (count - 1) : 0),
     height,
   };
+}
+
+/** How wide the title of the axis `index` may be, which stands above its middle: up to the next one, and
+ * at the sides no further than the figure reaches. */
+export function titleRoom({ xs, width }: Places, index: number): number {
+  const x = xs[index] ?? 0;
+  const gap = xs.length > 1 ? (xs[1] ?? 0) - (xs[0] ?? 0) : width;
+  return Math.min(gap - 12, 2 * x - 8, 2 * (width - x) - 8);
+}
+
+/** Every how many-th of the values beside an axis is written: those there is room for. */
+export function everyOf(axis: Axis, { top, bottom }: Places): number {
+  return Math.max(1, Math.ceil((axis.ticks.length * 15) / Math.max(bottom - top, 1)));
+}
+
+/** How many pixels a canvas has for one of the page: as many as `wanted`, or as a browser allows one
+ * so wide. */
+export function sharpnessOf(width: number, height: number, wanted: number): number {
+  return Math.min(wanted, 16_000 / width, Math.sqrt(16_000_000 / (width * height)));
 }
 
 export const heightAt = ({ top, bottom }: Places, place: number) => bottom - place * (bottom - top);
@@ -292,11 +317,16 @@ export function nearest(
   [x, y]: [number, number],
   kept: Kept | null,
 ): Line | null {
-  const after = at.xs.findIndex((each) => each >= x);
-  const right = after < 0 ? at.xs.length - 1 : Math.max(1, after);
-  const [from, to] = [at.xs[right - 1] ?? 0, at.xs[right] ?? 0];
+  const { xs } = at;
+  const [first, last] = [xs[0], xs.at(-1)];
+  if (first === undefined || last === undefined) return null;
+  if (x < first - BESIDE || x > last + BESIDE) return null;
+  // the axes to its left and right: of one axis alone, that one twice
+  const after = xs.findIndex((each) => each >= x);
+  const right = after < 0 ? xs.length - 1 : Math.min(Math.max(1, after), xs.length - 1);
+  const left = Math.max(0, right - 1);
+  const [from, to] = [xs[left] ?? first, xs[right] ?? last];
   const along = to > from ? Math.min(1, Math.max(0, (x - from) / (to - from))) : 0;
-  if (x < from - BESIDE || x > to + BESIDE) return null;
   const found: { line: Line | null; far: number }[] = [true, false].map(() => ({
     line: null,
     far: NEAR,
@@ -305,13 +335,16 @@ export function nearest(
     const matches = kept === null || kept.matching.has(line.trial.number);
     if (!matches && !kept.showsExcluded) continue;
     const best = found[matches ? 0 : 1];
-    const [a, b] = [line.places[right - 1] ?? null, line.places[right] ?? null];
-    let place: number;
-    if (a !== null && b !== null) place = a + along * (b - a);
-    else if (a !== null && x - from <= BESIDE) place = a;
-    else if (b !== null && to - x <= BESIDE) place = b;
+    const [a, b] = [line.places[left] ?? null, line.places[right] ?? null];
+    let far: number;
+    if (a !== null && b !== null) {
+      const [low, high] = [heightAt(at, a), heightAt(at, b)];
+      const up = Math.abs(low + along * (high - low) - y);
+      // straight to the line, not up to it: a steep one is as easily met as a flat one
+      far = to > from ? up / Math.hypot(1, (high - low) / (to - from)) : up;
+    } else if (a !== null && Math.abs(x - from) <= BESIDE) far = Math.abs(heightAt(at, a) - y);
+    else if (b !== null && Math.abs(x - to) <= BESIDE) far = Math.abs(heightAt(at, b) - y);
     else continue;
-    const far = Math.abs(heightAt(at, place) - y);
     if (best && far < best.far) Object.assign(best, { line, far });
   }
   return found[0]?.line ?? found[1]?.line ?? null;
@@ -343,6 +376,12 @@ export const STROKES: Record<Group, { width: number; dash: number[] }> = {
   infeasible: { width: 1.25, dash: [7, 4] },
   none: { width: 1.25, dash: [2, 3] },
 };
+
+/** How opaque each of so many lines is. */
+export const strengthOf = (lines: number) => Math.max(0.15, Math.min(0.9, 5 / Math.sqrt(lines)));
+
+/** And each of so many that are left out: never near as much as one that is kept. */
+export const faintOf = (lines: number) => Math.min(FAINT, 0.4 * strengthOf(lines));
 
 const STEPS = 24;
 const MANY = 500;
@@ -383,7 +422,7 @@ export function paint(
   // none is told from the others by its width
   const fronts = lines.filter((line) => line.group === "front").length;
   const thin = lines.length > MANY ? 1 / context.getTransform().a : null;
-  const strength = Math.max(0.15, Math.min(0.9, 5 / Math.sqrt(lines.length)));
+  const strength = strengthOf(lines.length);
   const order = ["none", "infeasible", "feasible", "front"];
   const groups = [...alike.values()].sort(
     ([a], [b]) => order.indexOf(a?.group ?? "") - order.indexOf(b?.group ?? ""),
@@ -396,7 +435,7 @@ export function paint(
     const standsOut = first.group === "front" && fronts <= MANY / 5;
     context.lineWidth = standsOut ? width : (thin ?? width);
     context.setLineDash(dash);
-    context.globalAlpha = isFaint ? FAINT : first.group === "front" ? 1 : strength;
+    context.globalAlpha = isFaint ? faintOf(lines.length) : first.group === "front" ? 1 : strength;
     context.strokeStyle =
       first.shade === null
         ? color(GROUPS[first.group].color)

@@ -365,7 +365,7 @@ dt {
   color: var(--muted);
   text-decoration: line-through;
 }
-.groups button[aria-pressed="false"] .mark {
+.groups button[aria-pressed="false"] :is(.mark, .stroke) {
   opacity: 0.35;
 }
 .groups small {
@@ -469,6 +469,9 @@ dt {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+.choose-axes {
+  margin-right: 0;
 }
 .choose-axes span {
   color: var(--muted);
@@ -587,11 +590,15 @@ dt {
     0 0 2px var(--surface),
     0 0 3px var(--surface),
     0 0 4px var(--surface);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
   translate: 0 -50%;
 }
 button.tick {
+  max-width: 172px;
   right: 2px;
   padding: 3px 6px;
   border-radius: var(--radius);
@@ -632,8 +639,8 @@ button.tick[aria-pressed="false"] {
 }
 .tip {
   display: grid;
-  position: absolute;
-  z-index: 2;
+  position: fixed; /* not cut off with the figure */
+  z-index: 4;
   max-width: 320px;
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
@@ -659,7 +666,9 @@ button.tick[aria-pressed="false"] {
 .cuts > p {
   color: var(--muted);
 }
-.cuts .cue {
+.cuts > .cue {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--text);
 }
 .cuts strong {
