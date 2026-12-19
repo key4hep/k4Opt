@@ -51,14 +51,13 @@ python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualizatio
 | `unit` | every pull request (required) | unit tests in the Key4hep container |
 | `dashboard` | every pull request (required) | dashboard tests, type checks, container build |
 | `docs` | every pull request | builds this site strictly and checks the generated pages |
-| `integration` | nightly, and by hand | integration tests in 6 shards |
+| `integration` | nightly, and by hand | integration tests in the Key4hep container, about an hour |
 
-Run the integration tests on a branch with `gh workflow run ci.yml --ref <branch>`. When the
-shards drift apart, measure their durations again:
+Run the integration tests on a branch, all of them or those of one folder or file:
 
 ```bash
-python -m pytest -p xdist -p pytest_split.plugin -n 2 tests/integration \
-  --store-durations --durations-path=tests/integration/durations.json
+gh workflow run ci.yml --ref <branch>
+gh workflow run ci.yml --ref <branch> -f tests=tests/integration/execution
 ```
 
 Dependency updates are proposed weekly by Dependabot and merge once the required checks pass.
