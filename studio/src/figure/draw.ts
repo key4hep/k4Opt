@@ -5,6 +5,7 @@
 // on the Pareto front is the study's own.
 
 import { count, exact, number, parameterText, type Scalar, shownUnit } from "../results/format";
+import { distinct } from "../results/names";
 import type { Results, Trial } from "../results/read";
 
 export type Attributes = Record<string, unknown>;
@@ -13,6 +14,8 @@ export type Attributes = Record<string, unknown>;
 export interface Quantity {
   key: string;
   called: string;
+  /** What it is called where nothing beside it says which of two called alike it is. */
+  apart: string;
   kind: "objective" | "parameter" | "trial";
   direction: string | null;
   isCategorical: boolean;
@@ -77,8 +80,8 @@ export interface Figure {
 export function quantitiesOf(results: Results): Quantity[] {
   const searched = results.parameters.filter((p) => p.role === "searched");
   const others = results.parameters.filter((p) => p.role !== "searched");
-  return [
-    ...results.objectives.map((o): Quantity => {
+  const quantities: Omit<Quantity, "apart">[] = [
+    ...results.objectives.map((o): Omit<Quantity, "apart"> => {
       const held = (trial: Trial) => trial.objectives.get(o.label);
       return {
         key: `objective:${o.label}`,
@@ -92,7 +95,7 @@ export function quantitiesOf(results: Results): Quantity[] {
       };
     }),
     ...[...searched, ...others].map(
-      (p): Quantity => ({
+      (p): Omit<Quantity, "apart"> => ({
         key: `parameter:${p.name}`,
         called: p.called,
         kind: "parameter",
@@ -114,6 +117,11 @@ export function quantitiesOf(results: Results): Quantity[] {
       uncertainty: () => null,
     },
   ];
+  // an objective and a parameter may have one title: of those alone, what each is says which is meant
+  const names = distinct(
+    new Map(quantities.map((q) => [q.key, [q.called, `${q.called} (${q.kind})`, q.key]])),
+  );
+  return quantities.map((q) => ({ ...q, apart: names.get(q.key) ?? q.called }));
 }
 
 /** The axes a figure starts with: the first two objectives, or the only one against the first

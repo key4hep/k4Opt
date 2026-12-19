@@ -96,7 +96,7 @@ export function FigurePanel(props: Props) {
               .filter((quantity) => !quantity.isCategorical)
               .map((quantity) => (
                 <option key={quantity.key} value={quantity.key}>
-                  {quantity.kind === "trial" ? "by trial number" : `by ${quantity.called}`}
+                  {quantity.kind === "trial" ? "by trial number" : `by ${quantity.apart}`}
                 </option>
               ))}
           </select>

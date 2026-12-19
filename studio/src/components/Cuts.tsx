@@ -246,7 +246,7 @@ function Editor(props: {
         >
           {quantities.map((each) => (
             <option key={each.key} value={each.key}>
-              {each.called}
+              {each.apart}
             </option>
           ))}
         </select>
@@ -254,7 +254,7 @@ function Editor(props: {
       {units.length > 1 ? (
         <p>It is recorded in several units, which no one range compares.</p>
       ) : quantity.isCategorical ? (
-        <fieldset aria-label={quantity.called} key={key}>
+        <fieldset aria-label={quantity.apart} key={key}>
           {choices.map((choice, at) => (
             <label className="check" key={exact(choice)}>
               <input

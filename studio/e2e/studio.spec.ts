@@ -1086,3 +1086,15 @@ for (const [where, viewport, count] of [
     await editor.getByRole("button", { name: "Apply" }).scrollIntoViewIfNeeded();
     await expect(editor.getByRole("button", { name: "Apply" })).toBeInViewport({ ratio: 1 });
   });
+
+test("a cut says which is meant of an objective and a parameter of one title", async ({ page }) => {
+  const study = many(8);
+  study.study.optimization.objectives[0].title = "Radius";
+  study.study.problem.definition.parameters.radius.title = "Radius";
+  await open(page, json("alike.json", study));
+  await keep(page, "Radius (objective)", "300", "400");
+  await expect(
+    page.getByRole("button", { name: /^Remove the cut Radius \(objective\) 300 to 400/ }),
+  ).toBeVisible();
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+});

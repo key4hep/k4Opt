@@ -73,6 +73,7 @@ describe("a number written", () => {
     ["16.83 M", null, 16830000],
     ["-.5", "mm", -0.5],
     ["2e1", "mm", 20],
+    ["0.0e-500", null, 0],
   ])("%s is read", (text, unit, value) => expect(parsed(text, unit)).toBe(value));
 
   it.each([
@@ -82,6 +83,7 @@ describe("a number written", () => {
     ["0,5", null],
     ["1e3 M", null],
     ["1e999", null],
+    ["1e-500", null], // not 0
     ["", null],
     ["e5", null],
   ])("%s (unit %s) is refused", (text, unit) => expect(parsed(text, unit)).toBeNull());
@@ -107,6 +109,29 @@ describe("a cut in words", () => {
     expect(of(a, { low: 300, high: 300 })).toBe("a = 300 mm");
     expect(of(a, { low: 10000, high: 20000 })).toBe("a 10000 to 20000 mm"); // no 10 k of mm
     expect(of(radius, { choices: new Set([300, 500]) })).toBe("radius: 300, 500");
+  });
+
+  it("tells an objective from a parameter of the same title, and only then", () => {
+    const alike = structuredClone(synthetic);
+    Object.assign(alike.study.optimization.objectives[0] ?? {}, { title: "Radius" });
+    Object.assign(alike.study.problem.definition.parameters.radius, { title: "Radius" });
+    const study = readResults(alike);
+    const found = quantitiesOf(study);
+    expect(found.map((q) => q.apart)).toEqual([
+      "Radius (objective)",
+      "b",
+      "Radius (parameter)",
+      "Trial",
+    ]);
+    expect(found.map((q) => q.called)).toEqual(["Radius", "b", "Radius", "Trial"]); // as k4opt does
+    const texts = [a, radius].map((key) => {
+      const filter = cut([key, { low: 250, high: 390 }]);
+      return filterText(filter, found, study.trials, new Set());
+    });
+    expect(texts).toEqual([
+      "0 of 8 trials match: Radius (objective) 250 to 390 mm",
+      "0 of 8 trials match: Radius (parameter) 250 to 390",
+    ]);
   });
 
   it("goes with an image, which stands alone", () => {

@@ -78,7 +78,9 @@ export function parsed(text: string, unit: string | null): number | null {
   const size = prefix === undefined ? Number(power ?? 0) : POWERS[prefix];
   if (size === undefined || (prefix !== undefined && unit !== null)) return null;
   const value = Number(`${digits}e${size}`);
-  return Number.isFinite(value) ? value : null;
+  // one too large or too small for a number is none, rather than infinite or zero
+  const isLost = value === 0 && /[1-9]/.test(digits);
+  return Number.isFinite(value) && !isLost ? value : null;
 }
 
 /** `value` in the few digits Studio gives a number, where they are all of it, and in full where not:
@@ -97,15 +99,15 @@ export function precisely(value: number, unit: string | null): string {
 export function cutText(quantity: Quantity, cut: Cut, unit: string | null): string {
   if ("choices" in cut) {
     const names = [...cut.choices].map(exact).join(", ");
-    return `${quantity.called}: ${names === "" ? "none" : unit === null ? names : `${names} ${unit}`}`;
+    return `${quantity.apart}: ${names === "" ? "none" : unit === null ? names : `${names} ${unit}`}`;
   }
   const { low, high } = cut;
-  if (low !== null && low === high) return `${quantity.called} = ${precisely(low, unit)}`;
+  if (low !== null && low === high) return `${quantity.apart} = ${precisely(low, unit)}`;
   if (low !== null && high !== null)
-    return `${quantity.called} ${digits(low, unit)} to ${precisely(high, unit)}`;
+    return `${quantity.apart} ${digits(low, unit)} to ${precisely(high, unit)}`;
   return low === null
-    ? `${quantity.called} ≤ ${precisely(high ?? Number.POSITIVE_INFINITY, unit)}`
-    : `${quantity.called} ≥ ${precisely(low, unit)}`;
+    ? `${quantity.apart} ≤ ${precisely(high ?? Number.POSITIVE_INFINITY, unit)}`
+    : `${quantity.apart} ≥ ${precisely(low, unit)}`;
 }
 
 /** How many trials `matching` holds, and what it was asked, for an image, which stands alone. */
