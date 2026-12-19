@@ -647,3 +647,41 @@ test("the selected row stays in view when the table is sorted", async ({ page })
   });
   expect(inView).toBe(true);
 });
+
+test("a study that fails leaves the address naming the trial on screen, too", async ({ page }) => {
+  const listed = structuredClone(catalog);
+  const gone = {
+    ...listed.studies[0],
+    id: quickstart.id.replace("c0d5f75f", "0000aaaa"),
+    name: "gone-0000aaaa",
+  };
+  listed.studies.push(gone);
+  await page.route("**/data/catalog.json", (route) => route.fulfill({ json: listed }));
+  await page.goto(address(quickstart, 0));
+  await shows(page, EXAMPLE, 0);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/${quickstart.id}/**`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  // an entry of the history for the same study, another trial: the address names trial 1, while
+  // trial 0 is still shown
+  await page.evaluate(
+    (link) => {
+      history.pushState(null, "", link);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    },
+    address(quickstart, 1),
+  );
+  await expect(page.getByRole("status")).toContainText("Loading the study");
+  await page.locator(".chooser").click();
+  await page.locator(".menu").getByRole("button", { name: "gone" }).click();
+  await expect(page.getByRole("alert")).toContainText("no such study");
+  await shows(page, EXAMPLE, 0);
+  expect(page.url()).toContain(address(quickstart, 0).slice(1));
+  release();
+  problems.length = 0; // the browser's own words on the 404
+});

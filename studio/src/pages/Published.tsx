@@ -30,12 +30,19 @@ export function Published() {
   const shown = useRef({ opened, selected });
   shown.current = { opened, selected };
 
-  /** Make the address name the study on screen, if it names another: whichever request failed, the
+  /** Make the address name the study and trial on screen, if it names others: whichever request failed, the
    * address and what is shown agree. */
   const nameShown = useCallback(() => {
     const { opened: now, selected: chosen } = shown.current;
     const link = readLink(location.search);
-    if (!now || (link && link.id === now.about.id && link.snapshot === now.about.snapshot)) return;
+    if (
+      !now ||
+      (link &&
+        link.id === now.about.id &&
+        link.snapshot === now.about.snapshot &&
+        link.trial === (chosen?.[1] ?? null))
+    )
+      return;
     history.replaceState(null, "", linkTo({ ...now.about, trial: chosen?.[1] ?? null }));
   }, []);
 
