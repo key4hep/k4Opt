@@ -30,12 +30,26 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
     const row = body.current?.querySelector<HTMLElement>(`[data-trial="${chosen}"]`);
     if (!view || !row) return;
     const heading = row.closest("table")?.tHead?.offsetHeight ?? 0;
+    const covered = Number.parseFloat(getComputedStyle(view).paddingBottom); // by the footer
     const [highest, lowest] = [
       row.offsetTop - heading,
-      row.offsetTop + row.offsetHeight - view.clientHeight,
+      row.offsetTop + row.offsetHeight + covered - view.clientHeight,
     ];
     view.scrollTop = Math.max(lowest, Math.min(view.scrollTop, highest));
   }, [chosen, rows]);
+
+  // a table wider than its panel ends above the footer, which would cover its scrollbar
+  useEffect(() => {
+    const view = body.current?.closest("section");
+    const table = body.current?.closest("table");
+    if (!view || !table) return;
+    const observer = new ResizeObserver(() => {
+      view.dataset.wide = String(view.scrollWidth > view.clientWidth);
+    });
+    observer.observe(view);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
 
   const move = (event: KeyboardEvent) => {
     const at = rows.findIndex((trial) => trial.number === chosen);

@@ -276,7 +276,13 @@ test("a phone opens at the top, and choosing a point does not move the page", as
   expect(await page.evaluate(() => window.scrollY)).toBe(100);
 });
 
-test("the selected row stays in view in a long table, clear of its heading", async ({ page }) => {
+/** Where the footer begins, which the panels scroll behind. */
+const footer = async (page: Page) =>
+  (await page.getByRole("contentinfo").boundingBox())?.y ?? Number.NaN;
+
+test("the selected row stays in view in a long table, clear of its heading and the footer", async ({
+  page,
+}) => {
   const study = read("../tests/fixtures/synthetic.json");
   study.trials = Array.from({ length: 80 }, (_, number) => ({
     ...study.trials[number % 8],
@@ -284,13 +290,13 @@ test("the selected row stays in view in a long table, clear of its heading", asy
   }));
   await open(page, json("long.json", study));
   await expect(row(page, 79)).toHaveCount(1);
+  const end = await footer(page);
   const inView = (trial: number) =>
-    row(page, trial).evaluate((element) => {
+    row(page, trial).evaluate((element, end) => {
       const { top, bottom } = element.getBoundingClientRect();
       const heading = element.closest("table")?.tHead?.getBoundingClientRect().bottom ?? 0;
-      const end = element.closest("section")?.getBoundingClientRect().bottom ?? 0;
       return top >= heading - 1 && bottom <= end + 1;
-    });
+    }, end);
   await row(page, 0).click();
   await page.keyboard.press("End");
   await expect(row(page, 79)).toHaveAttribute("aria-selected", "true");
@@ -642,13 +648,35 @@ test("the selected row stays in view when the table is sorted", async ({ page })
   await open(page, json("long.json", study));
   await row(page, 2).click();
   await page.getByRole("button", { name: "Trial", exact: true }).click(); // descending: 79 first
-  const inView = await row(page, 2).evaluate((element) => {
-    const { top, bottom } = element.getBoundingClientRect();
-    const heading = element.closest("table")?.tHead?.getBoundingClientRect().bottom ?? 0;
-    const end = element.closest("section")?.getBoundingClientRect().bottom ?? 0;
-    return top >= heading - 1 && bottom <= end + 1;
-  });
+  const inView = await row(page, 2).evaluate(
+    (element, end) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      const heading = element.closest("table")?.tHead?.getBoundingClientRect().bottom ?? 0;
+      return top >= heading - 1 && bottom <= end + 1;
+    },
+    await footer(page),
+  );
   expect(inView).toBe(true);
+});
+
+test("the panels scroll behind the footer to their end, and a wide table keeps its scrollbar clear", async ({
+  page,
+}) => {
+  const table = page.getByRole("region", { name: "Trials" });
+  /** The lower edge of what the table shows, above a scrollbar. */
+  const shown = () =>
+    table.evaluate((element) => element.getBoundingClientRect().top + element.clientHeight);
+  const end = await footer(page);
+  expect(await shown()).toBeGreaterThan(end);
+  await inspector(page).evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  const last = await inspector(page).locator(".row").last().boundingBox();
+  expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThanOrEqual(end);
+
+  await page.setViewportSize({ width: 1010, height: 900 });
+  await page.getByRole("separator", { name: "Width of the selected trial" }).focus();
+  for (let i = 0; i < 12; i += 1) await page.keyboard.press("ArrowLeft");
+  await expect(table).toHaveAttribute("data-wide", "true");
+  expect(await shown()).toBeLessThanOrEqual(end + 1);
 });
 
 test("a study that fails leaves the address naming the trial on screen, too", async ({ page }) => {

@@ -58,7 +58,7 @@ export function StudyView({ results, opening, theme, selected, onSelect, title, 
         axis="y"
         property="--trials"
         label="Height of the table"
-        smallest={100}
+        smallest={136} // of which the footer covers 36
       />
     </main>
   );
