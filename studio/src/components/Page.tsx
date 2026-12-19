@@ -37,7 +37,7 @@ export function Page(props: Props) {
         </a>
         <div className="actions">
           <a
-            className="button quiet docs"
+            className="button quiet"
             href="https://key4hep.github.io/k4Opt/guides/inspect-results/"
             target="_blank"
             rel="noreferrer"

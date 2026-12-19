@@ -63,7 +63,7 @@ main.study {
   position: relative;
   grid-template: auto minmax(300px, 1fr) var(
       --trials,
-      fit-content(calc(var(--footer) + max(100px, min(36%, 100dvh - 550px))))
+      fit-content(calc(var(--footer) + max(100px, min(36%, 100dvh - 580px))))
     ) / minmax(0, 1fr) min(var(--inspector, 350px), 65vw);
   grid-template-areas: "overview overview" "figure inspector" "trials inspector";
   gap: 1px;
@@ -328,6 +328,7 @@ dt {
   background: var(--surface);
 }
 .tools {
+  margin-left: auto;
   display: flex;
   flex: none;
   gap: 2px;
@@ -433,6 +434,215 @@ dt {
   padding: 12px;
 }
 
+/* The ways to look at the trials */
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.tabs button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  font: 500 12.5px / 1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tabs button:hover {
+  color: var(--text);
+}
+.tabs button[aria-selected="true"] {
+  background: var(--surface);
+  box-shadow: 0 1px 2px #0000001f;
+  color: var(--text);
+}
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.choose-axes span {
+  color: var(--muted);
+}
+.choices {
+  display: grid;
+  gap: 4px;
+  padding: 0 0 10px;
+}
+.choices legend {
+  padding: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.choices .check {
+  overflow-wrap: anywhere;
+}
+.scale {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12.5px;
+}
+.scale small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.scale i {
+  width: 120px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.groups .stroke {
+  width: 20px;
+  height: 12px;
+  fill: none;
+}
+
+/* The trials as lines: painted on two canvases, below what is written and drawn on the axes */
+.parallel {
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+.lines {
+  position: relative;
+  overflow: hidden;
+}
+.lines > canvas,
+.lines > svg,
+.catch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.lines path,
+.lines circle {
+  fill: none;
+  stroke: var(--text);
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.lines [data-kind="selected"] path {
+  stroke-width: 3;
+}
+.lines path.ground,
+.lines [data-kind="selected"] path.ground {
+  stroke: var(--surface);
+  stroke-width: 7;
+}
+.axis-of {
+  position: absolute;
+  top: 0;
+  width: 0;
+}
+.axis-of .title {
+  display: flex;
+  position: absolute;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 40px;
+  line-height: 1.2;
+  text-align: center;
+  translate: -50%;
+}
+.axis-of b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.axis-of small {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.stem {
+  position: absolute;
+  width: 1px;
+  background: var(--border-strong);
+  translate: -50%;
+}
+.tick {
+  position: absolute;
+  right: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 11px / 1.2 var(--font);
+  text-shadow:
+    0 0 2px var(--surface),
+    0 0 3px var(--surface),
+    0 0 4px var(--surface);
+  white-space: nowrap;
+  pointer-events: none;
+  translate: 0 -50%;
+}
+button.tick {
+  right: 2px;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  pointer-events: auto;
+}
+button.tick:hover {
+  background: var(--sunken);
+}
+button.tick[aria-pressed="false"] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.strip {
+  --reach: 12px;
+  position: absolute;
+  left: calc(-1 * var(--reach));
+  width: calc(2 * var(--reach));
+  cursor: crosshair;
+  touch-action: none; /* here alone: elsewhere a finger scrolls the figure and the page */
+}
+.strip:hover::before {
+  position: absolute;
+  inset: 8px calc(50% - 5px);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  content: "";
+}
+.brush {
+  position: absolute;
+  right: calc(50% - 5px);
+  left: calc(50% - 5px);
+  border: solid var(--accent);
+  border-width: 2px 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  cursor: move;
+}
+.tip {
+  display: grid;
+  position: absolute;
+  z-index: 2;
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+
 /* Which trials are kept: one line above the plot */
 .cuts {
   --chip: 24px;
@@ -448,6 +658,9 @@ dt {
 }
 .cuts > p {
   color: var(--muted);
+}
+.cuts .cue {
+  color: var(--text);
 }
 .cuts strong {
   color: var(--text);
@@ -1045,6 +1258,12 @@ code {
   .cuts {
     --chip: 36px;
   }
+  .tabs button {
+    height: 36px;
+  }
+  .strip {
+    --reach: 22px;
+  }
   .cuts li button:last-child {
     padding: 0 12px;
   }
@@ -1062,8 +1281,8 @@ code {
   }
 }
 @media (max-width: 560px) {
-  .docs {
-    display: none;
+  .header .quiet {
+    display: none; /* the name of Studio leads to the published studies as well */
   }
   .facts {
     display: grid;

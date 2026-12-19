@@ -9,6 +9,7 @@ import {
   NOTE,
   pageColors,
   pointOf,
+  systemFonts,
   type Theme,
   withRoom,
   withSelection,
@@ -95,8 +96,14 @@ export function Plot(props: Props) {
         const { figure: drawn, filtered } = latest.current;
         const { width, height } = sizeOf(plot);
         const said = filtered ? [filtered, ...drawn.notes] : drawn.notes;
-        const notes = said.flatMap((note) => linesOf(note, fitting(width)));
-        const shown = { ...drawn, notes };
+        // beside the margins, of which the left one grows with the numbers on it
+        const notes = said.flatMap((note) => linesOf(note, fitting(NOTE.size, width - 130)));
+        const { titles } = drawn;
+        const [x, y] = [
+          linesOf(titles.x, fitting(16, width - 130)).join("\n"),
+          linesOf(titles.y, fitting(16, height - 60)).join("\n"),
+        ];
+        const shown = { ...drawn, titles: { ...titles, x, y }, notes };
         const image = { data: imageDataOf(shown.data), layout: imageLayoutOf(shown, pageColors()) };
         void plotly.downloadImage(image, {
           format: "png",
@@ -130,14 +137,11 @@ export function Plot(props: Props) {
   return <div className="plot" ref={node} role="img" aria-label={label} />;
 }
 
-/** Whether a line of a note has room in an image of `width`. An image is drawn in the fonts of the
- * system, which are wider than the page's own. */
-function fitting(width: number): (line: string) => boolean {
+/** Whether a line has `room` in an image, in letters of `size`. */
+function fitting(size: number, room: number): (line: string) => boolean {
   const context = document.createElement("canvas").getContext("2d");
-  const [, ...fonts] = pageColors()("font").split(",");
-  if (context) context.font = `${NOTE.size}px ${fonts.join(",")}`;
-  const room = width - 130; // beside the margins, of which the left one grows with the numbers on it
-  return (line) => (context?.measureText(line).width ?? 7 * line.length) <= room;
+  if (context) context.font = `${size}px ${systemFonts(pageColors())}`;
+  return (line) => (context?.measureText(line).width ?? 0.6 * size * line.length) <= room;
 }
 
 function sizeOf(plot: HTMLElement): { width: number; height: number } {

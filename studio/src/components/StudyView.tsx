@@ -3,6 +3,7 @@ import type { Theme } from "../figure/figure";
 import type { Results, TrialRef } from "../results/read";
 import { narrow } from "../theme";
 import { Explorer } from "./Explorer";
+import type { View } from "./FigurePanel";
 import { Overview } from "./Overview";
 import { Splitter } from "./Splitter";
 
@@ -23,6 +24,7 @@ export function StudyView({ results, opening, theme, selected, onSelect, title, 
   // how the page is arranged stays from one study to the next
   const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
   const [inspector, setInspector] = useState(() => !narrow.matches);
+  const [view, setView] = useState<View>("scatter");
   return (
     <main className="study" key={opening} data-inspector={inspector}>
       <Overview
@@ -36,6 +38,8 @@ export function StudyView({ results, opening, theme, selected, onSelect, title, 
         results={results}
         opening={opening}
         theme={theme}
+        view={view}
+        onView={setView}
         selected={selected}
         onSelect={onSelect}
         inspector={inspector}

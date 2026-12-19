@@ -6,7 +6,8 @@ such a file is not what k4opt makes today. After a change that is meant, write t
 
 ``expected.json`` holds every value of the studies as k4opt words it; ``figures.json`` what
 ``trials_figure`` draws of them on every pair of axes, in every color and with some of the trials
-highlighted; ``catalog.json`` the catalog of a publication of them.
+highlighted; ``parallel.json`` the axes and lines of ``parallel_figure``; ``catalog.json`` the
+catalog of a publication of them.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ import pytest
 
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.publication import CATALOG_NAME, publish
-from k4opt.visualization import axis_choices, color_choices, default_axes, trials_figure
+from k4opt.visualization import (
+    axis_choices,
+    color_choices,
+    default_axes,
+    parallel_figure,
+    trials_figure,
+)
 from k4opt.visualization.text import choice, duration, number, when
 
 TESTS = Path(__file__).resolve().parents[3] / "studio" / "tests"
@@ -137,6 +144,26 @@ def _figure(figure: Any) -> dict[str, object]:
     }
 
 
+def lines(results: StudyResults) -> dict[str, object]:
+    """``parallel_figure`` of ``results``: its trials, the feasible ones, and what each has on every
+    axis, a choice as it reads, and by what it is colored."""
+    (trace,) = json.loads(parallel_figure(results).to_json())["data"]
+    return {
+        "trials": [trial.number for trial in results.trials if trial.outcome == "feasible"],
+        "colors": trace["line"]["color"],
+        "isReversed": trace["line"]["reversescale"],
+        "axes": [
+            {
+                "label": axis["label"],
+                "values": [axis["ticktext"][at] for at in axis["values"]]
+                if "ticktext" in axis
+                else axis["values"],
+            }
+            for axis in trace["dimensions"]
+        ],
+    }
+
+
 def _shade(marker: dict[str, Any]) -> object:
     return marker["color"] if "coloraxis" in marker else None
 
@@ -207,10 +234,12 @@ def catalog(studies: dict[str, StudyResults], directory: Path) -> dict[str, obje
 
 @pytest.fixture
 def studies() -> dict[str, StudyResults]:
-    return {
-        name: StudyResults.from_dict(json.loads((TESTS / "fixtures" / f"{name}.json").read_bytes()))
-        for name in ("quickstart", "synthetic")
-    }
+    return {name: _read(name) for name in ("quickstart", "synthetic")}
+
+
+def _read(name: str) -> StudyResults:
+    path = TESTS / "fixtures" / f"{name}.json"
+    return StudyResults.from_dict(json.loads(path.read_bytes()))
 
 
 def test_studio_is_compared_with_what_k4opt_makes_today(
@@ -225,6 +254,9 @@ def test_studio_is_compared_with_what_k4opt_makes_today(
             "studies": {name: worded(results) for name, results in studies.items()},
         },
         "figures.json": {name: drawn(results) for name, results in studies.items()},
+        "parallel.json": {
+            name: lines(results) for name, results in {**studies, "grid": _read("grid")}.items()
+        },
         "catalog.json": catalog(studies, tmp_path),
     }
     texts = {
@@ -237,6 +269,7 @@ def test_studio_is_compared_with_what_k4opt_makes_today(
     stale = [
         name
         for name, text in texts.items()
-        if json.loads((TESTS / name).read_text(encoding="utf-8")) != json.loads(text)
+        if not (TESTS / name).exists()
+        or json.loads((TESTS / name).read_text(encoding="utf-8")) != json.loads(text)
     ]
     assert not stale, "not what k4opt makes today: write them again, as this file's docstring says"

@@ -19,6 +19,8 @@ export interface Quantity {
   kind: "objective" | "parameter" | "trial";
   direction: string | null;
   isCategorical: boolean;
+  /** Whether the study looks for or measures it, trial by trial: not one value it holds for all. */
+  varies: boolean;
   value: (trial: Trial) => Scalar | null;
   unit: (trial: Trial) => string | null;
   uncertainty: (trial: Trial) => number | null;
@@ -60,7 +62,7 @@ export interface Kept {
 }
 
 /** The opacity of a trial left out: `_FAINT` in k4opt/visualization/trials.py. */
-const FAINT = 0.18;
+export const FAINT = 0.18;
 
 export interface Figure {
   data: Attributes[];
@@ -89,6 +91,7 @@ export function quantitiesOf(results: Results): Quantity[] {
         kind: "objective",
         direction: o.direction,
         isCategorical: false,
+        varies: true,
         value: (trial) => held(trial)?.value ?? null,
         unit: (trial) => shownUnit(held(trial)?.unit ?? null),
         uncertainty: (trial) => held(trial)?.uncertainty ?? null,
@@ -101,6 +104,7 @@ export function quantitiesOf(results: Results): Quantity[] {
         kind: "parameter",
         direction: null,
         isCategorical: p.isCategorical,
+        varies: p.role !== "fixed",
         value: (trial) => trial.candidate.get(p.name) ?? null,
         unit: () => shownUnit(p.unit),
         uncertainty: () => null,
@@ -112,6 +116,7 @@ export function quantitiesOf(results: Results): Quantity[] {
       kind: "trial",
       direction: null,
       isCategorical: false,
+      varies: false,
       value: (trial) => trial.number,
       unit: () => null,
       uncertainty: () => null,
@@ -159,7 +164,7 @@ function unitOf(quantity: Quantity, trials: Trial[]): string | null {
   return [...units][0] ?? null;
 }
 
-function titleOf(quantity: Quantity, unit: string | null): string {
+export function titleOf(quantity: Quantity, unit: string | null): string {
   const direction = quantity.direction === null ? "" : `, ${quantity.direction}`;
   return `${quantity.called}${unit === null ? "" : ` [${unit}]`}${direction}`;
 }
@@ -291,7 +296,7 @@ export function draw(
 }
 
 /** The lowest and the highest value `trials` recorded of `quantity`. */
-function reachOf(quantity: Quantity, trials: Trial[]): readonly [number, number] | null {
+export function reachOf(quantity: Quantity, trials: Trial[]): readonly [number, number] | null {
   let [low, high] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
   for (const trial of trials) {
     const value = quantity.value(trial);
@@ -341,6 +346,19 @@ function scaleOf(quantity: Quantity, trials: Trial[]): Attributes {
   };
 }
 
+/** Which of `trials` are not drawn for want of a value, counted by how they ended; none if all are. */
+export function missingOf(trials: Trial[], drawable: Trial[]): string | null {
+  const missing = new Map<string, number>();
+  const held = new Set(drawable);
+  for (const trial of trials)
+    if (!held.has(trial)) missing.set(trial.outcome, (missing.get(trial.outcome) ?? 0) + 1);
+  if (missing.size === 0) return null;
+  const counts = [...missing]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([name, n]) => `${n} ${name}`);
+  return `Not shown, without a value on these axes: ${counts.join(", ")}`;
+}
+
 function notesOf(
   results: Results,
   drawable: Trial[],
@@ -357,17 +375,8 @@ function notesOf(
       `Pareto front of its ${count(objectives, "objective")}${limits}, projected on these axes`,
     );
   }
-  const missing = new Map<string, number>();
-  const held = new Set(drawable);
-  for (const trial of results.trials)
-    if (matches(trial) && !held.has(trial))
-      missing.set(trial.outcome, (missing.get(trial.outcome) ?? 0) + 1);
-  if (missing.size > 0) {
-    const counts = [...missing]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([name, n]) => `${n} ${name}`);
-    notes.push(`Not shown, without a value on these axes: ${counts.join(", ")}`);
-  }
+  const missing = missingOf(results.trials.filter(matches), drawable);
+  if (missing !== null) notes.push(missing);
   return notes;
 }
 
@@ -397,25 +406,27 @@ function hoverOf(results: Results, trial: Trial): string {
 }
 
 function wordsOf(results: Results, trial: Trial): string {
-  const state = `${trial.outcome}${trial.pareto ? ", on the Pareto front" : ""}`;
-  const lines = [`<b>trial ${trial.number}</b>: ${escaped(state)}`];
+  const [state, ...lines] = factsOf(results, trial).map(escaped);
+  return [`<b>trial ${trial.number}</b>: ${state}`, ...lines].join("<br>");
+}
+
+/** How a trial ended, then a line each of what it was measured with and found, as plain text. */
+export function factsOf(results: Results, trial: Trial): string[] {
+  const lines = [`${trial.outcome}${trial.pareto ? ", on the Pareto front" : ""}`];
   for (const p of results.parameters) {
     const value = trial.candidate.get(p.name);
-    if (value !== undefined) lines.push(escaped(`${p.called} = ${parameterText(p, value)}`));
+    if (value !== undefined) lines.push(`${p.called} = ${parameterText(p, value)}`);
   }
   if (trial.objectives.size > 0) {
     for (const o of results.objectives) {
       const held = trial.objectives.get(o.label);
-      if (held)
-        lines.push(escaped(`${o.called} = ${number(held.value, held.unit, held.uncertainty)}`));
+      if (held) lines.push(`${o.called} = ${number(held.value, held.unit, held.uncertainty)}`);
     }
     for (const limit of trial.limits)
       if (limit.satisfied === false && limit.margin !== null)
         lines.push(
-          escaped(
-            `violates ${limit.called} ${limit.bound} ${number(limit.limit, limit.unit)} by ${number(limit.margin, limit.unit)}`,
-          ),
+          `violates ${limit.called} ${limit.bound} ${number(limit.limit, limit.unit)} by ${number(limit.margin, limit.unit)}`,
         );
-  } else if (trial.message !== null) lines.push(escaped(trial.message.slice(0, 200)));
-  return lines.join("<br>");
+  } else if (trial.message !== null) lines.push(trial.message.slice(0, 200));
+  return lines;
 }

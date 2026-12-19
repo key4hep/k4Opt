@@ -489,7 +489,10 @@ test("nothing of a private file leaves the page or stays in the browser", async 
     ),
   );
   expect([sent, requests]).toEqual([false, []]);
-  expect(problems.join()).toContain("Content Security Policy");
+  await expect
+    .poll(() => problems.join())
+    .toContain("refused by the policy of the page: connect-src");
+  await page.waitForTimeout(200); // the browser says it in its own words, too, before or after
   problems.length = 0;
 
   await open(page, SYNTHETIC);
@@ -1126,4 +1129,272 @@ test("the arrow keys keep to the row they reach, however far down a long table",
   await expect(row(page, 154)).toBeInViewport();
   await page.waitForTimeout(100);
   await expect(row(page, 154)).toBeFocused();
+});
+
+const GRID = new URL("../tests/fixtures/grid.json", import.meta.url).pathname;
+const PARALLEL = "Parallel coordinates";
+/** Open a file and look at its trials as lines. */
+async function openLines(page: Page, chosen: Parameters<Locator["setInputFiles"]>[0]) {
+  await open(page, chosen);
+  await page.getByRole("tab", { name: PARALLEL }).click();
+  await expect(page.locator(".parallel")).toBeVisible();
+}
+const axis = (page: Page, title: string) =>
+  page.locator(".axis-of").filter({ has: page.getByText(title, { exact: true }) });
+/** Drag along an axis, from one place to another: 0 is its lower end, 1 its upper. */
+async function drag(page: Page, title: string, from: number, to: number) {
+  const box = await axis(page, title).locator(".stem").boundingBox();
+  if (!box) throw new Error("no axis");
+  const x = box.x + box.width / 2;
+  const y = (place: number) => box.y + box.height * (1 - place);
+  await page.mouse.move(x, y(from));
+  await page.mouse.down();
+  await page.mouse.move(x, y((from + to) / 2), { steps: 3 });
+  await page.mouse.move(x, y(to), { steps: 3 });
+  await page.mouse.up();
+}
+const cutTexts = (page: Page) => page.getByRole("list", { name: "Cuts" }).getByRole("listitem");
+
+test("the lines are a click away, and the way to keep a range is said until there is one", async ({
+  page,
+}) => {
+  const lines = page.getByRole("tab", { name: PARALLEL });
+  await expect(page.getByRole("tab", { name: "Scatter" })).toHaveAttribute("aria-selected", "true");
+  await lines.click();
+  await expect(lines).toHaveAttribute("aria-selected", "true");
+  const cue = page.getByText("Each line is one trial. Drag along an axis to keep a range.");
+  await expect(cue).toBeVisible();
+  await expect(page.locator(".axis-of b")).toHaveText([
+    "ECAL cell size",
+    "Angular residual",
+    "Fired cells",
+  ]);
+  await drag(page, "Fired cells", 1, 0.5);
+  await expect(matches(page)).toContainText("of 2 trials match");
+  await expect(cue).toHaveCount(0);
+  // the arrow keys change the view, as they do for any tabs
+  await lines.press("ArrowLeft");
+  await expect(page.getByRole("tab", { name: "Scatter" })).toBeFocused();
+  await expect(points(page)).toHaveCount(2);
+});
+
+test("a range drawn and one written keep the same trials, in lines, marks, table and count", async ({
+  page,
+}) => {
+  await openLines(page, GRID);
+  await drag(page, "Readout channels", 0.5, 0); // of 400 M
+  await drag(page, "π⁰ photons resolved", 1 / 3, 1); // of 0.6
+  await expect(cutTexts(page)).toHaveText([
+    "π⁰ photons resolved ≥ 0.2",
+    "Readout channels ≤ 200 M",
+  ]);
+  const drawn = [await matches(page).textContent(), await listed(page)];
+  await page.getByRole("tab", { name: "Scatter" }).click();
+  const strong = () =>
+    points(page).evaluateAll(
+      (marks) => marks.filter((mark) => getComputedStyle(mark).opacity === "1").length,
+    );
+  await expect.poll(strong).toBe((drawn[1] as number[][])[0]?.length);
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await keep(page, "π⁰ photons resolved", "0.2", "");
+  await keep(page, "Readout channels", "", "200M");
+  await expect
+    .poll(async () => [await matches(page).textContent(), await listed(page)])
+    .toEqual(drawn);
+});
+
+test("a range is moved, its ends as well, and a click beside it takes it away", async ({
+  page,
+}) => {
+  await openLines(page, GRID);
+  const title = "Pandora ECAL hit threshold"; // 0 to 1
+  await drag(page, title, 0.4, 0.8);
+  await expect(cutTexts(page)).toHaveText([`${title} 0.4 to 0.8`]);
+  await drag(page, title, 0.6, 0.5); // as a whole
+  await expect(cutTexts(page)).toHaveText([/ 0\.3\d* to 0\.[67]\d*$/]);
+  await drag(page, title, 0.7, 0.9); // its upper end
+  await expect(cutTexts(page)).toHaveText([/ 0\.3\d* to 0\.9\d*$/]);
+  const box = await axis(page, title).locator(".strip").boundingBox();
+  if (!box) throw new Error("no axis");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.95);
+  await expect(matches(page)).toHaveText("All 12 trials");
+});
+
+test("the names of a choice are kept one by one on their axis", async ({ page }) => {
+  await openLines(page, SYNTHETIC);
+  const choice = (name: string) =>
+    axis(page, "radius").getByRole("button", { name: `radius: ${name}`, exact: true });
+  await choice("300").click();
+  await choice("450").click(); // not beside it
+  await expect(cutTexts(page)).toHaveText(["radius: 300, 450"]);
+  await expect(matches(page)).toHaveText("2 of 8 trials match");
+  await expect(choice("350")).toHaveAttribute("aria-pressed", "false");
+  await choice("300").click();
+  await choice("450").click();
+  await expect(matches(page)).toHaveText("All 8 trials");
+});
+
+test("a line pointed at names its trial, and a click selects it", async ({ page }) => {
+  await openLines(page, GRID);
+  await keep(page, "Trial", "3", "3"); // one line is strong, and found first
+  await page.getByLabel("Show excluded trials").uncheck();
+  const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
+  const middle = (objectives[0].value / 0.6 + objectives[1].value / 4e8) / 2;
+  /** Halfway between two axes, on the line. */
+  const place = async () => {
+    const [left, right] = [
+      await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
+      await axis(page, "Readout channels").locator(".stem").boundingBox(),
+    ];
+    if (!left || !right) throw new Error("no axes");
+    return [(left.x + right.x) / 2, left.y + left.height * (1 - middle)] as const;
+  };
+  // the table is shorter now, and the figure higher, a moment later
+  await expect(async () => {
+    await page.mouse.move(700, 20);
+    await page.mouse.move(...(await place()));
+    await expect(page.getByRole("tooltip")).toContainText(
+      "trial 3: feasible, on the Pareto front",
+      { timeout: 300 },
+    );
+  }).toPass();
+  await expect(row(page, 3)).toHaveAttribute("data-hovered", "true");
+  await row(page, 3).hover();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(page.locator(".lines [data-kind=hovered]")).toHaveAttribute("data-trial", "3");
+  await page.mouse.click(...(await place()));
+  await expect(
+    inspector(page).getByRole("heading", { name: "Trial 3", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".lines [data-kind=selected]")).toHaveAttribute("data-trial", "3");
+});
+
+test("of many axes the objectives are there at first, and a cut on one put away still counts", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/grid.json"); // made up: ten parameters, of which one is real
+  const { definition } = study.study.problem;
+  const [cell] = Object.values<Record<string, unknown>>(definition.parameters);
+  const names = Array.from({ length: 10 }, (_, at) => `p${at}`);
+  definition.parameters = Object.fromEntries(names.map((name) => [name, { ...cell, title: name }]));
+  study.study.scope.searched = names;
+  for (const trial of study.trials)
+    trial.candidate = Object.fromEntries(
+      names.map((name, at) => [name, (trial.number * (at + 3)) % 7]),
+    );
+  await openLines(page, json("wide.json", study));
+  const titles = page.locator(".axis-of b");
+  await expect(titles).toHaveText([
+    ...["p0", "p1", "p2", "p3", "p4", "p5"],
+    ...["π⁰ photons resolved", "Readout channels"],
+  ]);
+  await drag(page, "p0", 0.5, 0);
+  const count = await matches(page).textContent();
+  await page.getByRole("button", { name: /^Axes 8 of 12/ }).click();
+  const chooser = page.getByRole("dialog", { name: "Axes" });
+  await chooser.getByLabel("p0").uncheck();
+  for (const name of ["p6", "p7", "p8", "p9"]) await chooser.getByLabel(name).check();
+  await page.keyboard.press("Escape");
+  await expect(titles).toHaveCount(11);
+  await expect(titles.last()).toHaveText("Readout channels");
+  await expect(matches(page)).toHaveText(count ?? "");
+  await expect(cutTexts(page)).toHaveText([/^p0 ≤/]);
+  // wider than its place, it scrolls, and the page does not
+  const view = page.locator(".parallel");
+  expect(await view.evaluate((each) => each.scrollWidth > each.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1440);
+  await titles.last().scrollIntoViewIfNeeded();
+  await drag(page, "Readout channels", 0.5, 0);
+  await expect(cutTexts(page)).toHaveCount(2);
+});
+
+test("the view stays for another study, its cuts and axes do not, and one of two axes has no lines", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  await page.getByRole("tab", { name: PARALLEL }).click();
+  await drag(page, "a", 0.5, 0);
+  await page.getByRole("button", { name: /^Axes/ }).click();
+  await page.getByRole("dialog", { name: "Axes" }).getByLabel("radius").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".axis-of")).toHaveCount(2);
+  await choose(page, EXAMPLE);
+  await expect(page.locator(".axis-of")).toHaveCount(3);
+  await expect(matches(page)).toHaveText("All 2 trials");
+
+  const study = read("../tests/fixtures/quickstart.json");
+  study.study.optimization.objectives.length = 1;
+  for (const trial of study.trials) trial.assessment.objectives.length = 1;
+  await open(page, json("two.json", study));
+  await expect(points(page)).toHaveCount(2);
+  await expect(page.getByRole("tab")).toHaveCount(0);
+});
+
+test("the lines are downloaded with what is said beside them", async ({ page }) => {
+  await openLines(page, GRID);
+  await page.getByLabel("Color").selectOption({ label: "by Readout channels" });
+  await expect(page.locator(".scale")).toContainText("Readout channels, minimize");
+  const image = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download as PNG" }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe("Parallel-coordinates.png");
+    const file = readFileSync(await download.path());
+    return [file.readUInt32BE(16) / 2, file.readUInt32BE(20) / 2];
+  };
+  const [width, height] = await image();
+  expect(width).toBe(Math.round((await page.locator(".parallel").boundingBox())?.width ?? 0));
+  await drag(page, "Readout channels", 0.5, 0);
+  const [, higher] = await image();
+  expect(higher).toBe((height ?? 0) + 16);
+});
+
+test("no WebGL is needed, and nothing of a private file leaves", async ({ page }) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...asked: Parameters<typeof get>
+    ) {
+      return /webgl/.test(asked[0]) ? null : get.apply(this, asked);
+    } as typeof get;
+  });
+  await page.goto("./local.html");
+  await open(page, GRID);
+  const [url, asked] = [page.url(), [] as string[]];
+  page.on("request", (request) => asked.push(request.url()));
+  await page.getByRole("tab", { name: PARALLEL }).click();
+  await drag(page, "Readout channels", 0.5, 0);
+  await expect(cutTexts(page)).toHaveCount(1);
+  const isPainted = await page
+    .locator(".lines canvas")
+    .last()
+    .evaluate((canvas) => {
+      if (!(canvas instanceof HTMLCanvasElement)) return false;
+      const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+      return pixels?.some((value) => value > 0);
+    });
+  expect(isPainted).toBe(true);
+  expect(asked.filter((each) => !each.startsWith("blob:"))).toEqual([]);
+  expect(page.url()).toBe(url);
+});
+
+test("the lines have room on a laptop, on a phone and on the whole screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await openLines(page, GRID);
+  await drag(page, "Readout channels", 0.5, 0);
+  const box = async () =>
+    (await page.locator(".parallel").boundingBox()) ?? { width: 0, height: 0 };
+  expect((await box()).height).toBeGreaterThanOrEqual(280);
+  await page.getByRole("button", { name: "Full screen" }).click();
+  await expect.poll(async () => (await box()).width).toBeGreaterThan(1300);
+  await expect(page.getByRole("tab", { name: "Scatter" })).toBeVisible();
+  await page.getByRole("button", { name: "Leave full screen" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await box()).width).toBe(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const acts = await page.locator(".catch").evaluate((each) => getComputedStyle(each).touchAction);
+  expect(acts).toBe("auto"); // beside the axes, a finger scrolls
 });

@@ -1,0 +1,408 @@
+// The trials of a study as lines, each through an axis for everything chosen of it: what
+// k4opt.visualization.parallel_figure draws in Python, of the infeasible trials and those without a
+// result as well. Plotly's own would need more than the policy of the page allows, and says of no line
+// which trial it is.
+//
+// Here is all of it but the page: where axes, ticks and lines are, which line is nearest, and how they
+// are painted, on the page and in an image alike.
+
+import { exact, number, type Scalar, shownUnit } from "../results/format";
+import type { Results, Trial } from "../results/read";
+import {
+  FAINT,
+  GROUPS,
+  type Group,
+  groupOf,
+  type Kept,
+  missingOf,
+  type Quantity,
+  reachOf,
+  titleOf,
+} from "./draw";
+
+export interface Axis {
+  key: string;
+  called: string;
+  /** Its unit, and which way is better. */
+  detail: string;
+  /** The names to choose from, from the bottom up; none of a quantity on a scale. */
+  choices: Scalar[] | null;
+  /** The values at its ends. */
+  low: number;
+  high: number;
+  /** Values written beside it, and where: from 0 at the bottom to 1 at the top. */
+  ticks: { at: number; text: string }[];
+}
+
+export interface Line {
+  trial: Trial;
+  group: Group;
+  /** Where it crosses each axis, from 0 to 1; `null` where the trial has no value. */
+  places: (number | null)[];
+  /** How strong its color is, from 0 to 1, if it has one of the scale. */
+  shade: number | null;
+}
+
+/** What the colors say: strong is the end of an objective the study asks for, the highest value to
+ * maximize and the lowest to minimize, as in k4opt's figure. It says nothing of the other objectives. */
+export interface Scale {
+  title: string;
+  low: number;
+  high: number;
+  /** The end the study asks for; none of what is no objective. */
+  wanted: "low" | "high" | null;
+}
+
+export interface Parallel {
+  axes: Axis[];
+  /** The trials with a value on any of the axes, whichever are kept. */
+  lines: Line[];
+  scale: Scale | null;
+  /** What has no axis though it was asked for, and why. */
+  left: string[];
+}
+
+/** So many axes at first: more are read only with difficulty, and can be asked for. */
+const FIRST = 8;
+
+/** The axes the lines start with: the objectives, which tell the trials apart, and as many of the
+ * parameters as there is room for, those searched first. Parameters stand left of what they lead to. */
+export function axesOf(quantities: Quantity[]): string[] {
+  const varied = quantities.filter((quantity) => quantity.varies);
+  const parameters = varied.filter((quantity) => quantity.kind === "parameter");
+  const objectives = varied
+    .filter((quantity) => quantity.kind === "objective")
+    .slice(0, parameters.length > 0 ? FIRST - 2 : FIRST);
+  return [...parameters.slice(0, FIRST - objectives.length), ...objectives].map(({ key }) => key);
+}
+
+/** What the lines are colored by at first: the first objective, so that where the good trials run
+ * shows on every axis. */
+export function shadeOf(quantities: Quantity[]): string | null {
+  return quantities.find((quantity) => quantity.kind === "objective")?.key ?? null;
+}
+
+/** Whether lines say more of a study than two axes do. */
+export function hasLines(quantities: Quantity[]): boolean {
+  return quantities.filter((quantity) => quantity.varies).length > 2;
+}
+
+/** `keys` in the order the axes stand in. */
+export function inOrder(quantities: Quantity[], keys: ReadonlySet<string>): string[] {
+  const rank = { trial: 0, parameter: 1, objective: 2 };
+  return quantities
+    .filter((quantity) => keys.has(quantity.key))
+    .sort((a, b) => rank[a.kind] - rank[b.kind])
+    .map(({ key }) => key);
+}
+
+/** The trials of `results` as lines through the axes `keys`, colored by the quantity `color`. */
+export function parallelOf(
+  results: Results,
+  quantities: Quantity[],
+  keys: string[],
+  color: string | null,
+): Parallel {
+  const { trials } = results;
+  const left: string[] = [];
+  const asked = keys.flatMap((key) => {
+    const quantity = quantities.find((each) => each.key === key);
+    if (!quantity) return [];
+    const units = new Set(trials.filter((t) => quantity.value(t) !== null).map(quantity.unit));
+    if (units.size <= 1) return [{ quantity, unit: [...units][0] ?? null }];
+    left.push(`${quantity.called} has no axis: it is recorded in several units`);
+    return [];
+  });
+  const axes = asked.map(({ quantity, unit }) => axisOf(quantity, unit, trials));
+
+  const shade = quantities.find((quantity) => quantity.key === color) ?? null;
+  const isShaded = (trial: Trial) => ["front", "feasible"].includes(groupOf(trial));
+  const shaded = shade === null ? [] : trials.filter(isShaded);
+  const units = new Set(shaded.filter((t) => shade?.value(t) !== null).map((t) => shade?.unit(t)));
+  if (shade !== null && units.size > 1)
+    left.push(`No colors by ${shade.called}: it is recorded in several units`);
+  const isColored = shade !== null && units.size <= 1;
+  const reach = isColored ? reachOf(shade, shaded) : null;
+  const only = isColored ? shaded.map(shade.value).find((value) => typeof value === "number") : 0;
+  const [low, high] = reach ?? [Number(only ?? 0), Number(only ?? 0)];
+  const wanted =
+    shade === null || shade.direction === null
+      ? null
+      : shade.direction === "minimize"
+        ? "low"
+        : "high";
+  const lines = trials.flatMap((trial): Line[] => {
+    const places = asked.map(({ quantity }, at) =>
+      placeOf(axes[at] as Axis, quantity.value(trial)),
+    );
+    if (places.every((place) => place === null)) return [];
+    const value = isColored && isShaded(trial) ? shade.value(trial) : null;
+    const along = low === high ? 0.5 : (Number(value) - low) / (high - low);
+    const strength = typeof value !== "number" ? null : wanted === "low" ? 1 - along : along;
+    return [{ trial, group: groupOf(trial), places, shade: strength }];
+  });
+  return {
+    axes,
+    lines,
+    scale: isColored
+      ? { title: titleOf(shade, shownUnit([...units][0] ?? null)), low, high, wanted }
+      : null,
+    left,
+  };
+}
+
+function axisOf(quantity: Quantity, unit: string | null, trials: Trial[]): Axis {
+  const { key, apart: called, direction } = quantity;
+  const way = direction === null ? "" : direction === "maximize" ? "maximize ↑" : "minimize ↓";
+  const detail = [unit === null ? "" : `[${unit}]`, way].filter(Boolean).join(" ");
+  const values = [...new Set(trials.map(quantity.value))].filter((value) => value !== null);
+  if (quantity.isCategorical || values.some((value) => typeof value !== "number")) {
+    if (values.every((value) => typeof value === "number")) values.sort((a, b) => a - b);
+    const ticks = values.map((value, at) => ({
+      at: spread(at, values.length),
+      text: exact(value),
+    }));
+    return { key, called, detail, choices: values, low: 0, high: values.length - 1, ticks };
+  }
+  const [least, most] = reachOf(quantity, trials) ?? [];
+  if (least === undefined || most === undefined) {
+    const [only] = values as number[]; // one value for every trial, if any
+    const ticks = only === undefined ? [] : [{ at: 0.5, text: number(only) }];
+    return { key, called, detail, choices: null, low: only ?? 0, high: only ?? 0, ticks };
+  }
+  const step = roundStep((most - least) / 5);
+  const [from, to] = [Math.floor(least / step), Math.ceil(most / step)];
+  const [low, high] = [clean(from * step), clean(to * step)];
+  const ticks = Array.from({ length: to - from + 1 }, (_, at) => ({
+    at: at / (to - from),
+    text: number(clean((from + at) * step)),
+  }));
+  return { key, called, detail, choices: null, low, high, ticks };
+}
+
+const spread = (at: number, count: number) => (count > 1 ? at / (count - 1) : 0.5);
+
+/** The next larger of 1, 2, 5, 10 ... at least `rough`. */
+function roundStep(rough: number): number {
+  const power = 10 ** Math.floor(Math.log10(rough));
+  return ([1, 2, 5].find((factor) => factor * power >= rough * 0.999) ?? 10) * power;
+}
+
+/** `value` without what counting in steps that are no binary fraction leaves at its end. */
+const clean = (value: number) => Number(value.toPrecision(12));
+
+/** Where `value` is on `axis`, from 0 to 1. */
+export function placeOf(axis: Axis, value: Scalar | null): number | null {
+  if (value === null) return null;
+  if (axis.choices) {
+    const at = axis.choices.indexOf(value);
+    return at < 0 ? null : spread(at, axis.choices.length);
+  }
+  if (typeof value !== "number") return null;
+  return axis.low === axis.high ? 0.5 : (value - axis.low) / (axis.high - axis.low);
+}
+
+/** The value at `place` of a scale `height` pixels high: the roundest there is within a pixel, as no
+ * hand draws the end of a range more exactly, and it is what is then said of it. */
+export function valueAt(axis: Axis, place: number, height: number): number {
+  const value = axis.low + place * (axis.high - axis.low);
+  const pixel = (axis.high - axis.low) / Math.max(1, height);
+  for (let power = Math.ceil(Math.log10(axis.high - axis.low)); ; power -= 1)
+    for (const factor of [5, 2, 1]) {
+      const step = factor * 10 ** power;
+      const round = Math.round(value / step) * step;
+      if (Math.abs(round - value) <= pixel || step < pixel / 10) return clean(round);
+    }
+}
+
+/** Where everything is, in pixels. */
+export interface Places {
+  xs: number[];
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+const SIDE = 64; // beside the first and the last axis, for what is written there
+const GAP = 124; // between two axes at least: with more of them, the figure is wider than its place
+
+export function placesOf(axes: number, width: number, height: number): Places {
+  const gap = axes > 1 ? Math.max(GAP, (width - 2 * SIDE) / (axes - 1)) : 0;
+  return {
+    xs: Array.from({ length: axes }, (_, at) => (axes > 1 ? SIDE + at * gap : width / 2)),
+    top: 46,
+    bottom: Math.max(60, height - 12),
+    width: Math.max(width, axes > 1 ? 2 * SIDE + gap * (axes - 1) : 0),
+    height,
+  };
+}
+
+export const heightAt = ({ top, bottom }: Places, place: number) => bottom - place * (bottom - top);
+
+type Point = [x: number, y: number];
+
+/** The way of `line`, piece by piece, broken where the trial has no value; and the values that stand
+ * alone between two it has not, through which no line goes. */
+export function wayOf({ places }: Line, at: Places): { pieces: Point[][]; alone: Point[] } {
+  const pieces: Point[][] = [[]];
+  places.forEach((place, axis) => {
+    if (place === null) pieces.push([]);
+    else pieces.at(-1)?.push([at.xs[axis] ?? 0, heightAt(at, place)]);
+  });
+  return {
+    pieces: pieces.filter((piece) => piece.length > 1),
+    alone: pieces.filter((piece) => piece.length === 1).flat(),
+  };
+}
+
+/** How large the mark of a value that stands alone is. */
+export const ALONE = 4;
+
+const NEAR = 8; // pixels
+
+/** The line nearest to a point, of those kept first: the others are found only where none of them is. */
+export function nearest(
+  { lines }: Parallel,
+  at: Places,
+  [x, y]: [number, number],
+  kept: Kept | null,
+): Line | null {
+  const after = at.xs.findIndex((each) => each >= x);
+  const right = after < 0 ? at.xs.length - 1 : Math.max(1, after);
+  const [from, to] = [at.xs[right - 1] ?? 0, at.xs[right] ?? 0];
+  const along = to > from ? (x - from) / (to - from) : 0;
+  if (along < -0.1 || along > 1.1) return null;
+  const found: { line: Line | null; far: number }[] = [true, false].map(() => ({
+    line: null,
+    far: NEAR,
+  }));
+  for (const line of lines) {
+    const matches = kept === null || kept.matching.has(line.trial.number);
+    if (!matches && !kept.showsExcluded) continue;
+    const best = found[matches ? 0 : 1];
+    const [a, b] = [line.places[right - 1] ?? null, line.places[right] ?? null];
+    let place: number;
+    if (a !== null && b !== null) place = a + along * (b - a);
+    else if (a !== null && x - from <= NEAR) place = a;
+    else if (b !== null && to - x <= NEAR) place = b;
+    else continue;
+    const far = Math.abs(heightAt(at, place) - y);
+    if (best && far < best.far) Object.assign(best, { line, far });
+  }
+  return found[0]?.line ?? found[1]?.line ?? null;
+}
+
+/** What there is to say of the lines beside them. */
+export function notesOf(results: Results, parallel: Parallel, kept: Kept | null): string[] {
+  const asked = results.trials.filter((t) => kept === null || kept.matching.has(t.number));
+  const missing = missingOf(
+    asked,
+    parallel.lines.map((line) => line.trial),
+  );
+  return [...parallel.left, ...(missing === null ? [] : [missing])];
+}
+
+type Color = (name: string) => string;
+
+/** How the lines of a group are told apart: never by their color alone. */
+export const STROKES: Record<Group, { width: number; dash: number[] }> = {
+  front: { width: 2, dash: [] },
+  feasible: { width: 1.25, dash: [] },
+  infeasible: { width: 1.25, dash: [7, 4] },
+  none: { width: 1.25, dash: [2, 3] },
+};
+
+const STEPS = 24;
+const MANY = 500;
+
+/** The color at `place` of the scale, from 0 to 1. */
+export function shadeAt(place: number, color: Color): string {
+  const along = Math.min(Math.max(place, 0), 1) * 5;
+  const at = Math.min(Math.floor(along), 4);
+  const [from, to] = [at + 1, at + 2].map((step) => {
+    const hex = color(`ramp-${step}`);
+    return [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
+  });
+  const mixed = from?.map((part, each) =>
+    Math.round(part + (along - at) * ((to?.[each] ?? 0) - part)),
+  );
+  return `rgb(${mixed?.join(", ")})`;
+}
+
+/** Paint `lines` in the colors of the page: many of them paler, so that where they run together shows. */
+export function paint(
+  context: CanvasRenderingContext2D,
+  lines: Line[],
+  at: Places,
+  color: Color,
+  isFaint: boolean,
+): void {
+  const alike = new Map<string, Line[]>();
+  for (const line of lines) {
+    const shade = line.shade === null ? "" : Math.round(line.shade * STEPS);
+    const key = `${line.group}/${shade}`;
+    const held = alike.get(key);
+    if (held) held.push(line);
+    else alike.set(key, [line]);
+  }
+  context.save();
+  context.lineJoin = "round";
+  // a line as thin as the screen has them is painted many times faster than a wider one: of so many,
+  // none is told from the others by its width
+  const fronts = lines.filter((line) => line.group === "front").length;
+  const thin = lines.length > MANY ? 1 / context.getTransform().a : null;
+  const strength = Math.max(0.15, Math.min(0.9, 5 / Math.sqrt(lines.length)));
+  const order = ["none", "infeasible", "feasible", "front"];
+  const groups = [...alike.values()].sort(
+    ([a], [b]) => order.indexOf(a?.group ?? "") - order.indexOf(b?.group ?? ""),
+  );
+  for (const group of groups) {
+    const [first] = group;
+    if (!first) continue;
+    const { width, dash } = STROKES[first.group];
+    // but the front, as long as it is small enough to stand out
+    const standsOut = first.group === "front" && fronts <= MANY / 5;
+    context.lineWidth = standsOut ? width : (thin ?? width);
+    context.setLineDash(dash);
+    context.globalAlpha = isFaint ? FAINT : first.group === "front" ? 1 : strength;
+    context.strokeStyle =
+      first.shade === null
+        ? color(GROUPS[first.group].color)
+        : shadeAt(Math.round(first.shade * STEPS) / STEPS, color);
+    // a hundred at once: as one path they would not show through each other, one by one take long
+    const ways = group.map((line) => wayOf(line, at));
+    for (let start = 0; start < ways.length; start += 100) {
+      context.beginPath();
+      for (const { pieces } of ways.slice(start, start + 100))
+        for (const piece of pieces)
+          piece.forEach(([x, y], point) => {
+            if (point === 0) context.moveTo(x, y);
+            else context.lineTo(x, y);
+          });
+      context.stroke();
+    }
+    // the open mark of a trial without a result, as beside the other trials (draw.ts)
+    const alone = ways.flatMap((way) => way.alone);
+    if (alone.length === 0) continue;
+    context.setLineDash([]);
+    context.lineWidth = 1.5;
+    context.beginPath();
+    for (const [x, y] of alone) {
+      context.moveTo(x + ALONE, y);
+      context.arc(x, y, ALONE, 0, 2 * Math.PI);
+    }
+    context.stroke();
+  }
+  context.restore();
+}
+
+/** `lines` as they are kept: those left out, if they are to be seen, and the others. */
+export function parted(lines: Line[], kept: Kept | null): { faint: Line[]; strong: Line[] } {
+  if (kept === null) return { faint: [], strong: lines };
+  const matches = (line: Line) => kept.matching.has(line.trial.number);
+  return {
+    faint: kept.showsExcluded ? lines.filter((line) => !matches(line)) : [],
+    strong: lines.filter(matches),
+  };
+}

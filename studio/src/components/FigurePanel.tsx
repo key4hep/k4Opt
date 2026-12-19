@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   DrawError,
   draw,
@@ -12,16 +12,27 @@ import {
   type Quantity,
 } from "../figure/draw";
 import { pageColors, type Theme } from "../figure/figure";
+import { ParallelPlot } from "../figure/ParallelPlot";
 import { Plot, type PlotActions } from "../figure/Plot";
+import { hasLines, notesOf, parallelOf, type Scale, STROKES, shadeAt } from "../figure/parallel";
 import { type Filter, filterText } from "../filter";
+import { number } from "../results/format";
 import type { Results, Trial, TrialRef } from "../results/read";
+import { Axes } from "./Axes";
 import { Cuts } from "./Cuts";
 import type { Exploration } from "./Explorer";
 import { Icon } from "./Icon";
 import { Mark } from "./Outcome";
 
+/** How the trials are drawn. */
+export type View = "scatter" | "parallel";
+
+const VIEWS = { scatter: "Scatter", parallel: "Parallel coordinates" } as const;
+
 interface Props {
   results: Results;
+  view: View;
+  onView: (view: View) => void;
   quantities: Quantity[];
   chosen: Exploration;
   onChange: (part: Partial<Exploration>) => void;
@@ -36,11 +47,16 @@ interface Props {
   onHover: (ref: TrialRef | null) => void;
 }
 
-/** The trials of a study on two axes of the reader's choice. The titles of the axes choose them, and
- * the key of the marks says which are shown. */
+/** The trials of a study, on two axes of the reader's choice or as lines through many. The key of the
+ * marks says which are shown. */
 export function FigurePanel(props: Props) {
-  const { results, quantities, chosen, onChange, kept, opening, theme, ...shared } = props;
-  const { x, y, color, filter } = chosen;
+  const { results, quantities, chosen, onChange, kept, opening, theme } = props;
+  const { selected, hovered, onSelect, onHover } = props;
+  const shared = { selected, hovered, onSelect, onHover };
+  const { x, y, color, axes, shade, filter } = chosen;
+  // a study of one parameter and one objective has no more to show than two axes do
+  const isChoice = useMemo(() => hasLines(quantities), [quantities]);
+  const view = isChoice ? props.view : "scatter";
   const panel = useRef<HTMLElement>(null);
   const [dragmode, setDragmode] = useState<"zoom" | "pan">("zoom");
   const [actions, setActions] = useState<PlotActions | null>(null);
@@ -53,14 +69,28 @@ export function FigurePanel(props: Props) {
   }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme changes the page's colors, which are read here
-  const drawn = useMemo((): Figure | DrawError => {
+  const drawn = useMemo((): Figure | DrawError | null => {
+    if (view !== "scatter") return null;
     try {
       return draw(results, quantities, { x, y, color }, pageColors(), kept);
     } catch (error) {
       if (error instanceof DrawError) return error;
       throw error;
     }
-  }, [results, quantities, x, y, color, kept, theme]);
+  }, [view, results, quantities, x, y, color, kept, theme]);
+  const parallel = useMemo(
+    () => (view === "parallel" ? parallelOf(results, quantities, axes, shade) : null),
+    [view, results, quantities, axes, shade],
+  );
+  const notes = useMemo(
+    () =>
+      parallel
+        ? notesOf(results, parallel, kept)
+        : drawn === null || drawn instanceof DrawError
+          ? []
+          : drawn.notes,
+    [results, parallel, drawn, kept],
+  );
 
   const filtered = useMemo(
     () => kept && filterText(filter, quantities, results.trials, kept.matching),
@@ -76,20 +106,33 @@ export function FigurePanel(props: Props) {
   return (
     <section className="figure" aria-label="Figure" ref={panel}>
       <div className="key">
-        <Axis
-          label="Vertical axis"
-          quantities={quantities}
-          trials={results.trials}
-          value={y}
-          onChange={(y) => onChange({ y })}
+        {isChoice && <Tabs view={view} onView={props.onView} />}
+        {view === "scatter" ? (
+          <Axis
+            label="Vertical axis"
+            quantities={quantities}
+            trials={results.trials}
+            value={y}
+            onChange={(y) => onChange({ y })}
+          />
+        ) : (
+          <Axes quantities={quantities} axes={axes} onChange={(axes) => onChange({ axes })} />
+        )}
+        <Groups
+          results={results}
+          filter={filter}
+          lines={parallel && (parallel.scale ? "shaded" : "plain")}
+          onChange={(filter) => onChange({ filter })}
         />
-        <Groups results={results} filter={filter} onChange={(filter) => onChange({ filter })} />
         <label className="pick">
           <span>Color</span>
           <select
             aria-label="Color"
-            value={color ?? ""}
-            onChange={(event) => onChange({ color: event.target.value || null })}
+            value={(view === "scatter" ? color : shade) ?? ""}
+            onChange={(event) => {
+              const key = event.target.value || null;
+              onChange(view === "scatter" ? { color: key } : { shade: key });
+            }}
           >
             <option value="">by outcome</option>
             {quantities
@@ -103,32 +146,35 @@ export function FigurePanel(props: Props) {
           <Icon name="down" />
         </label>
         <div className="tools">
-          {(["zoom", "pan"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              className="button square quiet"
-              aria-pressed={dragmode === mode}
-              aria-label={mode === "zoom" ? "Drag to zoom" : "Drag to pan"}
-              title={mode === "zoom" ? "Drag to zoom" : "Drag to pan"}
-              onClick={() => setDragmode(mode)}
-            >
-              <Icon name={mode} />
-            </button>
-          ))}
-          <Tool
-            name="reset"
-            label="Reset the axes"
-            isOff={plotted === null}
-            onClick={() => plotted?.reset()}
-          />
+          {view === "scatter" &&
+            (["zoom", "pan"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className="button square quiet"
+                aria-pressed={dragmode === mode}
+                aria-label={mode === "zoom" ? "Drag to zoom" : "Drag to pan"}
+                title={mode === "zoom" ? "Drag to zoom" : "Drag to pan"}
+                onClick={() => setDragmode(mode)}
+              >
+                <Icon name={mode} />
+              </button>
+            ))}
+          {view === "scatter" && (
+            <Tool
+              name="reset"
+              label="Reset the axes"
+              isOff={plotted === null}
+              onClick={() => plotted?.reset()}
+            />
+          )}
           <Tool
             name="download"
             label="Download as PNG"
             isOff={plotted === null}
             onClick={() =>
               plotted?.download(
-                `${called(y)} ${called(x)}`
+                (view === "parallel" ? VIEWS.parallel : `${called(y)} ${called(x)}`)
                   .replaceAll(/[^\p{L}\p{N}]+/gu, "-")
                   .replaceAll(/^-|-$/g, ""),
               )
@@ -147,40 +193,133 @@ export function FigurePanel(props: Props) {
         trials={results.trials}
         filter={filter}
         matching={kept?.matching ?? null}
+        cue={
+          view === "parallel" ? "Each line is one trial. Drag along an axis to keep a range." : null
+        }
         onChange={(filter) => onChange({ filter })}
       />
-      {drawn instanceof DrawError ? (
-        <p className="plot notice" role="status">
-          {drawn.message}
-        </p>
-      ) : (
-        <Plot
-          {...shared}
-          figure={drawn}
-          filtered={filtered}
-          theme={theme}
-          revision={`${opening}/${x}/${y}`}
-          dragmode={dragmode}
-          label={`${drawn.titles.y} against ${drawn.titles.x}. Every trial is also in the table.`}
-          onReady={setActions}
-        />
-      )}
-      <div className="under">
-        <Axis
-          label="Horizontal axis"
-          quantities={quantities}
-          trials={results.trials}
-          value={x}
-          onChange={(x) => onChange({ x })}
-        />
-        {!(drawn instanceof DrawError) &&
-          drawn.notes.map((note) => (
+      <div
+        className="view"
+        {...(isChoice && { role: "tabpanel", id: "view", "aria-label": VIEWS[view] })}
+      >
+        {drawn instanceof DrawError && (
+          <p className="plot notice" role="status">
+            {drawn.message}
+          </p>
+        )}
+        {drawn !== null && !(drawn instanceof DrawError) && (
+          <Plot
+            {...shared}
+            figure={drawn}
+            filtered={filtered}
+            theme={theme}
+            revision={`${opening}/${x}/${y}`}
+            dragmode={dragmode}
+            label={`${drawn.titles.y} against ${drawn.titles.x}. Every trial is also in the table.`}
+            onReady={setActions}
+          />
+        )}
+        {parallel && (
+          <ParallelPlot
+            {...shared}
+            results={results}
+            quantities={quantities}
+            parallel={parallel}
+            filter={filter}
+            kept={kept}
+            notes={filtered === null ? notes : [filtered, ...notes]}
+            theme={theme}
+            label={`${parallel.axes.map((axis) => axis.called).join(", ")} of each trial, as a line. Every trial is also in the table.`}
+            onFilter={(filter) => onChange({ filter })}
+            onReady={setActions}
+          />
+        )}
+        <div className="under">
+          {view === "scatter" && (
+            <Axis
+              label="Horizontal axis"
+              quantities={quantities}
+              trials={results.trials}
+              value={x}
+              onChange={(x) => onChange({ x })}
+            />
+          )}
+          {parallel?.scale && <ScaleBar {...parallel.scale} />}
+          {notes.map((note) => (
             <p key={note} className="note">
               {note}
             </p>
           ))}
+        </div>
       </div>
     </section>
+  );
+}
+
+/** The ways to look at the trials, one at a time. */
+function Tabs({ view, onView }: { view: View; onView: (view: View) => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const views = Object.keys(VIEWS) as View[];
+  const move = (event: KeyboardEvent) => {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    const next = by && views[(views.indexOf(view) + by + views.length) % views.length];
+    if (!next) return;
+    onView(next);
+    list.current?.querySelector<HTMLElement>(`[data-view="${next}"]`)?.focus();
+  };
+  return (
+    <div className="tabs" role="tablist" aria-label="Figure" ref={list} onKeyDown={move}>
+      {views.map((each) => (
+        <button
+          key={each}
+          type="button"
+          role="tab"
+          data-view={each}
+          aria-selected={each === view}
+          aria-controls="view"
+          tabIndex={each === view ? 0 : -1}
+          onClick={() => onView(each)}
+        >
+          <Icon name={each} />
+          {VIEWS[each]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A line as those of a group are drawn. */
+function Stroke({ group, isShaded }: { group: Group; isShaded: boolean }) {
+  const { width, dash } = STROKES[group];
+  const name =
+    isShaded && (group === "front" || group === "feasible") ? "ramp-4" : GROUPS[group].color;
+  return (
+    <svg className="stroke" viewBox="0 0 20 12" aria-hidden="true">
+      <path
+        d="M0 6H20"
+        stroke={`var(--${name})`}
+        strokeWidth={width * 1.25}
+        strokeDasharray={dash.join(" ")}
+      />
+    </svg>
+  );
+}
+
+/** What the colors of the lines say. */
+function ScaleBar({ title, low, high, wanted }: Scale) {
+  const color = pageColors();
+  const steps = [0, 0.2, 0.4, 0.6, 0.8, 1].map((place) => shadeAt(place, color)).join(", ");
+  return (
+    <p className="scale">
+      {title}
+      <small>{number(low)}</small>
+      <i
+        style={{
+          background: `linear-gradient(to ${wanted === "low" ? "left" : "right"}, ${steps})`,
+        }}
+      />
+      <small>{number(high)}</small>
+    </p>
   );
 }
 
@@ -214,8 +353,14 @@ function Axis(props: {
 }
 
 /** Which mark is which, how many trials there are of each, and whether they are kept. */
-function Groups(props: { results: Results; filter: Filter; onChange: (filter: Filter) => void }) {
-  const { results, filter, onChange } = props;
+function Groups(props: {
+  results: Results;
+  filter: Filter;
+  /** Whether the trials are lines, and those of a color or shaded; `null` for marks. */
+  lines: "plain" | "shaded" | null;
+  onChange: (filter: Filter) => void;
+}) {
+  const { results, filter, lines, onChange } = props;
   const counts = new Map<Group, number>();
   for (const trial of results.trials)
     counts.set(groupOf(trial), (counts.get(groupOf(trial)) ?? 0) + 1);
@@ -238,7 +383,11 @@ function Groups(props: { results: Results; filter: Filter; onChange: (filter: Fi
                 onChange({ ...filter, without });
               }}
             >
-              <Mark kind={group === "front" ? "pareto" : group} />
+              {lines === null ? (
+                <Mark kind={group === "front" ? "pareto" : group} />
+              ) : (
+                <Stroke group={group} isShaded={lines === "shaded"} />
+              )}
               {NAMES[group]} <small>{counts.get(group)}</small>
             </button>
           );
