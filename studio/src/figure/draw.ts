@@ -5,6 +5,7 @@
 // on the Pareto front is the study's own.
 
 import { count, exact, number, parameterText, type Scalar, shownUnit } from "../results/format";
+import { distinct } from "../results/names";
 import type { Results, Trial } from "../results/read";
 
 export type Attributes = Record<string, unknown>;
@@ -13,6 +14,8 @@ export type Attributes = Record<string, unknown>;
 export interface Quantity {
   key: string;
   called: string;
+  /** What it is called where nothing beside it says which of two called alike it is. */
+  apart: string;
   kind: "objective" | "parameter" | "trial";
   direction: string | null;
   isCategorical: boolean;
@@ -35,19 +38,39 @@ export const GROUPS = {
 } as const;
 export type Group = keyof typeof GROUPS;
 
+/** What the page calls them. */
+export const NAMES: Record<Group, string> = {
+  front: "Pareto front",
+  feasible: "feasible",
+  infeasible: "infeasible",
+  none: "no result",
+};
+
 export interface Choice {
   x: string;
   y: string;
   /** The quantity that shades the feasible trials; none tells them apart by group alone. */
   color: string | null;
-  hidden: ReadonlySet<Group>;
 }
+
+/** The trials the reader keeps, by their numbers, and whether the others are drawn, faint. */
+export interface Kept {
+  matching: ReadonlySet<number>;
+  showsExcluded: boolean;
+}
+
+/** The opacity of a trial left out: `_FAINT` in k4opt/visualization/trials.py. */
+const FAINT = 0.18;
 
 export interface Figure {
   data: Attributes[];
   axes: { x: Attributes; y: Attributes };
   /** The titles of the axes and of the colors, as plain text. */
   titles: { x: string; y: string; color: string | null };
+  /** The values the colors reach from and to: of every trial that has a place, kept or not. */
+  shades: readonly [low: number, high: number] | null;
+  /** The trials left out and not drawn, as they would be: where the selected one is, if it is one. */
+  excluded: Attributes[];
   /** What the figure does not show, or shows only in part. */
   notes: string[];
 }
@@ -57,8 +80,8 @@ export interface Figure {
 export function quantitiesOf(results: Results): Quantity[] {
   const searched = results.parameters.filter((p) => p.role === "searched");
   const others = results.parameters.filter((p) => p.role !== "searched");
-  return [
-    ...results.objectives.map((o): Quantity => {
+  const quantities: Omit<Quantity, "apart">[] = [
+    ...results.objectives.map((o): Omit<Quantity, "apart"> => {
       const held = (trial: Trial) => trial.objectives.get(o.label);
       return {
         key: `objective:${o.label}`,
@@ -72,7 +95,7 @@ export function quantitiesOf(results: Results): Quantity[] {
       };
     }),
     ...[...searched, ...others].map(
-      (p): Quantity => ({
+      (p): Omit<Quantity, "apart"> => ({
         key: `parameter:${p.name}`,
         called: p.called,
         kind: "parameter",
@@ -94,6 +117,11 @@ export function quantitiesOf(results: Results): Quantity[] {
       uncertainty: () => null,
     },
   ];
+  // an objective and a parameter may have one title: of those alone, what each is says which is meant
+  const names = distinct(
+    new Map(quantities.map((q) => [q.key, [q.called, `${q.called} (${q.kind})`, q.key]])),
+  );
+  return quantities.map((q) => ({ ...q, apart: names.get(q.key) ?? q.called }));
 }
 
 /** The axes a figure starts with: the first two objectives, or the only one against the first
@@ -136,13 +164,16 @@ function titleOf(quantity: Quantity, unit: string | null): string {
   return `${quantity.called}${unit === null ? "" : ` [${unit}]`}${direction}`;
 }
 
-/** The trials of `results` as `choice` asks, in the colors `color` gives by name. Throws a
- * `DrawError` for what cannot be drawn. */
+/** The trials of `results` as `choice` asks, in the colors `color` gives by name. Those not `kept`
+ * are faint and without error bars, as `highlight` does in Python, or not to be seen; either way they
+ * count for the axes and the colors, whose scales stay where they are. Throws a `DrawError` for what
+ * cannot be drawn. */
 export function draw(
   results: Results,
   quantities: Quantity[],
   choice: Choice,
   color: (name: string) => string,
+  kept: Kept | null = null,
 ): Figure {
   const find = (key: string) => {
     const found = quantities.find((q) => q.key === key);
@@ -151,16 +182,18 @@ export function draw(
   };
   const [x, y] = [find(choice.x), find(choice.y)];
   const shade = choice.color === null ? null : find(choice.color);
+  const matches = (trial: Trial) => kept === null || kept.matching.has(trial.number);
+  const isShown = (trial: Trial) => matches(trial) || kept?.showsExcluded === true;
   const drawable = results.trials.filter((t) => x.value(t) !== null && y.value(t) !== null);
-  const drawn = drawable.filter((trial) => !choice.hidden.has(groupOf(trial)));
-  const of = (group: Group) => drawn.filter((trial) => groupOf(trial) === group);
+  const of = (group: Group) => drawable.filter((trial) => groupOf(trial) === group);
 
   const front = of("front");
   const objectives = quantities.filter((q) => q.kind === "objective");
   const isWhole =
     objectives.length === 2 && x.kind === "objective" && y.kind === "objective" && x !== y;
   const data: Attributes[] = [];
-  if (isWhole && front.length > 1) {
+  if (isWhole && front.length > 1 && front.every(isShown)) {
+    // the study's own front, whichever of its trials are kept: never that of those left
     // from one trial of the front to the next, along x first: what the front bounds, in the
     // direction each objective is optimized in
     const better = (q: Quantity) => (trial: Trial) =>
@@ -179,54 +212,115 @@ export function draw(
       showlegend: false,
     });
   }
+  const room: Attributes[] = [];
+  const unseen: Attributes[] = [];
   for (const group of Object.keys(GROUPS) as Group[]) {
-    const trials = of(group);
-    if (trials.length === 0) continue;
     const style = GROUPS[group];
     const shades = shade !== null && (group === "front" || group === "feasible") ? shade : null;
     const isOpen = style.symbol.endsWith("-open");
-    const bars = (q: Quantity) => {
-      const array = trials.map(q.uncertainty);
-      if (array.every((length) => length === null)) return undefined;
-      // no caps: Plotly takes a missing length for 0, and would draw them
-      const bar = color(shades ? "feasible" : style.color);
-      return { type: "data", array, color: bar, thickness: 1.5, width: 0 };
+    const marks = (trials: Trial[], hasBar: (trial: Trial) => boolean): Attributes => {
+      const bars = (q: Quantity) => {
+        const array = trials.map((trial) => (hasBar(trial) ? q.uncertainty(trial) : null));
+        if (array.every((length) => length === null)) return undefined;
+        // no caps: Plotly takes a missing length for 0, and would draw them
+        const bar = color(shades ? "feasible" : style.color);
+        return { type: "data", array, color: bar, thickness: 1.5, width: 0 };
+      };
+      return {
+        type: "scatter",
+        mode: "markers",
+        x: trials.map((trial) => placed(x, trial)),
+        y: trials.map((trial) => placed(y, trial)),
+        error_x: bars(x),
+        error_y: bars(y),
+        marker: {
+          symbol: shades && group === "front" ? "diamond" : style.symbol,
+          size: shades && group === "front" ? 12 : style.size,
+          color: shades ? trials.map(shades.value) : color(style.color),
+          ...(shades && { coloraxis: "coloraxis" }),
+          // a ring of the background around a filled mark, so that overlapping ones part
+          line: isOpen
+            ? { width: 1.5, color: color(style.color) }
+            : { width: 2, color: color("surface") },
+        },
+        customdata: trials.map((trial) => [results.id, trial.number]),
+      };
     };
-    data.push({
-      type: "scatter",
-      mode: "markers",
-      uid: group, // its own: Plotly would give it that of the trace in its place before
-      name: style.called,
-      x: trials.map((trial) => placed(x, trial)),
-      y: trials.map((trial) => placed(y, trial)),
-      error_x: bars(x),
-      error_y: bars(y),
-      marker: {
-        symbol: shades && group === "front" ? "diamond" : style.symbol,
-        size: shades && group === "front" ? 12 : style.size,
-        color: shades ? trials.map(shades.value) : color(style.color),
-        ...(shades && { coloraxis: "coloraxis" }),
-        // a ring of the background around a filled mark, so that overlapping ones part
-        line: isOpen
-          ? { width: 1.5, color: color(style.color) }
-          : { width: 2, color: color("surface") },
-      },
-      customdata: trials.map((trial) => [results.id, trial.number]),
-      hovertext: trials.map((trial) => hoverOf(results, trial)),
-      hoverinfo: "text",
-    });
+    const trials = of(group).filter(isShown);
+    if (trials.length > 0) {
+      const trace = marks(trials, matches);
+      data.push({
+        ...trace,
+        uid: group, // its own: Plotly would give it that of the trace in its place before
+        name: style.called,
+        marker: {
+          ...(trace.marker as Attributes),
+          ...(kept && { opacity: trials.map((trial) => (matches(trial) ? 1 : FAINT)) }),
+        },
+        hovertext: trials.map((trial) => hoverOf(results, trial)),
+        hoverinfo: "text",
+      });
+    }
+    const excluded = of(group).filter((trial) => !matches(trial));
+    if (excluded.length > 0 && !kept?.showsExcluded) unseen.push(marks(excluded, () => false));
+    if (excluded.length > 0)
+      // unseen, with their error bars: they keep the axes as wide as without a filter
+      room.push({
+        ...marks(outermost(excluded, [x, y]), () => true),
+        customdata: undefined, // they stand for no trial
+        uid: `${group}-room`,
+        opacity: 0,
+        hoverinfo: "skip",
+        showlegend: false,
+      });
   }
-  const shaded = drawn.filter((trial) => ["front", "feasible"].includes(groupOf(trial)));
+  data.push(...room);
+  const shaded = drawable.filter((trial) => ["front", "feasible"].includes(groupOf(trial)));
   return {
     data,
+    excluded: unseen,
     axes: { x: scaleOf(x, drawable), y: scaleOf(y, drawable) },
     titles: {
-      x: titleOf(x, unitOf(x, drawn)),
-      y: titleOf(y, unitOf(y, drawn)),
+      x: titleOf(x, unitOf(x, drawable)),
+      y: titleOf(y, unitOf(y, drawable)),
       color: shade && titleOf(shade, unitOf(shade, shaded)),
     },
-    notes: notesOf(results, drawable, front.length > 0 && !isWhole, objectives.length),
+    shades: shade && reachOf(shade, shaded),
+    notes: notesOf(results, drawable, matches, front.length > 0 && !isWhole, objectives.length),
   };
+}
+
+/** The lowest and the highest value `trials` recorded of `quantity`. */
+function reachOf(quantity: Quantity, trials: Trial[]): readonly [number, number] | null {
+  let [low, high] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  for (const trial of trials) {
+    const value = quantity.value(trial);
+    if (typeof value === "number") [low, high] = [Math.min(low, value), Math.max(high, value)];
+  }
+  return low < high ? [low, high] : null; // of one value alone, Plotly makes a scale itself
+}
+
+/** Those of `trials` at the ends of a quantity, with their uncertainties: all an axis depends on. Of
+ * names to choose from, one of each. */
+function outermost(trials: Trial[], quantities: Quantity[]): Trial[] {
+  const ends = new Set<Trial>();
+  for (const quantity of quantities) {
+    const held = new Map<Scalar | null, Trial>();
+    let [low, high] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    let [lowest, highest]: (Trial | null)[] = [null, null];
+    for (const trial of trials) {
+      const value = quantity.value(trial);
+      if (typeof value !== "number" || quantity.isCategorical) {
+        held.set(value, trial);
+        continue;
+      }
+      const bar = quantity.uncertainty(trial) ?? 0;
+      if (value - bar < low) [low, lowest] = [value - bar, trial];
+      if (value + bar > high) [high, highest] = [value + bar, trial];
+    }
+    for (const trial of [lowest, highest, ...held.values()]) if (trial) ends.add(trial);
+  }
+  return [...ends];
 }
 
 /** Where `trial` is on an axis: a choice by its name, as it is, so that no two share a place. */
@@ -247,7 +341,13 @@ function scaleOf(quantity: Quantity, trials: Trial[]): Attributes {
   };
 }
 
-function notesOf(results: Results, drawable: Trial[], isPart: boolean, objectives: number) {
+function notesOf(
+  results: Results,
+  drawable: Trial[],
+  matches: (trial: Trial) => boolean,
+  isPart: boolean,
+  objectives: number,
+) {
   const notes: string[] = [];
   if (drawable.length === 0) notes.push("No trial has values on these axes yet");
   if (isPart) {
@@ -260,7 +360,8 @@ function notesOf(results: Results, drawable: Trial[], isPart: boolean, objective
   const missing = new Map<string, number>();
   const held = new Set(drawable);
   for (const trial of results.trials)
-    if (!held.has(trial)) missing.set(trial.outcome, (missing.get(trial.outcome) ?? 0) + 1);
+    if (matches(trial) && !held.has(trial))
+      missing.set(trial.outcome, (missing.get(trial.outcome) ?? 0) + 1);
   if (missing.size > 0) {
     const counts = [...missing]
       .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -285,8 +386,17 @@ export function escaped(text: string): string {
     .replaceAll("'", "&#x27;");
 }
 
+// said once of a trial, however often it is drawn
+const said = new WeakMap<Trial, string>();
+
 /** What a trial was measured with and found, as said when it is pointed at. */
 function hoverOf(results: Results, trial: Trial): string {
+  const text = said.get(trial) ?? wordsOf(results, trial);
+  said.set(trial, text);
+  return text;
+}
+
+function wordsOf(results: Results, trial: Trial): string {
   const state = `${trial.outcome}${trial.pareto ? ", on the Pareto front" : ""}`;
   const lines = [`<b>trial ${trial.number}</b>: ${escaped(state)}`];
   for (const p of results.parameters) {

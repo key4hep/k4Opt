@@ -1,12 +1,10 @@
 import { type ReactNode, useState } from "react";
 import type { Theme } from "../figure/figure";
-import { type Results, type TrialRef, trialOf } from "../results/read";
+import type { Results, TrialRef } from "../results/read";
 import { narrow } from "../theme";
-import { FigurePanel } from "./FigurePanel";
-import { Inspector } from "./Inspector";
+import { Explorer } from "./Explorer";
 import { Overview } from "./Overview";
 import { Splitter } from "./Splitter";
-import { TrialTable } from "./TrialTable";
 
 interface Props {
   results: Results;
@@ -25,8 +23,6 @@ export function StudyView({ results, opening, theme, selected, onSelect, title, 
   // how the page is arranged stays from one study to the next
   const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
   const [inspector, setInspector] = useState(() => !narrow.matches);
-  const [hovered, setHovered] = useState<TrialRef | null>(null);
-  const shared = { results, selected, hovered, onSelect, onHover: setHovered };
   return (
     <main className="study" key={opening} data-inspector={inspector}>
       <Overview
@@ -36,12 +32,14 @@ export function StudyView({ results, opening, theme, selected, onSelect, title, 
         isOpen={overview}
         onToggle={() => setOverview(!overview)}
       />
-      <FigurePanel {...shared} opening={opening} theme={theme} />
-      <Inspector
+      <Explorer
         results={results}
-        trial={trialOf(results, selected)}
-        isOpen={inspector}
-        onToggle={() => setInspector(!inspector)}
+        opening={opening}
+        theme={theme}
+        selected={selected}
+        onSelect={onSelect}
+        inspector={inspector}
+        onInspector={() => setInspector(!inspector)}
       />
       {inspector && (
         <Splitter
@@ -52,7 +50,6 @@ export function StudyView({ results, opening, theme, selected, onSelect, title, 
           smallest={260}
         />
       )}
-      <TrialTable {...shared} />
       <Splitter
         panel=".trials"
         axis="y"

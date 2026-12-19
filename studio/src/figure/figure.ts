@@ -27,20 +27,23 @@ export function pointOf(
   return null;
 }
 
-/** `data` and the mark of `selected` once more on top, outlined. It is no larger than the mark under
+/** `data` and the mark of `selected`, also if it is one of those `excluded`, on top, outlined. It is no larger than the mark under
  * it, so that the axes, whose range depends on every mark, stay where they are. */
 export function withSelection(
   data: Attributes[],
   selected: TrialRef | null,
   outline: string,
+  excluded: Attributes[] = [],
 ): Attributes[] {
-  const point = pointOf(data, selected);
-  const trace = point && data[point.curveNumber];
+  const drawn = [...data, ...excluded];
+  const point = pointOf(drawn, selected);
+  const trace = point && drawn[point.curveNumber];
   if (!point || !trace) return data;
   const at = (values: unknown) => [(values as unknown[])[point.pointNumber]];
   const marker = trace.marker as Attributes;
   const isOpen = String(marker.symbol).endsWith("-open"); // drawn in its color alone
   const shaded = Array.isArray(marker.color) ? at(marker.color) : marker.color;
+  // a trial the filter leaves out is still the selected one: its mark is as strong as any
   return [
     ...data,
     {
@@ -51,6 +54,7 @@ export function withSelection(
       y: at(trace.y),
       marker: {
         ...marker,
+        opacity: 1,
         color: isOpen ? outline : shaded,
         line: { width: 3, color: outline },
       },
@@ -88,6 +92,7 @@ function shared(figure: Figure, color: Color): Attributes {
     font: { family: color("font"), color: color("text"), size: 13 },
     ...(figure.titles.color !== null && {
       coloraxis: {
+        ...(figure.shades && { cmin: figure.shades[0], cmax: figure.shades[1] }),
         colorscale: ramp.map((step, index) => [index / (ramp.length - 1), step]),
         colorbar: {
           title: { text: escaped(figure.titles.color), side: "right" },
@@ -136,7 +141,50 @@ export function layoutOf(
   };
 }
 
-/** The layout of `figure` as an image, which says itself what its axes and marks are. */
+/** `data` for an image, whose key shows every mark in full: Plotly takes it from the first trial of a
+ * trace, which may be a faint one. */
+export function imageDataOf(data: Attributes[]): Attributes[] {
+  return data.flatMap((trace) => {
+    const marker = trace.marker as Attributes | undefined;
+    if (!Array.isArray(marker?.opacity)) return [trace];
+    const { error_x: _, error_y: __, ...plain } = trace;
+    const key = { ...plain, uid: `${trace.uid}-key`, x: [null], y: [null], hovertext: [""] };
+    return [
+      { ...trace, showlegend: false },
+      { ...key, customdata: [null], marker: { ...marker, opacity: 1 } },
+    ];
+  });
+}
+
+/** `text` in lines that `fits` says have room: broken between words, and within one only where it is
+ * longer than a line itself. */
+export function linesOf(text: string, fits: (line: string) => boolean): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const longer = line === "" ? word : `${line} ${word}`;
+    if (fits(longer)) {
+      line = longer;
+      continue;
+    }
+    if (line !== "") lines.push(line);
+    line = "";
+    for (const letter of word) {
+      if (line !== "" && !fits(line + letter)) {
+        lines.push(line);
+        line = "";
+      }
+      line += letter;
+    }
+  }
+  return [...lines, line];
+}
+
+/** The size of the notes below an image, and the room of one of their lines. */
+export const NOTE = { size: 12, height: 16 };
+
+/** The layout of `figure` as an image, which says itself what its axes and marks are. Its notes are
+ * the lines they are to be written in. */
 export function imageLayoutOf(figure: Figure, color: Color): Attributes {
   const axis = { ...axisOf(color), showline: true };
   const title = (text: string) => ({ text: escaped(text), standoff: 12 });
@@ -146,18 +194,19 @@ export function imageLayoutOf(figure: Figure, color: Color): Attributes {
     yaxis: { ...axis, title: title(figure.titles.y), ...figure.axes.y },
     legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom" },
     showlegend: true,
-    margin: { l: 70, r: 30, t: 50, b: 70 + 16 * figure.notes.length },
+    margin: { l: 70, r: 30, t: 50, b: 70 + NOTE.height * figure.notes.length },
     annotations: figure.notes.map((note, line) => ({
       text: escaped(note),
       xref: "paper",
       yref: "paper",
       x: 0,
       y: 0,
-      yshift: -58 - 16 * line,
+      yshift: -58 - NOTE.height * line,
       xanchor: "left",
       yanchor: "top",
+      align: "left", // or Plotly centers it on the width it has in the fonts of the page
       showarrow: false,
-      font: { size: 12, color: color("muted") },
+      font: { size: NOTE.size, color: color("muted") },
     })),
   };
 }

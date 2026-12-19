@@ -41,6 +41,7 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 | `local.html`, `src/pages/Local.tsx` | results from the reader's disk, on a page without any connection |
 | `src/publication.ts` | asking for the catalog and the studies: the one place that connects |
 | `src/results/` | reading an export, naming and wording its values, the table's columns; no React |
+| `src/filter.ts` | which trials the reader keeps, for the figure, the table and the counts alike; no React |
 | `src/figure/` | drawing the trials (`draw.ts`), and Plotly, which `Plot.tsx` alone calls |
 | `src/components/` | the parts of a page |
 | `src/styles/tokens.css` | every color and font, light and dark |

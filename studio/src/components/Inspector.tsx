@@ -21,12 +21,14 @@ const ROLES = {
 interface Props {
   results: Results;
   trial: Trial | null;
+  /** Whether the filter leaves it out. It stays selected: no other trial takes its place. */
+  isExcluded: boolean;
   isOpen: boolean;
   onToggle: () => void;
 }
 
 /** Everything the export says of the selected trial. Closed, it leaves the room to the figure. */
-export function Inspector({ results, trial, isOpen, onToggle }: Props) {
+export function Inspector({ results, trial, isExcluded, isOpen, onToggle }: Props) {
   return (
     <aside className="inspector" aria-label="Selected trial">
       <div className="heading">
@@ -43,6 +45,7 @@ export function Inspector({ results, trial, isOpen, onToggle }: Props) {
           <Icon name="panel" />
         </button>
       </div>
+      {isOpen && trial && isExcluded && <p className="note">Does not match the filter.</p>}
       {isOpen && trial && <Details results={results} trial={trial} />}
       {isOpen && !trial && (
         <p className="notice">Select a trial in the figure or the table to see what it measured.</p>

@@ -5,8 +5,8 @@ such a file is not what k4opt makes today. After a change that is meant, write t
     K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 
 ``expected.json`` holds every value of the studies as k4opt words it; ``figures.json`` what
-``trials_figure`` draws of them on every pair of axes and in every color; ``catalog.json`` the
-catalog of a publication of them.
+``trials_figure`` draws of them on every pair of axes, in every color and with some of the trials
+highlighted; ``catalog.json`` the catalog of a publication of them.
 """
 
 from __future__ import annotations
@@ -81,18 +81,25 @@ TIMES = (
 
 
 def drawn(results: StudyResults) -> list[dict[str, object]]:
-    """``trials_figure`` of ``results`` on every pair of axes, and in every color on the first."""
+    """``trials_figure`` of ``results`` on every pair of axes, and on the first in every color and
+    with every other trial highlighted."""
     axes = axis_choices(results)
-    asked: list[tuple[str, str, str | None]] = [(x, y, None) for x in axes for y in axes if x != y]
-    asked += [(*default_axes(results), color) for color in color_choices(results)]
+    first = default_axes(results)
+    some = [trial.number for trial in results.trials][::2]
+    asked: list[tuple[str, str, str | None, list[int] | None]] = [
+        (x, y, None, None) for x in axes for y in axes if x != y
+    ]
+    asked += [(*first, color, None) for color in color_choices(results)]
+    asked += [(*first, color, some) for color in (None, color_choices(results)[0])]
     return [
         {
             "x": x,
             "y": y,
             "color": color,
-            "figure": _figure(trials_figure(results, x, y, color=color)),
+            "highlight": highlight,
+            "figure": _figure(trials_figure(results, x, y, color=color, highlight=highlight)),
         }
-        for x, y, color in asked
+        for x, y, color, highlight in asked
     ]
 
 
@@ -122,6 +129,7 @@ def _figure(figure: Any) -> dict[str, object]:
                 "shape": trace.get("line", {}).get("shape"),
                 "symbol": trace.get("marker", {}).get("symbol"),
                 "shade": _shade(trace.get("marker", {})),
+                "opacity": trace.get("marker", {}).get("opacity"),
                 "hover": trace.get("hovertext"),
             }
             for trace in data["data"]
