@@ -114,6 +114,13 @@ def test_a_rank_colors_the_feasible_trials_by_how_they_rank_over_each_pair() -> 
     assert list(figure.layout.coloraxis.colorbar.ticktext) == ["worst", "best"]
 
 
+def test_every_panel_names_the_trial_of_each_of_its_points() -> None:
+    study = two_parameters([("feasible", 100.0, 1.0, 3.0), ("infeasible", 400.0, 1.2, 9.0)])
+    for figure, panels in ((slice_figure(study), 2), (rank_figure(study), 1)):
+        held = [list(trace.customdata) for trace in figure.data]
+        assert held == [[[study.id, 0]], [[study.id, 1]]] * panels
+
+
 def test_a_rank_needs_two_parameters_and_an_objective() -> None:
     study = study_of(("minimize",), [("feasible", [1.0])])
     with pytest.raises(VisualizationError, match="needs two parameters at least"):

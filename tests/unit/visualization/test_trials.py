@@ -91,7 +91,7 @@ def traces(figure: Any) -> dict[str, Any]:
 
 
 def numbers(trace: Any) -> list[int]:
-    return list(trace.customdata)
+    return [number for _, number in trace.customdata]
 
 
 def notes(figure: Any) -> str:
@@ -315,7 +315,7 @@ def test_a_highlight_leaves_the_other_trials_faint_and_rings_the_reference() -> 
     assert list(shown["on the Pareto front"].marker.opacity) == [1.0, 1.0]  # 0 the reference
     assert list(shown["feasible"].marker.opacity) == [0.18]
     ring = shown["reference: trial 0"]
-    assert numbers(ring) == [0] and ring.marker.symbol == "circle-open"
+    assert list(ring.customdata) == [[study.id, 0]] and ring.marker.symbol == "circle-open"
     assert ring.marker.color == "#0b0b0b"  # the ink: an open symbol takes the marker's color
     assert traces(trials_figure(study))["feasible"].marker.opacity is None
 
@@ -340,6 +340,36 @@ def test_a_study_of_a_level_below_is_drawn_by_the_objective_it_is_judged_by(
     assert default_axes(inner) == ("parameter:x", seen)
     trials_figure(inner)
     history_figure(inner)
+
+
+def test_a_point_names_its_trial_among_those_of_every_study(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plotly.graph_objects as go
+    import plotly.io as pio
+
+    from k4opt.optimization import load_results
+    from k4opt.visualization import default_axes
+    from tests.support.studies import nested_study
+
+    top = load_results(nested_study(tmp_path / "s", monkeypatch))
+    below = [trial.inner for trial in top.trials if trial.inner is not None]
+    studies = {study.id: study for study in (top, *below)}
+    assert len(below) == 2 and len(studies) == 3  # each with a trial 0
+    # the points of all of them in one figure, in another order, as its JSON holds them
+    drawn = [trace for study in studies.values() for trace in trials_figure(study).data]
+    figure = pio.from_json(go.Figure(drawn[::-1]).to_json())
+    named = []
+    for trace in figure.data:
+        for x, hover, (study_id, number) in zip(
+            trace.x, trace.hovertext or (), trace.customdata or (), strict=False
+        ):
+            study = studies[study_id]
+            parameter = default_axes(study)[0].removeprefix("parameter:")
+            assert study.trial(number).candidate[parameter] == x
+            assert hover.startswith(f"<b>trial {number}</b>")
+            named.append((study_id, number))
+    assert sorted(named) == sorted((s.id, t.number) for s in studies.values() for t in s.trials)
 
 
 def test_the_analysis_of_a_study_of_a_level_below_is_over_what_it_searches(

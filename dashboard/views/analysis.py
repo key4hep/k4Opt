@@ -73,7 +73,7 @@ def render(results: StudyResults) -> None:
     except K4OptError as exc:
         st.warning(labels.plain(exc))
         return
-    clicked = widgets.chart(figure, clickable)
+    clicked = widgets.chart(figure, results, clickable)
     st.caption(SAID[view])
     if clicked is not None:
         trial.show(clicked)

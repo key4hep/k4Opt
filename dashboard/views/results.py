@@ -23,7 +23,7 @@ def render(results: StudyResults) -> None:
         st.warning(labels.plain(exc))
     else:
         figure.update_layout(title=None)  # the page names the study
-        clicked = widgets.chart(figure, "trials")
+        clicked = widgets.chart(figure, results, "trials")
         if clicked is not None:
             trial.show(clicked)
     if not results.pareto:

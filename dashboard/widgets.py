@@ -10,7 +10,7 @@ from typing import Any, Literal
 import plotly.graph_objects as go
 import streamlit as st
 
-from k4opt.optimization import StudyResults
+from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.visualization import axis_choices, color_choices, default_axes
 
 import labels
@@ -63,9 +63,10 @@ def picks() -> int:
     return int(st.session_state.setdefault(PICKS, 0))
 
 
-def chart(figure: go.Figure, name: str | None = None) -> int | None:
-    """``figure``, drawn across the page; if ``name`` names it, each of its points is a trial (its
-    ``customdata``), and the number of the one clicked is returned."""
+def chart(figure: go.Figure, results: StudyResults, name: str | None = None) -> int | None:
+    """``figure``, drawn across the page; if ``name`` names it, each of its points is a trial of
+    ``results``, and the number of the one clicked is returned: ``None`` for a point whose
+    ``customdata`` names none of them."""
     if name is None:
         st.plotly_chart(figure, theme="streamlit")
         return None
@@ -78,10 +79,12 @@ def chart(figure: go.Figure, name: str | None = None) -> int | None:
     )
     selection = getattr(event, "selection", None) or {}
     for point in selection.get("points", []):
-        curve, index = point.get("curve_number"), point.get("point_index")
-        numbers = None if curve is None else figure.data[curve].customdata
-        if numbers is not None and index is not None:
-            return int(numbers[index])
+        match point.get("customdata"):
+            case [results.id, number] if type(number) is int:  # no bool, which equals 0 or 1
+                try:
+                    return results.trial(number).number
+                except OptimizationError:  # the study has no such trial
+                    continue
     return None
 
 
