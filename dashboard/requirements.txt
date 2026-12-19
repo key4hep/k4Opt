@@ -15,7 +15,7 @@ Jinja2==3.1.6
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 lxml==6.2.1
-markdown-it-py==2.2.0
+markdown-it-py==4.4.0
 MarkupSafe==3.0.4
 mdurl==0.1.2
 narwhals==2.31.0
