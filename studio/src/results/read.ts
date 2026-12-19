@@ -1,0 +1,407 @@
+// The JSON export of a study (`k4opt study export --format json`), read into what Studio shows.
+//
+// Only the structure is checked here: that every field Studio shows is there and of its kind.
+// Whether the values hold up (the identity of the study, the judgment of every trial, the Pareto
+// front) is k4opt's to say: StudyResults.from_dict checks it.
+
+import { count, number, type Scalar, shownUnit } from "./format";
+import { type Measured, measured, titled } from "./names";
+
+export const FORMAT = "k4opt.study-results/1";
+export const LARGEST = 50 * 1024 * 1024;
+
+/** Which trial of which study: a number alone says too little, every inner study has a trial 0. */
+export type TrialRef = readonly [studyId: string, number: number];
+
+export interface Parameter {
+  name: string;
+  called: string;
+  unit: string | null;
+  searched: boolean;
+  /** The values the study searches it in, in words; none of a parameter it holds. */
+  domain: string | null;
+}
+
+export interface Objective {
+  label: string;
+  called: string;
+  direction: string;
+}
+
+export interface ObjectiveValue {
+  label: string;
+  value: number;
+  unit: string | null;
+  uncertainty: number | null;
+}
+
+export interface Limit {
+  called: string;
+  bound: string;
+  limit: number;
+  unit: string | null;
+  value: number | null;
+  satisfied: boolean | null;
+}
+
+export interface Task {
+  label: string;
+  status: string;
+  required: boolean;
+  message: string | null;
+  seconds: number | null;
+  reused: boolean;
+  isEvaluation: boolean;
+}
+
+export interface Trial {
+  number: number;
+  outcome: string;
+  pareto: boolean;
+  recovered: boolean;
+  candidate: Map<string, Scalar>;
+  objectives: Map<string, ObjectiveValue>;
+  limits: Limit[];
+  seconds: number | null;
+  message: string | null;
+  tasks: Task[];
+  record: { id: string; sha256: string } | null;
+  /** The study of the level below that tuned this trial, and the trial it selected. */
+  inner: { trials: number; selected: number | null } | null;
+}
+
+export interface Results {
+  id: string;
+  name: string;
+  problem: string;
+  detector: string;
+  created: string;
+  parameters: Parameter[];
+  objectives: Objective[];
+  trials: Trial[];
+  outcomes: [outcome: string, trials: number][];
+  events: string;
+  strategy: string;
+  provenance: [name: string, value: string][];
+}
+
+export class ReadError extends Error {}
+
+type Fields = Record<string, unknown>;
+
+function refuse(where: string, problem: string): never {
+  throw new ReadError(`${where} ${problem}`);
+}
+
+function fields(value: unknown, where: string): Fields {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    refuse(where, "is missing or is not an object");
+  return value as Fields;
+}
+
+function list(value: unknown, where: string): unknown[] {
+  return Array.isArray(value) ? value : refuse(where, "is missing or is not a list");
+}
+
+function text(value: unknown, where: string): string {
+  return typeof value === "string" ? value : refuse(where, "is missing or is not text");
+}
+
+function finite(value: unknown, where: string): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : refuse(where, "is missing or is not a number");
+}
+
+function flag(value: unknown, where: string): boolean {
+  return typeof value === "boolean" ? value : refuse(where, "is missing or is not true or false");
+}
+
+/** `value` read by `read`, or `null` where the export holds none. */
+function optional<T>(
+  value: unknown,
+  where: string,
+  read: (value: unknown, where: string) => T,
+): T | null {
+  return value === undefined || value === null ? null : read(value, where);
+}
+
+function scalar(value: unknown, where: string): Scalar {
+  return typeof value === "string" || typeof value === "boolean" ? value : finite(value, where);
+}
+
+/** The results `source` holds, the text of a file. */
+export function parseResults(source: string): Results {
+  let data: unknown;
+  try {
+    data = JSON.parse(source);
+  } catch {
+    throw new ReadError("the file is not JSON, or is cut short");
+  }
+  return readResults(data);
+}
+
+export function readResults(data: unknown): Results {
+  const form = fields(data, "the file");
+  if (form.format !== FORMAT)
+    refuse(
+      "the file",
+      typeof form.format === "string" && form.format.startsWith("k4opt.")
+        ? `has the format ${form.format}; this version of Studio reads ${FORMAT}`
+        : "is not the JSON export of a k4opt study",
+    );
+  const study = fields(form.study, "study");
+  const problem = fields(fields(study.problem, "problem").definition, "problem.definition");
+  const scope = fields(study.scope, "scope");
+  const optimization = fields(study.optimization, "optimization");
+  const searched = list(scope.searched, "scope.searched");
+
+  const samples = Object.entries(fields(problem.samples ?? {}, "problem.samples")).map(
+    ([name, entry]) => ({
+      name,
+      title: optional(fields(entry, `sample ${name}`).title, `sample ${name}'s title`, text),
+    }),
+  );
+  const calledSamples = titled(samples);
+  const declared = Object.entries(fields(problem.parameters, "problem.parameters")).map(
+    ([name, entry]) => {
+      const at = `parameter ${name}`;
+      const held = fields(entry, at);
+      return {
+        name,
+        title: optional(held.title, `${at}'s title`, text),
+        unit: optional(held.unit, `${at}'s unit`, text),
+        searched: searched.includes(name),
+      };
+    },
+  );
+  const calledParameters = titled(declared);
+
+  // the levels of the study, the top first; this one's objectives and domains are its own level's
+  const domains: Fields[] = [fields(optimization.parameters ?? {}, "optimization.parameters")];
+  const levels: Criterion[][] = [
+    list(optimization.objectives, "optimization.objectives").map((o) => criterion(o, "objective")),
+  ];
+  for (let level = optimization.inner; level !== undefined; ) {
+    const held = fields(level, "optimization.inner");
+    levels.push([criterion(held.objective, "optimization.inner.objective")]);
+    domains.push(fields(held.parameters ?? {}, "optimization.inner.parameters"));
+    level = held.inner;
+  }
+  const calledObjectives = measured(levels.flat(), calledSamples);
+  const level = finite(scope.level, "scope.level");
+  const own = levels[level] ?? refuse("scope.level", "is no level of the study");
+  const constraints = list(optimization.constraints, "optimization.constraints");
+  const calledConstraints = measured(
+    constraints.map((c) => criterion(c, "constraint")),
+    calledSamples,
+  );
+
+  const evaluators = new Set(Object.keys(fields(problem.evaluators ?? {}, "problem.evaluators")));
+  const trials = list(form.trials, "trials").map((t, i) =>
+    trial(t, i, calledConstraints, evaluators),
+  );
+  if (new Set(trials.map((t) => t.number)).size !== trials.length)
+    refuse("trials", "holds two trials of one number");
+  const statistics = fields(study.statistics, "statistics");
+  return {
+    id: text(study.id, "study.id"),
+    name: text(study.name, "study.name"),
+    problem: text(problem.name, "problem.name"),
+    detector: text(problem.geometry, "problem.geometry")
+      .replace(/^.*\//, "")
+      .replace(/\.xml$/, ""),
+    created: text(study.created, "study.created"),
+    parameters: declared.map(({ name, unit, searched }) => ({
+      name,
+      called: calledParameters.get(name) ?? name,
+      unit,
+      searched,
+      domain: searched ? domainOf(domains[level]?.[name], unit, `the domain of ${name}`) : null,
+    })),
+    objectives: own.map(({ label, direction }) => ({
+      label,
+      called: calledObjectives.get(label) ?? label,
+      direction,
+    })),
+    trials,
+    outcomes: Object.entries(fields(form.outcomes, "outcomes"))
+      .map(([outcome, n]): [string, number] => [outcome, finite(n, `outcomes.${outcome}`)])
+      .filter(([, n]) => n > 0),
+    events: Object.entries(fields(statistics.events ?? {}, "statistics.events"))
+      .map(([sample, n]) => {
+        const called = calledSamples.get(sample) ?? sample;
+        return `${finite(n, `events of ${sample}`)} × ${called}`;
+      })
+      .join(", "),
+    strategy: strategy(study.strategy),
+    provenance: provenance(study, statistics, form.exhausted),
+  };
+}
+
+/** The values a parameter is searched in: `5.1, 20 mm`, `16 values`, `2.5 to 10 mm`. */
+function domainOf(value: unknown, unit: string | null, where: string): string | null {
+  const held = optional(value, where, fields);
+  if (held === null) return null;
+  const shown = shownUnit(unit);
+  const inUnit = (words: string) => (shown === null ? words : `${words} ${shown}`);
+  if (held.values !== undefined) {
+    const values = list(held.values, where).map((v) => number(scalar(v, where), "1"));
+    return values.length > 4 ? `${values.length} values` : inUnit(values.join(", "));
+  }
+  const ends = list(held.range, where).map((v) => number(finite(v, where)));
+  return inUnit(ends.join(" to "));
+}
+
+type Criterion = Measured & { direction: string };
+
+function criterion(value: unknown, where: string): Criterion {
+  const held = fields(value, where);
+  return {
+    label: label(held, where),
+    metric: text(held.metric, `${where}'s metric`),
+    title: optional(held.title, `${where}'s title`, text),
+    sample: optional(held.sample, `${where}'s sample`, text),
+    direction: optional(held.direction, `${where}'s direction`, text) ?? "",
+  };
+}
+
+/** `[sample/]evaluator/stage/metric`, as k4opt names a metric. */
+function label(held: Fields, where: string): string {
+  const parts = [held.evaluator, held.stage, held.metric].map((part) => text(part, where));
+  const sample = optional(held.sample, `${where}'s sample`, text);
+  return (sample === null ? parts : [sample, ...parts]).join("/");
+}
+
+function strategy(value: unknown): string {
+  const held = fields(value, "strategy");
+  const name = text(held.name, "strategy.name");
+  const sampler = held.sampler === undefined ? null : fields(held.sampler, "strategy.sampler");
+  return sampler === null ? name : `${name}, ${text(sampler.name, "strategy.sampler.name")}`;
+}
+
+function trial(
+  value: unknown,
+  index: number,
+  calledConstraints: Map<string, string>,
+  evaluators: Set<string>,
+): Trial {
+  const held = fields(value, `trials[${index}]`);
+  const n = finite(held.number, `trials[${index}]'s number`);
+  if (!Number.isInteger(n) || n < 0) refuse(`trials[${index}]`, "has no trial number");
+  const at = `trial ${n}`;
+  const assessment = optional(held.assessment, `${at}'s assessment`, fields);
+  const objectives = optional(assessment?.objectives, `${at}'s objectives`, list) ?? [];
+  const limits = optional(assessment?.limits, `${at}'s limits`, list) ?? [];
+  const record = optional(held.record, `${at}'s record`, fields);
+  const inner = optional(held.inner, `${at}'s inner study`, fields);
+  const selected = optional(held.selected, `${at}'s selected trial`, fields);
+  return {
+    number: n,
+    outcome: text(held.outcome, `${at}'s outcome`),
+    pareto: flag(held.pareto, `${at}'s pareto`),
+    recovered: flag(held.recovered, `${at}'s recovered`),
+    candidate: new Map(
+      Object.entries(fields(held.candidate, `${at}'s candidate`)).map(([name, v]) => [
+        name,
+        scalar(v, `${at}'s ${name}`),
+      ]),
+    ),
+    objectives: new Map(
+      objectives.map((entry) => {
+        const o = fields(entry, `${at}'s objective`);
+        const name = label(o, `${at}'s objective`);
+        const value = finite(o.value, `${at}'s ${name}`);
+        const unit = optional(o.unit, `${at}'s ${name}'s unit`, text);
+        const uncertainty = optional(o.uncertainty, `${at}'s ${name}'s uncertainty`, finite);
+        return [name, { label: name, value, unit, uncertainty }];
+      }),
+    ),
+    limits: limits.map((entry) => {
+      const l = fields(entry, `${at}'s limit`);
+      const name = label(l, `${at}'s limit`);
+      return {
+        called: calledConstraints.get(name) ?? name,
+        bound: text(l.bound, `${at}'s ${name}'s bound`),
+        limit: finite(l.limit, `${at}'s ${name}'s limit`),
+        unit: optional(l.unit, `${at}'s ${name}'s unit`, text),
+        value: optional(l.value, `${at}'s ${name}`, finite),
+        satisfied: optional(l.satisfied, `${at}'s ${name}'s satisfied`, flag),
+      };
+    }),
+    seconds: optional(held.elapsed_seconds, `${at}'s elapsed_seconds`, finite),
+    message: optional(held.message, `${at}'s message`, text),
+    tasks: Object.entries(fields(held.tasks, `${at}'s tasks`)).map(([name, entry]) => {
+      const t = fields(entry, `${at}'s task ${name}`);
+      return {
+        label: name,
+        status: text(t.status, `${at}'s ${name}'s status`),
+        required: flag(t.required, `${at}'s ${name}'s required`),
+        message: optional(t.message, `${at}'s ${name}'s message`, text),
+        seconds: optional(t.elapsed_seconds, `${at}'s ${name}'s elapsed_seconds`, finite),
+        reused: flag(t.reused, `${at}'s ${name}'s reused`),
+        isEvaluation: evaluators.has(name.slice(name.lastIndexOf("/") + 1)),
+      };
+    }),
+    record: record && {
+      id: text(record.id, `${at}'s record's id`),
+      sha256: text(record.sha256, `${at}'s record's sha256`),
+    },
+    inner: inner && {
+      trials: list(inner.trials, `${at}'s inner study's trials`).length,
+      selected: selected && finite(selected.trial, `${at}'s selected trial`),
+    },
+  };
+}
+
+/** What the study was made with, as far as its record says. */
+function provenance(study: Fields, statistics: Fields, exhausted: unknown): [string, string][] {
+  const rows: [string, string][] = [];
+  const add = (name: string, value: unknown) => {
+    if (typeof value === "string" || typeof value === "number") rows.push([name, String(value)]);
+  };
+  const k4opt = fields(study.k4opt ?? {}, "k4opt");
+  const git = fields(k4opt.git ?? {}, "k4opt.git");
+  const build = fields(fields(study.software ?? {}, "software").build ?? {}, "software.build");
+  add("Study", study.id);
+  add(
+    "k4opt",
+    [k4opt.version, git.commit, git.dirty === true && "with changes"].filter(Boolean).join(" · "),
+  );
+  add("Key4hep", [build.release, build.platform].filter(Boolean).join(" · "));
+  add("Key4hep built", build.built);
+  add("Seed", statistics.seed);
+  if (typeof exhausted === "boolean")
+    add("Search", exhausted ? "complete: nothing more to propose" : "could propose more trials");
+  add("Identity", study.identity);
+  const sources = list(study.sources ?? [], "sources").map((s) => fields(s, "source"));
+  for (const { role, name, sha256 } of sources)
+    add(`Source, ${role}`, `${name} · sha256 ${sha256}`);
+  return rows;
+}
+
+/** How the trials ended, in words: `8 trials: 4 feasible, 2 infeasible`. */
+export function summary(results: Results): string {
+  const ended = results.outcomes.map(([outcome, n]) => `${n} ${outcome}`).join(", ");
+  return `${count(results.trials.length, "trial")}${ended ? `: ${ended}` : ""}`;
+}
+
+/** How long each stage of `trial` took, of those that ran for it: not one whose output it reused. */
+export function stagesOf(trial: Trial): { label: string; seconds: number }[] {
+  return trial.tasks.flatMap(({ label, seconds, isEvaluation, reused }) =>
+    isEvaluation || reused || label === "geometry" || seconds === null ? [] : [{ label, seconds }],
+  );
+}
+
+/** The trial `ref` names, if it is one of `results`. */
+export function trialOf(results: Results, ref: TrialRef | null): Trial | null {
+  if (ref === null || ref[0] !== results.id) return null;
+  return results.trials.find((trial) => trial.number === ref[1]) ?? null;
+}
+
+/** `value` as the identity of a trial, as a point of a figure holds it in its `customdata`. */
+export function trialRef(value: unknown): TrialRef | null {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [study, number] = value;
+  return typeof study === "string" && Number.isInteger(number) ? [study, number] : null;
+}

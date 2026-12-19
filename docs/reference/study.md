@@ -56,7 +56,7 @@ checked against what each target accepts before anything runs.
 | `direction` | yes | `minimize` or `maximize`. |
 | `evaluator` | if ambiguous | The evaluator's name in the problem. |
 | `sample` | if ambiguous | The sample it is measured on. Omitted for evaluators that measure the whole candidate. |
-| `title` | no | What figures and the dashboard show. |
+| `title` | no | What figures and Studio show. |
 
 The order of objectives is not a priority, and objectives are not weighted or combined.
 

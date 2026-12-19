@@ -272,8 +272,7 @@ assert not [m for m, held in sys.modules.items() if m.startswith("optuna") and h
 
 
 def without_template(figure: str) -> dict[str, Any]:
-    """A figure's data and layout, without the template a process makes the default (Streamlit
-    sets its own when it is imported)."""
+    """A figure's data and layout, without the template a process makes the default."""
     data: dict[str, Any] = json.loads(figure)
     data["layout"].pop("template", None)
     return data

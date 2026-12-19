@@ -68,7 +68,7 @@ most 64 characters. It is what studies, records and `--param` use.
 | `unit` | no | The unit of the parameter's numbers (`mm`, `deg`, `GeV`). Not for categorical parameters. |
 | `default` | no | The reference value. `geometry` takes the value the geometry holds at the parameter's geometry target (continuous or integer parameters). Without a default, every candidate must give a value. |
 | `targets` | yes | Where the value goes: the [parameter bindings](#targets). |
-| `title` | no | What figures and the dashboard show instead of the name (one line, no unit). |
+| `title` | no | What figures and Studio show instead of the name (one line, no unit). |
 
 A problem has no bounds: search ranges are the study's. Numeric values sent to the geometry or
 to a stage option must be exactly representable as doubles.
@@ -111,7 +111,7 @@ Name → sample (same naming rules as parameters). Each sample has stage keys, a
 
 | Key | Meaning |
 | --- | --- |
-| `title` | What figures and the dashboard show. |
+| `title` | What figures and Studio show. |
 | `properties` | Free-form data handed to evaluators as `request.properties` (a cross section, say). |
 
 | Stage | Reads | Default executor | Or given as `file:` |

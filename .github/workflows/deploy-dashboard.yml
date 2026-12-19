@@ -1,17 +1,15 @@
-# Build the dashboard's image, push it to GHCR, and roll it out on CERN OpenShift (docs/dashboard.md).
+# Build k4Opt Studio's image, push it to GHCR, and roll it out on CERN OpenShift
+# (docs/contributing/studio.md). The image, the service and the address keep the name k4opt-dashboard.
 # The image is built and pushed on every change of what it holds on main, and on demand; the
 # deployment runs only once it is provisioned (the repository variable DASHBOARD_DEPLOY is
-# "true", the production environment holds OC_SERVER and OC_TOKEN), and only from main. Publishing
-# a study changes the data the dashboard reads, never its image: it needs no run of this.
-name: Deploy Dashboard
+# "true", the production environment holds OC_SERVER and OC_TOKEN), and only from main.
+name: Deploy Studio
 
 on:
   push:
     branches: [main]
     paths:
-      - "dashboard/**"
-      - "k4opt/**"
-      - "pyproject.toml"
+      - "studio/**"
       - "openshift/**"
       - ".github/workflows/deploy-dashboard.yml"
   workflow_dispatch:
@@ -52,7 +50,7 @@ jobs:
       - name: Build, tagged with the commit
         run: |
           docker build --pull --build-arg "REVISION=${GITHUB_SHA}" \
-            -t "${IMAGE}:${GITHUB_SHA}" -f dashboard/Dockerfile .
+            -t "${IMAGE}:${GITHUB_SHA}" studio
 
       - name: Push, and on main as latest
         id: push
@@ -109,5 +107,5 @@ jobs:
           NEW_IMAGE: ${{ needs.image.outputs.image }}
         run: |
           host="$(oc get route k4opt-dashboard -n "${NAMESPACE}" -o jsonpath='{.spec.host}')"
-          echo "Dashboard: https://${host} (${NEW_IMAGE})"
+          echo "Studio: https://${host} (${NEW_IMAGE})"
           echo "Deployed ${NEW_IMAGE} at https://${host}" >> "$GITHUB_STEP_SUMMARY"

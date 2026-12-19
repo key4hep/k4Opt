@@ -36,12 +36,14 @@ K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
     pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
 ```
 
-The visualization and dashboard tests need Plotly and Streamlit, which the stack lacks:
+The visualization tests need Plotly, which the stack lacks:
 
 ```bash
-pip install -r dashboard/requirements.txt && pip install --no-deps -e .
-python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization tests/unit/dashboard
+pip install -r studio/requirements.txt && pip install --no-deps -e .
+python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization
 ```
+
+k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
 
 ## Continuous integration
 
@@ -49,7 +51,8 @@ python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualizatio
 | --- | --- | --- |
 | `lint` | every pull request (required) | pre-commit |
 | `unit` | every pull request (required) | unit tests in the Key4hep container |
-| `dashboard` | every pull request (required) | dashboard tests, type checks, container build |
+| `visualization` | every pull request (required) | tests of what reads studies, without the stack; a minimal installation |
+| `studio` | every pull request (required) | Studio's tests, container and bundled figures, when something it depends on changed |
 | `docs` | every pull request | builds this site strictly and checks the generated pages |
 | `integration` | nightly, and by hand | integration tests in the Key4hep container, about an hour |
 

@@ -1,4 +1,4 @@
-"""Real studies for the tests of what reads studies back (publication, visualization, dashboard).
+"""Real studies for the tests of what reads studies back (publication, visualization).
 
 Each runs ``k4opt optimize`` with the test evaluator ``test.trade_off`` (``a = x`` in mm,
 ``b = 1/x`` in 1/mm) on the mini geometry, in a fraction of a second, and is clearly test data:
@@ -556,7 +556,7 @@ SAMPLER = {
     "seeding": "per session, from the seed and the number of trials",
 }
 """What a study records of Optuna's sampler, but its seed (``_optuna.sampler``), for the tests
-that run where Optuna is not installed (the dashboard's)."""
+that run where Optuna is not installed (CI's ``visualization`` job)."""
 
 
 def offline(study: Any, version: str = "5.1.0", seed: int = 1) -> Any:

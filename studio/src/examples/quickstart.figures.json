@@ -1,0 +1,605 @@
+{
+ "result": "5be3a0db18650e81d6ebc633c58db1a3b94c6995327325743a639bb396ddda80",
+ "plotly": "7.2.0",
+ "views": [
+  {
+   "title": "Trade-off",
+   "light": {
+    "data": [
+     {
+      "hoverinfo": "skip",
+      "line": {
+       "color": "rgba(42, 120, 214, 0.4)",
+       "shape": "hv",
+       "width": 2
+      },
+      "mode": "lines",
+      "name": "Pareto front",
+      "showlegend": false,
+      "x": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "y": [
+       333.219512195122,
+       154.8780487804878
+      ],
+      "type": "scatter"
+     },
+     {
+      "customdata": [
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        0
+       ],
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        1
+       ]
+      ],
+      "error_x": {
+       "array": [
+        0.16720956598670694,
+        0.1843610874012286
+       ],
+       "color": "#2a78d6",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "error_y": {
+       "array": [
+        2.72555928364901,
+        2.0387092766195622
+       ],
+       "color": "#2a78d6",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "hoverinfo": "text",
+      "hovertext": [
+       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+      ],
+      "marker": {
+       "color": "#2a78d6",
+       "line": {
+        "color": "#fcfcfb",
+        "width": 2
+       },
+       "size": 11,
+       "symbol": "circle"
+      },
+      "mode": "markers",
+      "name": "on the Pareto front",
+      "x": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "y": [
+       333.219512195122,
+       154.8780487804878
+      ],
+      "type": "scatter"
+     }
+    ],
+    "layout": {
+     "title": {
+      "text": "quickstart-c0d5f75f"
+     },
+     "xaxis": {
+      "title": {
+       "text": "Angular residual [mrad], minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.angular_residual</sup>"
+      }
+     },
+     "yaxis": {
+      "title": {
+       "text": "Fired cells, minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.fired_cells</sup>"
+      }
+     },
+     "legend": {
+      "orientation": "h",
+      "yanchor": "bottom",
+      "y": 1.02,
+      "xanchor": "left",
+      "x": 0
+     },
+     "margin": {
+      "b": 70
+     },
+     "hovermode": "closest"
+    }
+   },
+   "dark": {
+    "data": [
+     {
+      "hoverinfo": "skip",
+      "line": {
+       "color": "rgba(57, 135, 229, 0.4)",
+       "shape": "hv",
+       "width": 2
+      },
+      "mode": "lines",
+      "name": "Pareto front",
+      "showlegend": false,
+      "x": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "y": [
+       333.219512195122,
+       154.8780487804878
+      ],
+      "type": "scatter"
+     },
+     {
+      "customdata": [
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        0
+       ],
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        1
+       ]
+      ],
+      "error_x": {
+       "array": [
+        0.16720956598670694,
+        0.1843610874012286
+       ],
+       "color": "#3987e5",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "error_y": {
+       "array": [
+        2.72555928364901,
+        2.0387092766195622
+       ],
+       "color": "#3987e5",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "hoverinfo": "text",
+      "hovertext": [
+       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+      ],
+      "marker": {
+       "color": "#3987e5",
+       "line": {
+        "color": "#1a1a19",
+        "width": 2
+       },
+       "size": 11,
+       "symbol": "circle"
+      },
+      "mode": "markers",
+      "name": "on the Pareto front",
+      "x": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "y": [
+       333.219512195122,
+       154.8780487804878
+      ],
+      "type": "scatter"
+     }
+    ],
+    "layout": {
+     "title": {
+      "text": "quickstart-c0d5f75f"
+     },
+     "xaxis": {
+      "title": {
+       "text": "Angular residual [mrad], minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.angular_residual</sup>"
+      }
+     },
+     "yaxis": {
+      "title": {
+       "text": "Fired cells, minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.fired_cells</sup>"
+      }
+     },
+     "legend": {
+      "orientation": "h",
+      "yanchor": "bottom",
+      "y": 1.02,
+      "xanchor": "left",
+      "x": 0
+     },
+     "margin": {
+      "b": 70
+     },
+     "hovermode": "closest"
+    }
+   }
+  },
+  {
+   "title": "Angular residual",
+   "light": {
+    "data": [
+     {
+      "customdata": [
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        0
+       ],
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        1
+       ]
+      ],
+      "error_y": {
+       "array": [
+        0.16720956598670694,
+        0.1843610874012286
+       ],
+       "color": "#2a78d6",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "hoverinfo": "text",
+      "hovertext": [
+       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+      ],
+      "marker": {
+       "color": "#2a78d6",
+       "line": {
+        "color": "#fcfcfb",
+        "width": 2
+       },
+       "size": 11,
+       "symbol": "circle"
+      },
+      "mode": "markers",
+      "name": "on the Pareto front",
+      "x": [
+       5.1,
+       20.0
+      ],
+      "y": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "type": "scatter"
+     }
+    ],
+    "layout": {
+     "title": {
+      "text": "quickstart-c0d5f75f"
+     },
+     "xaxis": {
+      "title": {
+       "text": "ECAL cell size [mm]<br><sup>parameter ecal_cell_size</sup>"
+      }
+     },
+     "yaxis": {
+      "title": {
+       "text": "Angular residual [mrad], minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.angular_residual</sup>"
+      }
+     },
+     "legend": {
+      "orientation": "h",
+      "yanchor": "bottom",
+      "y": 1.02,
+      "xanchor": "left",
+      "x": 0
+     },
+     "margin": {
+      "b": 110
+     },
+     "hovermode": "closest",
+     "annotations": [
+      {
+       "align": "left",
+       "font": {
+        "size": 12
+       },
+       "showarrow": false,
+       "text": "Pareto front of its 2 objectives, projected on these axes",
+       "x": 0,
+       "xanchor": "left",
+       "xref": "paper",
+       "y": 0,
+       "yanchor": "top",
+       "yref": "paper",
+       "yshift": -60
+      }
+     ]
+    }
+   },
+   "dark": {
+    "data": [
+     {
+      "customdata": [
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        0
+       ],
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        1
+       ]
+      ],
+      "error_y": {
+       "array": [
+        0.16720956598670694,
+        0.1843610874012286
+       ],
+       "color": "#3987e5",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "hoverinfo": "text",
+      "hovertext": [
+       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+      ],
+      "marker": {
+       "color": "#3987e5",
+       "line": {
+        "color": "#1a1a19",
+        "width": 2
+       },
+       "size": 11,
+       "symbol": "circle"
+      },
+      "mode": "markers",
+      "name": "on the Pareto front",
+      "x": [
+       5.1,
+       20.0
+      ],
+      "y": [
+       0.9504594229470124,
+       1.3923874445788944
+      ],
+      "type": "scatter"
+     }
+    ],
+    "layout": {
+     "title": {
+      "text": "quickstart-c0d5f75f"
+     },
+     "xaxis": {
+      "title": {
+       "text": "ECAL cell size [mm]<br><sup>parameter ecal_cell_size</sup>"
+      }
+     },
+     "yaxis": {
+      "title": {
+       "text": "Angular residual [mrad], minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.angular_residual</sup>"
+      }
+     },
+     "legend": {
+      "orientation": "h",
+      "yanchor": "bottom",
+      "y": 1.02,
+      "xanchor": "left",
+      "x": 0
+     },
+     "margin": {
+      "b": 110
+     },
+     "hovermode": "closest",
+     "annotations": [
+      {
+       "align": "left",
+       "font": {
+        "size": 12
+       },
+       "showarrow": false,
+       "text": "Pareto front of its 2 objectives, projected on these axes",
+       "x": 0,
+       "xanchor": "left",
+       "xref": "paper",
+       "y": 0,
+       "yanchor": "top",
+       "yref": "paper",
+       "yshift": -60
+      }
+     ]
+    }
+   }
+  },
+  {
+   "title": "Fired cells",
+   "light": {
+    "data": [
+     {
+      "customdata": [
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        0
+       ],
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        1
+       ]
+      ],
+      "error_y": {
+       "array": [
+        2.72555928364901,
+        2.0387092766195622
+       ],
+       "color": "#2a78d6",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "hoverinfo": "text",
+      "hovertext": [
+       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+      ],
+      "marker": {
+       "color": "#2a78d6",
+       "line": {
+        "color": "#fcfcfb",
+        "width": 2
+       },
+       "size": 11,
+       "symbol": "circle"
+      },
+      "mode": "markers",
+      "name": "on the Pareto front",
+      "x": [
+       5.1,
+       20.0
+      ],
+      "y": [
+       333.219512195122,
+       154.8780487804878
+      ],
+      "type": "scatter"
+     }
+    ],
+    "layout": {
+     "title": {
+      "text": "quickstart-c0d5f75f"
+     },
+     "xaxis": {
+      "title": {
+       "text": "ECAL cell size [mm]<br><sup>parameter ecal_cell_size</sup>"
+      }
+     },
+     "yaxis": {
+      "title": {
+       "text": "Fired cells, minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.fired_cells</sup>"
+      }
+     },
+     "legend": {
+      "orientation": "h",
+      "yanchor": "bottom",
+      "y": 1.02,
+      "xanchor": "left",
+      "x": 0
+     },
+     "margin": {
+      "b": 110
+     },
+     "hovermode": "closest",
+     "annotations": [
+      {
+       "align": "left",
+       "font": {
+        "size": 12
+       },
+       "showarrow": false,
+       "text": "Pareto front of its 2 objectives, projected on these axes",
+       "x": 0,
+       "xanchor": "left",
+       "xref": "paper",
+       "y": 0,
+       "yanchor": "top",
+       "yref": "paper",
+       "yshift": -60
+      }
+     ]
+    }
+   },
+   "dark": {
+    "data": [
+     {
+      "customdata": [
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        0
+       ],
+       [
+        "c0d5f75f-99ce-40cc-8321-865439728624",
+        1
+       ]
+      ],
+      "error_y": {
+       "array": [
+        2.72555928364901,
+        2.0387092766195622
+       ],
+       "color": "#3987e5",
+       "thickness": 1.5,
+       "type": "data",
+       "width": 0
+      },
+      "hoverinfo": "text",
+      "hovertext": [
+       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+      ],
+      "marker": {
+       "color": "#3987e5",
+       "line": {
+        "color": "#1a1a19",
+        "width": 2
+       },
+       "size": 11,
+       "symbol": "circle"
+      },
+      "mode": "markers",
+      "name": "on the Pareto front",
+      "x": [
+       5.1,
+       20.0
+      ],
+      "y": [
+       333.219512195122,
+       154.8780487804878
+      ],
+      "type": "scatter"
+     }
+    ],
+    "layout": {
+     "title": {
+      "text": "quickstart-c0d5f75f"
+     },
+     "xaxis": {
+      "title": {
+       "text": "ECAL cell size [mm]<br><sup>parameter ecal_cell_size</sup>"
+      }
+     },
+     "yaxis": {
+      "title": {
+       "text": "Fired cells, minimize<br><sup>gamma_10gev · calo.photon · simulation · ecal_barrel.fired_cells</sup>"
+      }
+     },
+     "legend": {
+      "orientation": "h",
+      "yanchor": "bottom",
+      "y": 1.02,
+      "xanchor": "left",
+      "x": 0
+     },
+     "margin": {
+      "b": 110
+     },
+     "hovermode": "closest",
+     "annotations": [
+      {
+       "align": "left",
+       "font": {
+        "size": 12
+       },
+       "showarrow": false,
+       "text": "Pareto front of its 2 objectives, projected on these axes",
+       "x": 0,
+       "xanchor": "left",
+       "xref": "paper",
+       "y": 0,
+       "yanchor": "top",
+       "yref": "paper",
+       "yshift": -60
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

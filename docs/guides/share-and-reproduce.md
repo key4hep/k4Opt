@@ -38,14 +38,12 @@ build), `publish` lists them and asks before including them, and scans them for 
 looks like a secret. `--yes` approves the listed code; `--exclude NAME` leaves something out.
 
 A publication is a plain directory: serve it as static files (for example from a WebEOS site),
-copy it, or browse it locally with the dashboard ([Inspect and compare
-results](inspect-results.md#in-the-dashboard)).
+or copy it. Others read it with [`open_publication`](../reference/python-api.md#problems-and-records),
+from the directory or its address. Each study in it is a JSON file that
+[k4Opt Studio](inspect-results.md#in-the-browser) opens, too.
 
-## The k4Opt dashboard
-
-The [k4Opt dashboard](https://k4opt-dashboard.app.cern.ch/) shows the studies of the shared
-publication: their Pareto fronts, trade-offs, trials and the software they need. To add a study
-there, publish it into the shared publication; ask the k4Opt maintainers for access.
+The shared publication of k4Opt is at `https://k4opt-data.web.cern.ch`; ask the k4Opt maintainers for
+access to add a study to it.
 
 ## Reproduce a study
 

@@ -1,7 +1,7 @@
 """What the figures of a task graph share: colors that read on a light and a dark background
 alike, the text shown on hover, and the points along an edge that hovering finds.
 
-The figures set no color of text: it is the theme's (Plotly's, or Streamlit's when it draws them),
+The figures set no color of text: it is the theme's (Plotly's, or that of the page that draws them),
 so that they read on either background without being told which; fills are translucent washes.
 """
 

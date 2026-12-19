@@ -17,7 +17,7 @@ geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
 parameters:
   # CLD uses 5.1 mm; 20 mm is about the width of a photon shower
   ecal_cell_size:
-    title: ECAL cell size  # what figures and the dashboard call it; the name is what --param takes
+    title: ECAL cell size  # what figures call it; the name is what --param takes
     type: continuous
     default: geometry  # CLD's value, from ECal_cell_size in its compact XML
     unit: mm

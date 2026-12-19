@@ -16,7 +16,8 @@ done with k4Opt teach.
 - Grid scans, Optuna, custom strategies; several objectives, constraints, nested optimization of
   geometry and reconstruction.
 - Parallel execution on one machine; strict resume.
-- Complete records of every result, publication, and the [dashboard](https://k4opt-dashboard.app.cern.ch/).
+- Complete records of every result, publication, and [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/)
+  to look at them in the browser.
 - Shared studies and components in [k4OptHub](hub/index.md).
 
 ## In progress

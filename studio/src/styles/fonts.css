@@ -1,0 +1,13 @@
+/* Inter, for the letters an export of k4opt is likely to hold; any other is the system's. */
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2191, U+2193, U+2212, U+2215;
+}
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-greek-wght-normal.woff2") format("woff2");
+  unicode-range: U+0370-03FF;
+}

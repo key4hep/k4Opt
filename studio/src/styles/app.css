@@ -1,0 +1,570 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 13px / 1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+pre,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+h1 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+h3 {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.hidden,
+label > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The page: one window on a wide screen, whose parts scroll on their own */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+main {
+  display: grid;
+  flex: 1;
+  grid-template: auto minmax(260px, 1fr) fit-content(36%) / minmax(0, 1fr) 340px;
+  grid-template-areas: "overview overview" "figure inspector" "trials inspector";
+  gap: 1px;
+  min-height: 0;
+  background: var(--border);
+}
+main > * {
+  background: var(--surface);
+}
+.app[data-figure="false"] main {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+/* Controls */
+.button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 12.5px / 1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.1s,
+    border-color 0.1s,
+    color 0.1s;
+}
+.button:hover {
+  background: var(--sunken);
+}
+.button:focus-within:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.primary {
+  border-color: transparent;
+  background: var(--text);
+  color: var(--surface);
+}
+.primary:hover {
+  background: var(--text);
+  opacity: 0.86;
+}
+.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.quiet:hover,
+.quiet[aria-pressed="true"] {
+  background: var(--sunken);
+  color: var(--text);
+}
+.square {
+  width: 28px;
+  padding: 0;
+}
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Header */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.brand {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.brand svg {
+  width: 22px;
+  height: 22px;
+  stroke: #16b05f;
+}
+.brand b {
+  color: var(--accent);
+  font-weight: inherit;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+.problem {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bad) 10%, var(--surface));
+  overflow-wrap: anywhere;
+}
+
+/* Study */
+.overview {
+  grid-area: overview;
+  padding: 14px 16px 12px;
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+.heading > :last-child {
+  margin-left: auto;
+}
+.origin {
+  white-space: nowrap;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 12px;
+}
+.origin[data-checked="true"] {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.question {
+  max-width: 110ch;
+  margin-top: 2px;
+}
+.question span {
+  color: var(--muted);
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin-top: 12px;
+}
+dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.facts dd {
+  font-weight: 500;
+}
+
+/* Figure */
+.figure {
+  display: flex;
+  flex-direction: column;
+  grid-area: figure;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.toolbar {
+  display: flex;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 0 16px;
+}
+.views {
+  display: flex;
+  min-width: 0;
+  padding: 2px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.views label {
+  position: relative;
+  padding: 3px 11px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.1s;
+}
+.views label:hover {
+  color: var(--text);
+}
+.views label:has(:checked) {
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 1px 2px #0000000f;
+  color: var(--text);
+}
+.views label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.plot {
+  flex: 1;
+  min-height: 0;
+  overflow: clip; /* until it is drawn anew in a window made smaller */
+}
+.plot .nsewdrag {
+  cursor: crosshair;
+}
+.figure:fullscreen {
+  padding: 12px;
+}
+.no-figure {
+  grid-area: figure;
+  padding: 14px 16px;
+}
+.no-figure pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  font: 12px / 1.6 var(--mono);
+}
+
+/* Trials */
+.trials {
+  grid-area: trials;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+}
+th button {
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 500 12px / 1.4 var(--font);
+  text-align: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+th button:hover,
+th:not([aria-sort="none"]) button {
+  color: var(--text);
+}
+th small {
+  color: var(--muted);
+  font-size: inherit;
+  font-weight: 400;
+}
+th i {
+  display: inline-block;
+  width: 14px;
+  text-align: right;
+  font-style: normal;
+  opacity: 0;
+}
+th button:hover i {
+  opacity: 0.4;
+}
+th:not([aria-sort="none"]) i {
+  opacity: 1;
+}
+td {
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+tr:last-child td {
+  border-bottom: 0;
+}
+[data-numeric="true"] {
+  text-align: right;
+}
+th[data-numeric="true"]:not(:first-child) button {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+th[data-numeric="true"]:not(:first-child) i {
+  order: -1;
+}
+th:last-child button,
+td:last-child {
+  padding-right: 20px;
+}
+th:first-child button,
+td:first-child {
+  padding-left: 16px;
+}
+th:first-child,
+td:first-child {
+  width: 72px;
+  text-align: left;
+}
+tbody tr {
+  cursor: pointer;
+}
+tr[data-hovered="true"] td {
+  background: var(--sunken);
+}
+tr[aria-selected="true"] td {
+  background: var(--accent-wash);
+}
+tr[aria-selected="true"] td:first-child {
+  box-shadow: inset 2px 0 var(--accent);
+}
+tr:focus-visible {
+  outline-offset: -2px;
+}
+
+.outcome {
+  display: inline-flex;
+  vertical-align: middle;
+  gap: 6px;
+  align-items: center;
+}
+.outcome svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: var(--feasible);
+  stroke-width: 1.8;
+}
+.outcome[data-kind="feasible"] svg {
+  fill: var(--feasible);
+}
+.outcome[data-kind="pareto"] svg {
+  fill: var(--front);
+  stroke: var(--front);
+}
+.outcome[data-kind="infeasible"] svg {
+  stroke: var(--bad);
+}
+
+/* Selected trial */
+.inspector {
+  grid-area: inspector;
+  overflow: auto;
+  padding: 14px 16px 20px;
+  scrollbar-width: thin;
+}
+.inspector section {
+  margin-top: 16px;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+.row > span {
+  overflow-wrap: anywhere;
+}
+.row output {
+  font-weight: 600;
+  text-align: right;
+}
+.row small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.row[data-missing="true"] output {
+  color: var(--muted);
+  font-weight: 400;
+}
+.row[data-bad="true"] output {
+  color: var(--bad);
+}
+.message,
+.note,
+.record {
+  overflow-wrap: anywhere;
+}
+.message {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bad) 10%, var(--surface));
+}
+.note {
+  margin-top: 10px;
+  color: var(--muted);
+}
+.record {
+  display: grid;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+code {
+  color: var(--muted);
+  font: 11px / 1.5 var(--mono);
+}
+.notice {
+  padding: 24px 8px;
+  color: var(--muted);
+}
+
+/* Over the page */
+.sheet {
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(80dvh, 720px);
+  padding: 16px 20px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.sheet::backdrop {
+  background: #00000040;
+}
+.sheet > p {
+  margin: 6px 0 12px;
+  color: var(--muted);
+}
+.sheet dl > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.sheet dd {
+  overflow-wrap: anywhere;
+}
+.drop {
+  display: grid;
+  position: fixed;
+  z-index: 10;
+  inset: 12px;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  font-size: 15px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+/* A narrower window: the inspector between figure and table, and the page scrolls */
+@media (max-width: 1000px) {
+  .app {
+    height: auto;
+    min-height: 100dvh;
+  }
+  main,
+  .app[data-figure="false"] main {
+    flex: none;
+    grid-template: auto auto auto auto / minmax(0, 1fr);
+    grid-template-areas: "overview" "figure" "inspector" "trials";
+  }
+  .plot {
+    flex: none;
+    height: max(340px, 52dvh);
+  }
+  .figure:fullscreen .plot {
+    flex: 1;
+  }
+}
+@media (max-width: 560px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    /* biome-ignore lint/complexity/noImportantStyles: it overrules every transition above */
+    transition: none !important;
+  }
+}

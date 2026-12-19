@@ -1,0 +1,33 @@
+# k4Opt Studio as a container: Node.js builds the static files, an unprivileged Nginx serves them on
+# port 8080. No Node.js, Python or study data of a user in the image. From the repository's root:
+#
+#   docker build -t k4opt-studio studio
+#   docker run --rm -p 8080:8080 k4opt-studio
+FROM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
+WORKDIR /studio
+# the packages first, the code last: what changes most often is rebuilt alone
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+ARG REVISION=unknown
+ENV STUDIO_REVISION=${REVISION}
+RUN npm run build
+
+FROM docker.io/nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+COPY nginx.conf /etc/nginx/nginx.conf
+COPY --from=build /studio/dist /srv/studio
+
+ARG REVISION=unknown
+LABEL org.opencontainers.image.title="k4opt-studio" \
+      org.opencontainers.image.description="k4Opt Studio: detector optimization studies in the browser" \
+      org.opencontainers.image.source="https://github.com/key4hep/k4Opt" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.revision="${REVISION}"
+
+# OpenShift runs it as an arbitrary user of group 0; another runtime as this one. Nginx writes only
+# to /tmp, so the rest of the filesystem can be read-only.
+USER 101
+EXPOSE 8080
+# without the image's entrypoint, whose scripts edit the configuration as the container starts
+ENTRYPOINT ["nginx", "-g", "daemon off;"]
+CMD []

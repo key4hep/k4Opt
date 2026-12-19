@@ -23,7 +23,8 @@ repos:
     rev: v2.4.3
     hooks:
       - id: codespell
-        exclude: ^(tests/fixtures|assets)/  # the logos' tagline is part of their design
+        # the logos' tagline is part of their design; the lock file holds names and hashes
+        exclude: ^(tests/fixtures|assets)/|^studio/package-lock\.json$
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

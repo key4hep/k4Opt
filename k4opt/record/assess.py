@@ -1,6 +1,6 @@
 """The assessment of a candidate: its objective values, its constraints judged, its feasibility.
 
-It depends on no optimizer: an optimizer, a dashboard and a person read the same judgment. It is
+It depends on no optimizer: an optimizer, a figure and a person read the same judgment. It is
 written into ``summary.json``, and :meth:`CheckedRecord.from_summary` recomputes it from the
 record's raw measurements once the record itself is checked (:mod:`k4opt.record.read`), so
 any reader can check a record before trusting it, and reads back each of its tasks with it.

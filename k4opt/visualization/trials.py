@@ -41,6 +41,7 @@ import plotly.graph_objects as go
 from k4opt.evaluation import Scalar
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.problem import Names, Objective, Parameter
+from k4opt.visualization import text
 from k4opt.visualization._draw import wash
 from k4opt.visualization.errors import VisualizationError
 
@@ -117,7 +118,8 @@ class _Axis:
         return -value if self.objective.direction == "maximize" else value
 
     def title(self, unit: str | None) -> str:
-        shown = f" [{html.escape(unit)}]" if unit is not None and _shown(unit) else ""
+        named = text.unit(unit)
+        shown = "" if named is None else f" [{html.escape(named)}]"
         called = html.escape(self.called)
         if self.parameter is not None:
             # a titled parameter's name under it, as the problem and the command line name it
@@ -574,15 +576,7 @@ def _notes(
 
 
 def _number(value: Scalar, unit: str | None, uncertainty: float | None = None) -> str:
-    text = f"{value:.6g}" if isinstance(value, float) else html.escape(str(value))
-    if uncertainty is not None:
-        text += f" ± {uncertainty:.3g}"
-    return f"{text} {html.escape(unit)}" if unit is not None and _shown(unit) else text
-
-
-def _shown(unit: str | None) -> bool:
-    """Whether ``unit`` is shown: ``1`` is a number of no unit."""
-    return unit not in (None, "", "1")
+    return html.escape(text.number(value, unit, uncertainty))
 
 
 def _hover(results: StudyResults, trial: TrialResult, front: set[int], called: Names) -> str:

@@ -32,7 +32,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     """Add the ``publish`` command to the top-level parser."""
     parser = commands.add_parser(
         "publish",
-        help="publish a study as a portable snapshot, for the dashboard and for others",
+        help="publish a study as a portable snapshot, for others to read",
         description=(
             "Read a study as k4opt study reads it, checked and unchanged, and publish it into a "
             "publication directory: its JSON form, without any location, as a snapshot named by "
@@ -75,7 +75,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         action="append",
         default=[],
         metavar="NAME",
-        help="leave out this file or package: the dashboard names it, on request; may be repeated",
+        help="leave out this file or package, which is then named as on request; may be repeated",
     )
     parser.add_argument(
         "--include-large",

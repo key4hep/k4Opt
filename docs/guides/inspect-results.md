@@ -37,23 +37,28 @@ trials_figure(study).write_html("trials.html")
 ```
 
 `trials_figure` draws the trials on two objectives (or parameters), marking feasible, infeasible
-and Pareto-optimal trials; hovering over a trial shows its values with their uncertainties. `history_figure`, `parallel_figure`,
-`slice_figure`, `rank_figure` and `edf_figure` give other views
+and Pareto-optimal trials, with their uncertainties as error bars; hovering over a trial shows its
+values. `history_figure`, `parallel_figure`, `slice_figure`, `rank_figure` and `edf_figure` give
+other views
 ([Python API](../reference/python-api.md#figures)).
 
-## In the dashboard
+## In the browser
 
-The dashboard shows published studies: the Pareto front, trade-offs against a reference trial,
-every trial, and the software each needs. To look at your own studies locally:
+[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation. Export
+it, then drop the file on the page, or choose **Open results**:
 
 ```bash
-pip install -r dashboard/requirements.txt
-k4opt publish runs/cell-size-scan --output published/
-K4OPT_DASHBOARD_DATA=published/ streamlit run dashboard/app.py
+k4opt study export runs/cell-size-scan --format json --output cell-size-scan.json
 ```
 
-The pipeline view also needs Graphviz (`dot`). For sharing studies with others, see
-[Share and reproduce](share-and-reproduce.md).
+You see how the trials ended, every trial in a table you can sort by any column, and for the selected
+one its objectives with their uncertainties, its constraints, timing and provenance. The arrow keys
+move through the trials.
+
+The file stays in your browser: nothing of it is sent to a server or kept after you close the page.
+Studio draws no figure of your file, since figures are made in Python ([As figures](#as-figures)); its
+built-in example shows what they look like there. It does not check your file's values, which
+`load_results` and `StudyResults.from_dict` do.
 
 ## In Python
 
