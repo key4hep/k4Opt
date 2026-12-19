@@ -75,7 +75,7 @@ if [ "$(cat "${current}/.k4opt-payload" 2> /dev/null)" != "${wanted}" ]; then
         uv pip install --quiet --python "${venv}/bin/python" --target "${new}" \
             --no-deps --only-binary :all: "${packages[@]}" \
             || fail "Fetching the packages k4opt brings into Key4hep failed."
-        if grep -h '^Tag:' "${new}"/*.dist-info/WHEEL | grep -qv 'none-any$'; then
+        if grep -qv 'none-any$' < <(grep -h '^Tag:' "${new}"/*.dist-info/WHEEL); then
             fail "One of ${packages[*]} is not pure Python: it cannot be brought into another Python."
         fi
         mkdir "${new}/$(basename "${metadata}")"
