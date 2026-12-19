@@ -3,7 +3,12 @@ study, and what it says when there is nothing to show, from a directory and over
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -337,6 +342,141 @@ def test_the_analysis_tab_shows_how_the_parameters_act_on_the_chosen_objective(
     )
     assert not at.exception and at.query_params["objective"].endswith("/b")
     assert [chart.key for chart in at.get("plotly_chart")] == ["slice-0"]
+
+
+def click(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    index: int = 0,
+    said: Callable[[list[Any]], dict[str, Any]] = lambda held: {"customdata": held},
+) -> list[int]:
+    """The next figure whose trials open reports a click, once, on the point ``index`` of its
+    trace ``name``, as the browser does (``AppTest`` cannot): with the ``customdata`` the figure's
+    JSON holds for it, or what ``said`` makes of that. The trial its hover names, once clicked."""
+    import streamlit as st
+
+    clicked: list[int] = []
+
+    def plotly_chart(figure: Any, **options: Any) -> Any:
+        points = []
+        if options.get("on_select") and not clicked:
+            traces = json.loads(figure.to_json())["data"]
+            curve = next(i for i, trace in enumerate(traces) if trace.get("name") == name)
+            trace = traces[curve]
+            points = [
+                {"curve_number": curve, "point_index": index} | said(trace["customdata"][index])
+            ]
+            hover = re.match(r"<b>trial (\d+)</b>", trace["hovertext"][index])
+            assert hover is not None
+            clicked.append(int(hover[1]))
+        return SimpleNamespace(selection={"points": points})
+
+    monkeypatch.setattr(st, "plotly_chart", plotly_chart)
+    return clicked
+
+
+FRONT = "on the Pareto front"
+
+
+@pytest.mark.parametrize(
+    ("trace", "index", "params"),
+    [
+        (FRONT, 1, {"view": "Results"}),
+        ("infeasible (a limit violated)", 0, {"view": "Results"}),
+        (FRONT, 1, {"view": "Trade-offs", "ref": "0", "rules": "0:worsen:1000:%"}),
+        ("reference: trial 0", 0, {"view": "Trade-offs", "ref": "0", "rules": "0:worsen:1000:%"}),
+        (FRONT, 1, {"view": "Analysis"}),
+        ("feasible", 1, {"view": "Analysis", "analysis": "Slice"}),
+    ],
+)
+def test_a_click_on_a_point_opens_its_trial(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trace: str,
+    index: int,
+    params: dict[str, str],
+) -> None:
+    results = published(tmp_path)
+    clicked = click(monkeypatch, trace, index)
+    at = study_page(monkeypatch, tmp_path, results, **params)
+    assert not at.exception
+    assert [at.query_params["trial"]] == [str(number) for number in clicked]
+
+
+def analyzed(results: StudyResults) -> None:
+    """The Analysis tab of ``results``."""
+    from views import analysis
+
+    analysis.render(results)
+
+
+def test_a_click_on_a_rank_opens_its_trial(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.unit.visualization.test_analysis import two_parameters
+
+    results = two_parameters([("feasible", 100.0 + n, 1.0 + n / 4, 3.0 - n) for n in range(3)])
+    clicked = click(monkeypatch, "feasible", 2)
+    at = AppTest.from_function(analyzed, args=(results,))
+    at.query_params["analysis"] = "Rank"
+    at.run()
+    assert not at.exception
+    assert clicked == [2] and at.query_params["trial"] == "2"
+
+
+def test_a_click_opens_a_trial_of_the_study_shown_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.studies import nested_study
+
+    results = load_results(nested_study(tmp_path / "s", monkeypatch))
+    publish(results, tmp_path / "pub")
+    sibling = results.trial(0).inner
+    assert sibling is not None
+    clicked = click(monkeypatch, "feasible", 1)
+    at = study_page(monkeypatch, tmp_path, results, inner="1", view="Results")
+    assert not at.exception and len(clicked) == 1
+    assert (at.query_params["inner"], at.query_params["trial"]) == ("1", str(clicked[0]))
+    for other in (sibling.id, results.id):  # the same number, of a study not shown
+        clicked = click(
+            monkeypatch, "feasible", 1, lambda held, o=other: {"customdata": [o, held[1]]}
+        )
+        at = study_page(monkeypatch, tmp_path, results, inner="1", view="Results")
+        assert not at.exception and len(clicked) == 1
+        assert at.query_params["inner"] == "1" and "trial" not in at.query_params
+
+
+def test_a_click_that_names_no_trial_opens_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    results = published(tmp_path)
+    made = results.id
+    nothing: list[dict[str, Any]] = [
+        {},
+        *(
+            {"customdata": data}
+            for data in (
+                None,
+                0,
+                made,
+                [],
+                [made],
+                [made, 0, 0],
+                [0, made],
+                {"study": made, "trial": 0},
+                [made, None],
+                [made, "0"],
+                [made, False],  # Python holds False == 0, True == 1 and 1.0 == 1
+                [made, True],
+                [made, 1.0],
+                [made, -1],
+                [made, 999],
+            )
+        ),
+    ]
+    for point in nothing:
+        clicked = click(monkeypatch, FRONT, 0, lambda held, p=point: p)
+        at = study_page(monkeypatch, tmp_path, results, view="Results")
+        assert not at.exception and len(clicked) == 1, point
+        assert "trial" not in at.query_params, point
 
 
 def test_a_trade_off_in_the_url_highlights_the_trials_that_meet_it(

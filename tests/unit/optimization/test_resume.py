@@ -73,6 +73,8 @@ def test_a_resumed_study_continues_with_new_proposals_and_keeps_its_trials(
     seeds = [entry.proposal["seed"] for entry in ledger(output).entries]
     assert seeds[0] == seeds[1] == seeds[2] != seeds[3] == seeds[4]
     assert resumed.id == first.id and resumed.name == first.name
+    # the same study, started again by itself, is another one
+    assert run(problem, tmp_path / "again", 1, seed=11).id != first.id
 
 
 def _edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:

@@ -66,6 +66,11 @@ figure.write_html("trials.html")
 | `rank_figure`, `edf_figure` | Parameter importance by rank; the distribution of objective values. |
 | `pipeline_figure` | A problem's stages and evaluators as a graph (needs Graphviz). |
 
+In `trials_figure`, `history_figure`, `slice_figure` and `rank_figure`, the `customdata` of a trial's
+point is `[study_id, number]`: the `id` of the results drawn and the trial's number there. After a
+click in a notebook, `results.trial(number)` is the trial of the `results` with that `id`; the study
+of a level below has an `id` of its own.
+
 ## Problems and records
 
 | Function | Purpose |

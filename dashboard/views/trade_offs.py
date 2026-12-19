@@ -48,7 +48,7 @@ def render(results: StudyResults) -> None:
             st.warning(labels.plain(exc))
         else:
             figure.update_layout(title=None)  # the page names the study
-            clicked = widgets.chart(figure, "trade")
+            clicked = widgets.chart(figure, results, "trade")
             if clicked is not None:
                 trial.show(clicked)
     if found is not None:

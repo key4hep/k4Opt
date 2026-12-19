@@ -21,6 +21,9 @@ and the feasible trials take the palette's sequential blue, the front as diamond
 :func:`history_figure` draws an objective against the trial number, the order the trials were
 proposed in, each trial as above; for a study of one objective, with the best feasible value so
 far as a step line.
+
+Each point's ``customdata`` names its trial among those of every study: the id of the study that
+holds it and its number there (``[results.id, 12]``), as a click on the point reports it.
 """
 
 from __future__ import annotations
@@ -222,7 +225,7 @@ def trials_figure(
                     "color": _COLORS[dark]["ink"],
                     "line": {"width": 2.5},
                 },
-                customdata=[reference],
+                customdata=_identities(results, [chosen]),
                 hovertext=[_hover(results, chosen, set(results.pareto), results.names)],
                 hoverinfo="text",
             )
@@ -380,6 +383,12 @@ def _groups(
     return groups, left_out
 
 
+def _identities(results: StudyResults, trials: Sequence[TrialResult]) -> list[list[str | int]]:
+    """The ``customdata`` of the points of ``trials``: which trial of which study each is. A
+    number alone says too little: every study of a level below has a trial 0."""
+    return [[results.id, trial.number] for trial in trials]
+
+
 def _mark(
     figure: go.Figure,
     results: StudyResults,
@@ -392,9 +401,8 @@ def _mark(
     front: str = "on the Pareto front",
     highlight: Collection[int | None] | None = None,
 ) -> None:
-    """A trace of markers for each group of trials, each point's ``customdata`` its trial's
-    number; the front and the feasible trials shaded by ``shade``, if any; every trial not in
-    ``highlight``, if given, faint."""
+    """A trace of markers for each group of trials, the front and the feasible trials shaded by
+    ``shade``, if any; every trial not in ``highlight``, if given, faint."""
     colors = _COLORS[dark]
     numbers = set(results.pareto)
     called = results.names
@@ -429,7 +437,7 @@ def _mark(
                 mode="markers",
                 name=name,
                 marker=marker,
-                customdata=[t.number for t in trials],  # which trial a point is
+                customdata=_identities(results, trials),
                 hovertext=[_hover(results, t, numbers, called) for t in trials],
                 hoverinfo="text",
             )
