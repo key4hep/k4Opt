@@ -48,9 +48,21 @@ other views
 any two of its objectives and parameters, a table of them you can sort, and for the selected trial its
 values with their uncertainties, its constraints, timing and provenance.
 
-**Published studies.** Choose one by its name. The titles of the axes choose what is drawn, and the key
-above the figure hides or shows the trials of an outcome. The address always names what you see: copy it
-to show someone else the same study and trial.
+**Published studies.** Choose one by its name. The titles of the axes choose what is drawn. The address
+names the study and the selected trial: copy it to show them to someone else.
+
+**Which trials match.** **+ Cut** keeps the trials with a value in a range, or with some of the choices of a
+parameter: every design with at least half of the photons resolved and no more than 150 M channels, say. Write
+a number as `150000000`, `1.5e8` or, where it has no unit, `150 M`. The key above the figure leaves out the
+trials of an outcome. Figure, table and count always agree:
+
+- A trial matches if it passes every cut. The cut is on the measured value, not on its uncertainty.
+- The others stay in sight, faint, and below the matching ones in the table. Untick **Show excluded trials** to
+  see the matching ones alone. The axes stay as they are.
+- Pareto front and feasibility are those of the whole study, whatever you leave out.
+- The image you download says which cuts it was made with.
+
+Few matching trials in a region can mean that the search tried few designs there, not that others are worse.
 
 **Your own results.** Export the study, choose **Open your results**, and drop the file there:
 

@@ -27,20 +27,23 @@ export function pointOf(
   return null;
 }
 
-/** `data` and the mark of `selected` once more on top, outlined. It is no larger than the mark under
+/** `data` and the mark of `selected`, also if it is one of those `excluded`, on top, outlined. It is no larger than the mark under
  * it, so that the axes, whose range depends on every mark, stay where they are. */
 export function withSelection(
   data: Attributes[],
   selected: TrialRef | null,
   outline: string,
+  excluded: Attributes[] = [],
 ): Attributes[] {
-  const point = pointOf(data, selected);
-  const trace = point && data[point.curveNumber];
+  const drawn = [...data, ...excluded];
+  const point = pointOf(drawn, selected);
+  const trace = point && drawn[point.curveNumber];
   if (!point || !trace) return data;
   const at = (values: unknown) => [(values as unknown[])[point.pointNumber]];
   const marker = trace.marker as Attributes;
   const isOpen = String(marker.symbol).endsWith("-open"); // drawn in its color alone
   const shaded = Array.isArray(marker.color) ? at(marker.color) : marker.color;
+  // a trial the filter leaves out is still the selected one: its mark is as strong as any
   return [
     ...data,
     {
@@ -51,6 +54,7 @@ export function withSelection(
       y: at(trace.y),
       marker: {
         ...marker,
+        opacity: 1,
         color: isOpen ? outline : shaded,
         line: { width: 3, color: outline },
       },
@@ -134,6 +138,21 @@ export function layoutOf(
       align: "left",
     },
   };
+}
+
+/** `data` for an image, whose key shows every mark in full: Plotly takes it from the first trial of a
+ * trace, which may be a faint one. */
+export function imageDataOf(data: Attributes[]): Attributes[] {
+  return data.flatMap((trace) => {
+    const marker = trace.marker as Attributes | undefined;
+    if (!Array.isArray(marker?.opacity)) return [trace];
+    const { error_x: _, error_y: __, ...plain } = trace;
+    const key = { ...plain, uid: `${trace.uid}-key`, x: [null], y: [null], hovertext: [""] };
+    return [
+      { ...trace, showlegend: false },
+      { ...key, customdata: [null], marker: { ...marker, opacity: 1 } },
+    ];
+  });
 }
 
 /** The layout of `figure` as an image, which says itself what its axes and marks are. */

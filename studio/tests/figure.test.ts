@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { type Attributes, draw, type Figure, firstAxes, quantitiesOf } from "../src/figure/draw";
-import { imageLayoutOf, layoutOf, pointOf, withRoom, withSelection } from "../src/figure/figure";
+import {
+  imageDataOf,
+  imageLayoutOf,
+  layoutOf,
+  pointOf,
+  withRoom,
+  withSelection,
+} from "../src/figure/figure";
 import { readResults } from "../src/results/read";
 import quickstart from "./fixtures/quickstart.json";
 
 const color = (name: string) => `<${name}>`;
 const results = readResults(quickstart);
 const quantities = quantitiesOf(results);
-const choice = { ...firstAxes(quantities), color: null, hidden: new Set<never>() };
+const choice = { ...firstAxes(quantities), color: null };
 const figure: Figure = draw(results, quantities, choice, color);
 
 describe("the selected trial", () => {
@@ -35,6 +42,12 @@ describe("the selected trial", () => {
     expect(pointOf(data, ["s", 1])).toEqual({ curveNumber: 2, pointNumber: 0 });
     expect(pointOf(data, ["s", 7])).toBeNull();
     expect(pointOf(data, null)).toBeNull();
+  });
+
+  it("is outlined as strongly where the filter leaves it out", () => {
+    const faint = structuredClone(data);
+    (faint[1]?.marker as Attributes).opacity = [1, 0.18];
+    expect(withSelection(faint, ["s", 4], "#111").at(-1)).toMatchObject({ marker: { opacity: 1 } });
   });
 
   it("is outlined on its own mark, no larger, in its own shade, and the figure is left alone", () => {
@@ -72,6 +85,17 @@ describe("the surroundings of a figure", () => {
       annotations: [{ text: "Pareto front of its 2 objectives, projected on these axes" }],
     });
   });
+});
+
+it("shows every mark in full in the key of an image, also of a trace that starts with a faint one", () => {
+  const kept = { matching: new Set([1]), showsExcluded: true };
+  const { data } = draw(results, quantities, choice, color, kept);
+  const front = imageDataOf(data).filter((trace) => trace.name === "on the Pareto front");
+  expect(front).toMatchObject([
+    { showlegend: false, marker: { opacity: [0.18, 1] } },
+    { x: [null], marker: { opacity: 1 } },
+  ]);
+  expect(imageDataOf(figure.data)).toEqual(figure.data);
 });
 
 it("leaves room beside every line of a hover text, and its words as they are", () => {

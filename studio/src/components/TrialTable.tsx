@@ -1,4 +1,5 @@
 import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
+import type { Kept } from "../figure/draw";
 import { type Column, columnsOf, type Sorting, sorted } from "../results/columns";
 import type { Results, Trial, TrialRef } from "../results/read";
 import { Outcome } from "./Outcome";
@@ -7,36 +8,94 @@ interface Props {
   results: Results;
   selected: TrialRef | null;
   hovered: TrialRef | null;
+  /** The trials the reader keeps; `null` for all. */
+  kept: Kept | null;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
 }
 
-/** Every trial, sorted by any column. The arrow keys move the selection. */
-export function TrialTable({ results, selected, hovered, onSelect, onHover }: Props) {
+/** So many trials are listed whole. Of more, only the rows in sight are drawn and some around them:
+ * the rest would take seconds with every cut and every sorting. */
+const WHOLE = 200;
+const DRAWN = 100;
+const AROUND = 25;
+
+/** The trials, sorted by any column: those kept first, the others faint below them, if at all. The
+ * arrow keys move the selection. */
+export function TrialTable({ results, selected, hovered, kept, onSelect, onHover }: Props) {
   const columns = useMemo(() => columnsOf(results), [results]);
   const [sorting, setSorting] = useState<Sorting>({ key: "number", descending: false });
   const rows = useMemo(() => {
     const column = columns.find((each) => each.key === sorting.key);
-    return column ? sorted(results.trials, column, sorting.descending) : results.trials;
-  }, [results, columns, sorting]);
+    const all = column ? sorted(results.trials, column, sorting.descending) : results.trials;
+    if (kept === null) return all;
+    const matches = (trial: Trial) => kept.matching.has(trial.number);
+    const excluded = kept.showsExcluded ? all.filter((trial) => !matches(trial)) : [];
+    return [...all.filter(matches), ...excluded];
+  }, [results, columns, sorting, kept]);
   const body = useRef<HTMLTableSectionElement>(null);
   const chosen = selected?.[1] ?? null;
+  const at = rows.findIndex((trial) => trial.number === chosen);
+  // the first of the rows drawn, and how high each is
+  const [first, setFirst] = useState(0);
+  const high = useRef(32);
+  const isPart = rows.length > WHOLE;
+  const from = isPart ? Math.max(0, Math.min(first, rows.length - DRAWN)) : 0;
+  const drawn = isPart ? rows.slice(from, from + DRAWN) : rows;
+  const widest = useMemo(
+    () =>
+      results.trials.length > WHOLE
+        ? columns.map((column) =>
+            results.trials.reduce((longest, trial) => {
+              const text = column.text(trial);
+              return text.length > longest.length ? text : longest;
+            }, ""),
+          )
+        : null,
+    [results, columns],
+  );
+  const isDrawn = at >= from && at < from + drawn.length;
+  // whether the row that is chosen next is to have the keyboard
+  const follows = useRef(false);
 
   // bring the selected row into view within the table, below its heading, when it is chosen and when
   // the rows are sorted; never by moving the page
   // biome-ignore lint/correctness/useExhaustiveDependencies: sorting moves the row, which is looked up here
   useEffect(() => {
     const view = body.current?.closest("section");
-    const row = body.current?.querySelector<HTMLElement>(`[data-trial="${chosen}"]`);
-    if (!view || !row) return;
-    const heading = row.closest("table")?.tHead?.offsetHeight ?? 0;
+    const some = body.current?.querySelector<HTMLElement>("[data-trial]");
+    if (!view || !some || at < 0) return;
+    high.current = some.offsetHeight;
+    const heading = body.current?.closest("table")?.tHead?.offsetHeight ?? 0;
+    const top = (body.current?.offsetTop ?? 0) + at * high.current; // drawn or not
     const covered = Number.parseFloat(getComputedStyle(view).paddingBottom); // by the footer
-    const [highest, lowest] = [
-      row.offsetTop - heading,
-      row.offsetTop + row.offsetHeight + covered - view.clientHeight,
-    ];
+    const [highest, lowest] = [top - heading, top + high.current + covered - view.clientHeight];
     view.scrollTop = Math.max(lowest, Math.min(view.scrollTop, highest));
   }, [chosen, rows]);
+  useEffect(() => {
+    const row = body.current?.querySelector<HTMLElement>(`[data-trial="${chosen}"]`);
+    if (!follows.current || !row) return; // not drawn yet: once it is scrolled to
+    follows.current = false;
+    row.focus();
+  });
+
+  // which rows are in sight, whether the table scrolls or, in a narrow window, the page
+  useEffect(() => {
+    if (!isPart) return;
+    const scrolled = () => {
+      const view = body.current?.closest("section");
+      if (!body.current || !view) return;
+      const seen = Math.max(0, view.getBoundingClientRect().top);
+      const top = Math.floor((seen - body.current.getBoundingClientRect().top) / high.current);
+      const next = Math.max(0, Math.min(top - AROUND, rows.length - DRAWN));
+      if (Math.abs(next - from) < AROUND / 2) return;
+      // a row that has the keyboard gives it to the table before it goes
+      if (body.current.contains(document.activeElement)) view.focus({ preventScroll: true });
+      setFirst(next);
+    };
+    document.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", scrolled, { capture: true });
+  }, [isPart, from, rows.length]);
 
   // a table wider than its panel ends above the footer, which would cover its scrollbar
   useEffect(() => {
@@ -52,19 +111,20 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
   }, []);
 
   const move = (event: KeyboardEvent) => {
-    const at = rows.findIndex((trial) => trial.number === chosen);
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
     const next = to === undefined ? undefined : rows[Math.max(0, Math.min(to, rows.length - 1))];
     if (next === undefined) return;
     event.preventDefault();
     onSelect([results.id, next.number]);
-    body.current?.querySelector<HTMLElement>(`[data-trial="${next.number}"]`)?.focus();
+    follows.current = true;
+    const place = rows.indexOf(next);
+    if (place < from || place >= from + drawn.length) setFirst(place - DRAWN / 2);
   };
 
   return (
-    <section className="trials" aria-label="Trials">
+    <section className="trials" aria-label="Trials" tabIndex={-1} onKeyDown={move}>
       {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: its rows are selected */}
-      <table role="grid" aria-label="Trials">
+      <table role="grid" aria-label="Trials" aria-rowcount={rows.length + 1}>
         <thead>
           <tr>
             {columns.map((column) => (
@@ -72,8 +132,9 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
             ))}
           </tr>
         </thead>
-        <tbody ref={body} onKeyDown={move} onMouseLeave={() => onHover(null)}>
-          {rows.map((trial, index) => (
+        <tbody ref={body} onMouseLeave={() => onHover(null)}>
+          {isPart && <Rest rows={from} high={high.current} columns={columns.length} />}
+          {drawn.map((trial, index) => (
             <TrialRow
               key={trial.number}
               study={results.id}
@@ -81,14 +142,42 @@ export function TrialTable({ results, selected, hovered, onSelect, onHover }: Pr
               columns={columns}
               selected={trial.number === chosen}
               hovered={trial.number === hovered?.[1]}
-              reachable={trial.number === chosen || (chosen === null && index === 0)}
+              index={from + index}
+              reachable={trial.number === chosen || (index === 0 && !isDrawn)}
+              excluded={kept !== null && !kept.matching.has(trial.number)}
               onSelect={onSelect}
               onHover={onHover}
             />
           ))}
+          {isPart && (
+            <Rest
+              rows={rows.length - from - drawn.length}
+              high={high.current}
+              columns={columns.length}
+            />
+          )}
         </tbody>
+        {widest && (
+          <tfoot aria-hidden="true">
+            <tr className="widths">
+              {columns.map((column, index) => (
+                <td key={column.key}>{widest[index]}</td>
+              ))}
+            </tr>
+          </tfoot>
+        )}
       </table>
     </section>
+  );
+}
+
+/** The room of the rows that are not drawn. */
+function Rest({ rows, high, columns }: { rows: number; high: number; columns: number }) {
+  return (
+    // biome-ignore lint/a11y/noAriaHiddenOnFocusable: an empty row, which takes no focus
+    <tr className="rest" aria-hidden="true">
+      <td colSpan={columns} style={{ height: rows * high }} />
+    </tr>
   );
 }
 
@@ -117,18 +206,24 @@ interface RowProps {
   columns: Column[];
   selected: boolean;
   hovered: boolean;
+  /** Its place among all rows, drawn or not. */
+  index: number;
   reachable: boolean;
+  excluded: boolean;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
 }
 
 // a selection changes two rows of any number of them: the others are not drawn again
 const TrialRow = memo(function TrialRow(props: RowProps) {
-  const { study, trial, columns, selected, hovered, reachable, onSelect, onHover } = props;
+  const { study, trial, columns, selected, hovered, index, reachable, excluded } = props;
+  const { onSelect, onHover } = props;
   return (
     <tr
       data-trial={trial.number}
+      aria-rowindex={index + 2}
       data-hovered={hovered}
+      data-excluded={excluded}
       aria-selected={selected}
       tabIndex={reachable ? 0 : -1}
       onClick={() => onSelect([study, trial.number])}

@@ -63,7 +63,7 @@ main.study {
   position: relative;
   grid-template: auto minmax(300px, 1fr) var(
       --trials,
-      fit-content(calc(var(--footer) + max(100px, min(36%, 100dvh - 520px))))
+      fit-content(calc(var(--footer) + max(100px, min(36%, 100dvh - 550px))))
     ) / minmax(0, 1fr) min(var(--inspector, 350px), 65vw);
   grid-template-areas: "overview overview" "figure inspector" "trials inspector";
   gap: 1px;
@@ -433,6 +433,141 @@ dt {
   padding: 12px;
 }
 
+/* Which trials are kept: one line above the plot */
+.cuts {
+  display: flex;
+  gap: 2px 8px;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 12px 0 20px;
+  font-size: 12.5px;
+}
+.cuts > * {
+  flex: none;
+}
+.cuts > p {
+  color: var(--muted);
+}
+.cuts strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.cuts .small {
+  margin-right: 0;
+}
+.cuts ul {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  max-height: 24px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+.cuts[data-whole="true"] ul {
+  max-height: none;
+}
+.cuts li {
+  display: inline-flex;
+  max-width: 100%;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--accent-wash);
+}
+.cuts li button {
+  min-width: 0;
+  padding: 0 2px 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cuts li button:last-child {
+  flex: none;
+  padding: 0 6px 0 2px;
+  color: var(--muted);
+}
+.cuts li button:hover {
+  color: var(--accent);
+}
+.cuts li .icon {
+  width: 12px;
+  height: 12px;
+  vertical-align: middle;
+}
+label.check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+.cuts > .check {
+  margin-left: auto;
+  color: var(--muted);
+}
+label.check > input {
+  position: static;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  clip-path: none;
+  accent-color: var(--accent);
+}
+.sheet.editor {
+  width: 320px;
+  margin: 0;
+  font-size: 13px;
+}
+.editor form {
+  display: grid;
+  gap: 12px;
+}
+.editor p {
+  color: var(--muted);
+}
+.editor [role="alert"] {
+  color: var(--bad);
+}
+.editor fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.editor .actions {
+  justify-content: flex-end;
+}
+.field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+.field > select,
+.field > input {
+  position: static;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  clip-path: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
 /* Trials */
 .trials {
   grid-area: trials;
@@ -499,8 +634,22 @@ td {
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
-tr:last-child td {
+tr:last-child td,
+tr.rest td {
+  height: auto;
+  padding-block: 0;
   border-bottom: 0;
+}
+tr:last-child:not(.rest) td {
+  height: 32px;
+}
+/* as wide as the longest value of each column, whichever rows are drawn */
+tr.widths td {
+  height: 0;
+  padding-block: 0;
+  border: 0;
+  line-height: 0;
+  visibility: hidden;
 }
 [data-numeric="true"] {
   text-align: right;
@@ -531,6 +680,12 @@ tbody tr {
 }
 tr[data-hovered="true"] td {
   background: var(--sunken);
+}
+tr[data-excluded="true"] td {
+  color: var(--muted);
+}
+tr[data-excluded="true"] .mark {
+  opacity: 0.35;
 }
 tr[aria-selected="true"] td {
   background: var(--accent-wash);
@@ -790,7 +945,7 @@ code {
   margin: 0 0 0 12px;
   padding: 6px;
 }
-.sheet:not(.menu)::backdrop {
+.sheet:not(.menu, .editor)::backdrop {
   background: #00000040;
 }
 .sheet > p {
@@ -856,6 +1011,15 @@ code {
   }
   .groups {
     margin-left: 0;
+  }
+  .cuts {
+    flex-wrap: wrap;
+  }
+  .cuts ul {
+    max-height: none;
+  }
+  .cuts .fold {
+    display: none;
   }
   main.study[data-inspector="false"] .inspector {
     padding: 10px 16px;

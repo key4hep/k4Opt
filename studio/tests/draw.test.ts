@@ -5,7 +5,6 @@ import {
   draw,
   escaped,
   firstAxes,
-  type Group,
   quantitiesOf,
 } from "../src/figure/draw";
 import { columnsOf } from "../src/results/columns";
@@ -17,9 +16,10 @@ import synthetic from "./fixtures/synthetic.json";
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of an export
 type Any = any;
 const color = (name: string) => `#${name}`;
+/** Whether a trace is drawn to be seen, not to keep the axes as wide as they are. */
+const isSeen = (trace: Attributes) => trace.opacity !== 0;
 const plain = (choice: Partial<Choice> & { x: string; y: string }): Choice => ({
   color: null,
-  hidden: new Set<Group>(),
   ...choice,
 });
 
@@ -32,19 +32,21 @@ describe.each([
     const results = readResults(data);
     const quantities = quantitiesOf(results);
 
-    it.each(figures.map((each) => [each.y, each.x, each.color, each.figure]))(
-      "%s against %s, colored by %s",
-      (y, x, by, figure) => {
-        const found = draw(results, quantities, plain({ x, y, color: by }), color);
+    it.each(figures.map((each) => [each.y, each.x, each.color, each.highlight, each.figure]))(
+      "%s against %s, colored by %s, with %s highlighted",
+      (y, x, by, highlight, figure) => {
+        const kept = highlight && { matching: new Set<number>(highlight), showsExcluded: true };
+        const found = draw(results, quantities, plain({ x, y, color: by }), color, kept);
         const title = (text: string | null) => text && escaped(text);
         expect([found.titles.x, found.titles.y].map(title)).toEqual([figure.x, figure.y]);
         // "trial" in Python, where nothing else is called by a capital letter
         expect(title(found.titles.color)?.toLowerCase()).toEqual(figure.color?.toLowerCase());
-        expect(found.notes).toEqual(figure.notes);
+        // of trials left out, only Studio leaves unsaid that they have no place on the axes
+        if (highlight === null) expect(found.notes).toEqual(figure.notes);
         const text = (values: unknown[], axis: Attributes) =>
           axis.type === "category" ? values.map(String) : values;
         expect(
-          found.data.map((trace: Any) => ({
+          found.data.filter(isSeen).map((trace: Any) => ({
             name: trace.name,
             mode: trace.mode,
             trials: (trace.customdata ?? []).map(([study, number]: [string, number]) => {
@@ -58,6 +60,7 @@ describe.each([
             shape: trace.line?.shape ?? null,
             symbol: trace.marker?.symbol ?? null,
             shade: trace.marker?.coloraxis ? trace.marker.color : null,
+            opacity: trace.marker?.opacity ?? null,
             hover: trace.hovertext ?? null,
           })),
         ).toEqual(
@@ -81,19 +84,53 @@ describe("what a reader chooses beyond that", () => {
   const results = readResults(synthetic);
   const quantities = quantitiesOf(results);
   const axes = firstAxes(quantities);
-  const names = (choice: Choice) =>
-    draw(results, quantities, choice, color).data.map((trace) => trace.name);
 
-  it("hides the trials of an outcome, the line of the front with them", () => {
-    expect(names(plain(axes))).toEqual([
-      "Pareto front",
-      "on the Pareto front",
-      "feasible",
-      "infeasible (a limit violated)",
-    ]);
-    expect(names(plain({ ...axes, hidden: new Set<Group>(["front", "feasible"]) }))).toEqual([
-      "infeasible (a limit violated)",
-    ]);
+  it("draws the trials left out faint or not at all, and leaves the front as it was found", () => {
+    const front = results.trials.filter((trial) => trial.pareto).map((trial) => trial.number);
+    const without = (showsExcluded: boolean) =>
+      draw(results, quantities, plain(axes), color, {
+        matching: new Set(front.slice(1)),
+        showsExcluded,
+      }).data;
+    const numbers = (data: Attributes[]) =>
+      data
+        .filter(isSeen)
+        .flatMap((trace: Any) => (trace.customdata ?? []).map((ref: Any) => ref[1]));
+    const line = (data: Attributes[]) => data.find((trace) => trace.mode === "lines");
+    expect(numbers(without(true))).toHaveLength(6);
+    expect(line(without(true))).toEqual(line(draw(results, quantities, plain(axes), color).data));
+    expect(numbers(without(false))).toEqual(front.slice(1));
+    expect(line(without(false))).toBeUndefined(); // not a front of the trials left
+  });
+
+  it("keeps the axes as wide as without a filter, error bars and all", () => {
+    const reach = (data: Attributes[]) => {
+      const marks = data.filter((trace) => trace.mode === "markers") as Any[];
+      return ["x", "y"].map((axis) => {
+        const ends = marks.flatMap((trace) =>
+          trace[axis].flatMap((value: number, at: number) => {
+            const bar = trace[`error_${axis}`]?.array[at] ?? 0;
+            return [value - bar, value + bar];
+          }),
+        );
+        return [Math.min(...ends), Math.max(...ends)];
+      });
+    };
+    const whole = reach(draw(results, quantities, plain(axes), color).data);
+    for (const showsExcluded of [true, false]) {
+      const kept = { matching: new Set<number>(), showsExcluded };
+      expect(reach(draw(results, quantities, plain(axes), color, kept).data)).toEqual(whole);
+    }
+  });
+
+  it("says of the trials kept alone which have no place on the axes", () => {
+    const notes = (matching: number[]) =>
+      draw(results, quantities, plain(axes), color, {
+        matching: new Set(matching),
+        showsExcluded: true,
+      }).notes;
+    expect(notes([0, 2])).toEqual(["Not shown, without a value on these axes: 1 invalid"]);
+    expect(notes([0])).toEqual([]);
   });
 
   it("draws an objective in the order the trials were proposed", () => {

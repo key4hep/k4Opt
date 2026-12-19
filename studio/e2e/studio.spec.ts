@@ -38,15 +38,22 @@ test.beforeEach(async ({ page }) => {
   problems.length = 0;
   page.on("pageerror", (error) => problems.push(String(error)));
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  // a library may swallow what the policy of the page refuses it: neither of the two above tells then
+  await page.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (event) =>
+      console.error(`refused by the policy of the page: ${event.violatedDirective}`),
+    ),
+  );
   await publish(page);
   await page.goto(address(quickstart));
   await expect(points(page).first()).toBeVisible();
 });
 test.afterEach(() => expect(problems).toEqual([]));
 
-/** The trials drawn: the marks of the figure's own traces, not the outline of the selected one. */
+/** The trials drawn: the marks of the figure's own traces, not the outline of the selected one, nor
+ * those unseen which keep the axes as they are. */
 const points = (page: Page) =>
-  page.locator(".plot .scatterlayer .trace:not(.traceselected) .point");
+  page.locator(".plot .scatterlayer .trace:not(.traceselected, [class*='-room']) .point");
 const row = (page: Page, trial: number) => page.locator(`tr[data-trial="${trial}"]`);
 const inspector = (page: Page) => page.getByRole("complementary", { name: "Selected trial" });
 /** Open a file on the page for the reader's own. */
@@ -67,7 +74,9 @@ const places = (page: Page) =>
       return box ? [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)] : null;
     };
     const chosen = document.querySelector(".plot .traceselected .point") ?? undefined;
-    const marks = [...document.querySelectorAll(".plot .trace:not(.traceselected) .point")];
+    const marks = [
+      ...document.querySelectorAll(".plot .trace:not(.traceselected, [class*='-room']) .point"),
+    ];
     return { outline: at(chosen), marks: marks.map(at) };
   });
 
@@ -370,16 +379,12 @@ test("a publication out of reach is said to be, and asked again", async ({ page 
   problems.length = 0; // the browser's own words on the 502
 });
 
-test("any two quantities are drawn, in any color, and groups are shown or hidden", async ({
-  page,
-}) => {
+test("any two quantities are drawn, in any color", async ({ page }) => {
   await choose(page, "trade");
   await expect(points(page)).toHaveCount(6);
-  await page.getByRole("button", { name: /^infeasible/ }).click();
-  await expect(points(page)).toHaveCount(4);
   await page.getByLabel("Horizontal axis").selectOption("parameter:radius");
   await page.getByLabel("Vertical axis").selectOption("trial");
-  await expect(points(page)).toHaveCount(6); // also those without a result have a place here
+  await expect(points(page)).toHaveCount(8); // also those without a result have a place here
   await page.getByLabel("Color").selectOption({ label: "by a" });
   await expect(page.locator(".plot .colorbar")).toBeVisible();
   await points(page).nth(1).click({ force: true });
@@ -715,4 +720,245 @@ test("a study that fails leaves the address naming the trial on screen, too", as
   expect(page.url()).toContain(address(quickstart, 0).slice(1));
   release();
   problems.length = 0; // the browser's own words on the 404
+});
+
+/** The trials the table lists, those kept and those left out. */
+const listed = (page: Page) =>
+  page
+    .locator("tbody tr")
+    .evaluateAll((rows) =>
+      ["false", "true"].map((excluded) =>
+        rows.flatMap((row) =>
+          row instanceof HTMLElement && row.dataset.excluded === excluded
+            ? [Number(row.dataset.trial)]
+            : [],
+        ),
+      ),
+    );
+const ticks = async (page: Page) => [
+  await page.locator(".plot .xtick text").allTextContents(),
+  await page.locator(".plot .ytick text").allTextContents(),
+];
+/** Keep the trials with a value of `quantity` between two ends, by keyboard alone. */
+async function keep(page: Page, quantity: string, low: string, high: string) {
+  await page.getByRole("button", { name: "Cut", exact: true }).press("Enter");
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  await editor.getByLabel("Keep trials by").selectOption({ label: quantity });
+  await editor.getByLabel(/^From/).fill(low);
+  await editor.getByLabel(/^To/).fill(high);
+  await page.keyboard.press("Enter");
+}
+const matches = (page: Page) => page.locator(".cuts > p");
+
+test("a cut keeps the same trials in figure, table and count, on axes that stay", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  await expect(points(page)).toHaveCount(6);
+  await expect(matches(page)).toHaveText("All 8 trials");
+  const before = await ticks(page);
+  await keep(page, "a", "300", "400");
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+  expect(await listed(page)).toEqual([
+    [0, 4, 7],
+    [1, 2, 3, 5, 6],
+  ]);
+  const strong = () =>
+    points(page).evaluateAll((marks) => marks.filter((m) => getComputedStyle(m).opacity === "1"));
+  await expect.poll(async () => (await strong()).length).toBe(3);
+  expect(await ticks(page)).toEqual(before);
+
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(points(page)).toHaveCount(3);
+  expect(await listed(page)).toEqual([[0, 4, 7], []]);
+  expect(await ticks(page)).toEqual(before);
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(points(page)).toHaveCount(6);
+  await expect(matches(page)).toHaveText("All 8 trials");
+});
+
+test("an outcome is left out as by a cut, of figure, table and count alike", async ({ page }) => {
+  await choose(page, "trade");
+  const infeasible = page.getByRole("button", { name: /^infeasible/ });
+  await infeasible.click();
+  await expect(infeasible).toHaveAttribute("aria-pressed", "false");
+  await expect(matches(page)).toHaveText("6 of 8 trials match");
+  expect((await listed(page))[1]).toEqual([1, 5]);
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(points(page)).toHaveCount(4);
+  await infeasible.click();
+  await expect(points(page)).toHaveCount(6);
+});
+
+test("the selected trial stays so when a cut leaves it out, and says it", async ({ page }) => {
+  await choose(page, "trade");
+  await row(page, 1).click();
+  await keep(page, "a", "", "400");
+  const note = inspector(page).getByText("Does not match the filter.");
+  await expect(note).toBeVisible();
+  await expect(
+    inspector(page).getByRole("heading", { name: "Trial 1", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(row(page, 1)).toHaveCount(0);
+  await expect(page.locator(".plot .traceselected .point")).toHaveCount(1);
+  expect(page.url()).toContain("trial=1");
+  await page.getByRole("button", { name: /^Remove the cut a/ }).click();
+  await expect(note).toHaveCount(0);
+  await expect(row(page, 1)).toHaveAttribute("aria-selected", "true");
+});
+
+test("sorting keeps the cuts, and the trials kept above the others", async ({ page }) => {
+  await choose(page, "trade");
+  await keep(page, "a", "300", "400");
+  const heading = page.locator("th button", { hasText: /^a/ });
+  await heading.click();
+  await heading.click();
+  expect((await listed(page))[0]).toEqual([7, 4, 0]);
+  await expect(page.locator("tbody tr").first()).toHaveAttribute("data-trial", "7");
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+});
+
+test("choices are kept one by one, and a cut is changed where it stands", async ({ page }) => {
+  await choose(page, "trade");
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  await editor.getByLabel("Keep trials by").selectOption({ label: "radius" });
+  for (const name of ["120", "170", "250", "300", "350"])
+    await editor.getByRole("checkbox", { name, exact: true }).uncheck();
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+  await page.getByRole("button", { name: "radius: 400, 450, 500", exact: true }).click();
+  await expect(editor.getByRole("checkbox", { name: "400", exact: true })).toBeChecked();
+  await editor.getByRole("checkbox", { name: "400", exact: true }).uncheck();
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await expect(matches(page)).toHaveText("2 of 8 trials match");
+});
+
+test("what is no range is refused where it is written, and none matching is said", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  await keep(page, "a", "0,5", "");
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  await expect(editor.getByRole("alert")).toContainText("Write a number");
+  await editor.getByLabel(/^From/).fill("500");
+  await editor.getByLabel(/^To/).fill("300");
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await expect(editor.getByRole("alert")).toContainText("above the upper one");
+  await editor.getByLabel(/^To/).fill("");
+  await editor.getByLabel(/^From/).fill("1e6");
+  await editor.getByRole("button", { name: "Apply" }).click();
+  await expect(matches(page)).toHaveText("0 of 8 trials match. Remove or relax a cut.");
+  await expect(points(page)).toHaveCount(6); // faint
+});
+
+test("another study starts whole, also one whose trials have the same numbers", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  await keep(page, "a", "300", "400");
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+  await choose(page, EXAMPLE);
+  await expect(matches(page)).toHaveText("All 2 trials");
+  await choose(page, "trade");
+  await expect(matches(page)).toHaveText("All 8 trials");
+  expect((await listed(page))[1]).toEqual([]);
+});
+
+test("the cuts of a private file leave no trace", async ({ page }) => {
+  await open(page, SYNTHETIC);
+  await expect(points(page)).toHaveCount(6);
+  const [url, asked] = [page.url(), [] as string[]];
+  page.on("request", (request) => asked.push(request.url()));
+  await keep(page, "a", "300", "400");
+  await expect(matches(page)).toHaveText("3 of 8 trials match");
+  expect(asked).toEqual([]);
+  expect(page.url()).toBe(url);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).toBe("[{},{}]");
+});
+
+test("many cuts take one line of a laptop, and the plot keeps its height", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.reload();
+  await choose(page, "trade");
+  await keep(page, "a", "123.456", "456.789");
+  await keep(page, "b", "0.00012345", "0.98765");
+  await keep(page, "Trial", "0", "1234567");
+  const height = async () => (await page.locator(".plot").boundingBox())?.height ?? 0;
+  expect(await height()).toBeGreaterThanOrEqual(280);
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  await editor.getByLabel("Keep trials by").selectOption({ label: "radius" });
+  await editor.getByRole("checkbox", { name: "120", exact: true }).uncheck();
+  await editor.getByRole("button", { name: "Apply" }).click();
+  const more = page.getByRole("button", { name: /^\+\d more$/ });
+  await expect(more).toBeVisible();
+  expect(await height()).toBeGreaterThanOrEqual(280);
+  await more.click();
+  await expect(page.getByRole("button", { name: /^Remove the cut/ }).last()).toBeInViewport();
+});
+
+test("of many trials a phone draws those it is scrolled to", async ({ page }) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  study.trials = Array.from({ length: 1000 }, (_, number) => ({
+    ...study.trials[number % 8],
+    number,
+  }));
+  await page.setViewportSize({ width: 400, height: 800 });
+  await open(page, json("many.json", study));
+  await expect(row(page, 0)).toHaveCount(1);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(row(page, 999)).toBeInViewport();
+  await page.evaluate(() => window.scrollBy(0, -16000));
+  await expect
+    .poll(() =>
+      page.locator("tr[data-trial]").evaluateAll(
+        (rows) =>
+          rows.filter((each) => {
+            const { top, bottom } = each.getBoundingClientRect();
+            return bottom > 0 && top < window.innerHeight;
+          }).length,
+      ),
+    )
+    .toBeGreaterThan(20);
+});
+
+test("of many trials the rows in sight are drawn, and every one is reached", async ({ page }) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  study.trials = Array.from({ length: 1000 }, (_, number) => ({
+    ...study.trials[number % 8],
+    number,
+  }));
+  await open(page, json("many.json", study));
+  await expect(matches(page)).toHaveText("All 1000 trials");
+  expect(await page.locator("tr[data-trial]").count()).toBeLessThanOrEqual(100);
+  const grid = page.getByRole("grid", { name: "Trials" });
+  await expect(grid).toHaveAttribute("aria-rowcount", "1001");
+  const width = async () => (await page.locator("th").nth(2).boundingBox())?.width;
+  const before = await width();
+
+  await row(page, 0).click();
+  await page.keyboard.press("End");
+  await expect(row(page, 999)).toBeFocused();
+  await expect(row(page, 999)).toBeInViewport();
+  await expect(row(page, 999)).toHaveAttribute("aria-rowindex", "1001");
+  await page.keyboard.press("ArrowUp");
+  await expect(row(page, 998)).toBeFocused();
+  expect(await width()).toBe(before);
+
+  // out of sight, the selected row still says where the arrow keys go on
+  await page.getByRole("region", { name: "Trials" }).evaluate((view) => view.scrollTo(0, 0));
+  await expect(row(page, 998)).toHaveCount(0);
+  await page.keyboard.press("ArrowUp");
+  await expect(row(page, 997)).toBeFocused();
+  await expect(row(page, 997)).toBeInViewport();
+
+  await keep(page, "a", "", "400");
+  await page.getByLabel("Show excluded trials").uncheck();
+  await expect(matches(page)).toHaveText("500 of 1000 trials match");
+  await page.getByRole("button", { name: "Trial", exact: true }).click(); // the last first
+  await page.getByRole("region", { name: "Trials" }).evaluate((view) => view.scrollTo(0, 0));
+  await expect(page.locator("tr[data-trial]").first()).toHaveAttribute("data-trial", "999");
 });

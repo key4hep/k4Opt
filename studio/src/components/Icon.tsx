@@ -11,6 +11,7 @@ const PATHS = {
   close: "M4 4l8 8M12 4l-8 8",
   copy: "M5.5 5.5h7v7h-7ZM10.5 5.5v-2h-7v7h2",
   done: "M3 8.5 6.5 12 13 4.5",
+  add: "M8 3.5v9M3.5 8h9",
   up: "M4 10l4-4 4 4",
   down: "M4 6l4 4 4-4",
   panel: "M2.5 3.5h11v9h-11ZM10 3.5v9",

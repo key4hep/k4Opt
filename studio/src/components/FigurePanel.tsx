@@ -1,25 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  type Choice,
   DrawError,
   draw,
   type Figure,
-  firstAxes,
   GROUPS,
   type Group,
   groupOf,
   headingOf,
+  type Kept,
+  NAMES,
   type Quantity,
-  quantitiesOf,
 } from "../figure/draw";
 import { pageColors, type Theme } from "../figure/figure";
 import { Plot, type PlotActions } from "../figure/Plot";
+import { type Filter, filterText } from "../filter";
 import type { Results, Trial, TrialRef } from "../results/read";
+import { Cuts } from "./Cuts";
+import type { Exploration } from "./Explorer";
 import { Icon } from "./Icon";
 import { Mark } from "./Outcome";
 
 interface Props {
   results: Results;
+  quantities: Quantity[];
+  chosen: Exploration;
+  onChange: (part: Partial<Exploration>) => void;
+  /** The trials the reader keeps; `null` for all. */
+  kept: Kept | null;
   /** Which opening of which study this is. */
   opening: number;
   theme: Theme;
@@ -31,14 +38,10 @@ interface Props {
 
 /** The trials of a study on two axes of the reader's choice. The titles of the axes choose them, and
  * the key of the marks says which are shown. */
-export function FigurePanel({ results, opening, theme, ...shared }: Props) {
+export function FigurePanel(props: Props) {
+  const { results, quantities, chosen, onChange, kept, opening, theme, ...shared } = props;
+  const { x, y, color, filter } = chosen;
   const panel = useRef<HTMLElement>(null);
-  const quantities = useMemo(() => quantitiesOf(results), [results]);
-  const [choice, setChoice] = useState<Choice>(() => ({
-    ...firstAxes(quantities),
-    color: null,
-    hidden: new Set(),
-  }));
   const [dragmode, setDragmode] = useState<"zoom" | "pan">("zoom");
   const [actions, setActions] = useState<PlotActions | null>(null);
   const [full, setFull] = useState(false);
@@ -52,12 +55,12 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme changes the page's colors, which are read here
   const drawn = useMemo((): Figure | DrawError => {
     try {
-      return draw(results, quantities, choice, pageColors());
+      return draw(results, quantities, { x, y, color }, pageColors(), kept);
     } catch (error) {
       if (error instanceof DrawError) return error;
       throw error;
     }
-  }, [results, quantities, choice, theme]);
+  }, [results, quantities, x, y, color, kept, theme]);
 
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
   // the controls of the plot shown; none while a figure cannot be drawn
@@ -72,16 +75,16 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
           label="Vertical axis"
           quantities={quantities}
           trials={results.trials}
-          value={choice.y}
-          onChange={(y) => setChoice({ ...choice, y })}
+          value={y}
+          onChange={(y) => onChange({ y })}
         />
-        <Groups results={results} choice={choice} onChange={setChoice} />
+        <Groups results={results} filter={filter} onChange={(filter) => onChange({ filter })} />
         <label className="pick">
           <span>Color</span>
           <select
             aria-label="Color"
-            value={choice.color ?? ""}
-            onChange={(event) => setChoice({ ...choice, color: event.target.value || null })}
+            value={color ?? ""}
+            onChange={(event) => onChange({ color: event.target.value || null })}
           >
             <option value="">by outcome</option>
             {quantities
@@ -120,7 +123,7 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
             isOff={plotted === null}
             onClick={() =>
               plotted?.download(
-                `${called(choice.y)} ${called(choice.x)}`
+                `${called(y)} ${called(x)}`
                   .replaceAll(/[^\p{L}\p{N}]+/gu, "-")
                   .replaceAll(/^-|-$/g, ""),
               )
@@ -134,6 +137,13 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
           />
         </div>
       </div>
+      <Cuts
+        quantities={quantities}
+        trials={results.trials}
+        filter={filter}
+        matching={kept?.matching ?? null}
+        onChange={(filter) => onChange({ filter })}
+      />
       {drawn instanceof DrawError ? (
         <p className="plot notice" role="status">
           {drawn.message}
@@ -142,8 +152,9 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
         <Plot
           {...shared}
           figure={drawn}
+          filtered={kept && filterText(filter, quantities, results.trials, kept.matching)}
           theme={theme}
-          revision={`${opening}/${choice.x}/${choice.y}`}
+          revision={`${opening}/${x}/${y}`}
           dragmode={dragmode}
           label={`${drawn.titles.y} against ${drawn.titles.x}. Every trial is also in the table.`}
           onReady={setActions}
@@ -154,8 +165,8 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
           label="Horizontal axis"
           quantities={quantities}
           trials={results.trials}
-          value={choice.x}
-          onChange={(x) => setChoice({ ...choice, x })}
+          value={x}
+          onChange={(x) => onChange({ x })}
         />
         {!(drawn instanceof DrawError) &&
           drawn.notes.map((note) => (
@@ -197,9 +208,9 @@ function Axis(props: {
   );
 }
 
-/** Which mark is which, how many trials there are of each, and whether they are shown. */
-function Groups(props: { results: Results; choice: Choice; onChange: (choice: Choice) => void }) {
-  const { results, choice, onChange } = props;
+/** Which mark is which, how many trials there are of each, and whether they are kept. */
+function Groups(props: { results: Results; filter: Filter; onChange: (filter: Filter) => void }) {
+  const { results, filter, onChange } = props;
   const counts = new Map<Group, number>();
   for (const trial of results.trials)
     counts.set(groupOf(trial), (counts.get(groupOf(trial)) ?? 0) + 1);
@@ -208,18 +219,18 @@ function Groups(props: { results: Results; choice: Choice; onChange: (choice: Ch
       {(Object.keys(GROUPS) as Group[])
         .filter((group) => counts.has(group))
         .map((group) => {
-          const isShown = !choice.hidden.has(group);
+          const isKept = !filter.without.has(group);
           return (
             <button
               key={group}
               type="button"
-              aria-pressed={isShown}
-              title={`${isShown ? "Hide" : "Show"} these trials in the figure`}
+              aria-pressed={isKept}
+              title={`${isKept ? "Leave out" : "Keep"} these trials`}
               onClick={() => {
-                const hidden = new Set(choice.hidden);
-                if (isShown) hidden.add(group);
-                else hidden.delete(group);
-                onChange({ ...choice, hidden });
+                const without = new Set(filter.without);
+                if (isKept) without.add(group);
+                else without.delete(group);
+                onChange({ ...filter, without });
               }}
             >
               <Mark kind={group === "front" ? "pareto" : group} />
@@ -230,13 +241,6 @@ function Groups(props: { results: Results; choice: Choice; onChange: (choice: Ch
     </div>
   );
 }
-
-const NAMES: Record<Group, string> = {
-  front: "Pareto front",
-  feasible: "feasible",
-  infeasible: "infeasible",
-  none: "no result",
-};
 
 function Tool(props: {
   name: Parameters<typeof Icon>[0]["name"];

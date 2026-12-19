@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type TrialRef, trialRef } from "../results/read";
 import type { Figure } from "./draw";
 import {
+  imageDataOf,
   imageLayoutOf,
   layoutOf,
   pageColors,
@@ -26,6 +27,8 @@ export interface PlotActions {
 
 interface Props {
   figure: Figure;
+  /** What the reader keeps of the trials, which the image says; the page says it beside the plot. */
+  filtered: string | null;
   theme: Theme;
   /** The zoom is kept while this stays the same. */
   revision: string;
@@ -65,7 +68,7 @@ export function Plot(props: Props) {
     const color = pageColors();
     void plotly.react(
       node.current,
-      withRoom(withSelection(figure.data, selected, color("text"))),
+      withRoom(withSelection(figure.data, selected, color("text"), figure.excluded)),
       layoutOf(figure, { color, dragmode, revision }),
       { displayModeBar: false, scrollZoom: true, doubleClick: "reset", showTips: false },
     );
@@ -87,8 +90,9 @@ export function Plot(props: Props) {
     latest.current.onReady({
       reset: () => void plotly.relayout(plot, { "xaxis.autorange": true, "yaxis.autorange": true }),
       download: (filename) => {
-        const { figure: shown } = latest.current;
-        const image = { data: shown.data, layout: imageLayoutOf(shown, pageColors()) };
+        const { figure: drawn, filtered } = latest.current;
+        const shown = { ...drawn, notes: filtered ? [filtered, ...drawn.notes] : drawn.notes };
+        const image = { data: imageDataOf(shown.data), layout: imageLayoutOf(shown, pageColors()) };
         void plotly.downloadImage(image, { format: "png", scale: 2, filename, ...sizeOf(plot) });
       },
     });
