@@ -61,7 +61,7 @@ main.study {
   grid-template: auto minmax(300px, 1fr) var(
       --trials,
       fit-content(max(100px, min(36%, 100dvh - 520px)))
-    ) / minmax(0, 1fr) var(--inspector, 350px);
+    ) / minmax(0, 1fr) min(var(--inspector, 350px), 65vw);
   grid-template-areas: "overview overview" "figure inspector" "trials inspector";
   gap: 1px;
   min-height: 0;
@@ -770,7 +770,7 @@ code {
 }
 
 /* A narrower window: one column that scrolls, the inspector between figure and table. Closed, it still
-   names the selected trial. App.tsx knows this width, too. */
+   names the selected trial. theme.ts knows this width, too. */
 @media (max-width: 1000px) {
   .app {
     height: auto;

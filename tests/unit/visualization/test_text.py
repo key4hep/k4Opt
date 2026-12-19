@@ -23,6 +23,8 @@ from k4opt.visualization.text import choice, duration, number, when
         (12345, "mm", None, "12345 mm"),
         (12345.0, "mm", None, "12345 mm"),  # JSON read in a browser tells no 1.0 from 1
         (12340, None, None, "12.34 k"),
+        (999950, None, None, "1 M"),
+        (999949, None, None, "999.9 k"),
         (-0.5, "mm", None, "-0.5 mm"),
         ("tungsten", None, None, "tungsten"),
         (True, None, None, "True"),
@@ -38,6 +40,9 @@ def test_a_number_is_worded_to_four_significant_digits(
     ("seconds", "shown"),
     [
         (0.00023, "0.23 ms"),
+        (0.996, "1 s"),
+        (0.1666, "170 ms"),
+        (0.9949, "990 ms"),
         (4.12, "4.1 s"),
         (59.96, "60 s"),
         (1756.8, "29 min 17 s"),

@@ -42,6 +42,8 @@ NUMBERS: list[tuple[object, str | None, float | None]] = [
     (1234567, "mm", None),
     (1234567, "1", 12345.6),
     (9999.4, None, None),
+    (999950, None, None),
+    (999949, None, None),
     (10000, None, None),
     (999999999, None, None),
     (5e15, None, None),
@@ -53,8 +55,31 @@ NUMBERS: list[tuple[object, str | None, float | None]] = [
     (True, None, None),
 ]
 CHOICES = (10001, 10002, 20.0, 0.12341, -3, 0.0001, True, "thin")
-SECONDS = (0, 0.00021178, 0.0625, 1, 4.12, 59.96, 60, 166.87, 89.5, 90.5, 3599.6, 7512, 100000)
-TIMES = ("2026-12-09T00:33:53+00:00", "2026-11-03T16:29:25+01:00", "then")
+SECONDS = (
+    0,
+    0.00021178,
+    0.996,
+    0.9949,
+    0.1666,
+    0.0625,
+    1,
+    4.12,
+    59.96,
+    60,
+    166.87,
+    89.5,
+    90.5,
+    3599.6,
+    7512,
+    100000,
+)
+TIMES = (
+    "2026-12-09T00:33:53+00:00",
+    "2026-11-03T16:29:25+01:00",
+    "2026-11-03T15:29:25",  # no offset: UTC, as k4opt takes it, whatever the reader's own zone
+    "2026-11-03T15:29",
+    "then",
+)
 
 
 def drawn(results: StudyResults) -> list[dict[str, object]]:

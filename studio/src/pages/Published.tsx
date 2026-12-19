@@ -50,7 +50,7 @@ export function Published() {
   const show = useCallback(
     async (entry: Entry, how: "pushState" | "replaceState") => {
       const link = { id: entry.id, snapshot: entry.snapshot, trial: null };
-      const went = await open(() => fetchStudy(link, entry.sha256), link, null);
+      const went = await open((signal) => fetchStudy(link, entry.sha256, signal), link, null);
       if (went === "opened") history[how](null, "", linkTo(link));
       else if (went === "failed") nameShown(); // as after a Back whose study did not come
     },
@@ -70,28 +70,41 @@ export function Published() {
         setProblem("the address names no study as Studio names one");
       } else {
         const current = known.find((e) => e.id === link.id && e.snapshot === link.snapshot);
-        const went = await open(() => fetchStudy(link, current?.sha256), link, link.trial);
+        const went = await open(
+          (signal) => fetchStudy(link, current?.sha256, signal),
+          link,
+          link.trial,
+        );
         if (went === "failed") close();
       }
     },
     [open, close, show, setProblem],
   );
 
+  // asking for the catalog again (Try again) makes an earlier answer late, which is left alone
+  const loads = useRef(0);
   const load = useCallback(async () => {
+    loads.current += 1;
+    const load = loads.current;
     setOut(false);
     try {
       const found = await fetchCatalog();
+      if (load !== loads.current) return;
       setEntries(found);
       await follow(found);
     } catch (error) {
+      if (load !== loads.current) return;
       setProblem(error instanceof ReadError ? error.message : "the catalog could not be read");
       setOut(true);
     }
   }, [follow, setProblem]);
 
   useEffect(() => void load(), [load]);
+  // the address is followed against the catalog, whose checksums a study is checked with: before
+  // the catalog is there, load() follows it
   useEffect(() => {
-    const moved = () => void follow(entries ?? []);
+    if (entries === null) return;
+    const moved = () => void follow(entries);
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
   }, [follow, entries]);

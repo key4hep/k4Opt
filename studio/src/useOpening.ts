@@ -19,16 +19,29 @@ export function useOpening<About>() {
   const [problem, setProblem] = useState<string | null>(null);
   const [isBusy, setBusy] = useState(false);
   const openings = useRef(0);
+  // what was asked for last, which is broken off once another is
+  const asked = useRef<AbortController | null>(null);
+  const giveUp = useCallback(() => {
+    asked.current?.abort();
+    asked.current = null;
+  }, []);
 
   /** Open the study `read` gives, unless another was asked for since, with `trial` selected: the
    * first on the Pareto front if it names none. Says how that went. */
   const open = useCallback(
-    async (read: () => Promise<Results>, about: About, trial: number | null): Promise<Outcome> => {
+    async (
+      read: (signal: AbortSignal) => Promise<Results>,
+      about: About,
+      trial: number | null,
+    ): Promise<Outcome> => {
+      giveUp();
+      const request = new AbortController();
+      asked.current = request;
       openings.current += 1;
       const opening = openings.current;
       setBusy(true);
       try {
-        const results = await read();
+        const results = await read(request.signal);
         if (opening !== openings.current) return "overtaken";
         const { id, trials } = results;
         const first =
@@ -47,14 +60,15 @@ export function useOpening<About>() {
         return "failed";
       }
     },
-    [],
+    [giveUp],
   );
   /** Show no study, and none asked for before: an answer that comes later is not shown. */
   const close = useCallback(() => {
+    giveUp();
     openings.current += 1;
     setOpened(null);
     setSelected(null);
     setBusy(false);
-  }, []);
+  }, [giveUp]);
   return { close, opened, selected, setSelected, problem, setProblem, isBusy, open };
 }

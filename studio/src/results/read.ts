@@ -220,7 +220,7 @@ export function readResults(data: unknown): Results {
   const levels: Criterion[][] = [
     list(optimization.objectives, "optimization.objectives").map((o) => criterion(o, "objective")),
   ];
-  for (let level = optimization.inner; level !== undefined; ) {
+  for (let level = optimization.inner; level !== undefined && level !== null; ) {
     const held = fields(level, "optimization.inner");
     levels.push([criterion(held.objective, "optimization.inner.objective")]);
     domains.push(fields(held.parameters ?? {}, "optimization.inner.parameters"));
@@ -305,7 +305,7 @@ function eventsOf(events: Fields, called: Map<string, string>): string {
   ]);
   const [first] = counts;
   if (first && counts.length > 2 && counts.every(([, n]) => n === first[1]))
-    return `${first[1]} events of each of ${counts.length} samples`;
+    return `${count(first[1], "event")} of each of ${counts.length} samples`;
   return counts.map(([sample, n]) => `${n} × ${sample}`).join(", ");
 }
 
@@ -332,7 +332,7 @@ function label(held: Fields, where: string): string {
 function strategy(value: unknown): string {
   const held = fields(value, "strategy");
   const name = text(held.name, "strategy.name");
-  const sampler = held.sampler === undefined ? null : fields(held.sampler, "strategy.sampler");
+  const sampler = optional(held.sampler, "strategy.sampler", fields);
   return sampler === null ? name : `${name}, ${text(sampler.name, "strategy.sampler.name")}`;
 }
 

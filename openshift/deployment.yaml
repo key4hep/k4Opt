@@ -63,4 +63,4 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: 256Mi  # the published studies it keeps at hand are 64 MB at most
+            sizeLimit: 256Mi  # the published studies it keeps at hand are 128 MB at most

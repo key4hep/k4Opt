@@ -86,8 +86,8 @@ export function columnsOf(results: Results): Column[] {
 
 /** `text` without `unit` at its end, which the heading of its column says. */
 function without(text: string, unit: string | null): string {
-  const ending = ` ${shownUnit(unit)}`;
-  return unit !== null && text.endsWith(ending) ? text.slice(0, -ending.length) : text;
+  const shown = shownUnit(unit);
+  return shown !== null && text.endsWith(` ${shown}`) ? text.slice(0, -shown.length - 1) : text;
 }
 
 /** `trials` in the order of `column`: equal ones by number, those without a value last, and values in

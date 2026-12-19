@@ -114,6 +114,7 @@ def test_the_server_passes_on_the_files_k4opt_publishes_and_no_others() -> None:
         ("file:///etc", False),
         ('https://x"; } server { listen 1; }', False),
         ("https://x\nroot /;", False),
+        ("https://x\ny", False),  # a second line of nothing but letters
     ],
 )
 def test_the_container_starts_only_with_the_address_of_a_publication(
@@ -175,6 +176,34 @@ def test_studio_is_checked_when_something_it_depends_on_changes(
     environment = {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "pull_request"}
     assert run_step(step, tmp_path, RUNNER_TEMP=str(tmp_path), **environment) == 0
     assert output.read_text() == f"studio={str(needed).lower()}\n"
+
+
+def test_a_push_of_several_commits_is_checked_for_all_of_them(tmp_path: Path) -> None:
+    (step,) = (s for s in workflow("studio.yml")["jobs"]["changes"]["steps"] if "run" in s)
+    assert "github.event.before" in step["env"]["BEFORE"]
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
+    commits = []
+    for changed in ("README.md", "studio/src/App.tsx", "docs/index.md"):
+        (tmp_path / changed).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / changed).write_text("x")
+        subprocess.run([*git, "add", "."], cwd=tmp_path, check=True)
+        subprocess.run([*git, "commit", "-qm", changed], cwd=tmp_path, check=True)
+        commits.append(
+            subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+            ).stdout.strip()
+        )
+    output = tmp_path / "output"
+    environment = {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "push"}
+    # the last commit alone changes nothing of Studio's; the one before it does
+    assert run_step(step, tmp_path, RUNNER_TEMP=str(tmp_path), BEFORE="", **environment) == 0
+    assert output.read_text() == "studio=false\n"
+    output.unlink()
+    assert (
+        run_step(step, tmp_path, RUNNER_TEMP=str(tmp_path), BEFORE=commits[0], **environment) == 0
+    )
+    assert output.read_text() == "studio=true\n"
 
 
 @pytest.mark.parametrize(

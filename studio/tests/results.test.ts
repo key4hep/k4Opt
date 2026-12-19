@@ -226,6 +226,14 @@ describe("values of one objective in several units", () => {
     expect(order(false)).toEqual(["500 ± 0", "450 cm", "300 ± 12 mm", "350 mm"]);
     expect(order(true)).toEqual(["500 ± 0", "450 cm", "350 mm", "300 ± 12 mm"]);
   });
+  it("keep a value whose words end as a missing unit would", () => {
+    const data = copy();
+    data.study.problem.definition.parameters.radius.unit = "1";
+    data.trials[0].candidate.radius = "is null";
+    const results = readResults(data);
+    const column = columnsOf(results).find((each) => each.heading === "radius");
+    expect(column?.text(results.trials[0] as Trial)).toBe("is null");
+  });
   it("say no unit once, whether it is recorded as 1 or not at all", () => {
     const { column, texts } = withUnits("1", null, "1", null);
     expect([column.unit, column.group]).toEqual([null, undefined]);
@@ -371,6 +379,13 @@ it("says the values a study searches with every digit", () => {
   expect(readResults(data).parameters[0]?.domain).toBe("10001, 10002");
 });
 
+it("reads a study whose export writes null for what it has none of", () => {
+  const data = copy();
+  data.study.optimization.inner = null;
+  data.study.strategy.sampler = null;
+  expect(readResults(data).strategy).toBe("grid");
+});
+
 describe("the events of a trial", () => {
   const events = (counts: Record<string, number>) => {
     const data = copy();
@@ -378,6 +393,7 @@ describe("the events of a trial", () => {
     return readResults(data).events;
   };
   it("are listed, or told at once where many samples have as many", () => {
+    expect(events({ a: 1, b: 1, c: 1 })).toBe("1 event of each of 3 samples");
     expect(readResults(quickstart).events).toBe("50 × 10 GeV γ");
     expect(events({ a: 5, b: 7 })).toBe("5 × a, 7 × b");
     expect(events({ a: 5, b: 5, c: 5 })).toBe("5 events of each of 3 samples");

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, useRef } from "react";
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef } from "react";
 
 interface Props {
   /** The panel whose size it sets, which reaches to the right (`x`) or lower (`y`) edge of the window. */
@@ -18,11 +18,20 @@ export function Splitter({ panel, axis, property, label, smallest }: Props) {
   const edge = useRef<HTMLHRElement>(null);
   const root = document.documentElement;
 
+  const largest = () => Math.round((axis === "x" ? window.innerWidth : window.innerHeight) * 0.65);
+  /** Say how large the panel is now, and may become. */
+  const tell = () => {
+    const box = document.querySelector(panel)?.getBoundingClientRect();
+    const size = box && Math.round(axis === "x" ? box.width : box.height);
+    edge.current?.setAttribute("aria-valuemax", String(largest()));
+    if (size) edge.current?.setAttribute("aria-valuenow", String(size));
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once the panel is laid out
+  useEffect(() => tell(), []);
   const resize = (size: number) => {
-    const largest = (axis === "x" ? window.innerWidth : window.innerHeight) * 0.65;
-    const held = Math.round(Math.max(smallest, Math.min(size, largest)));
+    const held = Math.round(Math.max(smallest, Math.min(size, largest())));
     root.style.setProperty(property, `${held}px`);
-    edge.current?.setAttribute("aria-valuenow", String(held));
+    tell();
   };
   const drag = (event: PointerEvent) => {
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
@@ -45,12 +54,14 @@ export function Splitter({ panel, axis, property, label, smallest }: Props) {
       aria-orientation={axis === "x" ? "vertical" : "horizontal"}
       aria-label={label}
       aria-valuemin={smallest}
-      aria-valuenow={smallest}
       title="Drag to resize, double-click to reset"
       onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerMove={drag}
       onKeyDown={step}
-      onDoubleClick={() => root.style.removeProperty(property)}
+      onDoubleClick={() => {
+        root.style.removeProperty(property);
+        requestAnimationFrame(tell);
+      }}
     />
   );
 }

@@ -1,4 +1,4 @@
-# What scripts/examples.py draws Studio's bundled figures with, every package pinned: k4opt's own
+# What scripts/expected.py asks k4opt with, for Studio's tests, every package pinned: k4opt's own
 # dependencies and Plotly. Studio itself needs none of them, to run or to build.
 lxml==6.2.1
 markdown-it-py==4.4.0

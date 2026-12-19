@@ -96,7 +96,7 @@ function Provenance({ results, said }: { results: Results; said: string }) {
           ...results.provenance,
           { name: "Studio", digest: __REVISION__ },
         ].map(({ name, value, digest }: Fact) => (
-          <div key={`${name} ${value}`}>
+          <div key={`${name} ${value} ${digest}`}>
             <dt>{name}</dt>
             <dd>
               {value} {digest && <Copy name={`digest of ${value ?? name}`} text={digest} />}

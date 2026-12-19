@@ -32,8 +32,16 @@ jobs:
       # a catalog, the figures, their names and wording, and these workflows
       - name: Has anything Studio depends on changed?
         id: find
+        env:
+          # a push to main may bring several commits: all since the one before it
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
-          git diff --name-only HEAD^1 HEAD > "${RUNNER_TEMP}/changed"
+          base=HEAD^1
+          if [ -n "${BEFORE}" ] && { git cat-file -e "${BEFORE}^{commit}" 2> /dev/null \
+            || git fetch -q --depth=1 origin "${BEFORE}" 2> /dev/null; }; then
+            base=${BEFORE}
+          fi
+          git diff --name-only "${base}" HEAD > "${RUNNER_TEMP}/changed"
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] || grep -qE \
             '^(studio|openshift|k4opt/(visualization|optimization|record|problem|evaluation|publication))/|^k4opt/[a-z_]+\.py$|^pyproject\.toml$|^\.github/workflows/(studio|deploy-dashboard)\.yml$' \
             "${RUNNER_TEMP}/changed"; then

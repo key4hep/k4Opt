@@ -9,11 +9,13 @@ case ${publication} in
   http://* | https://*) ;;
   *) publication= ;;
 esac
-# the address is written into Nginx's configuration: nothing but an address may be in it
-if [ -z "${publication}" ] || printf %s "${publication}" | grep -q '[^A-Za-z0-9.:/_-]'; then
-  echo "STUDIO_PUBLICATION is no http(s) address of a publication" >&2
-  exit 1
-fi
+# the address is written into Nginx's configuration: nothing but an address may be in it, on one line
+case ${publication} in
+  "" | *[!A-Za-z0-9.:/_-]*)
+    echo "STUDIO_PUBLICATION is no http(s) address of a publication" >&2
+    exit 1
+    ;;
+esac
 
 servers=$(awk '/^nameserver/ { print ($2 ~ /:/ ? "[" $2 "]" : $2) }' /etc/resolv.conf | tr '\n' ' ')
 {

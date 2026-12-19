@@ -45,7 +45,9 @@ export function number(
   if (typeof value === "boolean") text = value ? "True" : "False";
   else if (typeof value === "string") text = value;
   else if (shown === null && Math.abs(value) >= 1e4) {
-    const [factor, prefix] = PREFIXES.find(([size]) => Math.abs(value) >= size) ?? [1, ""];
+    // by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k
+    const rounded = Math.abs(Number(digitsOf(value, 4)));
+    const [factor, prefix] = PREFIXES.find(([size]) => rounded >= size) ?? [1, ""];
     const spread = uncertainty === null ? "" : ` ± ${digitsOf(uncertainty / factor, 2)}`;
     return `${digitsOf(value / factor, 4)}${spread} ${prefix}`;
   } else if (Math.abs(value) < 1e6 && Number.isInteger(value)) text = String(value);
@@ -78,7 +80,10 @@ function roundedToEven(value: number): number {
 
 /** `seconds` as a duration reads: `0.2 ms`, `4.1 s`, `29 min 16 s`, `2 h 05 min`. */
 export function duration(seconds: number): string {
-  if (seconds < 1) return `${digitsOf(seconds * 1000, 2)} ms`;
+  const milliseconds = Number(digitsOf(seconds * 1000, 2));
+  // 0.996 s reads as 1 s, not as 1e3 ms; 170 ms, not 1.7e2 ms
+  if (milliseconds < 1000)
+    return `${milliseconds < 100 ? digitsOf(seconds * 1000, 2) : milliseconds} ms`;
   if (seconds < 60) return `${digitsOf(seconds, 2)} s`;
   const whole = roundedToEven(seconds);
   if (whole < 3600) return `${Math.floor(whole / 60)} min ${whole % 60} s`;
@@ -88,9 +93,11 @@ export function duration(seconds: number): string {
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 
-/** The time `iso` names, in UTC as a date reads; as it is if it reads as no time. */
+/** The time `iso` names, in UTC as a date reads; as it is if it reads as no time. A time without an
+ * offset is one in UTC, as k4opt takes it: a browser would take it in the reader's own zone. */
 export function when(iso: string): string {
-  const moment = new Date(iso);
+  const isLocal = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(iso);
+  const moment = new Date(isLocal ? `${iso}Z` : iso);
   if (Number.isNaN(moment.getTime())) return iso;
   const [hours, minutes] = [moment.getUTCHours(), moment.getUTCMinutes()].map((part) =>
     String(part).padStart(2, "0"),

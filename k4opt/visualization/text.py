@@ -33,7 +33,9 @@ def number(value: object, of: str | None = None, uncertainty: float | None = Non
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         text = str(value)
     elif shown is None and abs(value) >= 1e4:
-        factor, prefix = next((f, p) for f, p in _PREFIXES if abs(value) >= f)
+        # by the value as it is rounded: 999 950 reads as 1 M, not as 1000 k
+        rounded = abs(float(_digits(value, 4)))
+        factor, prefix = next((f, p) for f, p in _PREFIXES if rounded >= f)
         text = _digits(value / factor, 4)
         if uncertainty is not None:
             text += f" ± {_digits(uncertainty / factor, 2)}"
@@ -58,8 +60,10 @@ def choice(value: object, of: str | None = None) -> str:
 
 def duration(seconds: float) -> str:
     """``seconds`` as a duration reads: ``0.2 ms``, ``4.1 s``, ``29 min 16 s``, ``2 h 05 min``."""
-    if seconds < 1:
-        return f"{_digits(seconds * 1000, 2)} ms"
+    milliseconds = float(_digits(seconds * 1000, 2))
+    if milliseconds < 1000:  # 0.996 s reads as 1 s, not as 1e3 ms
+        # 170 ms, not 1.7e2 ms
+        return f"{_digits(seconds * 1000, 2) if milliseconds < 100 else int(milliseconds)} ms"
     if seconds < 60:
         return f"{_digits(seconds, 2)} s"
     whole = round(seconds)

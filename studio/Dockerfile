@@ -1,5 +1,5 @@
 # k4Opt Studio as a container: Node.js builds the static files, an unprivileged Nginx serves them on
-# port 8080 and pass on the published studies. No Node.js, Python or study in the image. From the
+# port 8080 and passes on the published studies. No Node.js, Python or study in the image. From the
 # repository's root:
 #
 #   docker build -t k4opt-studio studio

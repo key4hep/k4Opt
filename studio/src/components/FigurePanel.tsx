@@ -62,7 +62,9 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
   // the controls of the plot shown; none while a figure cannot be drawn
   const plotted = drawn instanceof DrawError ? null : actions;
-  const toggle = () => void (full ? document.exitFullscreen() : panel.current?.requestFullscreen());
+  // a browser may refuse it (a phone, an embedding page): the button is then off, or does nothing
+  const toggle = () =>
+    void (full ? document.exitFullscreen() : panel.current?.requestFullscreen())?.catch(() => {});
   return (
     <section className="figure" aria-label="Figure" ref={panel}>
       <div className="key">
@@ -118,13 +120,16 @@ export function FigurePanel({ results, opening, theme, ...shared }: Props) {
             isOff={plotted === null}
             onClick={() =>
               plotted?.download(
-                `${called(choice.y)} ${called(choice.x)}`.replaceAll(/[^\p{L}\p{N}]+/gu, "-"),
+                `${called(choice.y)} ${called(choice.x)}`
+                  .replaceAll(/[^\p{L}\p{N}]+/gu, "-")
+                  .replaceAll(/^-|-$/g, ""),
               )
             }
           />
           <Tool
             name={full ? "shrink" : "expand"}
             label={full ? "Leave full screen" : "Full screen"}
+            isOff={!document.fullscreenEnabled}
             onClick={toggle}
           />
         </div>

@@ -495,8 +495,10 @@ test("a study that takes its time is seen to, and the last one asked for is show
   });
   await page.route(`**/${synthetic.id}/**`, async (route) => {
     await held;
-    await route.fallback();
+    await route.fallback().catch(() => {}); // broken off by then
   });
+  const brokenOff: string[] = [];
+  page.on("requestfailed", (request) => brokenOff.push(request.url()));
   await page.locator(".chooser").click();
   await page.locator(".menu").getByRole("button", { name: "trade" }).click();
   await expect(page.getByRole("status")).toContainText("Loading the study");
@@ -504,6 +506,7 @@ test("a study that takes its time is seen to, and the last one asked for is show
   await expect(page.locator("main")).toHaveCSS("opacity", "0.45");
   await choose(page, "quickstart"); // changed one's mind, while the other is on its way
   await expect(page.getByRole("status")).toHaveCount(0);
+  await expect.poll(() => brokenOff.some((url) => url.includes(synthetic.id))).toBe(true);
   release();
   await page.waitForTimeout(300);
   await shows(page, EXAMPLE, 0);

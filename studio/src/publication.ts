@@ -79,10 +79,10 @@ export function namesOf(entries: Entry[]): Map<string, string> {
 }
 
 /** The bytes at `path` of the publication. The path is made here, never taken from what is read. */
-async function read(path: string): Promise<ArrayBuffer> {
+async function read(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
   let response: Response;
   try {
-    response = await fetch(`data/${path}`, { credentials: "omit", redirect: "error" });
+    response = await fetch(`data/${path}`, { credentials: "omit", redirect: "error", signal });
   } catch {
     throw new ReadError("the published studies cannot be reached just now");
   }
@@ -97,17 +97,18 @@ async function withinLimit(response: Response): Promise<ArrayBuffer> {
   const tooLarge = () =>
     new ReadError(`the study is larger than the ${LARGEST / 1024 ** 2} MB Studio opens`);
   if (Number(response.headers.get("Content-Length") ?? 0) > LARGEST) throw tooLarge();
-  const reader = response.body?.getReader();
+  if (response.body === null) return response.arrayBuffer(); // nothing to count as it comes
+  const reader = response.body.getReader();
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   try {
-    for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
       size += part.value.byteLength;
       if (size > LARGEST) throw tooLarge();
       parts.push(part.value);
     }
   } catch (error) {
-    void reader?.cancel().catch(() => {});
+    void reader.cancel().catch(() => {});
     if (error instanceof ReadError) throw error;
     throw new ReadError("the published studies cannot be reached just now"); // broken off
   }
@@ -130,8 +131,9 @@ export async function fetchCatalog(): Promise<Entry[]> {
 export async function fetchStudy(
   { id, snapshot }: Omit<Link, "trial">,
   sha256: string = snapshot,
+  signal?: AbortSignal,
 ): Promise<Results> {
-  const bytes = await read(`studies/${id}/snapshots/${snapshot}.json`);
+  const bytes = await read(`studies/${id}/snapshots/${snapshot}.json`, signal);
   if (globalThis.crypto?.subtle === undefined)
     throw new ReadError("a published study can be checked only on a page served over HTTPS");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

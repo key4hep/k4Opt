@@ -129,6 +129,30 @@ describe("a study larger than Studio opens", () => {
     expect(made.MB).toBeLessThan(3);
   });
 
+  it("is broken off when it is given up", async () => {
+    const made = { MB: 0 };
+    // as a browser does: the body of an answer stops with its request
+    const asked = vi.fn(async (_path: string, how: RequestInit) => {
+      const body = new ReadableStream({
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 2)); // as a network brings it
+          if (how.signal?.aborted) return controller.error(new DOMException("", "AbortError"));
+          made.MB += 1;
+          controller.enqueue(MB);
+        },
+      });
+      return new Response(body);
+    });
+    vi.stubGlobal("fetch", asked);
+    const given = new AbortController();
+    const reading = fetchStudy({ id: ID, snapshot: SNAPSHOT }, SNAPSHOT, given.signal);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    given.abort();
+    await expect(reading).rejects.toThrow();
+    expect(asked.mock.calls[0]?.[1].signal).toBe(given.signal);
+    expect(made.MB).toBeLessThan(20);
+  });
+
   it("is told from one that breaks off", async () => {
     answer(
       new ReadableStream({
