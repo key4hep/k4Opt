@@ -7,7 +7,7 @@
 set -uo pipefail
 
 shell="${1:?the process ID of the shell that sets up}"
-trap 'kill "$!" 2> /dev/null; exit 0' TERM
+trap 'kill $(jobs -p) 2> /dev/null; exit 0' TERM
 
 # each read with a limit: even the command of a process that waits for CVMFS may not be readable
 list() {
@@ -23,8 +23,10 @@ list() {
 for minutes in 5 10 15 20; do
     sleep 300 &
     wait "$!"
-    echo "⏳ Still setting up after ${minutes} min. What runs (process, what it waits for, command):"
-    list
+    if [ "${minutes}" -lt 20 ]; then
+        echo "⏳ Still setting up after ${minutes} min. What runs (process, what it waits for, command):"
+        list &  # in the background: however long it takes, the setup ends after 20 min
+    fi
 done
 echo "::error::Setting up Key4hep and k4opt took more than 20 min. What ran is listed above."
 kill -KILL "${shell}"  # whatever the setup does with the other signals
