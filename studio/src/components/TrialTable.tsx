@@ -63,8 +63,8 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
   useEffect(() => {
     const view = body.current?.closest("section");
     const some = body.current?.querySelector<HTMLElement>("[data-trial]");
-    if (!view || !some || at < 0) return;
-    high.current = some.offsetHeight;
+    if (some) high.current = some.offsetHeight;
+    if (!view || at < 0) return;
     const heading = body.current?.closest("table")?.tHead?.offsetHeight ?? 0;
     const top = (body.current?.offsetTop ?? 0) + at * high.current; // drawn or not
     const covered = Number.parseFloat(getComputedStyle(view).paddingBottom); // by the footer
@@ -91,8 +91,12 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
       // in steps, but to the first and the last row at once
       const isEnd = next === 0 || next === rows.length - DRAWN;
       if (next === from || (!isEnd && Math.abs(next - from) < AROUND / 2)) return;
-      // a row that has the keyboard gives it to the table before it goes
-      if (body.current.contains(document.activeElement)) view.focus({ preventScroll: true });
+      // a row that has the keyboard gives it to the table before it goes, and keeps it if it stays
+      const active = document.activeElement;
+      const stays = rows
+        .slice(next, next + DRAWN)
+        .some((trial) => String(trial.number) === active?.getAttribute("data-trial"));
+      if (body.current.contains(active) && !stays) view.focus({ preventScroll: true });
       setFirst(next);
     };
     scrolled();

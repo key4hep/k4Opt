@@ -1098,3 +1098,32 @@ test("a cut says which is meant of an objective and a parameter of one title", a
   ).toBeVisible();
   await expect(matches(page)).toHaveText("3 of 8 trials match");
 });
+
+test("the arrow keys keep to the row they reach, however far down a long table", async ({
+  page,
+}) => {
+  await open(page, json("many.json", many(300)));
+  const table = page.getByRole("region", { name: "Trials" });
+  await row(page, 0).click();
+  const lost: number[] = [];
+  for (let trial = 1; trial <= 50; trial += 1) {
+    await page.keyboard.press("ArrowDown");
+    // once the scrolling it caused has been seen to
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20))),
+    );
+    if (!(await row(page, trial).evaluate((each) => each === document.activeElement)))
+      lost.push(trial);
+  }
+  expect(lost).toEqual([]);
+
+  // from the middle, after looking elsewhere
+  await table.evaluate((view) => view.scrollTo(0, 150 * 32));
+  await row(page, 155).click();
+  await table.evaluate((view) => view.scrollTo(0, 0));
+  await expect(row(page, 155)).toHaveCount(0);
+  await page.keyboard.press("ArrowUp");
+  await expect(row(page, 154)).toBeInViewport();
+  await page.waitForTimeout(100);
+  await expect(row(page, 154)).toBeFocused();
+});
