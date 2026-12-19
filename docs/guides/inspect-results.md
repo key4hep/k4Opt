@@ -44,21 +44,22 @@ other views
 
 ## In the browser
 
-[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation. Export
-it, then drop the file on the page, or choose **Open results**:
+[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation: its trials on
+any two of its objectives and parameters, a table of them you can sort, and for the selected trial its
+values with their uncertainties, its constraints, timing and provenance.
+
+**Published studies.** Choose one by its name. The titles of the axes choose what is drawn, and the key
+above the figure hides or shows the trials of an outcome. The address always names what you see: copy it
+to show someone else the same study and trial.
+
+**Your own results.** Export the study, choose **Open your results**, and drop the file there:
 
 ```bash
 k4opt study export runs/cell-size-scan --format json --output cell-size-scan.json
 ```
 
-You see how the trials ended, every trial in a table you can sort by any column, and for the selected
-one its objectives with their uncertainties, its constraints, timing and provenance. The arrow keys
-move through the trials.
-
-The file stays in your browser: nothing of it is sent to a server or kept after you close the page.
-Studio draws no figure of your file, since figures are made in Python ([As figures](#as-figures)); its
-built-in example shows what they look like there. It does not check your file's values, which
-`load_results` and `StudyResults.from_dict` do.
+The file stays in your browser: that page cannot connect to anything, and keeps nothing after you close
+it. Studio does not check the values of your file, which `load_results` and `StudyResults.from_dict` do.
 
 ## In Python
 

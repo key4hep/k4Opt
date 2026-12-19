@@ -52,7 +52,7 @@ k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
 | `lint` | every pull request (required) | pre-commit |
 | `unit` | every pull request (required) | unit tests in the Key4hep container |
 | `visualization` | every pull request (required) | tests of what reads studies, without the stack; a minimal installation |
-| `studio` | every pull request (required) | Studio's tests, container and bundled figures, when something it depends on changed |
+| `studio` | every pull request (required) | Studio's tests and container, when something it depends on changed |
 | `docs` | every pull request | builds this site strictly and checks the generated pages |
 | `integration` | nightly, and by hand | integration tests in the Key4hep container, about an hour |
 

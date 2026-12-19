@@ -13,14 +13,20 @@ const MARKS: Record<string, string> = {
   running: "M6 2a4 4 0 1 1-4 4",
 };
 
+/** The mark of trials that ended as `kind` says. */
+export function Mark({ kind }: { kind: string }) {
+  return (
+    <svg className="mark" data-kind={kind} viewBox="0 0 12 12" aria-hidden="true">
+      <path d={Object.hasOwn(MARKS, kind) ? MARKS[kind] : CIRCLE} />
+    </svg>
+  );
+}
+
 /** How a trial ended, by a mark and in words. */
 export function Outcome({ trial }: { trial: Trial }) {
-  const kind = trial.pareto ? "pareto" : trial.outcome;
   return (
-    <span className="outcome" data-kind={kind}>
-      <svg viewBox="0 0 12 12" aria-hidden="true">
-        <path d={MARKS[kind] ?? CIRCLE} />
-      </svg>
+    <span className="outcome">
+      <Mark kind={trial.pareto ? "pareto" : trial.outcome} />
       {trial.pareto ? "Pareto front" : trial.outcome}
     </span>
   );

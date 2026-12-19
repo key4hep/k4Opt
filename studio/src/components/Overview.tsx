@@ -1,18 +1,19 @@
-import { example } from "../examples";
+import type { ReactNode } from "react";
 import { number, when } from "../results/format";
-import { type Fact, type Parameter, type Results, shortName, summary } from "../results/read";
+import { type Fact, type Parameter, type Results, summary } from "../results/read";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
 
 interface Props {
   results: Results;
-  isExample: boolean;
+  title: ReactNode;
+  origin: { short: string; whole: string; isChecked: boolean };
   isOpen: boolean;
   onToggle: () => void;
 }
 
-/** What the study asks and what it is made of, as far as its record or the example says. */
-export function Overview({ results, isExample, isOpen, onToggle }: Props) {
+/** What the study asks and what it is made of, as far as its record says. */
+export function Overview({ results, title, origin, isOpen, onToggle }: Props) {
   const goals = results.objectives.map((o) => `${o.direction} ${o.called}`).join(", ");
   const domains = (role: Parameter["role"]) =>
     results.parameters
@@ -31,9 +32,9 @@ export function Overview({ results, isExample, isOpen, onToggle }: Props) {
   return (
     <section className="overview" aria-label="Study">
       <div className="heading">
-        <h1>{shortName(results)}</h1>
-        <span className="origin" data-checked={isExample}>
-          {isExample ? "Example, checked by k4Opt" : "Your file, not checked by k4Opt"}
+        {title}
+        <span className="origin" data-checked={origin.isChecked} title={origin.whole}>
+          {origin.short}
         </span>
         {!isOpen && <span className="summary">{summary(results)}</span>}
         <div className="actions">
@@ -52,11 +53,6 @@ export function Overview({ results, isExample, isOpen, onToggle }: Props) {
           </button>
         </div>
       </div>
-      {isOpen && isExample && (
-        <p className="question">
-          {example.question} <span>{example.note}</span>
-        </p>
-      )}
       {isOpen && (
         <dl className="facts">
           {facts.map(([name, value]) => (
@@ -67,12 +63,12 @@ export function Overview({ results, isExample, isOpen, onToggle }: Props) {
           ))}
         </dl>
       )}
-      <Provenance results={results} isExample={isExample} />
+      <Provenance results={results} said={origin.whole} />
     </section>
   );
 }
 
-function Provenance({ results, isExample }: { results: Results; isExample: boolean }) {
+function Provenance({ results, said }: { results: Results; said: string }) {
   const fixed = results.parameters.flatMap((p): Fact[] =>
     p.held === null ? [] : [{ name: `Fixed, ${p.called}`, value: number(p.held, p.unit) }],
   );
@@ -90,11 +86,7 @@ function Provenance({ results, isExample }: { results: Results; isExample: boole
           <Icon name="close" />
         </button>
       </div>
-      <p>
-        {isExample
-          ? "k4Opt checked this study when Studio was built: its identity, the judgment of every trial and the Pareto front."
-          : "Studio checked only that the file has the structure of a k4Opt result. Whether its values hold together, k4Opt checks when it reads the file."}
-      </p>
+      <p>{said}</p>
       <dl>
         {[
           { name: "Recorded name", value: results.name },

@@ -1,10 +1,10 @@
 # k4Opt Studio
 
-Look at a detector optimization study in the browser: its figures, every trial in a sortable table,
-and for the selected trial its values, uncertainties, constraints, timing and provenance.
+Look at detector optimization studies in the browser: their trials on any two objectives or parameters,
+in a sortable table, and one by one with values, uncertainties, constraints, timing and provenance.
 
-Open it at [k4opt-dashboard.app.cern.ch](https://k4opt-dashboard.app.cern.ch/), and drop in a study of
-your own, exported with `k4opt study export DIR --format json`. The file stays in your browser.
+It is at [k4opt-dashboard.app.cern.ch](https://k4opt-dashboard.app.cern.ch/), with the published studies and
+a page for your own, which never leave your browser.
 
 ## Develop
 
@@ -13,7 +13,7 @@ You need Node.js 24 or newer, and nothing of Key4hep or CERN.
 ```bash
 cd studio
 npm ci            # install
-npm run dev       # run it, reloading as you edit
+npm run dev       # run it, reloading as you edit, with the published studies
 npm run lint      # npm run format fixes what it can
 npm run typecheck
 npm test          # unit tests
@@ -30,24 +30,28 @@ git clone https://github.com/key4hep/k4Opt.git /tmp/$USER/k4Opt && cd /tmp/$USER
 export npm_config_cache=/tmp/$USER/npm PLAYWRIGHT_BROWSERS_PATH=/tmp/$USER/playwright
 ```
 
+The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows another publication, and
+`k4opt publish` with a local web server makes one to try.
+
 ## Where things are
 
 | Path | Holds |
 | --- | --- |
-| `src/App.tsx` | the open study and the selected trial: all the state there is |
+| `index.html`, `src/pages/Published.tsx` | the published studies |
+| `local.html`, `src/pages/Local.tsx` | results from the reader's disk, on a page without any connection |
+| `src/publication.ts` | asking for the catalog and the studies: the one place that connects |
 | `src/results/` | reading an export, naming and wording its values, the table's columns; no React |
-| `src/figure/` | the figures k4Opt drew, in Studio's surroundings; `Plot.tsx` alone calls Plotly |
-| `src/components/` | the parts of the page |
+| `src/figure/` | drawing the trials (`draw.ts`), and Plotly, which `Plot.tsx` alone calls |
+| `src/components/` | the parts of a page |
 | `src/styles/tokens.css` | every color and font, light and dark |
-| `src/examples/` | the bundled study and its figures |
-| `scripts/` | Python: writes the figures and what the tests expect |
+| `nginx.conf`, `publication.conf`, `start.sh` | the server of the container |
+| `scripts/` | what the tests compare Studio with, written by k4opt; the test of the container |
 
 A trial is named by its study's id and its number, `[id, number]`, everywhere: in the selection, the
 table and the `customdata` of a figure's points. Never by its place in a list.
 
-The figures come from Python. How the bundled ones are made, which rules Studio shares with k4Opt, and
-how it is deployed is in [the documentation](https://key4hep.github.io/k4Opt/contributing/studio/).
+Which rules Studio shares with k4Opt, and how it is deployed, is in
+[the documentation](https://key4hep.github.io/k4Opt/contributing/studio/).
 
-`src/examples/quickstart.json` is a real run of `examples/workspace/studies/quickstart.yaml` on
-9 December 2026: 50 photons for each of two cell sizes, a demonstration of the workflow and no
-measurement. `tests/fixtures/synthetic.json` holds made-up numbers.
+`tests/fixtures/quickstart.json` is a real run of `examples/workspace/studies/quickstart.yaml`, of 50
+photons, and `synthetic.json` holds made-up numbers. Neither is part of the website.

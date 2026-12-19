@@ -19,7 +19,10 @@ declare module "plotly.js-basic-dist-min" {
     ): Promise<PlotElement>;
     relayout(node: HTMLElement, update: Attributes): Promise<PlotElement>;
     purge(node: HTMLElement): void;
-    downloadImage(node: HTMLElement, options: Attributes): Promise<string>;
+    downloadImage(
+      figure: { data: Attributes[]; layout: Attributes },
+      options: Attributes,
+    ): Promise<string>;
     Plots: { resize(node: HTMLElement): Promise<void> };
     Fx: {
       hover(node: HTMLElement, points: { curveNumber: number; pointNumber: number }[]): void;

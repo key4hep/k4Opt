@@ -17,6 +17,8 @@ export interface Parameter {
   name: string;
   called: string;
   unit: string | null;
+  /** Whether its values are names to choose from, not numbers on a scale. */
+  isCategorical: boolean;
   /** Whether this study searches it, a study of a level below tunes it for each trial, or it has
    * one value for every trial (`held`). */
   role: "searched" | "tuned" | "fixed";
@@ -44,6 +46,8 @@ export interface Limit {
   limit: number;
   unit: string | null;
   value: number | null;
+  /** By how much the limit is violated; zero or below where it is met. */
+  margin: number | null;
   satisfied: boolean | null;
 }
 
@@ -81,6 +85,8 @@ export interface Results {
   created: string;
   parameters: Parameter[];
   objectives: Objective[];
+  /** How many constraints a trial has to meet. */
+  constraints: number;
   trials: Trial[];
   outcomes: [outcome: string, trials: number][];
   events: string;
@@ -103,7 +109,7 @@ function refuse(where: string, problem: string): never {
   throw new ReadError(`${where} ${problem}`);
 }
 
-function fields(value: unknown, where: string): Fields {
+export function fields(value: unknown, where: string): Fields {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     refuse(where, "is missing or is not an object");
   return value as Fields;
@@ -115,15 +121,15 @@ function own(held: Fields, name: string): unknown {
   return Object.hasOwn(held, name) ? held[name] : undefined;
 }
 
-function list(value: unknown, where: string): unknown[] {
+export function list(value: unknown, where: string): unknown[] {
   return Array.isArray(value) ? value : refuse(where, "is missing or is not a list");
 }
 
-function text(value: unknown, where: string): string {
+export function text(value: unknown, where: string): string {
   return typeof value === "string" ? value : refuse(where, "is missing or is not text");
 }
 
-function finite(value: unknown, where: string): number {
+export function finite(value: unknown, where: string): number {
   if (typeof value === "bigint")
     refuse(where, "is a whole number too large for this browser to hold exactly");
   return typeof value === "number" && Number.isFinite(value)
@@ -203,6 +209,7 @@ export function readResults(data: unknown): Results {
         name,
         title: optional(held.title, `${at}'s title`, text),
         unit: optional(held.unit, `${at}'s unit`, text),
+        isCategorical: held.type === "categorical",
       };
     },
   );
@@ -243,7 +250,7 @@ export function readResults(data: unknown): Results {
       .replace(/^.*\//, "")
       .replace(/\.xml$/, ""),
     created: text(study.created, "study.created"),
-    parameters: declared.map(({ name, unit }) => {
+    parameters: declared.map(({ name, unit, isCategorical }) => {
       const held = optional(own(fixed, name), `the fixed value of ${name}`, scalar);
       const domain = domains
         .slice(level)
@@ -253,6 +260,7 @@ export function readResults(data: unknown): Results {
         name,
         called: calledParameters.get(name) ?? name,
         unit,
+        isCategorical,
         // as the record says, never from the values of the trials, which may agree by chance
         role: searched.includes(name) ? "searched" : held === null ? "tuned" : "fixed",
         domain: held === null ? domainOf(domain, unit, `the domain of ${name}`) : null,
@@ -264,16 +272,12 @@ export function readResults(data: unknown): Results {
       called: calledObjectives.get(label) ?? label,
       direction,
     })),
+    constraints: constraints.length,
     trials,
     outcomes: Object.entries(fields(form.outcomes, "outcomes"))
       .map(([outcome, n]): [string, number] => [outcome, finite(n, `outcomes.${outcome}`)])
       .filter(([, n]) => n > 0),
-    events: Object.entries(fields(statistics.events ?? {}, "statistics.events"))
-      .map(([sample, n]) => {
-        const called = calledSamples.get(sample) ?? sample;
-        return `${finite(n, `events of ${sample}`)} × ${called}`;
-      })
-      .join(", "),
+    events: eventsOf(fields(statistics.events ?? {}, "statistics.events"), calledSamples),
     strategy: strategy(study.strategy),
     provenance: provenance(study, statistics, form.exhausted),
   };
@@ -291,6 +295,18 @@ function domainOf(value: unknown, unit: string | null, where: string): string | 
   }
   const ends = list(held.range, where).map((v) => number(finite(v, where)));
   return inUnit(ends.join(" to "));
+}
+
+/** What a trial is evaluated on: `50 × 10 GeV γ`, or `2000 events of each of 8 samples`. */
+function eventsOf(events: Fields, called: Map<string, string>): string {
+  const counts = Object.entries(events).map(([sample, n]): [string, number] => [
+    called.get(sample) ?? sample,
+    finite(n, `the events of ${sample}`),
+  ]);
+  const [first] = counts;
+  if (first && counts.length > 2 && counts.every(([, n]) => n === first[1]))
+    return `${first[1]} events of each of ${counts.length} samples`;
+  return counts.map(([sample, n]) => `${n} × ${sample}`).join(", ");
 }
 
 type Criterion = Measured & { direction: string };
@@ -366,6 +382,7 @@ function trial(
         limit: finite(l.limit, `${at}'s ${name}'s limit`),
         unit: optional(l.unit, `${at}'s ${name}'s unit`, text),
         value: optional(l.value, `${at}'s ${name}`, finite),
+        margin: optional(l.margin, `${at}'s ${name}'s margin`, finite),
         satisfied: optional(l.satisfied, `${at}'s ${name}'s satisfied`, flag),
       };
     }),
@@ -446,7 +463,7 @@ export function tuning(trial: Trial): string | null {
 }
 
 /** The name of a study without the start of its id, which k4opt adds to tell two runs apart. */
-export function shortName({ id, name }: Results): string {
+export function shortName({ id, name }: { id: string; name: string }): string {
   const ending = `-${id.slice(0, 8)}`;
   return name.endsWith(ending) ? name.slice(0, -ending.length) : name;
 }

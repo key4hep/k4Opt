@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 NAME, NAMESPACE, PORT, HEALTH = "k4opt-dashboard", "k4opt", 8080, "/healthz"
 IMAGE = "ghcr.io/key4hep/k4opt-dashboard"
+DATA = "https://k4opt-data.web.cern.ch"
 
 
 def manifest(name: str) -> dict[str, Any]:
@@ -48,6 +50,7 @@ def test_the_manifests_name_one_service_on_one_port_with_its_health_probes() -> 
         "capabilities": {"drop": ["ALL"]},
     }
     assert set(container["resources"]) == {"requests", "limits"}
+    assert {e["name"]: e["value"] for e in container["env"]} == {"STUDIO_PUBLICATION": DATA}
     (mount,), (volume,) = container["volumeMounts"], pod["volumes"]
     assert mount == {"name": volume["name"], "mountPath": "/tmp"} and "emptyDir" in volume
     assert deployment["spec"]["selector"]["matchLabels"] == service["spec"]["selector"]
@@ -73,8 +76,62 @@ def test_the_image_serves_the_built_files_on_the_port_as_any_user() -> None:
     assert f"EXPOSE {PORT}" in dockerfile
     nginx = (ROOT / "studio" / "nginx.conf").read_text()
     assert f"listen {PORT};" in nginx and f"location = {HEALTH} " in nginx
-    written = re.findall(r"^\s*(?:pid|\w+_temp_path) (\S+);", nginx, re.MULTILINE)
-    assert len(written) == 6 and all(path.startswith("/tmp/") for path in written)
+    written = re.findall(
+        r"^\s*(?:pid|\w+_temp_path|proxy_cache_path) ([^\s;]+)", nginx, re.MULTILINE
+    )
+    assert len(written) == 7 and all(path.startswith("/tmp/") for path in written)
+
+
+def test_the_server_passes_on_the_files_k4opt_publishes_and_no_others() -> None:
+    from k4opt.publication import CATALOG_NAME
+    from k4opt.publication.catalog import sheet_path, snapshot_path
+
+    nginx = (ROOT / "studio" / "nginx.conf").read_text()
+    (exact,) = re.findall(r"location = (/data/\S+) ", nginx)
+    (pattern,) = re.findall(r'location ~ "(\^/data/[^"]+)"', nginx)
+    passed = re.compile(pattern.replace("(?<", "(?P<"))
+    study, digest = str(uuid.uuid4()), "0123456789abcdef" * 4
+    assert exact == f"/data/{CATALOG_NAME}"
+    found = passed.search(f"/data/{snapshot_path(study, digest)}")
+    assert found is not None and found["published"] == snapshot_path(study, digest)
+    for other in (
+        sheet_path(study, digest),
+        f"studies/{study}/",
+        f"studies/{study}/../../notes/snapshots/{digest[:16]}.json",
+        f"{snapshot_path(study, digest)}/x",
+        f"x/{snapshot_path(study, digest)}",
+    ):
+        assert not passed.search(f"/data/{other}"), other
+
+
+@pytest.mark.parametrize(
+    ("address", "started"),
+    [
+        (None, True),
+        ("https://studies.example.org/k4opt/", True),
+        ("http://127.0.0.1:8000", True),
+        ("studies.example.org", False),
+        ("file:///etc", False),
+        ('https://x"; } server { listen 1; }', False),
+        ("https://x\nroot /;", False),
+    ],
+)
+def test_the_container_starts_only_with_the_address_of_a_publication(
+    tmp_path: Path, address: str | None, started: bool
+) -> None:
+    script = (ROOT / "studio" / "start.sh").read_text().replace("/tmp/", f"{tmp_path}/")
+    environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    (tmp_path / "nginx").write_text("#!/bin/sh\n")
+    (tmp_path / "nginx").chmod(0o755)
+    environment.pop("STUDIO_PUBLICATION", None)
+    if address is not None:
+        environment["STUDIO_PUBLICATION"] = address
+    done = subprocess.run(["sh", "-c", script], env=environment, capture_output=True, text=True)
+    assert (done.returncode == 0) is started, done.stderr
+    if started:
+        written = (tmp_path / "publication.conf").read_text()
+        assert f'default "{(address or DATA).rstrip("/")}";' in written
+        assert len(written.splitlines()) == 2
 
 
 def test_the_planning_notes_never_reach_the_image() -> None:
@@ -124,11 +181,11 @@ def test_studio_is_checked_when_something_it_depends_on_changes(
     ("needed", "ended", "passes"),
     [
         ("true", {}, True),
-        ("false", {"build": "skipped", "examples": "skipped", "container": "skipped"}, True),
+        ("false", {"build": "skipped", "expected": "skipped", "container": "skipped"}, True),
         ("true", {"build": "failure"}, False),
-        ("true", {"examples": "cancelled"}, False),
+        ("true", {"expected": "cancelled"}, False),
         ("true", {"container": "skipped"}, False),
-        ("false", {"build": "skipped", "examples": "failure", "container": "skipped"}, False),
+        ("false", {"build": "skipped", "expected": "failure", "container": "skipped"}, False),
         ("", {"changes": "failure"}, False),
         ("true", {"changes": "cancelled"}, False),
     ],

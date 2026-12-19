@@ -2,10 +2,10 @@
   "format": "k4opt.study-results/1",
   "study": {
     "schema": "k4opt.study/1",
-    "id": "57f18e3a-549c-4555-876a-99626e3617fa",
-    "created": "2026-12-19T16:56:44+00:00",
-    "identity": "c5b3a8d03a55625f8636e6160c4dbcd8555aa2e41ad48bd620588e9e43de08eb",
-    "name": "trade-57f18e3a",
+    "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
+    "created": "2026-12-19T18:21:10+00:00",
+    "identity": "290456646347546469315d233903bfdf0fdc684c2967e4b1f364273383a8266f",
+    "name": "trade-d174480d",
     "problem": {
       "definition": {
         "schema_version": "k4opt.problem/v1alpha1",
@@ -74,7 +74,7 @@
           "helpers": {},
           "executed": true,
           "revision": {
-            "commit": "1d7d0616ad91ba880566a61c7e3404b06fc4845c",
+            "commit": "c9f69ff68522b8413e80cc49d89dde6067e0c7f3",
             "dirty": true
           }
         }
@@ -101,7 +101,7 @@
     },
     "programs": {},
     "software": {
-      "id": "91cfea181401db616a51c47dfdb285602c2b56c63ce1db1cb8ca48979e03e27d",
+      "id": "1d73f9d38b015d7b39a40feec9882cdc177218ed4eda293e070b72eab28e7fb6",
       "build": {
         "kind": "lcg",
         "release": "devkey-head",
@@ -121,9 +121,9 @@
     },
     "k4opt": {
       "version": "0.1.0",
-      "sha256": "aa619a7f7086bb95a6b57374de3bd26299a1dea0a36935923d505288766a216d",
+      "sha256": "d0007f83c24df894dddb7a2cf4028b9c5ff3fcc0b576c067b381a354069a7ffa",
       "git": {
-        "commit": "1d7d0616ad91ba880566a61c7e3404b06fc4845c",
+        "commit": "c9f69ff68522b8413e80cc49d89dde6067e0c7f3",
         "dirty": true
       }
     },
@@ -227,8 +227,7 @@
   "pareto": [
     0,
     4,
-    6,
-    7
+    6
   ],
   "trials": [
     {
@@ -281,16 +280,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.041446512565016747,
+      "elapsed_seconds": 0.0399282556027174,
       "message": null,
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.02314119040966034,
+          "elapsed_seconds": 0.022278929129242897,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85409792,
             "program": null
           },
           "reused": false,
@@ -300,9 +299,9 @@
           "status": "valid",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.00023436173796653748,
+          "elapsed_seconds": 0.0001904517412185669,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85409792,
             "program": null
           },
           "reused": false,
@@ -325,8 +324,8 @@
         }
       },
       "record": {
-        "id": "b7596a1d-ca5b-4772-8b8c-71bd50b9d093",
-        "sha256": "c3e2e195f134d93b4942b4f07ffd822b28fb400cbf93727133270ed61356941b"
+        "id": "cd79a56f-0f9f-41f6-8b5d-abe0d438a7ce",
+        "sha256": "5939866c7e29eefe16db070c7d24de318e7c6319945cfac168a97af6d963c2e2"
       },
       "selected": null,
       "inner": null,
@@ -382,16 +381,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.03951815143227577,
+      "elapsed_seconds": 0.03925925865769386,
       "message": null,
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.02275981940329075,
+          "elapsed_seconds": 0.022944431751966476,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -401,9 +400,9 @@
           "status": "valid",
           "required": true,
           "message": null,
-          "elapsed_seconds": 5.625002086162567e-05,
+          "elapsed_seconds": 4.400871694087982e-05,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -426,8 +425,8 @@
         }
       },
       "record": {
-        "id": "83efffb6-265f-480c-90a7-26eed285539b",
-        "sha256": "514d5437b980208bbb381d578387706dfce4223224422182c98a1081a13a786e"
+        "id": "4198b2eb-71ad-4191-b663-47547cc6e766",
+        "sha256": "c1492c06377c0cce12a91a2e3137eb8938cca83ad35ec472c627f14c48d1a0c1"
       },
       "selected": null,
       "inner": null,
@@ -462,16 +461,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.04102538526058197,
+      "elapsed_seconds": 0.038837336003780365,
       "message": "test.trade_off invalid: x = 170 is below invalid_below",
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.022877542302012444,
+          "elapsed_seconds": 0.02177071012556553,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -481,9 +480,9 @@
           "status": "invalid",
           "required": true,
           "message": "x = 170 is below invalid_below",
-          "elapsed_seconds": 4.984252154827118e-05,
+          "elapsed_seconds": 4.0922313928604126e-05,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -491,8 +490,8 @@
         }
       },
       "record": {
-        "id": "a13f02b4-2239-46b7-ae6c-7f2918cff138",
-        "sha256": "4bc6f9fb42afc0fece50e5b5b007b6ddb15cbafd6bc60274c1b0f0c3ba351568"
+        "id": "ebdccdaf-9b27-4ab4-91a2-6ece6921790e",
+        "sha256": "63a8b851619251efaf25006ee3e5185d11b423ed150e01ff393855cde4a761ab"
       },
       "selected": null,
       "inner": null,
@@ -527,16 +526,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.04065784066915512,
+      "elapsed_seconds": 0.037800176069140434,
       "message": "test.trade_off failed: x = 120 is below failed_below",
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.02320285141468048,
+          "elapsed_seconds": 0.021704312413930893,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -546,9 +545,9 @@
           "status": "failed",
           "required": true,
           "message": "x = 120 is below failed_below",
-          "elapsed_seconds": 4.678219556808472e-05,
+          "elapsed_seconds": 3.672949969768524e-05,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -556,8 +555,8 @@
         }
       },
       "record": {
-        "id": "daf8935e-dd7a-409a-80c2-6d9809faec03",
-        "sha256": "5c32f993a834111dbadb9dc9f928c13c135258e041ca49b14c7249b164561284"
+        "id": "523d3f10-bf91-410b-baf2-03f8226fb528",
+        "sha256": "dc01ed4577860c95924f5db4a67e68743f25e2750d32baf4c279e8a357838b79"
       },
       "selected": null,
       "inner": null,
@@ -613,16 +612,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.03948785178363323,
+      "elapsed_seconds": 0.040636444464325905,
       "message": null,
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.022641116753220558,
+          "elapsed_seconds": 0.02389839105308056,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -632,9 +631,9 @@
           "status": "valid",
           "required": true,
           "message": null,
-          "elapsed_seconds": 5.263276398181915e-05,
+          "elapsed_seconds": 5.2852556109428406e-05,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -657,8 +656,8 @@
         }
       },
       "record": {
-        "id": "a2ebf1cc-bc3e-4d51-9f4d-8027edd453d6",
-        "sha256": "fb3d5c54c4392da0123a8b973494e86e4ef2764b7da26475b6fe5d1039009fe6"
+        "id": "d7925173-694e-4522-9f30-b563b514aff0",
+        "sha256": "6479edffa0e9f85e25a52525bcd459435be2f85019d3d35afb149fe4a3687c63"
       },
       "selected": null,
       "inner": null,
@@ -714,16 +713,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.039274727925658226,
+      "elapsed_seconds": 0.03990890271961689,
       "message": null,
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.02258864790201187,
+          "elapsed_seconds": 0.023424958810210228,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -733,9 +732,9 @@
           "status": "valid",
           "required": true,
           "message": null,
-          "elapsed_seconds": 5.844235420227051e-05,
+          "elapsed_seconds": 5.2873045206069946e-05,
           "peak_memory_bytes": {
-            "process": 86560768,
+            "process": 85413888,
             "program": null
           },
           "reused": false,
@@ -758,8 +757,8 @@
         }
       },
       "record": {
-        "id": "a4343a8b-0f44-4bbf-8d61-450e5e940400",
-        "sha256": "2af6c19e0d0dec10e87be95dd65046b6d3bc1e52cd758f79c70892cca3bd8449"
+        "id": "ebfda329-625b-47fc-ae79-8a0c26da2346",
+        "sha256": "678186540670387f5e09ff243110e65e1d30054de855350bdb63295db65a7c9a"
       },
       "selected": null,
       "inner": null,
@@ -815,16 +814,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.03895255737006664,
+      "elapsed_seconds": 0.040631093084812164,
       "message": null,
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.0222306065261364,
+          "elapsed_seconds": 0.023373156785964966,
           "peak_memory_bytes": {
-            "process": 86564864,
+            "process": 85417984,
             "program": null
           },
           "reused": false,
@@ -834,9 +833,9 @@
           "status": "valid",
           "required": true,
           "message": null,
-          "elapsed_seconds": 5.0300732254981995e-05,
+          "elapsed_seconds": 6.074830889701843e-05,
           "peak_memory_bytes": {
-            "process": 86564864,
+            "process": 85417984,
             "program": null
           },
           "reused": false,
@@ -859,8 +858,8 @@
         }
       },
       "record": {
-        "id": "d6415c4d-6f5a-4371-b5e6-9d6f6d6cbd88",
-        "sha256": "68534c6f882f846043e9b1f509ac835290499d52819eb6364685ac7d821bf4a9"
+        "id": "78cc443e-29a6-47ec-84ab-98ae3e22029c",
+        "sha256": "62126c4b41cce893215008128e8f815aa110c176ecbf05fc089e04964727baee"
       },
       "selected": null,
       "inner": null,
@@ -893,7 +892,7 @@
             "stage": "analysis",
             "metric": "b",
             "direction": "minimize",
-            "value": 0.0025,
+            "value": 0.0035,
             "unit": "1/mm",
             "uncertainty": null
           }
@@ -916,16 +915,16 @@
           }
         ]
       },
-      "elapsed_seconds": 0.04092668555676937,
+      "elapsed_seconds": 0.03997299447655678,
       "message": null,
       "tasks": {
         "geometry": {
           "status": "done",
           "required": true,
           "message": null,
-          "elapsed_seconds": 0.024049431085586548,
+          "elapsed_seconds": 0.023546328768134117,
           "peak_memory_bytes": {
-            "process": 86564864,
+            "process": 85417984,
             "program": null
           },
           "reused": false,
@@ -935,9 +934,9 @@
           "status": "valid",
           "required": true,
           "message": null,
-          "elapsed_seconds": 6.0560181736946106e-05,
+          "elapsed_seconds": 5.101226270198822e-05,
           "peak_memory_bytes": {
-            "process": 86564864,
+            "process": 85417984,
             "program": null
           },
           "reused": false,
@@ -952,7 +951,7 @@
             {
               "stage": "analysis",
               "metric": "b",
-              "value": 0.0025,
+              "value": 0.0035,
               "unit": "1/mm",
               "uncertainty": null
             }
@@ -960,12 +959,12 @@
         }
       },
       "record": {
-        "id": "a1743bb3-85d9-4ad6-a605-cd8ce6013929",
-        "sha256": "75e2b42f07761ac7ebfc2f77680107d57a8f1cfa615197b23f199a965973213f"
+        "id": "54f84e49-e03f-42b0-8635-089c2854a7b6",
+        "sha256": "c7251964ce7a7acd325b966e30696600bbb7cb2c9c6f263789409995550ad779"
       },
       "selected": null,
       "inner": null,
-      "pareto": true
+      "pareto": false
     }
   ]
 }

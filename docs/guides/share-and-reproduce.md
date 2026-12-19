@@ -39,11 +39,11 @@ looks like a secret. `--yes` approves the listed code; `--exclude NAME` leaves s
 
 A publication is a plain directory: serve it as static files (for example from a WebEOS site),
 or copy it. Others read it with [`open_publication`](../reference/python-api.md#problems-and-records),
-from the directory or its address. Each study in it is a JSON file that
-[k4Opt Studio](inspect-results.md#in-the-browser) opens, too.
+from the directory or its address.
 
-The shared publication of k4Opt is at `https://k4opt-data.web.cern.ch`; ask the k4Opt maintainers for
-access to add a study to it.
+The shared publication of k4Opt is at `https://k4opt-data.web.cern.ch`, and
+[k4Opt Studio](inspect-results.md#in-the-browser) shows every study in it. Ask the k4Opt maintainers for
+access to add one.
 
 ## Reproduce a study
 

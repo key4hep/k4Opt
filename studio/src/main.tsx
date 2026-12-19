@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { Local } from "./pages/Local";
+import { Published } from "./pages/Published";
 import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -13,6 +14,6 @@ const root = document.getElementById("root");
 if (root)
   createRoot(root).render(
     <StrictMode>
-      <App />
+      {document.documentElement.dataset.page === "local" ? <Local /> : <Published />}
     </StrictMode>,
   );

@@ -256,9 +256,9 @@
    ]
   },
   "synthetic": {
-   "id": "57f18e3a-549c-4555-876a-99626e3617fa",
-   "name": "trade-57f18e3a",
-   "created": "19 Dec 2026, 16:56 UTC",
+   "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
+   "name": "trade-d174480d",
+   "created": "19 Dec 2026, 18:21 UTC",
    "trials": [
     {
      "number": 0,
@@ -290,7 +290,7 @@
        "satisfied": true
       }
      ],
-     "time": "41 ms",
+     "time": "40 ms",
      "stages": {},
      "message": null
     },
@@ -324,7 +324,7 @@
        "satisfied": false
       }
      ],
-     "time": "40 ms",
+     "time": "39 ms",
      "stages": {},
      "message": null
     },
@@ -345,7 +345,7 @@
        "satisfied": null
       }
      ],
-     "time": "41 ms",
+     "time": "39 ms",
      "stages": {},
      "message": "test.trade_off invalid: x = 170 is below invalid_below"
     },
@@ -366,7 +366,7 @@
        "satisfied": null
       }
      ],
-     "time": "41 ms",
+     "time": "38 ms",
      "stages": {},
      "message": "test.trade_off failed: x = 120 is below failed_below"
     },
@@ -400,7 +400,7 @@
        "satisfied": true
       }
      ],
-     "time": "39 ms",
+     "time": "41 ms",
      "stages": {},
      "message": null
     },
@@ -434,7 +434,7 @@
        "satisfied": false
       }
      ],
-     "time": "39 ms",
+     "time": "40 ms",
      "stages": {},
      "message": null
     },
@@ -468,14 +468,14 @@
        "satisfied": true
       }
      ],
-     "time": "39 ms",
+     "time": "41 ms",
      "stages": {},
      "message": null
     },
     {
      "number": 7,
      "outcome": "feasible",
-     "pareto": true,
+     "pareto": false,
      "parameters": {
       "radius": "400"
      },
@@ -487,8 +487,8 @@
        "unit": "mm"
       },
       "b": {
-       "text": "0.0025 1/mm",
-       "value": 0.0025,
+       "text": "0.0035 1/mm",
+       "value": 0.0035,
        "uncertainty": null,
        "unit": "1/mm"
       }
@@ -502,7 +502,7 @@
        "satisfied": true
       }
      ],
-     "time": "41 ms",
+     "time": "40 ms",
      "stages": {},
      "message": null
     }

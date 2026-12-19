@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { Theme } from "./figure/figure";
 
 const KEY = "k4opt-studio-theme"; // all Studio keeps in the browser
@@ -16,8 +16,6 @@ function useMedia(query: MediaQueryList): boolean {
   );
 }
 
-export const useNarrow = () => useMedia(narrow);
-
 function stored(): Theme | null {
   try {
     const held = localStorage.getItem(KEY);
@@ -32,11 +30,8 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
   const [chosen, setChosen] = useState(stored);
   const system = useMedia(preference) ? "dark" : "light";
   const theme = chosen ?? system;
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
+  document.documentElement.dataset.theme = theme; // before any part of the page reads its colors
   const choose = useCallback((next: Theme) => {
-    document.documentElement.dataset.theme = next; // before the plot reads the page's colors
     setChosen(next);
     try {
       localStorage.setItem(KEY, next);

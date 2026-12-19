@@ -197,7 +197,7 @@ function Row({ name, value, hint, missing = false, bad = false, children }: RowP
   return (
     <div className="row" data-missing={missing} data-bad={bad}>
       <span title={hint}>{name}</span>
-      <output>{value}</output>
+      <strong>{value}</strong>
       {children && <small>{children}</small>}
     </div>
   );

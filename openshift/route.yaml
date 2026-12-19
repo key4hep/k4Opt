@@ -1,5 +1,5 @@
 # HTTPS at k4opt-dashboard.app.cern.ch, TLS ended at the router, plain HTTP redirected.
-# Reachable from the whole Internet: it serves Studio's files, which hold nothing of a user.
+# Reachable from the whole Internet: Studio's files and the published studies, which are public.
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:

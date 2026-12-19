@@ -1,8 +1,11 @@
 # k4Opt Studio as a container: Node.js builds the static files, an unprivileged Nginx serves them on
-# port 8080. No Node.js, Python or study data of a user in the image. From the repository's root:
+# port 8080 and pass on the published studies. No Node.js, Python or study in the image. From the
+# repository's root:
 #
 #   docker build -t k4opt-studio studio
 #   docker run --rm -p 8080:8080 k4opt-studio
+#
+# STUDIO_PUBLICATION names another publication than k4Opt's own (k4opt publish), by its address.
 FROM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /studio
 # the packages first, the code last: what changes most often is rebuilt alone
@@ -14,7 +17,8 @@ ENV STUDIO_REVISION=${REVISION}
 RUN npm run build
 
 FROM docker.io/nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
-COPY nginx.conf /etc/nginx/nginx.conf
+COPY nginx.conf publication.conf /etc/nginx/
+COPY start.sh /start.sh
 COPY --from=build /studio/dist /srv/studio
 
 ARG REVISION=unknown
@@ -28,6 +32,6 @@ LABEL org.opencontainers.image.title="k4opt-studio" \
 # to /tmp, so the rest of the filesystem can be read-only.
 USER 101
 EXPOSE 8080
-# without the image's entrypoint, whose scripts edit the configuration as the container starts
-ENTRYPOINT ["nginx", "-g", "daemon off;"]
+# in place of the image's entrypoint, whose scripts edit the configuration where it cannot be written
+ENTRYPOINT ["/start.sh"]
 CMD []

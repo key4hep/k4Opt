@@ -52,9 +52,9 @@ An overview of what k4Opt does today, with where to read more.
 
 - `k4opt study show`, `trial`, `export` (CSV, JSON), and Plotly figures.
   [Inspect and compare results](../guides/inspect-results.md)
-- **[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/)**: open an exported study in the browser.
+- **[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/)**: look at published studies, or at your own, in the browser.
   [In the browser](../guides/inspect-results.md#in-the-browser)
-- **Publish** studies as portable snapshots.
+- **Publish** studies as portable snapshots, which k4Opt Studio shows.
   [Share and reproduce](../guides/share-and-reproduce.md)
 - Every candidate's **record** holds what it measured, the software it ran on and the files each
   stage read. [Reproducibility](../concepts/reproducibility.md)

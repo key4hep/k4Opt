@@ -1,0 +1,50 @@
+import { useCallback, useRef, useState } from "react";
+import { ReadError, type Results, type TrialRef } from "./results/read";
+
+/** The study shown, replaced as a whole: nothing of the one before it stays. */
+export interface Opened<About> {
+  /** Counts what was opened: another snapshot of one study is another opening. */
+  opening: number;
+  results: Results;
+  about: About;
+}
+
+/** The one study a page shows, the trial selected of it, and why the last one was not opened. */
+export function useOpening<About>() {
+  const [opened, setOpened] = useState<Opened<About> | null>(null);
+  const [selected, setSelected] = useState<TrialRef | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [isBusy, setBusy] = useState(false);
+  const openings = useRef(0);
+
+  /** Open the study `read` gives, unless another was asked for since, with `trial` selected: the
+   * first on the Pareto front if it names none. Says whether it did. */
+  const open = useCallback(
+    async (read: () => Promise<Results>, about: About, trial: number | null): Promise<boolean> => {
+      openings.current += 1;
+      const opening = openings.current;
+      setBusy(true);
+      try {
+        const results = await read();
+        if (opening !== openings.current) return false;
+        const { id, trials } = results;
+        const first =
+          trial === null
+            ? (trials.find((each) => each.pareto) ?? trials[0])
+            : trials.find((each) => each.number === trial);
+        setOpened({ opening, results, about });
+        setSelected(first ? [id, first.number] : null);
+        setProblem(trial !== null && !first ? `the study has no trial ${trial}` : null);
+        setBusy(false);
+        return true;
+      } catch (error) {
+        if (opening !== openings.current) return false;
+        setProblem(error instanceof ReadError ? error.message : "it could not be read");
+        setBusy(false);
+        return false;
+      }
+    },
+    [],
+  );
+  return { opened, selected, setSelected, problem, setProblem, isBusy, open };
+}

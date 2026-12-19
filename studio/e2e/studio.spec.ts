@@ -1,27 +1,59 @@
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const file = (path: string) => readFileSync(new URL(path, import.meta.url));
+const read = (path: string) => JSON.parse(file(path).toString());
 const expected = read("../tests/expected.json").studies;
+const catalog = read("../tests/catalog.json");
 const EXAMPLE = "quickstart";
 const SYNTHETIC = new URL("../tests/fixtures/synthetic.json", import.meta.url).pathname;
+const [quickstart, synthetic] = catalog.studies.map(
+  (entry: { id: string; snapshot: { sha256: string } }) => ({
+    id: entry.id,
+    snapshot: entry.snapshot.sha256.slice(0, 16),
+  }),
+);
+const address = ({ id, snapshot }: { id: string; snapshot: string }, trial?: number) =>
+  `./?study=${id}&snapshot=${snapshot}${trial === undefined ? "" : `&trial=${trial}`}`;
+
+/** Answer for the server that passes on the publication: the one of tests/catalog.json. */
+async function publish(page: Page) {
+  const files: Record<string, Buffer> = {
+    "catalog.json": file("../tests/catalog.json"),
+    [`studies/${quickstart.id}/snapshots/${quickstart.snapshot}.json`]: file(
+      "../tests/fixtures/quickstart.json",
+    ),
+    [`studies/${synthetic.id}/snapshots/${synthetic.snapshot}.json`]: file(SYNTHETIC),
+  };
+  await page.route("**/data/**", (route) => {
+    const body = files[new URL(route.request().url()).pathname.replace(/^.*\/data\//, "")];
+    return body
+      ? route.fulfill({ body, contentType: "application/json" })
+      : route.fulfill({ status: 404 });
+  });
+}
 
 const problems: string[] = [];
 test.beforeEach(async ({ page }) => {
   problems.length = 0;
   page.on("pageerror", (error) => problems.push(String(error)));
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
-  await page.goto("./");
+  await publish(page);
+  await page.goto(address(quickstart));
   await expect(points(page).first()).toBeVisible();
 });
 test.afterEach(() => expect(problems).toEqual([]));
 
 /** The trials drawn: the marks of the figure's own traces, not the outline of the selected one. */
-const points = (page: Page) => page.locator(".plot .scatterlayer .trace:not(:last-child) .point");
+const points = (page: Page) =>
+  page.locator(".plot .scatterlayer .trace:not(.traceselected) .point");
 const row = (page: Page, trial: number) => page.locator(`tr[data-trial="${trial}"]`);
 const inspector = (page: Page) => page.getByRole("complementary", { name: "Selected trial" });
-const open = (page: Page, file: Parameters<Locator["setInputFiles"]>[0]) =>
-  page.locator("input[type=file]").setInputFiles(file);
+/** Open a file on the page for the reader's own. */
+async function open(page: Page, chosen: Parameters<Locator["setInputFiles"]>[0]) {
+  if (!page.url().includes("local.html")) await page.goto("./local.html");
+  await page.locator("input[type=file]").setInputFiles(chosen);
+}
 const json = (name: string, content: unknown) => ({
   name,
   mimeType: "application/json",
@@ -34,13 +66,17 @@ const places = (page: Page) =>
       const box = element?.getBoundingClientRect();
       return box ? [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)] : null;
     };
-    const traces = [...document.querySelectorAll(".plot .scatterlayer .trace")];
-    const marks = traces.slice(0, -1).flatMap((trace) => [...trace.querySelectorAll(".point")]);
-    return {
-      outline: at(traces.at(-1)?.querySelector(".point") ?? undefined),
-      marks: marks.map(at),
-    };
+    const chosen = document.querySelector(".plot .traceselected .point") ?? undefined;
+    const marks = [...document.querySelectorAll(".plot .trace:not(.traceselected) .point")];
+    return { outline: at(chosen), marks: marks.map(at) };
   });
+
+/** Choose a published study by its name. */
+async function choose(page: Page, name: string) {
+  await page.locator(".chooser").click();
+  await page.locator(".menu").getByRole("button", { name }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+}
 
 /** Figure, table and inspector show `trial` selected, with every value as k4opt words it. */
 async function shows(page: Page, study: string, number: number) {
@@ -60,7 +96,7 @@ async function shows(page: Page, study: string, number: number) {
     value: number;
     uncertainty: number | null;
   }>(trial.objectives)) {
-    await expect(panel.locator("output").getByText(text, { exact: true })).toBeVisible();
+    await expect(panel.locator(".row strong").getByText(text, { exact: true })).toBeVisible();
     const recorded =
       uncertainty === null ? `${value}, no uncertainty recorded` : `${value} ± ${uncertainty}`;
     await expect(panel.getByText(recorded, { exact: true })).toBeVisible();
@@ -121,107 +157,9 @@ test("the zoom outlives a selection, a sort and the theme, not another view", as
 
   await page.mouse.wheel(0, -300);
   await page.locator(".views label").nth(2).click();
-  await expect(page.locator(".plot .annotation").last()).toContainText("Fired cells");
+  await expect(page.getByLabel("Vertical axis")).toHaveValue(/fired_cells/);
   await page.locator(".views label").nth(0).click();
   await expect.poll(ticks).toEqual(whole);
-});
-
-test("a file of the user's shows every trial, without the figure of another study", async ({
-  page,
-}) => {
-  await open(page, SYNTHETIC);
-  await expect(page.getByText("This file holds no figure.")).toBeVisible();
-  await expect(page.locator(".plot")).toHaveCount(0);
-  await expect(page.getByText("Your file, not checked by k4Opt")).toBeVisible();
-  for (const { number } of expected.synthetic.trials) {
-    await row(page, number).click();
-    await shows(page, "synthetic", number);
-  }
-  await expect(page.locator("body")).not.toContainText("Angular residual");
-
-  await row(page, 3).click(); // failed: says which evaluation, and why
-  await expect(inspector(page).getByText("not measured").first()).toBeVisible();
-  await expect(inspector(page)).toContainText("x = 120 is below failed_below");
-  await row(page, 1).click();
-  await expect(inspector(page)).toContainText("violated");
-  await expect(inspector(page)).toContainText("500 ± 0");
-
-  await page.getByRole("button", { name: "Show the example" }).click();
-  await expect(points(page)).toHaveCount(2);
-  await shows(page, EXAMPLE, 0);
-});
-
-test("a file that cannot be opened says why and leaves the open study alone", async ({ page }) => {
-  const alert = page.getByRole("alert");
-  await open(page, json("cut.json", '{"format": "k4opt.study'));
-  await expect(alert).toContainText("not JSON, or is cut short");
-  await open(page, json("other.json", { format: "k4opt.study-results/2" }));
-  await expect(alert).toContainText("this version of Studio reads k4opt.study-results/1");
-  await shows(page, EXAMPLE, 0);
-  await page.getByRole("button", { name: "Dismiss" }).click();
-  await expect(alert).toHaveCount(0);
-});
-
-test("a file too large is refused before it is read", async ({ page }) => {
-  await page.evaluate(() => {
-    const file = new File(["{}"], "large.json");
-    Object.defineProperty(file, "size", { value: 51 * 1024 ** 2 });
-    file.text = () => Promise.reject(new Error("it was read"));
-    const dropped = new Event("drop", { cancelable: true });
-    Object.defineProperty(dropped, "dataTransfer", { value: { files: [file], types: ["Files"] } });
-    window.dispatchEvent(dropped);
-  });
-  await expect(page.getByRole("alert")).toContainText("has 51 MB; Studio opens files up to 50 MB");
-});
-
-test("nothing of a private file leaves the page or stays in the browser", async ({
-  page,
-  context,
-}) => {
-  const secret = "wombat";
-  const study = read("../tests/fixtures/synthetic.json");
-  study.study.name = `γ-π⁰-ж-${secret}`; // letters no bundled font has been asked for yet
-  const requests: string[] = [];
-  await page.waitForLoadState("networkidle");
-  context.on("request", (request) => requests.push(request.url()));
-  await open(page, json(`${secret}.json`, study));
-  await expect(page.getByRole("heading", { name: new RegExp(secret) })).toBeVisible();
-  await row(page, 5).click();
-  await page.getByRole("button", { name: "Outcome" }).click();
-  await page.getByRole("button", { name: "Provenance" }).click();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /Use the dark theme/ }).click();
-  await page.waitForTimeout(500);
-  expect(requests).toEqual([]); // none at all, not to the server of the page either
-
-  const kept = await page.evaluate(async () => ({
-    storage: { ...localStorage, ...sessionStorage },
-    databases: (await indexedDB.databases()).length,
-    caches: (await caches.keys()).length,
-    cookies: document.cookie,
-    title: document.title,
-    state: history.state,
-    entries: history.length,
-  }));
-  expect(kept).toMatchObject({ databases: 0, caches: 0, cookies: "", title: "k4Opt Studio" });
-  expect(kept.storage).toEqual({ "k4opt-studio-theme": "dark" });
-  expect(JSON.stringify(kept) + page.url()).not.toContain(secret);
-
-  // and the page could not send it if it tried
-  problems.length = 0;
-  const sent = await page.evaluate(() =>
-    fetch("./?probe").then(
-      () => true,
-      () => false,
-    ),
-  );
-  expect([sent, requests]).toEqual([false, []]);
-  expect(problems.join()).toContain("Content Security Policy");
-  problems.length = 0;
-
-  await page.getByRole("button", { name: "Show the example" }).click();
-  await expect(points(page).first()).toBeVisible();
-  expect(await page.content()).not.toContain(secret); // nothing of it stays on the page
 });
 
 test("the figure fills the screen, and is downloaded as an image", async ({ page }) => {
@@ -239,7 +177,7 @@ test("the figure fills the screen, and is downloaded as an image", async ({ page
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download as PNG" }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe("k4opt-Trade-off.png");
+  expect(download.suggestedFilename()).toBe("Fired-cells-Angular-residual.png");
 });
 
 test("a narrow window shows everything without scrolling sideways", async ({ page }) => {
@@ -282,8 +220,7 @@ test("the panels are resized by dragging and by keyboard, and stay so for anothe
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowUp");
   expect(await height()).toBe(initialHeight + 4 * 24);
 
-  await open(page, SYNTHETIC);
-  await expect(page.locator(".no-figure")).toBeVisible();
+  await choose(page, "trade");
   expect(await width()).toBe(dragged);
   await side.dblclick();
   expect(await width()).toBe(initialWidth);
@@ -298,25 +235,18 @@ test("the study's and the trial's details make room, and come back", async ({ pa
   await page.getByRole("button", { name: "Trial details" }).click();
   const after = await plot.boundingBox();
   expect(after?.width).toBeGreaterThan((before?.width ?? 0) + 250);
-  expect(after?.height).toBeGreaterThan((before?.height ?? 0) + 60);
+  expect(after?.height).toBeGreaterThan((before?.height ?? 0) + 40);
   await page.getByRole("button", { name: "Trial details" }).click();
   await shows(page, EXAMPLE, 0);
 });
 
 test("a record is named in short and copied whole", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const { id } = read("../src/examples/quickstart.json").trials[0].record;
+  const { id } = read("../tests/fixtures/quickstart.json").trials[0].record;
   await expect(inspector(page).getByText(`${id.slice(0, 8)}…`)).toBeVisible();
   await page.getByRole("button", { name: "Copy the record's id" }).click();
   await expect(page.getByRole("button", { name: "record's id copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
-});
-
-test("the logo leads back to the start of Studio", async ({ page }) => {
-  await open(page, SYNTHETIC);
-  await expect(page.locator(".plot")).toHaveCount(0);
-  await page.getByRole("button", { name: "k4Opt Studio" }).click();
-  await shows(page, EXAMPLE, 0);
 });
 
 test("a small laptop leaves the figure room, with the study's details a click away", async ({
@@ -328,7 +258,7 @@ test("a small laptop leaves the figure room, with the study's details a click aw
   const height = async () => (await page.locator(".plot .nsewdrag").boundingBox())?.height ?? 0;
   await expect.poll(height).toBeGreaterThan(250);
   await page.getByRole("button", { name: "Study details" }).click();
-  await expect(page.getByText("CLD_o2_v09")).toBeVisible();
+  await expect(page.locator(".facts").getByText("CLD_o2_v09")).toBeVisible();
   await expect.poll(height).toBeGreaterThan(150);
 });
 
@@ -366,4 +296,216 @@ test("the selected row stays in view in a long table, clear of its heading", asy
   for (let trial = 78; trial >= 40; trial -= 1) await page.keyboard.press("ArrowUp");
   await expect(row(page, 40)).toHaveAttribute("aria-selected", "true");
   expect(await inView(40)).toBe(true);
+});
+
+test("a published study is chosen by name, and the address names what is shown", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  await shows(page, "synthetic", 0);
+  await expect(page.getByText("Published", { exact: true })).toBeVisible();
+  for (const { number } of expected.synthetic.trials) {
+    await row(page, number).click();
+    await shows(page, "synthetic", number);
+  }
+  expect(page.url()).toContain(address(synthetic, 7).slice(1));
+  await expect(page.locator("main")).not.toContainText("Angular residual");
+
+  await row(page, 3).click(); // failed: says which evaluation, and why
+  await expect(inspector(page).getByText("not measured").first()).toBeVisible();
+  await expect(inspector(page)).toContainText("x = 120 is below failed_below");
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("quickstart");
+  await page.goForward();
+  await shows(page, "synthetic", 3); // the trial, too
+});
+
+test("the page starts with the study published last, and a link opens its own", async ({
+  page,
+}) => {
+  await page.goto("./");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  expect(page.url()).toContain(address(synthetic).slice(1));
+  await page.goto(address(quickstart, 1));
+  await shows(page, EXAMPLE, 1);
+  await page.reload();
+  await shows(page, EXAMPLE, 1);
+});
+
+test("a link that names nothing says so, and shows no other study instead", async ({ page }) => {
+  const alert = page.getByRole("alert");
+  const unknown = { id: quickstart.id.replace("c0d5", "c0d6"), snapshot: quickstart.snapshot };
+  for (const [link, said] of [
+    [address(unknown), "the publication holds no such study"],
+    ["./?study=https://example.org/x&snapshot=0", "the address names no study"],
+  ] as const) {
+    await page.goto(link);
+    await expect(alert).toContainText(said);
+    await expect(page.locator(".plot")).toHaveCount(0);
+    await expect(page.locator(".start .studies button")).toHaveCount(2);
+  }
+  await page.goto(address(quickstart, 99)); // the study is there, the trial is not
+  await expect(alert).toContainText("the study has no trial 99");
+  await expect(page.locator("tr[aria-selected=true]")).toHaveCount(0);
+  problems.length = 0; // the browser's own words on the 404
+});
+
+test("a publication out of reach is said to be, and asked again", async ({ page }) => {
+  await page.unroute("**/data/**");
+  await page.route("**/data/**", (route) => route.fulfill({ status: 502 }));
+  await page.goto("./");
+  await expect(page.getByText("The published studies are out of reach")).toBeVisible();
+  await page.unroute("**/data/**");
+  await publish(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await shows(page, "synthetic", 0);
+  problems.length = 0; // the browser's own words on the 502
+});
+
+test("any two quantities are drawn, in any color, and groups are shown or hidden", async ({
+  page,
+}) => {
+  await choose(page, "trade");
+  await expect(points(page)).toHaveCount(6);
+  await page.getByRole("button", { name: /^infeasible/ }).click();
+  await expect(points(page)).toHaveCount(4);
+  await page.getByLabel("Horizontal axis").selectOption("parameter:radius");
+  await page.getByLabel("Vertical axis").selectOption("trial");
+  await expect(points(page)).toHaveCount(6); // also those without a result have a place here
+  await page.getByLabel("Color").selectOption({ label: "by a" });
+  await expect(page.locator(".plot .colorbar")).toBeVisible();
+  await points(page).nth(1).click({ force: true });
+  const { outline, marks } = await places(page);
+  expect(outline).toEqual(marks[1]);
+  await page.getByRole("button", { name: "Reset the axes" }).click();
+  await page.locator(".views label").first().click();
+  await expect(page.getByLabel("Horizontal axis")).toHaveValue(/analysis\/a$/);
+});
+
+test("a file of one's own is drawn and shown like any other", async ({ page }) => {
+  await page.getByRole("link", { name: "Open your results…" }).click();
+  await expect(page.getByRole("heading", { name: "Open your own results" })).toBeVisible();
+  await open(page, SYNTHETIC);
+  await expect(points(page)).toHaveCount(6);
+  await shows(page, "synthetic", 0);
+  await expect(page.getByText("Your file, not checked by k4Opt")).toBeVisible();
+  await points(page).nth(1).click({ force: true });
+  await shows(page, "synthetic", 4);
+  await page.getByRole("link", { name: "k4Opt Studio" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+});
+
+test("a file that cannot be opened says why and leaves the open study alone", async ({ page }) => {
+  const alert = page.getByRole("alert");
+  await open(page, SYNTHETIC);
+  await open(page, json("cut.json", '{"format": "k4opt.study'));
+  await expect(alert).toContainText("not JSON, or is cut short");
+  await open(page, json("other.json", { format: "k4opt.study-results/2" }));
+  await expect(alert).toContainText("this version of Studio reads k4opt.study-results/1");
+  await shows(page, "synthetic", 0);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(alert).toHaveCount(0);
+});
+
+/** Drop a file on the page; reading it, or asking its size if it is too large, is told. */
+const drop = (page: Page, size: number) =>
+  page.evaluate((bytes) => {
+    const file = new File(["{}"], "dropped.json");
+    Object.defineProperty(file, "size", { value: bytes });
+    file.text = () => Promise.reject(new Error("it was read"));
+    const dropped = new Event("drop", { cancelable: true });
+    Object.defineProperty(dropped, "dataTransfer", { value: { files: [file], types: ["Files"] } });
+    window.dispatchEvent(dropped);
+  }, size);
+
+test("a file too large is refused before it is read", async ({ page }) => {
+  await page.goto("./local.html");
+  await drop(page, 51 * 1024 ** 2);
+  await expect(page.getByRole("alert")).toContainText("has 51 MB; Studio opens files up to 50 MB");
+});
+
+test("a file dropped on the published studies is not read, but leads to its own page", async ({
+  page,
+}) => {
+  await drop(page, 2);
+  await page.waitForURL("**/local.html");
+  await expect(page.getByRole("heading", { name: "Open your own results" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("nothing of a private file leaves the page or stays in the browser", async ({
+  page,
+  context,
+}) => {
+  const secret = "wombat";
+  const study = read("../tests/fixtures/synthetic.json");
+  study.study.name = `γ-π⁰-ж-${secret}`; // letters no bundled font has been asked for yet
+  await page.goto("./local.html");
+  await page.waitForLoadState("networkidle");
+  const requests: string[] = [];
+  context.on("request", (request) => requests.push(request.url()));
+  await open(page, json(`${secret}.json`, study));
+  await expect(page.getByRole("heading", { name: new RegExp(secret) })).toBeVisible();
+  await points(page).nth(1).click({ force: true });
+  await row(page, 5).click();
+  await page.getByLabel("Horizontal axis").selectOption("trial");
+  await page.getByLabel("Color").selectOption("trial");
+  await page.getByRole("button", { name: "Outcome" }).click();
+  await page.getByRole("button", { name: "Provenance" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Use the dark theme/ }).click();
+  await page.waitForTimeout(500);
+  expect(requests).toEqual([]); // none at all, not to the server of the page either
+
+  const kept = await page.evaluate(async () => ({
+    storage: { ...localStorage, ...sessionStorage },
+    databases: (await indexedDB.databases()).length,
+    caches: (await caches.keys()).length,
+    cookies: document.cookie,
+    title: document.title,
+    state: history.state,
+  }));
+  expect(kept).toMatchObject({ databases: 0, caches: 0, cookies: "", state: null });
+  expect(kept.storage).toEqual({ "k4opt-studio-theme": "dark" });
+  expect(JSON.stringify(kept) + page.url()).not.toContain(secret);
+
+  // and the page could not send it if it tried
+  problems.length = 0;
+  const sent = await page.evaluate(() =>
+    fetch("./data/catalog.json").then(
+      () => true,
+      () => false,
+    ),
+  );
+  expect([sent, requests]).toEqual([false, []]);
+  expect(problems.join()).toContain("Content Security Policy");
+  problems.length = 0;
+
+  await open(page, SYNTHETIC);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("trade");
+  expect(await page.content()).not.toContain(secret); // nothing of it stays on the page
+});
+
+test("a study that takes its time is seen to, and the last one asked for is shown", async ({
+  page,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/${synthetic.id}/**`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.locator(".chooser").click();
+  await page.locator(".menu").getByRole("button", { name: "trade" }).click();
+  await expect(page.getByRole("status")).toContainText("Loading the study");
+  // what is still there is not to be taken for what was asked for
+  await expect(page.locator("main")).toHaveCSS("opacity", "0.45");
+  await choose(page, "quickstart"); // changed one's mind, while the other is on its way
+  await expect(page.getByRole("status")).toHaveCount(0);
+  release();
+  await page.waitForTimeout(300);
+  await shows(page, EXAMPLE, 0);
+  expect(page.url()).toContain(quickstart.id);
 });

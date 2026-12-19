@@ -30,6 +30,11 @@ spec:
           ports:
             - containerPort: 8080
               protocol: TCP
+          env:
+            # The publication whose studies Studio shows (k4opt publish), here the WebEOS site that
+            # serves it from EOS. Whatever it names is read by everyone.
+            - name: STUDIO_PUBLICATION
+              value: "https://k4opt-data.web.cern.ch"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -58,4 +63,4 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: 64Mi
+            sizeLimit: 256Mi  # the published studies it keeps at hand are 64 MB at most

@@ -24,6 +24,9 @@ diamonds.
 proposed in, each trial as above; for a study of one objective, with the best feasible value so
 far as a step line.
 
+k4Opt Studio draws the same figure in the browser (``studio/src/figure/draw.ts``), checked against
+this one: change both together.
+
 Each point's ``customdata`` names its trial among those of every study: the id of the study that
 holds it and its number there (``[results.id, 12]``), as a click on the point reports it.
 """

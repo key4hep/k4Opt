@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import example from "../src/examples/quickstart.json";
 import { columnsOf, sorted } from "../src/results/columns";
 import { duration, number, type Scalar, when } from "../src/results/format";
 import { measured, titled } from "../src/results/names";
@@ -16,6 +15,7 @@ import {
   tuning,
 } from "../src/results/read";
 import expected from "./expected.json";
+import quickstart from "./fixtures/quickstart.json";
 import synthetic from "./fixtures/synthetic.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of an export
@@ -34,7 +34,7 @@ describe("values read as k4opt words them", () => {
 });
 
 describe.each([
-  ["quickstart", example, expected.studies.quickstart],
+  ["quickstart", quickstart, expected.studies.quickstart],
   ["synthetic", synthetic, expected.studies.synthetic],
 ] as [string, unknown, Any][])("the export of %s", (_, data, study) => {
   const results = readResults(data);
@@ -362,9 +362,24 @@ describe("whole numbers JavaScript cannot hold", () => {
   });
 });
 
+describe("the events of a trial", () => {
+  const events = (counts: Record<string, number>) => {
+    const data = copy();
+    data.study.statistics.events = counts;
+    return readResults(data).events;
+  };
+  it("are listed, or told at once where many samples have as many", () => {
+    expect(readResults(quickstart).events).toBe("50 × 10 GeV γ");
+    expect(events({ a: 5, b: 7 })).toBe("5 × a, 7 × b");
+    expect(events({ a: 5, b: 5, c: 5 })).toBe("5 events of each of 3 samples");
+    expect(events({ a: 5, b: 5, c: 6 })).toBe("5 × a, 5 × b, 6 × c");
+    expect(events({})).toBe("");
+  });
+});
+
 describe("names", () => {
   it("calls a study by its recorded name, without the start of its id", () => {
-    const results = readResults(example);
+    const results = readResults(quickstart);
     expect([results.name, shortName(results)]).toEqual(["quickstart-c0d5f75f", "quickstart"]);
     expect(shortName({ ...results, name: "scan-2026" })).toBe("scan-2026"); // a name of one's own
   });

@@ -1,0 +1,100 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchCatalog, fetchStudy, linkTo, readCatalog, readLink } from "../src/publication";
+import catalog from "./catalog.json";
+
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a catalog
+type Any = any;
+const bytes = readFileSync(new URL("./fixtures/quickstart.json", import.meta.url));
+const ID = "c0d5f75f-99ce-40cc-8321-865439728624";
+const SNAPSHOT = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+
+afterEach(() => void vi.unstubAllGlobals());
+const answer = (body: BodyInit | null, init?: ResponseInit) => {
+  const asked = vi.fn(async (_path: string, _how: RequestInit) => new Response(body, init));
+  vi.stubGlobal("fetch", asked);
+  return asked;
+};
+
+describe("the catalog k4opt writes", () => {
+  it("lists the studies, the last published first, by name, detector and snapshot", () => {
+    const entries = readCatalog(catalog);
+    expect(entries.map((entry) => entry.name.replace(/-[0-9a-f]+$/, ""))).toEqual([
+      "trade",
+      "quickstart",
+    ]);
+    expect(entries[1]).toEqual({
+      id: ID,
+      name: "quickstart-c0d5f75f",
+      detector: "CLD_o2_v09",
+      trials: 2,
+      published: "2026-12-01T12:00:00+00:00",
+      snapshot: SNAPSHOT,
+    });
+  });
+
+  it.each([
+    ["of another format", (c: Any) => Object.assign(c, { format: "k4opt.catalog/2" }), /format/],
+    ["without studies", (c: Any) => Object.assign(c, { studies: null }), /not a list/],
+    ["with a path for an id", (c: Any) => Object.assign(c.studies[0], { id: "../x" }), /by no id/],
+    [
+      "with another path for a digest",
+      (c: Any) => Object.assign(c.studies[0].snapshot, { sha256: "../../x" }),
+      /by no id or digest/,
+    ],
+  ])("is refused %s", (_, change, message) => {
+    const changed = structuredClone(catalog);
+    change(changed);
+    expect(() => readCatalog(changed)).toThrow(message);
+  });
+
+  it("says so when it cannot be reached", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+    await expect(fetchCatalog()).rejects.toThrow("cannot be reached just now");
+    answer("gateway", { status: 502 });
+    await expect(fetchCatalog()).rejects.toThrow("cannot be reached just now");
+    answer("<html>");
+    await expect(fetchCatalog()).rejects.toThrow("is not JSON");
+  });
+});
+
+describe("a published study", () => {
+  it("is asked for by its names alone, and opened once its checksum holds", async () => {
+    const asked = answer(bytes);
+    expect((await fetchStudy({ id: ID, snapshot: SNAPSHOT })).name).toBe("quickstart-c0d5f75f");
+    expect(asked).toHaveBeenCalledWith(`data/studies/${ID}/snapshots/${SNAPSHOT}.json`, {
+      credentials: "omit",
+      redirect: "error",
+    });
+  });
+
+  it("is refused when a byte of it changed, or it is another study's", async () => {
+    answer(Buffer.from(bytes.toString().replace("5.1", "5.2")));
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("checksum differs");
+    answer(bytes);
+    const other = ID.replace("c0d5", "c0d6");
+    await expect(fetchStudy({ id: other, snapshot: SNAPSHOT })).rejects.toThrow("another study");
+    answer(null, { status: 404 });
+    await expect(fetchStudy({ id: ID, snapshot: SNAPSHOT })).rejects.toThrow("no such study");
+  });
+});
+
+describe("a link", () => {
+  it("names a study, its snapshot and a trial, and reads back", () => {
+    const link = { id: ID, snapshot: SNAPSHOT, trial: 12 };
+    expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&trial=12`);
+    expect(readLink(linkTo(link))).toEqual(link);
+    expect(readLink(linkTo({ ...link, trial: null }))).toEqual({ ...link, trial: null });
+    expect(readLink("")).toBeNull();
+  });
+
+  it.each([
+    `?study=${ID}`,
+    `?study=https://x.y/z&snapshot=${SNAPSHOT}`,
+    `?study=../../x&snapshot=${SNAPSHOT}`,
+    `?study=${ID}&snapshot=../x`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&trial=-1`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&trial=1e3`,
+  ])("is none of Studio's: %s", (search) => expect(readLink(search)).toBeUndefined());
+});

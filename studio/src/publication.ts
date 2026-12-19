@@ -1,0 +1,119 @@
+// The published studies (`k4opt publish`), as the server of this page passes them on: their catalog,
+// and the snapshot of each, the JSON export of the study under a name its content gives.
+
+import {
+  fields,
+  finite,
+  LARGEST,
+  list,
+  parseResults,
+  ReadError,
+  type Results,
+  text,
+} from "./results/read";
+
+const CATALOG_FORMAT = "k4opt.catalog/1";
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const SNAPSHOT = /^[0-9a-f]{16}$/;
+
+/** A published study, as the catalog lists it. */
+export interface Entry {
+  id: string;
+  name: string;
+  detector: string;
+  trials: number;
+  published: string;
+  /** The first digits of the SHA-256 of its current snapshot, which name it. */
+  snapshot: string;
+}
+
+/** What an address names: a study, which of its snapshots, and a trial of it. */
+export interface Link {
+  id: string;
+  snapshot: string;
+  trial: number | null;
+}
+
+/** The studies of a catalog, the last published first. */
+export function readCatalog(data: unknown): Entry[] {
+  const catalog = fields(data, "the catalog");
+  if (catalog.format !== CATALOG_FORMAT)
+    throw new ReadError("the catalog of the published studies has a format Studio does not read");
+  return list(catalog.studies, "the catalog's studies")
+    .map((value): Entry => {
+      const held = fields(value, "a study of the catalog");
+      const id = text(held.id, "a study's id");
+      const digest = text(fields(held.snapshot, `${id}'s snapshot`).sha256, `${id}'s sha256`);
+      if (!ID.test(id) || !DIGEST.test(digest))
+        throw new ReadError("the catalog names a study by no id or digest of k4opt's");
+      return {
+        id,
+        name: text(held.name, `${id}'s name`),
+        detector: text(held.geometry, `${id}'s geometry`)
+          .replace(/^.*\//, "")
+          .replace(/\.xml$/, ""),
+        trials: finite(held.trials, `${id}'s trials`),
+        published: text(held.published, `${id}'s publication`),
+        snapshot: digest.slice(0, 16),
+      };
+    })
+    .sort((a, b) => b.published.localeCompare(a.published));
+}
+
+/** The bytes at `path` of the publication. The path is made here, never taken from what is read. */
+async function read(path: string): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(`data/${path}`, { credentials: "omit", redirect: "error" });
+  } catch {
+    throw new ReadError("the published studies cannot be reached just now");
+  }
+  if (response.status === 404) throw new ReadError("the publication holds no such study");
+  if (!response.ok) throw new ReadError("the published studies cannot be reached just now");
+  if (Number(response.headers.get("Content-Length") ?? 0) > LARGEST)
+    throw new ReadError("the study is larger than Studio opens");
+  return response.arrayBuffer();
+}
+
+export async function fetchCatalog(): Promise<Entry[]> {
+  let data: unknown;
+  try {
+    data = JSON.parse(new TextDecoder().decode(await read("catalog.json")));
+  } catch (error) {
+    if (error instanceof ReadError) throw error;
+    throw new ReadError("the catalog of the published studies is not JSON");
+  }
+  return readCatalog(data);
+}
+
+/** The study `id` as its `snapshot` holds it, once its bytes are those its name says. */
+export async function fetchStudy({ id, snapshot }: Omit<Link, "trial">): Promise<Results> {
+  const bytes = await read(`studies/${id}/snapshots/${snapshot}.json`);
+  if (globalThis.crypto?.subtle === undefined)
+    throw new ReadError("a published study can be checked only on a page served over HTTPS");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const found = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (!found.startsWith(snapshot))
+    throw new ReadError("the study is not the one that was published: its checksum differs");
+  const results = parseResults(new TextDecoder().decode(bytes));
+  if (results.id !== id) throw new ReadError("the snapshot holds another study");
+  return results;
+}
+
+/** The link in `search`, the query of an address; `null` without one, `undefined` for one that is no
+ * link to a study. */
+export function readLink(search: string): Link | null | undefined {
+  const query = new URLSearchParams(search);
+  const [id, snapshot, trial] = ["study", "snapshot", "trial"].map((name) => query.get(name));
+  if (id === null || id === undefined) return null;
+  if (!ID.test(id) || !SNAPSHOT.test(snapshot ?? "")) return undefined;
+  if (trial !== null && !/^\d{1,9}$/.test(trial ?? "")) return undefined;
+  return { id, snapshot: snapshot ?? "", trial: trial === null ? null : Number(trial) };
+}
+
+export function linkTo({ id, snapshot, trial }: Link): string {
+  const query = new URLSearchParams({ study: id, snapshot });
+  if (trial !== null) query.set("trial", String(trial));
+  return `?${query}`;
+}

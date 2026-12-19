@@ -54,7 +54,7 @@ label > input {
   flex-direction: column;
   height: 100dvh;
 }
-main {
+main.study {
   display: grid;
   flex: 1;
   position: relative;
@@ -67,14 +67,11 @@ main {
   min-height: 0;
   background: var(--border);
 }
-main > * {
+main.study > * {
   background: var(--surface);
 }
-main[data-inspector="false"] {
+main.study[data-inspector="false"] {
   grid-template-columns: minmax(0, 1fr) 44px;
-}
-.app[data-figure="false"] main {
-  grid-template-rows: auto auto minmax(0, 1fr);
 }
 
 /* Controls */
@@ -189,6 +186,8 @@ main[data-inspector="false"] {
   background: var(--surface);
 }
 .brand {
+  white-space: nowrap;
+  text-decoration: none;
   padding: 4px 6px 4px 0;
   border: 0;
   background: none;
@@ -254,13 +253,6 @@ main[data-inspector="false"] {
   color: var(--accent);
 }
 .summary {
-  color: var(--muted);
-}
-.question {
-  max-width: 110ch;
-  margin-top: 2px;
-}
-.question span {
   color: var(--muted);
 }
 .facts {
@@ -329,6 +321,95 @@ dt {
   flex: none;
   gap: 2px;
 }
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  align-items: center;
+  padding: 8px 20px 0 12px;
+}
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin-left: auto;
+}
+.groups button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: 12.5px / 1.5 var(--font);
+  cursor: pointer;
+}
+.groups button:hover {
+  background: var(--sunken);
+}
+.groups button[aria-pressed="false"] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.groups button[aria-pressed="false"] .mark {
+  opacity: 0.35;
+}
+.groups small {
+  color: var(--muted);
+  font-size: inherit;
+}
+.pick {
+  display: inline-flex;
+  position: relative;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.pick select {
+  max-width: min(46ch, 100%);
+  padding: 4px 24px 4px 8px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  field-sizing: content;
+}
+.pick select:hover {
+  background: var(--sunken);
+}
+.pick option,
+.pick optgroup {
+  background: var(--raised);
+  color: var(--text);
+}
+.pick .icon {
+  position: absolute;
+  right: 6px;
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+.axis select {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.under {
+  padding: 0 16px 10px;
+  text-align: center;
+}
+.under .note {
+  margin: 0;
+  font-size: 12px;
+}
 .plot {
   flex: 1;
   min-height: 0;
@@ -339,29 +420,6 @@ dt {
 }
 .figure:fullscreen {
   padding: 12px;
-}
-.no-figure {
-  grid-area: figure;
-  padding: 9px 16px;
-}
-.no-figure summary {
-  color: var(--muted);
-  cursor: pointer;
-}
-.no-figure summary span {
-  color: var(--accent);
-  font-weight: 500;
-}
-.no-figure p {
-  margin-top: 8px;
-}
-.no-figure pre {
-  margin: 10px 0;
-  padding: 10px 12px;
-  overflow-x: auto;
-  border-radius: var(--radius);
-  background: var(--sunken);
-  font: 12px / 1.6 var(--mono);
 }
 
 /* Trials */
@@ -472,28 +530,30 @@ tr:focus-visible {
   gap: 6px;
   align-items: center;
 }
-.outcome svg {
-  width: 11px;
-  height: 11px;
+.mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
   fill: none;
   stroke: var(--feasible);
   stroke-width: 1.8;
-}
-.outcome[data-kind="feasible"] svg {
-  fill: var(--feasible);
-}
-.outcome[data-kind="pareto"] svg {
-  fill: var(--front);
-  stroke: var(--front);
-}
-.outcome svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.outcome:is([data-kind="infeasible"], [data-kind="failed"], [data-kind="error"]) svg {
+.mark[data-kind="feasible"] {
+  fill: var(--feasible);
+}
+.mark[data-kind="pareto"] {
+  fill: var(--front);
+  stroke: var(--front);
+}
+.mark[data-kind="infeasible"] {
+  stroke: var(--infeasible);
+}
+.mark:is([data-kind="failed"], [data-kind="error"]) {
   stroke: var(--bad);
 }
-.outcome[data-kind="running"] svg {
+.mark[data-kind="running"] {
   stroke: var(--accent);
 }
 
@@ -529,13 +589,13 @@ tr:focus-visible {
   align-items: center;
   margin: -4px -6px -4px 0;
 }
-main[data-inspector="false"] .inspector {
+main.study[data-inspector="false"] .inspector {
   padding: 14px 8px;
 }
-main[data-inspector="false"] .inspector .heading > :not(button) {
+main.study[data-inspector="false"] .inspector .heading > :not(button) {
   display: none;
 }
-.row output {
+.row strong {
   font-weight: 600;
   text-align: right;
 }
@@ -545,11 +605,11 @@ main[data-inspector="false"] .inspector .heading > :not(button) {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.row[data-missing="true"] output {
+.row[data-missing="true"] strong {
   color: var(--muted);
   font-weight: 400;
 }
-.row[data-bad="true"] output {
+.row[data-bad="true"] strong {
   color: var(--bad);
 }
 .message,
@@ -575,8 +635,125 @@ code {
   color: var(--muted);
 }
 
+/* A page without a study */
+.start {
+  width: min(620px, calc(100vw - 32px));
+  margin: 8dvh auto auto;
+  padding-bottom: 32px;
+}
+.start h1 {
+  font-size: 22px;
+}
+.start p {
+  margin: 8px 0 16px;
+  color: var(--muted);
+}
+.start .button {
+  margin-bottom: 16px;
+}
+.start pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  font: 12.5px / 1.6 var(--mono);
+}
+.loading {
+  margin: 12dvh auto;
+  color: var(--muted);
+  animation: appear 0.2s 0.4s both; /* a study that is there at once needs no word */
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Another study is on its way: a line runs below the header, and what is shown pales, so that it is not
+   taken for the one asked for. One that is there at once shows none of it. */
+.app[aria-busy="true"] main.study {
+  opacity: 0.45;
+  transition: opacity 0.15s 0.25s;
+}
+.busy {
+  height: 2px;
+  margin-top: -2px;
+  overflow: hidden;
+  animation: appear 0.1s 0.25s both;
+}
+.busy::after {
+  display: block;
+  width: 30%;
+  height: 100%;
+  background: var(--accent);
+  content: "";
+  animation: run 1.1s linear infinite;
+}
+@keyframes run {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+/* The choice of a study */
+.chooser {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chooser:hover {
+  background: var(--sunken);
+}
+.studies {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studies button {
+  display: grid;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.studies button:hover,
+.studies button:focus-visible {
+  background: var(--sunken);
+}
+.studies button[aria-current="true"] {
+  background: var(--accent-wash);
+}
+.studies strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.studies span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 /* Over the page */
 .sheet {
+  font: 400 14px / 1.5 var(--font);
+  letter-spacing: normal;
   width: min(680px, calc(100vw - 32px));
   max-height: min(80dvh, 720px);
   padding: 16px 20px 20px;
@@ -586,7 +763,12 @@ code {
   box-shadow: var(--shadow);
   color: var(--text);
 }
-.sheet::backdrop {
+.menu {
+  width: min(440px, calc(100vw - 24px));
+  margin: 0 0 0 12px;
+  padding: 6px;
+}
+.sheet:not(.menu)::backdrop {
   background: #00000040;
 }
 .sheet > p {
@@ -624,9 +806,8 @@ code {
     height: auto;
     min-height: 100dvh;
   }
-  main,
-  main[data-inspector="false"],
-  .app[data-figure="false"] main {
+  main.study,
+  main.study[data-inspector="false"] {
     flex: none;
     grid-template: auto auto auto auto / minmax(0, 1fr);
     grid-template-areas: "overview" "figure" "inspector" "trials";
@@ -634,13 +815,16 @@ code {
   .splitter {
     display: none;
   }
-  main[data-inspector="false"] .inspector {
+  .groups {
+    margin-left: 0;
+  }
+  main.study[data-inspector="false"] .inspector {
     padding: 10px 16px;
   }
-  main[data-inspector="false"] .inspector .heading > :not(button) {
+  main.study[data-inspector="false"] .inspector .heading > :not(button) {
     display: revert;
   }
-  main[data-inspector="false"] .inspector .heading > .outcome {
+  main.study[data-inspector="false"] .inspector .heading > .outcome {
     display: inline-flex;
   }
   .plot {
@@ -670,6 +854,9 @@ code {
   }
 }
 @media (max-width: 560px) {
+  .docs {
+    display: none;
+  }
   .toolbar {
     flex-wrap: wrap;
   }

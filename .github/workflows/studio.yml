@@ -28,8 +28,8 @@ jobs:
         with:
           fetch-depth: 2
 
-      # what Studio is built from, and what its bundled result, figures and expected values go
-      # through: the form of a result, the figures, their names and wording, and these workflows
+      # what Studio is built from, and what its tests are compared with: the form of a result and of
+      # a catalog, the figures, their names and wording, and these workflows
       - name: Has anything Studio depends on changed?
         id: find
         run: |
@@ -79,7 +79,7 @@ jobs:
           name: playwright
           path: studio/test-results
 
-  examples:
+  expected:
     needs: changes
     if: needs.changes.outputs.studio == 'true'
     runs-on: ubuntu-latest
@@ -91,11 +91,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: The bundled figures and expected values are what k4opt makes today
+      - name: Studio is tested against what k4opt makes today
         run: |
           python -m pip install -r studio/requirements.txt
           python -m pip install --no-deps -e .
-          python studio/scripts/examples.py --check
+          python studio/scripts/expected.py --check
 
       - name: The Python package holds nothing of Studio
         run: |
@@ -117,16 +117,7 @@ jobs:
         run: docker build --build-arg "REVISION=${GITHUB_SHA}" -t k4opt-studio:ci studio
 
       - name: Start it as OpenShift does (an arbitrary user, nothing writable but /tmp) and probe it
-        run: |
-          docker run -d --name studio --user 123456:0 --read-only --tmpfs /tmp --cap-drop ALL \
-            --security-opt no-new-privileges -p 8080:8080 k4opt-studio:ci
-          for _ in $(seq 1 30); do
-            if [ "$(curl -s http://127.0.0.1:8080/healthz)" = ok ]; then break; fi
-            sleep 1
-          done
-          test "$(curl -s http://127.0.0.1:8080/healthz)" = ok
-          curl -sf http://127.0.0.1:8080/ | grep -q "k4Opt Studio"
-          docker logs studio
+        run: studio/scripts/container.sh k4opt-studio:ci
 
       - name: Validate the OpenShift manifests (the Route's kind has no public schema)
         run: |
@@ -135,7 +126,7 @@ jobs:
 
   # the one check to require: it passes when the jobs above did, or had nothing to do
   studio:
-    needs: [changes, build, examples, container]
+    needs: [changes, build, expected, container]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -145,16 +136,16 @@ jobs:
           NEEDED: ${{ needs.changes.outputs.studio }}
           CHANGES: ${{ needs.changes.result }}
           BUILD: ${{ needs.build.result }}
-          EXAMPLES: ${{ needs.examples.result }}
+          EXPECTED: ${{ needs.expected.result }}
           CONTAINER: ${{ needs.container.result }}
         run: |
-          echo "needed: ${NEEDED}; changes ${CHANGES}, build ${BUILD}, examples ${EXAMPLES}, container ${CONTAINER}"
+          echo "needed: ${NEEDED}; changes ${CHANGES}, build ${BUILD}, expected ${EXPECTED}, container ${CONTAINER}"
           test "${CHANGES}" = success
           case "${NEEDED}" in
-            true) expected=success ;;
-            false) expected=skipped ;;
+            true) wanted=success ;;
+            false) wanted=skipped ;;
             *) exit 1 ;;
           esac
-          test "${BUILD}" = "${expected}"
-          test "${EXAMPLES}" = "${expected}"
-          test "${CONTAINER}" = "${expected}"
+          test "${BUILD}" = "${wanted}"
+          test "${EXPECTED}" = "${wanted}"
+          test "${CONTAINER}" = "${wanted}"
