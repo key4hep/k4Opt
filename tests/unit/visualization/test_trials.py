@@ -467,6 +467,8 @@ def test_an_uncertainty_of_zero_is_recorded_and_a_missing_one_is_not() -> None:
         front = traces(drawn)["on the Pareto front"]
         assert bars(front, "x") == [0.5, None, 0]
         assert bars(front, "y") is None  # no trial recorded one: no error bars at all
+        # Plotly.js draws None as a bar of no length: only without caps does it leave no mark
+        assert front.error_x.width == 0
     recorded, missing, zero = traces(figure)["on the Pareto front"].hovertext
     assert "m0 = 1 ± 0.5 mm" in recorded
     assert "m0 = 5 mm" in missing and "±" not in missing
@@ -516,9 +518,7 @@ def test_every_error_bar_is_on_the_trial_its_point_names(options: dict[str, Any]
             assert (along_x, along_y) == (m0.uncertainty, m1.uncertainty) == tuple(recorded[number])
     line = traces(figure)["Pareto front"]
     assert bars(line, "x") is None and bars(line, "y") is None
-    # it runs along the bars: they stay visible on it, by their color and their caps
-    front = marks[0]
-    assert line.line.color != front.error_x.color and front.error_x.width > line.line.width
+    assert line.line.color != marks[0].error_x.color  # it runs along the bars: they stay visible
 
 
 def test_the_notes_keep_their_distance_from_the_axis_however_tall_the_figure_is() -> None:

@@ -479,7 +479,7 @@ def _bars(
         "array": lengths,
         "color": color,
         "thickness": 1.5,
-        "width": 4,  # caps: where a bar ends shows also where the line of the front runs along it
+        "width": 0,  # no caps: Plotly.js takes None for 0, and would draw those of a missing bar
     }
 
 
