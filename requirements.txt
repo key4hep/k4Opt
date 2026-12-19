@@ -10,7 +10,7 @@ nodeenv==1.12.0
 virtualenv==21.17.0
 python-discovery==1.9.14
 distlib==0.4.4
-filelock==4.4.1
+filelock==4.6.1
 platformdirs==4.14.10
 codespell==2.4.3
 pyyaml==6.0.4
