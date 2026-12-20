@@ -222,9 +222,10 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
         def id_of(task: TaskId, level: int = level) -> str:
             return f"{level}/{task.label}"
 
+        reach = _reach(plan)
         for task in plan.tasks:
             nodes.append(_task(study, plan, task, level, replicate, searched))
-            drawn = set(_reduced(plan, task))
+            drawn = set(_reduced(task, reach))
             edges += [
                 MapEdge(
                     "reads",
@@ -406,11 +407,16 @@ def _runs(study: StudySpec, level: int) -> int | None:
 # --- the edges -------------------------------------------------------------------------------
 
 
-def _reduced(plan: Plan, task: Task) -> list[TaskId]:
-    """The needs of ``task`` that no other need of it reaches: the edges no path implies."""
+def _reach(plan: Plan) -> dict[TaskId, set[TaskId]]:
+    """Every task each task of ``plan`` needs, directly or not."""
     reach: dict[TaskId, set[TaskId]] = {}
     for each in plan.tasks:  # each after its needs
         reach[each.id] = set(each.needs).union(*(reach[need] for need in each.needs))
+    return reach
+
+
+def _reduced(task: Task, reach: Mapping[TaskId, set[TaskId]]) -> list[TaskId]:
+    """The needs of ``task`` that no other need of it reaches: the edges no path implies."""
     implied = set().union(*(reach[need] for need in task.needs))
     return [need for need in task.needs if need not in implied]
 

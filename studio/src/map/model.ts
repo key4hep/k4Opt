@@ -15,7 +15,10 @@ export interface Param {
   unit: string;
   /** The level that searches it; `null` for one fixed for the whole study. */
   level: number | null;
+  /** The values it is searched in, as they read; `null` for a range. */
   values: string[] | null;
+  /** The same values as the definition holds them: numbers, names or true and false. */
+  domain: unknown[] | null;
   range: [string, string] | null;
   /** Its value, where it is fixed. */
   fixed: string | null;
@@ -75,7 +78,8 @@ export interface Strip {
   unit: string;
   /** A short sign of what is fired: γ, π⁰. */
   glyph: string;
-  events: number | null;
+  /** The events of each member, in the order of `members`; `null` where none are simulated. */
+  events: (number | null)[];
   stages: Stage[];
   evaluators: Evaluator[];
 }
@@ -94,6 +98,9 @@ export interface End {
   /** Of a choice: the constraints its winner must meet, and the parameters it chooses. */
   within: string[];
   chooses: Param[];
+  /** Of a choice: the values it chose for each parameter, once for every trial of the level above
+   * (of any trial above that), as recorded. */
+  chosen: Map<string, unknown[]>;
   direction: string;
 }
 
@@ -130,8 +137,6 @@ export interface Tried {
   outcome: string;
   candidate: ReadonlyMap<string, unknown>;
   objectives: ReadonlyMap<string, { value: number; uncertainty: number | null }>;
-  /** The values the levels below chose for it, where they did. */
-  chosen: ReadonlyMap<string, unknown> | null;
 }
 
 export interface Model {
@@ -267,6 +272,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         unit: unitOf(held.unit),
         level,
         values: domain?.values === undefined ? null : list(domain.values, name).map(number),
+        domain: domain?.values === undefined ? null : list(domain.values, name),
         range: range === null ? null : [number(range[0]), number(range[1])],
         fixed: Object.hasOwn(fixed, name) ? number(fixed[name]) : null,
         sets: [
@@ -314,6 +320,22 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     };
   };
 
+  /** What the choice of `level` chose for `name`, for every trial of every study of the level above:
+   * a trial records the values its inner study chose, beside its own. */
+  const chosenAt = (level: number, name: string): unknown[] => {
+    const found: unknown[] = [];
+    const visit = (study: Results) => {
+      for (const trial of study.trials) {
+        if (study.scope.level === level - 1) {
+          if (trial.selected !== null && trial.candidate.has(name))
+            found.push(trial.candidate.get(name));
+        } else if (trial.inner !== null) visit(trial.inner);
+      }
+    };
+    visit(results);
+    return found;
+  };
+
   const end = (node: MapNode): End => {
     const held = fields(resolve(roots, node.defined), `what ${node.id} stands for`);
     const title = typeof held.title === "string" ? held.title : String(held.metric);
@@ -336,6 +358,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
           .filter((c) => node.within.includes(labelOf(c)))
           .map((c) => `${typeof c.title === "string" ? c.title : c.metric} ${boundOf(c)}`),
         chooses: node.chooses.flatMap((name) => byName.get(name) ?? []),
+        chosen: new Map(node.chooses.map((name) => [name, chosenAt(node.level ?? 0, name)])),
       };
     }
     return {
@@ -350,6 +373,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       direction: typeof held.direction === "string" ? held.direction : "",
       within: [],
       chooses: [],
+      chosen: new Map(),
     };
   };
   const boundOf = (held: Fields) => {
@@ -410,7 +434,12 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       labels: byEnergy ? energies.map((e) => e?.value ?? "") : members.map(titleOf),
       unit: byEnergy ? (energies[0]?.unit ?? "") : "",
       glyph,
-      events: own.find((n) => n.events !== null)?.events ?? null,
+      events: members.map(
+        (member) =>
+          [...nodes.values()].find(
+            (n) => n.level === level && n.sample === member && n.events !== null,
+          )?.events ?? null,
+      ),
       stages: own.filter((n) => n.kind === "stage" && n.inside === null).map(stageOf),
       evaluators: own.filter((n) => n.kind === "evaluator").map((n) => evaluator(of(n.name ?? ""))),
     };
@@ -491,7 +520,6 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     geometryFields === null
       ? text(geometry, "the geometry")
       : text(geometryFields.file, "the geometry's file");
-  const innerNames = new Set(map.levels.slice(1).flatMap((l) => l.searches));
   return {
     map,
     definition,
@@ -521,10 +549,6 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       outcome: trial.outcome,
       candidate: trial.candidate,
       objectives: trial.objectives,
-      chosen:
-        trial.selected === null
-          ? null
-          : new Map([...trial.candidate].filter(([name]) => innerNames.has(name))),
     })),
   };
 }
@@ -643,6 +667,19 @@ export function thingsOf(model: Model): Map<string, Thing> {
           });
       for (const stage of strip.stages)
         put({ key: stage.key, ids: stage.ids, kind: "stage", title: stage.title, pass });
+      // a stage another runs within, as ddsim fires its particle gun: no card of its own
+      for (const id of strip.ids) {
+        const inside = model.map.nodes.get(id);
+        const host = model.map.nodes.get(inside?.inside ?? "");
+        if (inside?.name && host?.name && id === strip.ids[0])
+          put({
+            key: id,
+            ids: strip.ids,
+            kind: "stage",
+            title: `${inside.name}, within ${host.name}`,
+            pass,
+          });
+      }
       for (const evaluator of strip.evaluators)
         put({
           key: evaluator.key,
@@ -672,4 +709,34 @@ export function thingsOf(model: Model): Map<string, Thing> {
 export function edgesOf(model: Model, ids: readonly string[], way: "in" | "out"): MapEdge[] {
   const end = way === "in" ? "target" : "source";
   return model.map.edges.filter((edge) => ids.includes(edge[end]));
+}
+
+/** The events of samples shown together: `200 events`, `200 events each`, or, where they differ,
+ * `1,000 to 2,000 events`; `null` where none are simulated. */
+export function eventsOf(events: readonly (number | null)[]): string | null {
+  const known = events.filter((n): n is number => n !== null);
+  if (known.length === 0) return null;
+  const [low, high] = [Math.min(...known), Math.max(...known)];
+  const text = (n: number) => n.toLocaleString("en");
+  if (low !== high) return `${text(low)} to ${text(high)} events`;
+  return `${text(low)} events${events.length > 1 ? " each" : ""}`;
+}
+
+/** The part that stands for the node `id` most closely: a stage or evaluator before the sample that
+ * holds it, a sample of a group before the group. */
+export function thingOf(things: ReadonlyMap<string, Thing>, id: string): Thing | null {
+  const rank = (thing: Thing) => [thing.kind === "sample" ? 1 : 0, thing.ids.length];
+  let best: Thing | null = null;
+  for (const thing of things.values()) {
+    if (thing.kind === "value" || !thing.ids.includes(id)) continue;
+    const [a = 0, b = 0] = rank(thing);
+    const [c = 0, d = 0] = best === null ? [] : rank(best);
+    if (best === null || a < c || (a === c && b < d)) best = thing;
+  }
+  return best;
+}
+
+/** Whether two values of a parameter are the same: as the definition holds them, not as they read. */
+export function isSame(a: unknown, b: unknown): boolean {
+  return Object.is(a, b) || (typeof a === "number" && a === b);
 }

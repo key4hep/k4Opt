@@ -50,7 +50,7 @@ export function StudyView(props: Props) {
   return (
     <main className="study" key={opening} data-view={shown} data-inspector={inspector} ref={main}>
       <Overview
-        level={level}
+        level={shown === "study" ? (wayTo(level)[0] ?? level) : level}
         title={title}
         origin={origin}
         isOpen={overview}

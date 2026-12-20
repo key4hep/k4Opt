@@ -173,15 +173,16 @@ export function hasPlot(model: Model, end: End): boolean {
   return end.kind === "objective" && model.tried.some((t) => t.objectives.has(end.label));
 }
 
-/** Whether `end`, a choice, shows how often each value was chosen. */
-export function hasHistogram(model: Model, end: End): boolean {
+/** Whether `end`, a choice, shows how often each value was chosen: of one parameter that has
+ * values to choose from, once something was chosen. */
+export function hasHistogram(end: End): boolean {
   const [param, ...others] = end.chooses;
   return (
     end.kind === "choice" &&
-    param?.values !== null &&
     param !== undefined &&
+    param.domain !== null &&
     others.length === 0 &&
-    model.tried.some((t) => t.chosen?.has(param.name))
+    (end.chosen.get(param.name)?.length ?? 0) > 0
   );
 }
 
@@ -191,7 +192,7 @@ const heightOf = {
   geometry: (model: Model) => SIZE.picture + 84 + (model.geometry.rules.length ? 22 : 0),
   end: (model: Model, end: End) =>
     end.kind === "choice"
-      ? 98 + end.within.length * 18 + (hasHistogram(model, end) ? 70 : 0)
+      ? 98 + end.within.length * 18 + (hasHistogram(end) ? 70 : 0)
       : end.kind === "constraint"
         ? 66
         : hasPlot(model, end)

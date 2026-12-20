@@ -39,7 +39,7 @@ import {
 } from "./Cards";
 import { Details, type Way } from "./Details";
 import { type Box, type Deck, type Folds, firstFolds, idsOfBox, layDeck, NO_FOLDS } from "./layout";
-import { idsOfStrip, type Model, type Strip, thingsOf, trace } from "./model";
+import { eventsOf, idsOfStrip, type Model, type Strip, thingsOf, trace } from "./model";
 
 const phone = window.matchMedia("(max-width: 760px)");
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -327,7 +327,7 @@ function FlatPipeline({ strip }: { strip: Strip }) {
         >
           <span className="glyph">{strip.glyph}</span>
           <b>{strip.title}</b>
-          {strip.events !== null && <small>{strip.events.toLocaleString("en")} events</small>}
+          {eventsOf(strip.events) !== null && <small>{eventsOf(strip.events)}</small>}
         </button>
         <button
           type="button"

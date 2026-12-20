@@ -4,7 +4,7 @@
 
 import { number } from "../results/format";
 import { evaluatorSays } from "./Cards";
-import { type Model, some, type Thing, trace } from "./model";
+import { eventsOf, type Model, some, type Thing, thingOf, trace } from "./model";
 import { resolve } from "./read";
 
 export type Way = "both" | "up" | "down";
@@ -91,8 +91,15 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       for (const [name, value] of Object.entries(defined))
         if (name !== "roles" && name !== "samples") rows.push([name, shown(value)]);
     const many = thing.ids.length > 1;
-    if (node.events !== null)
-      plan.push(["Events", `${node.events.toLocaleString("en")}${many ? " in each sample" : ""}`]);
+    const events = eventsOf(
+      [...new Set(thing.ids.map((id) => id.split("/")[1]))].map(
+        (sample) =>
+          [...model.map.nodes.values()].find(
+            (n) => n.level === node.level && n.sample === sample && n.events !== null,
+          )?.events ?? null,
+      ),
+    );
+    if (events !== null) plan.push(["Events", many ? `${events}, by sample` : events]);
     if (node.seed !== null && !many) plan.push(["Seed", node.seed]);
     if (node.isTask && node.level !== null) {
       const all = candidates(node.level);
@@ -154,9 +161,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     const found = new Map<string, { other: Thing; how: string; isImplied: boolean }>();
     for (const edge of model.map.edges) {
       if (!thing.ids.includes(edge[from])) continue;
-      const other = [...things.values()].find(
-        (t) => t.kind !== "value" && t.ids.includes(edge[to]),
-      );
+      const other = thingOf(things, edge[to]);
       if (!other || other.key === thing.key) continue;
       const known = found.get(other.key);
       if (known && !(known.isImplied && !edge.implied)) continue;
@@ -192,7 +197,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
         </h3>
         {items.length ? (
           <ul>
-            {items.slice(0, 12).map(({ other, how, isImplied }) => (
+            {items.map(({ other, how, isImplied }) => (
               <li key={other.key}>
                 <button type="button" onClick={() => onSelect(other.key)}>
                   {named(other)}

@@ -8,8 +8,10 @@ import { type Folds, hasHistogram, hasPlot, pipeOf, runWidth, stageNamesOf } fro
 import {
   type End,
   type Evaluator,
+  eventsOf,
   idsOfMember,
   idsOfStrip,
+  isSame,
   type Model,
   type Param,
   type Pass,
@@ -286,7 +288,8 @@ export function PipelineCard({ strip }: { strip: Strip }) {
       ),
     ].flatMap((name) => model.params.find((p) => p.name === name) ?? []);
   const name = g.isMany ? `${strip.members.length} samples` : strip.title;
-  const showsEvents = strip.events !== null && !(g.isMany && g.isFolded && names.length < 2);
+  const events = eventsOf(strip.events);
+  const showsEvents = events !== null && !(g.isMany && g.isFolded && names.length < 2);
   const lastStage = strip.stages.at(-1);
   return (
     <div
@@ -299,11 +302,7 @@ export function PipelineCard({ strip }: { strip: Strip }) {
         <Part k={strip.key} ids={all} className="name" label={`Sample ${strip.title}`}>
           <span className="glyph">{strip.glyph}</span>
           <b>{name}</b>
-          {showsEvents && (
-            <small>
-              {strip.events?.toLocaleString("en")} events{g.isMany ? " each" : ""}
-            </small>
-          )}
+          {showsEvents && <small>{events}</small>}
         </Part>
         {g.isMany && !g.isFolded && (
           <button
@@ -442,10 +441,13 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                   k={`${strip.key}/${member}`}
                   ids={idsOfMember(strip, member)}
                   className="line"
-                  label={`Sample ${strip.labels[i]} ${strip.unit}`}
+                  label={`Sample ${strip.labels[i]} ${strip.unit}, ${eventsOf([strip.events[i] ?? null]) ?? "no events"}`}
                 >
                   <b>
                     {strip.labels[i]} {strip.unit}
+                    {eventsOf(strip.events)?.includes(" to ") && (
+                      <small> · {eventsOf([strip.events[i] ?? null])}</small>
+                    )}
                   </b>
                   {strip.stages.map((stage) => (
                     <i key={stage.key} style={{ left: g.tileX(stage.title) + 74 }} />
@@ -559,16 +561,14 @@ function Reached({ end }: { end: End }) {
   );
 }
 
-/** How often each value was the one chosen. */
+/** How often each value was the one chosen, by the choice of this pass: once for every trial of the
+ * pass above. */
 function Chosen({ end }: { end: End }) {
-  const { model } = useLive();
   const [param] = end.chooses;
-  if (param?.values === null || param === undefined || !hasHistogram(model, end)) return null;
-  const chosen = model.tried.flatMap((t) => {
-    const value = t.chosen?.get(param.name);
-    return value === undefined ? [] : [String(+Number(value).toPrecision(6))];
-  });
-  const counts = param.values.map((value) => chosen.filter((c) => c === value).length);
+  if (param?.domain === null || param === undefined || param.values === null || !hasHistogram(end))
+    return null;
+  const chosen = end.chosen.get(param.name) ?? [];
+  const counts = param.domain.map((value) => chosen.filter((c) => isSame(c, value)).length);
   const most = Math.max(...counts);
   return (
     <div className="chosen">

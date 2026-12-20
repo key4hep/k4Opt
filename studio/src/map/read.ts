@@ -150,8 +150,7 @@ export function readMap(value: unknown, study: Fields): MapData {
   const alike = list(held.alike, "its alike samples").map((group) =>
     list(group, "a group of alike samples").map((sample) => text(sample, "an alike sample")),
   );
-  checkAlike(alike, nodes, samples);
-  return { levels, nodes, edges, alike };
+  return { levels, nodes, edges, alike: alikeOf(alike, nodes, edges, samples) };
 }
 
 function readNode(value: unknown, depth: number, roots: Fields, samples: Fields): MapNode {
@@ -263,9 +262,16 @@ function hasCycle(nodes: Map<string, MapNode>, edges: MapEdge[]): boolean {
   return reached < nodes.size;
 }
 
-/** Refuse groups of samples whose tasks are not the same at every level: drawn as one, they would
- * hide a difference. */
-function checkAlike(alike: string[][], nodes: Map<string, MapNode>, samples: Fields) {
+/** The groups of `alike` whose samples are alike as far as the map says: the same tasks at every
+ * level, each needed or not, run as often, reading and set alike, measuring alike. A group whose
+ * samples differ in any of it is drawn one sample by one, never as one, which would hide the
+ * difference. A group that names no sample of the problem, or one twice, is refused. */
+function alikeOf(
+  alike: string[][],
+  nodes: Map<string, MapNode>,
+  edges: MapEdge[],
+  samples: Fields,
+): string[][] {
   const seen = new Set<string>();
   for (const group of alike) {
     if (group.length < 2) throw new ReadError("a group of alike samples has fewer than two");
@@ -275,14 +281,40 @@ function checkAlike(alike: string[][], nodes: Map<string, MapNode>, samples: Fie
       if (seen.has(sample)) throw new ReadError(`${sample} is in two groups of alike samples`);
       seen.add(sample);
     }
-    const shape = (sample: string) =>
-      [...nodes.values()]
-        .filter((node) => node.sample === sample)
-        .map((node) => `${node.level} ${node.kind} ${node.name} ${node.fresh}`)
-        .sort()
-        .join("\n");
-    const [first, ...others] = group.map(shape);
-    if (others.some((other) => other !== first))
-      throw new ReadError(`the samples ${group.join(", ")} are said to be alike, but differ`);
   }
+  return alike.filter((group) => {
+    const [first, ...others] = group.map((sample) => shapeOf(sample, nodes, edges));
+    return others.every((other) => other === first);
+  });
+}
+
+/** What the map says of the tasks of `sample`, with its name left out. */
+function shapeOf(sample: string, nodes: Map<string, MapNode>, edges: MapEdge[]): string {
+  const blind = (id: string | null) =>
+    (id ?? "")
+      .split("/")
+      .map((part) =>
+        part === sample
+          ? "*"
+          : part.replace(/^(objective|constraint):(.*)$/, (all, kind, rest) =>
+              rest === sample ? `${kind}:*` : all,
+            ),
+      )
+      .join("/");
+  const own = [...nodes.values()].filter((node) => node.sample === sample);
+  const ids = new Set(own.map((node) => node.id));
+  return [
+    ...own.map((n) =>
+      [n.level, n.kind, n.name, n.fresh, n.required, n.given, blind(n.inside)].join(" "),
+    ),
+    ...edges
+      .filter((e) => ids.has(e.source) || ids.has(e.target))
+      .map((e) =>
+        [e.kind, blind(e.source), blind(e.target), e.what, e.parameter, e.role, e.implied].join(
+          " ",
+        ),
+      ),
+  ]
+    .sort()
+    .join("\n");
 }

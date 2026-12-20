@@ -631,3 +631,18 @@ test("an image of an inner study says which one it is", async ({ page }) => {
   await expect(points(page)).toHaveCount(2);
   expect(within - (await beyond())).toBe(16); // a line more below the plot
 });
+
+test("the map and its heading are of the whole study, also from within the settings of a trial", async ({
+  page,
+}) => {
+  await publish(page);
+  await page.goto(address([1], 0));
+  await expect(crumbs(page)).toContainText("Trial 1");
+  const views = page.getByRole("group", { name: "What is shown of the study" });
+  await views.getByRole("button", { name: "Study" }).click();
+  await expect(page.locator(".overview .summary")).toHaveText("3 trials: 2 feasible, 1 unscored");
+  await expect(page.locator(".map [data-key='geometry']")).toBeVisible();
+  await views.getByRole("button", { name: "Results" }).click();
+  await expect(crumbs(page)).toContainText("Trial 1"); // where the reader was
+  await isAt(page, [1], 0);
+});

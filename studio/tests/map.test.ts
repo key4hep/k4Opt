@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Box, firstFolds, layDeck, NO_FOLDS } from "../src/map/layout";
-import { type Model, mapOf, thingsOf, trace } from "../src/map/model";
+import { eventsOf, isSame, type Model, mapOf, thingOf, thingsOf, trace } from "../src/map/model";
 import { readResults } from "../src/results/read";
 import nestedStudy from "./fixtures/nested.json";
 import quickstart from "./fixtures/quickstart.json";
@@ -158,14 +158,6 @@ describe("a map that does not hold together is refused, and the results still op
       /of no kind Studio knows/,
     ],
     [
-      "says that samples that differ are alike",
-      (d) => {
-        d.study.problem.definition.samples.other = d.study.problem.definition.samples.gamma;
-        d.map.alike = [["gamma", "other"]];
-      },
-      /said to be alike, but differ/,
-    ],
-    [
       "is larger than Studio draws",
       (d) => {
         for (let i = 0; i < 2001; i++) d.map.nodes.push({ ...d.map.nodes[3], id: `0/extra${i}` });
@@ -189,5 +181,122 @@ describe("the text of a map", () => {
     data.study.problem.definition.parameters[name].title = "<img src=x onerror=alert(1)>";
     const model = modelOf(data);
     expect(model.params[0]?.title).toBe("<img src=x onerror=alert(1)>");
+  });
+});
+
+/** The nested study with a second sample, `gamma2`, whose tasks are those of `gamma`, changed by
+ * `change`, and said to be alike. */
+function twin(change: (node: Any) => void = () => {}): Any {
+  const data: Any = structuredClone(nestedStudy);
+  const blind = (id: string) =>
+    id
+      .split("/")
+      .map((part) =>
+        part === "gamma" ? "gamma2" : part.replace(/^(objective|constraint):gamma$/, "$1:gamma2"),
+      )
+      .join("/");
+  const definition = data.study.problem.definition;
+  definition.samples.gamma2 = structuredClone(definition.samples.gamma);
+  const own = new Set(
+    data.map.nodes.filter((n: Any) => n.sample === "gamma").map((n: Any) => n.id),
+  );
+  const copies = data.map.nodes
+    .filter((n: Any) => own.has(n.id))
+    .map((n: Any) => ({
+      ...n,
+      id: blind(n.id),
+      sample: "gamma2",
+      ...(n.inside ? { inside: blind(n.inside) } : {}),
+    }));
+  for (const copy of copies) change(copy);
+  data.map.nodes.push(...copies);
+  data.map.edges.push(
+    ...data.map.edges
+      .filter((e: Any) => own.has(e.source) || own.has(e.target))
+      .map((e: Any) => ({ ...e, source: blind(e.source), target: blind(e.target) })),
+  );
+  data.map.alike = [["gamma", "gamma2"]];
+  return data;
+}
+
+describe("alike samples", () => {
+  it("are drawn as one, each with its own number of events", () => {
+    const model = modelOf(
+      twin((node) => {
+        if (node.events) node.events *= 2;
+      }),
+    );
+    const [strip] = model.passes.at(-1)?.strips ?? [];
+    expect(strip?.members).toEqual(["gamma", "gamma2"]);
+    expect(strip?.events).toEqual([4, 8]);
+    expect(eventsOf(strip?.events ?? [])).toBe("4 to 8 events");
+    expect(eventsOf([200, 200])).toBe("200 events each");
+    expect(eventsOf([2000])).toBe("2,000 events");
+    expect(eventsOf([null])).toBeNull();
+  });
+
+  it("are drawn one by one where the map says they differ in anything", () => {
+    for (const change of [
+      (node: Any) => {
+        if (node.kind === "evaluator") node.required = false;
+      },
+      (node: Any) => {
+        if (node.kind === "stage" && node.name === "simulation") node.given = "file";
+      },
+    ]) {
+      const model = modelOf(twin(change));
+      expect(model.passes.at(-1)?.strips.map((s) => s.members)).toEqual([["gamma"], ["gamma2"]]);
+    }
+    const set = twin();
+    set.map.edges.push({
+      kind: "sets",
+      source: "parameter:radius",
+      target: "0/gamma2/simulation",
+      what: "x",
+      parameter: "radius",
+    });
+    expect(modelOf(set).passes.at(-1)?.strips).toHaveLength(2);
+  });
+});
+
+describe("a choice", () => {
+  it("counts what it chose for every trial of the pass above, also those not kept above", () => {
+    const model = modelOf(nestedStudy);
+    const size = model.passes[0]?.ends.find((e) => e.kind === "choice");
+    const chosen = size?.chosen.get("size") ?? [];
+    expect([5, 10].map((v) => chosen.filter((c) => isSame(c, v)).length)).toEqual([2, 2]);
+    const threshold = model.passes[1]?.ends.find((e) => e.kind === "choice");
+    expect(threshold?.chosen.get("threshold")).toHaveLength(
+      nestedStudy.trials.filter((t: Any) => t.selected !== null).length,
+    );
+  });
+
+  it("counts names and true or false as they are, not as numbers", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.study.problem.definition.parameters.size.type = "categorical";
+    data.study.optimization.inner.inner.parameters.size = { values: ["A", "B"] };
+    const named = (study: Any) => {
+      for (const trial of study.trials) {
+        if ("size" in trial.candidate)
+          trial.candidate.size = trial.candidate.size === 5 ? "A" : "B";
+        if (trial.inner) named(trial.inner);
+      }
+    };
+    named(data);
+    const choice = modelOf(data).passes[0]?.ends.find((e) => e.kind === "choice");
+    const chosen = choice?.chosen.get("size") ?? [];
+    expect(["A", "B"].map((v) => chosen.filter((c) => isSame(c, v)).length)).toEqual([2, 2]);
+    expect(isSame(0.1 + 0.2, 0.3)).toBe(false); // never merged by rounding
+  });
+});
+
+describe("what a part depends on", () => {
+  it("is the part that stands for each task, not the sample that holds it", () => {
+    const model = modelOf(nestedStudy);
+    const things = thingsOf(model);
+    expect(thingOf(things, "0/gamma/simulation")?.title).toBe("simulation");
+    expect(thingOf(things, "0/gamma/generation")?.title).toBe("generation, within simulation");
+    expect(thingOf(things, "0/gamma/test.cell_count")?.kind).toBe("evaluator");
+    expect(thingOf(things, "0/geometry")?.kind).toBe("geometry");
   });
 });
