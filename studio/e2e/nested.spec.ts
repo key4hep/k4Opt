@@ -436,8 +436,10 @@ test("a private file is gone through without a trace, and the next one starts wh
   const again = structuredClone(study); // the same ids, another measurement
   again.trials[1].inner.trials[0].assessment.objectives[0].value = 12;
   await explore(page).click();
+  await page.getByRole("tab", { name: "Parallel coordinates" }).click();
   await openFile(page, again);
   await shows(page, [], 1);
+  await expect(page.locator(".parallel")).toBeVisible(); // the view alone stays, as between studies
   await expect(matches(page)).toHaveText("All 3 trials");
   await explore(page).click();
   await shows(page, [1], 0); // not trial 1, looked at last in the file before
@@ -479,6 +481,26 @@ test("the way in and out needs no mouse, no open details and no wide window", as
   await up(page).click();
   await expect(explore(page)).toBeFocused();
   await expect(explore(page)).toBeInViewport();
+});
+
+test("settings chosen by what the trial has no objective of are compared with nothing", async ({
+  page,
+}) => {
+  const apart = structuredClone(study);
+  apart.study.optimization.objectives.shift(); // Cells hit, by which the settings are chosen
+  for (const { assessment } of apart.trials) assessment?.objectives.shift();
+  await openFile(page, apart);
+  await row(page, 0).click();
+  await expect(measured(page, "Cells hit")).toHaveCount(0);
+  await expect(measured(page, "Cells hit, when chosen")).toHaveText(cellsHit([0], 1));
+  await expect(inspector(page)).toContainText("Cells hit, which is not an objective of this trial");
+  await expect(inspector(page)).not.toContainText("can differ");
+  await explore(page).click();
+  await shows(page, [0], 1);
+  const role = inspector(page).locator(".role"); // its own settings, below, are comparable
+  await expect(role).toContainText("not an objective of trial 0");
+  await expect(role).not.toContainText("measured again");
+  await expect(role).not.toContainText("can differ");
 });
 
 test("a search that was interrupted or found nothing says so", async ({ page }) => {

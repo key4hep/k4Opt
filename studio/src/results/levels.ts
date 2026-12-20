@@ -99,6 +99,13 @@ export function introOf({ results, above }: Level): string | null {
   return `For each trial, several settings of ${named} were tried, and the best is used.`;
 }
 
+/** What the settings of `inner` were compared by, if `outer`, the study that uses the best of them, has
+ * another objective: then nothing of the two is to be compared. */
+function ownCriterion(outer: Results, inner: Results): string | null {
+  const own = inner.objectives.filter((o) => !outer.objectives.some((p) => p.label === o.label));
+  return own.length > 0 ? own.map((o) => o.called).join(" and ") : null;
+}
+
 /** What was tried for `trial`, one of `results`, and what came of it; none where nothing is tuned for
  * each trial. A trial for which no best is chosen may just not be there yet. */
 export function tuning(results: Results, trial: Trial): string | null {
@@ -115,14 +122,16 @@ export function tuning(results: Results, trial: Trial): string | null {
     return trial.outcome === "running"
       ? `${chosen} It is still to be measured again.`
       : `${chosen} It was not measured again.`;
-  return trial.objectives.size > 0
+  if (trial.objectives.size === 0) return `${chosen} Measuring it again ended as ${trial.outcome}.`;
+  const criterion = ownCriterion(results, trial.inner);
+  return criterion === null
     ? `${chosen} It was then measured again, so the result above can differ from the one it was chosen by.`
-    : `${chosen} Measuring it again ended as ${trial.outcome}.`;
+    : `${chosen} It was chosen by ${criterion}, which is not an objective of this trial. The objectives above were measured afterwards.`;
 }
 
 /** What became of `trial`, one of the settings tried for the trial above; none at the top, whose trials
  * stand for themselves. */
-export function roleOf({ above }: Level, trial: Trial): string | null {
+export function roleOf({ results, above }: Level, trial: Trial): string | null {
   if (above === null) return null;
   const tuned = above.trial;
   const name = `trial ${[...above.level.results.scope.path, tuned.number].join(" › ")}`;
@@ -139,7 +148,10 @@ export function roleOf({ above }: Level, trial: Trial): string | null {
     return tuned.outcome === "running"
       ? `${chosen} They are still to be measured again.`
       : `${chosen} They were not measured again.`;
-  return tuned.objectives.size > 0
+  if (tuned.objectives.size === 0)
+    return `${chosen} Measuring them again ended as ${tuned.outcome}.`;
+  const criterion = ownCriterion(above.level.results, results);
+  return criterion === null
     ? `${chosen} They were measured again there, so the two measurements can differ.`
-    : `${chosen} Measuring them again ended as ${tuned.outcome}.`;
+    : `${chosen} They were chosen by ${criterion}, which is not an objective of ${name}: its own objectives were measured afterwards.`;
 }

@@ -10,6 +10,7 @@ import {
   nameOf,
   placeOf,
   roleOf,
+  tuning,
   wayTo,
 } from "../src/results/levels";
 import { readResults, type Trial, trialOf } from "../src/results/read";
@@ -179,6 +180,22 @@ describe("what a trial is to the one above", () => {
     expect(role([0], 1, stop({ ...interrupted, outcome: "error" }))).toMatch(/were not measured/);
     const failed = { outcome: "failed", assessment: null };
     expect(role([0], 1, stop(failed))).toMatch(/Measuring them again ended as failed\.$/);
+  });
+  it("compares nothing where the settings are chosen by what the trial above has no objective of", () => {
+    const apart = read((data) => {
+      data.study.optimization.objectives.shift(); // Cells hit, by which all settings are chosen
+      for (const { assessment } of data.trials) assessment?.objectives.shift();
+    });
+    const [top, inner] = [at(apart), at(apart, 0)];
+    expect([...trialAt(top, 0).objectives.values()].map((o) => o.value)).toEqual([0.005]);
+    const said = [tuning(top.results, trialAt(top, 0)), roleOf(inner, trialAt(inner, 1))];
+    expect(said).toEqual([
+      "2 settings tried. The best (trial 1 of them) is used here. It was chosen by Cells hit, which is not an objective of this trial. The objectives above were measured afterwards.",
+      "Chosen as the best settings for trial 0, and used there. They were chosen by Cells hit, which is not an objective of trial 0: its own objectives were measured afterwards.",
+    ]);
+    // a level further down, both have it
+    expect(tuning(inner.results, trialAt(inner, 1))).toMatch(/can differ from the one/);
+    expect(roleOf(at(apart, 0, 1), trialAt(at(apart, 0, 1), 0))).toMatch(/measurements can differ/);
   });
   it("leaves the two measurements of one configuration apart", () => {
     const level = at(read(), 0);
