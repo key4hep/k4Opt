@@ -20,7 +20,25 @@ build (`studio/vite.config.ts`). So a private file is never opened on the first 
 second.
 
 A published study is shown only if its bytes have the checksum the catalog names. The address names the
-study, its snapshot and the selected trial, so a link keeps showing what it showed.
+study, its snapshot and the selected trial, so a link keeps showing what it showed:
+`?study=ID&snapshot=DIGITS&inner=ID&trial=N`. `inner` is there for a trial of an inner study alone, and names the
+study that holds it.
+
+## The levels of a nested study
+
+The export of a nested study holds its inner studies whole, each within the trial it tuned. Studio reads all of
+them once, with the same reader, and finds them by their ids (`src/results/levels.ts`):
+
+- An `inner` id is looked up in the snapshot that is open. It is never asked for from a server.
+- A file is refused if two of its studies have one id, or if a study is not linked to the trial that holds it, as
+  `check_inner` (`k4opt/optimization/_results.py`) has it. Whether the selected trial is the best one is
+  Python's to check. A trial that was interrupted may have no inner study, no selection or no measurement yet.
+- What the reader chose to see is kept for each study of the open file, in memory alone (`Explorer.tsx`), and
+  goes with the file. The view chosen last (`StudyView.tsx`) is where a study not seen before starts, in the next
+  file as well, as the sizes of the panels are. The
+  figure, the inspector and the table are made anew for each level, so that nothing late gets from one to another.
+- On the published page, a change of level is an entry of the browser's history, and a selection replaces the
+  entry. Neither reads the snapshot again. On the page for private files neither touches the address.
 
 ## What is Python's and what is Studio's
 

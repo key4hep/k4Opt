@@ -2093,5 +2093,1231 @@
     ]
    }
   }
+ ],
+ "inner": [
+  {
+   "x": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "parameter:threshold",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Cells hit, minimize",
+    "y": "Hit threshold",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       31.0
+      ],
+      "y": [
+       1.0
+      ],
+      "error_x": [
+       0.9128709291752769
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       36.0
+      ],
+      "y": [
+       0.5
+      ],
+      "error_x": [
+       1.2909944487358056
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "parameter:radius",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Cells hit, minimize",
+    "y": "Barrel radius [mm]",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       31.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": [
+       0.9128709291752769
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       36.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": [
+       1.2909944487358056
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "y": "parameter:size",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Cells hit, minimize",
+    "y": "Cluster size [mm]",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       31.0
+      ],
+      "y": [
+       5.0
+      ],
+      "error_x": [
+       0.9128709291752769
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       36.0
+      ],
+      "y": [
+       10.0
+      ],
+      "error_x": [
+       1.2909944487358056
+      ],
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "parameter:radius",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Barrel radius [mm]",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "parameter:size",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cluster size [mm]",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       5.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       10.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:radius",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Barrel radius [mm]",
+    "y": "Cells hit, minimize",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:radius",
+   "y": "parameter:threshold",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Barrel radius [mm]",
+    "y": "Hit threshold",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       1.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       0.5
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:radius",
+   "y": "parameter:size",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Barrel radius [mm]",
+    "y": "Cluster size [mm]",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       5.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       200.0
+      ],
+      "y": [
+       10.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:size",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Cluster size [mm]",
+    "y": "Cells hit, minimize",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       5.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       10.0
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:size",
+   "y": "parameter:threshold",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Cluster size [mm]",
+    "y": "Hit threshold",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       5.0
+      ],
+      "y": [
+       1.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       10.0
+      ],
+      "y": [
+       0.5
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:size",
+   "y": "parameter:radius",
+   "color": null,
+   "highlight": null,
+   "figure": {
+    "x": "Cluster size [mm]",
+    "y": "Barrel radius [mm]",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       5.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       10.0
+      ],
+      "y": [
+       200.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": "trial",
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": "trial",
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       1
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": "Cells hit, minimize",
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       31.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       36.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": "parameter:threshold",
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": "Hit threshold",
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       1.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       0.5
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": "parameter:radius",
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": "Barrel radius [mm]",
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       200.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       200.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": "parameter:size",
+   "highlight": null,
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": "Cluster size [mm]",
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": [
+       0.9128709291752769
+      ],
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       5.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       10.0
+      ],
+      "opacity": null,
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": null,
+   "highlight": [
+    0
+   ],
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": null,
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": [
+       0.18
+      ],
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": null,
+      "opacity": [
+       1.0
+      ],
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "x": "parameter:threshold",
+   "y": "objective:gamma/test.cell_count/simulation/ecal_barrel.mean_hit_cells",
+   "color": "trial",
+   "highlight": [
+    0
+   ],
+   "figure": {
+    "x": "Hit threshold",
+    "y": "Cells hit, minimize",
+    "color": "trial",
+    "notes": [
+     "Pareto front of its 1 objective and 1 constraint, projected on these axes"
+    ],
+    "traces": [
+     {
+      "name": "on the Pareto front",
+      "mode": "markers",
+      "trials": [
+       1
+      ],
+      "x": [
+       1.0
+      ],
+      "y": [
+       31.0
+      ],
+      "error_x": null,
+      "error_y": null,
+      "shape": null,
+      "symbol": "diamond",
+      "shade": [
+       1
+      ],
+      "opacity": [
+       0.18
+      ],
+      "hover": [
+       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+      ]
+     },
+     {
+      "name": "feasible",
+      "mode": "markers",
+      "trials": [
+       0
+      ],
+      "x": [
+       0.5
+      ],
+      "y": [
+       36.0
+      ],
+      "error_x": null,
+      "error_y": [
+       1.2909944487358056
+      ],
+      "shape": null,
+      "symbol": "circle",
+      "shade": [
+       0
+      ],
+      "opacity": [
+       1.0
+      ],
+      "hover": [
+       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+      ]
+     }
+    ]
+   }
+  }
  ]
 }

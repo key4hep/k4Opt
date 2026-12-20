@@ -1,12 +1,13 @@
 import { type ReactNode, useState } from "react";
-import { duration, exact, number, parameterText, type Scalar } from "../results/format";
+import { count, duration, exact, number, parameterText, type Scalar } from "../results/format";
+import { type Level, roleOf, tuning } from "../results/levels";
 import {
   type ObjectiveValue,
   type Parameter,
-  type Results,
   stagesOf,
   type Trial,
-  tuning,
+  type TrialRef,
+  trialOf,
 } from "../results/read";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
@@ -14,26 +15,32 @@ import { Outcome } from "./Outcome";
 
 const ROLES = {
   searched: "searched by this study",
-  tuned: "tuned for each trial by a study of the level below",
+  tuned: "the best of what was tried for this trial",
   fixed: "the same for every trial of this study",
 };
 
 interface Props {
-  results: Results;
+  level: Level;
   trial: Trial | null;
   /** Whether the filter leaves it out. It stays selected: no other trial takes its place. */
   isExcluded: boolean;
   isOpen: boolean;
   onToggle: () => void;
+  onSelect: (ref: TrialRef) => void;
+  onGo: (study: string, trial: number | null) => void;
 }
 
-/** Everything the export says of the selected trial. Closed, it leaves the room to the figure. */
-export function Inspector({ results, trial, isExcluded, isOpen, onToggle }: Props) {
+/** Everything the export says of the selected trial. Closed, it leaves the room to the figure, but for
+ * the way to the study that tuned the trial. */
+export function Inspector(props: Props) {
+  const { level, trial, isExcluded, isOpen, onToggle, onSelect, onGo } = props;
+  const isEmpty = level.results.trials.length === 0;
   return (
     <aside className="inspector" aria-label="Selected trial">
       <div className="heading">
         {trial && <h2>Trial {trial.number}</h2>}
         {trial && <Outcome trial={trial} />}
+        {!isOpen && trial && <Explore trial={trial} onGo={onGo} />}
         <button
           type="button"
           className="button square quiet"
@@ -46,21 +53,46 @@ export function Inspector({ results, trial, isExcluded, isOpen, onToggle }: Prop
         </button>
       </div>
       {isOpen && trial && isExcluded && <p className="note">Does not match the filter.</p>}
-      {isOpen && trial && <Details results={results} trial={trial} />}
+      {isOpen && trial && <Details level={level} trial={trial} onSelect={onSelect} onGo={onGo} />}
       {isOpen && !trial && (
-        <p className="notice">Select a trial in the figure or the table to see what it measured.</p>
+        <p className="notice">
+          {isEmpty
+            ? "No trial of this study is recorded yet."
+            : "Select a trial in the figure or the table to see what it measured."}
+        </p>
       )}
     </aside>
   );
 }
 
-function Details({ results, trial }: { results: Results; trial: Trial }) {
+/** The way to the settings tried for `trial`, if there are any. */
+function Explore({ trial: { inner }, onGo }: { trial: Trial; onGo: Props["onGo"] }) {
+  if (inner === null) return null;
+  const label = `See the ${count(inner.trials.length, "setting")} tried`;
+  return (
+    <button
+      type="button"
+      className="button explore"
+      aria-label={label}
+      title={label}
+      onClick={() => onGo(inner.id, null)}
+    >
+      <Icon name="enter" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function Details(props: Pick<Props, "level" | "onSelect" | "onGo"> & { trial: Trial }) {
+  const { level, trial, onSelect, onGo } = props;
+  const { results } = level;
   const [isExact, setExact] = useState(false);
-  const tuned = tuning(trial);
+  const tuned = tuning(results, trial);
   const troubled = trial.tasks.filter((task) => !["done", "valid"].includes(task.status));
   return (
     <>
       {trial.message && <p className="message">{trial.message}</p>}
+      <Role level={level} trial={trial} isExact={isExact} onSelect={onSelect} />
 
       <Section
         title="Objectives"
@@ -109,7 +141,13 @@ function Details({ results, trial }: { results: Results; trial: Trial }) {
         })}
       </Section>
 
-      {tuned && <p className="note">{tuned}</p>}
+      {tuned && (
+        <Section title="Settings tried">
+          <p className="note">{tuned}</p>
+          <Searched trial={trial} isExact={isExact} />
+          <Explore trial={trial} onGo={onGo} />
+        </Section>
+      )}
 
       {trial.limits.length > 0 && (
         <Section title="Constraints">
@@ -165,6 +203,67 @@ function Details({ results, trial }: { results: Results; trial: Trial }) {
         </Section>
       )}
     </>
+  );
+}
+
+/** What the trial `trial` selected of its inner study measured there, where the search compared it with
+ * the others: a measurement of that trial, not of `trial`. */
+function Searched({ trial, isExact }: { trial: Trial; isExact: boolean }) {
+  const { inner, selected } = trial;
+  const found = inner && trialOf(inner, selected);
+  if (!found) return null;
+  return inner.objectives.map(({ label, called }) => {
+    const held = found.objectives.get(label);
+    return (
+      held && (
+        <Row
+          key={label}
+          name={`${called}, when chosen`}
+          hint={`${label}, of trial ${found.number} of the settings tried`}
+          value={number(held.value, held.unit, held.uncertainty)}
+        >
+          {noteOf(held, isExact)}
+        </Row>
+      )
+    );
+  });
+}
+
+/** What a trial of an inner study is to the trial above: the one the optimization selected, whatever
+ * the reader looks at, and what that trial then measured itself. */
+function Role(props: Pick<Props, "level" | "onSelect"> & { trial: Trial; isExact: boolean }) {
+  const { level, trial, isExact, onSelect } = props;
+  const role = roleOf(level, trial);
+  if (role === null || level.above === null) return null;
+  const { results } = level;
+  const { trial: tuned } = level.above;
+  const { selected } = tuned;
+  const isUsed = selected?.[1] === trial.number;
+  return (
+    <div className="role" data-used={isUsed}>
+      <p>{role}</p>
+      {selected && !isUsed && (
+        <button type="button" className="button" onClick={() => onSelect(selected)}>
+          Show trial {selected[1]}
+        </button>
+      )}
+      {isUsed &&
+        results.objectives.map(({ label, called }) => {
+          const held = tuned.objectives.get(label);
+          return (
+            held && (
+              <Row
+                key={label}
+                name={`${called}, measured again`}
+                hint={`${label}, of trial ${tuned.number}, which uses these settings`}
+                value={number(held.value, held.unit, held.uncertainty)}
+              >
+                {noteOf(held, isExact)}
+              </Row>
+            )
+          );
+        })}
+    </div>
   );
 }
 

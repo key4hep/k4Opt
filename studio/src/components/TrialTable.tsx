@@ -1,7 +1,9 @@
 import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Kept } from "../figure/draw";
 import { type Column, columnsOf, type Sorting, sorted } from "../results/columns";
+import { count } from "../results/format";
 import type { Results, Trial, TrialRef } from "../results/read";
+import { Icon } from "./Icon";
 import { Outcome } from "./Outcome";
 
 interface Props {
@@ -10,8 +12,13 @@ interface Props {
   hovered: TrialRef | null;
   /** The trials the reader keeps; `null` for all. */
   kept: Kept | null;
+  /** The trial of the study above that this one tunes, which may have selected one of these. */
+  above: Trial | null;
+  sorting: Sorting;
+  onSort: (sorting: Sorting) => void;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
+  onGo: (study: string, trial: number | null) => void;
 }
 
 /** So many trials are listed whole. Of more, only the rows in sight are drawn and some around them:
@@ -22,9 +29,10 @@ const AROUND = 25;
 
 /** The trials, sorted by any column: those kept first, the others faint below them, if at all. The
  * arrow keys move the selection. */
-export function TrialTable({ results, selected, hovered, kept, onSelect, onHover }: Props) {
+export function TrialTable(props: Props) {
+  const { results, selected, hovered, kept, above, sorting, onSort, onSelect, onHover, onGo } =
+    props;
   const columns = useMemo(() => columnsOf(results), [results]);
-  const [sorting, setSorting] = useState<Sorting>({ key: "number", descending: false });
   const rows = useMemo(() => {
     const column = columns.find((each) => each.key === sorting.key);
     const all = column ? sorted(results.trials, column, sorting.descending) : results.trials;
@@ -53,6 +61,8 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
         : null,
     [results, columns],
   );
+  const used = above?.selected?.[1];
+  const tag = used === undefined ? null : `best, used for trial ${above?.number}`;
   const isDrawn = at >= from && at < from + drawn.length;
   // whether the row that is chosen next is to have the keyboard
   const follows = useRef(false);
@@ -92,10 +102,9 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
       const isEnd = next === 0 || next === rows.length - DRAWN;
       if (next === from || (!isEnd && Math.abs(next - from) < AROUND / 2)) return;
       // a row that has the keyboard gives it to the table before it goes, and keeps it if it stays
-      const active = document.activeElement;
-      const stays = rows
-        .slice(next, next + DRAWN)
-        .some((trial) => String(trial.number) === active?.getAttribute("data-trial"));
+      const active = document.activeElement; // the row, or the button in it
+      const held = active?.closest("[data-trial]")?.getAttribute("data-trial");
+      const stays = rows.slice(next, next + DRAWN).some((trial) => String(trial.number) === held);
       if (body.current.contains(active) && !stays) view.focus({ preventScroll: true });
       setFirst(next);
     };
@@ -135,7 +144,7 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
         <thead>
           <tr>
             {columns.map((column) => (
-              <Heading key={column.key} column={column} sorting={sorting} onSort={setSorting} />
+              <Heading key={column.key} column={column} sorting={sorting} onSort={onSort} />
             ))}
           </tr>
         </thead>
@@ -151,9 +160,11 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
               hovered={trial.number === hovered?.[1]}
               index={from + index}
               reachable={trial.number === chosen || (index === 0 && !isDrawn)}
+              tag={trial.number === used ? tag : null}
               excluded={kept !== null && !kept.matching.has(trial.number)}
               onSelect={onSelect}
               onHover={onHover}
+              onGo={onGo}
             />
           ))}
           {isPart && (
@@ -168,7 +179,7 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
           <tfoot aria-hidden="true">
             <tr className="widths">
               {columns.map((column, index) => (
-                <td key={column.key}>{contentOf(column, widest[index] as Trial)}</td>
+                <td key={column.key}>{contentOf(column, widest[index] as Trial, tag)}</td>
               ))}
             </tr>
           </tfoot>
@@ -178,8 +189,41 @@ export function TrialTable({ results, selected, hovered, kept, onSelect, onHover
   );
 }
 
-function contentOf(column: Column, trial: Trial) {
-  return column.key === "outcome" ? <Outcome trial={trial} /> : column.text(trial);
+/** What a cell shows; beside the outcome of the trial the optimization selected, a `tag` that says so. */
+function contentOf(column: Column, trial: Trial, tag: string | null) {
+  if (column.key !== "outcome") return column.text(trial);
+  return (
+    <>
+      <Outcome trial={trial} />
+      {tag && <span className="tag">{tag}</span>}
+    </>
+  );
+}
+
+/** How many settings were tried for a trial, and the way to them. */
+function Tried(props: {
+  trial: Trial;
+  inner: Results;
+  reachable: boolean;
+  onOpen: (inner: Results) => void;
+}) {
+  const { trial, inner, reachable, onOpen } = props;
+  return (
+    <button
+      type="button"
+      className="button quiet tried"
+      tabIndex={reachable ? 0 : -1} // one row at a time, as the rows themselves
+      aria-label={`See the ${count(inner.trials.length, "setting")} tried for trial ${trial.number}`}
+      title="See them"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen(inner);
+      }}
+    >
+      {inner.trials.length}
+      <Icon name="next" />
+    </button>
+  );
 }
 
 /** The room of the rows that are not drawn. */
@@ -220,15 +264,17 @@ interface RowProps {
   /** Its place among all rows, drawn or not. */
   index: number;
   reachable: boolean;
+  tag: string | null;
   excluded: boolean;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
+  onGo: Props["onGo"];
 }
 
 // a selection changes two rows of any number of them: the others are not drawn again
 const TrialRow = memo(function TrialRow(props: RowProps) {
-  const { study, trial, columns, selected, hovered, index, reachable, excluded } = props;
-  const { onSelect, onHover } = props;
+  const { study, trial, columns, selected, hovered, index, reachable, tag, excluded } = props;
+  const { onSelect, onHover, onGo } = props;
   return (
     <tr
       data-trial={trial.number}
@@ -243,7 +289,19 @@ const TrialRow = memo(function TrialRow(props: RowProps) {
     >
       {columns.map((column) => (
         <td key={column.key} data-numeric={column.numeric}>
-          {contentOf(column, trial)}
+          {column.key === "tried" && trial.inner ? (
+            <Tried
+              trial={trial}
+              inner={trial.inner}
+              reachable={reachable}
+              onOpen={(inner) => {
+                onSelect([study, trial.number]); // which is where the way back leads
+                onGo(inner.id, null);
+              }}
+            />
+          ) : (
+            contentOf(column, trial, tag)
+          )}
         </td>
       ))}
     </tr>

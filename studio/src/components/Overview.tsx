@@ -1,19 +1,24 @@
 import type { ReactNode } from "react";
 import { parameterText, when } from "../results/format";
+import { introOf, type Level } from "../results/levels";
 import { type Fact, type Parameter, type Results, summary } from "../results/read";
+import { Breadcrumbs } from "./Breadcrumbs";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
 
 interface Props {
-  results: Results;
+  level: Level;
   title: ReactNode;
   origin: { short: string; whole: string; isChecked: boolean };
   isOpen: boolean;
   onToggle: () => void;
+  onGo: (study: string, trial: number | null) => void;
 }
 
 /** What the study asks and what it is made of, as far as its record says. */
-export function Overview({ results, title, origin, isOpen, onToggle }: Props) {
+export function Overview({ level, title, origin, isOpen, onToggle, onGo }: Props) {
+  const { results } = level;
+  const intro = introOf(level);
   const goals = results.objectives.map((o) => `${o.direction} ${o.called}`).join(", ");
   const domains = (role: Parameter["role"]) =>
     results.parameters
@@ -53,6 +58,8 @@ export function Overview({ results, title, origin, isOpen, onToggle }: Props) {
           </button>
         </div>
       </div>
+      {intro && <p className="intro">{intro}</p>}
+      <Breadcrumbs level={level} onGo={onGo} />
       {isOpen && (
         <dl className="facts">
           {facts.map(([name, value]) => (

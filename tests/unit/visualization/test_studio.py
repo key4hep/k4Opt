@@ -4,10 +4,10 @@ such a file is not what k4opt makes today. After a change that is meant, write t
 
     K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
 
-``expected.json`` holds every value of the studies as k4opt words it; ``figures.json`` what
-``trials_figure`` draws of them on every pair of axes, in every color and with some of the trials
-highlighted; ``parallel.json`` the axes and lines of ``parallel_figure``; ``catalog.json`` the
-catalog of a publication of them.
+``expected.json`` holds every value of the studies as k4opt words it, of a nested one at every
+level; ``figures.json`` what ``trials_figure`` draws of them on every pair of axes, in every color
+and with some of the trials highlighted; ``parallel.json`` the axes and lines of
+``parallel_figure``; ``catalog.json`` the catalog of a publication of them.
 """
 
 from __future__ import annotations
@@ -174,6 +174,8 @@ def worded(results: StudyResults) -> dict[str, object]:
         "id": results.id,
         "name": results.name,
         "created": when(results.created),
+        "parent": results.scope.parent and dict(results.scope.parent),
+        "path": list(results.scope.path),
         "trials": [_trial(results, trial) for trial in results.trials],
     }
 
@@ -216,6 +218,9 @@ def _trial(results: StudyResults, trial: TrialResult) -> dict[str, object]:
         "time": None if trial.elapsed_seconds is None else duration(trial.elapsed_seconds),
         "stages": {label: duration(seconds) for label, seconds in trial.stage_seconds.items()},
         "message": trial.message,
+        "selected": trial.selected
+        and {"study": trial.selected["study"], "trial": trial.selected["trial"]},
+        "inner": trial.inner and worded(trial.inner),
     }
 
 
@@ -245,15 +250,22 @@ def _read(name: str) -> StudyResults:
 def test_studio_is_compared_with_what_k4opt_makes_today(
     studies: dict[str, StudyResults], tmp_path: Path
 ) -> None:
+    nested = _read("nested")
+    inner = nested.trials[0].inner
+    assert inner is not None
     made = {
         "expected.json": {
             "numbers": [[*given, number(*given)] for given in NUMBERS],
             "choices": [[value, choice(value)] for value in CHOICES],
             "durations": [[seconds, duration(seconds)] for seconds in SECONDS],
             "times": [[time, when(time)] for time in TIMES],
-            "studies": {name: worded(results) for name, results in studies.items()},
+            "studies": {
+                name: worded(results) for name, results in {**studies, "nested": nested}.items()
+            },
         },
-        "figures.json": {name: drawn(results) for name, results in studies.items()},
+        "figures.json": {
+            name: drawn(results) for name, results in {**studies, "inner": inner}.items()
+        },
         "parallel.json": {
             name: lines(results) for name, results in {**studies, "grid": _read("grid")}.items()
         },

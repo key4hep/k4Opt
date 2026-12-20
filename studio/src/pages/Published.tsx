@@ -6,52 +6,49 @@ import {
   type Entry,
   fetchCatalog,
   fetchStudy,
-  type Link,
   linkTo,
   namesOf,
   readLink,
+  type Snapshot,
 } from "../publication";
 import { ReadError, shortName, type TrialRef } from "../results/read";
 import { useTheme } from "../theme";
 import { useDroppedFile } from "../useDroppedFile";
-import { useOpening } from "../useOpening";
+import { selectedOf, useOpening } from "../useOpening";
 
 const LOCAL = "local.html";
 
-/** The published studies. The address names the one shown, and its selected trial, so that it can be
- * passed on: the snapshot in it keeps showing what it showed, whatever is published later. */
+/** The published studies. The address names the one shown, the inner study of it the reader is in, and
+ * the selected trial, so that it can be passed on: the snapshot in it keeps showing what it showed,
+ * whatever is published later. */
 export function Published() {
   const [theme, setTheme] = useTheme();
-  const { opened, selected, setSelected, problem, setProblem, isBusy, open, close } =
-    useOpening<Link>();
+  const { shown, now, problem, setProblem, isBusy, open, go, select, close } =
+    useOpening<Snapshot>();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [isOut, setOut] = useState(false);
-  // what is on screen now, for what is asked for later
-  const shown = useRef({ opened, selected });
-  shown.current = { opened, selected };
+
+  /** The link to the study and trial on screen. */
+  const linkShown = useCallback((): string | null => {
+    const at = now();
+    if (at === null) return null;
+    const inner = at.level.above === null ? null : at.level.results.id;
+    return linkTo({ ...at.about, inner, trial: selectedOf(at)?.[1] ?? null });
+  }, [now]);
 
   /** Make the address name the study and trial on screen, if it names others: whichever request failed, the
    * address and what is shown agree. */
   const nameShown = useCallback(() => {
-    const { opened: now, selected: chosen } = shown.current;
-    const link = readLink(location.search);
-    if (
-      !now ||
-      (link &&
-        link.id === now.about.id &&
-        link.snapshot === now.about.snapshot &&
-        link.trial === (chosen?.[1] ?? null))
-    )
-      return;
-    history.replaceState(null, "", linkTo({ ...now.about, trial: chosen?.[1] ?? null }));
-  }, []);
+    const [link, named] = [linkShown(), readLink(location.search)];
+    if (link !== null && (!named || linkTo(named) !== link)) history.replaceState(null, "", link);
+  }, [linkShown]);
 
   /** Show a study chosen on the page, and name it in the address once it is there. */
   const show = useCallback(
     async (entry: Entry, how: "pushState" | "replaceState") => {
-      const link = { id: entry.id, snapshot: entry.snapshot, trial: null };
-      const went = await open((signal) => fetchStudy(link, entry.sha256, signal), link, null);
-      if (went === "opened") history[how](null, "", linkTo(link));
+      const about = { id: entry.id, snapshot: entry.snapshot };
+      const went = await open((signal) => fetchStudy(about, entry.sha256, signal), about);
+      if (went === "opened") history[how](null, "", linkTo({ ...about, inner: null, trial: null }));
       else if (went === "failed") nameShown(); // as after a Back whose study did not come
     },
     [open, nameShown],
@@ -69,16 +66,23 @@ export function Published() {
         close();
         setProblem("the address names no study as Studio names one");
       } else {
-        const current = known.find((e) => e.id === link.id && e.snapshot === link.snapshot);
+        const { id, snapshot } = link;
+        const about = now()?.about;
+        if (about?.id === id && about.snapshot === snapshot) {
+          // it is here already: another study or trial of it
+          if (!go(link.inner ?? id, link.trial)) close();
+          return;
+        }
+        const current = known.find((e) => e.id === id && e.snapshot === snapshot);
         const went = await open(
           (signal) => fetchStudy(link, current?.sha256, signal),
+          { id, snapshot },
           link,
-          link.trial,
         );
         if (went === "failed") close();
       }
     },
-    [open, close, show, setProblem],
+    [now, open, go, close, show, setProblem],
   );
 
   // asking for the catalog again (Try again) makes an earlier answer late, which is left alone
@@ -111,20 +115,34 @@ export function Published() {
 
   // while another study is on its way the address may name it already: the one still shown takes no
   // selection, which would name it there again (and the page shows it as taking none)
-  const select = useCallback(
+  const choose = useCallback(
     (ref: TrialRef) => {
       if (isBusy) return;
-      setSelected(ref);
-      if (opened) history.replaceState(null, "", linkTo({ ...opened.about, trial: ref[1] }));
+      select(ref);
+      nameShown();
     },
-    [opened, isBusy, setSelected],
+    [isBusy, select, nameShown],
+  );
+  /** Go to another level of the study: a step of its own for Back and Forward, after the one that names
+   * what is left as it was. */
+  const move = useCallback(
+    (id: string, trial: number | null) => {
+      const at = now();
+      const above = at?.levels.get(id)?.above;
+      // on the way in, the trial left is the one gone into, also while no other selection is taken
+      if (at && above?.level === at.level) select([at.level.results.id, above.trial.number]);
+      const named = readLink(location.search); // it may be that of another study, on its way
+      if (named?.id === at?.about.id && named?.snapshot === at?.about.snapshot) nameShown();
+      if (go(id, trial)) history.pushState(null, "", linkShown());
+    },
+    [now, select, nameShown, go, linkShown],
   );
   // a file of the reader's is not opened here, where the page has a connection: not even looked at
   const isDragging = useDroppedFile(useCallback(() => location.assign(LOCAL), []));
 
-  const choose = (entry: Entry) => void show(entry, "pushState");
-  const current = entries?.find((entry) => entry.id === opened?.about.id);
-  const isLatest = current?.snapshot === opened?.about.snapshot;
+  const openEntry = (entry: Entry) => void show(entry, "pushState");
+  const current = entries?.find((entry) => entry.id === shown?.about.id);
+  const isLatest = current?.snapshot === shown?.about.snapshot;
   return (
     <Page
       theme={theme}
@@ -138,19 +156,20 @@ export function Published() {
         </a>
       }
     >
-      {opened && entries && (
+      {shown && entries && (
         <StudyView
-          results={opened.results}
-          opening={opened.opening}
+          level={shown.level}
+          opening={shown.opening}
           theme={theme}
-          selected={selected}
-          onSelect={select}
+          selected={selectedOf(shown)}
+          onSelect={choose}
+          onGo={move}
           title={
             <StudyMenu
-              name={namesOf(entries).get(opened.results.id) ?? shortName(opened.results)}
+              name={namesOf(entries).get(shown.top.id) ?? shortName(shown.top)}
               entries={entries}
-              current={opened.about.id}
-              onChoose={choose}
+              current={shown.about.id}
+              onChoose={openEntry}
             />
           }
           origin={{
@@ -162,11 +181,11 @@ export function Published() {
           }}
         />
       )}
-      {!opened && entries && !isBusy && (
+      {!shown && entries && !isBusy && (
         <main className="start">
           <h1>Published studies</h1>
           {entries.length > 0 ? (
-            <StudyList entries={entries} current={null} onChoose={choose} />
+            <StudyList entries={entries} current={null} onChoose={openEntry} />
           ) : (
             <p>No study is published yet.</p>
           )}
@@ -184,7 +203,7 @@ export function Published() {
           </button>
         </main>
       )}
-      {!opened && !isOut && (entries === null || isBusy) && <p className="loading">Loading…</p>}
+      {!shown && !isOut && (entries === null || isBusy) && <p className="loading">Loading…</p>}
       {isDragging && (
         <div className="drop">
           Your own results open on a page without any connection. Drop the file to go there.

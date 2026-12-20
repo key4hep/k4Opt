@@ -49,7 +49,7 @@ any two of its objectives and parameters, a table of them you can sort, and for 
 values with their uncertainties, its constraints, timing and provenance.
 
 **Published studies.** Choose one by its name. The titles of the axes choose what is drawn. The address
-names the study and the selected trial: copy it to show them to someone else.
+names the study, the settings you are looking at and the selected trial: copy it to show them to someone else.
 
 **Scatter and parallel coordinates.** The tabs above the figure choose between two views of the same trials.
 *Scatter* compares two quantities. *Parallel coordinates* shows many at once: each trial is a line, which
@@ -82,6 +82,26 @@ trials of an outcome. Figure, table and count always agree:
 - The image you download says which cuts it was made with.
 
 Few matching trials in a region can mean that the search tried few designs there, not that others are worse.
+
+**The settings tried for each trial.** Some studies try several settings anew for each trial and use the best,
+such as several reconstruction thresholds for each geometry. k4Opt calls them
+[nested studies](nested-optimization.md), and the settings tried for one trial its inner study. Studio says so
+below the name of the study.
+
+- The column **Settings tried** says how many there were for each trial. Click the number, or **See the settings
+  tried** in the details of a trial, to see them with the same figure, cuts and table.
+- The line below the name of the study then says what they were tried for, such as *cld-pi0-nested › Trial 3 ›
+  Settings tried, for ECAL cell size 8.867 mm*. **Back to trial 3** leads back, and so does each name in the line.
+- All axes, cuts, the order and the selected trial are kept while the file is open, so that you find the
+  comparison as you left it. Another study or file starts with its own; only the choice between *Scatter* and
+  *Parallel coordinates* stays.
+- *best, used for trial 3* marks the settings that were chosen. Looking at others changes nothing of the result.
+- The best settings are measured twice: when they were chosen among the others, and again for the trial that
+  uses them, on new events. The two values can differ, and the first tends to look better than it is
+  ([why](nested-optimization.md#why-the-best-is-evaluated-again)). Studio shows both and says which is which.
+- Settings can also be chosen by something the trials themselves are not compared by, such as the efficiency of
+  the reconstruction in a study of costs. Studio then says by what, and there is nothing to compare it with.
+- Trials are numbered from 0 among the settings of every trial. To name one to someone, copy the address.
 
 **Your own results.** Export the study, choose **Open your results**, and drop the file there:
 

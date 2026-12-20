@@ -73,8 +73,22 @@ export interface Trial {
   message: string | null;
   tasks: Task[];
   record: { id: string; sha256: string } | null;
-  /** The study of the level below that tuned this trial, and the trial it selected. */
-  inner: { trials: number; selected: number | null } | null;
+  /** The study of the level below that tuned this trial, as far as it got. */
+  inner: Results | null;
+  /** The trial of that study whose values this one has. */
+  selected: TrialRef | null;
+}
+
+/** Where a study is among the levels of a nested one; an ordinary study is a top one with none below. */
+export interface Scope {
+  /** How many levels are above it. */
+  level: number;
+  /** The trial of the study above that it tunes. */
+  parent: TrialRef | null;
+  /** The numbers of the trials that lead to it, that of the top study first. */
+  path: number[];
+  /** Whether each of its trials is tuned by a study of the level below. */
+  isNested: boolean;
 }
 
 export interface Results {
@@ -83,6 +97,7 @@ export interface Results {
   problem: string;
   detector: string;
   created: string;
+  scope: Scope;
   parameters: Parameter[];
   objectives: Objective[];
   /** How many constraints a trial has to meet. */
@@ -152,6 +167,15 @@ function optional<T>(
 
 function scalar(value: unknown, where: string): Scalar {
   return typeof value === "string" || typeof value === "boolean" ? value : finite(value, where);
+}
+
+/** What `read` reads, whose refusal says that it is of `where`. */
+function within<T>(where: string, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw error instanceof ReadError ? new ReadError(`${where}: ${error.message}`) : error;
+  }
 }
 
 /** The results `source` holds, the text of a file. */
@@ -250,6 +274,15 @@ export function readResults(data: unknown): Results {
       .replace(/^.*\//, "")
       .replace(/\.xml$/, ""),
     created: text(study.created, "study.created"),
+    scope: {
+      level,
+      parent: optional(scope.parent, "scope.parent", (value, where) => {
+        const { study: above, trial: number } = fields(value, where);
+        return [text(above, `${where}'s study`), finite(number, `${where}'s trial`)] as const;
+      }),
+      path: list(scope.path ?? [], "scope.path").map((n) => finite(n, "scope.path")),
+      isNested: level < levels.length - 1,
+    },
     parameters: declared.map(({ name, unit, isCategorical }) => {
       const held = optional(own(fixed, name), `the fixed value of ${name}`, scalar);
       const domain = domains
@@ -350,8 +383,6 @@ function trial(
   const objectives = optional(assessment?.objectives, `${at}'s objectives`, list) ?? [];
   const limits = optional(assessment?.limits, `${at}'s limits`, list) ?? [];
   const record = optional(held.record, `${at}'s record`, fields);
-  const inner = optional(held.inner, `${at}'s inner study`, fields);
-  const selected = optional(held.selected, `${at}'s selected trial`, fields);
   return {
     number: n,
     outcome: text(held.outcome, `${at}'s outcome`),
@@ -404,10 +435,13 @@ function trial(
       id: text(record.id, `${at}'s record's id`),
       sha256: text(record.sha256, `${at}'s record's sha256`),
     },
-    inner: inner && {
-      trials: list(inner.trials, `${at}'s inner study's trials`).length,
-      selected: selected && finite(selected.trial, `${at}'s selected trial`),
-    },
+    inner: optional(held.inner, `${at}'s inner study`, (value, where) =>
+      within(where, () => readResults(value)),
+    ),
+    selected: optional(held.selected, `${at}'s selected trial`, (value, where) => {
+      const { study, trial: number } = fields(value, where);
+      return [text(study, `${where}'s study`), finite(number, `${where}'s number`)] as const;
+    }),
   };
 }
 
@@ -439,27 +473,6 @@ function provenance(study: Fields, statistics: Fields, exhausted: unknown): Fact
   add("Study id", undefined, study.id);
   add("Identity", undefined, study.identity);
   return rows;
-}
-
-/** How far the tuning of `trial` by its study of the level below got, in words; none of a trial that
- * stands for no such study. A trial without a selected one may just not be there yet. */
-export function tuning(trial: Trial): string | null {
-  if (trial.inner === null) return null;
-  const study = `an inner study of ${count(trial.inner.trials, "trial")}`;
-  const { selected } = trial.inner;
-  if (trial.outcome === "unscored") return `Tuned by ${study}, which found no feasible one.`;
-  if (selected === null)
-    return trial.outcome === "running"
-      ? `Being tuned by ${study} so far.`
-      : `Tuned by ${study}, of which none was selected.`;
-  const chosen = `Tuned by ${study}, which selected its trial ${selected}.`;
-  if (trial.record === null)
-    return trial.outcome === "running"
-      ? `${chosen} Its values are still to be measured again for this trial.`
-      : `${chosen} This trial has no measurement of its own.`;
-  return trial.objectives.size > 0
-    ? `${chosen} The values above were measured again for this trial.`
-    : `${chosen} Measuring them again ended as ${trial.outcome}.`;
 }
 
 /** The name of a study without the start of its id, which k4opt adds to tell two runs apart. */

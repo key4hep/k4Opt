@@ -1,52 +1,84 @@
 import { useCallback, useDeferredValue, useMemo, useState } from "react";
-import { type Choice, firstAxes, type Kept, quantitiesOf } from "../figure/draw";
+import { type Choice, firstAxes, type Kept, type Quantity, quantitiesOf } from "../figure/draw";
 import type { Theme } from "../figure/figure";
 import { axesOf, shadeOf } from "../figure/parallel";
 import { EVERYTHING, type Filter, matchingOf } from "../filter";
-import { type Results, type TrialRef, trialOf } from "../results/read";
+import type { Sorting } from "../results/columns";
+import { type Level, placeOf } from "../results/levels";
+import { type TrialRef, trialOf } from "../results/read";
 import { FigurePanel, type View } from "./FigurePanel";
 import { Inspector } from "./Inspector";
 import { TrialTable } from "./TrialTable";
 
-/** What the reader chose to see of one study: what is drawn, and which trials are kept. */
+/** What the reader chose to see of one study: what is drawn, which trials are kept, and their order. */
 export interface Exploration extends Choice {
+  view: View;
   /** The axes of the lines, from left to right. */
   axes: string[];
   /** The quantity that shades the lines; none tells them apart by outcome. The marks have their own. */
   shade: string | null;
   filter: Filter;
+  sorting: Sorting;
 }
 
 interface Props {
-  results: Results;
+  level: Level;
   opening: number;
   theme: Theme;
+  /** The view chosen last, in which a study not seen before starts. */
   view: View;
   onView: (view: View) => void;
   selected: TrialRef | null;
   onSelect: (ref: TrialRef) => void;
+  onGo: (study: string, trial: number | null) => void;
   inspector: boolean;
   onInspector: () => void;
 }
 
-/** The figure, the selected trial and the table of one study, which agree on its trials. Nothing here
- * outlives the study: the next one starts whole. */
-export function Explorer(props: Props) {
-  const { results, opening, theme, view, onView, selected, onSelect } = props;
-  const { inspector, onInspector } = props;
+/** The levels of one file, one at a time, each as the reader left it. Nothing here outlives the file:
+ * the next one starts whole. */
+export function Explorer({ view, onView, ...props }: Props) {
+  const { results } = props.level;
+  const { id } = results;
   const quantities = useMemo(() => quantitiesOf(results), [results]);
-  const [chosen, setChosen] = useState<Exploration>(() => ({
+  const [explored, setExplored] = useState<ReadonlyMap<string, Exploration>>(() => new Map());
+  const chosen = explored.get(id) ?? {
     ...firstAxes(quantities),
     color: null,
+    view,
     axes: axesOf(quantities),
     shade: shadeOf(quantities),
     filter: EVERYTHING,
-  }));
-  const [hovered, setHovered] = useState<TrialRef | null>(null);
+    sorting: { key: "number", descending: false },
+  };
+  // kept from the start, so that no choice made at another level changes how this one was left
+  if (!explored.has(id)) setExplored(new Map(explored).set(id, chosen));
   const change = useCallback(
-    (part: Partial<Exploration>) => setChosen((before) => ({ ...before, ...part })),
-    [],
+    (part: Partial<Exploration>) => {
+      if (part.view) onView(part.view);
+      setExplored((before) => {
+        const own = before.get(id);
+        return own ? new Map(before).set(id, { ...own, ...part }) : before;
+      });
+    },
+    [id, onView],
   );
+  return <Trials key={id} {...props} quantities={quantities} chosen={chosen} onChange={change} />;
+}
+
+interface TrialsProps extends Omit<Props, "view" | "onView"> {
+  quantities: Quantity[];
+  chosen: Exploration;
+  onChange: (part: Partial<Exploration>) => void;
+}
+
+/** The figure, the selected trial and the table of one study, which agree on its trials. They are made
+ * anew for another one: what is pointed at, dragged or still to be drawn here never gets there. */
+function Trials(props: TrialsProps) {
+  const { level, opening, theme, quantities, chosen, onChange, selected, onSelect, onGo } = props;
+  const { inspector, onInspector } = props;
+  const { results } = level;
+  const [hovered, setHovered] = useState<TrialRef | null>(null);
   const { filter } = chosen;
   const kept = useMemo((): Kept | null => {
     const matching = matchingOf(results.trials, quantities, filter);
@@ -61,22 +93,30 @@ export function Explorer(props: Props) {
       <FigurePanel
         {...shared}
         kept={kept}
-        view={view}
-        onView={onView}
+        place={placeOf(level)}
         quantities={quantities}
         chosen={chosen}
-        onChange={change}
+        onChange={onChange}
         opening={opening}
         theme={theme}
       />
       <Inspector
-        results={results}
+        level={level}
         trial={trial}
         isExcluded={trial !== null && kept !== null && !kept.matching.has(trial.number)}
         isOpen={inspector}
         onToggle={onInspector}
+        onSelect={onSelect}
+        onGo={onGo}
       />
-      <TrialTable {...shared} kept={listed} />
+      <TrialTable
+        {...shared}
+        kept={listed}
+        above={level.above?.trial ?? null}
+        sorting={chosen.sorting}
+        onSort={(sorting) => onChange({ sorting })}
+        onGo={onGo}
+      />
     </>
   );
 }
