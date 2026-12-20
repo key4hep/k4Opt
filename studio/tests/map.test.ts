@@ -463,21 +463,24 @@ describe("a map with many parameters beside its geometry", () => {
 });
 
 describe("the wires of a value a pass takes", () => {
-  it("are traced as the value is: from the choice that gives it, into what it sets", () => {
-    const model = modelOf(nestedStudy);
-    const deck = layDeck(model, NO_FOLDS);
-    const value = thingsOf(model).get("0/value/size");
-    if (!value) throw new Error("no value");
-    const on = (way: "up" | "down" | "both") => {
-      const lit = traceOf(model, value, way);
-      return deck.wires
-        .filter((w) => w.pairs.some(([a, b]) => lit.has(a) && lit.has(b)))
-        .map((w) => w.key)
-        .filter((key) => key.includes("0/value/size"))
-        .sort();
-    };
-    expect(on("up")).toEqual(["v|0/value/size"]);
-    expect(on("down")).toEqual(["c|0/value/size"]);
-    expect(on("both")).toEqual(["c|0/value/size", "v|0/value/size"]);
-  });
+  it.each(["0/value/size", "0/value/threshold", "1/value/size"])(
+    "are traced as the value is: from the choice that gives it, into what it sets: %s",
+    (key) => {
+      const model = modelOf(nestedStudy);
+      const deck = layDeck(model, NO_FOLDS);
+      const value = thingsOf(model).get(key);
+      if (!value) throw new Error(`no ${key}`);
+      const on = (way: "up" | "down" | "both") => {
+        const lit = traceOf(model, value, way);
+        return deck.wires
+          .filter((w) => w.pairs.some(([a, b]) => lit.has(a) && lit.has(b)))
+          .map((w) => w.key)
+          .filter((wire) => wire.endsWith(`|${key}`))
+          .sort();
+      };
+      expect(on("up")).toEqual([`v|${key}`]);
+      expect(on("down")).toEqual([`c|${key}`]);
+      expect(on("both")).toEqual([`c|${key}`, `v|${key}`]);
+    },
+  );
 });

@@ -834,10 +834,7 @@ export function traceOf(
     if (way !== "up") {
       for (const edge of carried)
         for (const id of trace(model, [edge.target], "down")) found.add(id);
-      // through the choices that hand it on
-      for (const node of nodes.values())
-        if (node.chooses.includes(param.name) && carried.some((e) => e.source === node.id))
-          found.add(node.id);
+      // a parameter, through the choices that hand it on; a value, from its card on alone
       if (!thing.value)
         for (const node of nodes.values())
           if (node.chooses.includes(param.name)) found.add(node.id);
