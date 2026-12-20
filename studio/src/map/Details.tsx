@@ -10,6 +10,7 @@ import {
   linksOf,
   type Model,
   nameOf,
+  settingsOf,
   some,
   type Thing,
   traceOf,
@@ -118,6 +119,10 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       | Record<string, Record<string, unknown>>
       | undefined;
     const held = definitions?.[samples[0] ?? ""] ?? {};
+    const fired = samples.map((sample) => ({
+      label: strip.labels[strip.members.indexOf(sample)] ?? sample,
+      settings: (definitions?.[sample]?.generation ?? {}) as Record<string, unknown>,
+    }));
     if (many)
       rows.push([
         "Samples",
@@ -127,18 +132,35 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
           .join(", ") + (strip.unit ? ` ${strip.unit}` : ""),
       ]);
     else rows.push(["Name", samples[0] ?? ""], ["Title", shown(held.title)]);
-    const generation = held.generation as Record<string, unknown> | undefined;
-    if (generation && !many)
-      rows.push(["Particle", shown(generation.particle)], ["Energy", shown(generation.energy)]);
+    // what is fired, once where the samples agree, by sample where they do not
+    rows.push(...settingsOf(fired, shown));
     rows.push(["Stages", strip.stages.map((stage) => stage.title).join(", ")]);
     if (events !== null)
       plan.push(["Events", events.includes(" to ") ? `${events}, by sample` : events]);
   }
   if (node && (thing.kind === "stage" || thing.kind === "evaluator")) {
-    const defined = resolve({ problem: model.definition }, node.defined);
-    if (defined && typeof defined === "object" && !Array.isArray(defined))
-      for (const [name, value] of Object.entries(defined))
-        if (name !== "roles" && name !== "samples") rows.push([name, shown(value)]);
+    // a stage of several samples is defined in each: what they share once, the rest by sample
+    const [root, list, , ...rest] = node.defined;
+    const perSample = root === "problem" && list === "samples" && many;
+    const strip =
+      node.level === null
+        ? undefined
+        : model.passes
+            .find((p) => p.level === node.level)
+            ?.strips.find((s) => s.members.includes(samples[0] ?? ""));
+    const held = (perSample ? samples : [null]).map((sample) => {
+      const defined = resolve(
+        { problem: model.definition },
+        sample === null ? node.defined : ["problem", "samples", sample, ...rest],
+      );
+      return {
+        label: (sample !== null && strip?.labels[strip.members.indexOf(sample)]) || (sample ?? ""),
+        settings: (defined && typeof defined === "object" && !Array.isArray(defined)
+          ? defined
+          : {}) as Record<string, unknown>,
+      };
+    });
+    rows.push(...settingsOf(held, shown, ["roles", "samples"]));
     if (events !== null)
       plan.push(["Events", events.includes(" to ") ? `${events}, by sample` : events]);
     if (node.seed !== null && !many) plan.push(["Seed", node.seed]);

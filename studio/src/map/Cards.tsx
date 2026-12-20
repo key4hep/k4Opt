@@ -363,12 +363,21 @@ export function PipelineCard({ strip }: { strip: Strip }) {
             </div>
           )}
           <svg className="inner" width={g.w} height={g.h} aria-hidden="true">
-            {strip.stages.slice(1).map((stage, i) => (
-              <path
-                key={stage.key}
-                d={`M${g.tileX(strip.stages[i]?.title ?? "") + 148} ${g.top + g.body / 2}H${g.tileX(stage.title)}`}
-              />
-            ))}
+            {strip.stages.slice(1).map((stage, i) => {
+              // a stage joined to the one before it only where it reads it
+              const before = strip.stages[i];
+              const reads = model.map.edges.some(
+                (e) => e.kind === "reads" && e.source === before?.key && e.target === stage.key,
+              );
+              return (
+                reads && (
+                  <path
+                    key={stage.key}
+                    d={`M${g.tileX(before?.title ?? "") + 148} ${g.top + g.body / 2}H${g.tileX(stage.title)}`}
+                  />
+                )
+              );
+            })}
             {lastStage &&
               strip.evaluators.map((evaluator, i) => {
                 const from = strip.stages.find((s) => s.title === evaluator.reads) ?? lastStage;

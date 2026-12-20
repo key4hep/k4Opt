@@ -205,7 +205,8 @@ test("a sample's details are of the sample, not of its first task", async ({ pag
   if ((await toggle.textContent()) === "Open all") await toggle.click();
   await card(page, "0/strip/gamma").click();
   await expect(details(page).getByRole("heading", { name: "10 GeV γ" })).toBeVisible();
-  await expect(details(page)).toContainText("Particle");
+  const particle = details(page).locator("dl > div", { hasText: "particle" });
+  await expect(particle.locator("dd")).toHaveText("gamma");
   await expect(details(page)).toContainText("4 events");
   await expect(details(page)).not.toContainText("by sample");
   await expect(details(page)).not.toContainText("Runs");

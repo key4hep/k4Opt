@@ -338,9 +338,12 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
   const evaluator = (ids: string[]): Evaluator => {
     const [id = ""] = ids;
     const node = nodes.get(id) as MapNode;
+    // every input it reads, also one another path implies: that is drawn the shorter way, and
+    // read all the same
     const reads = edges.filter(
-      (e) => e.kind === "reads" && e.target === id && !e.implied && !e.source.endsWith("geometry"),
+      (e) => e.kind === "reads" && e.target === id && nodes.get(e.source)?.kind !== "geometry",
     );
+    const drawn = reads.filter((e) => !e.implied);
     return {
       key: id,
       ids,
@@ -348,7 +351,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       role: judged.has(id) ? "judged" : node.required ? "required" : "diagnostic",
       roles: [...new Set(reads.flatMap((e) => (e.role ? [e.role] : [])))],
       gathers: node.sample ? 0 : reads.length,
-      reads: node.sample ? (nodes.get(reads[0]?.source ?? "")?.name ?? null) : null,
+      reads: node.sample ? (nodes.get(drawn[0]?.source ?? "")?.name ?? null) : null,
       feeds: edges.some((e) => e.kind === "reads" && !e.implied && e.source === id),
       node,
     };
@@ -479,6 +482,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     const byEnergy =
       members.length > 1 &&
       isOneParticle &&
+      sameButEnergy(members.map(sampleOf)) &&
       energies.every((e) => e !== null && e.unit === energies[0]?.unit) &&
       new Set(energies.map((e) => e?.value)).size === members.length;
     const firstTitle = sampleOf(first).title;
@@ -1042,4 +1046,45 @@ export function bestOf(
       best = { number: trial.number, value: got.value, uncertainty: got.uncertainty };
   }
   return best;
+}
+
+/** `value` as text whose objects have their keys in order: two alike values read alike. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical((value as Fields)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Whether the samples `held` are defined alike but for their energy and title. */
+function sameButEnergy(held: Fields[]): boolean {
+  const rest = held.map((sample) => {
+    const { title: _, ...others } = sample;
+    const generation = { ...((others.generation as Fields | undefined) ?? {}) };
+    delete generation.energy;
+    return canonical({ ...others, generation });
+  });
+  return rest.every((each) => each === rest[0]);
+}
+
+/** The settings `held` of several samples, one row each: once where all agree, else each
+ * sample's beside its label (`FTFP_BERT (10 GeV); QGSP_BERT (50 GeV)`). */
+export function settingsOf(
+  held: { label: string; settings: Fields }[],
+  show: (value: unknown) => string,
+  skip: readonly string[] = [],
+): [string, string][] {
+  const keys = [...new Set(held.flatMap(({ settings }) => Object.keys(settings)))].filter(
+    (key) => !skip.includes(key),
+  );
+  return keys.map((key) => {
+    const values = held.map(({ label, settings }) => ({ label, value: settings[key] }));
+    const [first] = values;
+    if (values.every((v) => canonical(v.value) === canonical(first?.value)))
+      return [key, show(first?.value)];
+    return [key, values.map((v) => `${show(v.value) || "none"} (${v.label})`).join("; ")];
+  });
 }

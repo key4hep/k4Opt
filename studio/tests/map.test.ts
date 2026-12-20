@@ -10,6 +10,7 @@ import {
   type Model,
   mapOf,
   nameOf,
+  settingsOf,
   stepsOf,
   thingOf,
   thingsOf,
@@ -712,5 +713,65 @@ describe("a geometry set by a parameter fixed for the study", () => {
     const { geometry } = modelOf(data);
     expect([geometry.varies, geometry.fixed]).toEqual([[], ["ECal_cell_size"]]);
     expect(modelOf(grid).geometry.varies).toEqual(["ECal_cell_size"]);
+  });
+});
+
+describe("alike samples defined otherwise but for their energy", () => {
+  it("are not called by their energies alone, and their settings are told apart", () => {
+    const data = twin();
+    const gamma2 = data.study.problem.definition.samples.gamma2;
+    gamma2.title = "50 GeV γ, forward";
+    gamma2.generation.energy.value = 50;
+    gamma2.generation.direction.theta = [10, 20];
+    const [strip] = modelOf(data).passes.at(-1)?.strips ?? [];
+    expect(strip?.labels).toEqual(["10 GeV γ", "50 GeV γ, forward"]);
+
+    const energyOnly = twin();
+    energyOnly.study.problem.definition.samples.gamma2.generation.energy.value = 50;
+    const [scan] = modelOf(energyOnly).passes.at(-1)?.strips ?? [];
+    expect([scan?.labels, scan?.unit]).toEqual([["10", "50"], "GeV"]);
+
+    const show = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+    expect(
+      settingsOf(
+        [
+          { label: "10 GeV", settings: { executor: "ddsim", physics: "FTFP_BERT" } },
+          { label: "50 GeV", settings: { executor: "ddsim", physics: "QGSP_BERT" } },
+        ],
+        show,
+      ),
+    ).toEqual([
+      ["executor", "ddsim"],
+      ["physics", "FTFP_BERT (10 GeV); QGSP_BERT (50 GeV)"],
+    ]);
+  });
+});
+
+describe("an evaluator that combines others", () => {
+  it("counts every input it reads, also one another path implies", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.nodes.push({
+      id: "0/combined",
+      kind: "evaluator",
+      element: "evaluator:combined",
+      level: 0,
+      defined: ["problem", "evaluators", "test.trade_off"],
+      name: "combined",
+      fresh: 0,
+    });
+    data.map.edges.push(
+      {
+        kind: "reads",
+        source: "0/gamma/simulation",
+        target: "0/combined",
+        role: "raw",
+        implied: true,
+      },
+      { kind: "reads", source: "0/gamma/test.cell_count", target: "0/combined", role: "summary" },
+    );
+    const combined = modelOf(data)
+      .passes.at(-1)
+      ?.evaluators.find((e) => e.key === "0/combined");
+    expect([combined?.gathers, combined?.roles]).toEqual([2, ["raw", "summary"]]);
   });
 });
