@@ -15,7 +15,7 @@ import { Outcome } from "./Outcome";
 
 const ROLES = {
   searched: "searched by this study",
-  tuned: "tuned for each trial by a study of the level below",
+  tuned: "the best of what was tried for this trial",
   fixed: "the same for every trial of this study",
 };
 
@@ -65,10 +65,10 @@ export function Inspector(props: Props) {
   );
 }
 
-/** The way to the study that tuned `trial`, if it has one. */
+/** The way to the settings tried for `trial`, if there are any. */
 function Explore({ trial: { inner }, onGo }: { trial: Trial; onGo: Props["onGo"] }) {
   if (inner === null) return null;
-  const label = `Explore inner study · ${count(inner.trials.length, "trial")}`;
+  const label = `See the ${count(inner.trials.length, "setting")} tried`;
   return (
     <button
       type="button"
@@ -142,7 +142,7 @@ function Details(props: Pick<Props, "level" | "onSelect" | "onGo"> & { trial: Tr
       </Section>
 
       {tuned && (
-        <Section title="Inner study">
+        <Section title="Settings tried">
           <p className="note">{tuned}</p>
           <Searched trial={trial} isExact={isExact} />
           <Explore trial={trial} onGo={onGo} />
@@ -218,8 +218,8 @@ function Searched({ trial, isExact }: { trial: Trial; isExact: boolean }) {
       held && (
         <Row
           key={label}
-          name={`${called}, in the search`}
-          hint={`${label}, of trial ${found.number} of the inner study`}
+          name={`${called}, when chosen`}
+          hint={`${label}, of trial ${found.number} of the settings tried`}
           value={number(held.value, held.unit, held.uncertainty)}
         >
           {noteOf(held, isExact)}
@@ -255,7 +255,7 @@ function Role(props: Pick<Props, "level" | "onSelect"> & { trial: Trial; isExact
               <Row
                 key={label}
                 name={`${called}, measured again`}
-                hint={`${label}, of trial ${tuned.number} of the study above`}
+                hint={`${label}, of trial ${tuned.number}, which uses these settings`}
                 value={number(held.value, held.unit, held.uncertainty)}
               >
                 {noteOf(held, isExact)}

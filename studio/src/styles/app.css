@@ -304,7 +304,11 @@ main.study[data-inspector="false"] {
 .summary {
   color: var(--muted);
 }
-/* Where an inner study is in its study */
+/* What was tried for each trial; where the reader is among what was, in the same place */
+.intro {
+  margin-top: 8px;
+  line-height: 22px;
+}
 .crumbs {
   display: flex;
   flex-wrap: wrap;
@@ -976,6 +980,16 @@ tr:focus-visible {
   vertical-align: middle;
   gap: 6px;
   align-items: center;
+}
+.tried {
+  height: 24px;
+  margin-right: -8px;
+  padding: 0 4px 0 8px;
+  color: var(--accent);
+}
+.tried .icon {
+  width: 12px;
+  height: 12px;
 }
 .tag {
   display: inline-block;

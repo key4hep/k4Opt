@@ -1,7 +1,9 @@
 import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Kept } from "../figure/draw";
 import { type Column, columnsOf, type Sorting, sorted } from "../results/columns";
+import { count } from "../results/format";
 import type { Results, Trial, TrialRef } from "../results/read";
+import { Icon } from "./Icon";
 import { Outcome } from "./Outcome";
 
 interface Props {
@@ -16,6 +18,7 @@ interface Props {
   onSort: (sorting: Sorting) => void;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
+  onGo: (study: string, trial: number | null) => void;
 }
 
 /** So many trials are listed whole. Of more, only the rows in sight are drawn and some around them:
@@ -27,7 +30,8 @@ const AROUND = 25;
 /** The trials, sorted by any column: those kept first, the others faint below them, if at all. The
  * arrow keys move the selection. */
 export function TrialTable(props: Props) {
-  const { results, selected, hovered, kept, above, sorting, onSort, onSelect, onHover } = props;
+  const { results, selected, hovered, kept, above, sorting, onSort, onSelect, onHover, onGo } =
+    props;
   const columns = useMemo(() => columnsOf(results), [results]);
   const rows = useMemo(() => {
     const column = columns.find((each) => each.key === sorting.key);
@@ -58,7 +62,7 @@ export function TrialTable(props: Props) {
     [results, columns],
   );
   const used = above?.selected?.[1];
-  const tag = above && `used for trial ${above.number}`;
+  const tag = above && `best, used for trial ${above.number}`;
   const isDrawn = at >= from && at < from + drawn.length;
   // whether the row that is chosen next is to have the keyboard
   const follows = useRef(false);
@@ -161,6 +165,7 @@ export function TrialTable(props: Props) {
               excluded={kept !== null && !kept.matching.has(trial.number)}
               onSelect={onSelect}
               onHover={onHover}
+              onGo={onGo}
             />
           ))}
           {isPart && (
@@ -193,6 +198,32 @@ function contentOf(column: Column, trial: Trial, tag: string | null) {
       <Outcome trial={trial} />
       {tag && <span className="tag">{tag}</span>}
     </>
+  );
+}
+
+/** How many settings were tried for a trial, and the way to them. */
+function Tried(props: {
+  trial: Trial;
+  inner: Results;
+  reachable: boolean;
+  onOpen: (inner: Results) => void;
+}) {
+  const { trial, inner, reachable, onOpen } = props;
+  return (
+    <button
+      type="button"
+      className="button quiet tried"
+      tabIndex={reachable ? 0 : -1} // one row at a time, as the rows themselves
+      aria-label={`See the ${count(inner.trials.length, "setting")} tried for trial ${trial.number}`}
+      title="See them"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen(inner);
+      }}
+    >
+      {inner.trials.length}
+      <Icon name="next" />
+    </button>
   );
 }
 
@@ -238,12 +269,13 @@ interface RowProps {
   excluded: boolean;
   onSelect: (ref: TrialRef) => void;
   onHover: (ref: TrialRef | null) => void;
+  onGo: Props["onGo"];
 }
 
 // a selection changes two rows of any number of them: the others are not drawn again
 const TrialRow = memo(function TrialRow(props: RowProps) {
   const { study, trial, columns, selected, hovered, index, reachable, tag, excluded } = props;
-  const { onSelect, onHover } = props;
+  const { onSelect, onHover, onGo } = props;
   return (
     <tr
       data-trial={trial.number}
@@ -258,7 +290,19 @@ const TrialRow = memo(function TrialRow(props: RowProps) {
     >
       {columns.map((column) => (
         <td key={column.key} data-numeric={column.numeric}>
-          {contentOf(column, trial, tag)}
+          {column.key === "tried" && trial.inner ? (
+            <Tried
+              trial={trial}
+              inner={trial.inner}
+              reachable={reachable}
+              onOpen={(inner) => {
+                onSelect([study, trial.number]); // which is where the way back leads
+                onGo(inner.id, null);
+              }}
+            />
+          ) : (
+            contentOf(column, trial, tag)
+          )}
         </td>
       ))}
     </tr>

@@ -67,9 +67,10 @@ test.afterEach(() => expect(problems).toEqual([]));
 
 const row = (page: Page, trial: number) => page.locator(`tr[data-trial="${trial}"]`);
 const inspector = (page: Page) => page.getByRole("complementary", { name: "Selected trial" });
-const explore = (page: Page) => page.getByRole("button", { name: /^Explore inner study/ });
+const explore = (page: Page) =>
+  page.getByRole("complementary").getByRole("button", { name: /^See the \d+ settings? tried$/ });
 const crumbs = (page: Page) => page.getByRole("navigation", { name: "Levels of the study" });
-const up = (page: Page) => crumbs(page).getByRole("button", { name: "Up" });
+const up = (page: Page) => crumbs(page).getByRole("button", { name: /^Back to trial/ });
 const matches = (page: Page) => page.locator(".cuts > p");
 const points = (page: Page) =>
   page.locator(".plot .scatterlayer .trace:not(.traceselected, [class*='-room']) .point");
@@ -91,7 +92,7 @@ async function shows(page: Page, path: number[], trial: number) {
   if (path.length > 0)
     await expect(crumbs(page).getByRole("listitem")).toHaveText([
       "nested",
-      ...path.flatMap((number) => [`Trial ${number}`, "Inner study"]),
+      ...path.flatMap((number) => [`Trial ${number}`, "Settings tried"]),
     ]);
 }
 /** The address names the same. */
@@ -149,21 +150,21 @@ test("what the optimization selected stays so, and its two measurements apart", 
   await publish(page);
   await page.goto(address([], 0));
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([], 0));
-  await expect(measured(page, "Cells hit, in the search")).toHaveText(cellsHit([0], 1));
+  await expect(measured(page, "Cells hit, when chosen")).toHaveText(cellsHit([0], 1));
   await explore(page).click();
   const role = inspector(page).locator(".role");
-  await expect(role).toContainText("The optimization selected this trial for trial 0");
+  await expect(role).toContainText("Chosen as the best settings for trial 0");
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([0], 1));
   await expect(measured(page, "Cells hit, measured again")).toHaveText(cellsHit([], 0));
   await expect(row(page, 1)).toContainText("used for trial 0");
 
   await row(page, 0).click(); // looked at, not selected by the optimization
-  await expect(role).toContainText("selected trial 1 for trial 0, not this one");
+  await expect(role).toContainText("not used: trial 1 here was chosen as the best");
   await expect(row(page, 1)).toContainText("used for trial 0");
   await expect(row(page, 0)).not.toContainText("used for");
   await up(page).click();
   await shows(page, [], 0);
-  await expect(inspector(page)).toContainText("which selected its trial 1");
+  await expect(inspector(page)).toContainText("The best (trial 1 of them) is used here");
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([], 0));
 
   await explore(page).click(); // back to the one looked at last
@@ -322,7 +323,7 @@ test("a link to what is not there shows nothing in its place", async ({ page }) 
   await publish(page);
   const alert = page.getByRole("alert");
   await page.goto(address([1], 9));
-  await expect(alert).toContainText("the inner study of trial 1 has no trial 9");
+  await expect(alert).toContainText("the tuning of trial 1 has no trial 9");
   await expect(page.locator("tr[aria-selected=true]")).toHaveCount(0);
   await expect(crumbs(page)).toContainText("Trial 1");
   await row(page, 0).click();
@@ -470,7 +471,7 @@ test("the way in and out needs no mouse, no open details and no wide window", as
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(address([], 1));
-  await expect(explore(page)).toHaveText("Explore inner study · 2 trials");
+  await expect(explore(page)).toHaveText("See the 2 settings tried");
   await explore(page).click();
   await expect(crumbs(page)).toBeInViewport();
   await expect(crumbs(page)).toContainText("Barrel radius 300 mm");
@@ -493,11 +494,11 @@ test("a search that was interrupted or found nothing says so", async ({ page }) 
   second.inner.outcomes = {};
   await openFile(page, stopped);
   await row(page, 0).click();
-  await expect(inspector(page)).toContainText("No inner study is recorded for this trial.");
+  await expect(inspector(page)).toContainText("No settings are recorded as tried for this trial.");
   await expect(explore(page)).toHaveCount(0);
 
   await row(page, 1).click();
-  await expect(inspector(page)).toContainText("Being tuned by an inner study of 0 trials so far.");
+  await expect(inspector(page)).toContainText("0 settings tried so far.");
   await explore(page).click();
   await expect(inspector(page)).toContainText("No trial of this study is recorded yet.");
   await expect(matches(page)).toHaveText("All 0 trials");
@@ -505,12 +506,32 @@ test("a search that was interrupted or found nothing says so", async ({ page }) 
   await up(page).click();
 
   await row(page, 2).click(); // unscored
-  await expect(inspector(page)).toContainText("which found no feasible one");
+  await expect(inspector(page)).toContainText("none of them feasible");
   await explore(page).click();
-  await expect(inspector(page).locator(".role")).toContainText("none is feasible");
+  await expect(inspector(page).locator(".role")).toContainText("None of its settings is feasible");
   await explore(page).click();
   await shows(page, [2, 0], 0);
   await expect(inspector(page)).toContainText("violated");
+});
+
+test("the settings tried are a click away in the table, for any trial", async ({ page }) => {
+  await publish(page);
+  await page.goto(address([], 1));
+  await expect(
+    page.getByText(/^For each trial, several settings of Cluster size and Hit threshold/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "See the 2 settings tried for trial 0" }).click();
+  await shows(page, [0], 1);
+  await expect(page.getByText(/^For each trial, several settings/)).toHaveCount(0);
+  await page.goBack(); // to the trial they were tried for, not the one selected before
+  await shows(page, [], 0);
+  await isAt(page, [], 0);
+
+  await page.locator(".chooser").click(); // of a study that tunes nothing, none of it is said
+  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("quickstart");
+  await expect(page.locator("tr[data-trial]")).toHaveCount(2);
+  await expect(page.getByText(/settings/i)).toHaveCount(0);
 });
 
 test("an image of an inner study says which one it is", async ({ page }) => {

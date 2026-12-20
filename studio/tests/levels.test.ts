@@ -4,6 +4,7 @@ import { hasLines } from "../src/figure/parallel";
 import {
   firstOf,
   givenTo,
+  introOf,
   type Level,
   levelsOf,
   nameOf,
@@ -13,6 +14,7 @@ import {
 } from "../src/results/levels";
 import { readResults, type Trial, trialOf } from "../src/results/read";
 import nested from "./fixtures/nested.json";
+import synthetic from "./fixtures/synthetic.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of an export
 type Any = any;
@@ -63,7 +65,7 @@ describe("the studies of a file", () => {
     const level = at(shuffled, 1, 0);
     expect(wayTo(level).map((l) => l.above?.trial.number)).toEqual([undefined, 1, 0]);
     expect(wayTo(level)[0]?.results.id).toBe(nested.study.id);
-    expect(nameOf(level)).toBe("the inner study of trial 1 › 0");
+    expect(nameOf(level)).toBe("the tuning of trial 1 › 0");
   });
 
   it("are told apart by the values the levels above gave them", () => {
@@ -76,7 +78,7 @@ describe("the studies of a file", () => {
     ]);
     expect(placeOf(at(levels))).toBeNull();
     expect(placeOf(at(levels, 1, 0))).toBe(
-      "Inner study of trial 1 › 0 of nested: Barrel radius 300 mm, Hit threshold 0.5",
+      "Settings tried for trial 1 › 0 of nested: Barrel radius 300 mm, Hit threshold 0.5",
     );
   });
 
@@ -114,6 +116,25 @@ describe("the studies of a file", () => {
   });
 });
 
+describe("what is said of a study to a reader who knows nothing of its levels", () => {
+  it("names what was tried for each trial, as its record calls it", () => {
+    const levels = read();
+    expect(introOf(at(levels))).toBe(
+      "For each trial, several settings of Cluster size and Hit threshold were tried, and the best is used.",
+    );
+    expect([introOf(at(levels, 0)), introOf(at(levels, 0, 0))]).toEqual([null, null]);
+  });
+  it("counts the parameters where there are many, and is nothing where none is tuned", () => {
+    const many = read((data) => {
+      const { parameters } = data.study.problem.definition;
+      for (const name of ["p1", "p2", "p3"]) parameters[name] = { type: "continuous" };
+    });
+    expect(introOf(at(many))).toContain("several settings of 5 parameters were tried");
+    const plain = levelsOf(readResults(synthetic));
+    expect([...plain.values()].map(introOf)).toEqual([null]);
+  });
+});
+
 describe("the trial shown first", () => {
   it("is the one the optimization selected, not the first on the front", () => {
     const levels = read((data) => {
@@ -142,22 +163,22 @@ describe("what a trial is to the one above", () => {
   it("is what the record says, whichever trial is looked at", () => {
     expect(role([], 0)).toBeNull();
     expect(role([0], 1)).toBe(
-      "The optimization selected this trial for trial 0 of the study above. It was then measured again there, so the two measurements can differ.",
+      "Chosen as the best settings for trial 0, and used there. They were measured again there, so the two measurements can differ.",
     );
-    expect(role([0], 0)).toBe("The optimization selected trial 1 for trial 0, not this one.");
+    expect(role([0], 0)).toBe(
+      "Tried for trial 0, but not used: trial 1 here was chosen as the best.",
+    );
     expect(role([2], 0)).toBe(
-      "The optimization selected no trial here for trial 2: none is feasible.",
+      "Tried for trial 2. None of its settings is feasible, so none is used.",
     );
   });
   it("says how far an interrupted search got", () => {
     const stop = (change: object) => (data: Any) => Object.assign(data.trials[0], change);
-    expect(role([0], 0, stop({ ...interrupted, selected: null }))).toMatch(
-      /has not selected .* yet/,
-    );
-    expect(role([0], 1, stop(interrupted))).toMatch(/still to be measured again there\.$/);
-    expect(role([0], 1, stop({ ...interrupted, outcome: "error" }))).toMatch(/was not measured/);
+    expect(role([0], 0, stop({ ...interrupted, selected: null }))).toMatch(/is not chosen yet\.$/);
+    expect(role([0], 1, stop(interrupted))).toMatch(/still to be measured again\.$/);
+    expect(role([0], 1, stop({ ...interrupted, outcome: "error" }))).toMatch(/were not measured/);
     const failed = { outcome: "failed", assessment: null };
-    expect(role([0], 1, stop(failed))).toMatch(/Measuring it again there ended as failed\.$/);
+    expect(role([0], 1, stop(failed))).toMatch(/Measuring them again ended as failed\.$/);
   });
   it("leaves the two measurements of one configuration apart", () => {
     const level = at(read(), 0);

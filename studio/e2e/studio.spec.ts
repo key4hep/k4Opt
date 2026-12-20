@@ -409,6 +409,7 @@ test("a file of one's own is drawn and shown like any other", async ({ page }) =
 test("a file that cannot be opened says why and leaves the open study alone", async ({ page }) => {
   const alert = page.getByRole("alert");
   await open(page, SYNTHETIC);
+  await shows(page, "synthetic", 0); // the next one is chosen where this one is shown
   await open(page, json("cut.json", '{"format": "k4opt.study'));
   await expect(alert).toContainText("not JSON, or is cut short");
   await open(page, json("other.json", { format: "k4opt.study-results/2" }));

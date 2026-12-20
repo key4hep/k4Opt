@@ -115,6 +115,7 @@ function Trials(props: TrialsProps) {
         above={level.above?.trial ?? null}
         sorting={chosen.sorting}
         onSort={(sorting) => onChange({ sorting })}
+        onGo={onGo}
       />
     </>
   );

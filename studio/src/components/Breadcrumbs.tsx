@@ -20,16 +20,16 @@ export function Breadcrumbs({ level, onGo }: Props) {
       <button
         type="button"
         className="button small"
-        title={`Back to trial ${trial.number}, which this study tunes`}
+        title="Back to the trial these settings were tried for"
         onClick={() => onGo(parent.results.id, trial.number)}
       >
         <Icon name="leave" />
-        Up
+        Back to trial {trial.number}
       </button>
       <ol>
         {way.map(({ results, above }, depth) => {
           const below = way[depth + 1]?.above?.trial;
-          const name = above === null ? shortName(results) : "Inner study";
+          const name = above === null ? shortName(results) : "Settings tried";
           if (below === undefined)
             return (
               <li key={results.id}>
@@ -55,7 +55,7 @@ export function Breadcrumbs({ level, onGo }: Props) {
       </ol>
       {given.length > 0 && (
         <p>
-          with{" "}
+          for{" "}
           {given.map((p, index) => (
             <span key={p.name} title={`${p.name} = ${exact(p.held ?? "")}, for every trial here`}>
               {index > 0 && ", "}

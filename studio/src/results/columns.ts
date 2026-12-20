@@ -40,6 +40,19 @@ export function columnsOf(results: Results): Column[] {
       value: (trial) => (trial.pareto ? "Pareto front" : trial.outcome),
       text: (trial) => (trial.pareto ? "Pareto front" : trial.outcome),
     },
+    ...(results.scope.isNested
+      ? [
+          {
+            key: "tried",
+            heading: "Settings tried",
+            unit: null,
+            source: "for each trial, of which the best is used",
+            numeric: true,
+            value: (trial: Trial) => trial.inner?.trials.length ?? null,
+            text: (trial: Trial) => String(trial.inner?.trials.length ?? "—"),
+          },
+        ]
+      : []),
     ...results.parameters.map((p): Column => {
       const held = (trial: Trial) => trial.candidate.get(p.name) ?? null;
       return {

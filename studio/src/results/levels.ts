@@ -61,9 +61,7 @@ export function wayTo(level: Level): Level[] {
 
 /** What a message calls `level`: by the trials that lead to it, from the top. */
 export function nameOf({ results, above }: Level): string {
-  return above === null
-    ? "the study"
-    : `the inner study of trial ${results.scope.path.join(" › ")}`;
+  return above === null ? "the study" : `the tuning of trial ${results.scope.path.join(" › ")}`;
 }
 
 /** The trial to show first: the one the optimization selected, if it has. Otherwise only a place to
@@ -88,51 +86,60 @@ export function placeOf(level: Level): string | null {
   const [top] = wayTo(level);
   if (level.above === null || top === undefined) return null;
   const given = givenTo(level).map((p) => `${p.called} ${parameterText(p, p.held ?? "")}`);
-  const name = `Inner study of trial ${level.results.scope.path.join(" › ")} of ${shortName(top.results)}`;
+  const name = `Settings tried for trial ${level.results.scope.path.join(" › ")} of ${shortName(top.results)}`;
   return given.length > 0 ? `${name}: ${given.join(", ")}` : name;
 }
 
-/** How far the tuning of `trial`, one of `results`, by its study of the level below got, in words; none
- * where there is no such level. A trial without a selected one may just not be there yet. */
-export function tuning(results: Results, trial: Trial): string | null {
-  if (!results.scope.isNested) return null;
-  if (trial.inner === null) return "No inner study is recorded for this trial.";
-  const study = `an inner study of ${count(trial.inner.trials.length, "trial")}`;
-  if (trial.outcome === "unscored") return `Tuned by ${study}, which found no feasible one.`;
-  if (trial.selected === null)
-    return trial.outcome === "running"
-      ? `Being tuned by ${study} so far.`
-      : `Tuned by ${study}, of which none was selected.`;
-  const chosen = `Tuned by ${study}, which selected its trial ${trial.selected[1]}.`;
-  if (trial.record === null)
-    return trial.outcome === "running"
-      ? `${chosen} Its values are still to be measured again for this trial.`
-      : `${chosen} This trial has no measurement of its own.`;
-  return trial.objectives.size > 0
-    ? `${chosen} The values above were measured again for this trial, so they can differ from those of the search.`
-    : `${chosen} Measuring them again ended as ${trial.outcome}.`;
+/** What was tried anew for each trial of a top study, in words anyone may read who knows nothing of its
+ * levels; none of a study that has none. */
+export function introOf({ results, above }: Level): string | null {
+  if (above !== null || !results.scope.isNested) return null;
+  const tuned = results.parameters.filter((p) => p.role === "tuned").map((p) => p.called);
+  const named = tuned.length > 3 ? `${tuned.length} parameters` : tuned.join(" and ");
+  return `For each trial, several settings of ${named} were tried, and the best is used.`;
 }
 
-/** What the optimization made of `trial`, one of `level`, for the trial above that the level tunes;
- * none at the top, whose trials stand for themselves. */
+/** What was tried for `trial`, one of `results`, and what came of it; none where nothing is tuned for
+ * each trial. A trial for which no best is chosen may just not be there yet. */
+export function tuning(results: Results, trial: Trial): string | null {
+  if (!results.scope.isNested) return null;
+  if (trial.inner === null) return "No settings are recorded as tried for this trial.";
+  const tried = `${count(trial.inner.trials.length, "setting")} tried`;
+  if (trial.outcome === "unscored") return `${tried}, none of them feasible.`;
+  if (trial.selected === null)
+    return trial.outcome === "running"
+      ? `${tried} so far. The best is not chosen yet.`
+      : `${tried}. None was chosen.`;
+  const chosen = `${tried}. The best (trial ${trial.selected[1]} of them) is used here.`;
+  if (trial.record === null)
+    return trial.outcome === "running"
+      ? `${chosen} It is still to be measured again.`
+      : `${chosen} It was not measured again.`;
+  return trial.objectives.size > 0
+    ? `${chosen} It was then measured again, so the result above can differ from the one it was chosen by.`
+    : `${chosen} Measuring it again ended as ${trial.outcome}.`;
+}
+
+/** What became of `trial`, one of the settings tried for the trial above; none at the top, whose trials
+ * stand for themselves. */
 export function roleOf({ above }: Level, trial: Trial): string | null {
   if (above === null) return null;
   const tuned = above.trial;
-  const name = `trial ${tuned.number}`;
+  const name = `trial ${[...above.level.results.scope.path, tuned.number].join(" › ")}`;
   if (tuned.selected === null)
     return tuned.outcome === "unscored"
-      ? `The optimization selected no trial here for ${name}: none is feasible.`
+      ? `Tried for ${name}. None of its settings is feasible, so none is used.`
       : tuned.outcome === "running"
-        ? `The optimization has not selected a trial here for ${name} yet.`
-        : `The optimization selected no trial here for ${name}.`;
+        ? `Tried for ${name}. The best of its settings is not chosen yet.`
+        : `Tried for ${name}. None of its settings was chosen.`;
   if (tuned.selected[1] !== trial.number)
-    return `The optimization selected trial ${tuned.selected[1]} for ${name}, not this one.`;
-  const chosen = `The optimization selected this trial for ${name} of the study above.`;
+    return `Tried for ${name}, but not used: trial ${tuned.selected[1]} here was chosen as the best.`;
+  const chosen = `Chosen as the best settings for ${name}, and used there.`;
   if (tuned.record === null)
     return tuned.outcome === "running"
-      ? `${chosen} It is still to be measured again there.`
-      : `${chosen} It was not measured again there.`;
+      ? `${chosen} They are still to be measured again.`
+      : `${chosen} They were not measured again.`;
   return tuned.objectives.size > 0
-    ? `${chosen} It was then measured again there, so the two measurements can differ.`
-    : `${chosen} Measuring it again there ended as ${tuned.outcome}.`;
+    ? `${chosen} They were measured again there, so the two measurements can differ.`
+    : `${chosen} Measuring them again ended as ${tuned.outcome}.`;
 }

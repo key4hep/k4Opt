@@ -322,32 +322,32 @@ describe("a nested study", () => {
     [
       "still tuned",
       { ...unrecorded, outcome: "running", selected: null },
-      "Being tuned by an inner study of 2 trials so far.",
+      "2 settings tried so far. The best is not chosen yet.",
     ],
     [
       "without a feasible inner trial",
       { ...unrecorded, outcome: "unscored", selected: null },
-      "Tuned by an inner study of 2 trials, which found no feasible one.",
+      "2 settings tried, none of them feasible.",
     ],
     [
       "selected, not yet evaluated",
       { ...unrecorded, outcome: "running" },
-      "Tuned by an inner study of 2 trials, which selected its trial 0. Its values are still to be measured again for this trial.",
+      "2 settings tried. The best (trial 0 of them) is used here. It is still to be measured again.",
     ],
     [
       "selected and evaluated again",
       {},
-      "Tuned by an inner study of 2 trials, which selected its trial 0. The values above were measured again for this trial, so they can differ from those of the search.",
+      "2 settings tried. The best (trial 0 of them) is used here. It was then measured again, so the result above can differ from the one it was chosen by.",
     ],
     [
       "stopped by an error before a selection",
       { ...unrecorded, outcome: "error", selected: null },
-      "Tuned by an inner study of 2 trials, of which none was selected.",
+      "2 settings tried. None was chosen.",
     ],
     [
       "without an inner study, which an interruption may leave",
       { ...unrecorded, outcome: "running", inner: null, selected: null },
-      "No inner study is recorded for this trial.",
+      "No settings are recorded as tried for this trial.",
     ],
   ])("says how far a trial got: %s", (_, change, words) => expect(told(change)).toBe(words));
 
