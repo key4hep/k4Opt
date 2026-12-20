@@ -137,9 +137,6 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install Graphviz, which lays out the graph of a study's tasks
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends graphviz
-
       - name: Install Plotly, k4opt and the test tools
         run: |
           python -m pip install -r studio/requirements.txt

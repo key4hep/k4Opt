@@ -45,6 +45,24 @@ files nor the Key4hep stack. `StudyResults.to_dict()` is the JSON export.
 `trade_offs(study, reference, rules)` compares every trial with the trial numbered `reference`
 under rules you state (`Rule`).
 
+## What a study runs
+
+`study_map` says what a study runs at each of its levels, before anything runs: one node for each
+task at each level (named as the trials' records name it), the parameters, what judges the top
+level and, for each level below, the choice that keeps its best trial. Edges say what reads what,
+what sets what and what is measured by what.
+
+```python
+from k4opt.optimization import load_study, planned_runs, study_map
+
+map_ = study_map(load_study("studies/cld-pi0-nested.yaml"))
+map_.node("1/pi0_50gev/simulation").fresh  # 0: one simulation for each cell size
+planned_runs(map_)  # how often each task runs at most, if every stage succeeds
+map_.to_dict()  # plain JSON
+```
+
+`k4opt explain` prints the same map in the terminal.
+
 ## Figures
 
 Plotly figures (`pip install plotly` in the environment), from results alone:
@@ -64,7 +82,6 @@ figure.write_html("trials.html")
 | `parallel_figure` | Parameters and objectives of every trial as parallel coordinates. |
 | `slice_figure` | One objective against each parameter. |
 | `rank_figure`, `edf_figure` | Parameter importance by rank; the distribution of objective values. |
-| `pipeline_figure` | A problem's stages and evaluators as a graph (needs Graphviz). |
 
 In `trials_figure`, `history_figure`, `slice_figure` and `rank_figure`, the `customdata` of a trial's
 point is `[study_id, number]`: the `id` of the results drawn and the trial's number there. After a

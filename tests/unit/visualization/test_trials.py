@@ -398,27 +398,6 @@ def test_the_analysis_of_a_study_of_a_level_below_is_over_what_it_searches(
         rank_figure(inner)
 
 
-def test_the_model_of_a_study_of_a_level_below_is_what_that_level_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from k4opt.optimization import load_results
-    from k4opt.visualization import task_graph
-    from tests.support.studies import nested_study
-
-    top = load_results(nested_study(tmp_path / "s", monkeypatch))
-    inner = top.trial(0).inner
-    assert inner is not None
-    graph = {node.id: node for node in task_graph(inner, stack=False).nodes}
-    measured = [id for id in graph if id.startswith(("objective:", "constraint:"))]
-    assert measured == ["objective:test.candidate_check/analysis/seen"]
-    # what only the level above reads is not run at this level
-    assert "gamma/test.cell_count" not in graph and "gamma/simulation" not in graph
-    radius = top.trial(0).candidate["radius"]
-    assert graph["parameter:radius"].details == (f"fixed: {radius:.4g}",)  # no unit
-    whole = {node.id for node in task_graph(top, stack=False).nodes}
-    assert {"gamma/test.cell_count", "gamma/simulation"} <= whole
-
-
 def bars(trace: Any, axis: str) -> list[float | None] | None:
     """The lengths of the error bars of ``trace`` along ``axis`` (``x`` or ``y``), ``None`` if it
     draws none."""

@@ -2,7 +2,7 @@
 
 ``k4opt explain`` prints it, and ``k4opt optimize`` when a new study starts. It follows from the
 study alone (:class:`~k4opt.optimization._spec.StudySpec`) and draws what the figures draw
-(:func:`~k4opt.optimization.graph.study_graph`), top to bottom::
+(:func:`~k4opt.optimization.studymap.study_map`), top to bottom::
 
     cld-pi0-nested · problem cld-pi0 ─────────────────────────────────────────────
 
@@ -32,9 +32,10 @@ study alone (:class:`~k4opt.optimization._spec.StudySpec`) and draws what the fi
     simulation 16× (3,200 events) · reconstruction 48× · pi0 48× · readout 8×
 
 Where the terminal is too narrow for a column of what changes a task, it says so under the task.
-How many times each task runs at most is :func:`level_costs`. The evaluation seed (the study's
-``seed``, from which every stage's derives) and a strategy's seed are two: one says which events,
-the other which candidates are proposed. Everything is called as the problem titles it
+How many times each task runs at most is :func:`level_costs`, of the study's map. Samples
+alike (:attr:`~k4opt.optimization.studymap.StudyMap.alike`) are one line. The evaluation seed
+(the study's ``seed``, from which every stage's derives) and a strategy's seed are two: one says
+which events, the other which candidates are proposed. Everything is called as the problem titles it
 (:func:`~k4opt.problem.names`); what the problem says is printed as text, never as markup or
 escape sequences (:func:`~k4opt.terminal.printable`).
 """
@@ -45,7 +46,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from math import prod
+from pathlib import PurePosixPath
 from typing import Any, TextIO
 
 from rich.console import Console, Group, RenderableType
@@ -54,12 +55,14 @@ from rich.table import Table
 from rich.text import Text
 from rich.tree import Tree
 
+from k4opt.frozen import Json
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._spec import GRID, StrategySpec, StudySpec
-from k4opt.optimization.graph import GraphNode, TaskGraph, _bounds, _number, study_graph
-from k4opt.problem.models import Parameter, ProblemSpec
+from k4opt.optimization.studymap import MapNode, StudyMap, planned_runs, study_map
+from k4opt.problem.models import Constraint, Objective, Parameter, ProblemSpec, Stage
 from k4opt.problem.names import Names, names
 from k4opt.problem.plan import Kind, TaskId, judged_plan
+from k4opt.problem.stages import executors
 from k4opt.problem.statistics import Statistics, counted, described_events
 from k4opt.terminal import printable, width
 
@@ -70,6 +73,7 @@ GUIDE = 4  # columns a level of a tree takes (``├── ``)
 _GAP = 3  # columns between two columns of the parameters
 _NARROWEST_VALUE = 16  # columns of what a parameter takes, at least, to be shown beside its name
 LONGEST_DETAIL = 30  # columns of how a task is made, at most: the rest is cut short
+_LONGEST = 32  # characters of an option's value told apart in a sample's line
 _EVENTS = re.compile(r" · \d+ events$")
 
 
@@ -89,34 +93,18 @@ def _trials(count: int) -> str:
 def level_costs(study: StudySpec, trials: int) -> dict[TaskId, int]:
     """How many times each task of the study's problem that does work runs at most, if every
     stage succeeds, in a run of ``trials`` trials at the top: its stages that run and its
-    evaluations, in plan order, each counted over all the levels of the tree of studies.
-
-    A candidate of a level is evaluated once for each trial of that level, in all the studies of
-    that level. An evaluation runs each time. A stage is reused otherwise (its signature), so it
-    runs once for each trial down to the deepest level whose parameters reach it, the budgets of
-    the levels above that one included, since each of their studies proposes values of its own;
-    the levels below share it, and without any parameter that reaches it it runs once. The levels
-    do not share a stage, each evaluating on events of its own. A stage that fails is tried again
-    by the next candidate that needs it, which this does not count."""
-    searched = [set(study.parameters_of(level)) for level in range(study.depth + 1)]
-    budgets = [trials, *(_runs(study, level) for level in range(1, study.depth + 1))]
+    evaluations, the top level's first, in plan order, each counted over all the levels of the
+    tree of studies (:func:`~k4opt.optimization.studymap.planned_runs`). The geometry, built for
+    every candidate, is not counted. A stage that fails is tried again by the next candidate that
+    needs it, which this does not count."""
+    map_ = study_map(study, trials)
     costs: Counter[TaskId] = Counter()
-    for level in range(study.depth + 1):
-        for task in judged_plan(study.problem, study.judging(level)).tasks:
-            if task.id.kind is Kind.GEOMETRY or task.directory is None:
-                continue
-            reach = [depth for depth, own in enumerate(searched) if own & set(task.varies)]
-            deepest = level if task.id.kind is Kind.EVALUATOR else max(reach, default=-1)
-            costs[task.id] += prod(budgets[: min(deepest, level) + 1])
+    for id, count in planned_runs(map_).items():
+        node = map_.node(id)
+        if node.kind != "geometry":
+            assert node.name is not None  # a task's
+            costs[TaskId(Kind(node.kind), node.name, node.sample)] += count
     return dict(costs)
-
-
-def _runs(study: StudySpec, level: int) -> int:
-    """How many trials each study of ``level``, below the top, runs at most: its budget, of a
-    grid no more than its points."""
-    budget = study.budget(level) or 0
-    points = study.points(level) if study.levels[level].strategy.kind == GRID else None
-    return budget if points is None else min(budget, points)
 
 
 def _strategy(strategy: StrategySpec) -> str:
@@ -313,24 +301,24 @@ def _problem_value(parameter: Parameter) -> Text:
 
 
 def _parameters(
-    spec: ProblemSpec, graph: TaskGraph, called: Names, values: Mapping[str, Text], room: int
+    spec: ProblemSpec, picture: _Picture, called: Names, values: Mapping[str, Text], room: int
 ) -> RenderableType:
     """Each parameter, what it takes and what it sets, in problem order: what it sets beside it,
     or on a line of its own under it if the ``room`` (columns) has none for it beside; if a name
     leaves no room for what it takes either, both under the name."""
-    titles = {node.id: node.title for node in graph.nodes}
-    boxes = len(graph.samples)
     rows = []
     for parameter in spec.parameters:
         sets = []
-        for edge in graph.edges:
-            if edge.kind != "sets" or edge.source != f"parameter:{parameter.name}":
+        for edge in picture.map.edges:
+            if edge.kind != "sets" or edge.parameter != parameter.name:
                 continue
-            target = graph.node(edge.target)
-            where = titles[edge.target]
-            if target.sample is not None and boxes > 1:
-                where += f" ({graph.samples[target.sample].title})"
-            sets.append(f"{where} {_option(edge.label)}" if edge.label else where)
+            target = picture.map.node(edge.target)
+            if target.level != 0:
+                continue
+            where = _called(target)
+            if target.sample is not None and len(picture.boxes) > 1:
+                where += f" ({picture.boxes[picture.box_of[target.sample]].title})"
+            sets.append(f"{where} {_option(edge.what)}" if edge.what else where)
         said = _text(("→ " + ", ".join(dict.fromkeys(sets)), QUIET)) if sets else Text()
         rows.append(
             (_text((called.parameter(parameter.name), PARAMETER)), values[parameter.name], said)
@@ -374,6 +362,249 @@ def _option(name: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class _Box:
+    """A sample, or samples alike drawn as one (a stack), under its ``title`` and ``lines``: a
+    sample's properties; of a stack, its samples by name and what tells them apart."""
+
+    title: str
+    lines: tuple[str, ...]
+    members: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Measure:
+    """An objective or a limit, under the evaluation that measures it."""
+
+    label: str
+    kind: str
+    title: str
+    said: str  # its direction, or its bounds
+    stack: int  # of how many samples it is one, 0 for no stack
+
+
+@dataclass(frozen=True, slots=True)
+class _Step:
+    """A task of each candidate, at the top level: of a stack, the task of its first sample,
+    standing for that of each; what it ``measures`` below it."""
+
+    label: str
+    kind: str
+    title: str
+    made: str
+    required: bool
+    box: str | None
+    stack: int
+    measures: tuple[_Measure, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Picture:
+    """What the picture of each candidate shows: the boxes of the samples by key (a sample's name,
+    a stack's that of its first), the box of each sample, the steps in order, and the map."""
+
+    boxes: Mapping[str, _Box]
+    box_of: Mapping[str, str]
+    steps: tuple[_Step, ...]
+    map: StudyMap
+
+
+def _picture(study: StudySpec, called: Names, *, every_level: bool = False) -> _Picture:
+    """What each candidate of ``study`` runs at its top level, samples alike stacked; with
+    ``every_level``, a task any level requires is required, and the objective of each level
+    below is drawn under the evaluation that measures it."""
+    spec = study.problem
+    map_ = study_map(study)
+    top = [node for node in map_.at(0) if node.kind in ("geometry", "stage", "evaluator")]
+    required = (
+        {node.id.partition("/")[2] for node in map_.nodes if node.required} if every_level else None
+    )
+    with_tasks = [name for name in spec.samples if any(node.sample == name for node in top)]
+    box_of = {name: name for name in with_tasks}
+    for group in map_.alike:
+        for member in group:
+            box_of[member] = group[0]
+    boxes: dict[str, _Box] = {}
+    for name in with_tasks:
+        key = box_of[name]
+        if key in boxes:
+            continue
+        members = tuple(m for m in with_tasks if box_of[m] == key)
+        if len(members) == 1:
+            lines = tuple(f"{k}: {_shown(v)}" for k, v in spec.samples[name].properties.items())
+            boxes[key] = _Box(called.sample(name), lines, members)
+        else:
+            names = _names([called.sample(m) for m in members])
+            boxes[key] = _Box(
+                f"{len(members)} samples", (names, *_differences(spec, top, members)), members
+            )
+    measured: list[Objective | Constraint] = []
+    criteria = study.criteria(0)
+    if criteria is not None:
+        measured += [*criteria.objectives, *criteria.constraints]
+    for at in range(1, study.depth + 1) if every_level else ():
+        objective = study.levels[at].objective
+        # unless drawn already: a constraint on its metric, of the same label, is another
+        if objective is not None and all(
+            not isinstance(item, Objective) or objective.label != item.label for item in measured
+        ):
+            measured.append(objective)
+    # in its sample's box a measurement is called by its title or metric alone, the box saying
+    # the sample, unless another of its kind in that box is called alike
+    alike = Counter((type(item), item.sample, item.title or item.metric) for item in measured)
+    under: dict[str, list[_Measure]] = {}
+    for item in measured:
+        if item.sample is not None and box_of.get(item.sample, item.sample) != item.sample:
+            continue  # one of a stack but its first: drawn as that one
+        metric = f"{item.evaluator}/{item.stage}/{item.metric}"
+        shown = (
+            metric
+            if alike[type(item), item.sample, item.title or item.metric] > 1
+            else item.title or item.metric
+        )
+        stack = (
+            len(boxes[item.sample].members)
+            if item.sample in boxes and len(boxes[item.sample].members) > 1
+            else 0
+        )
+        said = (
+            ("▲ " if item.direction == "maximize" else "▼ ") + item.direction
+            if isinstance(item, Objective)
+            else _bounds(item)
+        )
+        kind = "objective" if isinstance(item, Objective) else "constraint"
+        under.setdefault(TaskId(Kind.EVALUATOR, item.evaluator, item.sample).label, []).append(
+            _Measure(item.label, kind, shown, said, stack)
+        )
+    steps = []
+    for node in top:
+        label = node.id.partition("/")[2]
+        if node.sample is not None and box_of[node.sample] != node.sample:
+            continue  # one of a stack but its first
+        box = None if node.sample is None else box_of[node.sample]
+        many = 0 if box is None else len(boxes[box].members)
+        steps.append(
+            _Step(
+                label,
+                node.kind,
+                _called(node),
+                _made(spec, node),
+                node.required if required is None else label in required,
+                box,
+                many if many > 1 else 0,
+                tuple(under.get(label, ())),
+            )
+        )
+    return _Picture(boxes, box_of, tuple(steps), map_)
+
+
+def _called(node: MapNode) -> str:
+    """What a task is called in the picture: ``geometry``, its stage type, its binding."""
+    return "geometry" if node.kind == "geometry" else str(node.name)
+
+
+def _made(spec: ProblemSpec, node: MapNode) -> str:
+    """How a task is made: the geometry's file, a stage's executor (``gun, run by ddsim``) or file,
+    an evaluator's implementation, if the study knows it."""
+    if node.kind == "geometry":
+        return PurePosixPath(spec.geometry).name
+    if node.kind == "evaluator":
+        entry = next(e for e in spec.evaluators if e.binding == node.name)
+        return "" if entry.implementation is None else entry.implementation.rpartition("/")[2]
+    assert node.sample is not None  # a stage
+    assert node.name is not None
+    stage = spec.samples[node.sample].stages[node.name]
+    if stage.file is not None:
+        return f"file {PurePosixPath(stage.file).name}"
+    assert stage.executor is not None
+    inside = executors(stage.type)[stage.executor].inside
+    if inside is not None:
+        runner = spec.samples[node.sample].stages.get(inside)
+        by = inside if runner is None or runner.executor is None else runner.executor
+        return f"{stage.executor}, run by {by}"
+    return stage.executor
+
+
+def _differing(spec: ProblemSpec, stage: Stage) -> list[tuple[str, Json]]:
+    """The options of ``stage`` that the same stage of another sample sets otherwise: what tells
+    the samples apart (``particle``, ``energy``)."""
+    others = [
+        sample.stages[stage.type]
+        for sample in spec.samples.values()
+        if stage.type in sample.stages and sample.stages[stage.type] is not stage
+    ]
+    if not others:
+        return []
+    return [
+        (key, value)
+        for key, value in stage.options.items()
+        if any(other.options.get(key) != value for other in others)
+    ]
+
+
+def _differences(spec: ProblemSpec, top: Sequence[MapNode], members: Sequence[str]) -> list[str]:
+    """What tells the samples of a stack apart: each option of their stages and each property
+    whose value differs between them, with the value of each."""
+    lines: dict[str, list[str]] = {}
+    for member in members:
+        stages = [n for n in top if n.sample == member and n.kind == "stage"]
+        said = [
+            (key, _clipped(value))
+            for node in stages
+            for key, value in _differing(spec, spec.samples[member].stages[str(node.name)])
+        ]
+        said += [(key, _shown(value)) for key, value in spec.samples[member].properties.items()]
+        for key, value in said:
+            lines.setdefault(key, []).append(value)
+    return [
+        f"{key}: {_clipped(', '.join(values))}"
+        for key, values in lines.items()
+        if len(values) == len(members) and len(set(values)) > 1
+    ]
+
+
+def _names(members: Sequence[str], shown: int = 4) -> str:
+    if len(members) <= shown:
+        return ", ".join(members)
+    return f"{', '.join(members[: shown - 1])}, … {members[-1]}"
+
+
+def _number(value: object) -> str:
+    """A number as short as it is written (``10``, ``2.5``, ``1e-05``), but never shorter than
+    it takes to tell it from another: ``5.123456``, not ``5.12346``."""
+    if not isinstance(value, float):
+        return str(value)
+    short = f"{value:g}"
+    return short if float(short) == value else repr(value)
+
+
+def _bounds(constraint: Constraint) -> str:
+    unit = f" {constraint.unit}" if constraint.unit and constraint.unit != "1" else ""
+    low, high = _number(constraint.min), _number(constraint.max)
+    if constraint.min is not None and constraint.max is not None:
+        return f"{low} ≤ value ≤ {high}{unit}"
+    if constraint.min is not None:
+        return f"≥ {low}{unit}"
+    assert constraint.max is not None
+    return f"≤ {high}{unit}"
+
+
+def _shown(value: Json) -> str:
+    """A JSON value as a person reads it: a quantity as ``20 GeV``, a list in brackets."""
+    if isinstance(value, Mapping):
+        if set(value) == {"value", "unit"}:
+            return f"{_shown(value['value'])} {value['unit']}"
+        return "{" + ", ".join(f"{key}: {_shown(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, Sequence) and not isinstance(value, str):
+        return "[" + ", ".join(_shown(item) for item in value) + "]"
+    return _number(value)
+
+
+def _clipped(value: Json) -> str:
+    text = value if isinstance(value, str) else _shown(value)
+    return text if len(text) <= _LONGEST else text[: _LONGEST - 1] + "…"
+
+
+@dataclass(frozen=True, slots=True)
 class _Row:
     """One line of the candidate's tree: a task, at its ``depth``, how it is made, how often it
     runs and what changes it."""
@@ -385,23 +616,13 @@ class _Row:
     varies: str
 
 
-def _made(node: GraphNode) -> str:
-    """How a task is made, as its first detail says (``ddsim``, ``calo_photon.py:CaloPhoton``),
-    without the events its sample's line already says."""
-    for detail in node.details:
-        if detail.startswith("varies ") or " ← " in detail or detail == "diagnostic":
-            continue
-        return _EVENTS.sub("", detail)
-    return ""
-
-
 def _short(text: str, most: int = LONGEST_DETAIL) -> str:
     return text if len(text) <= most else text[: most - 1] + "…"
 
 
 def _candidate(
     study: StudySpec,
-    graph: TaskGraph,
+    picture: _Picture,
     called: Names,
     costs: Mapping[str, int] | None,
     room: int,
@@ -425,46 +646,37 @@ def _candidate(
         for level in range(study.depth + 1)
         for name in (study.parameters_of(level) if study.optimizes else ())
     } or {parameter.name for parameter in spec.parameters}
-    measures: dict[str, list[GraphNode]] = {}
-    for edge in graph.edges:
-        if edge.kind == "measures":
-            measures.setdefault(edge.source, []).append(graph.node(edge.target))
 
-    def label(node: GraphNode) -> str:  # the task a node stands for, of a stack its first's
-        if node.id.startswith("stack:") and node.group is not None:
-            return f"{node.sample}/{node.group.partition(':')[2]}"
-        return node.id
-
-    def row(node: GraphNode, depth: int) -> _Row:
-        style = EVALUATOR if node.kind == "evaluator" else SAMPLE if node.kind == "stage" else ""
-        detail = _made(node) + ("" if node.required else " (diagnostic)")
+    def row(step: _Step, depth: int) -> _Row:
+        style = EVALUATOR if step.kind == "evaluator" else SAMPLE if step.kind == "stage" else ""
+        detail = step.made + ("" if step.required else " (diagnostic)")
         count = ""
-        if costs is not None and label(node) in costs:
-            count = f"{costs[label(node)]}×" + (" each" if node.samples else "")
-        reached = [n for n in varies.get(label(node), ()) if n in searched] if changes else []
+        if costs is not None and step.label in costs:
+            count = f"{costs[step.label]}×" + (" each" if step.stack else "")
+        reached = [n for n in varies.get(step.label, ()) if n in searched] if changes else []
         changed = ", ".join(called.parameter(name) for name in reached)
-        return _Row(depth, _text((node.title, style)), detail, count, changed)
+        return _Row(depth, _text((step.title, style)), detail, count, changed)
 
-    rows: list[tuple[Tree, _Row, GraphNode]] = []
+    rows: list[tuple[Tree, _Row, _Step]] = []
     root = Tree(Text(), hide_root=True, guide_style=QUIET)
 
-    def add(parent: Tree, node: GraphNode, depth: int) -> None:
+    def add(parent: Tree, step: _Step, depth: int) -> None:
         branch = parent.add(Text())
-        rows.append((branch, row(node, depth), node))
-        for measured in measures.get(node.id, []):
-            branch.add(_measured(measured, keeps or {}))
+        rows.append((branch, row(step, depth), step))
+        for measure in step.measures:
+            branch.add(_measured(measure, keeps or {}))
 
-    for node in graph.nodes:
-        if node.kind == "geometry":
-            add(root, node, 0)
-    for key, box in graph.samples.items():
+    for step in picture.steps:
+        if step.kind == "geometry":
+            add(root, step, 0)
+    for key, box in picture.boxes.items():
         sample = root.add(_sample(study, box.title, box.lines, box.members, alone=alone))
-        for node in graph.nodes:
-            if node.sample == key and node.kind in ("stage", "evaluator"):
-                add(sample, node, 1)
-    for node in graph.nodes:
-        if node.sample is None and node.kind == "evaluator":
-            add(root, node, 0)
+        for step in picture.steps:
+            if step.box == key:
+                add(sample, step, 1)
+    for step in picture.steps:
+        if step.box is None and step.kind == "evaluator":
+            add(root, step, 0)
 
     names_width = max((r.name.cell_len + GUIDE * r.depth for _, r, _ in rows), default=0)
     detail_width = max((_text(_short(r.detail)).cell_len for _, r, _ in rows), default=0)
@@ -534,25 +746,6 @@ def _candidate(
     return root
 
 
-def _unevenly_run(graph: TaskGraph, costs: Mapping[str, int]) -> list[str]:
-    """The stacks of ``graph`` (by key) whose samples run a task of theirs a different number of
-    times, which one count cannot say for all: in a nested study, levels that judge by different
-    samples evaluate them a different number of times."""
-    uneven = []
-    for key, box in graph.samples.items():
-        tasks = [
-            node.group.partition(":")[2]
-            for node in graph.nodes
-            if node.sample == key and node.samples and node.group is not None
-            if node.kind in ("stage", "evaluator")
-        ]
-        if any(
-            len({costs.get(f"{member}/{task}") for member in box.members}) > 1 for task in tasks
-        ):
-            uneven.append(key)
-    return uneven
-
-
 def _sample(
     study: StudySpec, title: str, lines: Sequence[str], members: Sequence[str], *, alone: bool
 ) -> Text:
@@ -580,19 +773,18 @@ def _events(count: int | None) -> str:
     return "events of a file" if count is None else f"{count:,} events"
 
 
-def _measured(node: GraphNode, keeps: Mapping[str, str]) -> Text:
+def _measured(measure: _Measure, keeps: Mapping[str, str]) -> Text:
     """An objective (``▲ π⁰ photons resolved``) or a limit (``Channels ≤ 1e+08``) under the
     evaluation that measures it; of an objective only a level below judges by, what it
     ``keeps`` (by objective label)."""
-    notes = [d for d in node.details if d.startswith("one for each of")]
-    kept = keeps.get(dict(node.facts).get("objective", ""))
+    notes = [f"one for each of {measure.stack} samples"] if measure.stack else []
+    kept = keeps.get(measure.label) if measure.kind == "objective" else None
     notes += [] if kept is None else [kept]
     note = (f" ({'; '.join(notes)})", QUIET) if notes else ""
-    if node.kind == "objective":
-        direction = "maximize" if node.details and "maximize" in node.details[0] else "minimize"
-        return _text(_arrow(direction), " ", (node.title, MEASURED), note)
-    bounds = node.details[0] if node.details else ""
-    return _text("limit ", (f"{node.title} {bounds}", MEASURED), note)
+    if measure.kind == "objective":
+        direction = "maximize" if "maximize" in measure.said else "minimize"
+        return _text(_arrow(direction), " ", (measure.title, MEASURED), note)
+    return _text("limit ", (f"{measure.title} {measure.said}", MEASURED), note)
 
 
 def _total(study: StudySpec, trials: int) -> Group:
@@ -637,10 +829,7 @@ def render_outline(
     spec = study.problem
     called = names(spec, study.all_objectives, study.constraints)
     costs = {task.label: count for task, count in level_costs(study, trials).items()}
-    graph = study_graph(study, every_level=True)
-    apart = _unevenly_run(graph, costs)
-    if apart:
-        graph = study_graph(study, expanded=apart, every_level=True)
+    picture = _picture(study, called, every_level=True)
     top = {objective.label for objective in study.objectives}
     kept: dict[str, list[str]] = {}  # what each objective only levels below judge by picks
     for at in range(1, study.depth + 1):
@@ -657,9 +846,9 @@ def render_outline(
     _print(
         console,
         _title(study.name or title, _problem(spec)),
-        Group(_heading("Parameters"), _parameters(spec, graph, called, values, console.width)),
+        Group(_heading("Parameters"), _parameters(spec, picture, called, values, console.width)),
         Group(_heading("Search"), _search(study, trials, called)),
-        Group(each, _candidate(study, graph, called, costs, console.width, keeps=keeps)),
+        Group(each, _candidate(study, picture, called, costs, console.width, keeps=keeps)),
         _total(study, trials),
     )
     for warning in _resimulated(study, called):
@@ -675,16 +864,16 @@ def render_evaluation(
     console = _console(out, color)
     spec = study.problem
     called = names(spec, study.all_objectives, study.constraints)
-    graph = study_graph(study)
+    picture = _picture(study, called)
     seed = study.statistics.seed
     values = {p.name: _value(study, p, optimizes=False) for p in spec.parameters}
     _print(
         console,
         _title(study.name or title, _problem(spec)),
-        Group(_heading("Parameters"), _parameters(spec, graph, called, values, console.width)),
+        Group(_heading("Parameters"), _parameters(spec, picture, called, values, console.width)),
         Group(
             _heading("The one candidate", *(() if seed is None else (f"evaluation seed {seed}",))),
-            _candidate(study, graph, called, None, console.width, changes=False),
+            _candidate(study, picture, called, None, console.width, changes=False),
         ),
     )
 
@@ -696,14 +885,14 @@ def render_problem(spec: ProblemSpec, out: TextIO, *, color: bool = False) -> No
     console = _console(out, color)
     study = StudySpec.flat(spec)
     called = names(spec)
-    graph = study_graph(study)
+    picture = _picture(study, called)
     values = {p.name: _problem_value(p) for p in spec.parameters}
     _print(
         console,
         _title(_problem(spec)),
-        Group(_heading("Parameters"), _parameters(spec, graph, called, values, console.width)),
+        Group(_heading("Parameters"), _parameters(spec, picture, called, values, console.width)),
         Group(
             _heading("Each candidate", "how many events, from which seed: a study's"),
-            _candidate(study, graph, called, None, console.width, alone=True),
+            _candidate(study, picture, called, None, console.width, alone=True),
         ),
     )
