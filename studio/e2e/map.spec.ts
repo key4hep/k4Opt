@@ -260,3 +260,28 @@ test("a talk opens the pass it speaks of, and ends when the results are shown", 
   await expect(map(page).locator(".caption")).toHaveCount(0);
   await expect(map(page).locator(".tools")).toBeVisible();
 });
+
+test("the keyboard enters the map where the selection is drawn, else at the geometry", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openFile(page, file("../tests/fixtures/quickstart.json").toString());
+  const toggle = map(page)
+    .locator(".tools")
+    .getByRole("button", { name: /^(Collapse all|Open all)$/ });
+  if ((await toggle.textContent()) === "Open all") await toggle.click();
+  await card(page, "0/gamma_10gev/simulation").click();
+  await expect(map(page).locator('[data-key][tabindex="0"]')).toHaveAttribute(
+    "data-key",
+    "0/gamma_10gev/simulation",
+  );
+  await map(page)
+    .getByRole("button", { name: /^Collapse / })
+    .first()
+    .click();
+  await expect(card(page, "0/gamma_10gev/simulation")).toHaveCount(0);
+  await expect(map(page).locator('[data-key][tabindex="0"]')).toHaveAttribute(
+    "data-key",
+    "geometry",
+  );
+});

@@ -455,7 +455,9 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                   {strip.stages.map((stage) => (
                     <i key={stage.key} style={{ left: g.tileX(stage.title) + 74 }} />
                   ))}
-                  <i className="evaluates" style={{ left: g.evaluatorX + 100 }} />
+                  {strip.evaluators.length > 0 && (
+                    <i className="evaluates" style={{ left: g.evaluatorX + 100 }} />
+                  )}
                 </Part>
               </div>
             ))}

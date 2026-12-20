@@ -709,7 +709,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     heads: [
       { text: "Vary", x: xVary },
       { text: "Build", x: xBuild },
-      { text: "Run", x: xRun + pad },
+      ...(names.length > 0 ? [{ text: "Run", x: xRun + pad }] : []),
       { text: "Measure", x: xRun + pipeW - pad - SIZE.evaluator },
       ...(gathers ? [{ text: "Combine", x: xCombine }] : []),
       { text: "Decide", x: xDecide },

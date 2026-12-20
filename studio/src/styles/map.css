@@ -438,6 +438,8 @@
 }
 .chips {
   display: flex;
+  overflow: hidden;
+  white-space: nowrap;
   gap: 4px;
   align-items: center;
   height: 28px;
@@ -450,8 +452,8 @@
   font-size: 12px;
   font-weight: 620;
 }
-.chip[aria-pressed="true"],
-.line[aria-pressed="true"] {
+.map .chip[aria-pressed="true"],
+.map .line[aria-pressed="true"] {
   background: var(--map-text);
   color: var(--map-card);
 }
@@ -595,6 +597,14 @@
   top: 5px;
   left: 8px;
   font-size: 12px;
+  white-space: nowrap;
+}
+.map .line small {
+  display: inline;
+  font-weight: 500;
+}
+.map .line[aria-pressed="true"] small {
+  color: inherit;
 }
 .line i {
   position: absolute;

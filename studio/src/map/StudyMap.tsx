@@ -39,7 +39,16 @@ import {
 } from "./Cards";
 import { Details, type Way } from "./Details";
 import { type Box, type Deck, type Folds, firstFolds, idsOfBox, layDeck, NO_FOLDS } from "./layout";
-import { eventsOf, idsOfStrip, type Model, type Strip, thingsOf, traceOf } from "./model";
+import {
+  eventsOf,
+  idsOfStrip,
+  type Model,
+  type Step,
+  type Strip,
+  stepsOf,
+  thingsOf,
+  traceOf,
+} from "./model";
 
 const phone = window.matchMedia("(max-width: 760px)");
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -56,54 +65,6 @@ function useMatch(query: MediaQueryList): boolean {
     },
     () => query.matches,
   );
-}
-
-/** A step of a talk through the study: the whole, what varies, each pass, and what decides. */
-interface Step {
-  /** Which step it is, unlike any other of the talk. */
-  id: string;
-  caption: string;
-  text: string;
-  keys: string[];
-  level?: number;
-}
-
-function stepsOf(model: Model, title: string): Step[] {
-  const last = model.passes.at(-1);
-  const isNested = model.passes.length > 1;
-  return [
-    {
-      id: "whole",
-      caption: title,
-      text: isNested ? `A study in ${model.passes.length} passes` : "The whole study",
-      keys: [],
-    },
-    {
-      id: "varies",
-      caption: "What varies",
-      text: model.outer.map((p) => p.title).join(", "),
-      keys: [...model.outer.map((p) => p.key), "geometry"],
-    },
-    ...model.passes.map((pass) => ({
-      id: `pass ${pass.level}`,
-      caption: pass.title,
-      text: pass.why,
-      keys: isNested ? [`pass/${pass.level}`] : pass.strips.map((s) => s.key),
-      level: isNested ? pass.level : undefined,
-    })),
-    {
-      id: "decides",
-      caption: "What decides",
-      text: (last?.ends ?? [])
-        .map((e) =>
-          e.kind === "constraint"
-            ? `${e.title} ${e.bound}`
-            : `${e.isUp ? "higher" : "lower"} ${e.title}`,
-        )
-        .join(" · "),
-      keys: (last?.ends ?? []).map((e) => e.key),
-    },
-  ];
 }
 
 interface Props {
@@ -296,7 +257,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
                   {pass.params.map((param) => (
                     <ParamCard key={param.key} param={param} />
                   ))}
-                  <h3>Run</h3>
+                  {pass.strips.length > 0 && <h3>Run</h3>}
                   {pass.strips.map((strip) => (
                     <FlatPipeline key={strip.key} strip={strip} />
                   ))}
@@ -434,6 +395,20 @@ function HeadNode({ data }: NodeProps<Node<{ text: string }>>) {
 }
 
 const NODE_TYPES = { card: CardNode, wires: WiresNode, head: HeadNode };
+
+/** The keys of the parts drawn on the canvas: its cards, and the stages, evaluators and samples
+ * of the pipelines that are open. */
+function partsOf(deck: Deck, folds: Folds): Set<string> {
+  const keys = new Set<string>();
+  for (const box of deck.boxes) {
+    keys.add(box.key);
+    if (box.kind !== "pipeline" || folds.pipes.has(box.key)) continue;
+    for (const part of [...box.strip.stages, ...box.strip.evaluators]) keys.add(part.key);
+    if (box.strip.members.length > 1)
+      for (const member of box.strip.members) keys.add(`${box.key}/${member}`);
+  }
+  return keys;
+}
 
 /** The wires, under the cards and, from a parameter to the stage under it, over them. */
 function wiresOf(deck: Deck, lit: ReadonlySet<string> | null, near: ReadonlySet<string> | null) {
@@ -704,7 +679,8 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
         folds,
         fold,
         hover: setHovered,
-        onlyTab: selected ?? "geometry",
+        // the Tab key enters at the selection where it is drawn, else at the geometry
+        onlyTab: selected !== null && partsOf(deck, folds).has(selected) ? selected : "geometry",
       },
     [deck, model, lit, selected, onSelect, folds, fold],
   );
@@ -883,10 +859,14 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
             +
           </button>
           <hr />
-          <button type="button" onClick={() => all(isAnyOpen)}>
-            {isAnyOpen ? "Collapse all" : "Open all"}
-          </button>
-          <hr />
+          {(pipes.length > 0 || inner.length > 0) && (
+            <>
+              <button type="button" onClick={() => all(isAnyOpen)}>
+                {isAnyOpen ? "Collapse all" : "Open all"}
+              </button>
+              <hr />
+            </>
+          )}
           <button type="button" onClick={onPresent}>
             Present
           </button>

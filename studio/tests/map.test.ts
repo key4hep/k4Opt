@@ -5,8 +5,11 @@ import {
   eventsOf,
   idsOfStrip,
   isSame,
+  linksOf,
   type Model,
   mapOf,
+  nameOf,
+  stepsOf,
   thingOf,
   thingsOf,
   trace,
@@ -16,6 +19,7 @@ import { readResults } from "../src/results/read";
 import grid from "./fixtures/grid.json";
 import nestedStudy from "./fixtures/nested.json";
 import quickstart from "./fixtures/quickstart.json";
+import synthetic from "./fixtures/synthetic.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of an export
 type Any = any;
@@ -489,7 +493,15 @@ describe("the wires of a value a pass takes", () => {
 
 describe("the controls of a pass", () => {
   it("stand clear of its heading, also over its first stage", () => {
-    const deck = layDeck(modelOf(nestedStudy), NO_FOLDS);
+    const data: Any = structuredClone(nestedStudy);
+    data.map.edges.push({
+      kind: "sets",
+      source: "parameter:threshold",
+      target: "1/gamma/simulation",
+      what: "physics.rangecut",
+      parameter: "threshold",
+    });
+    const deck = layDeck(modelOf(data), NO_FOLDS);
     for (const frame of deck.boxes.filter((b) => b.kind === "pass"))
       for (const box of deck.boxes)
         if ((box.kind === "param" || box.kind === "value") && box.level === frame.level)
@@ -570,5 +582,68 @@ describe("the constraints a choice keeps within", () => {
       if (node.kind === "choice") node.within = ["gamma/test.cell_count/simulation/ecal%2Fhits"];
     const choice = modelOf(data).passes[0]?.ends.find((e) => e.kind === "choice");
     expect(choice?.within).toEqual(["Cells hit ≤ 60"]);
+  });
+});
+
+describe("what a sample depends on and influences", () => {
+  it("is outside it: never its own tasks", () => {
+    const model = modelOf(nestedStudy);
+    const things = thingsOf(model);
+    const sample = things.get("2/strip/gamma");
+    if (!sample) throw new Error("no sample");
+    for (const way of ["up", "down"] as const) {
+      const links = linksOf(model, things, sample, way);
+      for (const { other } of links)
+        expect(other.ids.some((id) => sample.ids.includes(id))).toBe(false);
+    }
+    expect(
+      linksOf(model, things, sample, "up")
+        .map((l) => l.other.kind)
+        .sort(),
+    ).toEqual(["geometry", "parameter"]); // the cluster size sets its evaluator
+  });
+
+  it("says every thing one parameter sets of a part", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.edges.push({
+      kind: "sets",
+      source: "parameter:radius",
+      target: "0/geometry",
+      what: "OuterRadius",
+      parameter: "radius",
+    });
+    const model = modelOf(data);
+    const things = thingsOf(model);
+    const radius = things.get("parameter:radius");
+    if (!radius) throw new Error("no radius");
+    const geometry = linksOf(model, things, radius, "down").find(
+      (l) => l.other.kind === "geometry",
+    );
+    expect(geometry?.how).toBe("sets InnerTracker_Barrel_radius_1; sets OuterRadius");
+  });
+
+  it("names a stage by its sample where its pass runs several", () => {
+    const model = modelOf(
+      twin((node) => {
+        if (node.kind === "evaluator") node.required = false;
+      }),
+    );
+    const things = thingsOf(model);
+    const names = ["0/gamma/simulation", "0/gamma2/simulation"].map((key) => {
+      const thing = things.get(key);
+      return thing && nameOf(model, thing);
+    });
+    expect(new Set(names).size).toBe(2);
+  });
+});
+
+describe("a study of no sample", () => {
+  it("has no column of what runs, and a talk through it shows what it measures", () => {
+    const model = modelOf(synthetic);
+    const deck = layDeck(model, NO_FOLDS);
+    expect(deck.heads.map((h) => h.text)).not.toContain("Run");
+    expect(new Set(deck.heads.map((h) => h.x)).size).toBe(deck.heads.length);
+    const pass = stepsOf(model, "synthetic").find((step) => step.id === "pass 0");
+    expect(pass?.keys.length).toBeGreaterThan(0);
   });
 });

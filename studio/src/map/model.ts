@@ -891,3 +891,128 @@ export function alongOf(model: Model): Param | undefined {
   const values = model.tried.map((t) => t.candidate.get(only.name));
   return values.every((v) => v === undefined || typeof v === "number") ? only : undefined;
 }
+
+/** A step of a talk through the study: the whole, what varies, each pass, and what decides. */
+export interface Step {
+  /** Which step it is, unlike any other of the talk. */
+  id: string;
+  caption: string;
+  text: string;
+  keys: string[];
+  level?: number;
+}
+
+export function stepsOf(model: Model, title: string): Step[] {
+  const last = model.passes.at(-1);
+  const isNested = model.passes.length > 1;
+  return [
+    {
+      id: "whole",
+      caption: title,
+      text: isNested ? `A study in ${model.passes.length} passes` : "The whole study",
+      keys: [],
+    },
+    {
+      id: "varies",
+      caption: "What varies",
+      text: model.outer.map((p) => p.title).join(", "),
+      keys: [...model.outer.map((p) => p.key), "geometry"],
+    },
+    ...model.passes.map((pass) => ({
+      id: `pass ${pass.level}`,
+      caption: pass.title,
+      text: pass.why,
+      keys: isNested
+        ? [`pass/${pass.level}`]
+        : [...pass.strips.map((s) => s.key), ...pass.evaluators.map((e) => e.key)],
+      level: isNested ? pass.level : undefined,
+    })),
+    {
+      id: "decides",
+      caption: "What decides",
+      text: (last?.ends ?? [])
+        .map((e) =>
+          e.kind === "constraint"
+            ? `${e.title} ${e.bound}`
+            : `${e.isUp ? "higher" : "lower"} ${e.title}`,
+        )
+        .join(" · "),
+      keys: (last?.ends ?? []).map((e) => e.key),
+    },
+  ];
+}
+
+/** A part the details lead to, and how. */
+export interface Link {
+  other: Thing;
+  how: string;
+  isImplied: boolean;
+}
+
+/** The parts `thing` depends on (`up`) or leads to (`down`), and how: not those within it, such as
+ * the tasks of a sample. A parameter leads to what its own value sets, also through the choices
+ * that hand it on; a value a pass takes comes from the parameter or choice that gives it. */
+export function linksOf(
+  model: Model,
+  things: ReadonlyMap<string, Thing>,
+  thing: Thing,
+  way: "up" | "down",
+): Link[] {
+  const { edges } = model.map;
+  const { value, param, node } = thing;
+  const inside = (id: string) => thing.ids.includes(id);
+  const steps: { id: string; how: string; isImplied: boolean }[] = [];
+  const how = (edge: MapEdge) =>
+    edge.kind === "sets"
+      ? `sets ${edge.what}${edge.source.endsWith("/choice") && param ? ", as chosen" : ""}`
+      : edge.kind === "measures"
+        ? "measures"
+        : edge.role
+          ? `as ${edge.role}`
+          : "reads";
+  if (way === "down") {
+    const out =
+      value && thing.pass
+        ? setsOf(model, value, thing.pass.level)
+        : param
+          ? edges.filter((e) => e.kind === "sets" && e.parameter === param.name)
+          : edges.filter((e) => inside(e.source) && !inside(e.target));
+    for (const edge of out)
+      steps.push({ id: edge.target, how: how(edge), isImplied: edge.implied });
+  } else if (value) {
+    steps.push({
+      id: value.from,
+      how: value.isChosen ? "chooses it" : "tries it",
+      isImplied: false,
+    });
+  } else {
+    for (const edge of edges.filter((e) => inside(e.target) && !inside(e.source)))
+      steps.push({ id: edge.source, how: how(edge), isImplied: edge.implied });
+    for (const name of node?.chooses ?? [])
+      steps.push({ id: `parameter:${name}`, how: "the values it chooses among", isImplied: false });
+  }
+  const found = new Map<string, Link>();
+  for (const step of steps) {
+    const other = thingOf(things, step.id);
+    if (!other || other.key === thing.key) continue;
+    const known = found.get(other.key);
+    if (known === undefined || (known.isImplied && !step.isImplied))
+      found.set(other.key, { other, ...step });
+    else if (known.isImplied === step.isImplied && !known.how.split("; ").includes(step.how))
+      known.how = `${known.how}; ${step.how}`; // one parameter may set several things of a task
+  }
+  return [...found.values()];
+}
+
+/** What a part is called in a list: a stage or evaluator with its sample, where its pass runs
+ * several, and with its pass, in a study of several. */
+export function nameOf(model: Model, thing: Thing): string {
+  if ((thing.kind !== "stage" && thing.kind !== "evaluator") || !thing.pass) return thing.title;
+  const strip = thing.pass.strips.find((s) => idsOfStrip(s).includes(thing.ids[0] ?? ""));
+  // by its title, unless another sample of the pass has it too: then by its name
+  const alike = thing.pass.strips.filter((s) => s.title === strip?.title).length > 1;
+  const called = strip && (alike ? strip.members.join(", ") : strip.title);
+  const sample = strip && thing.pass.strips.length > 1 ? ` · ${called}` : "";
+  const pass = model.passes.length > 1 ? ` · pass ${thing.pass.index}` : "";
+  return `${thing.title}${sample}${pass}`;
+}
