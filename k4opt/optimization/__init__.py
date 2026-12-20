@@ -21,7 +21,9 @@ everything it is made with in ``study.json``, its trials in its own ledger whate
 and can be resumed with exactly that. :func:`load_results` reads a study back, checked and
 without changing it, for inspection and export, and needs no strategy, problem file or code;
 :func:`trade_offs` asks it which feasible trials give up at most so much of some objectives
-against a reference trial for at least so much of others. See https://key4hep.github.io/k4Opt/reference/study/.
+against a reference trial for at least so much of others. :func:`study_map` says what a study
+runs at each of its levels, before it runs: what reads what, what sets what, what decides and how
+often each task runs anew (:class:`StudyMap`). See https://key4hep.github.io/k4Opt/reference/study/.
 
 Typical use::
 
@@ -67,6 +69,14 @@ from k4opt.optimization._strategy import STRATEGIES
 from k4opt.optimization._study import STUDY_NAME
 from k4opt.optimization._tradeoffs import RULE_KINDS, Rule, TradeOffs, trade_offs
 from k4opt.optimization.errors import OptimizationError, StudyConfigError
+from k4opt.optimization.studymap import (
+    MapEdge,
+    MapLevel,
+    MapNode,
+    StudyMap,
+    planned_runs,
+    study_map,
+)
 from k4opt.program import Observation
 
 __all__ = [
@@ -81,6 +91,9 @@ __all__ = [
     "Checkpointing",
     "Feedback",
     "Level",
+    "MapEdge",
+    "MapLevel",
+    "MapNode",
     "OptimizationError",
     "Proposal",
     "Rule",
@@ -88,6 +101,7 @@ __all__ = [
     "StrategySpec",
     "StudyConfigError",
     "StudyContext",
+    "StudyMap",
     "StudyResults",
     "StudySpec",
     "TradeOffs",
@@ -98,6 +112,8 @@ __all__ = [
     "load_study",
     "optimize",
     "parse_study",
+    "planned_runs",
+    "study_map",
     "trade_offs",
 ]
 

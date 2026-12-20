@@ -76,6 +76,15 @@ main.study > * {
 main.study[data-inspector="false"] {
   grid-template-columns: minmax(0, 1fr) 44px;
 }
+/* The map of the study (styles/map.css), in place of its results; those stay as they were, unseen */
+main.study[data-view="study"] {
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template-areas: "overview" "map";
+}
+main.study[data-view="study"] > :not(.overview, .map),
+main.study[data-view="results"] > .map {
+  display: none;
+}
 
 /* Controls */
 .button {
@@ -302,6 +311,42 @@ main.study[data-inspector="false"] {
   color: var(--accent);
 }
 .summary {
+  color: var(--muted);
+}
+/* Study or Results: what is shown of the study */
+.views {
+  display: inline-flex;
+  margin: 0;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.views button {
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: 500 12.5px / 1 var(--font);
+  cursor: pointer;
+}
+.views button:hover:not(:disabled) {
+  color: var(--text);
+}
+.views [aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 1px 2px #16191d14;
+  color: var(--text);
+}
+.views button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.refused {
+  margin-top: 8px;
   color: var(--muted);
 }
 /* What was tried for each trial; where the reader is among what was, in the same place */
@@ -1332,6 +1377,16 @@ code {
     flex: none;
     grid-template: auto auto auto auto / minmax(0, 1fr);
     grid-template-areas: "overview" "figure" "inspector" "trials";
+  }
+  main.study[data-view="study"] {
+    grid-template: auto auto / minmax(0, 1fr);
+    grid-template-areas: "overview" "map";
+  }
+  main.study .map {
+    height: max(520px, calc(100dvh - 160px));
+  }
+  main.study .map .canvas {
+    inset: 0;
   }
   .splitter {
     display: none;

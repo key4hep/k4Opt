@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { parameterText, when } from "../results/format";
 import { introOf, type Level } from "../results/levels";
 import { type Fact, type Parameter, type Results, summary } from "../results/read";
+import type { View } from "../useOpening";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { Copy } from "./Copy";
 import { Icon } from "./Icon";
@@ -13,10 +14,15 @@ interface Props {
   isOpen: boolean;
   onToggle: () => void;
   onGo: (study: string, trial: number | null) => void;
+  view: View;
+  onView: (view: View) => void;
+  /** Why the map of the study cannot be shown, if it cannot. */
+  refused: string | null;
 }
 
 /** What the study asks and what it is made of, as far as its record says. */
-export function Overview({ level, title, origin, isOpen, onToggle, onGo }: Props) {
+export function Overview(props: Props) {
+  const { level, title, origin, isOpen, onToggle, onGo, view, onView, refused } = props;
   const { results } = level;
   const intro = introOf(level);
   const goals = results.objectives.map((o) => `${o.direction} ${o.called}`).join(", ");
@@ -41,26 +47,47 @@ export function Overview({ level, title, origin, isOpen, onToggle, onGo }: Props
         <span className="origin" data-checked={origin.isChecked} title={origin.whole}>
           {origin.short}
         </span>
-        {!isOpen && <span className="summary">{summary(results)}</span>}
+        {(!isOpen || view === "study") && <span className="summary">{summary(results)}</span>}
         <div className="actions">
+          <fieldset className="views" aria-label="What is shown of the study">
+            {(["study", "results"] as const).map((each) => (
+              <button
+                key={each}
+                type="button"
+                aria-pressed={view === each}
+                disabled={each === "study" && refused !== null}
+                title={each === "study" && refused !== null ? `No map: ${refused}` : undefined}
+                onClick={() => onView(each)}
+              >
+                {each === "study" ? "Study" : "Results"}
+              </button>
+            ))}
+          </fieldset>
           <button type="button" className="button quiet" popoverTarget="provenance">
             Provenance
           </button>
-          <button
-            type="button"
-            className="button square quiet"
-            onClick={onToggle}
-            aria-expanded={isOpen}
-            aria-label="Study details"
-            title={isOpen ? "Hide the study's details" : "Show the study's details"}
-          >
-            <Icon name={isOpen ? "up" : "down"} />
-          </button>
+          {view === "results" && (
+            <button
+              type="button"
+              className="button square quiet"
+              onClick={onToggle}
+              aria-expanded={isOpen}
+              aria-label="Study details"
+              title={isOpen ? "Hide the study's details" : "Show the study's details"}
+            >
+              <Icon name={isOpen ? "up" : "down"} />
+            </button>
+          )}
         </div>
       </div>
-      {intro && <p className="intro">{intro}</p>}
-      <Breadcrumbs level={level} onGo={onGo} />
-      {isOpen && (
+      {refused !== null && (
+        <p className="refused" role="note">
+          The map of this study cannot be shown: {refused}. Its results are complete.
+        </p>
+      )}
+      {view === "results" && intro && <p className="intro">{intro}</p>}
+      {view === "results" && <Breadcrumbs level={level} onGo={onGo} />}
+      {view === "results" && isOpen && (
         <dl className="facts">
           {facts.map(([name, value]) => (
             <div key={name}>

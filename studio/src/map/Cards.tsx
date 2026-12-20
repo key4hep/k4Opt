@@ -1,0 +1,721 @@
+// The cards of the map: a parameter, the geometry, a pipeline of the tasks of a sample, an evaluator,
+// an objective, a constraint or a choice, and the frame of a pass. Each part that stands for nodes of
+// the map can be selected; what is not traced from the selection recedes.
+
+import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { number } from "../results/format";
+import { type Folds, hasHistogram, hasPlot, pipeOf, runWidth, stageNamesOf } from "./layout";
+import {
+  alongOf,
+  bestOf,
+  type End,
+  type Evaluator,
+  eventsOf,
+  idsOfMember,
+  idsOfStrip,
+  isSame,
+  type Model,
+  type Param,
+  type Pass,
+  type Strip,
+  some,
+  type Value,
+} from "./model";
+
+/** What every card needs to know of the map as it is now. */
+export interface Live {
+  model: Model;
+  /** What is traced from the selection; `null` without one. */
+  lit: ReadonlySet<string> | null;
+  selected: string | null;
+  onSelect: (key: string | null) => void;
+  folds: Folds;
+  fold: (kind: keyof Folds, key: string | number) => void;
+  hover: (key: string | null) => void;
+  /** The one part the Tab key stops at, from which the arrow keys go on; each, where none. */
+  onlyTab?: string;
+}
+
+export const LiveContext = createContext<Live | null>(null);
+
+export function useLive(): Live {
+  const live = useContext(LiveContext);
+  if (live === null) throw new Error("a card is drawn outside of a map");
+  return live;
+}
+
+const ICONS: Record<string, string> = {
+  param: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
+  geometry: "M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 8.2l3.3 1.9v3.8L12 15.8l-3.3-1.9v-3.8z",
+  simulation:
+    "M12 12h.01M20 12c0 2-3.6 3.6-8 3.6S4 14 4 12s3.6-3.6 8-3.6 8 1.6 8 3.6zM8 5.07c1.73-1 4.92 1.32 7.12 5.13s2.59 7.73.86 8.73-4.92-1.32-7.12-5.13S6.27 6.07 8 5.07z",
+  reconstruction: "M4 18c3-1 4-12 8-12s5 8 8 8M4 12h3M17 7h3",
+  evaluator: "M4.5 16.5a8 8 0 1 1 15 0M12 14l3.5-4.5",
+  gather: "M4 5c5 0 5 7 9 7M4 19c5 0 5-7 9-7M4 12h16M17 9l3 3-3 3",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  limit: "M4 19h16M7 14h10M12 10V3M9 7l3 3 3-3",
+  up: "M12 19V5M6 11l6-6 6 6",
+  down: "M12 5v14M6 13l6 6 6-6",
+  fold: "M7 10l5 5 5-5",
+  file: "M7 3h7l4 4v14H7zM14 3v4h4",
+};
+
+export function MapIcon({ name, size = 16 }: { name: string; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={ICONS[name] ?? ICONS.file} />
+    </svg>
+  );
+}
+
+/** A number as short as it reads: 52.1 M, 0.79, 7.82. */
+function brief(value: number): string {
+  const size = Math.abs(value);
+  if (size >= 1e9) return `${+(value / 1e9).toPrecision(3)} G`;
+  if (size >= 1e6) return `${+(value / 1e6).toPrecision(3)} M`;
+  if (size >= 1e4) return `${+(value / 1e3).toPrecision(3)} k`;
+  return String(+value.toPrecision(size >= 100 ? 3 : 2));
+}
+
+/** A part of the map that can be selected: it stands for `ids`. */
+function Part(props: {
+  k: string;
+  ids: string[];
+  className?: string;
+  label: string;
+  /** The level whose color it has. */
+  level?: number;
+  children: ReactNode;
+}) {
+  const { k, ids, className = "", label, children } = props;
+  const { lit, selected, onSelect, hover, onlyTab } = useLive();
+  return (
+    <button
+      type="button"
+      data-key={k}
+      title={label}
+      aria-label={label}
+      tabIndex={onlyTab === undefined || onlyTab === k ? 0 : -1}
+      aria-pressed={selected === k}
+      className={`part ${className}`}
+      data-dim={lit !== null && !ids.some((id) => lit.has(id))}
+      data-level={props.level}
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect(selected === k ? null : k);
+      }}
+      onPointerEnter={() => hover(k)}
+      onPointerLeave={() => hover(null)}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Fold({ isOpen, label, onClick }: { isOpen: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="fold"
+      data-open={isOpen}
+      aria-expanded={isOpen}
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+    >
+      <MapIcon name="fold" size={18} />
+    </button>
+  );
+}
+
+/** The values a parameter can take, and those its trials tried. */
+function Track({ param }: { param: Param }) {
+  const { model } = useLive();
+  const tried =
+    param.level === 0
+      ? model.tried.flatMap((t) => {
+          const value = t.candidate.get(param.name);
+          return typeof value === "number" ? [value] : [];
+        })
+      : [];
+  if (param.range) {
+    const [low, high] = param.bounds ?? (param.range.map(Number) as [number, number]);
+    return (
+      <div className="track">
+        <div className="rail">
+          {tried.map((value, i) => (
+            <i
+              // biome-ignore lint/suspicious/noArrayIndexKey: two trials may try one value
+              key={i}
+              style={{
+                left: `${Math.min(100, Math.max(0, ((value - low) / (high - low || 1)) * 100))}%`,
+              }}
+              title={brief(value)}
+            />
+          ))}
+        </div>
+        <footer>
+          <span>{param.range[0]}</span>
+          {tried.length > 0 && <em>{tried.length} tried</em>}
+          <span>
+            {param.range[1]} {param.unit}
+          </span>
+        </footer>
+      </div>
+    );
+  }
+  const values = param.values ?? (param.fixed === null ? [] : [param.fixed]);
+  return (
+    <div className="values">
+      {param.values === null && <span className="quiet">fixed</span>}
+      {values.slice(0, 7).map((value) => (
+        <span key={value}>{value}</span>
+      ))}
+      {values.length > 7 && <span>+{values.length - 7}</span>}
+      {param.unit && <em>{param.unit}</em>}
+    </div>
+  );
+}
+
+export function ParamCard({ param }: { param: Param }) {
+  const { model } = useLive();
+  const isIdle =
+    (param.level ?? 0) > 0 &&
+    !model.map.edges.some(
+      (e) =>
+        e.kind === "sets" && e.parameter === param.name && e.target.startsWith(`${param.level}/`),
+    );
+  return (
+    <Part k={param.key} ids={param.ids} className="card param" label={`Parameter ${param.title}`}>
+      <header data-level={param.level ?? "none"}>
+        <span className="icon">
+          <MapIcon name="param" />
+        </span>
+        <div>
+          <b>{param.title}</b>
+          {isIdle && <small>changes nothing that runs here</small>}
+        </div>
+      </header>
+      <Track param={param} />
+    </Part>
+  );
+}
+
+export function ValueCard({ value }: { value: Value }) {
+  const says = value.isChosen ? "the chosen value" : "the value being tried";
+  return (
+    <Part
+      k={value.key}
+      ids={value.ids}
+      className="card value"
+      label={`${value.param.title}, ${says}`}
+    >
+      <header data-level={value.param.level ?? 0}>
+        <span className="icon solid">
+          <MapIcon name={value.isChosen ? "check" : "param"} />
+        </span>
+        <div>
+          <b>{value.param.title}</b>
+          <small>{says}</small>
+        </div>
+      </header>
+    </Part>
+  );
+}
+
+/** The geometry: built anew for every candidate. Without a picture of the detector in the file, a
+ * plain one: never a drawing that could pass for this detector. */
+export function GeometryCard() {
+  const { model } = useLive();
+  const { geometry } = model;
+  const varies =
+    geometry.varies.length > 1
+      ? `${geometry.varies.length} constants vary`
+      : geometry.varies.length
+        ? `${geometry.varies[0]} varies`
+        : "nothing varies";
+  return (
+    <Part
+      k={geometry.key}
+      ids={geometry.ids}
+      className="card geometry"
+      label={`Geometry ${geometry.title}`}
+    >
+      <div className="picture" aria-hidden="true">
+        <MapIcon name="geometry" size={34} />
+        <span>DD4hep geometry</span>
+      </div>
+      <div className="text">
+        <b>{geometry.title}</b>
+        <small>{varies}</small>
+        {geometry.rules.length > 0 && (
+          <small className="rule">
+            <MapIcon name="gather" size={14} />
+            {some(geometry.rules.length, "rule")} follow from it
+          </small>
+        )}
+        <small>
+          {model.passes.length > 1 ? "Built anew in each pass" : "Built anew for every candidate"}
+        </small>
+      </div>
+    </Part>
+  );
+}
+
+/** The tasks of one sample, or of alike samples shown as one: its stages in a row, its evaluators at
+ * the end, each a part of its own. */
+export function PipelineCard({ strip }: { strip: Strip }) {
+  const { model, folds, fold, lit } = useLive();
+  const names = useMemo(() => stageNamesOf(model), [model]);
+  const width = useMemo(() => runWidth(model), [model]);
+  const g = pipeOf(strip, names, folds, width);
+  const all = idsOfStrip(strip);
+  const setBy = (ids: string[]) =>
+    [
+      ...new Set(
+        model.map.edges
+          .filter((e) => e.kind === "sets" && ids.includes(e.target))
+          .map((e) => e.parameter ?? ""),
+      ),
+    ].flatMap((name) => model.params.find((p) => p.name === name) ?? []);
+  const name = g.isMany ? `${strip.members.length} samples` : strip.title;
+  const events = eventsOf(strip.events);
+  const showsEvents = events !== null && !(g.isMany && g.isFolded && names.length < 2);
+  const lastStage = strip.stages.at(-1);
+  return (
+    <div
+      className="card pipeline"
+      data-dim={lit !== null && !all.some((id) => lit.has(id))}
+      data-many={g.isMany && !g.isOpen}
+      data-folded={g.isFolded}
+    >
+      <header>
+        <Part k={strip.key} ids={all} className="name" label={`Sample ${strip.title}`}>
+          <span className="glyph">{strip.glyph}</span>
+          <b>{name}</b>
+          {showsEvents && <small>{events}</small>}
+        </Part>
+        {g.isMany && !g.isFolded && (
+          <button
+            type="button"
+            className="more"
+            onClick={(event) => {
+              event.stopPropagation();
+              fold("stacks", strip.key);
+            }}
+          >
+            {g.isOpen ? "Show as one" : "Show each"}
+          </button>
+        )}
+        {g.isFolded && (
+          <span className="brief">
+            {strip.stages.map((stage) => (
+              <i
+                key={stage.key}
+                data-level={stage.fresh ?? "none"}
+                title={`${stage.title}: ${stage.planned}`}
+              >
+                {stage.title}
+              </i>
+            ))}
+            <em>
+              {strip.evaluators.length === 1
+                ? strip.evaluators[0]?.title
+                : some(strip.evaluators.length, "evaluator")}
+            </em>
+          </span>
+        )}
+        <Fold
+          isOpen={!g.isFolded}
+          label={g.isFolded ? `Open ${strip.title}` : `Collapse ${strip.title}`}
+          onClick={() => fold("pipes", strip.key)}
+        />
+      </header>
+      {!g.isFolded && (
+        <>
+          {g.isMany && (
+            <div className="chips">
+              {strip.members.map((member, i) => (
+                <Part
+                  key={member}
+                  k={`${strip.key}/${member}`}
+                  ids={idsOfMember(strip, member)}
+                  className="chip"
+                  label={`Sample ${strip.labels[i]} ${strip.unit}`}
+                >
+                  {strip.labels[i]}
+                </Part>
+              ))}
+              <em>{strip.unit}</em>
+            </div>
+          )}
+          <svg className="inner" width={g.w} height={g.h} aria-hidden="true">
+            {strip.stages.slice(1).map((stage, i) => {
+              // a stage joined to the one before it only where it reads it
+              const before = strip.stages[i];
+              const reads = model.map.edges.some(
+                (e) => e.kind === "reads" && e.source === before?.key && e.target === stage.key,
+              );
+              return (
+                reads && (
+                  <path
+                    key={stage.key}
+                    d={`M${g.tileX(before?.title ?? "") + 148} ${g.top + g.body / 2}H${g.tileX(stage.title)}`}
+                  />
+                )
+              );
+            })}
+            {lastStage &&
+              strip.evaluators.map((evaluator, i) => {
+                const from = strip.stages.find((s) => s.title === evaluator.reads) ?? lastStage;
+                const x0 = g.tileX(from.title) + 148;
+                const y0 = g.top + g.body / 2;
+                const y1 = g.evaluatorY(i) + 24;
+                const d =
+                  from === lastStage
+                    ? `M${x0} ${y0}C${x0 + 14} ${y0} ${g.evaluatorX - 14} ${y1} ${g.evaluatorX} ${y1}`
+                    : `M${x0 - 20} ${y0 + 38}V${g.top + g.body + 5}H${g.evaluatorX - 10}V${y1}H${g.evaluatorX}`;
+                return <path key={evaluator.key} d={d} />;
+              })}
+            {g.isOpen &&
+              strip.members.map((member, i) => (
+                <path key={member} className="thin" d={`M84 ${g.rowY(i) + 13}H${g.w}`} />
+              ))}
+          </svg>
+          {strip.stages.map((stage) => (
+            <div
+              key={stage.key}
+              className="at"
+              style={{
+                left: g.tileX(stage.title),
+                top: g.top + (g.body - 76) / 2,
+                width: 148,
+                height: 76,
+              }}
+            >
+              <Part
+                k={stage.key}
+                ids={stage.ids}
+                className="tile"
+                label={`Stage ${stage.title}, ${stage.planned}`}
+              >
+                <span>
+                  <MapIcon name={stage.title} size={15} />
+                  <b>{stage.title}</b>
+                </span>
+                <small>
+                  {stage.by}
+                  {setBy(stage.ids).length > 0 && (
+                    <i className="tags">
+                      {setBy(stage.ids).map((param) => (
+                        <u
+                          key={param.name}
+                          data-level={param.level ?? 0}
+                          title={`set by ${param.title}`}
+                        />
+                      ))}
+                    </i>
+                  )}
+                </small>
+                <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>
+              </Part>
+            </div>
+          ))}
+          {strip.evaluators.map((evaluator, i) => (
+            <div
+              key={evaluator.key}
+              className="at"
+              style={{ left: g.evaluatorX, top: g.evaluatorY(i), width: 200, height: 48 }}
+            >
+              <EvaluatorPart evaluator={evaluator} />
+            </div>
+          ))}
+          {g.isOpen &&
+            strip.members.map((member, i) => (
+              <div
+                key={member}
+                className="at each"
+                style={{ left: 8, right: 8, top: g.rowY(i), height: 26 }}
+              >
+                <Part
+                  k={`${strip.key}/${member}`}
+                  ids={idsOfMember(strip, member)}
+                  className="line"
+                  label={`Sample ${strip.labels[i]} ${strip.unit}, ${eventsOf([strip.events[i] ?? null]) ?? "no events"}`}
+                >
+                  <b>
+                    {strip.labels[i]} {strip.unit}
+                    {eventsOf(strip.events)?.includes(" to ") && (
+                      <small> · {eventsOf([strip.events[i] ?? null])}</small>
+                    )}
+                  </b>
+                  {strip.stages.map((stage) => (
+                    <i key={stage.key} style={{ left: g.tileX(stage.title) + 74 }} />
+                  ))}
+                  {strip.evaluators.length > 0 && (
+                    <i className="evaluates" style={{ left: g.evaluatorX + 100 }} />
+                  )}
+                </Part>
+              </div>
+            ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What an evaluator does, in a few words. */
+export function evaluatorSays(model: Model, evaluator: Evaluator): string {
+  if (evaluator.gathers > 0)
+    return `reads ${evaluator.gathers} results${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
+  if (evaluator.role === "diagnostic") return "diagnostic only";
+  if (evaluator.role === "required" && !evaluator.feeds && evaluator.node.sample !== null)
+    return "must succeed";
+  const metrics = model.metrics.get(evaluator.title)?.length ?? 0;
+  const implemented = model.classes.get(evaluator.title);
+  if (metrics > 0) return `${implemented ? `${implemented}, ` : ""}${some(metrics, "metric")}`;
+  return implemented ?? "no metric declared";
+}
+
+export function EvaluatorPart({
+  evaluator,
+  className = "",
+}: {
+  evaluator: Evaluator;
+  className?: string;
+}) {
+  const { model } = useLive();
+  const says = evaluatorSays(model, evaluator);
+  return (
+    <Part
+      k={evaluator.key}
+      ids={evaluator.ids}
+      className={`evaluator ${className}`}
+      label={`Evaluator ${evaluator.title}, ${says}`}
+    >
+      <span className="icon" data-role={evaluator.role}>
+        <MapIcon name={evaluator.gathers ? "gather" : "evaluator"} />
+      </span>
+      <div>
+        <b>{evaluator.title}</b>
+        <small>{says}</small>
+      </div>
+    </Part>
+  );
+}
+
+/** What the trials reached, against the parameter they differ in, or side by side where several
+ * vary; the best ringed. */
+function Reached({ end }: { end: End }) {
+  const { model } = useLive();
+  const along = alongOf(model);
+  const points = model.tried.flatMap((trial, i) => {
+    const got = trial.objectives.get(end.label);
+    const at = along === undefined ? i : trial.candidate.get(along.name);
+    if (got === undefined || typeof at !== "number") return [];
+    const isValid = trial.outcome === "feasible";
+    return [{ n: trial.number, x: at, y: got.value, u: got.uncertainty ?? 0, isValid }];
+  });
+  const [first] = points;
+  if (first === undefined) return null;
+  const W = 216;
+  const H = 62;
+  const low = Math.min(...points.map((p) => p.y - p.u));
+  const high = Math.max(...points.map((p) => p.y + p.u));
+  const left = Math.min(...points.map((p) => p.x));
+  const right = Math.max(...points.map((p) => p.x));
+  const xOf = (v: number) => 8 + ((v - left) / (right - left || 1)) * (W - 16);
+  const yOf = (v: number) => H - 7 - ((v - low) / (high - low || 1)) * (H - 14);
+  // the best of the valid trials alone: one that breaks a constraint is drawn open, never ringed
+  const found = bestOf(model, end);
+  const best = points.find((p) => p.n === found?.number) ?? null;
+  const line = points.filter((p) => p.isValid).sort((p, q) => p.x - q.x);
+  const word = end.isUp ? "highest" : "lowest";
+  return (
+    <div className="reached">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        width={W}
+        height={H}
+        role="img"
+        aria-label={`${some(points.length, "trial")}, ${best ? `${word} of the valid ${brief(best.y)}` : "none valid"}`}
+      >
+        {along && line.length > 1 && (
+          <path d={`M${line.map((p) => `${xOf(p.x)} ${yOf(p.y)}`).join("L")}`} className="joined" />
+        )}
+        {points.map((p) => (
+          <g key={p.n} data-best={p === best} data-valid={p.isValid}>
+            {p.u > 0 && <path d={`M${xOf(p.x)} ${yOf(p.y - p.u)}V${yOf(p.y + p.u)}`} />}
+            <circle cx={xOf(p.x)} cy={yOf(p.y)} r={p === best ? 4.5 : 3} />
+          </g>
+        ))}
+      </svg>
+      <footer>
+        {found ? (
+          <span title="of the trials that meet every constraint">
+            {word} <b>{number(found.value, null, found.uncertainty)}</b>
+          </span>
+        ) : (
+          <span>no valid trial</span>
+        )}
+        <span>
+          {points.length < model.tried.length
+            ? `${points.length} of ${some(model.tried.length, "trial")}`
+            : some(points.length, "trial")}
+        </span>
+      </footer>
+    </div>
+  );
+}
+
+/** How often each value was the one chosen, by the choice of this pass: once for every trial of the
+ * pass above. */
+function Chosen({ end }: { end: End }) {
+  const [param] = end.chooses;
+  if (param?.domain === null || param === undefined || param.values === null || !hasHistogram(end))
+    return null;
+  const chosen = end.chosen.get(param.name) ?? [];
+  const counts = param.domain.map((value) => chosen.filter((c) => isSame(c, value)).length);
+  const most = Math.max(...counts);
+  return (
+    <div className="chosen">
+      <div>
+        {param.values.map((value, i) => (
+          <span key={value} title={`chosen ${some(counts[i] ?? 0, "time")}`}>
+            <i style={{ height: `${counts[i] ? 10 + ((counts[i] ?? 0) / most) * 22 : 2}px` }} />
+            <small>{value}</small>
+          </span>
+        ))}
+      </div>
+      <em>how often each was chosen</em>
+    </div>
+  );
+}
+
+export function EndCard({ end }: { end: End }) {
+  const { model } = useLive();
+  const word = end.isUp ? "highest" : "lowest";
+  if (end.kind === "choice")
+    return (
+      <Part
+        k={end.key}
+        ids={end.ids}
+        className="card choice"
+        label={`Choice: keep the ${word} ${end.title}`}
+        level={model.map.nodes.get(end.key)?.level ?? 0}
+      >
+        <header>
+          <span className="icon solid">
+            <MapIcon name="check" />
+          </span>
+          <div>
+            <small>Keep the {word}</small>
+            <b>{end.title}</b>
+          </div>
+        </header>
+        {end.within.map((constraint) => (
+          <small key={constraint} className="within">
+            with {constraint}
+          </small>
+        ))}
+        <Chosen end={end} />
+      </Part>
+    );
+  return (
+    <Part
+      k={end.key}
+      ids={end.ids}
+      className={`card outcome ${end.kind}`}
+      label={`${end.kind} ${end.title}`}
+    >
+      <header>
+        <span className="icon">
+          <MapIcon name={end.kind === "constraint" ? "limit" : end.isUp ? "up" : "down"} />
+        </span>
+        <div>
+          <b>{end.title}</b>
+          <small>
+            {end.kind === "constraint"
+              ? `must be ${end.bound}`
+              : `${end.direction}${end.unit ? `, in ${end.unit}` : ""}`}
+          </small>
+        </div>
+      </header>
+      {hasPlot(model, end) && <Reached end={end} />}
+    </Part>
+  );
+}
+
+export function PassFrame({ pass }: { pass: Pass }) {
+  const { fold } = useLive();
+  return (
+    <div className="frame" data-level={pass.level}>
+      <header>
+        <span className="number">{pass.index}</span>
+        <div>
+          <h2>{pass.title}</h2>
+          <p>{pass.why}</p>
+        </div>
+      </header>
+      <Fold
+        isOpen
+        label={`Collapse pass ${pass.index}`}
+        onClick={() => fold("passes", pass.level)}
+      />
+    </div>
+  );
+}
+
+export function FoldedPass({ pass }: { pass: Pass }) {
+  const { fold, lit } = useLive();
+  const [first] = pass.ends;
+  const samples = pass.strips.reduce((n, strip) => n + strip.members.length, 0);
+  const evaluators = pass.strips.reduce(
+    (n, strip) => n + strip.evaluators.length,
+    pass.evaluators.length,
+  );
+  return (
+    <button
+      type="button"
+      className="frame folded"
+      data-level={pass.level}
+      aria-expanded={false}
+      aria-label={`Open pass ${pass.index}: ${pass.title}`}
+      data-dim={lit !== null && !pass.ids.some((id) => lit.has(id))}
+      onClick={() => fold("passes", pass.level)}
+    >
+      <span className="number">{pass.index}</span>
+      <div>
+        <h2>{pass.title}</h2>
+        <p>{pass.why}</p>
+      </div>
+      <ul>
+        <li>{some(samples, "sample")}</li>
+        <li>{some(evaluators, "evaluator")}</li>
+        {first && (
+          <li>
+            {first.kind === "choice"
+              ? `keeps the ${first.isUp ? "highest" : "lowest"} ${first.title}`
+              : some(pass.ends.length, "outcome")}
+          </li>
+        )}
+      </ul>
+      <span className="fold" data-open={false}>
+        <MapIcon name="fold" size={18} />
+      </span>
+    </button>
+  );
+}

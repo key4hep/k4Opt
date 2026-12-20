@@ -71,8 +71,10 @@ k4opt study export runs/cell-size-scan --format json --output scan.json
 `limit:<label>:<bound>:value|margin|normalized|satisfied`, `elapsed_seconds`, per-stage times,
 the record's path and SHA-256, and `message`. A missing value is empty, never 0.
 
-**JSON** (`k4opt.study-results/1`): the study's definition without local paths, every trial with
-its tasks and measurements, the Pareto front, and whether the strategy was exhausted.
+**JSON** (`k4opt.study-results/1`): the study's definition without local paths, its map (what
+it runs at each level: `study_map`), every trial with its tasks and measurements, the Pareto
+front, and whether the strategy was exhausted. A file exported
+without a map is not read: export the study again.
 `k4opt.optimization.StudyResults.from_dict` reads it back.
 
 ## Publication

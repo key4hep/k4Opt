@@ -235,6 +235,161 @@
       "points": 2
     }
   },
+  "map": {
+    "levels": [
+      {
+        "level": 0,
+        "searches": [
+          "ecal_cell_size"
+        ],
+        "trials": 2,
+        "replicate": 0
+      }
+    ],
+    "nodes": [
+      {
+        "id": "parameter:ecal_cell_size",
+        "kind": "parameter",
+        "element": "parameter:ecal_cell_size",
+        "level": 0,
+        "defined": [
+          "problem",
+          "parameters",
+          "ecal_cell_size"
+        ],
+        "name": "ecal_cell_size"
+      },
+      {
+        "id": "0/geometry",
+        "kind": "geometry",
+        "element": "geometry",
+        "level": 0,
+        "defined": [
+          "problem",
+          "geometry"
+        ],
+        "fresh": 0
+      },
+      {
+        "id": "0/gamma_10gev/generation",
+        "kind": "stage",
+        "element": "stage:gamma_10gev/generation",
+        "level": 0,
+        "defined": [
+          "problem",
+          "samples",
+          "gamma_10gev",
+          "generation"
+        ],
+        "sample": "gamma_10gev",
+        "name": "generation",
+        "fresh": 0,
+        "inside": "0/gamma_10gev/simulation"
+      },
+      {
+        "id": "0/gamma_10gev/simulation",
+        "kind": "stage",
+        "element": "stage:gamma_10gev/simulation",
+        "level": 0,
+        "defined": [
+          "problem",
+          "samples",
+          "gamma_10gev",
+          "simulation"
+        ],
+        "sample": "gamma_10gev",
+        "name": "simulation",
+        "fresh": 0,
+        "events": 50,
+        "seed": 78075419
+      },
+      {
+        "id": "0/gamma_10gev/calo.photon",
+        "kind": "evaluator",
+        "element": "evaluator:calo.photon@gamma_10gev",
+        "level": 0,
+        "defined": [
+          "problem",
+          "evaluators",
+          "calo.photon"
+        ],
+        "sample": "gamma_10gev",
+        "name": "calo.photon",
+        "fresh": 0
+      },
+      {
+        "id": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+        "kind": "objective",
+        "element": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual",
+        "level": 0,
+        "defined": [
+          "optimization",
+          "objectives",
+          0
+        ],
+        "sample": "gamma_10gev"
+      },
+      {
+        "id": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+        "kind": "objective",
+        "element": "objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells",
+        "level": 0,
+        "defined": [
+          "optimization",
+          "objectives",
+          1
+        ],
+        "sample": "gamma_10gev"
+      }
+    ],
+    "edges": [
+      {
+        "kind": "reads",
+        "source": "0/geometry",
+        "target": "0/gamma_10gev/simulation"
+      },
+      {
+        "kind": "reads",
+        "source": "0/gamma_10gev/generation",
+        "target": "0/gamma_10gev/simulation"
+      },
+      {
+        "kind": "reads",
+        "source": "0/geometry",
+        "target": "0/gamma_10gev/calo.photon",
+        "implied": true
+      },
+      {
+        "kind": "reads",
+        "source": "0/gamma_10gev/generation",
+        "target": "0/gamma_10gev/calo.photon",
+        "implied": true
+      },
+      {
+        "kind": "reads",
+        "source": "0/gamma_10gev/simulation",
+        "target": "0/gamma_10gev/calo.photon"
+      },
+      {
+        "kind": "sets",
+        "source": "parameter:ecal_cell_size",
+        "target": "0/geometry",
+        "what": "ECal_cell_size",
+        "parameter": "ecal_cell_size"
+      },
+      {
+        "kind": "measures",
+        "source": "0/gamma_10gev/calo.photon",
+        "target": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual"
+      },
+      {
+        "kind": "measures",
+        "source": "0/gamma_10gev/calo.photon",
+        "target": "0/objective:gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells"
+      }
+    ],
+    "alike": []
+  },
   "outcomes": {
     "feasible": 2,
     "infeasible": 0,

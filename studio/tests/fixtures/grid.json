@@ -444,6 +444,238 @@
    "points": 12
   }
  },
+ "map": {
+  "levels": [
+   {
+    "level": 0,
+    "searches": [
+     "ecal_cell_size",
+     "ecal_mip_threshold"
+    ],
+    "trials": 12,
+    "replicate": 0
+   }
+  ],
+  "nodes": [
+   {
+    "id": "parameter:ecal_cell_size",
+    "kind": "parameter",
+    "element": "parameter:ecal_cell_size",
+    "level": 0,
+    "defined": [
+     "problem",
+     "parameters",
+     "ecal_cell_size"
+    ],
+    "name": "ecal_cell_size"
+   },
+   {
+    "id": "parameter:ecal_mip_threshold",
+    "kind": "parameter",
+    "element": "parameter:ecal_mip_threshold",
+    "level": 0,
+    "defined": [
+     "problem",
+     "parameters",
+     "ecal_mip_threshold"
+    ],
+    "name": "ecal_mip_threshold"
+   },
+   {
+    "id": "0/geometry",
+    "kind": "geometry",
+    "element": "geometry",
+    "level": 0,
+    "defined": [
+     "problem",
+     "geometry"
+    ],
+    "fresh": 0
+   },
+   {
+    "id": "0/pi0_50gev/generation",
+    "kind": "stage",
+    "element": "stage:pi0_50gev/generation",
+    "level": 0,
+    "defined": [
+     "problem",
+     "samples",
+     "pi0_50gev",
+     "generation"
+    ],
+    "sample": "pi0_50gev",
+    "name": "generation",
+    "fresh": 0,
+    "inside": "0/pi0_50gev/simulation"
+   },
+   {
+    "id": "0/pi0_50gev/simulation",
+    "kind": "stage",
+    "element": "stage:pi0_50gev/simulation",
+    "level": 0,
+    "defined": [
+     "problem",
+     "samples",
+     "pi0_50gev",
+     "simulation"
+    ],
+    "sample": "pi0_50gev",
+    "name": "simulation",
+    "fresh": 0,
+    "events": 200,
+    "seed": 1899166723
+   },
+   {
+    "id": "0/pi0_50gev/reconstruction",
+    "kind": "stage",
+    "element": "stage:pi0_50gev/reconstruction",
+    "level": 0,
+    "defined": [
+     "problem",
+     "samples",
+     "pi0_50gev",
+     "reconstruction"
+    ],
+    "sample": "pi0_50gev",
+    "name": "reconstruction",
+    "fresh": 0,
+    "seed": 1492349340
+   },
+   {
+    "id": "0/pi0_50gev/pi0",
+    "kind": "evaluator",
+    "element": "evaluator:pi0@pi0_50gev",
+    "level": 0,
+    "defined": [
+     "problem",
+     "evaluators",
+     "pi0"
+    ],
+    "sample": "pi0_50gev",
+    "name": "pi0",
+    "fresh": 0
+   },
+   {
+    "id": "0/readout",
+    "kind": "evaluator",
+    "element": "evaluator:readout",
+    "level": 0,
+    "defined": [
+     "problem",
+     "evaluators",
+     "readout"
+    ],
+    "name": "readout",
+    "fresh": 0
+   },
+   {
+    "id": "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved",
+    "kind": "objective",
+    "element": "objective:pi0_50gev/pi0/reconstruction/pi0.resolved",
+    "level": 0,
+    "defined": [
+     "optimization",
+     "objectives",
+     0
+    ],
+    "sample": "pi0_50gev"
+   },
+   {
+    "id": "0/objective:readout/geometry/ecal_barrel.channels",
+    "kind": "objective",
+    "element": "objective:readout/geometry/ecal_barrel.channels",
+    "level": 0,
+    "defined": [
+     "optimization",
+     "objectives",
+     1
+    ]
+   }
+  ],
+  "edges": [
+   {
+    "kind": "reads",
+    "source": "0/geometry",
+    "target": "0/pi0_50gev/simulation"
+   },
+   {
+    "kind": "reads",
+    "source": "0/pi0_50gev/generation",
+    "target": "0/pi0_50gev/simulation"
+   },
+   {
+    "kind": "reads",
+    "source": "0/geometry",
+    "target": "0/pi0_50gev/reconstruction",
+    "implied": true
+   },
+   {
+    "kind": "reads",
+    "source": "0/pi0_50gev/simulation",
+    "target": "0/pi0_50gev/reconstruction"
+   },
+   {
+    "kind": "reads",
+    "source": "0/geometry",
+    "target": "0/pi0_50gev/pi0",
+    "implied": true
+   },
+   {
+    "kind": "reads",
+    "source": "0/pi0_50gev/generation",
+    "target": "0/pi0_50gev/pi0",
+    "implied": true
+   },
+   {
+    "kind": "reads",
+    "source": "0/pi0_50gev/simulation",
+    "target": "0/pi0_50gev/pi0",
+    "implied": true
+   },
+   {
+    "kind": "reads",
+    "source": "0/pi0_50gev/reconstruction",
+    "target": "0/pi0_50gev/pi0"
+   },
+   {
+    "kind": "reads",
+    "source": "0/geometry",
+    "target": "0/readout"
+   },
+   {
+    "kind": "sets",
+    "source": "parameter:ecal_cell_size",
+    "target": "0/geometry",
+    "what": "ECal_cell_size",
+    "parameter": "ecal_cell_size"
+   },
+   {
+    "kind": "sets",
+    "source": "parameter:ecal_cell_size",
+    "target": "0/readout",
+    "what": "cell_size",
+    "parameter": "ecal_cell_size"
+   },
+   {
+    "kind": "sets",
+    "source": "parameter:ecal_mip_threshold",
+    "target": "0/pi0_50gev/reconstruction",
+    "what": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
+    "parameter": "ecal_mip_threshold"
+   },
+   {
+    "kind": "measures",
+    "source": "0/pi0_50gev/pi0",
+    "target": "0/objective:pi0_50gev/pi0/reconstruction/pi0.resolved"
+   },
+   {
+    "kind": "measures",
+    "source": "0/readout",
+    "target": "0/objective:readout/geometry/ecal_barrel.channels"
+   }
+  ],
+  "alike": []
+ },
  "outcomes": {
   "feasible": 12,
   "infeasible": 0,

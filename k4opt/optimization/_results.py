@@ -36,6 +36,7 @@ from k4opt.optimization._study import (
     trial_directory,
 )
 from k4opt.optimization.errors import OptimizationError, RecordUnavailable, StudyConfigError
+from k4opt.optimization.studymap import study_map
 from k4opt.problem import (
     CandidateError,
     Criteria,
@@ -208,7 +209,7 @@ class TrialResult:
             "tasks": {label: task.to_dict() for label, task in self.tasks.items()},
             "record": None if self.record is None else {"id": self.record, "sha256": self.sha256},
             "selected": None if self.selected is None else thaw(self.selected),
-            "inner": None if self.inner is None else self.inner.to_dict(),
+            "inner": None if self.inner is None else self.inner.to_dict(mapped=False),
         }
 
 
@@ -323,13 +324,18 @@ class StudyResults:
             held = "no trials yet"
         raise OptimizationError(f"the study has no trial {number}: it has {held}")
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self, *, mapped: bool = True) -> dict[str, object]:
         """The JSON form of the study: plain JSON-compatible data
-        without any location, a fresh copy on every call. :meth:`from_dict` reads it back."""
+        without any location, a fresh copy on every call. :meth:`from_dict` reads it back. Its
+        ``map`` (:func:`~k4opt.optimization.studymap.study_map`) says what the study runs at each
+        of its levels; a study of a level below, held in the trial of the study above it, has
+        none of its own (not ``mapped``): the top study's says it."""
         front = set(self.pareto)
+        mapping = {"map": study_map(self.study).to_dict()} if mapped else {}
         return {
             "format": RESULTS_FORMAT,
             "study": portable(self.document),
+            **mapping,
             "outcomes": dict(self.outcomes),
             "exhausted": self.exhausted,
             "pareto": list(self.pareto),
@@ -697,6 +703,7 @@ def pareto_front(trials: Sequence[TrialResult], criteria: Criteria) -> tuple[int
 # --- the JSON form, read back ----------------------------------------------------------------
 
 _KEYS = ("format", "study", "outcomes", "exhausted", "pareto", "trials")
+_MAPPED = ("format", "study", "map", "outcomes", "exhausted", "pareto", "trials")
 _TRIAL = (
     "number",
     "status",
@@ -769,9 +776,14 @@ def _text(value: object, where: str, *, optional: bool = False) -> str | None:
     return value
 
 
-def _from_dict(data: object) -> StudyResults:
-    """:meth:`StudyResults.from_dict`."""
-    form = _mapping(freeze(data, "the JSON form of a study", OptimizationError), "it", _KEYS)
+def _from_dict(data: object, *, mapped: bool = True) -> StudyResults:
+    """:meth:`StudyResults.from_dict`; of a study of a level below the top (not ``mapped``),
+    which has no map of its own. The map is what the study's definition makes of it, and is made
+    anew from it: it is checked to be an object, and nothing it says is taken."""
+    keys = _MAPPED if mapped else _KEYS
+    form = _mapping(freeze(data, "the JSON form of a study", OptimizationError), "it", keys)
+    if mapped:
+        _mapping(form["map"], "map", ("levels", "nodes", "edges", "alike"))
     if form["format"] != RESULTS_FORMAT:
         _refuse("its format", f"is {form['format']!r}, not {RESULTS_FORMAT!r}")
     study = _mapping(form["study"], "study", None)
@@ -888,7 +900,7 @@ def _trial(
         tasks=tasks,
         recovered=_flag(data["recovered"], f"{where}'s recovered"),
         selected=_selected(data["selected"], where),
-        inner=None if data["inner"] is None else _from_dict(data["inner"]),
+        inner=None if data["inner"] is None else _from_dict(data["inner"], mapped=False),
     )
     if data["outcome"] != trial.outcome:
         _refuse(f"{where}'s outcome", f"is {data['outcome']!r}, its status gives {trial.outcome!r}")

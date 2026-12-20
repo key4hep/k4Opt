@@ -44,12 +44,30 @@ other views
 
 ## In the browser
 
-[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation: its trials on
-any two of its objectives and parameters, a table of them you can sort, and for the selected trial its
-values with their uncertainties, its constraints, timing and provenance.
+[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) shows a study without any installation. **Study** shows
+what it does, as a map. **Results** shows its trials on any two of its objectives and parameters, a table of
+them you can sort, and for the selected trial its values with their uncertainties, its constraints, timing and
+provenance.
 
-**Published studies.** Choose one by its name. The titles of the axes choose what is drawn. The address
-names the study, the settings you are looking at and the selected trial: copy it to show them to someone else.
+**Published studies.** Choose one by its name. It opens on its map. The address names the study, what you
+are looking at and the selected trial: copy it to show them to someone else. A link to a trial opens its
+results.
+
+**What a study does.** The map reads from left to right: what varies, the geometry built from it, what runs for
+each sample, what measures it, and what decides. A study that tries several settings for each trial
+([nested](nested-optimization.md)) has a band for each pass, the one that runs first at the top.
+
+- Click a card to see what the study's definition says of it, how often it runs, and what it depends on and
+  influences. Everything else fades. **Trace only this** follows one direction alone.
+- *every candidate* on a stage means that it runs anew for each one. *once, shared by 5* means that 5 candidates
+  use one output, because nothing that changes between them reaches that stage. These are planned runs: a
+  stage that fails is tried again by the next candidate.
+- A dashed line *sets* a value, a line *is read by* the next task, and a double line *measures* what decides.
+- The arrow beside a sample or a pass folds it. **Show each** draws alike samples one by one, and **Collapse
+  all** folds everything. Moving the map or folding something keeps the rest in place.
+- **Present** goes through the study full screen, part by part, with the arrow keys.
+- What you select on the map and in the results stays apart: switching between **Study** and **Results** leaves
+  both as they were.
 
 **Scatter and parallel coordinates.** The tabs above the figure choose between two views of the same trials.
 *Scatter* compares two quantities. *Parallel coordinates* shows many at once: each trial is a line, which

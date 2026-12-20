@@ -212,6 +212,126 @@
       "points": 8
     }
   },
+  "map": {
+    "levels": [
+      {
+        "level": 0,
+        "searches": [
+          "radius"
+        ],
+        "trials": 8,
+        "replicate": 0
+      }
+    ],
+    "nodes": [
+      {
+        "id": "parameter:radius",
+        "kind": "parameter",
+        "element": "parameter:radius",
+        "level": 0,
+        "defined": [
+          "problem",
+          "parameters",
+          "radius"
+        ],
+        "name": "radius"
+      },
+      {
+        "id": "0/geometry",
+        "kind": "geometry",
+        "element": "geometry",
+        "level": 0,
+        "defined": [
+          "problem",
+          "geometry"
+        ],
+        "fresh": 0
+      },
+      {
+        "id": "0/test.trade_off",
+        "kind": "evaluator",
+        "element": "evaluator:test.trade_off",
+        "level": 0,
+        "defined": [
+          "problem",
+          "evaluators",
+          "test.trade_off"
+        ],
+        "name": "test.trade_off",
+        "fresh": 0
+      },
+      {
+        "id": "0/objective:test.trade_off/analysis/a",
+        "kind": "objective",
+        "element": "objective:test.trade_off/analysis/a",
+        "level": 0,
+        "defined": [
+          "optimization",
+          "objectives",
+          0
+        ]
+      },
+      {
+        "id": "0/objective:test.trade_off/analysis/b",
+        "kind": "objective",
+        "element": "objective:test.trade_off/analysis/b",
+        "level": 0,
+        "defined": [
+          "optimization",
+          "objectives",
+          1
+        ]
+      },
+      {
+        "id": "0/constraint:test.trade_off/analysis/a",
+        "kind": "constraint",
+        "element": "constraint:test.trade_off/analysis/a",
+        "level": 0,
+        "defined": [
+          "optimization",
+          "constraints",
+          0
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "reads",
+        "source": "0/geometry",
+        "target": "0/test.trade_off"
+      },
+      {
+        "kind": "sets",
+        "source": "parameter:radius",
+        "target": "0/geometry",
+        "what": "InnerTracker_Barrel_radius_1",
+        "parameter": "radius"
+      },
+      {
+        "kind": "sets",
+        "source": "parameter:radius",
+        "target": "0/test.trade_off",
+        "what": "x",
+        "parameter": "radius"
+      },
+      {
+        "kind": "measures",
+        "source": "0/test.trade_off",
+        "target": "0/objective:test.trade_off/analysis/a"
+      },
+      {
+        "kind": "measures",
+        "source": "0/test.trade_off",
+        "target": "0/objective:test.trade_off/analysis/b"
+      },
+      {
+        "kind": "measures",
+        "source": "0/test.trade_off",
+        "target": "0/constraint:test.trade_off/analysis/a"
+      }
+    ],
+    "alike": []
+  },
   "outcomes": {
     "feasible": 4,
     "infeasible": 2,

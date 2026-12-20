@@ -21,8 +21,24 @@ second.
 
 A published study is shown only if its bytes have the checksum the catalog names. The address names the
 study, its snapshot and the selected trial, so a link keeps showing what it showed:
-`?study=ID&snapshot=DIGITS&inner=ID&trial=N`. `inner` is there for a trial of an inner study alone, and names the
-study that holds it.
+`?study=ID&snapshot=DIGITS&inner=ID&trial=N&view=study`. `inner` is there for a trial of an inner study alone, and
+names the study that holds it. `view` is there only where it differs from what the link shows by itself: the
+map without a trial or `inner`, the results with one.
+
+## The map of a study
+
+The export holds a `map` beside the study (`study_map` in `k4opt/optimization/studymap.py`): what runs at each
+level, what each task reads, what each parameter sets and what is measured to decide. Studio draws it
+(`src/map/`) and decides nothing of it.
+
+- `read.ts` checks the map before it is drawn: every edge between two of its nodes, no cycle, every pointer into
+  the definition beside it, alike samples that are alike, at most 2,000 nodes and 10,000 edges. A map that does
+  not hold together is refused alone: the results open, with a note that says why.
+- `model.ts` makes the cards of it, with what the trials of the top study recorded; `layout.ts` places them in
+  columns, the same in every pass, so that folding moves only what is below. React Flow
+  (`@xyflow/react`) moves and zooms the canvas; it lays nothing out.
+- The results are drawn the first time they are shown, and both views stay as they were while the file is open.
+  Switching between them is an entry of the browser's history on the published page.
 
 ## The levels of a nested study
 

@@ -1,14 +1,19 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { Theme } from "../figure/figure";
+import { mapOf } from "../map/model";
+import { StudyMap } from "../map/StudyMap";
 import { type Level, wayTo } from "../results/levels";
-import type { TrialRef } from "../results/read";
+import { type Results, shortName, type TrialRef } from "../results/read";
 import { narrow } from "../theme";
+import type { View as Shown } from "../useOpening";
 import { Explorer } from "./Explorer";
 import type { View } from "./FigurePanel";
 import { Overview } from "./Overview";
 import { Splitter } from "./Splitter";
 
 interface Props {
+  /** The study the file is the export of, whose map is shown. */
+  top: Results;
   level: Level;
   /** Which opening of which file it is of: its levels are all of one. */
   opening: number;
@@ -21,55 +26,80 @@ interface Props {
   title: ReactNode;
   /** Where the study comes from, in a few words and in whole. */
   origin: { short: string; whole: string; isChecked: boolean };
+  /** What is shown of it: its map, or its results. */
+  view: Shown;
+  onView: (view: Shown) => void;
 }
 
-/** One study: what it is, its figure, its trials and the one selected. */
+/** One study: what it does, on its map; or what it reached: its figure, its trials and the one
+ * selected. The results are drawn when they are first shown, and kept as they are when the map is. */
 export function StudyView(props: Props) {
-  const { level, opening, theme, selected, onSelect, onGo, title, origin } = props;
+  const { top, level, opening, theme, selected, onSelect, onGo, title, origin, onView } = props;
   const main = useRef<HTMLElement>(null);
   useFocusOfLevel(main, level, opening);
   // how the page is arranged stays from one study to the next
   const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
   const [inspector, setInspector] = useState(() => !narrow.matches);
   const [view, setView] = useState<View>("scatter");
+  const map = useMemo(() => mapOf(top), [top]);
+  // a study whose map is refused still shows its results
+  const shown = "model" in map ? props.view : "results";
+  const [drawnFor, setDrawnFor] = useState<number | null>(null);
+  if (shown === "results" && drawnFor !== opening) setDrawnFor(opening);
+  const hasResults = shown === "results" || drawnFor === opening;
   return (
-    <main className="study" key={opening} data-inspector={inspector} ref={main}>
+    <main className="study" key={opening} data-view={shown} data-inspector={inspector} ref={main}>
       <Overview
-        level={level}
+        level={shown === "study" ? (wayTo(level)[0] ?? level) : level}
         title={title}
         origin={origin}
         isOpen={overview}
         onToggle={() => setOverview(!overview)}
         onGo={onGo}
+        view={shown}
+        onView={onView}
+        refused={"problem" in map ? map.problem : null}
       />
-      <Explorer
-        level={level}
-        opening={opening}
-        theme={theme}
-        view={view}
-        onView={setView}
-        selected={selected}
-        onSelect={onSelect}
-        onGo={onGo}
-        inspector={inspector}
-        onInspector={() => setInspector(!inspector)}
-      />
-      {inspector && (
-        <Splitter
-          panel=".inspector"
-          axis="x"
-          property="--inspector"
-          label="Width of the selected trial"
-          smallest={260}
+      {"model" in map && (
+        <StudyMap
+          model={map.model}
+          title={shortName(top)}
+          theme={theme}
+          isShown={shown === "study"}
         />
       )}
-      <Splitter
-        panel=".trials"
-        axis="y"
-        property="--trials"
-        label="Height of the table"
-        smallest={136} // of which the footer covers 36
-      />
+      {hasResults && (
+        <>
+          <Explorer
+            level={level}
+            opening={opening}
+            theme={theme}
+            view={view}
+            onView={setView}
+            selected={selected}
+            onSelect={onSelect}
+            onGo={onGo}
+            inspector={inspector}
+            onInspector={() => setInspector(!inspector)}
+          />
+          {inspector && (
+            <Splitter
+              panel=".inspector"
+              axis="x"
+              property="--inspector"
+              label="Width of the selected trial"
+              smallest={260}
+            />
+          )}
+          <Splitter
+            panel=".trials"
+            axis="y"
+            property="--trials"
+            label="Height of the table"
+            smallest={136} // of which the footer covers 36
+          />
+        </>
+      )}
     </main>
   );
 }

@@ -45,8 +45,14 @@ from k4opt.evaluation import Scalar
 from k4opt.optimization import StudyResults, TrialResult
 from k4opt.problem import Names, Objective, Parameter
 from k4opt.visualization import text
-from k4opt.visualization._draw import wash
 from k4opt.visualization.errors import VisualizationError
+
+
+def _wash(color: str, alpha: float) -> str:
+    """``color`` (``#rrggbb``) as a translucent fill: it takes on the background behind it."""
+    red, green, blue = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({red}, {green}, {blue}, {alpha})"
+
 
 OBJECTIVE, PARAMETER = "objective:", "parameter:"
 TRIAL = "trial"
@@ -269,7 +275,7 @@ def trials_figure(
                     "shape": "hv",
                     "width": 2,
                     # paler than the error bars it may run along, which it would hide otherwise
-                    "color": wash(_COLORS[dark]["front" if shade is None else "muted"], 0.4),
+                    "color": _wash(_COLORS[dark]["front" if shade is None else "muted"], 0.4),
                 },
                 name="Pareto front",
                 hoverinfo="skip",

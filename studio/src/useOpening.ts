@@ -1,6 +1,15 @@
 import { useCallback, useRef, useState } from "react";
+import { mapOf } from "./map/model";
 import { firstOf, type Level, type Levels, levelsOf, nameOf } from "./results/levels";
 import { ReadError, type Results, type TrialRef } from "./results/read";
+
+/** What is shown of a study: what it does (its map), or what its trials reached. */
+export type View = "study" | "results";
+
+/** `view` of `top`, as it can be shown: the results of a study whose map is refused. */
+function possible(top: Results, view: View): View {
+  return view === "study" && "problem" in mapOf(top) ? "results" : view;
+}
 
 /** The file shown, replaced as a whole: nothing of the one before it stays. */
 export interface Opened<About> {
@@ -16,6 +25,7 @@ export interface Opened<About> {
 /** Where the reader is in the file. */
 interface Shown<About> extends Opened<About> {
   level: Level;
+  view: View;
   /** The trial selected last in each study seen so far, by its id; `null` for none. */
   trials: ReadonlyMap<string, number | null>;
 }
@@ -26,7 +36,7 @@ type Outcome = "opened" | "failed" | "overtaken";
 /** `shown` at the study `id`, with `trial` selected; without one, the trial selected there last, or
  * the first to show. No other takes the place of one that is not there. */
 function arrive<About>(
-  shown: Opened<About> & Pick<Shown<About>, "trials">,
+  shown: Opened<About> & Pick<Shown<About>, "trials" | "view">,
   id: string,
   trial: number | null,
 ): { shown: Shown<About>; problem: string | null } {
@@ -71,14 +81,15 @@ export function useOpening<About>() {
   }, []);
 
   /** Open the file `read` gives, unless another was asked for since: at its study `inner`, or at the
-   * top, with `trial` selected. Says how that went. */
+   * top, with `trial` selected, in `view`. Says how that went. */
   const open = useCallback(
     async (
       read: (signal: AbortSignal) => Promise<Results>,
       about: About,
-      { inner, trial }: { inner: string | null; trial: number | null } = {
+      { inner, trial, view }: { inner: string | null; trial: number | null; view: View } = {
         inner: null,
         trial: null,
+        view: "study",
       },
     ): Promise<Outcome> => {
       giveUp();
@@ -89,7 +100,14 @@ export function useOpening<About>() {
       try {
         const top = await read(request.signal);
         if (opening !== requests.current) return "overtaken";
-        const opened = { opening, top, levels: levelsOf(top), about, trials: new Map() };
+        const opened = {
+          opening,
+          top,
+          levels: levelsOf(top),
+          about,
+          trials: new Map(),
+          view: possible(top, view),
+        };
         const { shown, problem } = arrive(opened, inner ?? top.id, trial);
         put(shown);
         setProblem(problem);
@@ -105,13 +123,15 @@ export function useOpening<About>() {
     [giveUp, put],
   );
   /** Go to the study `id` of the file that is open, as `open` does, but with nothing to wait for: a
-   * file asked for meanwhile is given up. Says whether there is such a study. */
+   * file asked for meanwhile is given up. Says whether there is such a study. Its results are shown,
+   * unless another `view` is asked for. */
   const go = useCallback(
-    (id: string, trial: number | null): boolean => {
+    (id: string, trial: number | null, view: View = "results"): boolean => {
       if (latest.current === null) return false;
       giveUp();
       try {
-        const { shown, problem } = arrive(latest.current, id, trial);
+        const at = latest.current;
+        const { shown, problem } = arrive({ ...at, view: possible(at.top, view) }, id, trial);
         put(shown);
         setProblem(problem);
         return true;
@@ -130,12 +150,21 @@ export function useOpening<About>() {
     },
     [put],
   );
+  /** Show `view` of the study shown. */
+  const see = useCallback(
+    (view: View) => {
+      const at = latest.current;
+      if (at !== null && at.view !== possible(at.top, view))
+        put({ ...at, view: possible(at.top, view) });
+    },
+    [put],
+  );
   /** Show no study, and none asked for before. */
   const close = useCallback(() => {
     giveUp();
     put(null);
   }, [giveUp, put]);
-  return { shown, now, problem, setProblem, isBusy, open, go, select, close };
+  return { shown, now, problem, setProblem, isBusy, open, go, see, select, close };
 }
 
 /** The trial selected of the study shown. */

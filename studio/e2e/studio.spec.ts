@@ -45,7 +45,7 @@ test.beforeEach(async ({ page }) => {
     ),
   );
   await publish(page);
-  await page.goto(address(quickstart));
+  await page.goto(`${address(quickstart)}&view=results`);
   await expect(points(page).first()).toBeVisible();
 });
 test.afterEach(() => expect(problems).toEqual([]));
@@ -56,10 +56,21 @@ const points = (page: Page) =>
   page.locator(".plot .scatterlayer .trace:not(.traceselected, [class*='-room']) .point");
 const row = (page: Page, trial: number) => page.locator(`tr[data-trial="${trial}"]`);
 const inspector = (page: Page) => page.getByRole("complementary", { name: "Selected trial" });
-/** Open a file on the page for the reader's own. */
+/** Show the results of the study opened last, as a click on Results does: a study opens on its map,
+ * and one whose map is refused on its results. Unless `orAlert` is false, a file that is not opened
+ * (said in an alert) leaves what is shown as it is. */
+async function toResults(page: Page, orAlert = true) {
+  const views = page.getByRole("group", { name: "What is shown of the study" });
+  const opened = views.getByRole("button", { name: "Study", pressed: true });
+  const done = orAlert ? opened.or(page.getByRole("alert")) : opened;
+  await expect(done.or(page.locator(".refused")).first()).toBeVisible();
+  if (await opened.isVisible()) await views.getByRole("button", { name: "Results" }).click();
+}
+/** Open a file on the page for the reader's own, and show its results. */
 async function open(page: Page, chosen: Parameters<Locator["setInputFiles"]>[0]) {
   if (!page.url().includes("local.html")) await page.goto("./local.html");
   await page.locator("input[type=file]").setInputFiles(chosen);
+  await toResults(page);
 }
 const json = (name: string, content: unknown) => ({
   name,
@@ -375,6 +386,7 @@ test("a publication out of reach is said to be, and asked again", async ({ page 
   await page.unroute("**/data/**");
   await publish(page);
   await page.getByRole("button", { name: "Try again" }).click();
+  await toResults(page, false);
   await shows(page, "synthetic", 0);
   problems.length = 0; // the browser's own words on the 502
 });
