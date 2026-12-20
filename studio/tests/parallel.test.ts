@@ -4,6 +4,7 @@ import {
   axesOf,
   everyOf,
   faintOf,
+  groupsOf,
   hasLines,
   heightAt,
   inOrder,
@@ -17,6 +18,7 @@ import {
   shadeOf,
   sharpnessOf,
   strengthOf,
+  tickRoom,
   titleRoom,
   valueAt,
   wayOf,
@@ -221,6 +223,12 @@ describe("the axes", () => {
     expect(valueAt(axis, 0.5015, 250)).toBe(200000000); // a pixel beside it
     expect(valueAt({ ...axis, high: 0.8 }, 0.6, 250)).toBe(0.48);
     expect(valueAt({ ...axis, low: 5, high: 5 }, 0.6, 250)).toBe(5);
+    const [low, high] = [5.000000000000002, 5.000000000000004]; // two numbers apart
+    for (const place of [0.25, 0.5, 0.75, 0.9]) {
+      const value = valueAt({ ...axis, low, high }, place, 250);
+      expect(value).toBeGreaterThanOrEqual(low);
+      expect(value).toBeLessThanOrEqual(high);
+    }
     for (const [low, high] of [
       [2.5, 20],
       [-3e-7, 1e-6],
@@ -291,6 +299,34 @@ describe("a line", () => {
     expect(nearest(alone, at, [x, y + beside], null)).toBe(steep);
     expect(nearest(alone, at, [x, y + beside + 2 * slope + 2], null)).toBeNull();
     expect(nearest(alone, at, [left - 30, at.bottom], null)).toBeNull(); // it ends at the axis
+  });
+
+  it("comes before a mark beside it, where the pointer is on the line", () => {
+    const parallel = parallelOf(results, quantities, axesOf(quantities), null);
+    const [left = 0] = at.xs;
+    const mark = { ...of(2), places: [0.5, null, null] };
+    const flat = { ...of(0), places: [0.49, 0.49, 0.49] };
+    const both = { ...parallel, lines: [mark, flat] };
+    const [y, below] = [heightAt(at, 0.5), heightAt(at, 0.49)];
+    expect(nearest(both, at, [left + 20, y], null)).toBe(flat);
+    expect(nearest(both, at, [left, y], null)).toBe(mark);
+    expect(nearest({ ...both, lines: [mark] }, at, [left + 15, y], null)).toBe(mark); // a finger
+    expect(nearest({ ...both, lines: [mark] }, at, [left + 25, y], null)).toBeNull();
+    // and a line ends at its ends
+    expect(nearest({ ...both, lines: [flat] }, at, [left - 7, below], null)).toBe(flat);
+    expect(nearest({ ...both, lines: [flat] }, at, [left - 12, below], null)).toBeNull();
+    const steep = { ...flat, places: [0.5, 0, 0] };
+    expect(nearest({ ...both, lines: [steep] }, at, [left, y - 12], null)).toBeNull();
+    // straight above its end, however near it would pass if it went on
+    const narrow = { ...at, xs: [64, 104, 144] };
+    const level = { ...flat, places: [0.6, 0.6, 0.6] };
+    const pointer: [number, number] = [64, heightAt(at, 0.6) + 6.5];
+    const lines = [{ ...flat, places: [0.6 - 26.5 / (at.bottom - at.top) + 0.2, 1, 1] }, level];
+    expect(nearest({ ...both, lines }, narrow, pointer, null)).toBe(level);
+    // a mark far off makes no line count that is too far as well
+    const far = { ...flat, places: [0.5, 0.5, 0.5] };
+    const aside: [number, number] = [left + 15, y + 12];
+    expect(nearest({ ...both, lines: [mark, far] }, at, aside, null)).toBe(mark);
   });
 
   it("is a mark to be met on the only axis there is", () => {
@@ -380,6 +416,16 @@ describe("what is written beside the axes", () => {
       }
   });
 
+  it("ends before the axis to its left, and what is taken hold of there", () => {
+    const names = axis(["a-name-much-longer-than-there-is-room-for"]);
+    const at = placesOf(Array(8).fill(names), 500, 300);
+    for (const [index, x] of at.xs.entries()) {
+      const before = index === 0 ? 0 : (at.xs[index - 1] ?? 0) + 22;
+      expect(x - 8 - tickRoom(at, index)).toBeGreaterThanOrEqual(before);
+      expect(tickRoom(at, index)).toBeGreaterThan(80);
+    }
+  });
+
   it("is not written over each other", () => {
     const many = axis(Array.from({ length: 100 }, (_, at) => `${at}`));
     const at = placesOf([many, many], 1000, 300);
@@ -397,4 +443,14 @@ it("keeps a canvas within what a browser allows", () => {
   expect(sharpnessOf(1000, 400, 2)).toBe(2);
   const sharp = sharpnessOf(12_000, 400, 2);
   expect(12_000 * sharp).toBeLessThanOrEqual(16_000);
+});
+
+it("names in the key the groups that are drawn, and no others", () => {
+  const results = readResults(synthetic);
+  const quantities = quantitiesOf(results);
+  const parallel = parallelOf(results, quantities, axesOf(quantities), null);
+  expect(groupsOf(parallel, null)).toEqual(["front", "feasible", "infeasible", "none"]);
+  const matching = new Set([0, 7]);
+  expect(groupsOf(parallel, { matching, showsExcluded: true })).toHaveLength(4);
+  expect(groupsOf(parallel, { matching, showsExcluded: false })).toEqual(["front", "feasible"]);
 });

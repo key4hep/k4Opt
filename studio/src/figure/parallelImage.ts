@@ -1,11 +1,12 @@
 // The lines of a study as an image that stands alone: what the page says beside them is in it.
 
 import type { Cut, Filter } from "../filter";
-import { GROUPS, type Group, type Kept, type Quantity } from "./draw";
+import { GROUPS, type Kept, type Quantity } from "./draw";
 import { linesOf, NOTE } from "./figure";
 import {
   type Axis,
   everyOf,
+  groupsOf,
   heightAt,
   type Parallel,
   type Places,
@@ -17,6 +18,7 @@ import {
   shadeAt,
   sharpnessOf,
   textsOf,
+  tickRoom,
   titleRoom,
 } from "./parallel";
 
@@ -64,12 +66,14 @@ interface Entry {
 
 /** Which line is which, and what their colors say. */
 function keyOf(
-  { lines, scale }: Parallel,
+  parallel: Parallel,
+  kept: Kept | null,
   context: CanvasRenderingContext2D,
   color: Color,
   font: (size: number) => void,
   room: number,
 ): Entry[] {
+  const { scale } = parallel;
   const entries: Entry[] = [];
   const wide = (text: string, size: number) => {
     font(size);
@@ -104,8 +108,7 @@ function keyOf(
       },
     });
   }
-  for (const group of Object.keys(GROUPS) as Group[]) {
-    if (!lines.some((line) => line.group === group)) continue;
+  for (const group of groupsOf(parallel, kept)) {
     const isShaded = scale !== null && (group === "front" || group === "feasible");
     const { width, dash } = STROKES[group];
     const { called } = GROUPS[group];
@@ -152,7 +155,7 @@ export function imageOf(
   const notes = asked.notes.flatMap((note) =>
     linesOf(note, (line) => context.measureText(line).width <= at.width - 32),
   );
-  const entries = keyOf(parallel, context, color, font, at.width - 32);
+  const entries = keyOf(parallel, kept, context, color, font, at.width - 32);
   const rows = rowsOf(
     entries.map(({ width }) => width),
     at.width - 32,
@@ -208,7 +211,11 @@ export function imageOf(
     const every = everyOf(axis, at);
     axis.ticks.forEach(({ at: place, text: whole }, tick) => {
       if (tick % every !== 0) return;
-      const [text = ""] = titleLines(whole, 1, (line) => context.measureText(line).width <= 150);
+      const [text = ""] = titleLines(
+        whole,
+        1,
+        (line) => context.measureText(line).width <= tickRoom(at, index),
+      );
       const isKept =
         !cut || !("choices" in cut) || !axis.choices || cut.choices.has(axis.choices[tick] ?? "");
       const y = heightAt(at, place);

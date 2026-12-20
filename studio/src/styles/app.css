@@ -590,7 +590,6 @@ dt {
     0 0 2px var(--surface),
     0 0 3px var(--surface),
     0 0 4px var(--surface);
-  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -598,7 +597,6 @@ dt {
   translate: 0 -50%;
 }
 button.tick {
-  max-width: 172px;
   right: 2px;
   padding: 3px 6px;
   border-radius: var(--radius);

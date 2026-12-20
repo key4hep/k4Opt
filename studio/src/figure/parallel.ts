@@ -234,8 +234,10 @@ export function valueAt(axis: Axis, place: number, height: number): number {
   for (let power = Math.ceil(Math.log10(axis.high - axis.low)); ; power -= 1)
     for (const factor of [5, 2, 1]) {
       const step = factor * 10 ** power;
-      const round = Math.round(value / step) * step;
-      if (Math.abs(round - value) <= pixel || step < pixel / 10) return clean(round);
+      const round = clean(Math.round(value / step) * step);
+      if (Math.abs(round - value) <= pixel) return round;
+      // between numbers as close as a computer has them there is no rounder one
+      if (step < pixel / 10) return value;
     }
 }
 
@@ -275,6 +277,13 @@ export function titleRoom({ xs, width }: Places, index: number): number {
   return Math.min(gap - 12, 2 * x - 8, 2 * (width - x) - 8);
 }
 
+/** How wide what is written beside the axis `index` may be: up to what is taken hold of at the one before,
+ * or to the side of the figure. */
+export function tickRoom({ xs }: Places, index: number): number {
+  const x = xs[index] ?? 0;
+  return Math.min(WIDEST, index === 0 ? x - 12 : x - (xs[index - 1] ?? 0) - 34);
+}
+
 /** Every how many-th of the values beside an axis is written: those there is room for. */
 export function everyOf(axis: Axis, { top, bottom }: Places): number {
   return Math.max(1, Math.ceil((axis.ticks.length * 15) / Math.max(bottom - top, 1)));
@@ -310,6 +319,14 @@ export const ALONE = 4;
 const NEAR = 8; // pixels above or below a line
 const BESIDE = 22; // and beside an axis, where a value may stand alone: as far as a finger takes hold of it
 
+/** How far a point is from the line between two others, which ends at them. */
+function farFrom([x, y]: Point, [fromX, fromY]: Point, [toX, toY]: Point): number {
+  const [across, up] = [toX - fromX, toY - fromY];
+  const along = ((x - fromX) * across + (y - fromY) * up) / (across ** 2 + up ** 2);
+  const at = Math.min(1, Math.max(0, along));
+  return Math.hypot(x - fromX - at * across, y - fromY - at * up);
+}
+
 /** The line nearest to a point, of those kept first: the others are found only where none of them is. */
 export function nearest(
   { lines }: Parallel,
@@ -326,25 +343,25 @@ export function nearest(
   const right = after < 0 ? xs.length - 1 : Math.min(Math.max(1, after), xs.length - 1);
   const left = Math.max(0, right - 1);
   const [from, to] = [xs[left] ?? first, xs[right] ?? last];
-  const along = to > from ? Math.min(1, Math.max(0, (x - from) / (to - from))) : 0;
   const found: { line: Line | null; far: number }[] = [true, false].map(() => ({
     line: null,
-    far: NEAR,
+    far: Number.POSITIVE_INFINITY,
   }));
   for (const line of lines) {
     const matches = kept === null || kept.matching.has(line.trial.number);
     if (!matches && !kept.showsExcluded) continue;
     const best = found[matches ? 0 : 1];
     const [a, b] = [line.places[left] ?? null, line.places[right] ?? null];
-    let far: number;
-    if (a !== null && b !== null) {
-      const [low, high] = [heightAt(at, a), heightAt(at, b)];
-      const up = Math.abs(low + along * (high - low) - y);
-      // straight to the line, not up to it: a steep one is as easily met as a flat one
-      far = to > from ? up / Math.hypot(1, (high - low) / (to - from)) : up;
-    } else if (a !== null && Math.abs(x - from) <= BESIDE) far = Math.abs(heightAt(at, a) - y);
-    else if (b !== null && Math.abs(x - to) <= BESIDE) far = Math.abs(heightAt(at, b) - y);
-    else continue;
+    // a value that stands alone is found from further away, as a finger is wider than its mark; but the
+    // nearest is found, so that a line under the pointer comes first
+    const isLine = a !== null && b !== null && to > from;
+    const far = isLine
+      ? farFrom([x, y], [from, heightAt(at, a)], [to, heightAt(at, b)])
+      : Math.min(
+          a === null ? Number.POSITIVE_INFINITY : Math.hypot(x - from, heightAt(at, a) - y),
+          b === null ? Number.POSITIVE_INFINITY : Math.hypot(x - to, heightAt(at, b) - y),
+        );
+    if (far > (isLine ? NEAR : BESIDE)) continue;
     if (best && far < best.far) Object.assign(best, { line, far });
   }
   return found[0]?.line ?? found[1]?.line ?? null;
@@ -376,6 +393,13 @@ export const STROKES: Record<Group, { width: number; dash: number[] }> = {
   infeasible: { width: 1.25, dash: [7, 4] },
   none: { width: 1.25, dash: [2, 3] },
 };
+
+/** The groups of the lines that are drawn, in the order of the key. */
+export function groupsOf({ lines }: Parallel, kept: Kept | null): Group[] {
+  const { faint, strong } = parted(lines, kept);
+  const drawn = new Set([...faint, ...strong].map((line) => line.group));
+  return (Object.keys(GROUPS) as Group[]).filter((group) => drawn.has(group));
+}
 
 /** How opaque each of so many lines is. */
 export const strengthOf = (lines: number) => Math.max(0.15, Math.min(0.9, 5 / Math.sqrt(lines)));

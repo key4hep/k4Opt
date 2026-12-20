@@ -27,6 +27,7 @@ import {
   parted,
   placesOf,
   sharpnessOf,
+  tickRoom,
   titleRoom,
   valueAt,
   wayOf,
@@ -162,6 +163,7 @@ export function ParallelPlot(props: Props) {
             axis={axis}
             x={at.xs[index] ?? 0}
             room={titleRoom(at, index)}
+            written={tickRoom(at, index)}
             at={at}
             cut={filter.cuts.get(axis.key)}
             onCut={(cut) => onFilter(withCut(filter, axis.key, cut))}
@@ -254,7 +256,9 @@ interface Drag {
 function AxisOf(props: {
   axis: Axis;
   x: number;
+  /** How wide its title may be, and what is written beside it. */
   room: number;
+  written: number;
   at: Places;
   cut: Cut | undefined;
   onCut: (cut: Cut | null) => void;
@@ -263,7 +267,7 @@ function AxisOf(props: {
   /** Select what is at a click, if there is something to select. */
   onPick: (event: PointerEvent, isCut: boolean) => boolean;
 }) {
-  const { axis, x, room, at, cut, onCut, onPoint, onLeave, onPick } = props;
+  const { axis, x, room, written, at, cut, onCut, onPoint, onLeave, onPick } = props;
   const drag = useRef<Drag | null>(null);
   const height = at.bottom - at.top;
   const range = rangeOf(axis, cut);
@@ -348,7 +352,7 @@ function AxisOf(props: {
         const choice = axis.choices?.[tick];
         if (choice === undefined)
           return (
-            <span key={place} className="tick" style={{ top }}>
+            <span key={place} className="tick" style={{ top, maxWidth: written }}>
               {text}
             </span>
           );
@@ -358,7 +362,7 @@ function AxisOf(props: {
             key={exact(choice)}
             type="button"
             className="tick"
-            style={{ top }}
+            style={{ top, maxWidth: written }}
             aria-pressed={isKept}
             aria-label={`${axis.called}: ${text}`}
             title={
@@ -378,7 +382,6 @@ function AxisOf(props: {
         <div
           className="strip"
           style={{ top: at.top - BEYOND, height: height + 2 * BEYOND }}
-          title={range ? undefined : "Drag to keep a range"}
           onPointerDown={start}
           onPointerMove={move}
           onPointerUp={end}

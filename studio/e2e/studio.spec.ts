@@ -1503,3 +1503,20 @@ test("titles at the sides and what is said of a line are whole, also of a figure
     await expect(page.getByRole("tooltip")).toBeInViewport({ ratio: 1, timeout: 300 });
   }).toPass({ timeout: 8000 });
 });
+
+test("a long name beside an axis leaves the one before it free", async ({ page }) => {
+  const study = read("../tests/fixtures/synthetic.json");
+  for (const trial of study.trials)
+    trial.candidate.radius = `a-very-long-name-of-a-choice-${trial.number}`;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLines(page, json("names.json", study));
+  await page.getByRole("button", { name: /^Axes/ }).click();
+  await page.getByRole("dialog", { name: "Axes" }).getByLabel("Trial").check(); // left of it
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".axis-of")).toHaveCount(4);
+  const box = await page.locator(".axis-of .strip").first().boundingBox();
+  const names = await page.locator(".axis-of button.tick").all();
+  expect(names.length).toBeGreaterThan(4);
+  for (const name of names)
+    expect((await name.boundingBox())?.x).toBeGreaterThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
+});
