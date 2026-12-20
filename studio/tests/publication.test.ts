@@ -183,19 +183,34 @@ it("tells runs of one study apart in a list, and calls the others by their names
 describe("a link", () => {
   const INNER = "65603510-0625-5ae4-a3a2-83d74c9cef23"; // as k4opt makes it, from its parent's
   it("names a study, its snapshot and a trial, and reads back", () => {
-    const link = { id: ID, snapshot: SNAPSHOT, inner: null, trial: 12 };
+    const link = { id: ID, snapshot: SNAPSHOT, inner: null, trial: 12, view: "results" } as const;
     expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&trial=12`);
     expect(readLink(linkTo(link))).toEqual(link);
-    expect(readLink(linkTo({ ...link, trial: null }))).toEqual({ ...link, trial: null });
+    const study = { ...link, trial: null, view: "study" } as const;
+    expect(linkTo(study)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}`);
+    expect(readLink(linkTo(study))).toEqual(study);
     expect(readLink("")).toBeNull();
   });
 
+  it("names what is shown only where it is not what the link shows by itself", () => {
+    const link = { id: ID, snapshot: SNAPSHOT, inner: null, trial: 12, view: "study" } as const;
+    expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&trial=12&view=study`);
+    expect(readLink(linkTo(link))).toEqual(link);
+    const results = { ...link, trial: null, view: "results" } as const;
+    expect(linkTo(results)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&view=results`);
+    expect(readLink(linkTo(results))).toEqual(results);
+  });
+
   it("names an inner study by its id, beside the study it is in", () => {
-    const link = { id: ID, snapshot: SNAPSHOT, inner: INNER, trial: 0 };
+    const link = { id: ID, snapshot: SNAPSHOT, inner: INNER, trial: 0, view: "results" } as const;
     expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&inner=${INNER}&trial=0`);
     expect(readLink(linkTo(link))).toEqual(link);
     expect(readLink(linkTo({ ...link, trial: null }))).toEqual({ ...link, trial: null });
-    expect(readLink(linkTo({ ...link, inner: ID }))).toEqual({ ...link, inner: null });
+    expect(readLink(linkTo({ ...link, inner: ID, trial: 3 }))).toEqual({
+      ...link,
+      inner: null,
+      trial: 3,
+    });
   });
 
   it.each([
@@ -209,5 +224,7 @@ describe("a link", () => {
     `?study=${ID}&snapshot=${SNAPSHOT}&inner=../../x&trial=0`,
     `?study=${ID}&snapshot=${SNAPSHOT}&inner=${INNER}&inner=${ID}`,
     `?study=${ID}&snapshot=${SNAPSHOT}&trial=0&trial=1`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&view=map`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&view=study&view=results`,
   ])("is none of Studio's: %s", (search) => expect(readLink(search)).toBeUndefined());
 });

@@ -108,6 +108,8 @@ export interface Results {
   strategy: string;
   /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
   provenance: Fact[];
+  /** Of the study a file is the export of: its map, and the record it is a map of (map/model.ts). */
+  source: { map: unknown; study: Fields } | null;
 }
 
 export interface Fact {
@@ -118,7 +120,7 @@ export interface Fact {
 
 export class ReadError extends Error {}
 
-type Fields = Record<string, unknown>;
+export type Fields = Record<string, unknown>;
 
 function refuse(where: string, problem: string): never {
   throw new ReadError(`${where} ${problem}`);
@@ -313,6 +315,7 @@ export function readResults(data: unknown): Results {
     events: eventsOf(fields(statistics.events ?? {}, "statistics.events"), calledSamples),
     strategy: strategy(study.strategy),
     provenance: provenance(study, statistics, form.exhausted),
+    source: form.map === undefined ? null : { map: form.map, study },
   };
 }
 

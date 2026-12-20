@@ -25,9 +25,9 @@
    "objectives": 2,
    "constraints": 0,
    "snapshot": {
-    "path": "studies/c0d5f75f-99ce-40cc-8321-865439728624/snapshots/5be3a0db18650e81.json",
-    "sha256": "5be3a0db18650e81d6ebc633c58db1a3b94c6995327325743a639bb396ddda80",
-    "bytes": 12985
+    "path": "studies/c0d5f75f-99ce-40cc-8321-865439728624/snapshots/d1af035912fb325a.json",
+    "sha256": "d1af035912fb325a8fa9a52443de3110ac5f08122459272aa4b42e4937913355",
+    "bytes": 16896
    },
    "software": null
   },
@@ -55,9 +55,9 @@
    "objectives": 2,
    "constraints": 1,
    "snapshot": {
-    "path": "studies/d174480d-c1af-467f-ae1c-70917b5b9262/snapshots/ede7d77072fc9ce8.json",
-    "sha256": "ede7d77072fc9ce88d2ad37e7134dfa0539698be60c088ba895c966e6152a098",
-    "bytes": 24952
+    "path": "studies/d174480d-c1af-467f-ae1c-70917b5b9262/snapshots/f2492fb9ead00179.json",
+    "sha256": "f2492fb9ead0017991e7352aedc3788bc7322d86cdceb997d01ec125ab8c4dd2",
+    "bytes": 27674
    },
    "software": null
   }

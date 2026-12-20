@@ -1,0 +1,196 @@
+import { readFileSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
+
+const file = (path: string) => readFileSync(new URL(path, import.meta.url));
+const read = (path: string) => JSON.parse(file(path).toString());
+const catalog = read("../tests/catalog.json");
+const [quickstart] = catalog.studies.map((entry: { id: string; snapshot: { sha256: string } }) => ({
+  id: entry.id,
+  snapshot: entry.snapshot.sha256.slice(0, 16),
+}));
+const NESTED = new URL("../tests/fixtures/nested.json", import.meta.url).pathname;
+
+const problems: string[] = [];
+test.beforeEach(async ({ page }) => {
+  problems.length = 0;
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  await page.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (event) =>
+      console.error(`refused by the policy of the page: ${event.violatedDirective}`),
+    ),
+  );
+  const files: Record<string, Buffer> = {
+    "catalog.json": file("../tests/catalog.json"),
+    [`studies/${quickstart.id}/snapshots/${quickstart.snapshot}.json`]: file(
+      "../tests/fixtures/quickstart.json",
+    ),
+  };
+  await page.route("**/data/**", (route) => {
+    const body = files[new URL(route.request().url()).pathname.replace(/^.*\/data\//, "")];
+    return body
+      ? route.fulfill({ body, contentType: "application/json" })
+      : route.fulfill({ status: 404 });
+  });
+});
+test.afterEach(() => expect(problems).toEqual([]));
+
+const views = (page: Page) => page.getByRole("group", { name: "What is shown of the study" });
+const map = (page: Page) => page.getByRole("region", { name: "Map of the study" });
+const card = (page: Page, key: string) => map(page).locator(`[data-key="${key}"]`);
+const details = (page: Page) => page.getByRole("complementary", { name: "Details" });
+const selectedRow = (page: Page) => page.locator("tr[aria-selected=true]");
+async function openFile(page: Page, content: string | object, name = "study.json") {
+  await page.goto("./local.html");
+  await page.locator("input[type=file]").setInputFiles({
+    name,
+    mimeType: "application/json",
+    buffer: Buffer.from(typeof content === "string" ? content : JSON.stringify(content)),
+  });
+}
+
+test("a study opens on its map, and its results are a click away, and back", async ({ page }) => {
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}`);
+  await expect(views(page).getByRole("button", { name: "Study" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(card(page, "geometry")).toBeVisible();
+  await expect(page.locator(".plot")).toHaveCount(0); // the results are not drawn before they are seen
+  await views(page).getByRole("button", { name: "Results" }).click();
+  await expect(page.locator(".plot")).toBeVisible();
+  await expect(map(page)).toBeHidden();
+  await page.locator('tr[data-trial="1"]').click();
+  expect(page.url()).toContain("&trial=1");
+  await views(page).getByRole("button", { name: "Study" }).click();
+  expect(page.url()).toContain("&trial=1&view=study");
+  await expect(card(page, "geometry")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator(".plot")).toBeVisible();
+  await expect(selectedRow(page)).toHaveAttribute("data-trial", "1");
+  await page.goBack();
+  await expect(card(page, "geometry")).toBeVisible(); // where the study opened
+});
+
+test("what is selected on the map and in the results stays apart, each as it was", async ({
+  page,
+}) => {
+  await page.goto(`./?study=${quickstart.id}&snapshot=${quickstart.snapshot}&trial=1`);
+  await expect(selectedRow(page)).toHaveAttribute("data-trial", "1");
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await card(page, "geometry").click();
+  await expect(details(page)).toContainText("Geometry");
+  await expect(card(page, "geometry")).toHaveAttribute("aria-pressed", "true");
+  await views(page).getByRole("button", { name: "Results" }).click();
+  await expect(selectedRow(page)).toHaveAttribute("data-trial", "1");
+  await page.locator('tr[data-trial="0"]').click();
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await expect(card(page, "geometry")).toHaveAttribute("aria-pressed", "true");
+  await expect(details(page)).toBeVisible();
+  await details(page).getByRole("button", { name: "Close" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(details(page)).toBeHidden();
+});
+
+test("the passes of a nested study are folded, opened, traced and gone through", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
+  const tools = map(page).locator(".tools");
+  for (const pass of ["Pass 1: Choose the cluster size", "Pass 3: Measure again, on other events"])
+    await expect(tools.getByRole("button", { name: pass })).toBeVisible();
+  const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
+  if ((await toggle.textContent()) === "Collapse all") await toggle.click();
+  await tools.getByRole("button", { name: "Open all" }).click();
+  await expect(map(page).locator(".frame:not(.folded)")).toHaveCount(3);
+  await tools.getByRole("button", { name: "Collapse all" }).click();
+  await expect(map(page).locator(".frame.folded")).toHaveCount(2);
+  await map(page)
+    .getByRole("button", { name: /^Open pass 1/ })
+    .click();
+  await expect(map(page).locator(".frame.folded")).toHaveCount(1);
+
+  // a parameter of the top reaches into every pass, and its trace is listed whole
+  await card(page, "parameter:radius").click();
+  await expect(details(page).getByRole("heading", { name: "Barrel radius" })).toBeVisible();
+  await expect(details(page)).toContainText("Influences");
+  await expect(card(page, "geometry")).toHaveAttribute("data-dim", "false");
+  await details(page).getByRole("button", { name: "det_v1" }).click();
+  await expect(details(page).getByRole("heading", { name: "det_v1" })).toBeVisible();
+  await expect(details(page)).toContainText("never: only a stage can take another's output");
+});
+
+test("the keyboard stops once at the map, and the arrow keys go from part to part", async ({
+  page,
+}) => {
+  await openFile(page, file("../tests/fixtures/quickstart.json").toString());
+  await card(page, "geometry").focus();
+  await page.keyboard.press("ArrowRight");
+  const moved = await page.evaluate(() => document.activeElement?.getAttribute("data-key"));
+  expect(moved).not.toBe("geometry");
+  expect(moved).toBeTruthy();
+  await page.keyboard.press("Enter");
+  await expect(details(page)).toBeVisible();
+  await expect(map(page).locator('[data-key][tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(details(page)).toBeHidden();
+});
+
+test("a map that does not hold together leaves the results whole, and says why", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/quickstart.json");
+  study.map.edges.push({ kind: "reads", source: "0/geometry", target: "0/nowhere" });
+  await openFile(page, study);
+  await expect(page.locator(".plot")).toBeVisible();
+  await expect(page.getByRole("note")).toContainText(
+    "The map of this study cannot be shown: an edge ends at 0/nowhere",
+  );
+  await expect(views(page).getByRole("button", { name: "Study" })).toBeDisabled();
+});
+
+test("the text of a map is never markup", async ({ page }) => {
+  const study = read("../tests/fixtures/quickstart.json");
+  const name = Object.keys(study.study.problem.definition.parameters)[0] as string;
+  study.study.problem.definition.parameters[name].title = '<img src=x onerror="window.hit=1">';
+  await openFile(page, study);
+  await expect(map(page).getByText('<img src=x onerror="window.hit=1">').first()).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined();
+});
+
+test("nothing of a private file leaves the page from its map, full screen or folded", async ({
+  page,
+  context,
+}) => {
+  await page.goto("./local.html");
+  await page.waitForLoadState("networkidle");
+  const requests: string[] = [];
+  context.on("request", (request) => requests.push(request.url()));
+  await page.locator("input[type=file]").setInputFiles(NESTED);
+  await expect(card(page, "geometry")).toBeVisible();
+  await card(page, "parameter:radius").click();
+  await map(page)
+    .locator(".tools")
+    .getByRole("button", { name: /^(Collapse all|Open all)$/ })
+    .click();
+  await page.mouse.wheel(0, 300);
+  await map(page).locator(".tools").getByRole("button", { name: "Present" }).click();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  expect(requests).toEqual([]);
+  expect(page.url()).toMatch(/local\.html$/);
+  expect(await page.evaluate(() => ({ ...localStorage, ...sessionStorage }))).toEqual({});
+});
+
+test("a phone shows the same cards one below the other", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
+  const stack = map(page).locator(".stack");
+  await expect(stack).toBeVisible();
+  await expect(stack.locator("section")).toHaveCount(3);
+  await stack.getByRole("button", { name: "Parameter Barrel radius" }).click();
+  await expect(details(page)).toBeVisible();
+  await expect(views(page)).toBeInViewport();
+});

@@ -156,6 +156,8 @@ def _snapshot_found(
     """What of the JSON form ``data`` looks like a secret: in its ``study.json`` (labeled by
     ``study``) and in each trial, at every level (``trials`` names the trial a level is of)."""
     yield from _found(data["study"], study, True)
+    if "map" in data:  # the top study's: names from its definition, checked again where they are
+        yield from _found(data["map"], f"{study} map", True)
     listed = data["trials"]
     assert isinstance(listed, list)
     for trial in listed:

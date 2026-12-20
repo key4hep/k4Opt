@@ -1,0 +1,1283 @@
+/* The Study view: a map of the study on a canvas, the details of what is selected, a talk through
+   it (presentation), and on a phone the same cards one below the other. */
+
+.map {
+  --map-canvas: #f4f5f8;
+  --map-dot: #d3d8e1;
+  --map-card: #ffffff;
+  --map-card-2: #f6f7fa;
+  --map-edge: #e3e6ec;
+  --map-wire: #a4aebd;
+  --map-hot: #2f6bff;
+  --map-text: #0f131a;
+  --map-muted: #5f6979;
+  --level-0: #2f6bff;
+  --level-1: #e2531c;
+  --level-2: #9a3df0;
+  --level-3: #0f8f80;
+  --level-none: #8793a5;
+  --violet: #6e56f8;
+  --teal: #0f9f8f;
+  --map-shadow: 0 1px 2px #10182810, 0 6px 20px -6px #1018281f;
+  --map-shadow-up: 0 2px 4px #10182812, 0 18px 40px -12px #10182838;
+  --frame: #ffffff8c;
+  --glass: #ffffffd9;
+
+  grid-area: map;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--map-canvas);
+  color: var(--map-text);
+}
+:root[data-theme="dark"] .map {
+  --map-canvas: #0a0c10;
+  --map-dot: #1e232c;
+  --map-card: #14181f;
+  --map-card-2: #1b2029;
+  --map-edge: #262d38;
+  --map-wire: #566273;
+  --map-hot: #7fa8ff;
+  --map-text: #f0f3f7;
+  --map-muted: #8f9bab;
+  --level-0: #6c9bff;
+  --level-1: #ff8552;
+  --level-2: #c48aff;
+  --level-3: #3bd0bd;
+  --level-none: #7b8797;
+  --violet: #a08fff;
+  --teal: #3bd0bd;
+  --map-shadow: 0 1px 0 #ffffff0a inset, 0 8px 24px -8px #000000b3;
+  --map-shadow-up: 0 1px 0 #ffffff14 inset, 0 22px 48px -14px #000000e6;
+  --frame: #11151b99;
+  --glass: #161b23e0;
+}
+.map [data-level="0"] {
+  --c: var(--level-0);
+}
+.map [data-level="1"] {
+  --c: var(--level-1);
+}
+.map [data-level="2"] {
+  --c: var(--level-2);
+}
+.map [data-level="3"] {
+  --c: var(--level-3);
+}
+.map [data-level="none"] {
+  --c: var(--level-none);
+}
+
+/* The canvas */
+.canvas {
+  position: absolute;
+  inset: 0 0 var(--footer);
+  background:
+    radial-gradient(var(--map-dot) 1px, transparent 1.3px) 0 0 / 22px 22px,
+    var(--map-canvas);
+  overflow: hidden;
+}
+.canvas .react-flow__attribution {
+  right: 8px;
+  bottom: 2px;
+  left: auto;
+  background: none;
+  font-size: 10px;
+}
+.canvas .react-flow__node {
+  pointer-events: none;
+  transition: transform 0.3s cubic-bezier(0.3, 0.8, 0.25, 1);
+}
+.canvas .react-flow__node > * {
+  pointer-events: auto;
+}
+.canvas .wires {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.node {
+  animation: rise 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: opacity 0.45s;
+}
+.node[data-aside="true"] {
+  opacity: 0.2;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+}
+.wires {
+  animation: seen 0.5s 0.32s backwards;
+}
+@keyframes seen {
+  from {
+    opacity: 0;
+  }
+}
+.column {
+  color: var(--map-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Cards, and the parts of them that can be selected */
+.map .part {
+  all: unset;
+  display: block;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition:
+    opacity 0.2s,
+    box-shadow 0.2s,
+    transform 0.2s,
+    background 0.2s;
+}
+.map .part:focus-visible,
+.map .fold:focus-visible,
+.map .more:focus-visible {
+  outline: 2.5px solid var(--level-0);
+  outline-offset: 3px;
+}
+.map .part[data-dim="true"] {
+  opacity: 0.22;
+}
+.map .card {
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  background: var(--map-card);
+  box-shadow:
+    0 0 0 1px var(--map-edge),
+    var(--map-shadow);
+  color: var(--map-text);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.map button.card {
+  display: flex;
+  flex-direction: column;
+  padding: 13px 14px;
+}
+.map button.card:hover {
+  box-shadow:
+    0 0 0 1px var(--map-wire),
+    var(--map-shadow-up);
+  transform: translateY(-2px);
+}
+.map button.card[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2.5px var(--map-text),
+    var(--map-shadow-up);
+}
+.map .card header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.map .card header > div {
+  min-width: 0;
+}
+.map .card b {
+  font-size: 14px;
+  font-weight: 640;
+  letter-spacing: -0.008em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.map .card small {
+  display: block;
+  color: var(--map-muted);
+  font-size: 12px;
+}
+.map .card header b,
+.map button.card.evaluator b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.map .icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  color: var(--c);
+}
+.map .icon.solid {
+  background: var(--c);
+  color: var(--map-card);
+}
+
+/* Parameters */
+.map .track {
+  display: block;
+  margin-top: auto;
+}
+.rail {
+  position: relative;
+  height: 6px;
+  margin: 0 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--level-0) 22%, var(--map-card-2));
+}
+.rail i {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px;
+  border-radius: 50%;
+  background: var(--level-0);
+  box-shadow: 0 0 0 2px var(--map-card);
+}
+.track footer,
+.reached footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--map-muted);
+  font-size: 11.5px;
+}
+.track em {
+  color: var(--map-text);
+  font-style: normal;
+  font-weight: 600;
+}
+.map .values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin-top: auto;
+}
+.map .values span {
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--map-card-2);
+  box-shadow: inset 0 0 0 1px var(--map-edge);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.map .values .quiet {
+  background: none;
+  box-shadow: none;
+  color: var(--map-muted);
+  font-weight: 500;
+}
+.map .values em {
+  color: var(--map-muted);
+  font-size: 11.5px;
+  font-style: normal;
+}
+.map button.card.value {
+  justify-content: center;
+}
+
+/* The geometry: a plain panel where the file holds no picture of the detector */
+.map button.card.geometry {
+  overflow: hidden;
+  padding: 0;
+}
+.geometry .picture {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  height: 112px;
+  background:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 9px,
+      color-mix(in srgb, var(--map-edge) 70%, transparent) 9px 10px
+    ),
+    var(--map-card-2);
+  color: var(--map-muted);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.geometry .text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px 13px;
+}
+.geometry .text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map .card .rule {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--map-text);
+  font-weight: 580;
+}
+
+/* Pipelines: the tasks of a sample, or of alike samples shown as one */
+.pipeline {
+  position: relative;
+  transition: opacity 0.2s;
+}
+.pipeline[data-dim="true"] {
+  opacity: 0.3;
+}
+.pipeline .part[data-dim="true"] {
+  opacity: 0.3;
+}
+.map .pipeline[data-many="true"] {
+  box-shadow:
+    0 0 0 1px var(--map-edge),
+    var(--map-shadow),
+    5px 6px 0 -1px var(--map-card),
+    5px 6px 0 0 var(--map-edge),
+    10px 12px 0 -1px var(--map-card),
+    10px 12px 0 0 var(--map-edge);
+}
+.pipeline > header {
+  height: 44px;
+  padding: 0 10px 0 9px;
+}
+.pipeline .name {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  padding: 4px 8px 4px 5px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.pipeline .name:hover,
+.chip:hover {
+  background: var(--map-card-2);
+}
+.pipeline .name[aria-pressed="true"] {
+  background: var(--map-text);
+  color: var(--map-card);
+}
+.pipeline .name[aria-pressed="true"] small {
+  color: inherit;
+}
+.glyph {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: linear-gradient(
+    145deg,
+    var(--violet),
+    color-mix(in srgb, var(--violet) 55%, var(--level-0))
+  );
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 660;
+}
+.map .fold {
+  all: unset;
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  border-radius: 9px;
+  color: var(--map-muted);
+  cursor: pointer;
+  transition: 0.2s;
+}
+.map .fold:hover {
+  background: var(--map-card-2);
+  color: var(--map-text);
+}
+.map .fold svg {
+  transition: transform 0.25s;
+}
+.map .fold[data-open="true"] svg {
+  transform: rotate(180deg);
+}
+.brief {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.brief + .fold,
+.more + .fold {
+  margin-left: 2px;
+}
+.brief i,
+.tile mark {
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  color: color-mix(in srgb, var(--c) 66%, var(--map-text));
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 600;
+}
+.brief em {
+  color: var(--map-muted);
+  font-size: 12px;
+  font-style: normal;
+}
+.chips {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+  padding: 0 14px;
+}
+.map .chip {
+  padding: 3px 8px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--map-edge);
+  font-size: 12px;
+  font-weight: 620;
+}
+.chip[aria-pressed="true"],
+.line[aria-pressed="true"] {
+  background: var(--map-text);
+  color: var(--map-card);
+}
+.chips em {
+  margin-left: 3px;
+  color: var(--map-muted);
+  font-size: 12px;
+  font-style: normal;
+}
+.more {
+  all: unset;
+  margin-left: auto;
+  padding: 3px 6px;
+  border-radius: 7px;
+  color: color-mix(in srgb, var(--level-0) 80%, var(--map-text));
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.more:hover {
+  background: color-mix(in srgb, var(--level-0) 11%, transparent);
+}
+.inner {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: var(--map-wire);
+  stroke-width: 1.8;
+  pointer-events: none;
+}
+.inner .thin {
+  stroke: color-mix(in srgb, var(--map-wire) 60%, transparent);
+  stroke-width: 1.5;
+}
+.at {
+  position: absolute;
+}
+.at > .part {
+  width: 100%;
+  height: 100%;
+}
+.map .tile {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--map-card-2);
+  box-shadow: inset 0 0 0 1px var(--map-edge);
+}
+.tile > span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--violet);
+}
+.tile b {
+  display: block;
+  overflow: hidden;
+  color: var(--map-text);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile small {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile mark {
+  align-self: flex-start;
+  margin-top: auto;
+}
+.tags {
+  display: inline-flex;
+  gap: 3px;
+}
+.tags u {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+.map .tile:hover,
+.at .evaluator:hover {
+  box-shadow: inset 0 0 0 1px var(--map-wire);
+}
+.map .tile[aria-pressed="true"],
+.at .evaluator[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2.5px var(--map-text);
+}
+
+/* Evaluators */
+.map .part.evaluator {
+  --c: var(--teal);
+  display: flex;
+  flex-direction: row;
+  gap: 9px;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 12px;
+}
+.map .evaluator b {
+  display: block;
+  font-size: 13px;
+}
+.map .evaluator > div {
+  min-width: 0;
+  overflow: hidden;
+}
+.at .evaluator b,
+.at .evaluator small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map .evaluator .icon[data-role="diagnostic"] {
+  background: none;
+  outline: 1.5px dashed var(--c);
+  outline-offset: -1.5px;
+  opacity: 0.8;
+}
+.at .evaluator {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 35%, var(--map-edge));
+}
+.map button.card.evaluator {
+  padding: 0 13px;
+  border-radius: 16px;
+}
+.line {
+  position: relative;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.line b {
+  position: absolute;
+  top: 5px;
+  left: 8px;
+  font-size: 12px;
+}
+.line i {
+  position: absolute;
+  top: 8px;
+  width: 10px;
+  height: 10px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: var(--violet);
+  box-shadow: 0 0 0 3px var(--map-card);
+}
+.line .evaluates {
+  background: var(--teal);
+}
+.line:hover {
+  background: color-mix(in srgb, var(--violet) 9%, transparent);
+}
+
+/* What decides: objectives, constraints, and the choice of a pass */
+.map .outcome {
+  --c: var(--map-text);
+}
+.map .outcome header .icon {
+  background: var(--map-text);
+  color: var(--map-card);
+}
+.map .outcome b,
+.map .choice b {
+  font-size: 15px;
+}
+.reached {
+  margin-top: auto;
+}
+.reached svg {
+  display: block;
+}
+.reached circle {
+  fill: var(--level-0);
+}
+.reached g path {
+  stroke: var(--level-0);
+  stroke-width: 1.5;
+  opacity: 0.35;
+}
+.reached .joined {
+  fill: none;
+  stroke: var(--level-0);
+  stroke-width: 1.5;
+  opacity: 0.25;
+}
+.reached [data-best="true"] circle {
+  fill: var(--map-card);
+  stroke: var(--level-0);
+  stroke-width: 2.5;
+}
+.reached [data-best="true"] path {
+  stroke: var(--level-0);
+  opacity: 0.6;
+}
+.reached footer {
+  gap: 6px;
+}
+.reached footer span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reached footer span:last-child {
+  flex: none;
+}
+.reached footer b {
+  color: var(--map-text);
+  font-size: 12.5px;
+}
+.map button.card.choice {
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--c) 15%, var(--map-card)),
+    var(--map-card) 62%
+  );
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--c) 55%, var(--map-edge)),
+    var(--map-shadow);
+}
+.map button.card.choice[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2.5px var(--map-text),
+    var(--map-shadow-up);
+}
+.map .choice header {
+  --c: inherit;
+}
+.map .choice .within {
+  margin: 7px 0 0 40px;
+}
+.chosen {
+  margin-top: auto;
+}
+.chosen > div {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  height: 50px;
+}
+.chosen span {
+  flex: 1;
+  text-align: center;
+}
+.chosen i {
+  display: block;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--c) 80%, transparent);
+}
+.map .chosen small {
+  margin-top: 3px;
+  font-size: 11px;
+}
+.chosen em {
+  color: var(--map-muted);
+  font-size: 11.5px;
+  font-style: normal;
+}
+
+/* Passes */
+.frame {
+  position: absolute;
+  inset: 0;
+  border-radius: 24px;
+  background: var(--frame);
+  box-shadow: 0 0 0 1px var(--map-edge);
+  pointer-events: none;
+}
+.frame > header {
+  display: flex;
+  position: absolute;
+  top: 18px;
+  left: 20px;
+  gap: 9px;
+  align-items: flex-start;
+  width: 176px;
+}
+.map .frame h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 660;
+  letter-spacing: -0.012em;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+.map .frame p {
+  margin: 4px 0 0;
+  color: var(--map-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.map .number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: var(--c);
+  color: var(--map-card);
+  font-size: 13px;
+  font-weight: 700;
+}
+.frame:not(.folded) > .fold {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  pointer-events: auto;
+}
+.map .folded {
+  all: unset;
+  display: flex;
+  position: absolute;
+  inset: 0;
+  gap: 14px;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 0 14px 0 20px;
+  border-radius: 20px;
+  background: var(--map-card);
+  box-shadow:
+    0 0 0 1px var(--map-edge),
+    var(--map-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: 0.2s;
+}
+.map .folded:hover {
+  box-shadow:
+    0 0 0 1px var(--map-wire),
+    var(--map-shadow-up);
+}
+.map .folded:focus-visible {
+  outline: 2.5px solid var(--level-0);
+}
+.map .folded[data-dim="true"] {
+  opacity: 0.3;
+}
+.folded ul {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+}
+.folded li {
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--map-card-2);
+  box-shadow: inset 0 0 0 1px var(--map-edge);
+  font-size: 12px;
+  font-weight: 580;
+  white-space: nowrap;
+}
+.folded .fold {
+  margin-left: 6px;
+}
+
+/* Wires */
+.wire {
+  --o: 0.9;
+  opacity: var(--o);
+  transition: opacity 0.2s;
+}
+.wire path {
+  fill: none;
+}
+.wire .base {
+  stroke: var(--c);
+  stroke-width: 1.9;
+}
+.wire[data-kind="sets"] .base {
+  stroke-dasharray: 5 5;
+}
+.wire[data-kind="measures"] .base {
+  stroke-width: 4.6;
+}
+.wire .core {
+  stroke: var(--map-canvas);
+  stroke-width: 1.7;
+}
+.wire circle {
+  fill: var(--map-card);
+  stroke: var(--c);
+  stroke-width: 1.9;
+}
+.wire .tip {
+  stroke: var(--c);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wire[data-state="off"] {
+  --o: 0.14;
+}
+.wire[data-state="on"] .base {
+  stroke-width: 2.6;
+}
+.wire[data-state="on"][data-kind="measures"] .base {
+  stroke-width: 5.6;
+}
+.wire .run {
+  animation: run 0.55s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  stroke: var(--c);
+  stroke-dasharray: 1 1;
+  stroke-linecap: round;
+  stroke-width: 2.8;
+}
+.wire[data-kind="sets"] .run,
+.wire[data-kind="measures"] .run {
+  display: none;
+}
+@keyframes run {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The tools along the lower edge, and the legend */
+.map .tools {
+  display: flex;
+  position: absolute;
+  z-index: 10;
+  bottom: 18px;
+  left: 50%;
+  align-items: center;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--glass);
+  box-shadow:
+    0 0 0 1px var(--map-edge),
+    var(--map-shadow-up);
+  backdrop-filter: blur(14px);
+  transform: translateX(-50%);
+}
+.map .tools button {
+  all: unset;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 9px;
+  color: var(--map-muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.map .tools button:hover {
+  background: var(--map-card-2);
+  color: var(--map-text);
+}
+.map .tools button:focus-visible {
+  outline: 2px solid var(--level-0);
+}
+.map .tools hr {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  border: 0;
+  background: var(--map-edge);
+}
+.map .tools nav {
+  display: flex;
+  gap: 2px;
+}
+.map .tools nav button {
+  padding: 6px 8px;
+}
+.map .tools nav button:first-child {
+  padding: 6px 12px;
+}
+.map .tools [aria-pressed="true"] {
+  background: var(--map-card-2);
+  box-shadow: inset 0 0 0 1px var(--map-edge);
+  color: var(--map-text);
+}
+.map .tools .number {
+  min-width: 21px;
+  height: 21px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.map .tools .zoom {
+  justify-content: center;
+  min-width: 52px;
+}
+.map .legend {
+  display: flex;
+  position: absolute;
+  z-index: 9;
+  bottom: 26px;
+  left: 22px;
+  gap: 16px;
+  color: var(--map-muted);
+  font-size: 12px;
+}
+.map .legend span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.map .legend i {
+  width: 24px;
+  border-top: 2px solid var(--map-wire);
+}
+.map .legend [data-kind="sets"] {
+  border-top-style: dashed;
+}
+.map .legend [data-kind="measures"] {
+  border-top: 5px double var(--map-wire);
+}
+
+/* The details of what is selected, on a pane of glass */
+.map .details {
+  position: absolute;
+  z-index: 15;
+  top: 12px;
+  right: 16px;
+  bottom: calc(var(--footer) + 12px);
+  width: 336px;
+  overflow: auto;
+  padding: 16px 18px 28px;
+  border-radius: 20px;
+  background: var(--glass);
+  box-shadow:
+    0 0 0 1px var(--map-edge),
+    var(--map-shadow-up);
+  backdrop-filter: blur(22px) saturate(1.3);
+  animation: slide 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes slide {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+.details header {
+  position: relative;
+  padding-right: 30px;
+}
+.details header span {
+  color: var(--map-muted);
+  font-size: 12px;
+}
+.map .details h2 {
+  margin: 2px 0 4px;
+  font-size: 19px;
+  font-weight: 660;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.details .close {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  padding: 2px 9px;
+  border: 0;
+  background: none;
+  color: var(--map-muted);
+  cursor: pointer;
+  font-size: 22px;
+}
+.details section {
+  margin-top: 18px;
+}
+.map .details h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 6px;
+  color: var(--map-text);
+  font-size: 12.5px;
+  font-weight: 640;
+}
+.details h3 button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--level-0) 80%, var(--map-text));
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 560;
+}
+.details dl div {
+  display: grid;
+  grid-template-columns: 108px 1fr;
+  gap: 10px;
+  padding: 3px 0;
+}
+.details dt {
+  color: var(--map-muted);
+  overflow-wrap: anywhere;
+}
+.details dd {
+  overflow-wrap: anywhere;
+}
+.details .code div {
+  grid-template-columns: 1fr;
+  gap: 0;
+  padding: 6px 0;
+}
+.details .code dd {
+  font: 12px / 1.4 var(--mono);
+}
+.map .details p {
+  margin: 4px 0;
+  color: var(--map-muted);
+  font-size: 12.5px;
+}
+.details ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.details li {
+  padding: 3px 0;
+}
+.details li button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--map-text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+.details li button:hover {
+  text-decoration: underline;
+}
+.details li small {
+  display: block;
+  color: var(--map-muted);
+  overflow-wrap: anywhere;
+}
+.details table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.details th {
+  padding: 0 8px 5px 0;
+  color: var(--map-muted);
+  font-weight: 560;
+  text-align: left;
+  vertical-align: bottom;
+}
+.details td {
+  padding: 4px 8px 4px 0;
+  border-top: 1px solid var(--map-edge);
+}
+.details th:last-child,
+.details td:last-child {
+  padding-right: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* A talk through the study: the canvas full screen, a caption under it */
+.map[data-present="true"] {
+  display: flex;
+  flex-direction: column;
+}
+.map[data-present="true"] .canvas {
+  position: relative;
+  flex: 1;
+  inset: auto;
+}
+.caption {
+  display: flex;
+  gap: 30px;
+  align-items: flex-end;
+  min-height: 132px;
+  padding: 16px 46px 30px;
+  background: var(--map-canvas);
+}
+.map .caption h2 {
+  font-size: clamp(28px, 3.2vw, 50px);
+  font-weight: 670;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+}
+.map .caption p {
+  margin-top: 8px;
+  color: var(--map-muted);
+  font-size: clamp(16px, 1.5vw, 23px);
+}
+.caption ol {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 8px auto;
+  padding: 0;
+  list-style: none;
+}
+.caption li button {
+  width: 30px;
+  height: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--map-edge);
+  cursor: pointer;
+}
+.caption [aria-current="true"] button {
+  background: var(--map-text);
+}
+.caption .button {
+  margin-bottom: 0;
+}
+
+/* On a phone: one card below the other */
+.stack {
+  display: flex;
+  position: absolute;
+  inset: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 14px 14px calc(var(--footer) + 24px);
+  background: var(--map-canvas);
+}
+.stack h3 {
+  margin: 10px 4px -2px;
+  color: var(--map-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.stack .card,
+.stack .part {
+  flex: none;
+  height: auto;
+}
+.stack section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px -6px 0;
+  padding: 14px 10px 16px;
+  border-radius: 22px;
+  background: var(--frame);
+  box-shadow: 0 0 0 1px var(--map-edge);
+}
+.stack section > header {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+}
+.map .stack h2 {
+  font-size: 17px;
+  font-weight: 660;
+  line-height: 1.25;
+}
+.map .stack header p {
+  margin-top: 3px;
+  color: var(--map-muted);
+  font-size: 12.5px;
+}
+.stack .track,
+.stack .values,
+.stack .reached,
+.stack .chosen {
+  margin-top: 14px;
+}
+.stack .flat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+.stack .flat > header {
+  margin: 0 -4px;
+  padding: 0;
+}
+.map .stack .flat p {
+  color: var(--map-muted);
+  font-size: 12.5px;
+}
+.map .stack .tile {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px 12px;
+}
+.stack .tile mark {
+  align-self: center;
+  margin: 0;
+}
+.map .stack .evaluator {
+  padding: 9px 11px;
+}
+.stack .flat .evaluator {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 35%, var(--map-edge));
+}
+.stack .reached svg {
+  width: 100%;
+  height: auto;
+}
+@media (max-width: 760px) {
+  .map .details {
+    top: auto;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 54dvh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map .node,
+  .map .wires,
+  .map .details,
+  .map .wire .run {
+    animation: none;
+  }
+  .canvas .react-flow__node {
+    transition: none;
+  }
+}

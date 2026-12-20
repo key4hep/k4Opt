@@ -12,6 +12,7 @@ import {
   shortName,
   text,
 } from "./results/read";
+import type { View } from "./useOpening";
 
 const CATALOG_FORMAT = "k4opt.catalog/1";
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -36,11 +37,19 @@ export interface Snapshot {
   snapshot: string;
 }
 
-/** What an address names: a snapshot, the study within it, and a trial of that study. */
+/** What an address names: a snapshot, the study within it, a trial of that study, and what of it is
+ * shown. */
 export interface Link extends Snapshot {
   /** The id of an inner study, looked up in the snapshot and never asked for; `null` for the study itself. */
   inner: string | null;
   trial: number | null;
+  view: View;
+}
+
+/** What a link shows unless it says otherwise: the map of a study, the results where it names a
+ * trial or an inner study. */
+function viewOf({ inner, trial }: Pick<Link, "inner" | "trial">): View {
+  return inner === null && trial === null ? "study" : "results";
 }
 
 /** The studies of a catalog, the last published first. */
@@ -156,23 +165,28 @@ export async function fetchStudy(
 export function readLink(search: string): Link | null | undefined {
   const query = new URLSearchParams(search);
   if (!query.has("study")) return null;
-  const names = ["study", "snapshot", "inner", "trial"];
+  const names = ["study", "snapshot", "inner", "trial", "view"];
   if (names.some((name) => query.getAll(name).length > 1)) return undefined; // which one is meant?
-  const [id = "", snapshot = "", inner, trial] = names.map((name) => query.get(name) ?? undefined);
+  const [id = "", snapshot = "", inner, trial, view] = names.map(
+    (name) => query.get(name) ?? undefined,
+  );
   if (!ID.test(id) || !SNAPSHOT.test(snapshot)) return undefined;
   if (inner !== undefined && !ID.test(inner)) return undefined;
   if (trial !== undefined && !/^\d{1,9}$/.test(trial)) return undefined;
-  return {
+  if (view !== undefined && view !== "study" && view !== "results") return undefined;
+  const link = {
     id,
     snapshot,
     inner: inner === undefined || inner === id ? null : inner,
     trial: trial === undefined ? null : Number(trial),
   };
+  return { ...link, view: view ?? viewOf(link) };
 }
 
-export function linkTo({ id, snapshot, inner, trial }: Link): string {
+export function linkTo({ id, snapshot, inner, trial, view }: Link): string {
   const query = new URLSearchParams({ study: id, snapshot });
   if (inner !== null) query.set("inner", inner);
   if (trial !== null) query.set("trial", String(trial));
+  if (view !== viewOf({ inner, trial })) query.set("view", view);
   return `?${query}`;
 }

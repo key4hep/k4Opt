@@ -99,6 +99,16 @@ async function shows(page: Page, path: number[], trial: number) {
 const isAt = (page: Page, path: number[], trial?: number) =>
   expect.poll(() => page.url().replace(/^.*\?/, "./?")).toBe(address(path, trial));
 
+/** Show the results of the study opened last, as a click on Results does: a study opens on its map,
+ * and one whose map is refused on its results. Unless `orAlert` is false, a file that is not opened
+ * (said in an alert) leaves what is shown as it is. */
+async function toResults(page: Page, orAlert = true) {
+  const views = page.getByRole("group", { name: "What is shown of the study" });
+  const opened = views.getByRole("button", { name: "Study", pressed: true });
+  const done = orAlert ? opened.or(page.getByRole("alert")) : opened;
+  await expect(done.or(page.locator(".refused")).first()).toBeVisible();
+  if (await opened.isVisible()) await views.getByRole("button", { name: "Results" }).click();
+}
 async function openFile(page: Page, content: unknown, name = "nested.json") {
   if (!page.url().includes("local.html")) await page.goto("./local.html");
   await page.locator("input[type=file]").setInputFiles({
@@ -106,6 +116,7 @@ async function openFile(page: Page, content: unknown, name = "nested.json") {
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(content)),
   });
+  await toResults(page);
 }
 /** Keep the trials with a value of `quantity` between two ends. */
 async function keep(page: Page, quantity: string, low: string, high: string) {
@@ -308,9 +319,10 @@ test("a link without a trial starts at the one selected, and Back finds the tria
   await publish(page);
   await page.goto(address([0]));
   await shows(page, [0], 1);
-  await page.goto("./"); // the one published last
+  await page.goto("./"); // the one published last, on its map
+  await toResults(page);
   await shows(page, [], 1); // on the front
-  await isAt(page, []);
+  await isAt(page, [], 1); // its results name the trial they show
   await explore(page).click();
   await up(page).click();
   await row(page, 2).click();
@@ -345,6 +357,7 @@ test("a link to what is not there shows nothing in its place", async ({ page }) 
     await expect(page.locator(".start .studies button")).toHaveCount(2);
   }
   await page.locator(".start .studies button").first().click();
+  await toResults(page, false); // the alert of the last link is still there
   await shows(page, [], 1);
   await expect(alert).toHaveCount(0);
   problems.length = 0; // the browser's own words on the 404

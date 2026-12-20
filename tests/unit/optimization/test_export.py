@@ -24,6 +24,7 @@ from k4opt.optimization import (
     StudyResults,
     TrialResult,
     load_results,
+    study_map,
 )
 from k4opt.optimization._export import columns, export, to_csv
 from k4opt.optimization._show import LABEL, render_results, render_trial
@@ -225,9 +226,11 @@ def test_the_json_export_holds_the_study_and_each_record_as_it_is(
     run(mixed_problem, output, 6)
     study = load_results(output)
     data = json.loads(study.to_json())
-    assert list(data) == ["format", "study", "outcomes", "exhausted", "pareto", "trials"]
+    assert list(data) == ["format", "study", "map", "outcomes", "exhausted", "pareto", "trials"]
     assert data["format"] == "k4opt.study-results/1"
     assert data["study"] == portable(json.loads((output / "study.json").read_text()))
+    assert data["map"] == study_map(study.study).to_dict()  # of the top study alone
+    assert all("map" not in entry["inner"] for entry in data["trials"] if entry["inner"])
     assert (data["pareto"], data["outcomes"]) == (list(study.pareto), dict(study.outcomes))
     assert [entry["number"] for entry in data["trials"]] == list(range(6))
     for entry in data["trials"]:

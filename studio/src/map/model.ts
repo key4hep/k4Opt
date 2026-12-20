@@ -1,0 +1,675 @@
+// What the Study view shows, made of a study's map and the definition beside it in the file, with
+// what its trials recorded. No scientific rule is decided here: which tasks exist, what they read,
+// how often they run anew and which samples are alike come from the map (map/read.ts).
+
+import { fields, list, ReadError, type Results, text } from "../results/read";
+import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
+
+type Fields = Record<string, unknown>;
+
+export interface Param {
+  key: string;
+  ids: string[];
+  name: string;
+  title: string;
+  unit: string;
+  /** The level that searches it; `null` for one fixed for the whole study. */
+  level: number | null;
+  values: string[] | null;
+  range: [string, string] | null;
+  /** Its value, where it is fixed. */
+  fixed: string | null;
+  /** What it sets: constants of the geometry, options of stages and evaluators. */
+  sets: string[];
+}
+
+/** A parameter of another level, as a pass takes it: tried by the pass above, or chosen below. */
+export interface Value {
+  key: string;
+  ids: string[];
+  param: Param;
+  isChosen: boolean;
+  /** The node it comes from: the parameter, or the choice of the level below. */
+  from: string;
+}
+
+export interface Stage {
+  key: string;
+  ids: string[];
+  title: string;
+  /** What runs it: an executor (ddsim, k4run), or a file. */
+  by: string;
+  /** How often it runs anew, in words: `every candidate`, `once, shared by 5`. */
+  planned: string;
+  fresh: number | null;
+  /** The node of the first of the samples it stands for. */
+  node: MapNode;
+}
+
+export interface Evaluator {
+  key: string;
+  ids: string[];
+  title: string;
+  role: "judged" | "required" | "diagnostic";
+  /** The inputs it reads by role, as `em + had`, where it names them. */
+  roles: string[];
+  /** How many results of other evaluators it reads, if it combines them. */
+  gathers: number;
+  /** The stage of its own sample whose output it reads. */
+  reads: string | null;
+  /** Whether a later evaluator reads what it measures. */
+  feeds: boolean;
+  node: MapNode;
+}
+
+/** The tasks of one sample, or of a group of alike samples shown as one. */
+export interface Strip {
+  key: string;
+  ids: string[];
+  title: string;
+  /** The samples it stands for: one, or a group of alike ones. */
+  members: string[];
+  /** How each member is called within the group: `10`, `20` of `10 · 20 GeV γ`. */
+  labels: string[];
+  /** The unit those labels share, if any. */
+  unit: string;
+  /** A short sign of what is fired: γ, π⁰. */
+  glyph: string;
+  events: number | null;
+  stages: Stage[];
+  evaluators: Evaluator[];
+}
+
+export interface End {
+  key: string;
+  ids: string[];
+  kind: "objective" | "constraint" | "choice";
+  title: string;
+  /** The label of the metric, as the trials record it: `[sample/]evaluator/stage/metric`. */
+  label: string;
+  isUp: boolean;
+  unit: string;
+  /** Of a constraint: `≤ 60`. */
+  bound: string;
+  /** Of a choice: the constraints its winner must meet, and the parameters it chooses. */
+  within: string[];
+  chooses: Param[];
+  direction: string;
+}
+
+export interface Pass {
+  level: number;
+  /** Its number on the page: the deepest pass, which runs first, is 1. */
+  index: number;
+  title: string;
+  why: string;
+  params: Param[];
+  values: Value[];
+  strips: Strip[];
+  /** Evaluators of no sample: of the geometry alone, or combining others. */
+  evaluators: Evaluator[];
+  ends: End[];
+  /** Every node at its level. */
+  ids: string[];
+}
+
+export interface Geometry {
+  key: string;
+  ids: string[];
+  title: string;
+  file: string;
+  /** Rules the definition writes into it, which DD4hep evaluates. */
+  rules: [string, string][];
+  /** The constants of it that parameters set. */
+  varies: string[];
+}
+
+/** A trial of the top study, as far as the cards show it. */
+export interface Tried {
+  number: number;
+  outcome: string;
+  candidate: ReadonlyMap<string, unknown>;
+  objectives: ReadonlyMap<string, { value: number; uncertainty: number | null }>;
+  /** The values the levels below chose for it, where they did. */
+  chosen: ReadonlyMap<string, unknown> | null;
+}
+
+export interface Model {
+  map: MapData;
+  definition: Fields;
+  params: Param[];
+  /** The parameters of the top level, and those fixed: they stand left of everything. */
+  outer: Param[];
+  geometry: Geometry;
+  /** The passes from the deepest, which runs first, to the top. */
+  passes: Pass[];
+  /** What each evaluator measures, by its name. */
+  metrics: Map<string, { stage: string; metric: string; unit: string }[]>;
+  /** The class that implements each evaluator. */
+  classes: Map<string, string>;
+  /** The trials the top study recorded, and how many it had. */
+  tried: Tried[];
+}
+
+/** The map of `results`, or why it cannot be shown. A map that is refused never stops its results
+ * from opening. */
+export function mapOf(results: Results): { model: Model } | { problem: string } {
+  const source = results.source;
+  if (source === null) return { problem: "the file holds none" };
+  try {
+    return { model: modelOf(readMap(source.map, source.study), source.study, results) };
+  } catch (error) {
+    if (error instanceof ReadError) return { problem: error.message };
+    return { problem: "it does not hold together" };
+  }
+}
+
+const number = (value: unknown) =>
+  typeof value === "number" ? String(+value.toPrecision(6)) : String(value);
+
+/** A unit as it is written beside a value; none for a pure number. */
+export function unitOf(unit: unknown): string {
+  return typeof unit !== "string" || unit === "1" ? "" : unit.replace("sqrt(GeV)", "√GeV");
+}
+
+/** A title within a sentence: without its capital, unless it holds a name or an abbreviation. */
+export function lower(title: string): string {
+  return /^[A-Z][a-z]/.test(title) && !/[A-Z]/.test(title.slice(1))
+    ? title.charAt(0).toLowerCase() + title.slice(1)
+    : title;
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+export function listed(words: string[]): string {
+  return words.length < 2
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+export function some(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** `[sample/]evaluator/stage/metric`, as k4opt names a metric. */
+function labelOf(held: Fields): string {
+  const parts = [held.evaluator, held.stage, held.metric].map((part) => String(part));
+  return (typeof held.sample === "string" ? [held.sample, ...parts] : parts).join("/");
+}
+
+const GLYPHS: Record<string, string> = {
+  gamma: "γ",
+  pi0: "π⁰",
+  "pi-": "π⁻",
+  "pi+": "π⁺",
+  "mu-": "μ⁻",
+  "mu+": "μ⁺",
+  "e-": "e⁻",
+  "e+": "e⁺",
+  kaon0L: "K⁰",
+  neutron: "n",
+  proton: "p",
+};
+
+function modelOf(map: MapData, study: Fields, results: Results): Model {
+  const definition = fields(fields(study.problem, "the problem").definition, "the definition");
+  const roots = { problem: definition, optimization: study.optimization };
+  const optimization: Fields[] = [];
+  for (let level: unknown = study.optimization; level; level = (level as Fields).inner)
+    optimization.push(fields(level, "the optimization"));
+  const samples = fields(definition.samples ?? {}, "the samples");
+  const sampleOf = (name: string) => fields(samples[name], `the sample ${name}`);
+  const nodes = map.nodes;
+  const edges = map.edges;
+  const depth = map.levels.length - 1;
+  const recordedTrials = results.trials.length;
+  const trialsOf = (level: number) => map.levels[level]?.trials ?? recordedTrials;
+  const fixed = fields(optimization[0]?.fixed ?? {}, "the fixed values");
+
+  const metrics = new Map<string, { stage: string; metric: string; unit: string }[]>();
+  const classes = new Map<string, string>();
+  for (const [name, value] of Object.entries(fields(study.implementations ?? {}, "evaluators"))) {
+    const held = fields(value, `the evaluator ${name}`);
+    if (typeof held.class === "string") classes.set(name, held.class);
+    metrics.set(
+      name,
+      list(held.metrics ?? [], `the metrics of ${name}`).map((entry) => {
+        const metric = fields(entry, `a metric of ${name}`);
+        return {
+          stage: String(metric.stage),
+          metric: text(metric.metric, `a metric of ${name}`),
+          unit: unitOf(metric.unit),
+        };
+      }),
+    );
+  }
+  const unitOfMetric = (held: Fields) =>
+    unitOf(held.unit) ||
+    (metrics.get(String(held.evaluator)) ?? []).find(
+      (m) => m.stage === held.stage && m.metric === held.metric,
+    )?.unit ||
+    "";
+
+  const params: Param[] = Object.entries(fields(definition.parameters, "the parameters")).map(
+    ([name, value]) => {
+      const held = fields(value, `the parameter ${name}`);
+      const key = `parameter:${name}`;
+      const level = nodes.get(key)?.level ?? null;
+      const domain =
+        level === null
+          ? null
+          : fields(fields(optimization[level]?.parameters ?? {}, "the domains")[name] ?? {}, name);
+      const range = domain?.range === undefined ? null : list(domain.range, `${name}'s range`);
+      return {
+        key,
+        ids: [key],
+        name,
+        title: typeof held.title === "string" ? held.title : name,
+        unit: unitOf(held.unit),
+        level,
+        values: domain?.values === undefined ? null : list(domain.values, name).map(number),
+        range: range === null ? null : [number(range[0]), number(range[1])],
+        fixed: Object.hasOwn(fixed, name) ? number(fixed[name]) : null,
+        sets: [
+          ...new Set(
+            edges.flatMap((e) => (e.kind === "sets" && e.parameter === name ? [e.what ?? ""] : [])),
+          ),
+        ],
+      };
+    },
+  );
+  const byName = new Map(params.map((p) => [p.name, p]));
+  const titlesOf = (level: number) =>
+    (map.levels[level]?.searches ?? []).map((name) => lower(byName.get(name)?.title ?? name));
+  const perDesign = (level: number) =>
+    titlesOf(level).length > 2 ? "design" : listed(titlesOf(level));
+
+  /** How often a task runs anew, in words. */
+  const planned = (node: MapNode): string => {
+    const level = node.level ?? 0;
+    if (node.fresh === level)
+      return depth === 0 || level === 0 ? "every candidate" : "every setting";
+    if (node.fresh === null) return "once, for all";
+    let shared = 1;
+    for (let l = node.fresh + 1; l <= level; l++) shared *= trialsOf(l);
+    return `once, shared by ${shared}`;
+  };
+
+  const judged = new Set(edges.filter((e) => e.kind === "measures").map((e) => e.source));
+  const evaluator = (ids: string[]): Evaluator => {
+    const [id = ""] = ids;
+    const node = nodes.get(id) as MapNode;
+    const reads = edges.filter(
+      (e) => e.kind === "reads" && e.target === id && !e.implied && !e.source.endsWith("geometry"),
+    );
+    return {
+      key: id,
+      ids,
+      title: node.name ?? id,
+      role: judged.has(id) ? "judged" : node.required ? "required" : "diagnostic",
+      roles: [...new Set(reads.flatMap((e) => (e.role ? [e.role] : [])))],
+      gathers: node.sample ? 0 : reads.length,
+      reads: node.sample ? (nodes.get(reads[0]?.source ?? "")?.name ?? null) : null,
+      feeds: edges.some((e) => e.kind === "reads" && !e.implied && e.source === id),
+      node,
+    };
+  };
+
+  const end = (node: MapNode): End => {
+    const held = fields(resolve(roots, node.defined), `what ${node.id} stands for`);
+    const title = typeof held.title === "string" ? held.title : String(held.metric);
+    const unit = unitOfMetric(held);
+    if (node.kind === "choice") {
+      const constraints = list(optimization[0]?.constraints ?? [], "the constraints").map((c) =>
+        fields(c, "a constraint"),
+      );
+      return {
+        key: node.id,
+        ids: [node.id],
+        kind: "choice",
+        title,
+        label: labelOf(held),
+        isUp: node.direction === "maximize",
+        unit,
+        bound: "",
+        direction: node.direction ?? "",
+        within: constraints
+          .filter((c) => node.within.includes(labelOf(c)))
+          .map((c) => `${typeof c.title === "string" ? c.title : c.metric} ${boundOf(c)}`),
+        chooses: node.chooses.flatMap((name) => byName.get(name) ?? []),
+      };
+    }
+    return {
+      key: node.id,
+      ids: [node.id],
+      kind: node.kind === "constraint" ? "constraint" : "objective",
+      title,
+      label: labelOf(held),
+      isUp: held.direction === "maximize",
+      unit,
+      bound: node.kind === "constraint" ? boundOf(held) : "",
+      direction: typeof held.direction === "string" ? held.direction : "",
+      within: [],
+      chooses: [],
+    };
+  };
+  const boundOf = (held: Fields) => {
+    const unit = unitOfMetric(held);
+    const bounds = [
+      held.min === undefined || held.min === null ? "" : `≥ ${number(held.min)}`,
+      held.max === undefined || held.max === null ? "" : `≤ ${number(held.max)}`,
+    ].filter(Boolean);
+    return `${bounds.join(", ")}${unit ? ` ${unit}` : ""}`;
+  };
+
+  const strip = (level: number, members: string[]): Strip => {
+    const [first = ""] = members;
+    const own = [...nodes.values()].filter((n) => n.level === level && n.sample === first);
+    const of = (name: string) => members.map((member) => `${level}/${member}/${name}`);
+    const energyOf = (sample: string) => {
+      const generation = sampleOf(sample).generation as Fields | undefined;
+      const energy = generation?.energy as Fields | undefined;
+      return typeof energy?.value === "number"
+        ? { value: number(energy.value), unit: String(energy.unit ?? "") }
+        : null;
+    };
+    const titleOf = (sample: string) => {
+      const held = sampleOf(sample);
+      const energy = energyOf(sample);
+      const particle = (held.generation as Fields | undefined)?.particle;
+      if (typeof held.title === "string") return held.title;
+      return energy && typeof particle === "string"
+        ? `${energy.value} ${energy.unit} ${particle}`
+        : sample;
+    };
+    const energies = members.map(energyOf);
+    const byEnergy = members.length > 1 && energies.every((e) => e?.unit === energies[0]?.unit);
+    const particle = (sampleOf(first).generation as Fields | undefined)?.particle;
+    const firstTitle = sampleOf(first).title;
+    const glyph =
+      typeof firstTitle === "string"
+        ? (firstTitle.match(/(\S+)$/)?.[1] ?? "").slice(0, 3)
+        : (GLYPHS[String(particle)] ?? String(particle ?? first).slice(0, 2));
+    const stageOf = (node: MapNode): Stage => {
+      const held = sampleOf(first)[node.name ?? ""] as Fields | undefined;
+      const executor = typeof held?.executor === "string" ? held.executor : null;
+      return {
+        key: node.id,
+        ids: of(node.name ?? ""),
+        title: node.name ?? node.id,
+        by: executor ?? (node.given === "supplied" ? "supplied" : "file"),
+        planned: planned(node),
+        fresh: node.fresh,
+        node,
+      };
+    };
+    return {
+      key: `${level}/strip/${first}`,
+      ids: of("generation").filter((id) => nodes.has(id)),
+      title: members.length > 1 ? `${members.length} samples` : titleOf(first),
+      members,
+      labels: byEnergy ? energies.map((e) => e?.value ?? "") : members.map(titleOf),
+      unit: byEnergy ? (energies[0]?.unit ?? "") : "",
+      glyph,
+      events: own.find((n) => n.events !== null)?.events ?? null,
+      stages: own.filter((n) => n.kind === "stage" && n.inside === null).map(stageOf),
+      evaluators: own.filter((n) => n.kind === "evaluator").map((n) => evaluator(of(n.name ?? ""))),
+    };
+  };
+
+  const pass = (level: number): Pass => {
+    const here = [...nodes.values()].filter((n) => n.level === level && n.kind !== "parameter");
+    const withTasks = Object.keys(samples).filter((s) => here.some((n) => n.sample === s));
+    const strips: Strip[] = [];
+    const done = new Set<string>();
+    for (const sample of withTasks) {
+      if (done.has(sample)) continue;
+      const group = map.alike.find((g) => g.includes(sample));
+      const members = group ? group.filter((s) => withTasks.includes(s)) : [sample];
+      for (const member of members) done.add(member);
+      strips.push(strip(level, members));
+    }
+    const values: Value[] = [];
+    for (const edge of edges) {
+      if (edge.kind !== "sets" || !edge.target.startsWith(`${level}/`)) continue;
+      if (edge.target.endsWith("/geometry")) continue;
+      const param = byName.get(edge.parameter ?? "");
+      if (param === undefined) continue;
+      const isChosen = edge.source.endsWith("/choice");
+      if (!isChosen && (param.level === level || (param.level ?? 0) === 0)) continue;
+      if (values.some((v) => v.param === param)) continue;
+      values.push({
+        key: `${level}/value/${param.name}`,
+        ids: [edge.source],
+        param,
+        isChosen,
+        from: edge.source,
+      });
+    }
+    const ends = here
+      .filter((n) => n.kind === "objective" || n.kind === "constraint" || n.kind === "choice")
+      .map(end);
+    const own = titlesOf(level);
+    const deeper = depth > level ? titlesOf(level + 1) : [];
+    const title =
+      level > 0
+        ? `Choose the ${listed(own)}`
+        : depth > 0
+          ? "Measure again, on other events"
+          : own.length > 2
+            ? "Evaluate each design"
+            : `Evaluate each ${listed(own)}`;
+    const deepest = map.levels.slice(1).flatMap((_, i) => titlesOf(i + 1));
+    const why =
+      level > 0
+        ? `${some(trialsOf(level), "setting")} for each ${perDesign(level - 1)}${deeper.length ? `, each with its best ${listed(deeper)}` : ""}`
+        : depth > 0
+          ? `Each ${perDesign(0)}, with the ${listed(deepest)} chosen for it`
+          : own.length > 2
+            ? `${own.length} parameters vary together`
+            : some(trialsOf(0), "candidate");
+    return {
+      level,
+      index: depth - level + 1,
+      title,
+      why,
+      params: params.filter((p) => p.level === level && level > 0),
+      values,
+      strips,
+      evaluators: here
+        .filter((n) => n.kind === "evaluator" && !n.sample)
+        .map((n) => evaluator([n.id])),
+      ends,
+      ids: here.map((n) => n.id),
+    };
+  };
+
+  const passes: Pass[] = [];
+  for (let level = depth; level >= 0; level--) passes.push(pass(level));
+  const geometry = definition.geometry;
+  const geometryFields = typeof geometry === "string" ? null : fields(geometry, "the geometry");
+  const file =
+    geometryFields === null
+      ? text(geometry, "the geometry")
+      : text(geometryFields.file, "the geometry's file");
+  const innerNames = new Set(map.levels.slice(1).flatMap((l) => l.searches));
+  return {
+    map,
+    definition,
+    params,
+    outer: params.filter((p) => (p.level ?? 0) === 0),
+    passes,
+    metrics,
+    classes,
+    geometry: {
+      key: "geometry",
+      ids: map.levels.map((l) => `${l.level}/geometry`).filter((id) => nodes.has(id)),
+      title: file.replace(/^.*\//, "").replace(/\.xml$/, ""),
+      file,
+      rules: Object.entries(fields(geometryFields?.set ?? {}, "the geometry's rules")).map(
+        ([name, rule]) => [name, String(rule)],
+      ),
+      varies: [
+        ...new Set(
+          edges.flatMap((e) =>
+            e.kind === "sets" && e.target.endsWith("/geometry") ? [e.what ?? ""] : [],
+          ),
+        ),
+      ],
+    },
+    tried: results.trials.map((trial) => ({
+      number: trial.number,
+      outcome: trial.outcome,
+      candidate: trial.candidate,
+      objectives: trial.objectives,
+      chosen:
+        trial.selected === null
+          ? null
+          : new Map([...trial.candidate].filter(([name]) => innerNames.has(name))),
+    })),
+  };
+}
+
+/** Everything `ids` depend on and influence, over every dependency, drawn or not. */
+export function trace(
+  model: Model,
+  ids: readonly string[],
+  way: "both" | "up" | "down" = "both",
+): Set<string> {
+  const found = new Set(ids);
+  const walk = (from: "source" | "target", to: "source" | "target") => {
+    const seen = new Set(ids);
+    const waiting = [...ids];
+    for (let at = waiting.pop(); at !== undefined; at = waiting.pop())
+      for (const edge of model.map.edges)
+        if (edge[from] === at && !seen.has(edge[to])) {
+          seen.add(edge[to]);
+          found.add(edge[to]);
+          waiting.push(edge[to]);
+        }
+  };
+  if (way !== "up") walk("source", "target");
+  if (way !== "down") walk("target", "source");
+  return found;
+}
+
+export type ThingKind =
+  | "parameter"
+  | "value"
+  | "geometry"
+  | "sample"
+  | "stage"
+  | "evaluator"
+  | "objective"
+  | "constraint"
+  | "choice";
+
+/** What can be selected on the map: a card, a stage or evaluator within one, or a sample of a group. */
+export interface Thing {
+  key: string;
+  ids: string[];
+  kind: ThingKind;
+  title: string;
+  pass: Pass | null;
+  /** The node it shows first, where it shows one. */
+  node: MapNode | null;
+  param?: Param;
+  value?: Value;
+  geometry?: Geometry;
+  strip?: Strip;
+  evaluator?: Evaluator;
+  end?: End;
+}
+
+/** Every task of `strip`, of all its samples. */
+export function idsOfStrip(strip: Strip): string[] {
+  return [
+    ...strip.ids,
+    ...strip.stages.flatMap((s) => s.ids),
+    ...strip.evaluators.flatMap((e) => e.ids),
+  ];
+}
+
+/** The tasks of one member of `strip`. */
+export function idsOfMember(strip: Strip, member: string): string[] {
+  return idsOfStrip(strip).filter((id) => id.split("/")[1] === member);
+}
+
+/** What can be selected, by its key. */
+export function thingsOf(model: Model): Map<string, Thing> {
+  const things = new Map<string, Thing>();
+  const node = (ids: string[]) => model.map.nodes.get(ids[0] ?? "") ?? null;
+  const put = (thing: Omit<Thing, "node">) =>
+    things.set(thing.key, { ...thing, node: node(thing.ids) });
+  for (const param of model.outer)
+    put({
+      key: param.key,
+      ids: param.ids,
+      kind: "parameter",
+      title: param.title,
+      pass: null,
+      param,
+    });
+  put({
+    key: "geometry",
+    ids: model.geometry.ids,
+    kind: "geometry",
+    title: model.geometry.title,
+    pass: null,
+    geometry: model.geometry,
+  });
+  for (const pass of model.passes) {
+    for (const param of pass.params)
+      put({ key: param.key, ids: param.ids, kind: "parameter", title: param.title, pass, param });
+    for (const value of pass.values)
+      put({ key: value.key, ids: value.ids, kind: "value", title: value.param.title, pass, value });
+    for (const strip of pass.strips) {
+      put({
+        key: strip.key,
+        ids: idsOfStrip(strip),
+        kind: "sample",
+        title: strip.title,
+        pass,
+        strip,
+      });
+      if (strip.members.length > 1)
+        for (const [i, member] of strip.members.entries())
+          put({
+            key: `${strip.key}/${member}`,
+            ids: idsOfMember(strip, member),
+            kind: "sample",
+            title: `${strip.labels[i]}${strip.unit ? ` ${strip.unit}` : ""}`,
+            pass,
+            strip,
+          });
+      for (const stage of strip.stages)
+        put({ key: stage.key, ids: stage.ids, kind: "stage", title: stage.title, pass });
+      for (const evaluator of strip.evaluators)
+        put({
+          key: evaluator.key,
+          ids: evaluator.ids,
+          kind: "evaluator",
+          title: evaluator.title,
+          pass,
+          evaluator,
+        });
+    }
+    for (const evaluator of pass.evaluators)
+      put({
+        key: evaluator.key,
+        ids: evaluator.ids,
+        kind: "evaluator",
+        title: evaluator.title,
+        pass,
+        evaluator,
+      });
+    for (const end of pass.ends)
+      put({ key: end.key, ids: end.ids, kind: end.kind, title: end.title, pass, end });
+  }
+  return things;
+}
+
+/** The edges that lead into or out of `ids`. */
+export function edgesOf(model: Model, ids: readonly string[], way: "in" | "out"): MapEdge[] {
+  const end = way === "in" ? "target" : "source";
+  return model.map.edges.filter((edge) => ids.includes(edge[end]));
+}

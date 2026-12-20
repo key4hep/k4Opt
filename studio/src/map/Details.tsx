@@ -1,0 +1,306 @@
+// What the definition and the plan say of the part of the map selected, what its trials recorded,
+// and what it depends on and influences: every dependency, also one another path implies and the
+// map does not draw.
+
+import { number } from "../results/format";
+import { evaluatorSays } from "./Cards";
+import { type Model, some, type Thing, trace } from "./model";
+import { resolve } from "./read";
+
+export type Way = "both" | "up" | "down";
+
+interface Props {
+  model: Model;
+  thing: Thing;
+  things: Map<string, Thing>;
+  onSelect: (key: string | null) => void;
+  way: Way;
+  onWay: (way: Way) => void;
+}
+
+/** A value of the definition, in a line. */
+function shown(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map(shown).join(", ");
+  if (typeof value === "object") {
+    const held = value as Record<string, unknown>;
+    if ("value" in held && "unit" in held) return `${shown(held.value)} ${shown(held.unit)}`;
+    return Object.entries(held)
+      .map(([name, each]) => `${name} ${shown(each)}`)
+      .join("; ");
+  }
+  return String(value);
+}
+
+const KIND_NAMES: Record<Thing["kind"], string> = {
+  parameter: "Parameter",
+  value: "Parameter",
+  geometry: "Geometry",
+  sample: "Sample",
+  stage: "Stage",
+  evaluator: "Evaluator",
+  objective: "Objective",
+  constraint: "Constraint",
+  choice: "Choice",
+};
+
+export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
+  const rows: [string, string][] = [];
+  const plan: [string, string][] = [];
+  const { levels } = model.map;
+  const isNested = levels.length > 1;
+  const top = levels[0]?.trials ?? model.tried.length;
+  /** How many candidates a level has in all, over every trial above it. */
+  const candidates = (level: number) =>
+    levels.slice(1, level + 1).reduce((n, each) => n * (each.trials ?? 1), top);
+  const node = thing.node;
+
+  const param = thing.param ?? thing.value?.param;
+  if (param) {
+    const values = param.range
+      ? `${param.range.join(" to ")} ${param.unit}`
+      : `${(param.values ?? (param.fixed === null ? ["fixed"] : [param.fixed])).join(", ")} ${param.unit}`;
+    rows.push(["Name", param.name], ["Values", values], ["Sets", param.sets.join(", ")]);
+    if (thing.value)
+      rows.push([
+        "Here",
+        thing.value.isChosen
+          ? "the value the pass before has chosen"
+          : "the value the pass above tries",
+      ]);
+  }
+  if (thing.geometry) {
+    rows.push(
+      ["File", thing.geometry.file],
+      ["Varied", thing.geometry.varies.join(", ") || "nothing"],
+    );
+    plan.push([
+      "Definition",
+      isNested ? "the same in every pass, for one candidate" : "one for each candidate",
+    ]);
+    for (const level of [...levels].reverse())
+      plan.push([
+        isNested ? `Built, pass ${levels.length - level.level}` : "Built",
+        `${candidates(level.level)} times, once for every candidate`,
+      ]);
+    plan.push(["Reused", "never: only a stage can take another's output"]);
+  }
+  if (node && (thing.kind === "stage" || thing.kind === "evaluator" || thing.kind === "sample")) {
+    const defined = resolve({ problem: model.definition }, node.defined);
+    if (defined && typeof defined === "object" && !Array.isArray(defined))
+      for (const [name, value] of Object.entries(defined))
+        if (name !== "roles" && name !== "samples") rows.push([name, shown(value)]);
+    const many = thing.ids.length > 1;
+    if (node.events !== null)
+      plan.push(["Events", `${node.events.toLocaleString("en")}${many ? " in each sample" : ""}`]);
+    if (node.seed !== null && !many) plan.push(["Seed", node.seed]);
+    if (node.isTask && node.level !== null) {
+      const all = candidates(node.level);
+      const runs = node.fresh === null ? 1 : candidates(node.fresh);
+      const each = many && thing.kind !== "sample" ? " for each sample" : "";
+      if (runs < all)
+        plan.push(
+          ["Candidates", `${all}${each}`],
+          ["Runs, at most", `${runs}${each}, the other ${all - runs} reuse an output`],
+        );
+      else plan.push(["Runs, at most", `${all}${each}, one for each candidate`]);
+    }
+    if (!node.required) plan.push(["Role", "diagnostic: it decides nothing"]);
+    else if (thing.evaluator?.role === "required")
+      plan.push(["Role", "required: without it a candidate is not valid"]);
+  }
+  if (thing.evaluator) {
+    const metrics = model.metrics.get(thing.evaluator.title) ?? [];
+    if (metrics.length)
+      rows.push([
+        "Measures",
+        metrics.map((m) => `${m.metric}${m.unit ? ` (${m.unit})` : ""}`).join(", "),
+      ]);
+    rows.push(["Does", evaluatorSays(model, thing.evaluator)]);
+  }
+  const end = thing.end;
+  if (end?.kind === "choice")
+    rows.push(
+      ["Keeps", `the ${end.isUp ? "highest" : "lowest"} ${end.title}`],
+      [
+        "Among",
+        end.within.length ? `valid settings with ${end.within.join(", ")}` : "valid settings",
+      ],
+      ["At a tie", "the setting tried first"],
+      ["If none is valid", "nothing is chosen, and the trial stays unscored"],
+      ["Then", "the chosen setting is measured again, on other events"],
+    );
+  if (end?.kind === "objective")
+    rows.push(
+      ["Wanted", end.isUp ? "as high as possible" : "as low as possible"],
+      ["Unit", end.unit || "none"],
+    );
+  if (end?.kind === "constraint") rows.push(["Limit", end.bound]);
+
+  const trials =
+    end?.kind === "objective"
+      ? model.tried
+          .map((t) => ({
+            n: t.number,
+            at: model.outer.map((p) => t.candidate.get(p.name)),
+            got: t.objectives.get(end.label),
+            outcome: t.outcome,
+          }))
+          .sort((a, b) => Number(a.at[0]) - Number(b.at[0]))
+      : [];
+
+  /** The parts `thing` reads from (`target` to `source`) or leads to, and how. */
+  const linked = (from: "source" | "target", to: "source" | "target") => {
+    const found = new Map<string, { other: Thing; how: string; isImplied: boolean }>();
+    for (const edge of model.map.edges) {
+      if (!thing.ids.includes(edge[from])) continue;
+      const other = [...things.values()].find(
+        (t) => t.kind !== "value" && t.ids.includes(edge[to]),
+      );
+      if (!other || other.key === thing.key) continue;
+      const known = found.get(other.key);
+      if (known && !(known.isImplied && !edge.implied)) continue;
+      const how =
+        edge.kind === "sets"
+          ? `sets ${edge.what}`
+          : edge.kind === "measures"
+            ? "measures"
+            : edge.role
+              ? `as ${edge.role}`
+              : "reads";
+      found.set(other.key, { other, how, isImplied: edge.implied });
+    }
+    return [...found.values()];
+  };
+  const named = (t: Thing) =>
+    (t.kind === "stage" || t.kind === "evaluator") && t.pass && isNested
+      ? `${t.title} · pass ${t.pass.index}`
+      : t.title;
+  const links = (title: string, items: ReturnType<typeof linked>, w: "up" | "down") => {
+    const total = trace(model, thing.ids, w).size - thing.ids.length;
+    return (
+      <section>
+        <h3>
+          {title}
+          <button
+            type="button"
+            aria-pressed={way === w}
+            onClick={() => onWay(way === w ? "both" : w)}
+          >
+            {way === w ? "Show both ways" : "Trace only this"}
+          </button>
+        </h3>
+        {items.length ? (
+          <ul>
+            {items.slice(0, 12).map(({ other, how, isImplied }) => (
+              <li key={other.key}>
+                <button type="button" onClick={() => onSelect(other.key)}>
+                  {named(other)}
+                </button>
+                <small>
+                  {how}
+                  {isImplied ? ", not drawn: another path leads there" : ""}
+                </small>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>Nothing.</p>
+        )}
+        <p className="count">{total} in all, directly or not</p>
+      </section>
+    );
+  };
+  const rules = thing.geometry?.rules ?? [];
+  const along = model.outer.length === 1 ? model.outer[0] : undefined;
+  return (
+    <aside className="details" aria-label="Details">
+      <header>
+        <span data-kind={thing.kind}>
+          {KIND_NAMES[thing.kind]}
+          {thing.pass && isNested ? ` · pass ${thing.pass.index}` : ""}
+        </span>
+        <h2>{thing.title}</h2>
+        <button type="button" className="close" aria-label="Close" onClick={() => onSelect(null)}>
+          ×
+        </button>
+      </header>
+      {rows.some(([, v]) => v) && (
+        <section>
+          <h3>From the study's definition</h3>
+          <dl>
+            {rows
+              .filter(([, v]) => v)
+              .map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+          </dl>
+        </section>
+      )}
+      {plan.length > 0 && (
+        <section>
+          <h3>Planned, if every stage succeeds</h3>
+          <dl>
+            {plan.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+      {trials.length > 0 && end && (
+        <section>
+          <h3>Recorded</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Trial</th>
+                <th>{along ? `${along.title}${along.unit ? `, ${along.unit}` : ""}` : "Design"}</th>
+                <th>{end.unit || "Value"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trials.slice(0, 14).map((t) => (
+                <tr key={t.n}>
+                  <td>{t.n}</td>
+                  <td>
+                    {t.at
+                      .map((v) => (typeof v === "number" ? +v.toPrecision(4) : String(v)))
+                      .join(", ")}
+                  </td>
+                  <td>{t.got ? number(t.got.value, null, t.got.uncertainty) : t.outcome}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {trials.length > 14 && (
+            <p className="count">and {some(trials.length - 14, "more trial")}</p>
+          )}
+        </section>
+      )}
+      {rules.length > 0 && (
+        <section>
+          <h3>{some(rules.length, "rule")}, as written</h3>
+          <p>
+            DD4hep evaluates them for every candidate. k4Opt does not know which depends on which.
+          </p>
+          <dl className="code">
+            {rules.map(([name, rule]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{rule}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+      {links("Depends on", linked("target", "source"), "up")}
+      {links("Influences", linked("source", "target"), "down")}
+    </aside>
+  );
+}

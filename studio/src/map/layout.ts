@@ -1,0 +1,737 @@
+// Where every card of the map stands, and the wires between them. The steps of a study stand in
+// columns, the same in every pass (Vary, Build, Run, Measure, Combine, Decide), so that folding or
+// opening something moves only what is below it.
+
+import { linesOf } from "./measure";
+import type { End, Evaluator, Geometry, Model, Param, Pass, Strip, Value } from "./model";
+
+export const SIZE = {
+  param: 204,
+  geometry: 204,
+  tile: 148,
+  gap: 24,
+  evaluator: 200,
+  gather: 214,
+  end: 240,
+  pad: 14,
+  picture: 112,
+};
+
+/** What is folded: pipelines by key, passes by level, and groups of samples shown each. */
+export interface Folds {
+  pipes: ReadonlySet<string>;
+  passes: ReadonlySet<number>;
+  /** Groups of alike samples shown one row each, by the key of their pipeline. */
+  stacks: ReadonlySet<string>;
+}
+
+export const NO_FOLDS: Folds = { pipes: new Set(), passes: new Set(), stacks: new Set() };
+
+interface Place {
+  key: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** The level of the pass it stands in; `null` for what stands left of all passes. */
+  level: number | null;
+}
+
+export type Box = Place &
+  (
+    | { kind: "param"; param: Param }
+    | { kind: "value"; value: Value }
+    | { kind: "geometry"; geometry: Geometry }
+    | { kind: "pipeline"; strip: Strip }
+    | { kind: "evaluator"; evaluator: Evaluator }
+    | { kind: "end"; end: End }
+    | { kind: "pass" | "folded"; pass: Pass }
+  );
+
+type XY = [number, number];
+
+export interface Wire {
+  key: string;
+  kind: "sets" | "reads" | "measures";
+  /** Its path, in SVG. */
+  d: string;
+  /** The edges of the map it stands for: one wire may stand for several. */
+  pairs: [string, string][];
+  /** The level whose color it has, or none. */
+  tone: number | "plain";
+  /** Whether it is drawn over the cards: wires from a parameter to the stage under it. */
+  isOver: boolean;
+  start: XY;
+  /** Where its arrow points, and the angle it points in. */
+  end: [number, number, number];
+}
+
+export interface Deck {
+  boxes: Box[];
+  wires: Wire[];
+  /** The names of the columns, and where they stand. */
+  heads: { text: string; x: number }[];
+  w: number;
+  h: number;
+}
+
+/** Where wires attach to a card, or to a part of one. */
+interface Spot {
+  key: string;
+  left: XY;
+  right: XY;
+  top: XY;
+  bottom: XY;
+}
+
+function bend(a: XY, b: XY): string {
+  const k = Math.max(26, Math.min(90, (b[0] - a[0]) * 0.5));
+  return `M${a[0]} ${a[1]}C${a[0] + k} ${a[1]} ${b[0] - k} ${b[1]} ${b[0]} ${b[1]}`;
+}
+
+/** A path through `points` whose corners are rounded. */
+function corner(points: XY[], radius = 14): string {
+  return points
+    .map((p, i) => {
+      const before = points[i - 1];
+      const after = points[i + 1];
+      if (!before) return `M${p[0]} ${p[1]}`;
+      if (!after) return `L${p[0]} ${p[1]}`;
+      const toward = (q: XY): XY => {
+        const length = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+        const k = Math.min(radius, length / 2) / length;
+        return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+      };
+      const [s, e] = [toward(before), toward(after)];
+      return `L${s[0]} ${s[1]}Q${p[0]} ${p[1]} ${e[0]} ${e[1]}`;
+    })
+    .join("");
+}
+
+/** The stages of the study, in the order they run: every pipeline puts each in the same column. */
+export function stageNamesOf(model: Model): string[] {
+  return [
+    ...new Set(
+      model.passes.flatMap((pass) =>
+        [...pass.strips]
+          .sort((a, b) => b.stages.length - a.stages.length)
+          .flatMap((strip) => strip.stages.map((stage) => stage.title)),
+      ),
+    ),
+  ];
+}
+
+/** How wide what runs is: its tiles, and the cards that stand over it. */
+export function runWidth(model: Model): number {
+  const names = stageNamesOf(model);
+  const own = 2 * SIZE.pad + names.length * (SIZE.tile + SIZE.gap) + SIZE.evaluator;
+  if (model.passes.length === 1) return own;
+  return Math.max(
+    own,
+    ...model.passes.map((pass) =>
+      names.length > 1 ? 0 : 176 + (pass.values.length + pass.params.length) * (SIZE.param + 12),
+    ),
+  );
+}
+
+/** The inside of a pipeline: where its tiles, its evaluators and the rows of an open group stand. */
+export function pipeOf(strip: Strip, names: string[], folds: Folds, w: number) {
+  const { tile, gap, evaluator, pad } = SIZE;
+  const isFolded = folds.pipes.has(strip.key);
+  const isMany = strip.members.length > 1;
+  const isOpen = isMany && folds.stacks.has(strip.key) && !isFolded;
+  const head = 44;
+  const chips = isMany && !isFolded ? 36 : 0;
+  const body = Math.max(76, strip.evaluators.length * 56 - 8);
+  const top = head + chips;
+  const rows = isOpen ? strip.members.length * 30 + 12 : 0;
+  return {
+    w,
+    h: isFolded ? head : top + body + pad + rows,
+    isFolded,
+    isMany,
+    isOpen,
+    top,
+    body,
+    tileX: (name: string) => pad + names.indexOf(name) * (tile + gap),
+    evaluatorX: w - pad - evaluator,
+    evaluatorY: (i: number) => top + (body - (strip.evaluators.length * 56 - 8)) / 2 + i * 56,
+    rowY: (i: number) => top + body + 12 + i * 30,
+  };
+}
+
+/** Whether `param` sets nothing but options of stages. */
+export function onlyStages(model: Model, param: Param): boolean {
+  const kinds = model.map.edges
+    .filter((e) => e.kind === "sets" && e.parameter === param.name)
+    .map((e) => model.map.nodes.get(e.target)?.kind);
+  return kinds.length > 0 && kinds.every((kind) => kind === "stage");
+}
+
+/** Whether `end` shows the values the trials reached. */
+export function hasPlot(model: Model, end: End): boolean {
+  return end.kind === "objective" && model.tried.some((t) => t.objectives.has(end.label));
+}
+
+/** Whether `end`, a choice, shows how often each value was chosen. */
+export function hasHistogram(model: Model, end: End): boolean {
+  const [param, ...others] = end.chooses;
+  return (
+    end.kind === "choice" &&
+    param?.values !== null &&
+    param !== undefined &&
+    others.length === 0 &&
+    model.tried.some((t) => t.chosen?.has(param.name))
+  );
+}
+
+const heightOf = {
+  param: (p: Param) => (p.title.length > 19 ? 114 : 98) + ((p.values?.length ?? 0) > 5 ? 8 : 0),
+  control: (p: Param) => (p.title.length > 19 ? 94 : 84) + (p.range ? 12 : 0),
+  geometry: (model: Model) => SIZE.picture + 84 + (model.geometry.rules.length ? 22 : 0),
+  end: (model: Model, end: End) =>
+    end.kind === "choice"
+      ? 98 + end.within.length * 18 + (hasHistogram(model, end) ? 70 : 0)
+      : end.kind === "constraint"
+        ? 66
+        : hasPlot(model, end)
+          ? 158
+          : 70,
+};
+
+/** Tops of `items`, each near where it wants its middle, in order and none over another. */
+function settle(items: { h: number; want: number }[], gap: number): number[] {
+  const blocks: { at: number; n: number; top: number; h: number }[] = [];
+  items.forEach((item, i) => {
+    let block = { at: i, n: 1, top: item.want - item.h / 2, h: item.h + gap };
+    for (let last = blocks.at(-1); last && last.top + last.h > block.top; last = blocks.at(-1)) {
+      blocks.pop();
+      block = {
+        at: last.at,
+        n: last.n + block.n,
+        h: last.h + block.h,
+        top: (last.top * last.n + (block.top - last.h) * block.n) / (last.n + block.n),
+      };
+    }
+    blocks.push(block);
+  });
+  const tops: number[] = [];
+  for (const block of blocks) {
+    let y = block.top;
+    for (let i = block.at; i < block.at + block.n; i++) {
+      tops[i] = y;
+      y += (items[i]?.h ?? 0) + gap;
+    }
+  }
+  return tops;
+}
+
+/** Where every card stands with `folds`, and the wires between them. */
+export function layDeck(model: Model, folds: Folds): Deck {
+  const { pad } = SIZE;
+  const { nodes, edges } = model.map;
+  const names = stageNamesOf(model);
+  const boxes: Box[] = [];
+  const wires = new Map<string, Wire>();
+  const spots = new Map<string, Spot>();
+  const isNested = model.passes.length > 1;
+  const pipeW = runWidth(model);
+  // a parameter that sets only stages stands over them, in a study of one pass
+  const beside = isNested ? model.outer : model.outer.filter((p) => !onlyStages(model, p));
+  const over = isNested ? [] : model.outer.filter((p) => onlyStages(model, p));
+  const inset = isNested ? 22 : 0;
+  const xVary = 0;
+  const xBuild = SIZE.param + 48;
+  const xRun = xBuild + SIZE.geometry + 54 + inset;
+  const gathers = model.passes.some((pass) => pass.evaluators.some((e) => e.gathers > 0));
+  const xCombine = xRun + pipeW + 52;
+  const xDecide = gathers ? xCombine + SIZE.gather + 52 : xCombine;
+  const passX = xRun - inset;
+  const passW = xDecide + SIZE.end + inset - passX;
+
+  const put = <B extends Box>(box: B): B => {
+    boxes.push(box);
+    return box;
+  };
+  const side = (b: Place, y = b.y + b.h / 2): Spot => ({
+    key: b.key,
+    left: [b.x, y],
+    right: [b.x + b.w, y],
+    top: [b.x + b.w / 2, b.y],
+    bottom: [b.x + b.w / 2, b.y + b.h],
+  });
+  const gates = new Map<number, Spot>();
+  const takes: { value: Value; at: Spot }[] = [];
+  let y = 0;
+
+  for (const pass of model.passes) {
+    const level = pass.level;
+    const y0 = y;
+    if (isNested && folds.passes.has(level)) {
+      const b = put({
+        key: `pass/${level}`,
+        kind: "folded",
+        x: passX,
+        y,
+        w: passW,
+        h: 76,
+        level,
+        pass,
+      });
+      for (const id of pass.ids)
+        if (!id.endsWith("/geometry"))
+          spots.set(id, { ...side(b), bottom: [b.x + b.w - 140, b.y + b.h] });
+      gates.set(level, spots.get(`${level}/choice`) ?? side(b));
+      for (const value of pass.values) takes.push({ value, at: side(b) });
+      y += 76 + 34;
+      continue;
+    }
+    const frame = isNested
+      ? put({ key: `pass/${level}`, kind: "pass", x: passX, y, w: passW, h: 0, level, pass })
+      : null;
+
+    // what is set within the pass stands over the step it sets
+    const controls = [
+      ...pass.values.map((value) => ({ key: value.key, value, param: value.param, h: 62 })),
+      ...[...pass.params, ...over].map((param) => ({
+        key: param.key,
+        value: null,
+        param,
+        h: heightOf.control(param),
+      })),
+    ]
+      .map((control) => {
+        const targets = edges
+          .filter(
+            (e) =>
+              e.kind === "sets" &&
+              e.parameter === control.param.name &&
+              e.target.startsWith(`${level}/`),
+          )
+          .map((e) => nodes.get(e.target));
+        const stage = names.findIndex((name) =>
+          targets.some((t) => t?.kind === "stage" && t.name === name),
+        );
+        const column =
+          stage >= 0
+            ? xRun + pad + stage * (SIZE.tile + SIZE.gap)
+            : xRun + pipeW - pad - SIZE.evaluator;
+        return { ...control, column };
+      })
+      .sort((a, b) => a.column - b.column);
+    const tallest = Math.max(0, ...controls.map((c) => c.h));
+    const headH = isNested
+      ? Math.max(
+          6 + linesOf(pass.title, 16, 660, 138) * 20 + linesOf(pass.why, 12, 500, 138) * 16.5,
+          tallest,
+        )
+      : tallest;
+    const room = xRun + pipeW - controls.length * (SIZE.param + 12) + 12;
+    const crowded =
+      controls.length > 1 &&
+      Math.max(...controls.map((c) => c.column)) + SIZE.param + 12 > xRun + pipeW;
+    let cx = Math.min(controls[0]?.column ?? 0, Math.max(room, xRun + 170));
+    const cy = y + (isNested ? 20 : 0);
+    const placed = controls.map((control) => {
+      const x = crowded ? cx : Math.max(control.column, cx);
+      cx = x + SIZE.param + 12;
+      const place = {
+        key: control.key,
+        x,
+        y: cy + headH - control.h,
+        w: SIZE.param,
+        h: control.h,
+        level,
+      };
+      const box =
+        control.value === null
+          ? put({ ...place, kind: "param", param: control.param })
+          : put({ ...place, kind: "value", value: control.value });
+      return { control, box };
+    });
+
+    const top = cy + headH + (headH ? 26 : 0);
+    const upper = isNested ? cy + 26 : top;
+    const lead = top - upper;
+    const pipes = pass.strips.map((strip) => ({ strip, g: pipeOf(strip, names, folds, pipeW) }));
+    const loose = pass.evaluators.filter((e) => e.gathers === 0);
+    const combined = pass.evaluators.filter((e) => e.gathers > 0);
+    const runH = pipes.reduce((h, { g }) => h + g.h + 14, -14) + loose.length * 66;
+    const endsH = pass.ends.reduce((h, end) => h + heightOf.end(model, end) + 14, -14);
+    const bodyH = Math.max(runH, endsH - lead, combined.length * 102 - 14 - lead);
+    let ry = top + (bodyH - runH) / 2;
+
+    for (const { strip, g } of pipes) {
+      const b = put({
+        key: strip.key,
+        kind: "pipeline",
+        x: xRun,
+        y: ry,
+        w: g.w,
+        h: g.h,
+        level,
+        strip,
+      });
+      const mid = ry + (g.isFolded ? g.h / 2 : g.top + g.body / 2);
+      for (const id of strip.ids) spots.set(id, side(b, mid));
+      for (const stage of strip.stages)
+        for (const id of stage.ids)
+          spots.set(
+            id,
+            g.isFolded
+              ? side(b)
+              : {
+                  key: strip.key,
+                  left: [xRun, mid],
+                  right: [xRun + g.w, mid],
+                  top: [xRun + g.tileX(stage.title) + 26, ry + g.top + (g.body - 76) / 2],
+                  bottom: [xRun + g.tileX(stage.title) + 26, ry + g.top + (g.body + 76) / 2],
+                },
+          );
+      strip.evaluators.forEach((evaluator, i) => {
+        evaluator.ids.forEach((id, k) => {
+          const ey = g.isFolded ? mid : g.isOpen ? ry + g.rowY(k) + 13 : ry + g.evaluatorY(i) + 24;
+          spots.set(
+            id,
+            g.isFolded
+              ? side(b)
+              : {
+                  key: strip.key,
+                  left: [xRun, mid],
+                  right: [xRun + g.w, ey],
+                  top: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i)],
+                  bottom: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i) + 48],
+                },
+          );
+        });
+      });
+      ry += g.h + 14;
+    }
+    for (const evaluator of loose) {
+      const x = xRun + pipeW - pad - SIZE.evaluator;
+      const w = SIZE.evaluator + pad;
+      const b = put({
+        key: evaluator.key,
+        kind: "evaluator",
+        x,
+        y: ry + 2,
+        w,
+        h: 50,
+        level,
+        evaluator,
+      });
+      for (const id of evaluator.ids) spots.set(id, side(b));
+      ry += 66;
+    }
+
+    /** Where the middle of `id` wants to be: beside what leads to it. */
+    const want = (id: string, kinds: string[]) => {
+      const ys = edges
+        .filter((e) => e.target === id && kinds.includes(e.kind) && !e.implied)
+        .flatMap((e) => spots.get(e.source)?.right[1] ?? []);
+      return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : top + bodyH / 2;
+    };
+    /** `tops` moved, all together, to within the pass. */
+    const keep = (tops: number[], hs: number[]) => {
+      const lo = Math.min(...tops);
+      const hi = Math.max(...tops.map((t, i) => t + (hs[i] ?? 0)));
+      const shift =
+        lo < upper ? upper - lo : hi > top + bodyH ? Math.max(upper - lo, top + bodyH - hi) : 0;
+      return tops.map((t) => t + shift);
+    };
+
+    const gathering = combined
+      .map((evaluator) => ({ evaluator, want: want(evaluator.key, ["reads"]) }))
+      .sort((a, b) => a.want - b.want);
+    const gatherTops = keep(
+      settle(
+        gathering.map((g) => ({ h: 88, want: g.want })),
+        14,
+      ),
+      gathering.map(() => 88),
+    );
+    gathering.forEach(({ evaluator }, i) => {
+      const box = {
+        key: evaluator.key,
+        x: xCombine,
+        y: gatherTops[i] ?? top,
+        w: SIZE.gather,
+        h: 88,
+      };
+      const b = put({ ...box, kind: "evaluator", level, evaluator });
+      for (const id of evaluator.ids) spots.set(id, side(b));
+    });
+
+    const deciding = pass.ends
+      .map((end) => ({ end, want: want(end.key, ["measures"]), h: heightOf.end(model, end) }))
+      .sort((a, b) => a.want - b.want);
+    const endTops = keep(
+      settle(
+        deciding.map((d) => ({ h: d.h, want: d.want })),
+        14,
+      ),
+      deciding.map((d) => d.h),
+    );
+    deciding.forEach(({ end, h }, i) => {
+      const box = { key: end.key, x: xDecide, y: endTops[i] ?? top, w: SIZE.end, h };
+      const b = put({ ...box, kind: "end", level, end });
+      for (const id of end.ids)
+        spots.set(id, side(b, end.kind === "objective" ? b.y + 35 : b.y + b.h / 2));
+      if (end.kind === "choice") gates.set(level, side(b));
+    });
+
+    // a control sends one wire, to the first card it sets; the others show it on their tile
+    let rounds = -1;
+    for (const { control, box } of placed) {
+      const at = side(box);
+      if (control.value !== null) takes.push({ value: control.value, at });
+      else spots.set(control.key, at);
+      const hits = edges.filter(
+        (e) =>
+          e.kind === "sets" &&
+          e.parameter === control.param.name &&
+          e.target.startsWith(`${level}/`),
+      );
+      const first = hits
+        .flatMap((e) => spots.get(e.target) ?? [])
+        .sort((a, b) => a.top[1] - b.top[1])[0];
+      if (!first) continue;
+      const own = boxes.find((b) => b.key === first.key);
+      if (!own) continue;
+      const clamp = (x: number) => Math.min(box.x + box.w - 20, Math.max(box.x + 20, x));
+      const n = controls.filter((c) => c.column === control.column).indexOf(control);
+      const s: XY = [clamp(clamp(first.top[0]) + n * 22), box.y + box.h];
+      const t: XY = [first.top[0] + n * 22, first.top[1]];
+      const isAround = boxes.some(
+        (o) =>
+          (o.kind === "pipeline" || o.kind === "evaluator") &&
+          o.level === level &&
+          o.x < t[0] + 8 &&
+          o.x + o.w > t[0] - 8 &&
+          o.y > s[1] &&
+          o.y + o.h < t[1],
+      );
+      if (isAround) rounds += 1;
+      const gx = xRun - 9 - rounds * 5;
+      const ty = own.kind === "pipeline" ? own.y + 22 : own.y + 12;
+      if (isAround) {
+        t[0] = own.x;
+        t[1] = ty;
+      }
+      const drop = s[1] + 10 + rounds * 6;
+      const d = isAround
+        ? corner([s, [s[0], drop], [gx, drop], [gx, ty], [own.x - 3, ty]], 9)
+        : Math.abs(s[0] - t[0]) < 2
+          ? `M${s[0]} ${s[1]}V${t[1]}`
+          : corner([s, [s[0], s[1] + 14], [t[0], s[1] + 14], t], 10);
+      wires.set(`c|${control.key}`, {
+        key: `c|${control.key}`,
+        kind: "sets",
+        d,
+        pairs: hits.map((e) => [e.source, e.target]),
+        tone: control.param.level ?? 0,
+        isOver: true,
+        start: s,
+        end: [t[0], t[1], isAround ? 0 : 90],
+      });
+    }
+    const low = top + bodyH + (isNested ? 22 : 0);
+    if (frame) frame.h = low - y0;
+    y = low + (isNested ? 34 : 0);
+  }
+
+  const total = y - (isNested ? 34 : 0);
+  const gh = heightOf.geometry(model);
+  const geometry = put({
+    key: "geometry",
+    kind: "geometry",
+    x: xBuild,
+    y: total / 2 - gh / 2,
+    w: SIZE.geometry,
+    h: gh,
+    level: null,
+    geometry: model.geometry,
+  });
+  const anchor = geometry.y + SIZE.picture / 2 + 20;
+  for (const id of model.geometry.ids) spots.set(id, side(geometry, anchor));
+  const heights = beside.map((p) => heightOf.param(p));
+  let py = anchor - heights.reduce((a, h) => a + h + 14, -14) / 2;
+  beside.forEach((param, i) => {
+    const h = heights[i] ?? 0;
+    const b = put({
+      key: param.key,
+      kind: "param",
+      x: xVary,
+      y: py,
+      w: SIZE.param,
+      h,
+      level: null,
+      param,
+    });
+    spots.set(param.key, side(b));
+    py += h + 14;
+  });
+
+  // the wires, one between two places however many edges it stands for
+  const wire = (
+    kind: Wire["kind"],
+    a: Spot,
+    b: Spot,
+    pair: [string, string],
+    tone: Wire["tone"],
+    d?: string,
+    end?: [number, number, number],
+  ) => {
+    const key = `${kind}|${a.key}|${a.right.join()}|${b.key}|${b.left.join()}`;
+    const known = wires.get(key);
+    if (known) {
+      known.pairs.push(pair);
+      return;
+    }
+    wires.set(key, {
+      key,
+      kind,
+      pairs: [pair],
+      tone,
+      isOver: false,
+      d: d ?? bend(a.right, [b.left[0] - 3, b.left[1]]),
+      start: a.right,
+      end: end ?? [b.left[0], b.left[1], 0],
+    });
+  };
+  for (const edge of edges) {
+    if (edge.implied) continue;
+    const a = spots.get(edge.source);
+    const b = spots.get(edge.target);
+    if (!a || !b || a.key === b.key) continue;
+    const pair: [string, string] = [edge.source, edge.target];
+    if (edge.kind === "sets") {
+      const param = model.params.find((p) => p.name === edge.parameter);
+      if (param === undefined) continue;
+      const tone = param.level ?? 0;
+      if (edge.target.endsWith("/geometry")) wire("sets", a, b, pair, tone);
+      else if (beside.includes(param) && edge.source === param.key) {
+        // around the left of everything, into the card it sets from the left
+        const n = beside.indexOf(param);
+        const low = b.left[1] + 14;
+        const x0 = xVary - 18 - n * 8;
+        const path = corner([
+          [xVary, a.left[1]],
+          [x0, a.left[1]],
+          [x0, low],
+          [b.left[0] - 3, low],
+        ]);
+        wire("sets", a, { ...b, left: [b.left[0], low] }, pair, tone, path, [b.left[0], low, 0]);
+      }
+    } else if (edge.kind === "reads" && edge.source.endsWith("/geometry")) {
+      const x = passX - 22;
+      const path =
+        b.left[0] > xRun + 10
+          ? `${bend(a.right, [x + 22, b.left[1]])}H${b.left[0] - 3}`
+          : undefined;
+      wire("reads", a, b, pair, "plain", path);
+    } else if (gathers && b.left[0] >= xDecide - 1 && a.right[0] < xCombine) {
+      // past the column of evaluators that combine others, between them
+      const near = boxes.filter(
+        (o) =>
+          o.kind === "evaluator" &&
+          o.x === xCombine &&
+          o.y < Math.max(a.right[1], b.left[1]) + 200 &&
+          o.y + o.h > Math.min(a.right[1], b.left[1]) - 200,
+      );
+      const isFree = (v: number) => near.every((o) => v < o.y - 6 || v > o.y + o.h + 6);
+      const cost = (v: number) => Math.abs(v - a.right[1]) + Math.abs(v - b.left[1]);
+      const way =
+        [a.right[1], b.left[1], ...near.flatMap((o) => [o.y - 7, o.y + o.h + 7])]
+          .filter(isFree)
+          .sort((p, q) => cost(p) - cost(q))[0] ?? a.right[1];
+      const out = bend([xCombine + SIZE.gather + 4, way], [b.left[0] - 3, b.left[1]]);
+      const path = `${bend(a.right, [xCombine - 4, way])}H${xCombine + SIZE.gather + 4}${out.replace(/^M\S+ \S+?(?=C)/, "")}`;
+      wire(edge.kind, a, b, pair, "plain", path);
+    } else wire(edge.kind, a, b, pair, "plain");
+  }
+  // from the choice of a pass down into the pass that takes what it chose
+  for (const { value, at } of takes) {
+    if (!value.isChosen) continue;
+    const from = Number(value.from.split("/")[0]);
+    const gate = gates.get(from);
+    const frame = boxes.find((b) => b.key === `pass/${from}`);
+    if (!gate || !frame) continue;
+    const s = gate.bottom;
+    const t = at.top;
+    const isInto = at.key.startsWith("pass/");
+    const x = isInto ? s[0] : t[0];
+    const gap = frame.y + frame.h + 17;
+    wires.set(`v|${value.key}`, {
+      key: `v|${value.key}`,
+      kind: "sets",
+      d: isInto
+        ? `M${s[0]} ${s[1]}V${t[1] - 3}`
+        : corner([s, [s[0], gap], [x, gap], [x, t[1] - 3]], 16),
+      pairs: edges
+        .filter((e) => e.source === value.from && e.parameter === value.param.name)
+        .map((e) => [e.source, e.target]),
+      tone: from,
+      isOver: false,
+      start: s,
+      end: [x, t[1], 90],
+    });
+  }
+  return {
+    boxes,
+    wires: [...wires.values()],
+    w: xDecide + SIZE.end + inset,
+    h: total,
+    heads: [
+      { text: "Vary", x: xVary },
+      { text: "Build", x: xBuild },
+      { text: "Run", x: xRun + pad },
+      { text: "Measure", x: xRun + pipeW - pad - SIZE.evaluator },
+      ...(gathers ? [{ text: "Combine", x: xCombine }] : []),
+      { text: "Decide", x: xDecide },
+    ],
+  };
+}
+
+/** Every node a box shows. */
+export function idsOfBox(box: Box): string[] {
+  switch (box.kind) {
+    case "pipeline":
+      return [
+        ...box.strip.ids,
+        ...box.strip.stages.flatMap((s) => s.ids),
+        ...box.strip.evaluators.flatMap((e) => e.ids),
+      ];
+    case "param":
+      return box.param.ids;
+    case "value":
+      return box.value.ids;
+    case "geometry":
+      return box.geometry.ids;
+    case "evaluator":
+      return box.evaluator.ids;
+    case "end":
+      return box.end.ids;
+    default:
+      return box.pass.ids;
+  }
+}
+
+/** The folds a study starts with: none, unless its names would then be too small to read on a
+ * frame of `w` × `h`. */
+export function firstFolds(model: Model, w: number, h: number): Folds {
+  const fits = (folds: Folds) => {
+    const deck = layDeck(model, folds);
+    return Math.min((w - 60) / (deck.w + 30), (h - 150) / deck.h) >= 0.8;
+  };
+  if (fits(NO_FOLDS)) return NO_FOLDS;
+  const pipes = {
+    ...NO_FOLDS,
+    pipes: new Set(model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key))),
+  };
+  if (model.passes.length === 1 || fits(pipes)) return pipes;
+  return {
+    ...pipes,
+    passes: new Set(model.passes.filter((pass) => pass.level > 0).map((pass) => pass.level)),
+  };
+}

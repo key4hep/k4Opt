@@ -5,6 +5,7 @@ import { Published } from "./pages/Published";
 import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/map.css";
 
 // both now, used or not: loaded when a text needs them, they would tell the server of a Greek letter
 // in a file of the user's

@@ -14,7 +14,7 @@ import {
 import { ReadError, shortName, type TrialRef } from "../results/read";
 import { useTheme } from "../theme";
 import { useDroppedFile } from "../useDroppedFile";
-import { selectedOf, useOpening } from "../useOpening";
+import { selectedOf, useOpening, type View } from "../useOpening";
 
 const LOCAL = "local.html";
 
@@ -23,7 +23,7 @@ const LOCAL = "local.html";
  * whatever is published later. */
 export function Published() {
   const [theme, setTheme] = useTheme();
-  const { shown, now, problem, setProblem, isBusy, open, go, select, close } =
+  const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<Snapshot>();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [isOut, setOut] = useState(false);
@@ -33,7 +33,7 @@ export function Published() {
     const at = now();
     if (at === null) return null;
     const inner = at.level.above === null ? null : at.level.results.id;
-    return linkTo({ ...at.about, inner, trial: selectedOf(at)?.[1] ?? null });
+    return linkTo({ ...at.about, inner, trial: selectedOf(at)?.[1] ?? null, view: at.view });
   }, [now]);
 
   /** Make the address name the study and trial on screen, if it names others: whichever request failed, the
@@ -43,15 +43,22 @@ export function Published() {
     if (link !== null && (!named || linkTo(named) !== link)) history.replaceState(null, "", link);
   }, [linkShown]);
 
-  /** Show a study chosen on the page, and name it in the address once it is there. */
+  /** Show a study chosen on the page, and name it in the address once it is there: as the one before
+   * it is shown, by its map or its results, and the first by its map. */
   const show = useCallback(
     async (entry: Entry, how: "pushState" | "replaceState") => {
       const about = { id: entry.id, snapshot: entry.snapshot };
-      const went = await open((signal) => fetchStudy(about, entry.sha256, signal), about);
-      if (went === "opened") history[how](null, "", linkTo({ ...about, inner: null, trial: null }));
+      const view = now()?.view ?? "study";
+      const went = await open((signal) => fetchStudy(about, entry.sha256, signal), about, {
+        inner: null,
+        trial: null,
+        view,
+      });
+      if (went === "opened")
+        history[how](null, "", linkTo({ ...about, inner: null, trial: null, view }));
       else if (went === "failed") nameShown(); // as after a Back whose study did not come
     },
-    [open, nameShown],
+    [now, open, nameShown],
   );
 
   /** Show what the address names. If that fails, nothing else stays in its place: the address always
@@ -70,7 +77,7 @@ export function Published() {
         const about = now()?.about;
         if (about?.id === id && about.snapshot === snapshot) {
           // it is here already: another study or trial of it
-          if (!go(link.inner ?? id, link.trial)) close();
+          if (!go(link.inner ?? id, link.trial, link.view)) close();
           return;
         }
         const current = known.find((e) => e.id === id && e.snapshot === snapshot);
@@ -137,6 +144,17 @@ export function Published() {
     },
     [now, select, nameShown, go, linkShown],
   );
+  /** Show the map of the study or its results: a step of its own for Back and Forward. */
+  const switchTo = useCallback(
+    (view: View) => {
+      const at = now();
+      if (isBusy || at === null || at.view === view) return;
+      nameShown();
+      see(view);
+      history.pushState(null, "", linkShown());
+    },
+    [now, isBusy, nameShown, see, linkShown],
+  );
   // a file of the reader's is not opened here, where the page has a connection: not even looked at
   const isDragging = useDroppedFile(useCallback(() => location.assign(LOCAL), []));
 
@@ -158,8 +176,11 @@ export function Published() {
     >
       {shown && entries && (
         <StudyView
+          top={shown.top}
           level={shown.level}
           opening={shown.opening}
+          view={shown.view}
+          onView={switchTo}
           theme={theme}
           selected={selectedOf(shown)}
           onSelect={choose}

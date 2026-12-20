@@ -129,7 +129,7 @@ describe("a file that is no export Studio reads", () => {
       refused((d) => {
         d.format = "k4opt.study-results/2";
       }),
-      /has the format k4opt.study-results\/2; this version of Studio reads/,
+      /has the format k4opt.study-results\/2; this version of Studio reads k4opt.study-results\/1$/,
     ],
     [
       "lacks its trials",
