@@ -255,6 +255,30 @@ def test_samples_set_otherwise_are_not_alike() -> None:
     assert study_map(study).alike == ()
 
 
+def test_samples_of_which_a_level_below_chooses_by_one_are_not_alike() -> None:
+    """Both samples measure for the choice of the level below, by a constraint on each; the
+    objective that choice keeps the best of is only one's: drawn as one, that would be hidden."""
+
+    def inner(levels: dict[str, Any]) -> None:
+        residual = {"stage": "simulation", "metric": "ecal_barrel.angular_residual"}
+        levels["constraints"] = [
+            {**residual, "sample": sample, "title": "Angular residual", "max": 1.0, "scale": 0.1}
+            for sample in ("gamma_10gev", "gamma_50gev")
+        ]
+        levels["inner"] = {
+            "parameters": {"range_cut": {"values": [0.5, 0.7]}},
+            "objective": {**residual, "sample": "gamma_50gev", "direction": "minimize"},
+            "strategy": {"name": "grid"},
+        }
+        del levels["parameters"]["range_cut"]
+
+    study = example("cld-ecal-bindings", inner)
+    map_ = study_map(study)
+    measuring = {e.source for e in map_.edges if e.kind == "measures" and e.target == "1/choice"}
+    assert measuring == {"1/gamma_10gev/calo.photon", "1/gamma_50gev/calo.photon"}
+    assert map_.alike == ()
+
+
 def test_a_problem_alone_is_one_level_whose_evaluations_are_all_required() -> None:
     spec: ProblemSpec = parse_problem(example_problem("cld-pi0"))
     map_ = study_map(StudySpec.flat(spec))

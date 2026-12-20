@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
@@ -193,4 +194,69 @@ test("a phone shows the same cards one below the other", async ({ page }) => {
   await stack.getByRole("button", { name: "Parameter Barrel radius" }).click();
   await expect(details(page)).toBeVisible();
   await expect(views(page)).toBeInViewport();
+});
+
+test("a sample's details are of the sample, not of its first task", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
+  const toggle = map(page)
+    .locator(".tools")
+    .getByRole("button", { name: /^(Collapse all|Open all)$/ });
+  if ((await toggle.textContent()) === "Open all") await toggle.click();
+  await card(page, "0/strip/gamma").click();
+  await expect(details(page).getByRole("heading", { name: "10 GeV γ" })).toBeVisible();
+  await expect(details(page)).toContainText("Particle");
+  await expect(details(page)).toContainText("4 events");
+  await expect(details(page)).not.toContainText("by sample");
+  await expect(details(page)).not.toContainText("Runs");
+});
+
+test("a study whose map is refused names its results in the address, and Results stays one step", async ({
+  page,
+}) => {
+  const study = read("../tests/fixtures/quickstart.json");
+  study.map.edges.push({ kind: "reads", source: "0/geometry", target: "0/nowhere" });
+  const bytes = Buffer.from(JSON.stringify(study));
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const listed = read("../tests/catalog.json");
+  const entry = listed.studies.find((e: { id: string }) => e.id === quickstart.id);
+  entry.snapshot = {
+    ...entry.snapshot,
+    sha256,
+    path: `studies/${quickstart.id}/snapshots/${sha256.slice(0, 16)}.json`,
+  };
+  await page.route("**/data/catalog.json", (route) => route.fulfill({ json: listed }));
+  await page.route(`**/snapshots/${sha256.slice(0, 16)}.json`, (route) =>
+    route.fulfill({ body: bytes, contentType: "application/json" }),
+  );
+  await page.goto(`./?study=${quickstart.id}&snapshot=${sha256.slice(0, 16)}`);
+  await expect(page.locator(".plot")).toBeVisible();
+  await page.locator('tr[data-trial="1"]').click();
+  await expect.poll(() => page.url()).toContain("&trial=1");
+  expect(page.url()).not.toContain("view=");
+  const steps = await page.evaluate(() => history.length);
+  await views(page).getByRole("button", { name: "Results" }).click();
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+});
+
+test("a talk opens the pass it speaks of, and ends when the results are shown", async ({
+  page,
+}) => {
+  // a browser that keeps the page as it is, as one does that declines full screen
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error("declined"));
+  });
+  await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
+  const tools = map(page).locator(".tools");
+  const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
+  if ((await toggle.textContent()) === "Collapse all") await toggle.click();
+  await expect(map(page).locator(".frame.folded")).toHaveCount(2);
+  await tools.getByRole("button", { name: "Present" }).click();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight"); // the first pass
+  await expect(map(page).locator(".frame.folded")).toHaveCount(1);
+  await views(page).getByRole("button", { name: "Results" }).click();
+  await views(page).getByRole("button", { name: "Study" }).click();
+  await expect(map(page).locator(".caption")).toHaveCount(0);
+  await expect(map(page).locator(".tools")).toBeVisible();
 });

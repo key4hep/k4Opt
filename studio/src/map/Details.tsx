@@ -54,6 +54,8 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
   const candidates = (level: number) =>
     levels.slice(1, level + 1).reduce((n, each) => n * (each.trials ?? 1), top);
   const node = thing.node;
+  // the parameters the trials of the top study differ in: not those fixed for all
+  const searched = model.outer.filter((p) => p.level === 0);
 
   const param = thing.param ?? thing.value?.param;
   if (param) {
@@ -85,20 +87,47 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       ]);
     plan.push(["Reused", "never: only a stage can take another's output"]);
   }
-  if (node && (thing.kind === "stage" || thing.kind === "evaluator" || thing.kind === "sample")) {
+  // the samples a part stands for, by its nodes
+  const samples = [...new Set(thing.ids.flatMap((id) => model.map.nodes.get(id)?.sample ?? []))];
+  const many = samples.length > 1;
+  const events =
+    node === null
+      ? null
+      : eventsOf(
+          samples.map(
+            (sample) =>
+              [...model.map.nodes.values()].find(
+                (n) => n.level === node.level && n.sample === sample && n.events !== null,
+              )?.events ?? null,
+          ),
+        );
+  if (thing.kind === "sample" && thing.strip) {
+    // a sample, or a group of them: what it is, not what its first task is
+    const strip = thing.strip;
+    const definitions = resolve({ problem: model.definition }, ["problem", "samples"]) as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    const held = definitions?.[samples[0] ?? ""] ?? {};
+    if (many)
+      rows.push([
+        "Samples",
+        strip.members
+          .filter((member) => samples.includes(member))
+          .map((member) => strip.labels[strip.members.indexOf(member)] ?? member)
+          .join(", ") + (strip.unit ? ` ${strip.unit}` : ""),
+      ]);
+    else rows.push(["Name", samples[0] ?? ""], ["Title", shown(held.title)]);
+    const generation = held.generation as Record<string, unknown> | undefined;
+    if (generation && !many)
+      rows.push(["Particle", shown(generation.particle)], ["Energy", shown(generation.energy)]);
+    rows.push(["Stages", strip.stages.map((stage) => stage.title).join(", ")]);
+    if (events !== null) plan.push(["Events", many ? `${events}, by sample` : events]);
+  }
+  if (node && (thing.kind === "stage" || thing.kind === "evaluator")) {
     const defined = resolve({ problem: model.definition }, node.defined);
     if (defined && typeof defined === "object" && !Array.isArray(defined))
       for (const [name, value] of Object.entries(defined))
         if (name !== "roles" && name !== "samples") rows.push([name, shown(value)]);
-    const many = thing.ids.length > 1;
-    const events = eventsOf(
-      [...new Set(thing.ids.map((id) => id.split("/")[1]))].map(
-        (sample) =>
-          [...model.map.nodes.values()].find(
-            (n) => n.level === node.level && n.sample === sample && n.events !== null,
-          )?.events ?? null,
-      ),
-    );
     if (events !== null) plan.push(["Events", many ? `${events}, by sample` : events]);
     if (node.seed !== null && !many) plan.push(["Seed", node.seed]);
     const host = model.map.nodes.get(node.inside ?? "");
@@ -109,7 +138,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     else if (node.isTask && node.level !== null) {
       const all = candidates(node.level);
       const runs = node.fresh === null ? 1 : candidates(node.fresh);
-      const each = many && thing.kind !== "sample" ? " for each sample" : "";
+      const each = many ? " for each sample" : "";
       if (runs < all)
         plan.push(
           ["Candidates", `${all}${each}`],
@@ -154,11 +183,15 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       ? model.tried
           .map((t) => ({
             n: t.number,
-            at: model.outer.map((p) => t.candidate.get(p.name)),
+            at: searched.map((p) => t.candidate.get(p.name)),
             got: t.objectives.get(end.label),
             outcome: t.outcome,
           }))
-          .sort((a, b) => Number(a.at[0]) - Number(b.at[0]))
+          .sort((a, b) =>
+            typeof a.at[0] === "number" && typeof b.at[0] === "number"
+              ? a.at[0] - b.at[0]
+              : a.n - b.n,
+          )
       : [];
 
   /** The parts `thing` depends on (`up`) or leads to (`down`), and how. A parameter leads to what its
@@ -254,7 +287,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     );
   };
   const rules = thing.geometry?.rules ?? [];
-  const along = model.outer.length === 1 ? model.outer[0] : undefined;
+  const along = searched.length === 1 ? searched[0] : undefined;
   return (
     <aside className="details" aria-label="Details">
       <header>

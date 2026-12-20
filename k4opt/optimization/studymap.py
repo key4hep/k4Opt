@@ -215,6 +215,8 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
     edges: list[MapEdge] = []
     roles = _roles(spec)
     measured: dict[str, tuple[object, ...]] = {}  # what a measurement node is, for :func:`_alike`
+    # what each task measures for the choice of a level below the top, for :func:`_alike`
+    choosing: dict[str, list[tuple[object, ...]]] = {}
     for level in range(study.depth + 1):
         plan = judged_plan(spec, study.judging(level))
         replicate = study.depth - level
@@ -287,6 +289,8 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
         )
         judged: list[Objective | Constraint] = [objective, *criteria.constraints]
         judges = [_measuring(item) for item in judged]
+        for item, judge in zip(judged, judges, strict=True):
+            choosing.setdefault(id_of(judge), []).append((level, "choice", *_measurement(item)))
         edges += [MapEdge("measures", id_of(task), choice) for task in dict.fromkeys(judges)]
     levels = tuple(
         MapLevel(
@@ -297,7 +301,8 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
         )
         for at in range(study.depth + 1)
     )
-    return StudyMap(levels, tuple(nodes), tuple(edges), _alike(spec, nodes, edges, measured))
+    alike = _alike(spec, nodes, edges, measured, choosing)
+    return StudyMap(levels, tuple(nodes), tuple(edges), alike)
 
 
 def planned_runs(study_map: StudyMap) -> dict[str, int]:
@@ -468,10 +473,12 @@ def _alike(
     nodes: Sequence[MapNode],
     edges: Sequence[MapEdge],
     measured: Mapping[str, tuple[object, ...]],
+    choosing: Mapping[str, list[tuple[object, ...]]],
 ) -> tuple[tuple[str, ...], ...]:
     """The groups of two samples or more whose nodes and edges are the same at every level but
     for their sample: the same tasks, alike required, given and run anew, set alike by the same
-    parameters, read in the same roles, and measured alike. Their events, the options of their
+    parameters, read in the same roles, and measured alike, also for the choice of a level below
+    the top: the objective it keeps the best of is one sample's. Their events, the options of their
     stages and their seeds may differ (an energy scan)."""
     of = {node.id: node for node in nodes}
     groups: dict[object, list[str]] = {}
@@ -487,12 +494,15 @@ def _alike(
             return measured.get(id) or (node.level, node.kind, node.name)
 
         kinds = sorted(
-            repr(
-                measured.get(id)
-                or (n.level, n.kind, n.name, n.required, n.given, n.fresh, n.inside is not None)
-            )
-            for id in own
-            for n in (of[id],)
+            [
+                repr(
+                    measured.get(id)
+                    or (n.level, n.kind, n.name, n.required, n.given, n.fresh, n.inside is not None)
+                )
+                for id in own
+                for n in (of[id],)
+            ]
+            + [repr(entry) for id in own for entry in choosing.get(id, ())]
         )
         joined = sorted(
             repr((named(e.source), named(e.target), e.kind, e.what, e.parameter, e.role, e.implied))

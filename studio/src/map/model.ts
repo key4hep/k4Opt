@@ -162,6 +162,18 @@ export interface Model {
 /** The map of `results`, or why it cannot be shown. A map that is refused never stops its results
  * from opening. */
 export function mapOf(results: Results): { model: Model } | { problem: string } {
+  let made = MADE.get(results);
+  if (made === undefined) {
+    made = make(results);
+    MADE.set(results, made);
+  }
+  return made;
+}
+
+/** The map of each study read, made once. */
+const MADE = new WeakMap<Results, { model: Model } | { problem: string }>();
+
+function make(results: Results): { model: Model } | { problem: string } {
   const source = results.source;
   if (source === null) return { problem: "the file holds none" };
   try {
@@ -196,6 +208,14 @@ export function listed(words: string[]): string {
 
 export function some(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** `[sample/]evaluator/stage/metric`, as the map names a metric: each part with its `%` and `/`
+ * escaped (`MetricRef.label`), so that a stage or metric name may hold a `/`. */
+function escapedLabelOf(held: Fields): string {
+  const escaped = (part: unknown) => String(part).replaceAll("%", "%25").replaceAll("/", "%2F");
+  const parts = [held.evaluator, held.stage, held.metric].map(escaped);
+  return (typeof held.sample === "string" ? [escaped(held.sample), ...parts] : parts).join("/");
 }
 
 /** `[sample/]evaluator/stage/metric`, as k4opt names a metric. */
@@ -398,7 +418,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         bound: "",
         direction: node.direction ?? "",
         within: constraints
-          .filter((c) => node.within.includes(labelOf(c)))
+          .filter((c) => node.within.includes(escapedLabelOf(c)))
           .map((c) => `${calledConstraints.get(labelOf(c)) ?? c.metric} ${boundOf(c)}`),
         chooses: node.chooses.flatMap((name) => byName.get(name) ?? []),
         chosen: new Map(node.chooses.map((name) => [name, chosenAt(node.level ?? 0, name)])),
@@ -481,7 +501,11 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     };
     return {
       key: `${level}/strip/${first}`,
-      ids: of("generation").filter((id) => nodes.has(id)),
+      // the stages that run within another, as ddsim fires its particle gun: no tile of their own
+      ids: own
+        .filter((n) => n.kind === "stage" && n.inside !== null)
+        .flatMap((n) => of(n.name ?? ""))
+        .filter((id) => nodes.has(id)),
       title: members.length > 1 ? `${members.length} samples` : titleOf(first),
       members,
       labels: byEnergy
@@ -835,9 +859,12 @@ export function traceOf(
       for (const edge of carried)
         for (const id of trace(model, [edge.target], "down")) found.add(id);
       // a parameter, through the choices that hand it on; a value, from its card on alone
-      if (!thing.value)
+      if (!thing.value) {
         for (const node of nodes.values())
           if (node.chooses.includes(param.name)) found.add(node.id);
+        // and the choices of the levels between, that hand on what was chosen below them
+        for (const edge of carried) if (edge.source.endsWith("/choice")) found.add(edge.source);
+      }
     }
     if (way !== "down" && thing.value) {
       for (const id of trace(model, [thing.value.from], "up")) found.add(id);
@@ -853,4 +880,14 @@ export function traceOf(
       )
         found.add(value.key);
   return found;
+}
+
+/** The one parameter the trials of the top study differ in, as a number, to draw what they reached
+ * along: none where several vary, or where it is a name or true or false. */
+export function alongOf(model: Model): Param | undefined {
+  const searched = model.outer.filter((p) => p.level === 0);
+  const [only] = searched;
+  if (only === undefined || searched.length > 1) return undefined;
+  const values = model.tried.map((t) => t.candidate.get(only.name));
+  return values.every((v) => v === undefined || typeof v === "number") ? only : undefined;
 }

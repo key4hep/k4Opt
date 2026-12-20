@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { number } from "../results/format";
 import { type Folds, hasHistogram, hasPlot, pipeOf, runWidth, stageNamesOf } from "./layout";
 import {
+  alongOf,
   type End,
   type Evaluator,
   eventsOf,
@@ -158,7 +159,9 @@ function Track({ param }: { param: Param }) {
             <i
               // biome-ignore lint/suspicious/noArrayIndexKey: two trials may try one value
               key={i}
-              style={{ left: `${((value - low) / (high - low || 1)) * 100}%` }}
+              style={{
+                left: `${Math.min(100, Math.max(0, ((value - low) / (high - low || 1)) * 100))}%`,
+              }}
               title={brief(value)}
             />
           ))}
@@ -506,7 +509,7 @@ export function EvaluatorPart({
  * vary; the best ringed. */
 function Reached({ end }: { end: End }) {
   const { model } = useLive();
-  const along = model.outer.length === 1 ? model.outer[0] : undefined;
+  const along = alongOf(model);
   const points = model.tried.flatMap((trial, i) => {
     const got = trial.objectives.get(end.label);
     const at = along === undefined ? i : trial.candidate.get(along.name);

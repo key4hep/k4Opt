@@ -192,7 +192,10 @@ function readNode(value: unknown, depth: number, roots: Fields, samples: Fields)
     isTask,
     fresh,
     inside: maybe(held.inside, `${at}'s stage`),
-    events: held.events === undefined ? null : whole(held.events, `${at}'s events`),
+    events:
+      held.events === undefined || held.events === null
+        ? null
+        : whole(held.events, `${at}'s events`),
     seed:
       seed === undefined || seed === null
         ? null
@@ -247,7 +250,9 @@ function hasCycle(nodes: Map<string, MapNode>, edges: MapEdge[]): boolean {
   const next = new Map<string, string[]>();
   for (const { source, target } of edges) {
     waiting.set(target, (waiting.get(target) ?? 0) + 1);
-    next.set(source, [...(next.get(source) ?? []), target]);
+    const targets = next.get(source);
+    if (targets) targets.push(target);
+    else next.set(source, [target]);
   }
   const free = [...waiting].filter(([, n]) => n === 0).map(([id]) => id);
   let reached = 0;

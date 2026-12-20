@@ -137,7 +137,7 @@ export function runWidth(model: Model): number {
 }
 
 /** Where controls may start at the earliest, from the left of what runs: after a pass's heading. */
-const CONTROLS = 170;
+const CONTROLS = 184;
 
 /** The inside of a pipeline: where its tiles, its evaluators and the rows of an open group stand. */
 export function pipeOf(strip: Strip, names: string[], folds: Folds, w: number) {
@@ -335,7 +335,12 @@ export function layDeck(model: Model, folds: Folds): Deck {
     // each over the column it sets, unless they would then run past what runs: then side by side,
     // ending where it ends
     const room = xRun + pipeW - controls.length * (SIZE.param + 12) + 12;
-    const start = Math.min(controls[0]?.column ?? 0, Math.max(room, xRun + CONTROLS));
+    // never over the heading of a pass
+    const earliest = isNested ? xRun + CONTROLS : Number.NEGATIVE_INFINITY;
+    const start = Math.max(
+      earliest,
+      Math.min(controls[0]?.column ?? 0, Math.max(room, xRun + CONTROLS)),
+    );
     const lefts = (crowded: boolean) => {
       let cx = start;
       return controls.map((control) => {
@@ -600,8 +605,9 @@ export function layDeck(model: Model, folds: Folds): Deck {
     tone: Wire["tone"],
     d?: string,
     end?: [number, number, number],
+    start: XY = a.right,
   ) => {
-    const key = `${kind}|${a.key}|${a.right.join()}|${b.key}|${b.left.join()}`;
+    const key = `${kind}|${a.key}|${start.join()}|${b.key}|${b.left.join()}`;
     const known = wires.get(key);
     if (known) {
       known.pairs.push(pair);
@@ -614,7 +620,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       tone,
       isOver: false,
       d: d ?? bend(a.right, [b.left[0] - 3, b.left[1]]),
-      start: a.right,
+      start,
       end: end ?? [b.left[0], b.left[1], 0],
     });
   };
@@ -640,7 +646,8 @@ export function layDeck(model: Model, folds: Folds): Deck {
           [x0, low],
           [b.left[0] - 3, low],
         ]);
-        wire("sets", a, { ...b, left: [b.left[0], low] }, pair, tone, path, [b.left[0], low, 0]);
+        const into: [number, number, number] = [b.left[0], low, 0];
+        wire("sets", a, { ...b, left: [b.left[0], low] }, pair, tone, path, into, a.left);
       }
     } else if (edge.kind === "reads" && edge.source.endsWith("/geometry")) {
       const x = passX - 22;

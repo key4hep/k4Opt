@@ -1,9 +1,15 @@
 import { useCallback, useRef, useState } from "react";
+import { mapOf } from "./map/model";
 import { firstOf, type Level, type Levels, levelsOf, nameOf } from "./results/levels";
 import { ReadError, type Results, type TrialRef } from "./results/read";
 
 /** What is shown of a study: what it does (its map), or what its trials reached. */
 export type View = "study" | "results";
+
+/** `view` of `top`, as it can be shown: the results of a study whose map is refused. */
+function possible(top: Results, view: View): View {
+  return view === "study" && "problem" in mapOf(top) ? "results" : view;
+}
 
 /** The file shown, replaced as a whole: nothing of the one before it stays. */
 export interface Opened<About> {
@@ -94,7 +100,14 @@ export function useOpening<About>() {
       try {
         const top = await read(request.signal);
         if (opening !== requests.current) return "overtaken";
-        const opened = { opening, top, levels: levelsOf(top), about, trials: new Map(), view };
+        const opened = {
+          opening,
+          top,
+          levels: levelsOf(top),
+          about,
+          trials: new Map(),
+          view: possible(top, view),
+        };
         const { shown, problem } = arrive(opened, inner ?? top.id, trial);
         put(shown);
         setProblem(problem);
@@ -117,7 +130,8 @@ export function useOpening<About>() {
       if (latest.current === null) return false;
       giveUp();
       try {
-        const { shown, problem } = arrive({ ...latest.current, view }, id, trial);
+        const at = latest.current;
+        const { shown, problem } = arrive({ ...at, view: possible(at.top, view) }, id, trial);
         put(shown);
         setProblem(problem);
         return true;
@@ -140,7 +154,8 @@ export function useOpening<About>() {
   const see = useCallback(
     (view: View) => {
       const at = latest.current;
-      if (at !== null && at.view !== view) put({ ...at, view });
+      if (at !== null && at.view !== possible(at.top, view))
+        put({ ...at, view: possible(at.top, view) });
     },
     [put],
   );

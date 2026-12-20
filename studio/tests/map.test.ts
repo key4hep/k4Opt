@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { type Box, firstFolds, layDeck, NO_FOLDS } from "../src/map/layout";
 import {
+  alongOf,
   eventsOf,
+  idsOfStrip,
   isSame,
   type Model,
   mapOf,
@@ -483,4 +485,90 @@ describe("the wires of a value a pass takes", () => {
       expect(on("both")).toEqual([`c|${key}`, `v|${key}`]);
     },
   );
+});
+
+describe("the controls of a pass", () => {
+  it("stand clear of its heading, also over its first stage", () => {
+    const deck = layDeck(modelOf(nestedStudy), NO_FOLDS);
+    for (const frame of deck.boxes.filter((b) => b.kind === "pass"))
+      for (const box of deck.boxes)
+        if ((box.kind === "param" || box.kind === "value") && box.level === frame.level)
+          expect(box.x).toBeGreaterThanOrEqual(frame.x + 20 + 176);
+  });
+});
+
+describe("a parameter beside the geometry that sets a task", () => {
+  it("starts its wire at the side the wire leaves from", () => {
+    const deck = layDeck(modelOf(nestedStudy), NO_FOLDS);
+    const radius = deck.boxes.find((b) => b.key === "parameter:radius");
+    const around = deck.wires.filter(
+      (w) =>
+        w.kind === "sets" &&
+        w.pairs.some(([a, b]) => a === "parameter:radius" && !b.endsWith("geometry")),
+    );
+    expect(around.length).toBeGreaterThan(0);
+    for (const wire of around) expect(wire.start[0]).toBe(radius?.x);
+  });
+});
+
+describe("what the trials reached", () => {
+  it("is drawn along the one parameter searched, not one fixed, and never along names", () => {
+    const fixed: Any = structuredClone(quickstart);
+    fixed.study.problem.definition.parameters.aaa = { title: "Fixed", type: "continuous" };
+    fixed.study.optimization.fixed = { aaa: 1 };
+    fixed.map.nodes.push({
+      id: "parameter:aaa",
+      kind: "parameter",
+      element: "parameter:aaa",
+      level: null,
+      defined: ["problem", "parameters", "aaa"],
+      name: "aaa",
+    });
+    expect(alongOf(modelOf(fixed))?.name).toBe("ecal_cell_size");
+    const named: Any = structuredClone(quickstart);
+    for (const trial of named.trials) trial.candidate.ecal_cell_size = `cell ${trial.number}`;
+    expect(alongOf(modelOf(named))).toBeUndefined();
+  });
+});
+
+describe("a generation read from a file", () => {
+  it("is a stage of its own, and no task is counted twice", () => {
+    const data: Any = structuredClone(nestedStudy);
+    for (const node of data.map.nodes)
+      if (node.name === "generation") {
+        delete node.inside;
+        node.given = "file";
+      }
+    for (const pass of modelOf(data).passes)
+      for (const strip of pass.strips) {
+        expect(strip.stages.map((s) => [s.title, s.planned])).toContainEqual([
+          "generation",
+          "from a file",
+        ]);
+        const ids = idsOfStrip(strip);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+  });
+});
+
+describe("a parameter chosen two levels below", () => {
+  it("lights the values every pass above takes of it", () => {
+    const model = modelOf(nestedStudy);
+    const size = thingsOf(model).get("parameter:size");
+    if (!size) throw new Error("no size");
+    const lit = traceOf(model, size, "down");
+    for (const id of ["2/choice", "1/choice", "1/value/size", "0/value/size"])
+      expect(lit).toContain(id);
+  });
+});
+
+describe("the constraints a choice keeps within", () => {
+  it("are found by their label as the map escapes it", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.study.optimization.constraints[0].metric = "ecal/hits";
+    for (const node of data.map.nodes)
+      if (node.kind === "choice") node.within = ["gamma/test.cell_count/simulation/ecal%2Fhits"];
+    const choice = modelOf(data).passes[0]?.ends.find((e) => e.kind === "choice");
+    expect(choice?.within).toEqual(["Cells hit ≤ 60"]);
+  });
 });

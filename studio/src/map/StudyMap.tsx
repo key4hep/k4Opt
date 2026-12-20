@@ -60,6 +60,8 @@ function useMatch(query: MediaQueryList): boolean {
 
 /** A step of a talk through the study: the whole, what varies, each pass, and what decides. */
 interface Step {
+  /** Which step it is, unlike any other of the talk. */
+  id: string;
   caption: string;
   text: string;
   keys: string[];
@@ -71,22 +73,26 @@ function stepsOf(model: Model, title: string): Step[] {
   const isNested = model.passes.length > 1;
   return [
     {
+      id: "whole",
       caption: title,
       text: isNested ? `A study in ${model.passes.length} passes` : "The whole study",
       keys: [],
     },
     {
+      id: "varies",
       caption: "What varies",
       text: model.outer.map((p) => p.title).join(", "),
       keys: [...model.outer.map((p) => p.key), "geometry"],
     },
     ...model.passes.map((pass) => ({
+      id: `pass ${pass.level}`,
       caption: pass.title,
       text: pass.why,
       keys: isNested ? [`pass/${pass.level}`] : pass.strips.map((s) => s.key),
       level: isNested ? pass.level : undefined,
     })),
     {
+      id: "decides",
       caption: "What decides",
       text: (last?.ends ?? [])
         .map((e) =>
@@ -154,6 +160,10 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
       document.removeEventListener("fullscreenchange", left);
     };
   }, [step, steps, leave]);
+  // a talk ends when the map is put away
+  useEffect(() => {
+    if (!isShown && step !== null) leave();
+  }, [isShown, step, leave]);
   const at = step === null ? null : (steps[Math.min(step, steps.length - 1)] ?? null);
 
   return (
@@ -201,7 +211,7 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
           </div>
           <ol>
             {steps.map((s, i) => (
-              <li key={s.caption} aria-current={i === step}>
+              <li key={s.id} aria-current={i === step}>
                 <button type="button" aria-label={s.caption} onClick={() => setStep(i)} />
               </li>
             ))}
@@ -440,7 +450,7 @@ function wiresOf(deck: Deck, lit: ReadonlySet<string> | null, near: ReadonlySet<
               ? isOn
                 ? "var(--map-hot)"
                 : "var(--map-wire)"
-              : `var(--level-${w.tone})`;
+              : `var(--level-${w.tone}, var(--level-none))`;
           const [x, y, angle] = w.end;
           return (
             <g
@@ -609,6 +619,12 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
   // a talk through the study moves from part to part
   useEffect(() => {
     if (!deck || !step || !isReady) return;
+    const level = step.level;
+    if (level !== undefined && folds.passes.has(level)) {
+      // a pass spoken of is opened: the layout that follows shows it
+      setFolds((f) => ({ ...f, passes: new Set([...f.passes].filter((l) => l !== level)) }));
+      return;
+    }
     const shown = deck.boxes.filter((b) => step.keys.includes(b.key));
     if (!shown.length) {
       whole(deck, 700);
@@ -619,7 +635,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
     const w = Math.max(...shown.map((b) => b.x + b.w)) - x;
     const h = Math.max(...shown.map((b) => b.y + b.h)) - y;
     show({ x, y, w, h }, 700, 1.8);
-  }, [step, deck, show, whole, isReady]);
+  }, [step, deck, show, whole, isReady, folds, setFolds]);
 
   // what is traced from a selection is brought beside the details, and put back after
   const before = useRef<{ x: number; y: number; zoom: number } | null>(null);
