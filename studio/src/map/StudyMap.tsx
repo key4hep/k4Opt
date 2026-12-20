@@ -39,7 +39,7 @@ import {
 } from "./Cards";
 import { Details, type Way } from "./Details";
 import { type Box, type Deck, type Folds, firstFolds, idsOfBox, layDeck, NO_FOLDS } from "./layout";
-import { eventsOf, idsOfStrip, type Model, type Strip, thingsOf, trace } from "./model";
+import { eventsOf, idsOfStrip, type Model, type Strip, thingsOf, traceOf } from "./model";
 
 const phone = window.matchMedia("(max-width: 760px)");
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -116,7 +116,7 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
   const [way, setWay] = useState<Way>("both");
   const things = useMemo(() => thingsOf(model), [model]);
   const thing = selected === null ? null : (things.get(selected) ?? null);
-  const lit = useMemo(() => (thing ? trace(model, thing.ids, way) : null), [model, thing, way]);
+  const lit = useMemo(() => (thing ? traceOf(model, thing, way) : null), [model, thing, way]);
   const select = useCallback((key: string | null) => {
     setSelected(key);
     setWay("both");

@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { type Box, firstFolds, layDeck, NO_FOLDS } from "../src/map/layout";
-import { eventsOf, isSame, type Model, mapOf, thingOf, thingsOf, trace } from "../src/map/model";
+import {
+  eventsOf,
+  isSame,
+  type Model,
+  mapOf,
+  thingOf,
+  thingsOf,
+  trace,
+  traceOf,
+} from "../src/map/model";
 import { readResults } from "../src/results/read";
+import grid from "./fixtures/grid.json";
 import nestedStudy from "./fixtures/nested.json";
 import quickstart from "./fixtures/quickstart.json";
 
@@ -298,5 +308,102 @@ describe("what a part depends on", () => {
     expect(thingOf(things, "0/gamma/generation")?.title).toBe("generation, within simulation");
     expect(thingOf(things, "0/gamma/test.cell_count")?.kind).toBe("evaluator");
     expect(thingOf(things, "0/geometry")?.kind).toBe("geometry");
+  });
+});
+
+describe("a parameter handed from pass to pass", () => {
+  const model = modelOf(nestedStudy);
+  const things = thingsOf(model);
+  const down = (key: string) => {
+    const thing = things.get(key);
+    if (!thing) throw new Error(`no ${key}`);
+    return traceOf(model, thing, "down");
+  };
+
+  it("leads to what its own value sets, through the choice that hands it on", () => {
+    const threshold = down("parameter:threshold");
+    expect(threshold).toContain("0/test.candidate_check");
+    expect(threshold).toContain("1/choice");
+    expect(threshold).not.toContain("0/gamma/test.cell_count");
+    expect([...threshold].some((id) => id.includes("objective"))).toBe(false);
+  });
+
+  it("as a chosen value, leads to what that value sets alone", () => {
+    const threshold = down("0/value/threshold");
+    expect(threshold).toContain("0/test.candidate_check");
+    expect(threshold).not.toContain("0/gamma/test.cell_count");
+    expect(threshold).not.toContain("0/value/size");
+    const size = down("0/value/size");
+    expect(size).toContain("0/gamma/test.cell_count");
+    expect(size).not.toContain("0/test.candidate_check");
+    expect(size).not.toContain("0/value/threshold");
+  });
+
+  it("is what a choice depends on, besides what measures the settings", () => {
+    const choice = things.get("1/choice");
+    if (!choice) throw new Error("no choice");
+    expect(traceOf(model, choice, "up")).toContain("parameter:threshold");
+  });
+});
+
+describe("alike samples of different particles or no energies", () => {
+  it("read by their titles, or names, under a sign of how many they are", () => {
+    const pions = twin();
+    const definition = pions.study.problem.definition;
+    definition.samples.gamma2.generation.particle = "pi0";
+    definition.samples.gamma2.title = "10 GeV π⁰";
+    const [strip] = modelOf(pions).passes.at(-1)?.strips ?? [];
+    expect([strip?.labels, strip?.unit, strip?.glyph]).toEqual([
+      ["10 GeV γ", "10 GeV π⁰"],
+      "",
+      "2",
+    ]);
+
+    const plain = twin();
+    for (const sample of Object.values<Any>(plain.study.problem.definition.samples))
+      delete sample.generation.energy;
+    const [unnamed] = modelOf(plain).passes.at(-1)?.strips ?? [];
+    expect(unnamed?.labels).toEqual(["gamma", "gamma2"]); // one title for both: their names
+  });
+});
+
+describe("a stage that does not run itself", () => {
+  it("says where its output comes from, not how often it runs", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.nodes.find((n: Any) => n.id === "0/gamma/simulation").given = "file";
+    const [stage] = modelOf(data).passes.at(-1)?.strips[0]?.stages ?? [];
+    expect([stage?.planned, stage?.fresh]).toEqual(["from a file", null]);
+  });
+});
+
+describe("a study with many controls over what runs", () => {
+  it("is as wide as every card it has", () => {
+    const data: Any = structuredClone(grid);
+    for (let k = 0; k < 8; k++) {
+      const name = `extra_${k}`;
+      data.study.problem.definition.parameters[name] = { title: `Extra ${k}`, type: "continuous" };
+      data.study.optimization.parameters[name] = { values: [1, 2] };
+      data.map.nodes.push({
+        id: `parameter:${name}`,
+        kind: "parameter",
+        element: `parameter:${name}`,
+        level: 0,
+        defined: ["problem", "parameters", name],
+        name,
+      });
+      data.map.edges.push({
+        kind: "sets",
+        source: `parameter:${name}`,
+        target: "0/pi0_50gev/reconstruction",
+        what: `X${k}`,
+        parameter: name,
+      });
+      const deck = layDeck(modelOf(data), NO_FOLDS);
+      const right = Math.max(...deck.boxes.map((b) => b.x + b.w));
+      expect(right).toBeLessThanOrEqual(deck.w);
+      const decide = deck.heads.find((h) => h.text === "Decide")?.x ?? 0;
+      for (const box of deck.boxes.filter((b) => b.kind === "param" && b.level !== null))
+        expect(box.x + box.w).toBeLessThan(decide); // over what runs, clear of what decides
+    }
   });
 });

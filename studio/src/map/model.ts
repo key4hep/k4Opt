@@ -26,7 +26,9 @@ export interface Param {
   sets: string[];
 }
 
-/** A parameter of another level, as a pass takes it: tried by the pass above, or chosen below. */
+/** A parameter of another level, as a pass takes it: tried by the pass above, or chosen below. It
+ * is no node of the map: its id is its key, and what it sets are the edges `sets` from `from` of its
+ * parameter into its pass (`setsOf`). */
 export interface Value {
   key: string;
   ids: string[];
@@ -201,6 +203,11 @@ function labelOf(held: Fields): string {
   return (typeof held.sample === "string" ? [held.sample, ...parts] : parts).join("/");
 }
 
+/** `titles` where they tell the samples apart, else their `names`, which always do. */
+function labelsOf(titles: string[], names: string[]): string[] {
+  return new Set(titles).size === titles.length ? titles : names;
+}
+
 const GLYPHS: Record<string, string> = {
   gamma: "γ",
   pi0: "π⁰",
@@ -291,6 +298,10 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
 
   /** How often a task runs anew, in words. */
   const planned = (node: MapNode): string => {
+    if (node.given === "file") return "from a file";
+    if (node.given !== null) return "supplied";
+    const host = nodes.get(node.inside ?? "");
+    if (host) return `within ${host.name ?? "its stage"}`;
     const level = node.level ?? 0;
     if (node.fresh === level)
       return depth === 0 || level === 0 ? "every candidate" : "every setting";
@@ -406,13 +417,23 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         : sample;
     };
     const energies = members.map(energyOf);
-    const byEnergy = members.length > 1 && energies.every((e) => e?.unit === energies[0]?.unit);
-    const particle = (sampleOf(first).generation as Fields | undefined)?.particle;
+    const particles = members.map((m) => (sampleOf(m).generation as Fields | undefined)?.particle);
+    const [particle] = particles;
+    const isOneParticle = particles.every((p) => p !== undefined && p === particle);
+    // a group reads by energies alone where they are all that differs: one particle, every member
+    // an energy in one unit, no two alike
+    const byEnergy =
+      members.length > 1 &&
+      isOneParticle &&
+      energies.every((e) => e !== null && e.unit === energies[0]?.unit) &&
+      new Set(energies.map((e) => e?.value)).size === members.length;
     const firstTitle = sampleOf(first).title;
     const glyph =
-      typeof firstTitle === "string"
-        ? (firstTitle.match(/(\S+)$/)?.[1] ?? "").slice(0, 3)
-        : (GLYPHS[String(particle)] ?? String(particle ?? first).slice(0, 2));
+      members.length > 1 && !isOneParticle
+        ? String(members.length)
+        : typeof firstTitle === "string" && members.length === 1
+          ? (firstTitle.match(/(\S+)$/)?.[1] ?? "").slice(0, 3)
+          : (GLYPHS[String(particle)] ?? String(particle ?? first).slice(0, 2));
     const stageOf = (node: MapNode): Stage => {
       const held = sampleOf(first)[node.name ?? ""] as Fields | undefined;
       const executor = typeof held?.executor === "string" ? held.executor : null;
@@ -422,7 +443,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         title: node.name ?? node.id,
         by: executor ?? (node.given === "supplied" ? "supplied" : "file"),
         planned: planned(node),
-        fresh: node.fresh,
+        fresh: node.given === null && node.inside === null ? node.fresh : null,
         node,
       };
     };
@@ -431,7 +452,9 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       ids: of("generation").filter((id) => nodes.has(id)),
       title: members.length > 1 ? `${members.length} samples` : titleOf(first),
       members,
-      labels: byEnergy ? energies.map((e) => e?.value ?? "") : members.map(titleOf),
+      labels: byEnergy
+        ? energies.map((e) => e?.value ?? "")
+        : labelsOf(members.map(titleOf), members),
       unit: byEnergy ? (energies[0]?.unit ?? "") : "",
       glyph,
       events: members.map(
@@ -468,7 +491,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       if (values.some((v) => v.param === param)) continue;
       values.push({
         key: `${level}/value/${param.name}`,
-        ids: [edge.source],
+        ids: [`${level}/value/${param.name}`],
         param,
         isChosen,
         from: edge.source,
@@ -563,13 +586,18 @@ export function trace(
   const walk = (from: "source" | "target", to: "source" | "target") => {
     const seen = new Set(ids);
     const waiting = [...ids];
-    for (let at = waiting.pop(); at !== undefined; at = waiting.pop())
-      for (const edge of model.map.edges)
-        if (edge[from] === at && !seen.has(edge[to])) {
-          seen.add(edge[to]);
-          found.add(edge[to]);
-          waiting.push(edge[to]);
-        }
+    const reach = (id: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      found.add(id);
+      waiting.push(id);
+    };
+    for (let at = waiting.pop(); at !== undefined; at = waiting.pop()) {
+      for (const edge of model.map.edges) if (edge[from] === at) reach(edge[to]);
+      // a choice depends on the values it chooses among, as much as on what measures them
+      if (from === "target")
+        for (const name of model.map.nodes.get(at)?.chooses ?? []) reach(`parameter:${name}`);
+    }
   };
   if (way !== "up") walk("source", "target");
   if (way !== "down") walk("target", "source");
@@ -739,4 +767,61 @@ export function thingOf(things: ReadonlyMap<string, Thing>, id: string): Thing |
 /** Whether two values of a parameter are the same: as the definition holds them, not as they read. */
 export function isSame(a: unknown, b: unknown): boolean {
   return Object.is(a, b) || (typeof a === "number" && a === b);
+}
+
+/** The edges that carry the value of `param` from `from` into the pass of `level`: of a parameter of
+ * another level, as that pass takes it. */
+export function setsOf(model: Model, value: Value, level: number): MapEdge[] {
+  return model.map.edges.filter(
+    (e) =>
+      e.kind === "sets" &&
+      e.source === value.from &&
+      e.parameter === value.param.name &&
+      e.target.startsWith(`${level}/`),
+  );
+}
+
+/** Everything `thing` depends on and influences. A parameter is followed by its own value alone:
+ * into what it sets at its own level, and through every choice that hands it on, never into what
+ * the same choice sets of another parameter. */
+export function traceOf(
+  model: Model,
+  thing: Thing,
+  way: "both" | "up" | "down" = "both",
+): Set<string> {
+  const { edges, nodes } = model.map;
+  const param = thing.param ?? thing.value?.param;
+  let found: Set<string>;
+  if (param === undefined) found = trace(model, thing.ids, way);
+  else {
+    found = new Set(thing.ids);
+    const carried =
+      thing.value && thing.pass
+        ? setsOf(model, thing.value, thing.pass.level)
+        : edges.filter((e) => e.kind === "sets" && e.parameter === param.name);
+    if (way !== "up") {
+      for (const edge of carried)
+        for (const id of trace(model, [edge.target], "down")) found.add(id);
+      // through the choices that hand it on
+      for (const node of nodes.values())
+        if (node.chooses.includes(param.name) && carried.some((e) => e.source === node.id))
+          found.add(node.id);
+      if (!thing.value)
+        for (const node of nodes.values())
+          if (node.chooses.includes(param.name)) found.add(node.id);
+    }
+    if (way !== "down" && thing.value) {
+      for (const id of trace(model, [thing.value.from], "up")) found.add(id);
+      found.add(param.key);
+    }
+  }
+  // the cards of values a pass takes, lit where what they carry is
+  for (const pass of model.passes)
+    for (const value of pass.values)
+      if (
+        found.has(value.from) &&
+        setsOf(model, value, pass.level).some((e) => found.has(e.target))
+      )
+        found.add(value.key);
+  return found;
 }

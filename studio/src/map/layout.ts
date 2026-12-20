@@ -125,14 +125,19 @@ export function stageNamesOf(model: Model): string[] {
 export function runWidth(model: Model): number {
   const names = stageNamesOf(model);
   const own = 2 * SIZE.pad + names.length * (SIZE.tile + SIZE.gap) + SIZE.evaluator;
-  if (model.passes.length === 1) return own;
+  // the controls that stand over a pass, side by side after the pass's heading
+  const over = model.passes.length > 1 ? [] : model.outer.filter((p) => onlyStages(model, p));
   return Math.max(
     own,
-    ...model.passes.map((pass) =>
-      names.length > 1 ? 0 : 176 + (pass.values.length + pass.params.length) * (SIZE.param + 12),
+    ...model.passes.map(
+      (pass) =>
+        CONTROLS + (pass.values.length + pass.params.length + over.length) * (SIZE.param + 12) - 12,
     ),
   );
 }
+
+/** Where controls may start at the earliest, from the left of what runs: after a pass's heading. */
+const CONTROLS = 170;
 
 /** The inside of a pipeline: where its tiles, its evaluators and the rows of an open group stand. */
 export function pipeOf(strip: Strip, names: string[], folds: Folds, w: number) {
@@ -327,15 +332,23 @@ export function layDeck(model: Model, folds: Folds): Deck {
           tallest,
         )
       : tallest;
+    // each over the column it sets, unless they would then run past what runs: then side by side,
+    // ending where it ends
     const room = xRun + pipeW - controls.length * (SIZE.param + 12) + 12;
-    const crowded =
-      controls.length > 1 &&
-      Math.max(...controls.map((c) => c.column)) + SIZE.param + 12 > xRun + pipeW;
-    let cx = Math.min(controls[0]?.column ?? 0, Math.max(room, xRun + 170));
+    const start = Math.min(controls[0]?.column ?? 0, Math.max(room, xRun + CONTROLS));
+    const lefts = (crowded: boolean) => {
+      let cx = start;
+      return controls.map((control) => {
+        const x = crowded ? cx : Math.max(control.column, cx);
+        cx = x + SIZE.param + 12;
+        return x;
+      });
+    };
+    const aligned = lefts(false);
+    const xs = Math.max(...aligned, -Infinity) + SIZE.param > xRun + pipeW ? lefts(true) : aligned;
     const cy = y + (isNested ? 20 : 0);
-    const placed = controls.map((control) => {
-      const x = crowded ? cx : Math.max(control.column, cx);
-      cx = x + SIZE.param + 12;
+    const placed = controls.map((control, i) => {
+      const x = xs[i] ?? start;
       const place = {
         key: control.key,
         x,
@@ -681,7 +694,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
   return {
     boxes,
     wires: [...wires.values()],
-    w: xDecide + SIZE.end + inset,
+    w: Math.max(xDecide + SIZE.end + inset, ...boxes.map((b) => b.x + b.w)),
     h: total,
     heads: [
       { text: "Vary", x: xVary },

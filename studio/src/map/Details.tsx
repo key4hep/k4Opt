@@ -4,8 +4,8 @@
 
 import { number } from "../results/format";
 import { evaluatorSays } from "./Cards";
-import { eventsOf, type Model, some, type Thing, thingOf, trace } from "./model";
-import { resolve } from "./read";
+import { eventsOf, type Model, setsOf, some, type Thing, thingOf, traceOf } from "./model";
+import { type MapEdge, resolve } from "./read";
 
 export type Way = "both" | "up" | "down";
 
@@ -101,7 +101,12 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     );
     if (events !== null) plan.push(["Events", many ? `${events}, by sample` : events]);
     if (node.seed !== null && !many) plan.push(["Seed", node.seed]);
-    if (node.isTask && node.level !== null) {
+    const host = model.map.nodes.get(node.inside ?? "");
+    if (node.given === "file") plan.push(["Runs", "never: its output is a file"]);
+    else if (node.given !== null) plan.push(["Runs", "never: its output is supplied"]);
+    else if (host)
+      plan.push(["Runs", `within ${host.name ?? "its stage"}, as part of each of its runs`]);
+    else if (node.isTask && node.level !== null) {
       const all = candidates(node.level);
       const runs = node.fresh === null ? 1 : candidates(node.fresh);
       const each = many && thing.kind !== "sample" ? " for each sample" : "";
@@ -156,24 +161,54 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
           .sort((a, b) => Number(a.at[0]) - Number(b.at[0]))
       : [];
 
-  /** The parts `thing` reads from (`target` to `source`) or leads to, and how. */
-  const linked = (from: "source" | "target", to: "source" | "target") => {
+  /** The parts `thing` depends on (`up`) or leads to (`down`), and how. A parameter leads to what its
+   * own value sets, also through the choices that hand it on; a value a pass takes comes from the
+   * parameter or choice that gives it. */
+  const linked = (w: "up" | "down") => {
+    const { edges } = model.map;
+    const value = thing.value;
+    const param = thing.param;
+    const steps: { id: string; how: string; isImplied: boolean }[] = [];
+    const how = (edge: MapEdge) =>
+      edge.kind === "sets"
+        ? `sets ${edge.what}${edge.source.endsWith("/choice") && param ? ", as chosen" : ""}`
+        : edge.kind === "measures"
+          ? "measures"
+          : edge.role
+            ? `as ${edge.role}`
+            : "reads";
+    if (w === "down") {
+      const out =
+        value && thing.pass
+          ? setsOf(model, value, thing.pass.level)
+          : param
+            ? edges.filter((e) => e.kind === "sets" && e.parameter === param.name)
+            : edges.filter((e) => thing.ids.includes(e.source));
+      for (const edge of out)
+        steps.push({ id: edge.target, how: how(edge), isImplied: edge.implied });
+    } else if (value) {
+      steps.push({
+        id: value.from,
+        how: value.isChosen ? "chooses it" : "tries it",
+        isImplied: false,
+      });
+    } else {
+      for (const edge of edges.filter((e) => thing.ids.includes(e.target)))
+        steps.push({ id: edge.source, how: how(edge), isImplied: edge.implied });
+      for (const name of node?.chooses ?? [])
+        steps.push({
+          id: `parameter:${name}`,
+          how: "the values it chooses among",
+          isImplied: false,
+        });
+    }
     const found = new Map<string, { other: Thing; how: string; isImplied: boolean }>();
-    for (const edge of model.map.edges) {
-      if (!thing.ids.includes(edge[from])) continue;
-      const other = thingOf(things, edge[to]);
+    for (const step of steps) {
+      const other = thingOf(things, step.id);
       if (!other || other.key === thing.key) continue;
       const known = found.get(other.key);
-      if (known && !(known.isImplied && !edge.implied)) continue;
-      const how =
-        edge.kind === "sets"
-          ? `sets ${edge.what}`
-          : edge.kind === "measures"
-            ? "measures"
-            : edge.role
-              ? `as ${edge.role}`
-              : "reads";
-      found.set(other.key, { other, how, isImplied: edge.implied });
+      if (known && !(known.isImplied && !step.isImplied)) continue;
+      found.set(other.key, { other, how: step.how, isImplied: step.isImplied });
     }
     return [...found.values()];
   };
@@ -182,7 +217,9 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       ? `${t.title} · pass ${t.pass.index}`
       : t.title;
   const links = (title: string, items: ReturnType<typeof linked>, w: "up" | "down") => {
-    const total = trace(model, thing.ids, w).size - thing.ids.length;
+    const total = [...traceOf(model, thing, w)].filter(
+      (id) => model.map.nodes.has(id) && !thing.ids.includes(id),
+    ).length;
     return (
       <section>
         <h3>
@@ -304,8 +341,8 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
           </dl>
         </section>
       )}
-      {links("Depends on", linked("target", "source"), "up")}
-      {links("Influences", linked("source", "target"), "down")}
+      {links("Depends on", linked("up"), "up")}
+      {links("Influences", linked("down"), "down")}
     </aside>
   );
 }
