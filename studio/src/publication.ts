@@ -30,10 +30,16 @@ export interface Entry {
   sha256: string;
 }
 
-/** What an address names: a study, which of its snapshots, and a trial of it. */
-export interface Link {
+/** Which snapshot of which published study. */
+export interface Snapshot {
   id: string;
   snapshot: string;
+}
+
+/** What an address names: a snapshot, the study within it, and a trial of that study. */
+export interface Link extends Snapshot {
+  /** The id of an inner study, looked up in the snapshot and never asked for; `null` for the study itself. */
+  inner: string | null;
   trial: number | null;
 }
 
@@ -129,7 +135,7 @@ export async function fetchCatalog(): Promise<Entry[]> {
 /** The study `id` as its `snapshot` holds it, once its bytes have the checksum `sha256`, which the
  * catalog gives of the current one; of an earlier one only the digits that name it are known. */
 export async function fetchStudy(
-  { id, snapshot }: Omit<Link, "trial">,
+  { id, snapshot }: Snapshot,
   sha256: string = snapshot,
   signal?: AbortSignal,
 ): Promise<Results> {
@@ -149,15 +155,24 @@ export async function fetchStudy(
  * link to a study. */
 export function readLink(search: string): Link | null | undefined {
   const query = new URLSearchParams(search);
-  const [id, snapshot, trial] = ["study", "snapshot", "trial"].map((name) => query.get(name));
-  if (id === null || id === undefined) return null;
-  if (!ID.test(id) || !SNAPSHOT.test(snapshot ?? "")) return undefined;
-  if (trial !== null && !/^\d{1,9}$/.test(trial ?? "")) return undefined;
-  return { id, snapshot: snapshot ?? "", trial: trial === null ? null : Number(trial) };
+  if (!query.has("study")) return null;
+  const names = ["study", "snapshot", "inner", "trial"];
+  if (names.some((name) => query.getAll(name).length > 1)) return undefined; // which one is meant?
+  const [id = "", snapshot = "", inner, trial] = names.map((name) => query.get(name) ?? undefined);
+  if (!ID.test(id) || !SNAPSHOT.test(snapshot)) return undefined;
+  if (inner !== undefined && !ID.test(inner)) return undefined;
+  if (trial !== undefined && !/^\d{1,9}$/.test(trial)) return undefined;
+  return {
+    id,
+    snapshot,
+    inner: inner === undefined || inner === id ? null : inner,
+    trial: trial === undefined ? null : Number(trial),
+  };
 }
 
-export function linkTo({ id, snapshot, trial }: Link): string {
+export function linkTo({ id, snapshot, inner, trial }: Link): string {
   const query = new URLSearchParams({ study: id, snapshot });
+  if (inner !== null) query.set("inner", inner);
   if (trial !== null) query.set("trial", String(trial));
   return `?${query}`;
 }

@@ -30,8 +30,8 @@ export interface PlotActions {
 
 interface Props {
   figure: Figure;
-  /** What the reader keeps of the trials, which the image says; the page says it beside the plot. */
-  filtered: string | null;
+  /** What the image says besides the notes of the figure; the page says it beside the plot. */
+  said: string[];
   theme: Theme;
   /** The zoom is kept while this stays the same. */
   revision: string;
@@ -93,11 +93,12 @@ export function Plot(props: Props) {
     latest.current.onReady({
       reset: () => void plotly.relayout(plot, { "xaxis.autorange": true, "yaxis.autorange": true }),
       download: (filename) => {
-        const { figure: drawn, filtered } = latest.current;
+        const { figure: drawn, said } = latest.current;
         const { width, height } = sizeOf(plot);
-        const said = filtered ? [filtered, ...drawn.notes] : drawn.notes;
         // beside the margins, of which the left one grows with the numbers on it
-        const notes = said.flatMap((note) => linesOf(note, fitting(NOTE.size, width - 130)));
+        const notes = [...said, ...drawn.notes].flatMap((note) =>
+          linesOf(note, fitting(NOTE.size, width - 130)),
+        );
         const { titles } = drawn;
         const [x, y] = [
           linesOf(titles.x, fitting(16, width - 130)).join("\n"),

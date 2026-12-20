@@ -1,74 +1,146 @@
 import { useCallback, useRef, useState } from "react";
+import { firstOf, type Level, type Levels, levelsOf, nameOf } from "./results/levels";
 import { ReadError, type Results, type TrialRef } from "./results/read";
 
-/** The study shown, replaced as a whole: nothing of the one before it stays. */
+/** The file shown, replaced as a whole: nothing of the one before it stays. */
 export interface Opened<About> {
-  /** Counts what was opened: another snapshot of one study is another opening. */
+  /** Counts what was opened: another snapshot of one study is another opening, another level of it is not. */
   opening: number;
-  results: Results;
+  /** The study the file is the export of. */
+  top: Results;
+  /** That study and those within it. */
+  levels: Levels;
   about: About;
+}
+
+/** Where the reader is in the file. */
+interface Shown<About> extends Opened<About> {
+  level: Level;
+  /** The trial selected last in each study seen so far, by its id; `null` for none. */
+  trials: ReadonlyMap<string, number | null>;
 }
 
 /** How asking for a study went; `overtaken` when another was asked for since. */
 type Outcome = "opened" | "failed" | "overtaken";
 
-/** The one study a page shows, the trial selected of it, and why the last one was not opened. */
+/** `shown` at the study `id`, with `trial` selected; without one, the trial selected there last, or
+ * the first to show. No other takes the place of one that is not there. */
+function arrive<About>(
+  shown: Opened<About> & Pick<Shown<About>, "trials">,
+  id: string,
+  trial: number | null,
+): { shown: Shown<About>; problem: string | null } {
+  const level = shown.levels.get(id);
+  if (level === undefined)
+    throw new ReadError(
+      `the study holds no inner study ${id}; open it from the list, and explore one of its trials`,
+    );
+  const wanted = trial ?? shown.trials.get(id) ?? firstOf(level);
+  const isThere = level.results.trials.some((each) => each.number === wanted);
+  return {
+    shown: { ...shown, level, trials: new Map(shown.trials).set(id, isThere ? wanted : null) },
+    problem: trial !== null && !isThere ? `${nameOf(level)} has no trial ${trial}` : null,
+  };
+}
+
+const said = (error: unknown) =>
+  error instanceof ReadError ? error.message : "it could not be read";
+
+/** The one file a page shows, which study of it and which trial, and why the last one asked for was not
+ * opened. */
 export function useOpening<About>() {
-  const [opened, setOpened] = useState<Opened<About> | null>(null);
-  const [selected, setSelected] = useState<TrialRef | null>(null);
+  const [shown, setShown] = useState<Shown<About> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isBusy, setBusy] = useState(false);
-  const openings = useRef(0);
+  // what is shown as of now, also between two drawings of the page
+  const latest = useRef(shown);
+  const put = useCallback((next: Shown<About> | null) => {
+    latest.current = next;
+    setShown(next);
+  }, []);
+  const now = useCallback(() => latest.current, []);
+  const requests = useRef(0);
   // what was asked for last, which is broken off once another is
   const asked = useRef<AbortController | null>(null);
+  /** Give up what was asked for before: an answer that comes later is not shown. */
   const giveUp = useCallback(() => {
     asked.current?.abort();
     asked.current = null;
+    requests.current += 1;
+    setBusy(false);
   }, []);
 
-  /** Open the study `read` gives, unless another was asked for since, with `trial` selected: the
-   * first on the Pareto front if it names none. Says how that went. */
+  /** Open the file `read` gives, unless another was asked for since: at its study `inner`, or at the
+   * top, with `trial` selected. Says how that went. */
   const open = useCallback(
     async (
       read: (signal: AbortSignal) => Promise<Results>,
       about: About,
-      trial: number | null,
+      { inner, trial }: { inner: string | null; trial: number | null } = {
+        inner: null,
+        trial: null,
+      },
     ): Promise<Outcome> => {
       giveUp();
       const request = new AbortController();
       asked.current = request;
-      openings.current += 1;
-      const opening = openings.current;
+      const opening = requests.current;
       setBusy(true);
       try {
-        const results = await read(request.signal);
-        if (opening !== openings.current) return "overtaken";
-        const { id, trials } = results;
-        const first =
-          trial === null
-            ? (trials.find((each) => each.pareto) ?? trials[0])
-            : trials.find((each) => each.number === trial);
-        setOpened({ opening, results, about });
-        setSelected(first ? [id, first.number] : null);
-        setProblem(trial !== null && !first ? `the study has no trial ${trial}` : null);
+        const top = await read(request.signal);
+        if (opening !== requests.current) return "overtaken";
+        const opened = { opening, top, levels: levelsOf(top), about, trials: new Map() };
+        const { shown, problem } = arrive(opened, inner ?? top.id, trial);
+        put(shown);
+        setProblem(problem);
         setBusy(false);
         return "opened";
       } catch (error) {
-        if (opening !== openings.current) return "overtaken";
-        setProblem(error instanceof ReadError ? error.message : "it could not be read");
+        if (opening !== requests.current) return "overtaken";
+        setProblem(said(error));
         setBusy(false);
         return "failed";
       }
     },
-    [giveUp],
+    [giveUp, put],
   );
-  /** Show no study, and none asked for before: an answer that comes later is not shown. */
+  /** Go to the study `id` of the file that is open, as `open` does, but with nothing to wait for: a
+   * file asked for meanwhile is given up. Says whether there is such a study. */
+  const go = useCallback(
+    (id: string, trial: number | null): boolean => {
+      if (latest.current === null) return false;
+      giveUp();
+      try {
+        const { shown, problem } = arrive(latest.current, id, trial);
+        put(shown);
+        setProblem(problem);
+        return true;
+      } catch (error) {
+        setProblem(said(error));
+        return false;
+      }
+    },
+    [giveUp, put],
+  );
+  /** Select a trial of the study shown: one of another study, told late, is none of its trials. */
+  const select = useCallback(
+    ([id, trial]: TrialRef) => {
+      const at = latest.current;
+      if (at?.level.results.id === id) put({ ...at, trials: new Map(at.trials).set(id, trial) });
+    },
+    [put],
+  );
+  /** Show no study, and none asked for before. */
   const close = useCallback(() => {
     giveUp();
-    openings.current += 1;
-    setOpened(null);
-    setSelected(null);
-    setBusy(false);
-  }, [giveUp]);
-  return { close, opened, selected, setSelected, problem, setProblem, isBusy, open };
+    put(null);
+  }, [giveUp, put]);
+  return { shown, now, problem, setProblem, isBusy, open, go, select, close };
+}
+
+/** The trial selected of the study shown. */
+export function selectedOf({ level, trials }: Pick<Shown<unknown>, "level" | "trials">) {
+  const { id } = level.results;
+  const trial = trials.get(id) ?? null;
+  return trial === null ? null : ([id, trial] as const);
 }

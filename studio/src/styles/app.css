@@ -304,6 +304,58 @@ main.study[data-inspector="false"] {
 .summary {
   color: var(--muted);
 }
+/* Where an inner study is in its study */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin-top: 8px;
+}
+.crumbs .small {
+  margin: 0;
+}
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.crumbs li:not(:last-child)::after {
+  color: var(--muted);
+  content: "›" / "";
+}
+.crumbs li > * {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.crumbs li > :focus-visible {
+  outline-offset: -2px;
+}
+.crumbs li > strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.crumbs li > button {
+  cursor: pointer;
+}
+.crumbs li > button:hover {
+  background: var(--sunken);
+}
+.crumbs p {
+  color: var(--muted);
+}
+.crumbs p strong {
+  color: var(--text);
+  font-weight: 600;
+}
 .facts {
   display: flex;
   flex-wrap: wrap;
@@ -925,6 +977,16 @@ tr:focus-visible {
   gap: 6px;
   align-items: center;
 }
+.tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 18px;
+}
 .mark {
   flex: none;
   width: 12px;
@@ -985,10 +1047,39 @@ tr:focus-visible {
   align-items: center;
   margin: -4px -6px -4px 0;
 }
+.inspector .note + .row {
+  margin-top: 8px;
+}
+.inspector section .explore {
+  width: 100%;
+  margin-top: 8px;
+}
+.role {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  overflow-wrap: anywhere;
+}
+.role[data-used="true"] {
+  background: var(--accent-wash);
+}
+.role > :not(:first-child) {
+  margin-top: 8px;
+}
 main.study[data-inspector="false"] .inspector {
   padding: 14px 8px;
 }
 main.study[data-inspector="false"] .inspector .heading > :not(button) {
+  display: none;
+}
+/* below the button that opens the details, as an icon */
+main.study[data-inspector="false"] .explore {
+  order: 1;
+  width: 28px;
+  padding: 0;
+}
+main.study[data-inspector="false"] .explore span {
   display: none;
 }
 .row strong {
@@ -1251,6 +1342,14 @@ code {
   }
   main.study[data-inspector="false"] .inspector .heading > .outcome {
     display: inline-flex;
+  }
+  main.study[data-inspector="false"] .explore {
+    order: 0;
+    width: auto;
+    padding: 0 10px;
+  }
+  main.study[data-inspector="false"] .explore span {
+    display: revert;
   }
   .plot {
     flex: none;

@@ -698,16 +698,9 @@ test("a study that fails leaves the address naming the trial on screen, too", as
   await page.route("**/data/catalog.json", (route) => route.fulfill({ json: listed }));
   await page.goto(address(quickstart, 0));
   await shows(page, EXAMPLE, 0);
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(`**/${quickstart.id}/**`, async (route) => {
-    await held;
-    await route.fallback().catch(() => {}); // broken off by then
-  });
-  // an entry of the history for the same study, another trial: the address names trial 1, while
-  // trial 0 is still shown
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  // an entry of the history for the same study, another trial: it is here already
   await page.evaluate(
     (link) => {
       history.pushState(null, "", link);
@@ -715,13 +708,13 @@ test("a study that fails leaves the address naming the trial on screen, too", as
     },
     address(quickstart, 1),
   );
-  await expect(page.getByRole("status")).toContainText("Loading the study");
+  await shows(page, EXAMPLE, 1);
+  expect(asked).toEqual([]);
   await page.locator(".chooser").click();
   await page.locator(".menu").getByRole("button", { name: "gone" }).click();
   await expect(page.getByRole("alert")).toContainText("no such study");
-  await shows(page, EXAMPLE, 0);
-  expect(page.url()).toContain(address(quickstart, 0).slice(1));
-  release();
+  await shows(page, EXAMPLE, 1);
+  expect(page.url()).toContain(address(quickstart, 1).slice(1));
   problems.length = 0; // the browser's own words on the 404
 });
 

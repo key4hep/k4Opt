@@ -10,6 +10,7 @@ import {
 import { columnsOf } from "../src/results/columns";
 import { readResults } from "../src/results/read";
 import expected from "./figures.json";
+import nested from "./fixtures/nested.json";
 import quickstart from "./fixtures/quickstart.json";
 import synthetic from "./fixtures/synthetic.json";
 
@@ -26,6 +27,7 @@ const plain = (choice: Partial<Choice> & { x: string; y: string }): Choice => ({
 describe.each([
   ["quickstart", quickstart, expected.quickstart],
   ["synthetic", synthetic, expected.synthetic],
+  ["an inner study", nested.trials[0]?.inner, expected.inner],
 ] as [string, unknown, Any[]][])(
   "every figure of %s is the one k4opt draws",
   (_, data, figures) => {

@@ -4,26 +4,22 @@ import { StudyView } from "../components/StudyView";
 import { LARGEST, parseResults, ReadError, shortName } from "../results/read";
 import { useTheme } from "../theme";
 import { useDroppedFile } from "../useDroppedFile";
-import { useOpening } from "../useOpening";
+import { selectedOf, useOpening } from "../useOpening";
 
 /** The reader's own results, on a page that cannot connect to anything (vite.config.ts): a file opened
  * here stays in the browser, and nothing of it is kept or put into the address. */
 export function Local() {
   const [theme, setTheme] = useTheme();
-  const { opened, selected, setSelected, problem, setProblem, isBusy, open } = useOpening<null>();
+  const { shown, problem, setProblem, isBusy, open, go, select } = useOpening<null>();
   const openFile = useCallback(
     (file: File) =>
-      void open(
-        async () => {
-          if (file.size > LARGEST)
-            throw new ReadError(
-              `the file has ${Math.ceil(file.size / 1024 ** 2)} MB; Studio opens files up to ${LARGEST / 1024 ** 2} MB`,
-            );
-          return parseResults(await file.text());
-        },
-        null,
-        null,
-      ),
+      void open(async () => {
+        if (file.size > LARGEST)
+          throw new ReadError(
+            `the file has ${Math.ceil(file.size / 1024 ** 2)} MB; Studio opens files up to ${LARGEST / 1024 ** 2} MB`,
+          );
+        return parseResults(await file.text());
+      }, null),
     [open],
   );
   const isDragging = useDroppedFile(openFile);
@@ -53,18 +49,19 @@ export function Local() {
           <a className="button quiet" href="./">
             Published studies
           </a>
-          {opened && picker}
+          {shown && picker}
         </>
       }
     >
-      {opened ? (
+      {shown ? (
         <StudyView
-          results={opened.results}
-          opening={opened.opening}
+          level={shown.level}
+          opening={shown.opening}
           theme={theme}
-          selected={selected}
-          onSelect={setSelected}
-          title={<h1>{shortName(opened.results)}</h1>}
+          selected={selectedOf(shown)}
+          onSelect={select}
+          onGo={go}
+          title={<h1>{shortName(shown.top)}</h1>}
           origin={{
             short: "Your file, not checked by k4Opt",
             whole:

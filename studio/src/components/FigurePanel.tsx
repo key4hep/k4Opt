@@ -38,8 +38,8 @@ const VIEWS = { scatter: "Scatter", parallel: "Parallel coordinates" } as const;
 
 interface Props {
   results: Results;
-  view: View;
-  onView: (view: View) => void;
+  /** Which study of a nested one it is, which an image says; `null` for the top one. */
+  place: string | null;
   quantities: Quantity[];
   chosen: Exploration;
   onChange: (part: Partial<Exploration>) => void;
@@ -57,13 +57,13 @@ interface Props {
 /** The trials of a study, on two axes of the reader's choice or as lines through many. The key of the
  * marks says which are shown. */
 export function FigurePanel(props: Props) {
-  const { results, quantities, chosen, onChange, kept, opening, theme } = props;
+  const { results, place, quantities, chosen, onChange, kept, opening, theme } = props;
   const { selected, hovered, onSelect, onHover } = props;
   const shared = { selected, hovered, onSelect, onHover };
   const { x, y, color, axes, shade, filter } = chosen;
   // a study of one parameter and one objective has no more to show than two axes do
   const isChoice = useMemo(() => hasLines(quantities), [quantities]);
-  const view = isChoice ? props.view : "scatter";
+  const view = isChoice ? chosen.view : "scatter";
   const panel = useRef<HTMLElement>(null);
   const [dragmode, setDragmode] = useState<"zoom" | "pan">("zoom");
   const [actions, setActions] = useState<PlotActions | null>(null);
@@ -99,10 +99,11 @@ export function FigurePanel(props: Props) {
     [results, parallel, drawn, kept],
   );
 
-  const filtered = useMemo(
-    () => kept && filterText(filter, quantities, results.trials, kept.matching),
-    [filter, quantities, results, kept],
-  );
+  // what the page says beside the plot, and an image has to say itself
+  const said = useMemo(() => {
+    const filtered = kept && filterText(filter, quantities, results.trials, kept.matching);
+    return [place, filtered].filter((text) => text !== null);
+  }, [place, filter, quantities, results, kept]);
 
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
   // the controls of the plot shown; none while a figure cannot be drawn
@@ -113,7 +114,7 @@ export function FigurePanel(props: Props) {
   return (
     <section className="figure" aria-label="Figure" ref={panel}>
       <div className="key">
-        {isChoice && <Tabs view={view} onView={props.onView} />}
+        {isChoice && <Tabs view={view} onView={(view) => onChange({ view })} />}
         {view === "scatter" ? (
           <Axis
             label="Vertical axis"
@@ -218,7 +219,7 @@ export function FigurePanel(props: Props) {
           <Plot
             {...shared}
             figure={drawn}
-            filtered={filtered}
+            said={said}
             theme={theme}
             revision={`${opening}/${x}/${y}`}
             dragmode={dragmode}
@@ -234,7 +235,7 @@ export function FigurePanel(props: Props) {
             parallel={parallel}
             filter={filter}
             kept={kept}
-            notes={filtered === null ? notes : [filtered, ...notes]}
+            notes={[...said, ...notes]}
             theme={theme}
             label={`${parallel.axes.map((axis) => axis.called).join(", ")} of each trial, as a line. Every trial is also in the table.`}
             onFilter={(filter) => onChange({ filter })}

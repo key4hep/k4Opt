@@ -16,6 +16,8 @@ const PATHS = {
   add: "M8 3.5v9M3.5 8h9",
   up: "M4 10l4-4 4 4",
   down: "M4 6l4 4 4-4",
+  enter: "M3.5 3v6.5h9M9.5 6.5l3 3-3 3",
+  leave: "M12.5 13H6V3.5M3 6.5l3-3 3 3",
   panel: "M2.5 3.5h11v9h-11ZM10 3.5v9",
 } as const;
 

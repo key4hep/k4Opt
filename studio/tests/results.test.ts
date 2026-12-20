@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { columnsOf, sorted } from "../src/results/columns";
 import { duration, number, parameterText, type Scalar, when } from "../src/results/format";
+import { tuning } from "../src/results/levels";
 import { measured, titled } from "../src/results/names";
 import {
   parseResults,
@@ -12,9 +13,9 @@ import {
   type Trial,
   trialOf,
   trialRef,
-  tuning,
 } from "../src/results/read";
 import expected from "./expected.json";
+import nestedStudy from "./fixtures/nested.json";
 import quickstart from "./fixtures/quickstart.json";
 import synthetic from "./fixtures/synthetic.json";
 
@@ -36,11 +37,23 @@ describe("values read as k4opt words them", () => {
   it.each(expected.times as [string, string][])("%s", (iso, text) => expect(when(iso)).toBe(text));
 });
 
+/** A nested study and those within it, each beside what k4opt makes of it. */
+function everyLevel(results: Results, study: Any): [string, Results, Any][] {
+  const name = ["nested", ...results.scope.path].join(" › ");
+  return [
+    [name, results, study],
+    ...results.trials.flatMap(({ inner }, at) =>
+      inner === null ? [] : everyLevel(inner, study.trials[at].inner),
+    ),
+  ];
+}
+
 describe.each([
   ["quickstart", quickstart, expected.studies.quickstart],
   ["synthetic", synthetic, expected.studies.synthetic],
+  ...everyLevel(readResults(nestedStudy), expected.studies.nested),
 ] as [string, unknown, Any][])("the export of %s", (_, data, study) => {
-  const results = readResults(data);
+  const results = data instanceof Object && "scope" in data ? (data as Results) : readResults(data);
 
   it("is the study k4opt reads", () => {
     expect([results.id, results.name, when(results.created)]).toEqual([
@@ -49,6 +62,19 @@ describe.each([
       study.created,
     ]);
     expect(results.trials.map((t) => t.number)).toEqual(study.trials.map((t: Any) => t.number));
+    const { parent, path } = results.scope;
+    expect([parent && { study: parent[0], trial: parent[1] }, path]).toEqual([
+      study.parent,
+      study.path,
+    ]);
+  });
+
+  it("links each trial to the study that tuned it, and to the trial it selected", () => {
+    for (const [index, { inner, selected }] of results.trials.entries()) {
+      const held = study.trials[index];
+      expect(inner?.id).toBe(held.inner?.id);
+      expect(selected && { study: selected[0], trial: selected[1] }).toEqual(held.selected);
+    }
   });
 
   it("holds every value, unit, uncertainty and judgment of every trial", () => {
@@ -256,7 +282,7 @@ const nested = (): Any => {
   };
   for (const trial of data.trials) {
     Object.assign(trial.candidate, { threshold: 0.1, field: 2 }); // the same by chance
-    trial.inner = { trials: [{}, {}] };
+    trial.inner = { ...copy(), trials: copy().trials.slice(0, 2) };
     trial.selected = { study: "inner", trial: 0, values: { threshold: 0.1 } };
   }
   return data;
@@ -288,7 +314,8 @@ describe("a nested study", () => {
   const told = (change: object) => {
     const data = nested();
     Object.assign(data.trials[0], change);
-    return tuning(readResults(data).trials[0] as Trial);
+    const results = readResults(data);
+    return tuning(results, results.trials[0] as Trial);
   };
   const unrecorded = { assessment: null, record: null, tasks: {}, elapsed_seconds: null };
   it.each([
@@ -310,19 +337,36 @@ describe("a nested study", () => {
     [
       "selected and evaluated again",
       {},
-      "Tuned by an inner study of 2 trials, which selected its trial 0. The values above were measured again for this trial.",
+      "Tuned by an inner study of 2 trials, which selected its trial 0. The values above were measured again for this trial, so they can differ from those of the search.",
     ],
     [
       "stopped by an error before a selection",
       { ...unrecorded, outcome: "error", selected: null },
       "Tuned by an inner study of 2 trials, of which none was selected.",
     ],
-    ["of a study without levels", { inner: null, selected: null }, null],
+    [
+      "without an inner study, which an interruption may leave",
+      { ...unrecorded, outcome: "running", inner: null, selected: null },
+      "No inner study is recorded for this trial.",
+    ],
   ])("says how far a trial got: %s", (_, change, words) => expect(told(change)).toBe(words));
 
   it("says that measuring the selected values again failed", () => {
-    const data = nested(); // trial 3 is the failed one
-    expect(tuning(readResults(data).trials[3] as Trial)).toMatch(/again ended as failed\.$/);
+    const results = readResults(nested()); // trial 3 is the failed one
+    expect(tuning(results, results.trials[3] as Trial)).toMatch(/again ended as failed\.$/);
+  });
+
+  it("says nothing of it where there is no level below", () => {
+    const results = readResults(copy());
+    expect(tuning(results, results.trials[0] as Trial)).toBeNull();
+  });
+
+  it("says in which inner study something is missing", () => {
+    const data = structuredClone(nestedStudy) as Any;
+    delete data.trials[1].inner.trials[0].inner.outcomes;
+    expect(() => readResults(data)).toThrow(
+      "trial 1's inner study: trial 0's inner study: outcomes is missing",
+    );
   });
 });
 
@@ -433,7 +477,7 @@ describe("names", () => {
 });
 
 it("keeps the network, the address and the browser's storage out of the code that reads a file", () => {
-  for (const file of ["read", "format", "names", "columns"]) {
+  for (const file of ["read", "levels", "format", "names", "columns"]) {
     const code = readFileSync(new URL(`../src/results/${file}.ts`, import.meta.url), "utf8");
     expect(code).not.toMatch(/fetch|XMLHttpRequest|sendBeacon|localStorage|location|document/);
   }

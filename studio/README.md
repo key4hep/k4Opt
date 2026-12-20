@@ -40,7 +40,7 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 | `index.html`, `src/pages/Published.tsx` | the published studies |
 | `local.html`, `src/pages/Local.tsx` | results from the reader's disk, on a page without any connection |
 | `src/publication.ts` | asking for the catalog and the studies: the one place that connects |
-| `src/results/` | reading an export, naming and wording its values, the table's columns; no React |
+| `src/results/` | reading an export, finding its inner studies (`levels.ts`), naming and wording its values, the table's columns; no React |
 | `src/filter.ts` | which trials the reader keeps, for the figure, the table and the counts alike; no React |
 | `src/figure/` | drawing the trials: as marks (`draw.ts`) with Plotly, which `Plot.tsx` alone calls, and as lines (`parallel.ts`) on a canvas |
 | `src/components/` | the parts of a page |
@@ -54,6 +54,7 @@ table and the `customdata` of a figure's points. Never by its place in a list.
 Which rules Studio shares with k4Opt, and how it is deployed, is in
 [the documentation](https://key4hep.github.io/k4Opt/contributing/studio/).
 
-`tests/fixtures/quickstart.json` is a real run of `examples/workspace/studies/quickstart.yaml`, of 50
+`tests/fixtures/nested.json` is a study of three levels that k4opt ran with made-up measurements.
+`quickstart.json` is a real run of `examples/workspace/studies/quickstart.yaml`, of 50
 photons, `grid.json` one of `cld-pi0-grid.yaml`, and `synthetic.json` holds made-up numbers. None is part of
 the website.
