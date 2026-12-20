@@ -655,6 +655,14 @@
   stroke-width: 1.5;
   opacity: 0.25;
 }
+.reached [data-valid="false"] circle {
+  fill: var(--map-card);
+  stroke: var(--map-muted);
+  stroke-width: 1.5;
+}
+.reached [data-valid="false"] path {
+  stroke: var(--map-muted);
+}
 .reached [data-best="true"] circle {
   fill: var(--map-card);
   stroke: var(--level-0);

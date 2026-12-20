@@ -173,7 +173,11 @@ class StudyMap:
     _by_id: Mapping[str, MapNode] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_by_id", {node.id: node for node in self.nodes})
+        by_id = {node.id: node for node in self.nodes}
+        if len(by_id) != len(self.nodes):
+            twice = sorted({n.id for n in self.nodes if sum(m.id == n.id for m in self.nodes) > 1})
+            raise OptimizationError(f"the study's map has two nodes of the id {', '.join(twice)}")
+        object.__setattr__(self, "_by_id", by_id)
 
     def node(self, id: str) -> MapNode:
         """The node ``id``; :class:`~k4opt.optimization.OptimizationError` if the map has none."""
@@ -245,7 +249,7 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
             source = (
                 f"parameter:{parameter.name}"
                 if at is None or at <= level
-                else f"{level + 1}/choice"
+                else _choice(study, level + 1)
             )
             edges += [
                 MapEdge("sets", source, id_of(target), what, parameter.name)
@@ -273,12 +277,12 @@ def study_map(study: StudySpec, trials: int | None = None) -> StudyMap:
                 edges.append(MapEdge("measures", id_of(_measuring(item)), node.id))
             continue
         (objective,) = criteria.objectives  # parse_study: a level below has one
-        choice = f"{level}/choice"
+        choice = _choice(study, level)
         nodes.append(
             MapNode(
                 choice,
                 "choice",
-                "choice:" + ",".join(study.parameters_of(level)),
+                choice.partition("/")[2],
                 level,
                 ("optimization", *(["inner"] * level), "objective"),
                 by=objective.label,
@@ -390,6 +394,12 @@ def _task(
 def _measuring(item: Objective | Constraint) -> TaskId:
     """The evaluation that measures what ``item`` names."""
     return TaskId(Kind.EVALUATOR, item.evaluator, item.sample)
+
+
+def _choice(study: StudySpec, level: int) -> str:
+    """The id of the choice of ``level``, by the parameters it chooses: ``1/choice:threshold``. No
+    task is called so: the name of a task holds no ``:``."""
+    return f"{level}/choice:{','.join(study.parameters_of(level))}"
 
 
 def _measurement(item: Objective | Constraint) -> tuple[object, ...]:

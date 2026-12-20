@@ -130,8 +130,10 @@ export interface Geometry {
   file: string;
   /** Rules the definition writes into it, which DD4hep evaluates. */
   rules: [string, string][];
-  /** The constants of it that parameters set. */
+  /** The constants of it that searched parameters set: they vary from candidate to candidate. */
   varies: string[];
+  /** The constants of it that parameters fixed for the whole study set. */
+  fixed: string[];
 }
 
 /** A trial of the top study, as far as the cards show it. */
@@ -542,7 +544,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       if (edge.target.endsWith("/geometry")) continue;
       const param = byName.get(edge.parameter ?? "");
       if (param === undefined) continue;
-      const isChosen = edge.source.endsWith("/choice");
+      const isChosen = nodes.get(edge.source)?.kind === "choice";
       if (!isChosen && (param.level === level || (param.level ?? 0) === 0)) continue;
       if (values.some((v) => v.param === param)) continue;
       values.push({
@@ -591,6 +593,19 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     };
   };
 
+  /** What parameters set of the geometry: by those searched (`varied`), or by those fixed. */
+  const constantsOf = (varied: boolean) => [
+    ...new Set(
+      edges.flatMap((e) =>
+        e.kind === "sets" &&
+        nodes.get(e.target)?.kind === "geometry" &&
+        (byName.get(e.parameter ?? "")?.level !== null) === varied
+          ? [e.what ?? ""]
+          : [],
+      ),
+    ),
+  ];
+
   const passes: Pass[] = [];
   for (let level = depth; level >= 0; level--) passes.push(pass(level));
   const geometry = definition.geometry;
@@ -615,13 +630,8 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       rules: Object.entries(fields(geometryFields?.set ?? {}, "the geometry's rules")).map(
         ([name, rule]) => [name, String(rule)],
       ),
-      varies: [
-        ...new Set(
-          edges.flatMap((e) =>
-            e.kind === "sets" && e.target.endsWith("/geometry") ? [e.what ?? ""] : [],
-          ),
-        ),
-      ],
+      varies: constantsOf(true),
+      fixed: constantsOf(false),
     },
     tried: results.trials.map((trial) => ({
       number: trial.number,
@@ -863,7 +873,8 @@ export function traceOf(
         for (const node of nodes.values())
           if (node.chooses.includes(param.name)) found.add(node.id);
         // and the choices of the levels between, that hand on what was chosen below them
-        for (const edge of carried) if (edge.source.endsWith("/choice")) found.add(edge.source);
+        for (const edge of carried)
+          if (nodes.get(edge.source)?.kind === "choice") found.add(edge.source);
       }
     }
     if (way !== "down" && thing.value) {
@@ -964,7 +975,7 @@ export function linksOf(
   const steps: { id: string; how: string; isImplied: boolean }[] = [];
   const how = (edge: MapEdge) =>
     edge.kind === "sets"
-      ? `sets ${edge.what}${edge.source.endsWith("/choice") && param ? ", as chosen" : ""}`
+      ? `sets ${edge.what}${model.map.nodes.get(edge.source)?.kind === "choice" && param ? ", as chosen" : ""}`
       : edge.kind === "measures"
         ? "measures"
         : edge.role
@@ -1015,4 +1026,20 @@ export function nameOf(model: Model, thing: Thing): string {
   const sample = strip && thing.pass.strips.length > 1 ? ` · ${called}` : "";
   const pass = model.passes.length > 1 ? ` · pass ${thing.pass.index}` : "";
   return `${thing.title}${sample}${pass}`;
+}
+
+/** The best value of the objective `end` among the trials that meet every constraint: those that
+ * do not are no candidates, however good their value. `null` where none does. */
+export function bestOf(
+  model: Model,
+  end: End,
+): { number: number; value: number; uncertainty: number | null } | null {
+  let best: { number: number; value: number; uncertainty: number | null } | null = null;
+  for (const trial of model.tried) {
+    const got = trial.objectives.get(end.label);
+    if (got === undefined || trial.outcome !== "feasible") continue;
+    if (best === null || (end.isUp ? got.value > best.value : got.value < best.value))
+      best = { number: trial.number, value: got.value, uncertainty: got.uncertainty };
+  }
+  return best;
 }

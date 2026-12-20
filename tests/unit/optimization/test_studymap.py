@@ -15,7 +15,7 @@ import yaml
 
 from k4opt.optimization import StudyResults, StudySpec, load_results
 from k4opt.optimization.errors import OptimizationError
-from k4opt.optimization.studymap import planned_runs, study_map
+from k4opt.optimization.studymap import StudyMap, planned_runs, study_map
 from k4opt.problem import ProblemSpec, Statistics, parse_problem
 from k4opt.problem.plan import judged_plan
 from k4opt.problem.statistics import stage_seed
@@ -32,6 +32,8 @@ type Change = Callable[[dict[str, Any]], None] | None
 
 THRESHOLD = "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]"
 RESOLVED = "pi0_50gev/pi0/reconstruction/pi0.resolved"
+CHOICE = "1/choice:ecal_mip_threshold"  # no task can be called so: no name of one holds a ":"
+CUT = "1/choice:range_cut"
 
 
 def nested(problem: Change = None, optimization: Change = None) -> StudySpec:
@@ -143,7 +145,7 @@ def test_what_a_level_below_chooses_sets_the_level_above_by_its_choice() -> None
     assert sets == {
         ("parameter:ecal_cell_size", "0/geometry"): ("ECal_cell_size", "ecal_cell_size"),
         ("parameter:ecal_cell_size", "0/readout"): ("cell_size", "ecal_cell_size"),
-        ("1/choice", "0/pi0_50gev/reconstruction"): (THRESHOLD, "ecal_mip_threshold"),
+        (CHOICE, "0/pi0_50gev/reconstruction"): (THRESHOLD, "ecal_mip_threshold"),
         # one value for each study of the level below: the trial's above
         ("parameter:ecal_cell_size", "1/geometry"): ("ECal_cell_size", "ecal_cell_size"),
         ("parameter:ecal_mip_threshold", "1/pi0_50gev/reconstruction"): (
@@ -151,7 +153,7 @@ def test_what_a_level_below_chooses_sets_the_level_above_by_its_choice() -> None
             "ecal_mip_threshold",
         ),
     }
-    choice = map_.node("1/choice")
+    choice = map_.node(CHOICE)
     assert (choice.by, choice.direction, choice.within, choice.chooses) == (
         RESOLVED,
         "maximize",
@@ -162,7 +164,7 @@ def test_what_a_level_below_chooses_sets_the_level_above_by_its_choice() -> None
     assert measures == {
         ("0/pi0_50gev/pi0", f"0/objective:{RESOLVED}"),
         ("0/readout", "0/objective:readout/geometry/ecal_barrel.channels"),
-        ("1/pi0_50gev/pi0", "1/choice"),
+        ("1/pi0_50gev/pi0", CHOICE),
     }
 
 
@@ -180,9 +182,9 @@ def test_a_choice_keeps_its_best_within_the_constraints_and_says_by_what() -> No
         f"0/objective:{RESOLVED}",
         f"0/constraint:{channels}",
     ]
-    assert map_.node("1/choice").within == (channels,)
+    assert map_.node(CHOICE).within == (channels,)
     # the level below now measures the channels too, to judge its trials by them
-    assert ("1/readout", "1/choice") in {(e.source, e.target) for e in map_.edges}
+    assert ("1/readout", CHOICE) in {(e.source, e.target) for e in map_.edges}
 
 
 def test_every_node_points_to_the_place_of_the_definition_it_stands_for() -> None:
@@ -274,9 +276,15 @@ def test_samples_of_which_a_level_below_chooses_by_one_are_not_alike() -> None:
 
     study = example("cld-ecal-bindings", inner)
     map_ = study_map(study)
-    measuring = {e.source for e in map_.edges if e.kind == "measures" and e.target == "1/choice"}
+    measuring = {e.source for e in map_.edges if e.kind == "measures" and e.target == CUT}
     assert measuring == {"1/gamma_10gev/calo.photon", "1/gamma_50gev/calo.photon"}
     assert map_.alike == ()
+
+
+def test_a_map_of_two_nodes_of_one_id_is_refused() -> None:
+    map_ = study_map(nested())
+    with pytest.raises(OptimizationError, match="two nodes of the id 0/geometry"):
+        StudyMap(map_.levels, (*map_.nodes, map_.node("0/geometry")), map_.edges)
 
 
 def test_a_problem_alone_is_one_level_whose_evaluations_are_all_required() -> None:
@@ -294,7 +302,7 @@ def test_the_map_is_json_and_says_how_often_each_task_runs_anew() -> None:
     nodes = {node["id"]: node for node in data["nodes"]}
     assert nodes["1/pi0_50gev/simulation"]["fresh"] == 0
     assert "fresh" not in nodes["parameter:ecal_cell_size"]
-    assert nodes["1/choice"]["defined"] == ["optimization", "inner", "objective"]
+    assert nodes[CHOICE]["defined"] == ["optimization", "inner", "objective"]
     implied = [e for e in data["edges"] if e.get("implied")]
     assert implied and all(e["kind"] == "reads" for e in implied)
 

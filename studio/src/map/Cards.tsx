@@ -7,6 +7,7 @@ import { number } from "../results/format";
 import { type Folds, hasHistogram, hasPlot, pipeOf, runWidth, stageNamesOf } from "./layout";
 import {
   alongOf,
+  bestOf,
   type End,
   type Evaluator,
   eventsOf,
@@ -516,9 +517,8 @@ function Reached({ end }: { end: End }) {
     const got = trial.objectives.get(end.label);
     const at = along === undefined ? i : trial.candidate.get(along.name);
     if (got === undefined || typeof at !== "number") return [];
-    return [
-      { n: trial.number, x: at, y: got.value, u: got.uncertainty ?? 0, sigma: got.uncertainty },
-    ];
+    const isValid = trial.outcome === "feasible";
+    return [{ n: trial.number, x: at, y: got.value, u: got.uncertainty ?? 0, isValid }];
   });
   const [first] = points;
   if (first === undefined) return null;
@@ -530,8 +530,10 @@ function Reached({ end }: { end: End }) {
   const right = Math.max(...points.map((p) => p.x));
   const xOf = (v: number) => 8 + ((v - left) / (right - left || 1)) * (W - 16);
   const yOf = (v: number) => H - 7 - ((v - low) / (high - low || 1)) * (H - 14);
-  const best = points.reduce((b, p) => ((end.isUp ? p.y > b.y : p.y < b.y) ? p : b), first);
-  const line = [...points].sort((p, q) => p.x - q.x);
+  // the best of the valid trials alone: one that breaks a constraint is drawn open, never ringed
+  const found = bestOf(model, end);
+  const best = points.find((p) => p.n === found?.number) ?? null;
+  const line = points.filter((p) => p.isValid).sort((p, q) => p.x - q.x);
   const word = end.isUp ? "highest" : "lowest";
   return (
     <div className="reached">
@@ -540,22 +542,26 @@ function Reached({ end }: { end: End }) {
         width={W}
         height={H}
         role="img"
-        aria-label={`${some(points.length, "trial")}, ${word} ${brief(best.y)}`}
+        aria-label={`${some(points.length, "trial")}, ${best ? `${word} of the valid ${brief(best.y)}` : "none valid"}`}
       >
-        {along && (
+        {along && line.length > 1 && (
           <path d={`M${line.map((p) => `${xOf(p.x)} ${yOf(p.y)}`).join("L")}`} className="joined" />
         )}
         {points.map((p) => (
-          <g key={p.n} data-best={p === best}>
+          <g key={p.n} data-best={p === best} data-valid={p.isValid}>
             {p.u > 0 && <path d={`M${xOf(p.x)} ${yOf(p.y - p.u)}V${yOf(p.y + p.u)}`} />}
             <circle cx={xOf(p.x)} cy={yOf(p.y)} r={p === best ? 4.5 : 3} />
           </g>
         ))}
       </svg>
       <footer>
-        <span>
-          {word} <b>{number(best.y, null, best.sigma)}</b>
-        </span>
+        {found ? (
+          <span title="of the trials that meet every constraint">
+            {word} <b>{number(found.value, null, found.uncertainty)}</b>
+          </span>
+        ) : (
+          <span>no valid trial</span>
+        )}
         <span>
           {points.length < model.tried.length
             ? `${points.length} of ${some(model.tried.length, "trial")}`

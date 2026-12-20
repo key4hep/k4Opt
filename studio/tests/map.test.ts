@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type Box, firstFolds, layDeck, NO_FOLDS } from "../src/map/layout";
 import {
   alongOf,
+  bestOf,
   eventsOf,
   idsOfStrip,
   isSame,
@@ -70,12 +71,18 @@ describe("the map of a nested study", () => {
 
   it("traces a parameter to everything it decides, and an objective back to its parameters", () => {
     const radius = trace(model, ["parameter:radius"], "down");
-    for (const id of ["0/geometry", "1/geometry", "2/geometry", "1/choice", "2/choice"])
+    for (const id of [
+      "0/geometry",
+      "1/geometry",
+      "2/geometry",
+      "1/choice:threshold",
+      "2/choice:size",
+    ])
       expect(radius).toContain(id);
     const objective = model.passes.at(-1)?.ends.find((e) => e.kind === "objective");
     const back = trace(model, objective?.ids ?? [], "up");
     expect(back).toContain("parameter:radius");
-    expect(back).toContain("1/choice");
+    expect(back).toContain("1/choice:threshold");
   });
 
   it("can select every card and part it draws", () => {
@@ -329,7 +336,7 @@ describe("a parameter handed from pass to pass", () => {
   it("leads to what its own value sets, through the choice that hands it on", () => {
     const threshold = down("parameter:threshold");
     expect(threshold).toContain("0/test.candidate_check");
-    expect(threshold).toContain("1/choice");
+    expect(threshold).toContain("1/choice:threshold");
     expect(threshold).not.toContain("0/gamma/test.cell_count");
     expect([...threshold].some((id) => id.includes("objective"))).toBe(false);
   });
@@ -346,7 +353,7 @@ describe("a parameter handed from pass to pass", () => {
   });
 
   it("is what a choice depends on, besides what measures the settings", () => {
-    const choice = things.get("1/choice");
+    const choice = things.get("1/choice:threshold");
     if (!choice) throw new Error("no choice");
     expect(traceOf(model, choice, "up")).toContain("parameter:threshold");
   });
@@ -569,7 +576,7 @@ describe("a parameter chosen two levels below", () => {
     const size = thingsOf(model).get("parameter:size");
     if (!size) throw new Error("no size");
     const lit = traceOf(model, size, "down");
-    for (const id of ["2/choice", "1/choice", "1/value/size", "0/value/size"])
+    for (const id of ["2/choice:size", "1/choice:threshold", "1/value/size", "0/value/size"])
       expect(lit).toContain(id);
   });
 });
@@ -665,5 +672,45 @@ describe("a study whose parameters set only stages", () => {
     expect(deck.heads.map((h) => h.text)).not.toContain("Vary");
     expect(deck.boxes.find((b) => b.kind === "geometry")?.x).toBe(0);
     expect(Math.min(...deck.boxes.map((b) => b.x))).toBe(0);
+  });
+});
+
+describe("a parameter of a level below", () => {
+  it("influences what the choices above it choose: the trials it tunes are what they compare", () => {
+    // each hit threshold is measured with the cluster size chosen for it: which threshold is kept,
+    // and what it sets, depends on the cluster size too
+    const model = modelOf(nestedStudy);
+    const size = thingsOf(model).get("parameter:size");
+    if (!size) throw new Error("no size");
+    const lit = traceOf(model, size, "down");
+    expect(lit).toContain("1/choice:threshold");
+    expect(lit).toContain("0/test.candidate_check");
+  });
+});
+
+describe("the best a card says the trials reached", () => {
+  it("is that of the trials that meet every constraint", () => {
+    const model = modelOf(synthetic);
+    const ends = model.passes[0]?.ends ?? [];
+    const b = ends.find((e) => e.label === "test.trade_off/analysis/b");
+    if (!b) throw new Error("no b");
+    // trial 1 is lower, and infeasible
+    expect(bestOf(model, b)).toMatchObject({ number: 4, value: 0.002857142857142857 });
+    const none: Any = structuredClone(synthetic);
+    for (const trial of none.trials) if (trial.outcome === "feasible") trial.outcome = "infeasible";
+    const nothing = modelOf(none).passes[0]?.ends.find((e) => e.label === b.label);
+    expect(nothing && bestOf(modelOf(none), nothing)).toBeNull();
+  });
+});
+
+describe("a geometry set by a parameter fixed for the study", () => {
+  it("does not vary, and says what is fixed of it", () => {
+    const data: Any = structuredClone(grid);
+    delete data.study.optimization.parameters.ecal_cell_size;
+    data.study.optimization.fixed = { ecal_cell_size: 5 };
+    data.map.nodes.find((n: Any) => n.id === "parameter:ecal_cell_size").level = null;
+    const { geometry } = modelOf(data);
+    expect([geometry.varies, geometry.fixed]).toEqual([[], ["ECal_cell_size"]]);
+    expect(modelOf(grid).geometry.varies).toEqual(["ECal_cell_size"]);
   });
 });

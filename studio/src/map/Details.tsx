@@ -84,6 +84,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     rows.push(
       ["File", thing.geometry.file],
       ["Varied", thing.geometry.varies.join(", ") || "nothing"],
+      ["Fixed", thing.geometry.fixed.join(", ")],
     );
     plan.push([
       "Definition",
@@ -306,7 +307,10 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
                       .map((v) => (typeof v === "number" ? +v.toPrecision(4) : String(v)))
                       .join(", ")}
                   </td>
-                  <td>{t.got ? number(t.got.value, null, t.got.uncertainty) : t.outcome}</td>
+                  <td>
+                    {t.got ? number(t.got.value, null, t.got.uncertainty) : t.outcome}
+                    {t.got && t.outcome !== "feasible" && <small> · {t.outcome}</small>}
+                  </td>
                 </tr>
               ))}
             </tbody>

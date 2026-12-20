@@ -288,7 +288,8 @@ export function layDeck(model: Model, folds: Folds): Deck {
       for (const id of pass.ids)
         if (!id.endsWith("/geometry"))
           spots.set(id, { ...side(b), bottom: [b.x + b.w - 140, b.y + b.h] });
-      gates.set(level, spots.get(`${level}/choice`) ?? side(b));
+      const choice = [...nodes.values()].find((n) => n.kind === "choice" && n.level === level);
+      gates.set(level, (choice && spots.get(choice.id)) ?? side(b));
       for (const value of pass.values) takes.push({ value, at: side(b) });
       y += 76 + 34;
       continue;
