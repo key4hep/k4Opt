@@ -556,6 +556,49 @@ test("the settings tried are a click away in the table, for any trial", async ({
   await expect(page.getByText(/settings/i)).toHaveCount(0);
 });
 
+test("the settings opened while another study is on its way are those of the trial gone back to", async ({
+  page,
+}) => {
+  await publish(page);
+  await page.goto(address([], 1));
+  await page.route(`**/${quickstart.id}/**`, () => {}); // never answered
+  await page.locator(".chooser").click();
+  await page.locator(".menu").getByRole("button", { name: "quickstart" }).click();
+  await expect(page.getByRole("status")).toContainText("Loading the study");
+  await page.getByRole("button", { name: /tried for trial 0$/ }).press("Enter");
+  await shows(page, [0], 1);
+  await isAt(page, [0], 1);
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await page.goBack();
+  await shows(page, [], 0);
+  await isAt(page, [], 0);
+});
+
+test("a long table that scrolls leaves the keyboard on the settings of a trial still drawn", async ({
+  page,
+}) => {
+  const long = structuredClone(study);
+  const [plain, nested] = long.trials;
+  long.trials = Array.from({ length: 300 }, (_, number) =>
+    number === 40 ? nested : { ...plain, number, inner: null, selected: null },
+  );
+  nested.number = 40;
+  const { inner } = nested;
+  Object.assign(inner.study.scope, { parent: { study: TOP, trial: 40 }, path: [40] });
+  for (const each of inner.trials) each.inner.study.scope.path = [40, each.number];
+  await openFile(page, long);
+  const table = page.getByRole("region", { name: "Trials" });
+  await table.evaluate((view) => view.scrollTo(0, 30 * 32));
+  const tried = page.getByRole("button", { name: /tried for trial 40$/ });
+  await tried.focus();
+  await table.evaluate((view) => view.scrollTo(0, 60 * 32));
+  await expect(row(page, 0)).toHaveCount(0); // other rows are drawn
+  await expect(tried).toBeFocused();
+  await table.evaluate((view) => view.scrollTo(0, 250 * 32));
+  await expect(tried).toHaveCount(0);
+  await expect(table).toBeFocused();
+});
+
 test("an image of an inner study says which one it is", async ({ page }) => {
   await openFile(page, study);
   /** How much higher the image is than the plot. */

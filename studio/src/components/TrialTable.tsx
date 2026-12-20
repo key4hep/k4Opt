@@ -62,7 +62,7 @@ export function TrialTable(props: Props) {
     [results, columns],
   );
   const used = above?.selected?.[1];
-  const tag = above && `best, used for trial ${above.number}`;
+  const tag = used === undefined ? null : `best, used for trial ${above?.number}`;
   const isDrawn = at >= from && at < from + drawn.length;
   // whether the row that is chosen next is to have the keyboard
   const follows = useRef(false);
@@ -102,10 +102,9 @@ export function TrialTable(props: Props) {
       const isEnd = next === 0 || next === rows.length - DRAWN;
       if (next === from || (!isEnd && Math.abs(next - from) < AROUND / 2)) return;
       // a row that has the keyboard gives it to the table before it goes, and keeps it if it stays
-      const active = document.activeElement;
-      const stays = rows
-        .slice(next, next + DRAWN)
-        .some((trial) => String(trial.number) === active?.getAttribute("data-trial"));
+      const active = document.activeElement; // the row, or the button in it
+      const held = active?.closest("[data-trial]")?.getAttribute("data-trial");
+      const stays = rows.slice(next, next + DRAWN).some((trial) => String(trial.number) === held);
       if (body.current.contains(active) && !stays) view.focus({ preventScroll: true });
       setFirst(next);
     };

@@ -125,12 +125,16 @@ describe("what is said of a study to a reader who knows nothing of its levels", 
     );
     expect([introOf(at(levels, 0)), introOf(at(levels, 0, 0))]).toEqual([null, null]);
   });
-  it("counts the parameters where there are many, and is nothing where none is tuned", () => {
-    const many = read((data) => {
-      const { parameters } = data.study.problem.definition;
-      for (const name of ["p1", "p2", "p3"]) parameters[name] = { type: "continuous" };
-    });
-    expect(introOf(at(many))).toContain("several settings of 5 parameters were tried");
+  it("lists a few parameters, counts many, and is nothing where none is tuned", () => {
+    const also = (...names: string[]) =>
+      read((data) => {
+        const { parameters } = data.study.problem.definition;
+        for (const name of names) parameters[name] = { type: "continuous" };
+      });
+    expect(introOf(at(also("p1")))).toContain("of Cluster size, Hit threshold and p1 were tried");
+    expect(introOf(at(also("p1", "p2", "p3")))).toContain("settings of 5 parameters were tried");
+    const none = read((data) => data.study.scope.searched.push("threshold", "size"));
+    expect(introOf(at(none))).toBeNull();
     const plain = levelsOf(readResults(synthetic));
     expect([...plain.values()].map(introOf)).toEqual([null]);
   });
@@ -252,6 +256,26 @@ describe("a file whose studies do not belong together is refused", () => {
         d.trials[1].inner.study.scope.level = 2;
       },
       /^trial 1 holds an inner study/,
+    ],
+    [
+      "an inner study where the study has no level below",
+      (d) => {
+        const [last, below] = [
+          d.trials[0].inner.trials[0].inner,
+          d.trials[0].inner.trials[1].inner,
+        ];
+        Object.assign(below.study.optimization.inner.inner, {
+          inner: structuredClone(below.study.optimization.inner.inner), // a level of its own alone
+        });
+        const { id } = last.study;
+        Object.assign(below.study.scope, {
+          level: 3,
+          path: [0, 0, 0],
+          parent: { study: id, trial: 0 },
+        });
+        last.trials[0].inner = below;
+      },
+      /^trial 0 › 0 › 0 has an inner study, of a study that has none/,
     ],
     [
       "a selection of a trial that is not there",

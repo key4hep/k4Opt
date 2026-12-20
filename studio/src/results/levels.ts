@@ -25,6 +25,8 @@ export function levelsOf(top: Results): Levels {
     for (const trial of results.trials) {
       const { inner } = trial;
       const where = `trial ${[...results.scope.path, trial.number].join(" › ")}`;
+      if (!results.scope.isNested && (inner ?? trial.selected) !== null)
+        throw new ReadError(`${where} has an inner study, of a study that has none`);
       if (inner !== null) {
         checkLink(results, trial, inner, where);
         add({ results: inner, above: { level, trial } });
@@ -90,12 +92,15 @@ export function placeOf(level: Level): string | null {
   return given.length > 0 ? `${name}: ${given.join(", ")}` : name;
 }
 
+const listed = new Intl.ListFormat("en-GB"); // a, b and c
+
 /** What was tried anew for each trial of a top study, in words anyone may read who knows nothing of its
  * levels; none of a study that has none. */
 export function introOf({ results, above }: Level): string | null {
   if (above !== null || !results.scope.isNested) return null;
   const tuned = results.parameters.filter((p) => p.role === "tuned").map((p) => p.called);
-  const named = tuned.length > 3 ? `${tuned.length} parameters` : tuned.join(" and ");
+  if (tuned.length === 0) return null;
+  const named = tuned.length > 3 ? `${tuned.length} parameters` : listed.format(tuned);
   return `For each trial, several settings of ${named} were tried, and the best is used.`;
 }
 
@@ -103,7 +108,7 @@ export function introOf({ results, above }: Level): string | null {
  * another objective: then nothing of the two is to be compared. */
 function ownCriterion(outer: Results, inner: Results): string | null {
   const own = inner.objectives.filter((o) => !outer.objectives.some((p) => p.label === o.label));
-  return own.length > 0 ? own.map((o) => o.called).join(" and ") : null;
+  return own.length > 0 ? listed.format(own.map((o) => o.called)) : null;
 }
 
 /** What was tried for `trial`, one of `results`, and what came of it; none where nothing is tuned for

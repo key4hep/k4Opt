@@ -127,10 +127,15 @@ export function Published() {
    * what is left as it was. */
   const move = useCallback(
     (id: string, trial: number | null) => {
-      if (!isBusy) nameShown(); // otherwise the address may be that of the study on its way
+      const at = now();
+      const above = at?.levels.get(id)?.above;
+      // on the way in, the trial left is the one gone into, also while no other selection is taken
+      if (at && above?.level === at.level) select([at.level.results.id, above.trial.number]);
+      const named = readLink(location.search); // it may be that of another study, on its way
+      if (named?.id === at?.about.id && named?.snapshot === at?.about.snapshot) nameShown();
       if (go(id, trial)) history.pushState(null, "", linkShown());
     },
-    [isBusy, nameShown, go, linkShown],
+    [now, select, nameShown, go, linkShown],
   );
   // a file of the reader's is not opened here, where the page has a connection: not even looked at
   const isDragging = useDroppedFile(useCallback(() => location.assign(LOCAL), []));
