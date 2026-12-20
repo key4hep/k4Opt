@@ -407,3 +407,77 @@ describe("a study with many controls over what runs", () => {
     }
   });
 });
+
+describe("objectives of samples alike", () => {
+  it("are called as the results call them: with their sample where the title alone is not enough", () => {
+    const data = twin();
+    const optimization = data.study.optimization;
+    data.study.problem.definition.samples.gamma2.title = "50 GeV γ";
+    optimization.objectives.push({ ...optimization.objectives[0], sample: "gamma2" });
+    const index = optimization.objectives.length - 1;
+    for (const node of data.map.nodes)
+      if (node.kind === "objective" && node.sample === "gamma2")
+        node.defined = ["optimization", "objectives", index];
+    const ends = modelOf(data).passes.at(-1)?.ends ?? [];
+    expect(
+      ends
+        .filter((e) => e.kind === "objective")
+        .map((e) => e.title)
+        .sort(),
+    ).toEqual(["Cells hit · 10 GeV γ", "Cells hit · 50 GeV γ", "Cost"]);
+  });
+});
+
+describe("a map with many parameters beside its geometry", () => {
+  it("holds every card within its height and width", () => {
+    const data: Any = structuredClone(quickstart);
+    for (let k = 0; k < 6; k++) {
+      const name = `extra_${k}`;
+      data.study.problem.definition.parameters[name] = { title: `Extra ${k}`, type: "continuous" };
+      data.study.optimization.parameters[name] = { values: [1, 2] };
+      data.map.nodes.push({
+        id: `parameter:${name}`,
+        kind: "parameter",
+        element: `parameter:${name}`,
+        level: 0,
+        defined: ["problem", "parameters", name],
+        name,
+      });
+      data.map.edges.push({
+        kind: "sets",
+        source: `parameter:${name}`,
+        target: "0/geometry",
+        what: `X${k}`,
+        parameter: name,
+      });
+      for (const data_ of [data, nestedStudy]) {
+        const deck = layDeck(modelOf(data_), NO_FOLDS);
+        for (const box of deck.boxes) {
+          expect(box.y).toBeGreaterThanOrEqual(0);
+          expect(box.y + box.h).toBeLessThanOrEqual(deck.h);
+          expect(box.x + box.w).toBeLessThanOrEqual(deck.w);
+        }
+      }
+    }
+  });
+});
+
+describe("the wires of a value a pass takes", () => {
+  it("are traced as the value is: from the choice that gives it, into what it sets", () => {
+    const model = modelOf(nestedStudy);
+    const deck = layDeck(model, NO_FOLDS);
+    const value = thingsOf(model).get("0/value/size");
+    if (!value) throw new Error("no value");
+    const on = (way: "up" | "down" | "both") => {
+      const lit = traceOf(model, value, way);
+      return deck.wires
+        .filter((w) => w.pairs.some(([a, b]) => lit.has(a) && lit.has(b)))
+        .map((w) => w.key)
+        .filter((key) => key.includes("0/value/size"))
+        .sort();
+    };
+    expect(on("up")).toEqual(["v|0/value/size"]);
+    expect(on("down")).toEqual(["c|0/value/size"]);
+    expect(on("both")).toEqual(["c|0/value/size", "v|0/value/size"]);
+  });
+});

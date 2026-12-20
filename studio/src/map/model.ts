@@ -2,6 +2,7 @@
 // what its trials recorded. No scientific rule is decided here: which tasks exist, what they read,
 // how often they run anew and which samples are alike come from the map (map/read.ts).
 
+import { type Measured, measured, titled } from "../results/names";
 import { fields, list, ReadError, type Results, text } from "../results/read";
 import { type MapData, type MapEdge, type MapNode, readMap, resolve } from "./read";
 
@@ -347,9 +348,40 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     return found;
   };
 
+  // objectives and constraints are called as the results call them: by title, then with the sample
+  const asMeasured = (value: unknown): Measured => {
+    const held = fields(value, "an objective or constraint");
+    return {
+      label: labelOf(held),
+      metric: String(held.metric),
+      title: typeof held.title === "string" ? held.title : null,
+      sample: typeof held.sample === "string" ? held.sample : null,
+    };
+  };
+  const calledSamples = titled(
+    Object.keys(samples).map((name) => {
+      const title = sampleOf(name).title;
+      return { name, title: typeof title === "string" ? title : null };
+    }),
+  );
+  const calledObjectives = measured(
+    [
+      ...list(optimization[0]?.objectives ?? [], "the objectives"),
+      ...optimization.slice(1).map((level) => level.objective),
+    ].map(asMeasured),
+    calledSamples,
+  );
+  const calledConstraints = measured(
+    list(optimization[0]?.constraints ?? [], "the constraints").map(asMeasured),
+    calledSamples,
+  );
+
   const end = (node: MapNode): End => {
     const held = fields(resolve(roots, node.defined), `what ${node.id} stands for`);
-    const title = typeof held.title === "string" ? held.title : String(held.metric);
+    const called = node.kind === "constraint" ? calledConstraints : calledObjectives;
+    const title =
+      called.get(labelOf(held)) ??
+      (typeof held.title === "string" ? held.title : String(held.metric));
     const unit = unitOfMetric(held);
     if (node.kind === "choice") {
       const constraints = list(optimization[0]?.constraints ?? [], "the constraints").map((c) =>
@@ -367,7 +399,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         direction: node.direction ?? "",
         within: constraints
           .filter((c) => node.within.includes(labelOf(c)))
-          .map((c) => `${typeof c.title === "string" ? c.title : c.metric} ${boundOf(c)}`),
+          .map((c) => `${calledConstraints.get(labelOf(c)) ?? c.metric} ${boundOf(c)}`),
         chooses: node.chooses.flatMap((name) => byName.get(name) ?? []),
         chosen: new Map(node.chooses.map((name) => [name, chosenAt(node.level ?? 0, name)])),
       };

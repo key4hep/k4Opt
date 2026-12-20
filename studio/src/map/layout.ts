@@ -542,7 +542,8 @@ export function layDeck(model: Model, folds: Folds): Deck {
         key: `c|${control.key}`,
         kind: "sets",
         d,
-        pairs: hits.map((e) => [e.source, e.target]),
+        // from a value a pass takes, the card is where the wire starts: what it carries is its own
+        pairs: hits.map((e) => [control.value?.key ?? e.source, e.target]),
         tone: control.param.level ?? 0,
         isOver: true,
         start: s,
@@ -554,13 +555,18 @@ export function layDeck(model: Model, folds: Folds): Deck {
     y = low + (isNested ? 34 : 0);
   }
 
-  const total = y - (isNested ? 34 : 0);
+  // the geometry beside the middle of the passes, the parameters beside it, all within the map
+  const passes = y - (isNested ? 34 : 0);
   const gh = heightOf.geometry(model);
+  const heights = beside.map((p) => heightOf.param(p));
+  const column = heights.reduce((a, h) => a + h + 14, -14);
+  const total = Math.max(passes, gh, column);
+  const within = (top: number, h: number) => Math.max(0, Math.min(top, total - h));
   const geometry = put({
     key: "geometry",
     kind: "geometry",
     x: xBuild,
-    y: total / 2 - gh / 2,
+    y: within(passes / 2 - gh / 2, gh),
     w: SIZE.geometry,
     h: gh,
     level: null,
@@ -568,8 +574,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
   });
   const anchor = geometry.y + SIZE.picture / 2 + 20;
   for (const id of model.geometry.ids) spots.set(id, side(geometry, anchor));
-  const heights = beside.map((p) => heightOf.param(p));
-  let py = anchor - heights.reduce((a, h) => a + h + 14, -14) / 2;
+  let py = within(anchor - column / 2, column);
   beside.forEach((param, i) => {
     const h = heights[i] ?? 0;
     const b = put({
@@ -682,9 +687,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       d: isInto
         ? `M${s[0]} ${s[1]}V${t[1] - 3}`
         : corner([s, [s[0], gap], [x, gap], [x, t[1] - 3]], 16),
-      pairs: edges
-        .filter((e) => e.source === value.from && e.parameter === value.param.name)
-        .map((e) => [e.source, e.target]),
+      pairs: [[value.from, value.key]],
       tone: from,
       isOver: false,
       start: s,
