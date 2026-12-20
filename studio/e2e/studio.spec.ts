@@ -1446,8 +1446,14 @@ test("a trial of one value alone is pointed at and selected on its axis, cut or 
   await page.mouse.click(...(await place())); // the mark, not the place beside the range
   await expect(heading).toBeVisible();
   await expect(cutTexts(page)).toHaveText(["ECAL cell size ≥ 9 mm"]);
+  // what is said at the pointer is what a click there selects, and nothing where it takes the cut away
   const [x, y] = await place();
-  await page.mouse.click(x, y - 40);
+  const tip = page.getByRole("tooltip");
+  await page.mouse.move(x, y - 5);
+  await expect(tip).toContainText("trial 11: failed");
+  await page.mouse.move(x, y - 15);
+  await expect(tip).toHaveCount(0);
+  await page.mouse.click(x, y - 15);
   await expect(matches(page)).toHaveText("All 12 trials");
 });
 

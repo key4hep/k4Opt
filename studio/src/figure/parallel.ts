@@ -352,16 +352,22 @@ export function nearest(
     if (!matches && !kept.showsExcluded) continue;
     const best = found[matches ? 0 : 1];
     const [a, b] = [line.places[left] ?? null, line.places[right] ?? null];
-    // a value that stands alone is found from further away, as a finger is wider than its mark; but the
-    // nearest is found, so that a line under the pointer comes first
-    const isLine = a !== null && b !== null && to > from;
-    const far = isLine
-      ? farFrom([x, y], [from, heightAt(at, a)], [to, heightAt(at, b)])
-      : Math.min(
-          a === null ? Number.POSITIVE_INFINITY : Math.hypot(x - from, heightAt(at, a) - y),
-          b === null ? Number.POSITIVE_INFINITY : Math.hypot(x - to, heightAt(at, b) - y),
-        );
-    if (far > (isLine ? NEAR : BESIDE)) continue;
+    let far: number;
+    if (a !== null && b !== null && to > from) {
+      far = farFrom([x, y], [from, heightAt(at, a)], [to, heightAt(at, b)]);
+      if (far > NEAR) continue;
+    } else {
+      // the end of a line that stops here, or a value that stands alone. That is found from further
+      // away, as a finger is wider than its mark; but the nearest is found, so that a line under the
+      // pointer comes first
+      const [value, axis] = a !== null ? [a, left] : [b, right];
+      if (value === null) continue;
+      far = Math.hypot(x - (xs[axis] ?? 0), heightAt(at, value) - y);
+      const isAlone = [axis - 1, axis + 1].every(
+        (beside) => (line.places[beside] ?? null) === null,
+      );
+      if (far > (isAlone ? BESIDE : NEAR)) continue;
+    }
     if (best && far < best.far) Object.assign(best, { line, far });
   }
   return found[0]?.line ?? found[1]?.line ?? null;

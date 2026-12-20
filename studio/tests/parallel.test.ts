@@ -312,6 +312,11 @@ describe("a line", () => {
     expect(nearest(both, at, [left, y], null)).toBe(mark);
     expect(nearest({ ...both, lines: [mark] }, at, [left + 15, y], null)).toBe(mark); // a finger
     expect(nearest({ ...both, lines: [mark] }, at, [left + 25, y], null)).toBeNull();
+    // the end of a line that stops is no mark
+    const stops = { ...mark, places: [0.5, 0.5, null] };
+    const [, second = 0] = at.xs;
+    expect(nearest({ ...both, lines: [stops] }, at, [second + 7, y], null)).toBe(stops);
+    expect(nearest({ ...both, lines: [stops] }, at, [second + 12, y], null)).toBeNull();
     // and a line ends at its ends
     expect(nearest({ ...both, lines: [flat] }, at, [left - 7, below], null)).toBe(flat);
     expect(nearest({ ...both, lines: [flat] }, at, [left - 12, below], null)).toBeNull();

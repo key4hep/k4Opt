@@ -114,24 +114,25 @@ export function ParallelPlot(props: Props) {
     return () => latest.current.onReady(null);
   }, []);
 
-  const find = (event: PointerEvent) => {
+  /** The line at the pointer: what is said of it and what a click selects are always of the same one. On
+   * an axis with a cut it is a mark alone, as a click there takes the cut away. */
+  const find = (event: PointerEvent, isCut: boolean) => {
     const box = (inner.current ?? event.currentTarget).getBoundingClientRect();
-    const [x, y] = [event.clientX - box.left, event.clientY - box.top];
-    return { line: nearest(parallel, at, [x, y], kept), x, y };
+    const point: [number, number] = [event.clientX - box.left, event.clientY - box.top];
+    const line = nearest(parallel, at, point, kept);
+    return line && isCut && !isMarkAt(line, at, point) ? null : line;
   };
-  const point = (event: PointerEvent) => {
+  const point = (event: PointerEvent, isCut: boolean) => {
     if (event.buttons > 0 || event.pointerType === "touch") return;
-    const { line } = find(event);
+    const line = find(event, isCut);
     setPointed(line && { line, x: event.clientX, y: event.clientY });
     if ((line?.trial.number ?? null) !== (hovered?.[1] ?? null))
       onHover(line && [results.id, line.trial.number]);
   };
-  /** Select the line at a click: on an axis with a cut, a mark alone, as a click there takes it away. */
   const pick = (event: PointerEvent, isCut: boolean) => {
-    const { line, x, y } = find(event);
-    if (!line || (isCut && !isMarkAt(line, at, [x, y]))) return false;
-    onSelect([results.id, line.trial.number]);
-    return true;
+    const line = find(event, isCut);
+    if (line) onSelect([results.id, line.trial.number]);
+    return line !== null;
   };
   const leave = () => {
     setPointed(null);
@@ -152,7 +153,7 @@ export function ParallelPlot(props: Props) {
         </svg>
         <div
           className="catch"
-          onPointerMove={point}
+          onPointerMove={(event) => point(event, false)}
           onPointerLeave={leave}
           onClick={(event) => pick(event as unknown as PointerEvent, false)}
           aria-hidden="true"
@@ -262,7 +263,7 @@ function AxisOf(props: {
   at: Places;
   cut: Cut | undefined;
   onCut: (cut: Cut | null) => void;
-  onPoint: (event: PointerEvent) => void;
+  onPoint: (event: PointerEvent, isCut: boolean) => void;
   onLeave: () => void;
   /** Select what is at a click, if there is something to select. */
   onPick: (event: PointerEvent, isCut: boolean) => boolean;
@@ -315,7 +316,7 @@ function AxisOf(props: {
   };
   const move = (event: PointerEvent) => {
     const held = drag.current;
-    if (!held) return onPoint(event);
+    if (!held) return onPoint(event, cut !== undefined);
     const to = placed(event);
     if (!held.hasMoved && Math.abs(to - held.from) * height < 4) return;
     held.hasMoved = true;
