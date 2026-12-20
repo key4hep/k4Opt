@@ -647,3 +647,23 @@ describe("a study of no sample", () => {
     expect(pass?.keys.length).toBeGreaterThan(0);
   });
 });
+
+describe("a study whose parameters set only stages", () => {
+  it("starts at its geometry, with no empty column of what varies", () => {
+    const data: Any = structuredClone(grid);
+    data.map.edges = data.map.edges.filter(
+      (e: Any) => !(e.kind === "sets" && e.parameter === "ecal_cell_size"),
+    );
+    data.map.edges.push({
+      kind: "sets",
+      source: "parameter:ecal_cell_size",
+      target: "0/pi0_50gev/reconstruction",
+      what: "CellSize",
+      parameter: "ecal_cell_size",
+    });
+    const deck = layDeck(modelOf(data), NO_FOLDS);
+    expect(deck.heads.map((h) => h.text)).not.toContain("Vary");
+    expect(deck.boxes.find((b) => b.kind === "geometry")?.x).toBe(0);
+    expect(Math.min(...deck.boxes.map((b) => b.x))).toBe(0);
+  });
+});

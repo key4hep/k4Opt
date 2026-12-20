@@ -247,7 +247,8 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const over = isNested ? [] : model.outer.filter((p) => onlyStages(model, p));
   const inset = isNested ? 22 : 0;
   const xVary = 0;
-  const xBuild = SIZE.param + 48;
+  // without parameters beside the geometry, the map starts at it
+  const xBuild = beside.length > 0 ? SIZE.param + 48 : 0;
   const xRun = xBuild + SIZE.geometry + 54 + inset;
   const gathers = model.passes.some((pass) => pass.evaluators.some((e) => e.gathers > 0));
   const xCombine = xRun + pipeW + 52;
@@ -707,7 +708,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     w: Math.max(xDecide + SIZE.end + inset, ...boxes.map((b) => b.x + b.w)),
     h: total,
     heads: [
-      { text: "Vary", x: xVary },
+      ...(beside.length > 0 ? [{ text: "Vary", x: xVary }] : []),
       { text: "Build", x: xBuild },
       ...(names.length > 0 ? [{ text: "Run", x: xRun + pad }] : []),
       { text: "Measure", x: xRun + pipeW - pad - SIZE.evaluator },
