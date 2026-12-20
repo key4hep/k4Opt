@@ -29,14 +29,20 @@ study, its snapshot and the selected trial, so a link keeps showing what it show
   and says which trial is which. It works out no scientific value. An analysis that does, such as the
   importance of parameters, belongs in `k4opt.visualization`.
 
-Three things are in both languages, because Studio needs them for files Python has not seen. Change them
+Four things are in both languages, because Studio needs them for files Python has not seen. Change them
 together; the tests compare Studio with Python:
 
 | In Python | In Studio |
 | --- | --- |
 | `trials_figure` (`k4opt/visualization/trials.py`) | `src/figure/draw.ts` |
+| `parallel_figure` (`k4opt/visualization/analysis.py`) | `src/figure/parallel.ts` |
 | how a number reads (`k4opt/visualization/text.py`) | `src/results/format.ts` |
 | what a thing is called (`k4opt/problem/names.py`) | `src/results/names.ts` |
+
+`parallel.ts` differs from its Python counterpart on purpose. It also draws infeasible trials and those without a
+result, and has no axes for how far a constraint is met. Numbers a study lists keep their distances on an axis,
+so that a range can be drawn along it. It paints on a canvas itself: Plotly's parallel coordinates need `eval`,
+which the content security policy forbids, and do not say which trial a line is.
 
 After a change of one of them in Python, write down again what Studio is compared with:
 

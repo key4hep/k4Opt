@@ -1,0 +1,2148 @@
+{
+ "format": "k4opt.study-results/1",
+ "study": {
+  "schema": "k4opt.study/1",
+  "id": "bde3068e-2e44-47b9-ae5c-5a947b31ff46",
+  "created": "2026-12-09T00:09:53+00:00",
+  "identity": "ee5403be4462d408ac69957a8bac97f68215160b0136c4eb2dffb26c995d9a77",
+  "name": "cld-pi0-grid-bde3068e",
+  "problem": {
+   "definition": {
+    "schema_version": "k4opt.problem/v1alpha1",
+    "name": "cld-pi0",
+    "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+    "parameters": {
+     "ecal_cell_size": {
+      "title": "ECAL cell size",
+      "type": "continuous",
+      "unit": "mm",
+      "default": "geometry",
+      "targets": {
+       "geometry": "ECal_cell_size",
+       "evaluators": {
+        "readout": "cell_size"
+       }
+      }
+     },
+     "ecal_mip_threshold": {
+      "title": "Pandora ECAL hit threshold",
+      "type": "continuous",
+      "default": 0.5,
+      "targets": {
+       "reconstruction": {
+        "option": "MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]",
+        "samples": [
+         "pi0_50gev"
+        ]
+       }
+      }
+     }
+    },
+    "samples": {
+     "pi0_50gev": {
+      "title": "50 GeV π⁰",
+      "generation": {
+       "executor": "gun",
+       "particle": "pi0",
+       "energy": {
+        "value": 50,
+        "unit": "GeV"
+       },
+       "direction": {
+        "distribution": "uniform",
+        "theta": [
+         80,
+         100
+        ],
+        "phi": [
+         0,
+         360
+        ],
+        "unit": "deg"
+       }
+      },
+      "simulation": {
+       "executor": "ddsim",
+       "physics.list": "FTFP_BERT"
+      },
+      "reconstruction": {
+       "executor": "k4run",
+       "directory": "$CLDCONFIG/share/CLDConfig",
+       "options": "CLDReconstruction.py",
+       "geometry": "compactFile",
+       "cms": 240,
+       "truthTracking": true
+      }
+     }
+    },
+    "evaluators": {
+     "pi0": {
+      "stage": "reconstruction",
+      "samples": [
+       "pi0_50gev"
+      ],
+      "collections": {
+       "pfos": "PandoraPFOs"
+      },
+      "settings": {
+       "min_energy": {
+        "value": 1,
+        "unit": "GeV"
+       }
+      }
+     },
+     "readout": {
+      "settings": {
+       "layers": 40,
+       "radius": {
+        "value": 2150,
+        "unit": "mm"
+       },
+       "length": {
+        "value": 4420,
+        "unit": "mm"
+       }
+      }
+     }
+    }
+   }
+  },
+  "statistics": {
+   "seed": 42,
+   "events": {
+    "pi0_50gev": 200
+   }
+  },
+  "inputs": {
+   "samples.pi0_50gev.reconstruction.directory/CLDReconstruction.py": {
+    "bytes": 10642,
+    "sha256": "98bb4695b08a934ea86a39033acd382d2b6743b88b829116c995ffb531be5e5b"
+   },
+   "samples.pi0_50gev.reconstruction.directory/CLDReconstruction.xml": {
+    "bytes": 93649,
+    "sha256": "6cb9175a9a227f4ec12450bfb590fd1198b98dbbf99984784002db0bd777a267"
+   },
+   "samples.pi0_50gev.reconstruction.directory/CalibrationPandoraSettings/PandoraSettingsPhotonTraining.xml": {
+    "bytes": 4934,
+    "sha256": "18f21580bad8c3a80b74e06cb5fdbede656f657e354750331982127ec2461f3b"
+   },
+   "samples.pi0_50gev.reconstruction.directory/CaloDigi/CaloDigi.py": {
+    "bytes": 6077,
+    "sha256": "6e3dfd546bb8513cfb3b6b885fd481981d1ee00e2520bc323ed89bc0c3d13594"
+   },
+   "samples.pi0_50gev.reconstruction.directory/CaloDigi/LumiCal.py": {
+    "bytes": 2200,
+    "sha256": "eea9ac480b8b182ec33bc5d65c9843b88bbb40871cdda53ff3f626510294307f"
+   },
+   "samples.pi0_50gev.reconstruction.directory/CaloDigi/MuonDigi.py": {
+    "bytes": 2862,
+    "sha256": "284c66fe406f4d362f7c77b4f9eb2ba3aab871df376b62df2d8c3fc5b66e14d0"
+   },
+   "samples.pi0_50gev.reconstruction.directory/Diagnostics/Tracking.py": {
+    "bytes": 3584,
+    "sha256": "c013814511fd941e76921998d9eca31190dcf9e43432fedaf6c5ffcf162bbd5f"
+   },
+   "samples.pi0_50gev.reconstruction.directory/HighLevelReco/JetAndVertex.py": {
+    "bytes": 14394,
+    "sha256": "3e0dc92e5e2f9e799cc6d8bd47e7803a4f79a688adc0f50b0a6ee849e25b1f9a"
+   },
+   "samples.pi0_50gev.reconstruction.directory/HighLevelReco/JetClusteringOrRenaming.py": {
+    "bytes": 2287,
+    "sha256": "a1359bfa0f924c0927852611cda061351de7bfb9510f24435e960ec8563e66fa"
+   },
+   "samples.pi0_50gev.reconstruction.directory/HighLevelReco/PFOSelector.py": {
+    "bytes": 11723,
+    "sha256": "644c4b82713a594eb3c6e51b72987113fbcf9d891288ea0ff01cf35f7825afa5"
+   },
+   "samples.pi0_50gev.reconstruction.directory/HighLevelReco/RecoMCTruthLink.py": {
+    "bytes": 3503,
+    "sha256": "13e8b924961c851a9679e10caa7738c8da38ff87adb0bf6be84dd9a14c416869"
+   },
+   "samples.pi0_50gev.reconstruction.directory/Overlay/Overlay.py": {
+    "bytes": 3294,
+    "sha256": "8eeb7d3597b99d3142070d5c0a68ac5f042940c92a613117c08b7ff1fc3bdb26"
+   },
+   "samples.pi0_50gev.reconstruction.directory/PandoraSettingsCLD/PandoraLikelihoodData9EBin.xml": {
+    "bytes": 80309,
+    "sha256": "8258ba08643acbb8528b6e20ff1ce7c701eb51f6cf39028212aac32336244d74"
+   },
+   "samples.pi0_50gev.reconstruction.directory/PandoraSettingsCLD/PandoraLikelihoodData9EBin_400nsCalTimeWindow.xml": {
+    "bytes": 81302,
+    "sha256": "1edcd6e4d29bd7d8ed9b6c3edbbb6913b569b69763f092f7c5ccfed4b2bacb60"
+   },
+   "samples.pi0_50gev.reconstruction.directory/PandoraSettingsCLD/PandoraSettingsDefault.xml": {
+    "bytes": 26583,
+    "sha256": "c26d345d41ae1b8f7348da194e1e6f0105ef29eec9b8c711b9cbb00c53c840ee"
+   },
+   "samples.pi0_50gev.reconstruction.directory/PandoraSettingsCLD/PandoraSettingsDefault_400nsCalTimeWindow.xml": {
+    "bytes": 26602,
+    "sha256": "5d5eaa349e60f45c75a4ea04ae30ad93fb8c20395f51d887392bda9bfb69cb6e"
+   },
+   "samples.pi0_50gev.reconstruction.directory/ParticleFlow/Pandora.py": {
+    "bytes": 7065,
+    "sha256": "10a5d60eaf0afc44d3b58dc3a7ea771be22322fbd099a0efa7ff531ba337a68b"
+   },
+   "samples.pi0_50gev.reconstruction.directory/Tracking/ConformalTracking.py": {
+    "bytes": 7708,
+    "sha256": "995d1379d62025cef02c9e599e40a1c375266014b96c9ed68edb16b71b5d6f52"
+   },
+   "samples.pi0_50gev.reconstruction.directory/Tracking/Refit.py": {
+    "bytes": 1784,
+    "sha256": "1fdccb48fe31f3a5f13dba64ddf3dcc16e2a938c6dff0baabc4028fa34d8701a"
+   },
+   "samples.pi0_50gev.reconstruction.directory/Tracking/TrackingDigi.py": {
+    "bytes": 6695,
+    "sha256": "7470a786ac0eea84ae4e00dfe55fc15fea54e328f625bf251d1c7bfb0ca37c6e"
+   },
+   "samples.pi0_50gev.reconstruction.directory/Tracking/TruthTracking.py": {
+    "bytes": 2108,
+    "sha256": "034f663d889996808f0522e2b6a28cf4e6383145a713834ae1ca1261293da9b4"
+   },
+   "samples.pi0_50gev.reconstruction.directory/cld_arc_steer.py": {
+    "bytes": 2711,
+    "sha256": "bb594b15bf4bbb7de4b42ddb5f6c1c38360470af9ba9f9e2df4c33a7cbf9a28d"
+   },
+   "samples.pi0_50gev.reconstruction.directory/cld_steer.py": {
+    "bytes": 9673,
+    "sha256": "9e4d55d9611808b7636219d60aeb941d03720742116c490d0e3dcd7ef3cf1a41"
+   },
+   "samples.pi0_50gev.reconstruction.directory/collections_rec_level.txt": {
+    "bytes": 5974,
+    "sha256": "edaa60443cb85578569682f7e81768cc6086cd98241379b56d3f21b7f6e7adb6"
+   },
+   "samples.pi0_50gev.reconstruction.directory/event_display.py": {
+    "bytes": 10942,
+    "sha256": "f03100c61a5d1782fede185e98465e20bf8571dca2694708420bd8819eec30da"
+   },
+   "samples.pi0_50gev.reconstruction.directory/py_utils.py": {
+    "bytes": 7198,
+    "sha256": "ebd51e192bb55f21acfce7f68a5c31f6d9c37cf6de1ed2b60826aa71b97a52e2"
+   }
+  },
+  "implementations": {
+   "pi0": {
+    "name": "pfo.pi0",
+    "version": "1",
+    "class": "PfoPi0",
+    "stage": "reconstruction",
+    "metrics": [
+     {
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "unit": "1"
+     },
+     {
+      "stage": "reconstruction",
+      "metric": "pi0.photons",
+      "unit": "1"
+     }
+    ],
+    "artifacts": null,
+    "roles": null,
+    "source": {
+     "bytes": 6305,
+     "sha256": "a90bf9d4144f96e537a75f7168468cd1a73810cd2d904c71a2753b69eefc64e9",
+     "helpers": {},
+     "executed": true,
+     "revision": {
+      "commit": "c77e0d244a3392734ba50d43e1c31b9312ccce8e",
+      "dirty": false
+     }
+    }
+   },
+   "readout": {
+    "name": "ecal.channels",
+    "version": "1",
+    "class": "EcalChannels",
+    "stage": null,
+    "metrics": [
+     {
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "unit": "1"
+     }
+    ],
+    "artifacts": null,
+    "roles": null,
+    "source": {
+     "bytes": 1472,
+     "sha256": "476e50804ba36cac54678d4ca35da141b2ff0864bf68a55afeb74f0332512687",
+     "helpers": {},
+     "executed": true,
+     "revision": {
+      "commit": "c77e0d244a3392734ba50d43e1c31b9312ccce8e",
+      "dirty": false
+     }
+    }
+   }
+  },
+  "geometry": {
+   "compact": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+   "fingerprint": "333bd96808bcd6c0509f4380e1b2e73c12db6f2c958b7253c3d6bf03e327bca4",
+   "targets": [
+    {
+     "parameter": "ecal_cell_size",
+     "target": "constants.ECal_cell_size",
+     "file": "FCCee/CLD/compact/CLD_o2_v09/ECalBarrel_o2_v01_03.xml",
+     "locator": "/lccdd/define/constant",
+     "attribute": "value",
+     "value": "5.1*mm"
+    }
+   ],
+   "externals": {
+    "${DD4hepINSTALL}/DDDetectors/compact/detector_types.xml": {
+     "sha256": "e54242c3ee38e06a6bd85c16d7a31105d6ee659b44c4e821408a5154bfa27bff",
+     "files": {}
+    }
+   }
+  },
+  "programs": {
+   "ddsim": {
+    "bytes": 707,
+    "sha256": "2e5baf2f6918f1b4cefc7805a43e86fafe380e663893db7a65223ea18399b96f",
+    "interpreter": {
+     "bytes": 19104,
+     "sha256": "152336c2e9b74b5a8955441bdce11d0af7268954471f8d89a6ac8c1f220bfbcc"
+    }
+   },
+   "k4run": {
+    "bytes": 10544,
+    "sha256": "212577abf7099059c6b3da74cf731c3fc284d7b0e6a945973f517ac72d1c636d",
+    "interpreter": {
+     "bytes": 19104,
+     "sha256": "152336c2e9b74b5a8955441bdce11d0af7268954471f8d89a6ac8c1f220bfbcc"
+    }
+   }
+  },
+  "software": {
+   "id": "8444e4d34e4d66f3fd62b987d8efd3d27864d214ca65049e0d1c0eca82b0dfaf",
+   "build": {
+    "kind": "lcg",
+    "release": "devkey-head",
+    "platform": "x86_64-el9-gcc16-opt",
+    "built": "Tue Dec  8 02:09:23 2026",
+    "digests": {
+     "setup": "dc9842a04ac6959d9cc15f096546de8d1d4ceda61819f64fbf0f3335de3573f4",
+     "LCG_externals": "40b2e3f23e07e443493227f905b207f7459029e04968db51f9c9c446e7337741",
+     "LCG_contrib": "c75c62e350730d6f460884821582e3504b8177b38bebb16ba397ad8774b0ffc6"
+    }
+   },
+   "system": {
+    "os": "rhel 9",
+    "glibc": "2.34",
+    "architecture": "x86_64"
+   }
+  },
+  "k4opt": {
+   "version": "0.1.0",
+   "sha256": "ee64e39ea893882c4c63f1773e57c203310f81a5f9172f46928e2b0c8fc09be0",
+   "git": {
+    "commit": "c77e0d244a3392734ba50d43e1c31b9312ccce8e",
+    "dirty": false
+   }
+  },
+  "scope": {
+   "level": 0,
+   "searched": [
+    "ecal_cell_size",
+    "ecal_mip_threshold"
+   ],
+   "fixed": {},
+   "replicate": 0,
+   "parent": null,
+   "path": []
+  },
+  "optimization": {
+   "fixed": {},
+   "objectives": [
+    {
+     "sample": "pi0_50gev",
+     "evaluator": "pi0",
+     "title": "π⁰ photons resolved",
+     "stage": "reconstruction",
+     "metric": "pi0.resolved",
+     "direction": "maximize"
+    },
+    {
+     "evaluator": "readout",
+     "title": "Readout channels",
+     "stage": "geometry",
+     "metric": "ecal_barrel.channels",
+     "direction": "minimize"
+    }
+   ],
+   "constraints": [],
+   "parameters": {
+    "ecal_cell_size": {
+     "values": [
+      2.5,
+      5.1,
+      7.5,
+      10.0
+     ]
+    },
+    "ecal_mip_threshold": {
+     "values": [
+      0.1,
+      0.5,
+      1.0
+     ]
+    }
+   },
+   "strategy": {
+    "name": "grid",
+    "inherited": false
+   }
+  },
+  "sources": [
+   {
+    "role": "study",
+    "name": "studies/cld-pi0-grid.yaml",
+    "bytes": 947,
+    "sha256": "4785a8fd4076206e952d9c5bbc054f3b0f0caee6e12f7d14c92269a631554367"
+   },
+   {
+    "role": "problem",
+    "name": "problems/cld-pi0.yaml",
+    "bytes": 1927,
+    "sha256": "def7f59ce845c71508c1278e82e7c4e8d60d5f67af28e4f73ece905b30e1b4e0"
+   },
+   {
+    "role": "problem",
+    "name": "parameters/cld/geometry.yaml",
+    "bytes": 554,
+    "sha256": "01c063d0f0aef4fb6a8ac772a2eaa6c846ee23f3751f5ee1c4112603ccd11385"
+   },
+   {
+    "role": "problem",
+    "name": "parameters/cld/pandora.yaml",
+    "bytes": 320,
+    "sha256": "89056d9dbb7163072f152cc8db35a2d4d162f840d53b7873fa69cdec34e7df15"
+   },
+   {
+    "role": "problem",
+    "name": "samples/pi0.yaml",
+    "bytes": 912,
+    "sha256": "806cae17a0241d620020e97da6d1eb42b65767a189f560e1ff62ee28e9686dc0"
+   }
+  ],
+  "strategy": {
+   "name": "grid",
+   "values": {
+    "ecal_cell_size": [
+     2.5,
+     5.1,
+     7.5,
+     10.0
+    ],
+    "ecal_mip_threshold": [
+     0.1,
+     0.5,
+     1.0
+    ]
+   },
+   "points": 12
+  }
+ },
+ "outcomes": {
+  "feasible": 12,
+  "infeasible": 0,
+  "invalid": 0,
+  "failed": 0,
+  "rejected": 0,
+  "malformed": 0,
+  "unscored": 0,
+  "error": 0,
+  "running": 0
+ },
+ "exhausted": true,
+ "pareto": [
+  3,
+  6,
+  9,
+  10,
+  11
+ ],
+ "trials": [
+  {
+   "number": 0,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 2.5,
+    "ecal_mip_threshold": 0.1
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.10625,
+      "unit": "1",
+      "uncertainty": 0.02443846559481447
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 382138303.8344166,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 527.9774161595851,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05974278971552849,
+     "peak_memory_bytes": {
+      "process": 54378496,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00017109885811805725,
+     "peak_memory_bytes": {
+      "process": 53809152,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 392.0804865490645,
+     "peak_memory_bytes": {
+      "process": 813809664,
+      "program": 3182043136
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 122.70023189485073,
+     "peak_memory_bytes": {
+      "process": 803434496,
+      "program": 1445281792
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 2.1729944441467524,
+     "peak_memory_bytes": {
+      "process": 1243512832,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.10625,
+       "unit": "1",
+       "uncertainty": 0.02443846559481447
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.10625,
+       "unit": "1",
+       "uncertainty": 0.02443846559481447
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00026929378509521484,
+     "peak_memory_bytes": {
+      "process": 54456320,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 382138303.8344166,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "f5de7bee-3b1f-4db0-ac63-56a78260993e",
+    "sha256": "b4599eac69d73ad41dfd0244ab5e697aec7f1b37a589af9804fbb9487824f8c0"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 1,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 2.5,
+    "ecal_mip_threshold": 0.5
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.13125,
+      "unit": "1",
+      "uncertainty": 0.026779255735286014
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 382138303.8344166,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 528.6334774680436,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05868048034608364,
+     "peak_memory_bytes": {
+      "process": 54480896,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00014108046889305115,
+     "peak_memory_bytes": {
+      "process": 53813248,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 99.63191290572286,
+     "peak_memory_bytes": {
+      "process": 789860352,
+      "program": 1437212672
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.8585246987640858,
+     "peak_memory_bytes": {
+      "process": 1300414464,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.13125,
+       "unit": "1",
+       "uncertainty": 0.026779255735286014
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.13125,
+       "unit": "1",
+       "uncertainty": 0.026779255735286014
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00019815191626548767,
+     "peak_memory_bytes": {
+      "process": 53829632,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 382138303.8344166,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "81ca0441-8733-4787-93b2-0cfee8c11f80",
+    "sha256": "f9e15a40f6c300b043bfe7966847a643da972b050f420473435568f61a5332a6"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 2,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 2.5,
+    "ecal_mip_threshold": 1.0
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.4875,
+      "unit": "1",
+      "uncertainty": 0.039640185918113975
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 382138303.8344166,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 528.062100617215,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05805802159011364,
+     "peak_memory_bytes": {
+      "process": 54415360,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00016036257147789001,
+     "peak_memory_bytes": {
+      "process": 54489088,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 62.92765141092241,
+     "peak_memory_bytes": {
+      "process": 790835200,
+      "program": 1437347840
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.8169289510697126,
+     "peak_memory_bytes": {
+      "process": 1326886912,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.4875,
+       "unit": "1",
+       "uncertainty": 0.039640185918113975
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.49375,
+       "unit": "1",
+       "uncertainty": 0.03964948130713097
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00011518970131874084,
+     "peak_memory_bytes": {
+      "process": 53833728,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 382138303.8344166,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "43574d1c-5d64-4275-afd3-a61f41a56a1e",
+    "sha256": "ef10c27c3f0e3ae0b3e54d37b644fc6e81c857101da627ad5340b4ba1237fba2"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 3,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 5.1,
+    "ecal_mip_threshold": 0.1
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.5875,
+      "unit": "1",
+      "uncertainty": 0.0390406778668338
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 91824851.94021931,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 466.8409162517637,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.057614900171756744,
+     "peak_memory_bytes": {
+      "process": 54243328,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00020392052829265594,
+     "peak_memory_bytes": {
+      "process": 54489088,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 388.7919949647039,
+     "peak_memory_bytes": {
+      "process": 812314624,
+      "program": 3191648256
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 61.65968927927315,
+     "peak_memory_bytes": {
+      "process": 802852864,
+      "program": 1437863936
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 2.009843535721302,
+     "peak_memory_bytes": {
+      "process": 1248710656,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.5875,
+       "unit": "1",
+       "uncertainty": 0.0390406778668338
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.5875,
+       "unit": "1",
+       "uncertainty": 0.0390406778668338
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00020229071378707886,
+     "peak_memory_bytes": {
+      "process": 56819712,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 91824851.94021931,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "f893b14b-092f-4207-8a02-491a51b9602b",
+    "sha256": "2ad18b099c9492ea5c467fb8158161e0f9ab34d3c89fceb98d16b7fab8098a2e"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": true
+  },
+  {
+   "number": 4,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 5.1,
+    "ecal_mip_threshold": 0.5
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.53125,
+      "unit": "1",
+      "uncertainty": 0.039575057062617526
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 91824851.94021931,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 467.4791151005775,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05680884048342705,
+     "peak_memory_bytes": {
+      "process": 56750080,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00010690093040466309,
+     "peak_memory_bytes": {
+      "process": 53833728,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 55.330793695524335,
+     "peak_memory_bytes": {
+      "process": 790024192,
+      "program": 1424490496
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.7516410630196333,
+     "peak_memory_bytes": {
+      "process": 1292640256,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.53125,
+       "unit": "1",
+       "uncertainty": 0.039575057062617526
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.53125,
+       "unit": "1",
+       "uncertainty": 0.039575057062617526
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0002486817538738251,
+     "peak_memory_bytes": {
+      "process": 56754176,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 91824851.94021931,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "2e1aa88c-bf18-48d6-947d-dbbc81ae0368",
+    "sha256": "ab35b594c068afdb696f34685ed3527e61dcc6c159d6ac42df945fbedf9d78cc"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 5,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 5.1,
+    "ecal_mip_threshold": 1.0
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.40625,
+      "unit": "1",
+      "uncertainty": 0.03894932504400619
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 91824851.94021931,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 467.1842593513429,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05751116760075092,
+     "peak_memory_bytes": {
+      "process": 56811520,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00014050118625164032,
+     "peak_memory_bytes": {
+      "process": 53833728,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 44.453510416671634,
+     "peak_memory_bytes": {
+      "process": 791252992,
+      "program": 1571041280
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 2.031869176775217,
+     "peak_memory_bytes": {
+      "process": 1426657280,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.40625,
+       "unit": "1",
+       "uncertainty": 0.03894932504400619
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.40625,
+       "unit": "1",
+       "uncertainty": 0.03894932504400619
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00021919980645179749,
+     "peak_memory_bytes": {
+      "process": 54255616,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 91824851.94021931,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "d4c82252-77ab-416b-8041-bb47bcb17672",
+    "sha256": "5b88b4283df67427441f04d359edb874f2c8b64a5d0801ec49efb1772f8a7003"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 6,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 7.5,
+    "ecal_mip_threshold": 0.1
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.06875,
+      "unit": "1",
+      "uncertainty": 0.020066467774145443
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 42459811.53715741,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 454.49926694482565,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05791940167546272,
+     "peak_memory_bytes": {
+      "process": 54411264,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00017457269132137299,
+     "peak_memory_bytes": {
+      "process": 53813248,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 388.43746574409306,
+     "peak_memory_bytes": {
+      "process": 813903872,
+      "program": 3183673344
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 43.55854756385088,
+     "peak_memory_bytes": {
+      "process": 802480128,
+      "program": 1427542016
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 1.9855163116008043,
+     "peak_memory_bytes": {
+      "process": 1211887616,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.06875,
+       "unit": "1",
+       "uncertainty": 0.020066467774145443
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.06875,
+       "unit": "1",
+       "uncertainty": 0.020066467774145443
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 9.129196405410767e-05,
+     "peak_memory_bytes": {
+      "process": 56758272,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 42459811.53715741,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "93d524c8-81f0-4435-a35a-6469d75e2dc2",
+    "sha256": "d3b696e167811ab7aa6c73b92ea22a96418b56e30f6f446dfa5891b30695fedf"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": true
+  },
+  {
+   "number": 7,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 7.5,
+    "ecal_mip_threshold": 0.5
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.0625,
+      "unit": "1",
+      "uncertainty": 0.019196722401060975
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 42459811.53715741,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 454.61345628648996,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.05801214277744293,
+     "peak_memory_bytes": {
+      "process": 54394880,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0002225823700428009,
+     "peak_memory_bytes": {
+      "process": 54263808,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 43.46231158450246,
+     "peak_memory_bytes": {
+      "process": 790401024,
+      "program": 1578557440
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 1.9804417751729488,
+     "peak_memory_bytes": {
+      "process": 1384718336,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.0625,
+       "unit": "1",
+       "uncertainty": 0.019196722401060975
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.0625,
+       "unit": "1",
+       "uncertainty": 0.019196722401060975
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 8.678063750267029e-05,
+     "peak_memory_bytes": {
+      "process": 56770560,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 42459811.53715741,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "b609c470-c59e-41de-b4a2-e58a0b540877",
+    "sha256": "d2fc1ffdaa457e4eacc3763a584c3d2d27e6097db887ccec7588e68615a641cc"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 8,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 7.5,
+    "ecal_mip_threshold": 1.0
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.025,
+      "unit": "1",
+      "uncertainty": 0.012381513913591215
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 42459811.53715741,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 454.56432211212814,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.06360434554517269,
+     "peak_memory_bytes": {
+      "process": 56741888,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00013226084411144257,
+     "peak_memory_bytes": {
+      "process": 56762368,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 39.40880832448602,
+     "peak_memory_bytes": {
+      "process": 789188608,
+      "program": 1606811648
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 1.9788694474846125,
+     "peak_memory_bytes": {
+      "process": 1389260800,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.025,
+       "unit": "1",
+       "uncertainty": 0.012381513913591215
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.025,
+       "unit": "1",
+       "uncertainty": 0.012381513913591215
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 9.428896009922028e-05,
+     "peak_memory_bytes": {
+      "process": 56721408,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 42459811.53715741,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "c66d56e0-db1b-417c-b410-d551115d71c5",
+    "sha256": "e24ba2c5781fe58d8c2df58513cfd9f723d17dc449d0418aec2d352ac3b43320"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": false
+  },
+  {
+   "number": 9,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 10.0,
+    "ecal_mip_threshold": 0.1
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.0,
+      "unit": "1",
+      "uncertainty": 0.0
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 23883643.98965104,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 439.5721064824611,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0607466995716095,
+     "peak_memory_bytes": {
+      "process": 56717312,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00013476982712745667,
+     "peak_memory_bytes": {
+      "process": 56766464,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 388.35540841147304,
+     "peak_memory_bytes": {
+      "process": 814116864,
+      "program": 3193069568
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 37.124767972156405,
+     "peak_memory_bytes": {
+      "process": 800047104,
+      "program": 1579986944
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 1.9943352155387402,
+     "peak_memory_bytes": {
+      "process": 1211478016,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.0,
+       "unit": "1",
+       "uncertainty": 0.0
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.0,
+       "unit": "1",
+       "uncertainty": 0.0
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0002193208783864975,
+     "peak_memory_bytes": {
+      "process": 54472704,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 23883643.98965104,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "34554385-6f6d-4254-b5d8-81f3781e1a65",
+    "sha256": "96e780ad4a180d6ffe11de8b12a2d8ad95cc2e04a60eac9e83ce07cc1233c0e7"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": true
+  },
+  {
+   "number": 10,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 10.0,
+    "ecal_mip_threshold": 0.5
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.0,
+      "unit": "1",
+      "uncertainty": 0.0
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 23883643.98965104,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 454.7744349092245,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0584611389786005,
+     "peak_memory_bytes": {
+      "process": 54460416,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 9.941123425960541e-05,
+     "peak_memory_bytes": {
+      "process": 56766464,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 39.04033230431378,
+     "peak_memory_bytes": {
+      "process": 788742144,
+      "program": 1604714496
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 1.971998980268836,
+     "peak_memory_bytes": {
+      "process": 1391026176,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.0,
+       "unit": "1",
+       "uncertainty": 0.0
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.0,
+       "unit": "1",
+       "uncertainty": 0.0
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0002116318792104721,
+     "peak_memory_bytes": {
+      "process": 54472704,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 23883643.98965104,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "de820ba1-42f7-4658-b44d-1d3a87d0bab2",
+    "sha256": "4635a02212558842c9825989da60c7633a1a137214aa8086d588e2edcb30ce97"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": true
+  },
+  {
+   "number": 11,
+   "status": "valid",
+   "outcome": "feasible",
+   "recovered": false,
+   "candidate": {
+    "ecal_cell_size": 10.0,
+    "ecal_mip_threshold": 1.0
+   },
+   "assessment": {
+    "feasible": true,
+    "objectives": [
+     {
+      "evaluator": "pi0",
+      "sample": "pi0_50gev",
+      "stage": "reconstruction",
+      "metric": "pi0.resolved",
+      "direction": "maximize",
+      "value": 0.0,
+      "unit": "1",
+      "uncertainty": 0.0
+     },
+     {
+      "evaluator": "readout",
+      "sample": null,
+      "stage": "geometry",
+      "metric": "ecal_barrel.channels",
+      "direction": "minimize",
+      "value": 23883643.98965104,
+      "unit": "1",
+      "uncertainty": null
+     }
+    ],
+    "limits": []
+   },
+   "elapsed_seconds": 455.0244502816349,
+   "message": null,
+   "tasks": {
+    "geometry": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.06056017614901066,
+     "peak_memory_bytes": {
+      "process": 54411264,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/generation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00020252913236618042,
+     "peak_memory_bytes": {
+      "process": 53723136,
+      "program": null
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/simulation": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.0,
+     "peak_memory_bytes": null,
+     "reused": true,
+     "measurements": []
+    },
+    "pi0_50gev/reconstruction": {
+     "status": "done",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 37.958035131916404,
+     "peak_memory_bytes": {
+      "process": 781107200,
+      "program": 1611501568
+     },
+     "reused": false,
+     "measurements": []
+    },
+    "pi0_50gev/pi0": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 2.0216311775147915,
+     "peak_memory_bytes": {
+      "process": 1384222720,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.resolved",
+       "value": 0.0,
+       "unit": "1",
+       "uncertainty": 0.0
+      },
+      {
+       "stage": "reconstruction",
+       "metric": "pi0.photons",
+       "value": 1.0,
+       "unit": "1",
+       "uncertainty": 0.0
+      }
+     ]
+    },
+    "readout": {
+     "status": "valid",
+     "required": true,
+     "message": null,
+     "elapsed_seconds": 0.00010265223681926727,
+     "peak_memory_bytes": {
+      "process": 56778752,
+      "program": null
+     },
+     "reused": false,
+     "measurements": [
+      {
+       "stage": "geometry",
+       "metric": "ecal_barrel.channels",
+       "value": 23883643.98965104,
+       "unit": "1",
+       "uncertainty": null
+      }
+     ]
+    }
+   },
+   "record": {
+    "id": "3db1deec-378e-4e4e-bb22-839692adaab0",
+    "sha256": "beca0bb901c4ef017eb307dc6d5bba617d8f51c1fa868b8027c021a5a4eb5756"
+   },
+   "selected": null,
+   "inner": null,
+   "pareto": true
+  }
+ ]
+}

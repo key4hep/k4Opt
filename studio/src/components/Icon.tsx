@@ -11,6 +11,8 @@ const PATHS = {
   close: "M4 4l8 8M12 4l-8 8",
   copy: "M5.5 5.5h7v7h-7ZM10.5 5.5v-2h-7v7h2",
   done: "M3 8.5 6.5 12 13 4.5",
+  scatter: "M2.5 2v11.5H14M6 10.2h.01M8.2 6.5h.01M11 8.2h.01M12 4.2h.01",
+  parallel: "M3 2.5v11M8 2.5v11M13 2.5v11M3 5l5 5 5-6M3 11l5-5 5 5",
   add: "M8 3.5v9M3.5 8h9",
   up: "M4 10l4-4 4 4",
   down: "M4 6l4 4 4-4",

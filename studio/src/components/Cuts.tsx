@@ -1,8 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { Quantity } from "../figure/draw";
 import { type Cut, cutText, EVERYTHING, type Filter, parsed, unitsOf, withCut } from "../filter";
 import { count, exact, type Scalar } from "../results/format";
 import type { Trial } from "../results/read";
+import { useMenu } from "../useMenu";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -11,14 +12,15 @@ interface Props {
   filter: Filter;
   /** The numbers of the trials it keeps; `null` for all. */
   matching: ReadonlySet<number> | null;
+  /** How the figure makes a cut itself, said until there is one. */
+  cue: string | null;
   onChange: (filter: Filter) => void;
 }
 
 /** How many trials the reader keeps, by which cuts, and how to make, change and undo one. */
-export function Cuts({ quantities, trials, filter, matching, onChange }: Props) {
+export function Cuts({ quantities, trials, filter, matching, cue, onChange }: Props) {
   const list = useRef<HTMLUListElement>(null);
-  const editor = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLElement>(null);
+  const { panel: editor, open } = useMenu();
   const [editing, setEditing] = useState({ key: "", time: 0 });
   const [folded, setFolded] = useState(0);
   const [isWhole, setWhole] = useState(false);
@@ -69,39 +71,10 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
     return () => resized.disconnect();
   }, [filter.cuts]);
 
-  // below what opened it, or above, or where the window has room
-  const place = useCallback(() => {
-    const box = opener.current?.getBoundingClientRect();
-    const panel = editor.current;
-    if (!box || !panel) return;
-    const { width, height } = panel.getBoundingClientRect();
-    const lowest = window.innerHeight - height - 12;
-    const above = box.top - height - 6;
-    const top = box.bottom + 6 <= lowest ? box.bottom + 6 : above >= 12 ? above : lowest;
-    panel.style.top = `${Math.max(12, top)}px`;
-    panel.style.left = `${Math.max(12, Math.min(box.left, window.innerWidth - width - 12))}px`;
-  }, []);
   const edit = (key: string, from: HTMLElement) => {
-    const panel = editor.current;
-    if (!panel) return;
     setEditing(({ time }) => ({ key, time: time + 1 })); // its fields start from the cut there is
-    opener.current = from;
-    panel.showPopover();
-    place();
+    open(from);
   };
-
-  // and again once another quantity has made it longer
-  useEffect(() => {
-    const panel = editor.current;
-    if (!panel) return;
-    const resized = new ResizeObserver(place);
-    resized.observe(panel, { box: "border-box" });
-    window.addEventListener("resize", place);
-    return () => {
-      resized.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [place]);
   return (
     <div className="cuts" data-whole={isWhole}>
       <p aria-live="polite">
@@ -156,6 +129,7 @@ export function Cuts({ quantities, trials, filter, matching, onChange }: Props) 
         <Icon name="add" />
         Cut
       </button>
+      {cue !== null && cuts.length === 0 && <span className="cue">{cue}</span>}
       {matching !== null && (
         <>
           <button

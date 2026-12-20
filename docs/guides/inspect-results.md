@@ -51,6 +51,25 @@ values with their uncertainties, its constraints, timing and provenance.
 **Published studies.** Choose one by its name. The titles of the axes choose what is drawn. The address
 names the study and the selected trial: copy it to show them to someone else.
 
+**Scatter and parallel coordinates.** The tabs above the figure choose between two views of the same trials.
+*Scatter* compares two quantities. *Parallel coordinates* shows many at once: each trial is a line, which
+crosses an axis for every parameter and objective at the value it has there. A study has this view if it has at
+least three of them.
+
+- The lines are colored by the first objective: the strongest is the highest value of one to maximize, the
+  lowest of one to minimize. That says nothing of the other objectives, nor of uncertainties: the trade-off
+  between objectives is the Pareto front, which has the wider lines. **Color** chooses another quantity, or the
+  outcome.
+- Drag along an axis to keep a range of it, or click the choices of a categorical parameter. The lines that
+  remain show which values of the other parameters go with it. Move the range or its ends, or click beside it to
+  take it away.
+- **Axes** chooses what the lines cross. The objectives and the first parameters are there from the start.
+- A trial without a result has a line through its parameters that stops before the objectives. With one
+  parameter, it is an open mark on the axis.
+- Point at a line to read its trial, and click it to select the trial.
+
+Lines that run together show that trials have values in common, not that one causes the other.
+
 **Which trials match.** **+ Cut** keeps the trials with a value in a range, or with some of the choices of a
 parameter: every design with at least half of the photons resolved and no more than 150 M channels, say. Write
 a number as `150000000`, `1.5e8` or, where it has no unit, `150 M`. The key above the figure leaves out the
