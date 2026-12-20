@@ -145,6 +145,14 @@ export function readMap(value: unknown, study: Fields): MapData {
           throw new ReadError(`${node.id} chooses ${name}, which the problem does not declare`);
   }
 
+  // a map holds every parameter of the problem, and the geometry built at every level
+  for (const name of Object.keys(parameters))
+    if (nodes.get(`parameter:${name}`)?.kind !== "parameter")
+      throw new ReadError(`it holds no node of the parameter ${name}`);
+  for (const { level } of levels)
+    if (![...nodes.values()].some((n) => n.kind === "geometry" && n.level === level))
+      throw new ReadError(`it holds no geometry at level ${level}`);
+
   const edges = rawEdges.map((entry) => readEdge(entry, nodes, parameters));
   if (hasCycle(nodes, edges)) throw new ReadError("its edges go round in a circle");
   const alike = list(held.alike, "its alike samples").map((group) =>

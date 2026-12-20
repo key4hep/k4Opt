@@ -189,6 +189,24 @@ describe("a map that does not hold together is refused, and the results still op
       /Studio draws up to 2000/,
     ],
     [
+      "has no nodes or edges at all",
+      (d) => {
+        d.map.nodes = [];
+        d.map.edges = [];
+      },
+      /holds no node of the parameter radius/,
+    ],
+    [
+      "has no geometry at a level",
+      (d) => {
+        d.map.nodes = d.map.nodes.filter((n: Any) => n.id !== "1/geometry");
+        d.map.edges = d.map.edges.filter(
+          (e: Any) => e.source !== "1/geometry" && e.target !== "1/geometry",
+        );
+      },
+      /holds no geometry at level 1/,
+    ],
+    [
       "sets something by a parameter the problem does not declare",
       (d) => {
         d.map.edges.find((e: Any) => e.kind === "sets").parameter = "width";
@@ -773,5 +791,15 @@ describe("an evaluator that combines others", () => {
       .passes.at(-1)
       ?.evaluators.find((e) => e.key === "0/combined");
     expect([combined?.gathers, combined?.roles]).toEqual([2, ["raw", "summary"]]);
+  });
+});
+
+describe("a range of values close together", () => {
+  it("places the values tried along it by its exact ends, however it reads", () => {
+    const data: Any = structuredClone(quickstart);
+    data.study.optimization.parameters.ecal_cell_size = { range: [5.000001, 5.000002] };
+    const [param] = modelOf(data).outer;
+    expect(param?.range).toEqual(["5", "5"]);
+    expect(param?.bounds).toEqual([5.000001, 5.000002]);
   });
 });

@@ -21,6 +21,8 @@ export interface Param {
   /** The same values as the definition holds them: numbers, names or true and false. */
   domain: unknown[] | null;
   range: [string, string] | null;
+  /** The ends of that range as they are, to place values along it: `range` is rounded to read. */
+  bounds: [number, number] | null;
   /** Its value, where it is fixed. */
   fixed: string | null;
   /** What it sets: constants of the geometry, options of stages and evaluators. */
@@ -304,6 +306,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
         values: domain?.values === undefined ? null : list(domain.values, name).map(number),
         domain: domain?.values === undefined ? null : list(domain.values, name),
         range: range === null ? null : [number(range[0]), number(range[1])],
+        bounds: range === null ? null : [Number(range[0]), Number(range[1])],
         fixed: Object.hasOwn(fixed, name) ? number(fixed[name]) : null,
         sets: [
           ...new Set(

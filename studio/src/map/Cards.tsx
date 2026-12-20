@@ -152,7 +152,7 @@ function Track({ param }: { param: Param }) {
         })
       : [];
   if (param.range) {
-    const [low, high] = param.range.map(Number) as [number, number];
+    const [low, high] = param.bounds ?? (param.range.map(Number) as [number, number]);
     return (
       <div className="track">
         <div className="rail">
