@@ -49,7 +49,7 @@ describe("the map of a nested study", () => {
     expect(model.passes.map((p) => [p.level, p.index, p.title])).toEqual([
       [2, 1, "Optimize the cluster size"],
       [1, 2, "Optimize the hit threshold"],
-      [0, 3, "Evaluate on independent events"],
+      [0, 3, "Optimize the barrel radius"],
     ]);
     const [deepest, middle, top] = model.passes;
     expect(deepest?.ends.map((e) => [e.kind, e.title, e.isUp])).toEqual([
@@ -58,6 +58,7 @@ describe("the map of a nested study", () => {
     expect(middle?.values.map((v) => [v.param.name, v.isChosen])).toEqual([["size", true]]);
     expect(top?.ends.map((e) => e.kind).sort()).toEqual(["constraint", "objective", "objective"]);
     expect(middle?.why).toBe("2 settings for each barrel radius, each with its best cluster size");
+    expect(top?.why).toBe("3 settings, each with its best hit threshold and cluster size");
   });
 
   it("says how often each stage runs anew, as the map plans it", () => {
