@@ -1,8 +1,8 @@
 # The cell sizes of problems/cld-pi0.yaml, each compared at its best Pandora threshold: CLD's
 # threshold was tuned for its 5.1 mm cells, and with one threshold for all the comparison favors
 # the cells it suits. So this study is nested: for each cell size, the inner level tunes the
-# threshold, and the cell sizes are compared each at its best, measured again on events the
-# tuning never saw.
+# threshold, and the cell sizes are compared each at its best, evaluated on independent
+# events (same samples, new random seed).
 #
 # Each level has a strategy of its own: Optuna proposes the cell sizes, whose every simulation is
 # expensive, and a grid tries every threshold for each of them, each a reconstruction of the same

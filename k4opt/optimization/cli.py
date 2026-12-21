@@ -127,9 +127,9 @@ def _register_evaluate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         default=0,
         metavar="N",
         help=(
-            "evaluate the candidate on other events: every stage's seed another of its stream, "
-            "derived from the study's seed and N, the same on every machine (default 0: the "
-            "study's own); for samples that make their events from random numbers, without "
+            "evaluate the candidate on independent events: every stage's seed another of its "
+            "stream, derived from the study's seed and N, the same on every machine (default 0: "
+            "the study's own); for samples that make their events from random numbers, without "
             "--input"
         ),
     )

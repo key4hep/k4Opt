@@ -115,7 +115,7 @@ below the name of the study.
   *Parallel coordinates* stays.
 - *best, used for trial 3* marks the settings that were chosen. Looking at others changes nothing of the result.
 - The best settings are measured twice: when they were chosen among the others, and again for the trial that
-  uses them, on new events. The two values can differ, and the first tends to look better than it is
+  uses them, on independent events. The two values can differ, and the first tends to look better than it is
   ([why](nested-optimization.md#why-the-best-is-evaluated-again)). Studio shows both and says which is which.
 - Settings can also be chosen by something the trials themselves are not compared by, such as the efficiency of
   the reconstruction in a study of costs. Studio then says by what, and there is nothing to compare it with.

@@ -332,12 +332,12 @@ describe("a nested study", () => {
     [
       "selected, not yet evaluated",
       { ...unrecorded, outcome: "running" },
-      "2 settings tried. The best (trial 0 of them) is used here. It is still to be measured again.",
+      "2 settings tried. The best (trial 0 of them) is used here. It is still to be evaluated on independent events.",
     ],
     [
       "selected and evaluated again",
       {},
-      "2 settings tried. The best (trial 0 of them) is used here. It was then measured again, so the result above can differ from the one it was chosen by.",
+      "2 settings tried. The best (trial 0 of them) is used here. It was then evaluated on independent events, so the result above can differ from the one it was chosen by.",
     ],
     [
       "stopped by an error before a selection",
@@ -351,9 +351,11 @@ describe("a nested study", () => {
     ],
   ])("says how far a trial got: %s", (_, change, words) => expect(told(change)).toBe(words));
 
-  it("says that measuring the selected values again failed", () => {
+  it("says that evaluating the selected values on independent events failed", () => {
     const results = readResults(nested()); // trial 3 is the failed one
-    expect(tuning(results, results.trials[3] as Trial)).toMatch(/again ended as failed\.$/);
+    expect(tuning(results, results.trials[3] as Trial)).toMatch(
+      /on independent events ended as failed\.$/,
+    );
   });
 
   it("says nothing of it where there is no level below", () => {

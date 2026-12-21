@@ -203,7 +203,10 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       ],
       ["At a tie", "the setting tried first"],
       ["If none is valid", "nothing is chosen, and the trial stays unscored"],
-      ["Then", "the chosen setting is measured again, on other events"],
+      [
+        "Then",
+        "the best setting is evaluated on statistically independent events (same samples, new random seed), so that the result does not profit from the fluctuations it was chosen on",
+      ],
     );
   if (end?.kind === "objective")
     rows.push(

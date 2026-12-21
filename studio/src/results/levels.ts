@@ -125,12 +125,13 @@ export function tuning(results: Results, trial: Trial): string | null {
   const chosen = `${tried}. The best (trial ${trial.selected[1]} of them) is used here.`;
   if (trial.record === null)
     return trial.outcome === "running"
-      ? `${chosen} It is still to be measured again.`
-      : `${chosen} It was not measured again.`;
-  if (trial.objectives.size === 0) return `${chosen} Measuring it again ended as ${trial.outcome}.`;
+      ? `${chosen} It is still to be evaluated on independent events.`
+      : `${chosen} It was not evaluated on independent events.`;
+  if (trial.objectives.size === 0)
+    return `${chosen} Evaluating it on independent events ended as ${trial.outcome}.`;
   const criterion = ownCriterion(results, trial.inner);
   return criterion === null
-    ? `${chosen} It was then measured again, so the result above can differ from the one it was chosen by.`
+    ? `${chosen} It was then evaluated on independent events, so the result above can differ from the one it was chosen by.`
     : `${chosen} It was chosen by ${criterion}, which is not an objective of this trial. The objectives above were measured afterwards.`;
 }
 
@@ -151,12 +152,12 @@ export function roleOf({ results, above }: Level, trial: Trial): string | null {
   const chosen = `Chosen as the best settings for ${name}, and used there.`;
   if (tuned.record === null)
     return tuned.outcome === "running"
-      ? `${chosen} They are still to be measured again.`
-      : `${chosen} They were not measured again.`;
+      ? `${chosen} They are still to be evaluated on independent events.`
+      : `${chosen} They were not evaluated on independent events.`;
   if (tuned.objectives.size === 0)
-    return `${chosen} Measuring them again ended as ${tuned.outcome}.`;
+    return `${chosen} Evaluating them on independent events ended as ${tuned.outcome}.`;
   const criterion = ownCriterion(above.level.results, results);
   return criterion === null
-    ? `${chosen} They were measured again there, so the two measurements can differ.`
+    ? `${chosen} They were evaluated on independent events there, so the two results can differ.`
     : `${chosen} They were chosen by ${criterion}, which is not an objective of ${name}: its own objectives were measured afterwards.`;
 }
