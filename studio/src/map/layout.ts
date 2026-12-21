@@ -83,6 +83,16 @@ export interface Deck {
   y: number;
   w: number;
   h: number;
+  /** What its height is made of. */
+  stack: Stack;
+}
+
+/** The heights a map is made of: of each open pass, by level, what runs and what stands beside it,
+ * the higher of which counts; of all the passes; and of what stands left of them. */
+interface Stack {
+  open: ReadonlyMap<number, { runs: number; beside: number }>;
+  passes: number;
+  left: number;
 }
 
 /** Where wires attach to a card, or to a part of one. */
@@ -286,6 +296,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
   });
   const gates = new Map<number, Spot>();
   const takes: { value: Value; at: Spot }[] = [];
+  const open = new Map<number, { runs: number; beside: number }>();
   // the loops all open above the deepest pass, and each closes after the pass of its own level
   const loops = new Map(
     inner.map((loop, i) => {
@@ -413,7 +424,9 @@ export function layDeck(model: Model, folds: Folds): Deck {
     const combined = pass.evaluators.filter((e) => e.gathers > 0);
     const runH = pipes.reduce((h, { g }) => h + g.h + 14, -14) + loose.length * 66;
     const endsH = pass.ends.reduce((h, end) => h + heightOf.end(model, end) + 14, -14);
-    const bodyH = Math.max(runH, endsH - lead, combined.length * 102 - 14 - lead);
+    const besideH = Math.max(endsH, combined.length * 102 - 14) - lead;
+    const bodyH = Math.max(runH, besideH);
+    open.set(level, { runs: runH, beside: besideH });
     let ry = top + (bodyH - runH) / 2;
 
     for (const { strip, g } of pipes) {
@@ -783,6 +796,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     y: outermost ? 42 - LOOP.top : 0,
     w: outermost ? right + 22 : right,
     h: outermost ? total + LOOP.low : total,
+    stack: { open, passes, left: Math.max(gh, column) },
     heads: [
       ...(beside.length > 0 ? [{ text: "Vary", x: xVary }] : []),
       { text: "Build", x: xBuild },
@@ -820,32 +834,54 @@ export function idsOfBox(box: Box): string[] {
   }
 }
 
+/** The least a map is drawn at with nothing folded: below, its names are too small to read. */
+const LEAST = 0.72;
+
 /** The folds a study starts with: none, unless its names would then be too small to read on a
- * frame of `w` × `h`. */
+ * frame of `w` × `h`. The map is laid out a few times at most, however many samples it has. */
 export function firstFolds(model: Model, w: number, h: number): Folds {
-  const fits = (folds: Folds) => {
-    const deck = layDeck(model, folds);
-    return Math.min((w - 60) / (deck.w - deck.x), (h - 150) / (deck.h - deck.y)) >= 0.72;
-  };
-  if (fits(NO_FOLDS)) return NO_FOLDS;
-  /** `folds` without the pipelines there is room to open, those of the last pass first: beside
-   * what decides, one often takes no more of the map open than folded. */
-  const opened = (folds: Folds): Folds => {
-    let open = folds;
-    for (const key of [...folds.pipes].reverse()) {
-      const next = { ...open, pipes: new Set([...open.pipes].filter((k) => k !== key)) };
-      if (fits(next) || layDeck(model, next).h <= layDeck(model, open).h) open = next;
-    }
-    return open;
-  };
+  const fits = (deck: Deck) =>
+    Math.min((w - 60) / (deck.w - deck.x), (h - 150) / (deck.h - deck.y)) >= LEAST;
+  if (fits(layDeck(model, NO_FOLDS))) return NO_FOLDS;
   const pipes = {
     ...NO_FOLDS,
     pipes: new Set(model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key))),
   };
-  if (model.passes.length === 1 || fits(pipes)) return opened(pipes);
+  const deck = layDeck(model, pipes);
+  if (model.passes.length === 1 || fits(deck)) return opened(model, pipes, deck, w, h);
   const folded = {
     ...pipes,
     passes: new Set(model.passes.filter((pass) => pass.level > 0).map((pass) => pass.level)),
   };
-  return opened(folded);
+  return opened(model, folded, layDeck(model, folded), w, h);
+}
+
+/** `folds`, which `deck` is laid out with, without the pipelines there is room to open on a frame of
+ * `w` × `h`, those of the last pass first. Beside what decides, one often makes the map no higher
+ * open than folded. */
+function opened(model: Model, folds: Folds, deck: Deck, w: number, h: number): Folds {
+  const { stack } = deck;
+  const heightOfAll = (passes: number) => Math.max(passes, stack.left);
+  // how high all of it may get: as it is, or as high as still fits the frame
+  const isWide = (w - 60) / (deck.w - deck.x) >= LEAST;
+  const around = deck.h - deck.y - heightOfAll(stack.passes);
+  const most = Math.max(heightOfAll(stack.passes), isWide ? (h - 150) / LEAST - around : 0);
+  const names = stageNamesOf(model);
+  const pipeW = runWidth(model);
+  const pipes = new Set(folds.pipes);
+  let passes = stack.passes;
+  for (const pass of [...model.passes].reverse()) {
+    const own = stack.open.get(pass.level);
+    let runs = own?.runs ?? 0;
+    for (const strip of [...pass.strips].reverse()) {
+      const more = pipeOf(strip, names, NO_FOLDS, pipeW).h - pipeOf(strip, names, folds, pipeW).h;
+      // within a folded pass, it is not drawn
+      const taller = own ? Math.max(runs + more, own.beside) - Math.max(runs, own.beside) : 0;
+      if (heightOfAll(passes + taller) > most) continue;
+      pipes.delete(strip.key);
+      runs += more;
+      passes += taller;
+    }
+  }
+  return { ...folds, pipes };
 }

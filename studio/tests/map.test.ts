@@ -65,7 +65,7 @@ describe("the map of a nested study", () => {
   it("says what it is for, and what it repeats for each candidate", () => {
     expect(model.goal).toEqual({
       ask: "Find the barrel radius with the best trade-off between cells hit (low) and cost (low), keeping cells hit ≤ 60",
-      how: "3 values are compared, each with its best hit threshold and cluster size.",
+      how: "Try 3 values, and for each, search for the best hit threshold and cluster size.",
     });
     expect(model.loops.map((l) => [l.level, l.title, l.why])).toEqual([
       [0, "For each barrel radius", "3 values"],
@@ -155,11 +155,11 @@ describe("what a study is for", () => {
     const judged = "with the best trade-off between angular residual (low) and fired cells (low)";
     expect(goalOf(() => {})).toEqual({
       ask: `Find the ECAL cell size ${judged}`,
-      how: "2 values are compared.",
+      how: "Try 2 values.",
     });
     expect(goalOf((data) => add(data, "gap", "Gap"))).toEqual({
       ask: `Find the ECAL cell size and gap ${judged}`,
-      how: "2 combinations are compared.",
+      how: "Try 2 combinations.",
     });
     const many = goalOf((data) => {
       add(data, "gap", "Gap");
@@ -167,8 +167,27 @@ describe("what a study is for", () => {
     });
     expect(many).toEqual({
       ask: `Find the design ${judged}`,
-      how: "2 combinations of 3 parameters are compared.",
+      how: "Try 2 combinations of 3 parameters.",
     });
+  });
+  it("counts the constraints where they are many", () => {
+    const many = goalOf((data) => {
+      const objective = data.map.nodes.find((n: Any) => n.kind === "objective");
+      const [held] = data.study.optimization.objectives;
+      data.study.optimization.constraints = [1, 2, 3].map((max) => {
+        const { direction: _, ...rest } = held;
+        return { ...rest, title: `Limit ${max}`, max };
+      });
+      for (const k of [0, 1, 2])
+        data.map.nodes.push({
+          ...objective,
+          id: `0/constraint:${k}`,
+          kind: "constraint",
+          direction: undefined,
+          defined: ["optimization", "constraints", k],
+        });
+    });
+    expect(many?.ask).toMatch(/, keeping 3 constraints$/);
   });
   it("draws no loop around a study of one level", () => {
     const model = modelOf(quickstart);
@@ -226,6 +245,44 @@ describe("a map laid out", () => {
     const small = firstFolds(nested, 500, 300);
     expect(small.passes.size).toBeGreaterThan(0);
     expect(layDeck(nested, small).h).toBeLessThan(layDeck(nested, NO_FOLDS).h);
+  });
+
+  it("is laid out as many times for many samples as for a few, to find what to fold", () => {
+    const layouts = (samples: number) => {
+      const data: Any = structuredClone(quickstart);
+      const { samples: held } = data.study.problem.definition;
+      const [first = ""] = Object.keys(held);
+      const own = data.map.nodes.filter(
+        (n: Any) => n.sample === first && ["stage", "evaluator"].includes(n.kind),
+      );
+      const ids = new Set(own.map((n: Any) => n.id));
+      const inner = data.map.edges.filter((e: Any) => ids.has(e.target));
+      for (let k = 1; k < samples; k++) {
+        const renamed = (value: Any) =>
+          JSON.parse(
+            JSON.stringify(value)
+              .replaceAll(`/${first}/`, `/s${k}/`)
+              .replaceAll(`"${first}"`, `"s${k}"`),
+          );
+        held[`s${k}`] = { ...held[first], title: `Sample ${k}` };
+        data.map.nodes.push(...own.map(renamed));
+        data.map.edges.push(...inner.map(renamed));
+      }
+      const model = modelOf(data);
+      expect(model.passes[0]?.strips).toHaveLength(samples);
+      // every layout reads the loops of the study, as often each time
+      let reads = 0;
+      const { loops } = model;
+      Object.defineProperty(model, "loops", {
+        get: () => {
+          reads += 1;
+          return loops;
+        },
+      });
+      expect(firstFolds(model, 1600, 900).pipes.size).toBeGreaterThan(0);
+      return reads;
+    };
+    expect(layouts(200)).toBe(layouts(20));
   });
 
   it("starts with what there is room for open", () => {

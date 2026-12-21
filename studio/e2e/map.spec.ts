@@ -198,6 +198,31 @@ test("nothing of a private file leaves the page from its map, full screen or fol
   expect(await page.evaluate(() => ({ ...localStorage, ...sessionStorage }))).toEqual({});
 });
 
+test("however long the names of a study, its map keeps its room", async ({ page }) => {
+  const study = read("../tests/fixtures/nested.json");
+  const { parameters } = study.study.problem.definition;
+  parameters.radius.title = "An inner radius with a name as long as anyone would write ".repeat(5);
+  for (const held of [
+    ...study.study.optimization.objectives,
+    ...study.study.optimization.constraints,
+  ])
+    held.title = "one_unbroken_identifier_".repeat(20);
+  for (const [width, height, least] of [
+    [1280, 720, 400],
+    [844, 390, 150],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await openFile(page, study);
+    const canvas = await map(page).locator(".canvas").boundingBox();
+    expect(canvas?.height).toBeGreaterThan(least);
+    const goal = map(page).locator(".goal");
+    await expect(goal).toBeVisible();
+    expect(await goal.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    // cut where it is shown, whole for who asks
+    await expect(goal.getByRole("heading")).toHaveAttribute("title", /^Find the .*identifier/);
+  }
+});
+
 test("a phone shows the same cards one below the other", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");

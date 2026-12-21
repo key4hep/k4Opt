@@ -339,9 +339,11 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
   /** How many candidates of `level` are tried, each time it is searched. */
   const tries = (level: number) =>
     some(trialsOf(level), titlesOf(level).length > 1 ? "combination" : "value");
-  /** The parameters of every level below `level`. */
-  const bestBelow = (level: number) =>
-    listed(map.levels.slice(level + 1).flatMap((_, i) => titlesOf(level + 1 + i)));
+  /** The parameters of every level below `level`, or how many they are. */
+  const bestBelow = (level: number) => {
+    const titles = map.levels.slice(level + 1).flatMap((_, i) => titlesOf(level + 1 + i));
+    return titles.length > 3 ? `values of ${titles.length} parameters` : listed(titles);
+  };
 
   /** How often a task runs anew, in words. */
   const planned = (node: MapNode): string => {
@@ -639,7 +641,8 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     level,
     title: `For each ${perDesign(level)}`,
     why: tries(level),
-    next: `next ${perDesign(level)}`,
+    // on a wire, which has no room for long names
+    next: perDesign(level).length > 48 ? "next" : `next ${perDesign(level)}`,
   }));
   const goal = () => {
     const ends = passes.at(-1)?.ends ?? [];
@@ -656,8 +659,9 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       .filter((e) => e.kind === "constraint")
       .map((e) => `${lower(e.title)} ${e.bound}`);
     return {
-      ask: `Find the ${perDesign(0)} with ${wanted}${limits.length ? `, keeping ${listed(limits)}` : ""}`,
-      how: `${tries(0)}${titlesOf(0).length > 2 ? ` of ${titlesOf(0).length} parameters` : ""} ${trialsOf(0) === 1 ? "is" : "are"} compared${depth > 0 ? `, each with its best ${bestBelow(0)}` : ""}.`,
+      ask: `Find the ${perDesign(0)} with ${wanted}${limits.length ? `, keeping ${limits.length > 2 ? `${limits.length} constraints` : listed(limits)}` : ""}`,
+      // what the study sets out to do: how far it came, its trials say
+      how: `Try ${tries(0)}${titlesOf(0).length > 2 ? ` of ${titlesOf(0).length} parameters` : ""}${depth > 0 ? `, and for each, search for the best ${bestBelow(0)}` : ""}.`,
     };
   };
   const geometry = definition.geometry;

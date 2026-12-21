@@ -220,8 +220,8 @@ function Goal({ model }: { model: Model }) {
   return (
     model.goal && (
       <header className="goal">
-        <h2>{model.goal.ask}</h2>
-        <p>{model.goal.how}</p>
+        <h2 title={model.goal.ask}>{model.goal.ask}</h2>
+        <p title={model.goal.how}>{model.goal.how}</p>
       </header>
     )
   );
