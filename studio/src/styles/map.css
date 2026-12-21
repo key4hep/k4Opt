@@ -1455,6 +1455,10 @@
   gap: 11px;
   align-items: flex-start;
 }
+.stack section > header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .map .stack h2 {
   font-size: 17px;
   font-weight: 660;

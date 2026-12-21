@@ -275,6 +275,23 @@ test("however long the names of a study, its map and its controls keep their roo
   }
 });
 
+test("a long name leaves the buttons of a phone in reach", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const study = read("../tests/fixtures/nested.json");
+  for (const held of Object.values<{ title: string }>(study.study.problem.definition.parameters))
+    held.title = "Pandora_ECal_Barrel_Layer_Reconstructed_Energy_Threshold";
+  for (const held of study.study.optimization.objectives)
+    held.title = "one_unbroken_identifier_".repeat(20);
+  await openFile(page, study);
+  const stack = map(page).locator(".stack");
+  await expect(stack.locator("section")).toHaveCount(3);
+  expect(await stack.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  for (const fold of await stack.getByRole("button", { name: /^Collapse step/ }).all()) {
+    const box = await fold.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  }
+});
+
 test("the details count no runs where the study does not say how many trials a level has", async ({
   page,
 }) => {
