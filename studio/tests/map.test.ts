@@ -47,9 +47,9 @@ describe("the map of a nested study", () => {
 
   it("has a pass for each level, the deepest first, each choosing for the one above", () => {
     expect(model.passes.map((p) => [p.level, p.index, p.title])).toEqual([
-      [2, 1, "Choose the cluster size"],
-      [1, 2, "Choose the hit threshold"],
-      [0, 3, "Measure again, on other events"],
+      [2, 1, "Optimize the cluster size"],
+      [1, 2, "Optimize the hit threshold"],
+      [0, 3, "Evaluate on independent events"],
     ]);
     const [deepest, middle, top] = model.passes;
     expect(deepest?.ends.map((e) => [e.kind, e.title, e.isUp])).toEqual([

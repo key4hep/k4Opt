@@ -569,9 +569,9 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     const deeper = depth > level ? titlesOf(level + 1) : [];
     const title =
       level > 0
-        ? `Choose the ${listed(own)}`
+        ? `Optimize the ${listed(own)}`
         : depth > 0
-          ? "Measure again, on other events"
+          ? "Evaluate on independent events"
           : own.length > 2
             ? "Evaluate each design"
             : `Evaluate each ${listed(own)}`;
@@ -580,7 +580,7 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       level > 0
         ? `${some(trialsOf(level), "setting")} for each ${perDesign(level - 1)}${deeper.length ? `, each with its best ${listed(deeper)}` : ""}`
         : depth > 0
-          ? `Each ${perDesign(0)}, with the ${listed(deepest)} chosen for it`
+          ? `Each ${perDesign(0)} with its best ${listed(deepest)}, new random seed`
           : own.length > 2
             ? `${own.length} parameters vary together`
             : some(trialsOf(0), "candidate");

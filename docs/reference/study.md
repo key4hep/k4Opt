@@ -97,7 +97,7 @@ See [Nested optimization](../guides/nested-optimization.md).
 | `strategy` | no | The level's strategy; the level above's when omitted. |
 | `inner` | no | A further level. |
 
-The best trial of every inner study is evaluated again on new events before it is reported up,
+The best trial of every inner study is evaluated again on independent events before it is reported up,
 so that the selection does not profit from the fluctuations it was selected on. Every sample must
 therefore make its own events (no `file:` stages).
 

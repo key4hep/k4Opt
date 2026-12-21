@@ -12,8 +12,8 @@ study alone (:class:`~k4opt.optimization._spec.StudySpec`) and draws what the fi
 
     Search
     for each ECAL cell size (8 trials of optuna, seed 42)
-    ├── tune Pandora ECAL hit threshold (grid of 5 points)
-    │   └── keep the best by ▲ π⁰ photons resolved, measured again on new events
+    ├── optimize Pandora ECAL hit threshold (grid of 5 points)
+    │   └── keep the best by ▲ π⁰ photons resolved, then evaluate it on independent events
     └── compare by ▲ π⁰ photons resolved and ▼ Readout channels
 
     Each candidate · evaluation seed 42
@@ -223,7 +223,8 @@ def _judged(study: StudySpec, called: Names) -> Text:
 
 def _search(study: StudySpec, trials: int, called: Names) -> Tree:
     """How the study searches: one line of a study of one level; of a nested one, each level a
-    loop inside the one above, what keeps its best and that the best is measured again."""
+    loop inside the one above, what keeps its best and that the best is evaluated on
+    independent events."""
 
     def searched(level: int) -> str:
         return _listed(called.parameter(name) for name in study.parameters_of(level))
@@ -235,7 +236,7 @@ def _search(study: StudySpec, trials: int, called: Names) -> Tree:
     )
     loops = [root]  # the loop of each level
     for level in range(1, study.depth + 1):
-        verb = "tune" if level == study.depth else "for each"
+        verb = "optimize" if level == study.depth else "for each"
         loops.append(
             loops[-1].add(
                 _text(
@@ -253,7 +254,7 @@ def _search(study: StudySpec, trials: int, called: Names) -> Tree:
                 _arrow(objective.direction),
                 " ",
                 (title, MEASURED),
-                ", measured again on new events",
+                ", then evaluate it on independent events",
             )
         )
     root.add(_text("compare by ").append_text(_judged(study, called)))
