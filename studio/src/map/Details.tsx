@@ -77,8 +77,8 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       rows.push([
         "Here",
         thing.value.isChosen
-          ? "the value the pass before has chosen"
-          : "the value the pass above tries",
+          ? "the value the step before has chosen"
+          : "the value of this round of the loop around it",
       ]);
   }
   if (thing.geometry) {
@@ -89,11 +89,11 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     );
     plan.push([
       "Definition",
-      isNested ? "the same in every pass, for one candidate" : "one for each candidate",
+      isNested ? "the same in every step, for one candidate" : "one for each candidate",
     ]);
     for (const level of [...levels].reverse())
       plan.push([
-        isNested ? `Built, pass ${levels.length - level.level}` : "Built",
+        isNested ? `Built, step ${levels.length - level.level}` : "Built",
         `${candidates(level.level)} times, once for every candidate`,
       ]);
     plan.push(["Reused", "never: only a stage can take another's output"]);
@@ -277,7 +277,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       <header>
         <span data-kind={thing.kind}>
           {KIND_NAMES[thing.kind]}
-          {thing.pass && isNested ? ` · pass ${thing.pass.index}` : ""}
+          {thing.pass && isNested ? ` · step ${thing.pass.index}` : ""}
         </span>
         <h2>{thing.title}</h2>
         <button type="button" className="close" aria-label="Close" onClick={() => onSelect(null)}>

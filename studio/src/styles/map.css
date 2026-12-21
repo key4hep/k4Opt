@@ -768,6 +768,84 @@
   font-size: 12px;
   line-height: 1.35;
 }
+/* What is repeated for each candidate of a level with levels below it */
+.loop {
+  position: absolute;
+  inset: 0;
+  border: 2px solid color-mix(in srgb, var(--c) 42%, transparent);
+  border-radius: 34px;
+  background: color-mix(in srgb, var(--c) 3.5%, transparent);
+  pointer-events: none;
+}
+/* a click between its cards is one on the canvas */
+.canvas .node[data-kind="loop"] {
+  pointer-events: none;
+}
+.loop > .loop-name {
+  position: absolute;
+  top: 11px;
+  left: 22px;
+  white-space: nowrap;
+}
+.loop-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--c);
+}
+.map .loop-name h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 660;
+  letter-spacing: -0.012em;
+}
+.map .loop-name p {
+  flex: none;
+  margin: 0;
+  color: inherit;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  font-size: 12px;
+  font-weight: 620;
+}
+.again text {
+  fill: var(--c);
+  stroke: color-mix(in srgb, var(--c) 3.5%, var(--map-canvas));
+  stroke-width: 12px;
+  paint-order: stroke;
+  font-size: 13px;
+  font-weight: 620;
+  text-anchor: middle;
+}
+
+/* What the study is for */
+.goal {
+  grid-area: 1 / 1;
+  padding: 13px 16px 12px;
+  border-bottom: 1px solid var(--map-edge);
+  background: var(--map-card);
+}
+.map .goal h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 660;
+  letter-spacing: -0.016em;
+  line-height: 1.25;
+}
+.map .goal p {
+  margin: 3px 0 0;
+  color: var(--map-muted);
+  font-size: 14px;
+}
+.map[data-goal="true"] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+/* what is placed absolutely in it stands within the row below the goal */
+.map[data-goal="true"] > :not(.goal) {
+  grid-area: 2 / 1;
+}
 .map .number {
   display: grid;
   flex: none;
@@ -1223,6 +1301,40 @@
   border-radius: 22px;
   background: var(--frame);
   box-shadow: 0 0 0 1px var(--map-edge);
+}
+.stack .goal {
+  margin: 0 2px;
+  padding: 2px 0 4px;
+  border: 0;
+  background: none;
+}
+.map .stack .goal h2 {
+  font-size: 18px;
+}
+.stack .round {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px -8px 0;
+  padding: 14px 12px 12px;
+  border: 2px solid color-mix(in srgb, var(--c) 42%, transparent);
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--c) 3.5%, transparent);
+}
+.stack .round .round {
+  margin: 4px -7px 0;
+  padding: 12px 10px 10px;
+}
+.stack .loop-name svg {
+  flex: none;
+}
+.map .stack .loop-name h2 {
+  font-size: 16px;
+}
+.map .stack .loop-name p {
+  margin: 0;
+  color: inherit;
+  font-size: 12px;
 }
 .stack section > header {
   display: flex;

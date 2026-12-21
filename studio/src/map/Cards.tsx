@@ -14,6 +14,7 @@ import {
   idsOfMember,
   idsOfStrip,
   isSame,
+  type Loop,
   type Model,
   type Param,
   type Pass,
@@ -45,6 +46,7 @@ export function useLive(): Live {
 }
 
 const ICONS: Record<string, string> = {
+  again: "M20 11a8 8 0 1 0-2.3 6.6M20 5v6h-6",
   param: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   geometry: "M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 8.2l3.3 1.9v3.8L12 15.8l-3.3-1.9v-3.8z",
   simulation:
@@ -268,7 +270,7 @@ export function GeometryCard() {
           </small>
         )}
         <small>
-          {model.passes.length > 1 ? "Built anew in each pass" : "Built anew for every candidate"}
+          {model.passes.length > 1 ? "Built anew in each step" : "Built anew for every candidate"}
         </small>
       </div>
     </Part>
@@ -672,9 +674,29 @@ export function PassFrame({ pass }: { pass: Pass }) {
       </header>
       <Fold
         isOpen
-        label={`Collapse pass ${pass.index}`}
+        label={`Collapse step ${pass.index}`}
         onClick={() => fold("passes", pass.level)}
       />
+    </div>
+  );
+}
+
+/** What a loop goes through, and how many times. */
+export function LoopName({ loop }: { loop: Loop }) {
+  return (
+    <header className="loop-name">
+      <MapIcon name="again" size={17} />
+      <h2>{loop.title}</h2>
+      <p>{loop.why}</p>
+    </header>
+  );
+}
+
+/** The frame around what is repeated for each candidate of a level. */
+export function LoopFrame({ loop }: { loop: Loop }) {
+  return (
+    <div className="loop" data-level={loop.level}>
+      <LoopName loop={loop} />
     </div>
   );
 }
@@ -693,7 +715,7 @@ export function FoldedPass({ pass }: { pass: Pass }) {
       className="frame folded"
       data-level={pass.level}
       aria-expanded={false}
-      aria-label={`Open pass ${pass.index}: ${pass.title}`}
+      aria-label={`Open step ${pass.index}: ${pass.title}`}
       data-dim={lit !== null && !pass.ids.some((id) => lit.has(id))}
       onClick={() => fold("passes", pass.level)}
     >

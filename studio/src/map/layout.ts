@@ -3,7 +3,7 @@
 // opening something moves only what is below it.
 
 import { linesOf } from "./measure";
-import type { End, Evaluator, Geometry, Model, Param, Pass, Strip, Value } from "./model";
+import type { End, Evaluator, Geometry, Loop, Model, Param, Pass, Strip, Value } from "./model";
 
 export const SIZE = {
   param: 204,
@@ -16,6 +16,10 @@ export const SIZE = {
   pad: 14,
   picture: 112,
 };
+
+/** The frame of a loop: what it takes around the passes, the height of its name, and how far the
+ * outermost one stands above them. */
+const LOOP = { pad: 16, head: 42, top: 92 };
 
 /** What is folded: pipelines by key, passes by level, and groups of samples shown each. */
 export interface Folds {
@@ -46,6 +50,7 @@ export type Box = Place &
     | { kind: "evaluator"; evaluator: Evaluator }
     | { kind: "end"; end: End }
     | { kind: "pass" | "folded"; pass: Pass }
+    | { kind: "loop"; loop: Loop }
   );
 
 type XY = [number, number];
@@ -71,6 +76,11 @@ export interface Deck {
   wires: Wire[];
   /** The names of the columns, and where they stand. */
   heads: { text: string; x: number }[];
+  /** What comes after each round of the outermost loop, and where its wire says so. */
+  again: { text: string; x: number; y: number; d: string; end: [number, number, number] } | null;
+  /** Where it starts left of and above the first card. */
+  x: number;
+  y: number;
   w: number;
   h: number;
 }
@@ -243,13 +253,20 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const isNested = model.passes.length > 1;
   const pipeW = runWidth(model);
   // a parameter that sets only stages stands over them, in a study of one pass
-  const beside = isNested ? model.outer : model.outer.filter((p) => !onlyStages(model, p));
+  // (in a nested one those fixed stand first: the outermost loop comes back to those it searches)
+  const beside = isNested
+    ? [...model.outer].sort((a, b) => Number(a.level !== null) - Number(b.level !== null))
+    : model.outer.filter((p) => !onlyStages(model, p));
   const over = isNested ? [] : model.outer.filter((p) => onlyStages(model, p));
   const inset = isNested ? 22 : 0;
+  // each loop but the outermost, which is around everything, takes some room around the passes
+  const depth = model.passes.length - 1;
+  const inner = model.loops.length > 1 ? model.loops.slice(1) : [];
+  const rim = inner.length * LOOP.pad;
   const xVary = 0;
   // without parameters beside the geometry, the map starts at it
   const xBuild = beside.length > 0 ? SIZE.param + 48 : 0;
-  const xRun = xBuild + SIZE.geometry + 54 + inset;
+  const xRun = xBuild + SIZE.geometry + 54 + inset + rim;
   const gathers = model.passes.some((pass) => pass.evaluators.some((e) => e.gathers > 0));
   const xCombine = xRun + pipeW + 52;
   const xDecide = gathers ? xCombine + SIZE.gather + 52 : xCombine;
@@ -269,7 +286,24 @@ export function layDeck(model: Model, folds: Folds): Deck {
   });
   const gates = new Map<number, Spot>();
   const takes: { value: Value; at: Spot }[] = [];
-  let y = 0;
+  // the loops all open above the deepest pass, and each closes after the pass of its own level
+  const loops = new Map(
+    inner.map((loop, i) => {
+      const out = (depth - loop.level) * LOOP.pad;
+      const box = { x: passX - out, y: i * LOOP.head, w: passW + 2 * out, h: 0 };
+      return [
+        loop.level,
+        put({ ...box, key: `loop/${loop.level}`, kind: "loop", level: null, loop }),
+      ];
+    }),
+  );
+  /** Where the next pass starts, after that of `level` ended at `low`. */
+  const after = (level: number, low: number) => {
+    const loop = loops.get(level);
+    if (loop) loop.h = low + LOOP.pad - loop.y;
+    return low + (loop ? LOOP.pad : 0) + 34;
+  };
+  let y = inner.length * LOOP.head;
 
   for (const pass of model.passes) {
     const level = pass.level;
@@ -291,7 +325,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       const choice = [...nodes.values()].find((n) => n.kind === "choice" && n.level === level);
       gates.set(level, (choice && spots.get(choice.id)) ?? side(b));
       for (const value of pass.values) takes.push({ value, at: side(b) });
-      y += 76 + 34;
+      y = after(level, y + 76);
       continue;
     }
     const frame = isNested
@@ -559,7 +593,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     }
     const low = top + bodyH + (isNested ? 22 : 0);
     if (frame) frame.h = low - y0;
-    y = low + (isNested ? 34 : 0);
+    y = isNested ? after(level, low) : low;
   }
 
   // the geometry beside the middle of the passes, the parameters beside it, all within the map
@@ -689,7 +723,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
     const t = at.top;
     const isInto = at.key.startsWith("pass/");
     const x = isInto ? s[0] : t[0];
-    const gap = frame.y + frame.h + 17;
+    const gap = frame.y + frame.h + (loops.has(from) ? LOOP.pad : 0) + 17;
     wires.set(`v|${value.key}`, {
       key: `v|${value.key}`,
       kind: "sets",
@@ -703,11 +737,52 @@ export function layDeck(model: Model, folds: Folds): Deck {
       end: [x, t[1], 90],
     });
   }
+  // the outermost loop is around everything, and goes from what decides back to what varies
+  const right = Math.max(xDecide + SIZE.end + inset, ...boxes.map((b) => b.x + b.w));
+  const [outermost] = model.loops;
+  let again: Deck["again"] = null;
+  const x = outermost ? xVary - 40 - beside.length * 8 : -28;
+  if (outermost) {
+    const last = boxes.findLast((b) => b.kind === "param" && b.level === null);
+    const low = total + 30;
+    boxes.unshift({
+      key: "loop/0",
+      kind: "loop",
+      x,
+      y: -LOOP.top,
+      w: right + 22 - x,
+      h: total + LOOP.top + 56,
+      level: null,
+      loop: outermost,
+    });
+    if (last) {
+      const [from, to] = [xDecide + SIZE.end / 2, last.x + last.w / 2];
+      const up = last.y + last.h;
+      again = {
+        text: outermost.next,
+        x: (xBuild + xDecide) / 2,
+        y: low,
+        d: corner(
+          [
+            [from, passes],
+            [from, low],
+            [to, low],
+            [to, up + 3],
+          ],
+          16,
+        ),
+        end: [to, up, -90],
+      };
+    }
+  }
   return {
     boxes,
     wires: [...wires.values()],
-    w: Math.max(xDecide + SIZE.end + inset, ...boxes.map((b) => b.x + b.w)),
-    h: total,
+    again,
+    x,
+    y: outermost ? 46 - LOOP.top : 0,
+    w: outermost ? right + 22 : right,
+    h: outermost ? total + 56 : total,
     heads: [
       ...(beside.length > 0 ? [{ text: "Vary", x: xVary }] : []),
       { text: "Build", x: xBuild },
@@ -738,6 +813,8 @@ export function idsOfBox(box: Box): string[] {
       return box.evaluator.ids;
     case "end":
       return box.end.ids;
+    case "loop":
+      return [];
     default:
       return box.pass.ids;
   }
@@ -748,7 +825,7 @@ export function idsOfBox(box: Box): string[] {
 export function firstFolds(model: Model, w: number, h: number): Folds {
   const fits = (folds: Folds) => {
     const deck = layDeck(model, folds);
-    return Math.min((w - 60) / (deck.w + 30), (h - 150) / deck.h) >= 0.8;
+    return Math.min((w - 60) / (deck.w - deck.x), (h - 150) / (deck.h - deck.y)) >= 0.72;
   };
   if (fits(NO_FOLDS)) return NO_FOLDS;
   const pipes = {

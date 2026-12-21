@@ -35,7 +35,8 @@ level, what each task reads, what each parameter sets and what is measured to de
   the definition beside it, alike samples that are alike, at most 2,000 nodes and 10,000 edges. A map that does
   not hold together is refused alone: the results open, with a note that says why.
 - `model.ts` makes the cards of it, with what the trials of the top study recorded; `layout.ts` places them in
-  columns, the same in every pass, so that folding moves only what is below. React Flow
+  columns, the same in every pass, so that folding moves only what is below. A pass is a step on the page, and
+  each level with levels below it is a frame around the steps it repeats. React Flow
   (`@xyflow/react`) moves and zooms the canvas; it lays nothing out.
 - The results are drawn the first time they are shown, and both views stay as they were while the file is open.
   Switching between them is an entry of the browser's history on the published page.

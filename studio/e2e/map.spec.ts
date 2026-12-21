@@ -99,19 +99,29 @@ test("the passes of a nested study are folded, opened, traced and gone through",
   await page.setViewportSize({ width: 1920, height: 1080 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
   const tools = map(page).locator(".tools");
-  for (const pass of ["Pass 1: Optimize the cluster size", "Pass 3: Optimize the barrel radius"])
+  for (const pass of ["Step 1: Optimize the cluster size", "Step 3: Measure cells hit and cost"])
     await expect(tools.getByRole("button", { name: pass })).toBeVisible();
+  await expect(map(page).getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
+  for (const loop of ["For each barrel radius", "For each hit threshold"])
+    await expect(map(page).getByRole("heading", { name: loop })).toBeVisible();
+  // a click between the cards of a loop is one on the canvas: it lets go of what is selected
+  await card(page, "parameter:radius").click();
+  await expect(details(page)).toBeVisible();
+  const loop = await map(page).locator(".loop").first().boundingBox();
+  if (!loop) throw new Error("the loop is not drawn");
+  await page.mouse.click(loop.x + 60, loop.y + loop.height - 60);
+  await expect(details(page)).toBeHidden();
   const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
   if ((await toggle.textContent()) === "Collapse all") await toggle.click();
   await tools.getByRole("button", { name: "Open all" }).click();
   await expect(map(page).locator(".frame:not(.folded)")).toHaveCount(3);
   // a pass folded by hand stays folded when the rest follows
-  await map(page).getByRole("button", { name: "Collapse pass 3" }).click();
+  await map(page).getByRole("button", { name: "Collapse step 3" }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(1);
   await tools.getByRole("button", { name: "Collapse all" }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(3);
   await expect(toggle).toHaveText("Open all");
-  for (const pass of [/^Open pass 1/, /^Open pass 3/])
+  for (const pass of [/^Open step 1/, /^Open step 3/])
     await map(page).getByRole("button", { name: pass }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(1);
 
@@ -194,6 +204,11 @@ test("a phone shows the same cards one below the other", async ({ page }) => {
   const stack = map(page).locator(".stack");
   await expect(stack).toBeVisible();
   await expect(stack.locator("section")).toHaveCount(3);
+  // the goal goes out of the way with the cards, and each loop holds what it repeats
+  await expect(stack.getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
+  const outer = stack.locator(".round", { hasText: "For each barrel radius" }).first();
+  await expect(outer.locator("section")).toHaveCount(3);
+  await expect(outer.locator(".round").locator("section")).toHaveCount(2);
   await stack.getByRole("button", { name: "Parameter Barrel radius" }).click();
   await expect(details(page)).toBeVisible();
   await expect(views(page)).toBeInViewport();
