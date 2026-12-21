@@ -105,11 +105,14 @@ test("the passes of a nested study are folded, opened, traced and gone through",
   if ((await toggle.textContent()) === "Collapse all") await toggle.click();
   await tools.getByRole("button", { name: "Open all" }).click();
   await expect(map(page).locator(".frame:not(.folded)")).toHaveCount(3);
+  // a pass folded by hand stays folded when the rest follows
+  await map(page).getByRole("button", { name: "Collapse pass 3" }).click();
+  await expect(map(page).locator(".frame.folded")).toHaveCount(1);
   await tools.getByRole("button", { name: "Collapse all" }).click();
-  await expect(map(page).locator(".frame.folded")).toHaveCount(2);
-  await map(page)
-    .getByRole("button", { name: /^Open pass 1/ })
-    .click();
+  await expect(map(page).locator(".frame.folded")).toHaveCount(3);
+  await expect(toggle).toHaveText("Open all");
+  for (const pass of [/^Open pass 1/, /^Open pass 3/])
+    await map(page).getByRole("button", { name: pass }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(1);
 
   // a parameter of the top reaches into every pass, and its trace is listed whole
@@ -251,11 +254,11 @@ test("a talk opens the pass it speaks of, and ends when the results are shown", 
   const tools = map(page).locator(".tools");
   const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
   if ((await toggle.textContent()) === "Collapse all") await toggle.click();
-  await expect(map(page).locator(".frame.folded")).toHaveCount(2);
+  await expect(map(page).locator(".frame.folded")).toHaveCount(3);
   await tools.getByRole("button", { name: "Present" }).click();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight"); // the first pass
-  await expect(map(page).locator(".frame.folded")).toHaveCount(1);
+  await expect(map(page).locator(".frame.folded")).toHaveCount(2);
   await views(page).getByRole("button", { name: "Results" }).click();
   await views(page).getByRole("button", { name: "Study" }).click();
   await expect(map(page).locator(".caption")).toHaveCount(0);
