@@ -1,5 +1,5 @@
 // Where every card of the map stands, and the wires between them. The steps of a study stand in
-// columns, the same in every pass (Vary, Build, Run, Measure, Combine, Decide), so that folding or
+// columns, the same in every pass (Vary, Build, Run, Evaluate, Combine, Decide), so that folding or
 // opening something moves only what is below it.
 
 import { linesOf } from "./measure";
@@ -18,8 +18,8 @@ export const SIZE = {
 };
 
 /** The frame of a loop: what it takes around the passes, the height of its name, and how far the
- * outermost one stands above them. */
-const LOOP = { pad: 16, head: 42, top: 92 };
+ * outermost one stands above and below them. */
+const LOOP = { pad: 16, head: 42, top: 84, low: 46 };
 
 /** What is folded: pipelines by key, passes by level, and groups of samples shown each. */
 export interface Folds {
@@ -744,14 +744,14 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const x = outermost ? xVary - 40 - beside.length * 8 : -28;
   if (outermost) {
     const last = boxes.findLast((b) => b.kind === "param" && b.level === null);
-    const low = total + 30;
+    const low = total + 24;
     boxes.unshift({
       key: "loop/0",
       kind: "loop",
       x,
       y: -LOOP.top,
       w: right + 22 - x,
-      h: total + LOOP.top + 56,
+      h: total + LOOP.top + LOOP.low,
       level: null,
       loop: outermost,
     });
@@ -780,14 +780,14 @@ export function layDeck(model: Model, folds: Folds): Deck {
     wires: [...wires.values()],
     again,
     x,
-    y: outermost ? 46 - LOOP.top : 0,
+    y: outermost ? 42 - LOOP.top : 0,
     w: outermost ? right + 22 : right,
-    h: outermost ? total + 56 : total,
+    h: outermost ? total + LOOP.low : total,
     heads: [
       ...(beside.length > 0 ? [{ text: "Vary", x: xVary }] : []),
       { text: "Build", x: xBuild },
       ...(names.length > 0 ? [{ text: "Run", x: xRun + pad }] : []),
-      { text: "Measure", x: xRun + pipeW - pad - SIZE.evaluator },
+      { text: "Evaluate", x: xRun + pipeW - pad - SIZE.evaluator },
       ...(gathers ? [{ text: "Combine", x: xCombine }] : []),
       { text: "Decide", x: xDecide },
     ],
@@ -828,13 +828,24 @@ export function firstFolds(model: Model, w: number, h: number): Folds {
     return Math.min((w - 60) / (deck.w - deck.x), (h - 150) / (deck.h - deck.y)) >= 0.72;
   };
   if (fits(NO_FOLDS)) return NO_FOLDS;
+  /** `folds` without the pipelines there is room to open, those of the last pass first: beside
+   * what decides, one often takes no more of the map open than folded. */
+  const opened = (folds: Folds): Folds => {
+    let open = folds;
+    for (const key of [...folds.pipes].reverse()) {
+      const next = { ...open, pipes: new Set([...open.pipes].filter((k) => k !== key)) };
+      if (fits(next) || layDeck(model, next).h <= layDeck(model, open).h) open = next;
+    }
+    return open;
+  };
   const pipes = {
     ...NO_FOLDS,
     pipes: new Set(model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key))),
   };
-  if (model.passes.length === 1 || fits(pipes)) return pipes;
-  return {
+  if (model.passes.length === 1 || fits(pipes)) return opened(pipes);
+  const folded = {
     ...pipes,
     passes: new Set(model.passes.filter((pass) => pass.level > 0).map((pass) => pass.level)),
   };
+  return opened(folded);
 }

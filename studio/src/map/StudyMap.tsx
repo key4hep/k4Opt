@@ -269,7 +269,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
             {pass.strips.map((strip) => (
               <FlatPipeline key={strip.key} strip={strip} />
             ))}
-            {pass.evaluators.length > 0 && <h3>Measure</h3>}
+            {pass.evaluators.length > 0 && <h3>Evaluate</h3>}
             {pass.evaluators.map((evaluator) => (
               <EvaluatorPart key={evaluator.key} evaluator={evaluator} className="card" />
             ))}

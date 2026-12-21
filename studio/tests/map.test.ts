@@ -215,10 +215,40 @@ describe("a map laid out", () => {
     expect(layDeck(model, NO_FOLDS)).toEqual(open);
   });
 
-  it("starts folded only where the study would be too small to read", () => {
+  it("starts folded only where the study would be too small to read, and folding helps", () => {
     const model = modelOf(quickstart);
     expect(firstFolds(model, 1920, 1080)).toEqual(NO_FOLDS);
-    expect(firstFolds(model, 500, 300).pipes.size).toBeGreaterThan(0);
+    // what decides stands higher than its one pipeline: folded, the map would be no smaller
+    const pipes = new Set(model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key)));
+    expect(layDeck(model, { ...NO_FOLDS, pipes }).h).toBe(layDeck(model, NO_FOLDS).h);
+    expect(firstFolds(model, 500, 300).pipes.size).toBe(0);
+    const nested = modelOf(nestedStudy);
+    const small = firstFolds(nested, 500, 300);
+    expect(small.passes.size).toBeGreaterThan(0);
+    expect(layDeck(nested, small).h).toBeLessThan(layDeck(nested, NO_FOLDS).h);
+  });
+
+  it("starts with what there is room for open", () => {
+    const model = modelOf(nestedStudy);
+    const keys = model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key));
+    // the more room, the less is folded; what is open never makes the map outgrow its frame
+    const sizes = [700, 1000, 1300, 1600].map((h) => {
+      const folds = firstFolds(model, 1920, h);
+      const deck = layDeck(model, folds);
+      if (folds.passes.size === 0)
+        expect((h - 150) / (deck.h - deck.y)).toBeGreaterThanOrEqual(0.72);
+      return folds.passes.size * keys.length + folds.pipes.size;
+    });
+    expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
+    expect(sizes.at(-1)).toBe(0);
+    // however small the frame, a pipeline that takes no more of the map open is open
+    const small = firstFolds(model, 500, 300);
+    for (const key of small.pipes) {
+      const pipes = new Set([...small.pipes].filter((k) => k !== key));
+      const isShown = layDeck(model, small).boxes.some((b) => b.key === key);
+      if (isShown)
+        expect(layDeck(model, { ...small, pipes }).h).toBeGreaterThan(layDeck(model, small).h);
+    }
   });
 
   it("draws one wire for every edge it shows, from a part to another", () => {
