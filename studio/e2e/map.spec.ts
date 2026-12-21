@@ -99,7 +99,7 @@ test("the passes of a nested study are folded, opened, traced and gone through",
   await page.setViewportSize({ width: 1920, height: 1080 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
   const tools = map(page).locator(".tools");
-  for (const pass of ["Step 1: Optimize the cluster size", "Step 3: Measure cells hit and cost"])
+  for (const pass of ["Step 1: Optimize the cluster size", "Step 3: Measure"])
     await expect(tools.getByRole("button", { name: pass })).toBeVisible();
   await expect(map(page).getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
   for (const loop of ["For each barrel radius", "For each hit threshold"])

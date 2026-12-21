@@ -587,17 +587,14 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       .filter((n) => n.kind === "objective" || n.kind === "constraint" || n.kind === "choice")
       .map(end);
     const own = titlesOf(level);
-    // the deepest level is optimized within one step; of each above it, a step measures what its
-    // candidates are compared by, with the best of the levels below
+    // the deepest level is optimized within one step; of each above it, a step measures its
+    // candidates with the best of the levels below: by what, the cards that decide say
     const isMeasured = level < depth;
-    const compared = [
-      ...new Set(ends.filter((e) => e.kind !== "constraint").map((e) => lower(e.title))),
-    ];
     const title =
       depth === 0
         ? `Evaluate each ${perDesign(0)}`
         : isMeasured
-          ? `Measure ${compared.length > 3 ? `the ${compared.length} objectives` : listed(compared)}`
+          ? "Measure"
           : `Optimize the ${listed(own)}`;
     const why =
       depth === 0
