@@ -30,6 +30,8 @@ import {
   GeometryCard,
   type Live,
   LiveContext,
+  LoopFrame,
+  LoopName,
   MapIcon,
   ParamCard,
   PassFrame,
@@ -43,6 +45,7 @@ import {
   eventsOf,
   idsOfStrip,
   type Model,
+  type Pass,
   type Step,
   type Strip,
   stepsOf,
@@ -133,11 +136,13 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
       className="map"
       aria-label="Map of the study"
       data-present={at !== null}
+      data-goal={model.goal !== null && !isPhone && at === null}
       ref={area}
       onKeyDown={(event) => {
         if (event.key === "Escape" && at === null) select(null);
       }}
     >
+      {!isPhone && at === null && <Goal model={model} />}
       {isPhone ? (
         <Stack model={model} lit={lit} selected={selected} onSelect={select} />
       ) : (
@@ -167,8 +172,8 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
       {at && step !== null && (
         <div className="caption">
           <div>
-            <h2>{at.caption}</h2>
-            <p>{at.text}</p>
+            <h2 title={at.caption}>{at.caption}</h2>
+            <p title={at.text}>{at.text}</p>
           </div>
           <ol>
             {steps.map((s, i) => (
@@ -210,6 +215,18 @@ function useFolds(initial: () => Folds) {
   return [folds, setFolds, fold] as const;
 }
 
+/** What the study is for, and how it goes about it. */
+function Goal({ model }: { model: Model }) {
+  return (
+    model.goal && (
+      <header className="goal">
+        <h2 title={model.goal.ask}>{model.goal.ask}</h2>
+        <p title={model.goal.how}>{model.goal.how}</p>
+      </header>
+    )
+  );
+}
+
 /** On a phone: the same cards, one below the other in the order they are read. */
 function Stack({ model, lit, selected, onSelect }: Selection) {
   const [folds, , fold] = useFolds(() => NO_FOLDS);
@@ -217,63 +234,89 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
     () => ({ model, lit, selected, onSelect, folds, fold, hover: () => {} }),
     [model, lit, selected, onSelect, folds, fold],
   );
+  const step = (pass: Pass) => {
+    const isOpen = !folds.passes.has(pass.level);
+    return (
+      <section key={pass.level} data-level={pass.level}>
+        {model.passes.length > 1 && (
+          <header>
+            <span className="number">{pass.index}</span>
+            <div>
+              <h2>{pass.title}</h2>
+              <p>{pass.why}</p>
+            </div>
+            <button
+              type="button"
+              className="fold"
+              data-open={isOpen}
+              aria-expanded={isOpen}
+              aria-label={`${isOpen ? "Collapse" : "Open"} step ${pass.index}`}
+              onClick={() => fold("passes", pass.level)}
+            >
+              <MapIcon name="fold" size={18} />
+            </button>
+          </header>
+        )}
+        {isOpen && (
+          <>
+            {pass.values.map((value) => (
+              <ValueCard key={value.key} value={value} />
+            ))}
+            {pass.params.map((param) => (
+              <ParamCard key={param.key} param={param} />
+            ))}
+            {pass.strips.length > 0 && <h3>Run</h3>}
+            {pass.strips.map((strip) => (
+              <FlatPipeline key={strip.key} strip={strip} />
+            ))}
+            {pass.evaluators.length > 0 && <h3>Evaluate</h3>}
+            {pass.evaluators.map((evaluator) => (
+              <EvaluatorPart key={evaluator.key} evaluator={evaluator} className="card" />
+            ))}
+            <h3>Decide</h3>
+            {pass.ends.map((end) => (
+              <EndCard key={end.key} end={end} />
+            ))}
+          </>
+        )}
+      </section>
+    );
+  };
+  const varied = (
+    <>
+      <h3>Vary</h3>
+      {model.outer.map((param) => (
+        <ParamCard key={param.key} param={param} />
+      ))}
+      <h3>Build</h3>
+      <GeometryCard />
+    </>
+  );
+  /** What is repeated for each candidate of `level`, with the loops of the levels below in it. */
+  const round = (level: number): ReactNode => {
+    const pass = model.passes.find((p) => p.level === level);
+    const loop = model.loops.find((l) => l.level === level);
+    if (!loop)
+      return (
+        <>
+          {level === 0 && varied}
+          {pass && step(pass)}
+        </>
+      );
+    return (
+      <div className="round" data-level={level}>
+        <LoopName loop={loop} />
+        {level === 0 && varied}
+        {round(level + 1)}
+        {pass && step(pass)}
+      </div>
+    );
+  };
   return (
     <LiveContext.Provider value={live}>
       <div className="stack">
-        <h3>Vary</h3>
-        {model.outer.map((param) => (
-          <ParamCard key={param.key} param={param} />
-        ))}
-        <h3>Build</h3>
-        <GeometryCard />
-        {model.passes.map((pass) => {
-          const isOpen = !folds.passes.has(pass.level);
-          return (
-            <section key={pass.level} data-level={pass.level}>
-              {model.passes.length > 1 && (
-                <header>
-                  <span className="number">{pass.index}</span>
-                  <div>
-                    <h2>{pass.title}</h2>
-                    <p>{pass.why}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="fold"
-                    data-open={isOpen}
-                    aria-expanded={isOpen}
-                    aria-label={`${isOpen ? "Collapse" : "Open"} pass ${pass.index}`}
-                    onClick={() => fold("passes", pass.level)}
-                  >
-                    <MapIcon name="fold" size={18} />
-                  </button>
-                </header>
-              )}
-              {isOpen && (
-                <>
-                  {pass.values.map((value) => (
-                    <ValueCard key={value.key} value={value} />
-                  ))}
-                  {pass.params.map((param) => (
-                    <ParamCard key={param.key} param={param} />
-                  ))}
-                  {pass.strips.length > 0 && <h3>Run</h3>}
-                  {pass.strips.map((strip) => (
-                    <FlatPipeline key={strip.key} strip={strip} />
-                  ))}
-                  {pass.evaluators.length > 0 && <h3>Measure</h3>}
-                  {pass.evaluators.map((evaluator) => (
-                    <EvaluatorPart key={evaluator.key} evaluator={evaluator} className="card" />
-                  ))}
-                  <h3>Decide</h3>
-                  {pass.ends.map((end) => (
-                    <EndCard key={end.key} end={end} />
-                  ))}
-                </>
-              )}
-            </section>
-          );
-        })}
+        <Goal model={model} />
+        {round(0)}
       </div>
     </LiveContext.Provider>
   );
@@ -372,6 +415,9 @@ function CardNode({ data }: NodeProps<Node<{ box: Box; aside: boolean }>>) {
     case "folded":
       inside = <FoldedPass pass={box.pass} />;
       break;
+    case "loop":
+      inside = <LoopFrame loop={box.loop} />;
+      break;
   }
   const delay = Math.min(420, (box.x / 1500) * 320 + (box.y / 900) * 60);
   return (
@@ -447,6 +493,19 @@ function wiresOf(deck: Deck, lit: ReadonlySet<string> | null, near: ReadonlySet<
             </g>
           );
         })}
+      {!isOver && deck.again && (
+        <g className="wire again" style={{ "--c": "var(--level-0)" } as CSSProperties}>
+          <path d={deck.again.d} className="base" />
+          <path
+            d="M-8 -4.5L0 0L-8 4.5"
+            className="tip"
+            transform={`translate(${deck.again.end[0]} ${deck.again.end[1]}) rotate(${deck.again.end[2]})`}
+          />
+          <text x={deck.again.x} y={deck.again.y + 4.5}>
+            {deck.again.text}
+          </text>
+        </g>
+      )}
     </svg>
   );
   return { under: draw(false), over: draw(true) };
@@ -507,7 +566,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
     [flow, step],
   );
   const whole = useCallback(
-    (d: Deck, ms: number) => show({ x: -28, y: -10, w: d.w + 28, h: d.h + 10 }, ms),
+    (d: Deck, ms: number) => show({ x: d.x, y: d.y - 10, w: d.w - d.x, h: d.h - d.y + 10 }, ms),
     [show],
   );
 
@@ -775,7 +834,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
         data: { box, aside: step?.level !== undefined && box.level !== step.level },
         width: box.w,
         height: box.h,
-        zIndex: box.kind === "pass" || box.kind === "folded" ? 0 : 2,
+        zIndex: ["loop", "pass", "folded"].includes(box.kind) ? 0 : 2,
       })),
     ] as Node[];
   }, [deck, lit, near, step]);
@@ -825,7 +884,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
                     key={pass.level}
                     data-level={pass.level}
                     title={pass.title}
-                    aria-label={`Pass ${pass.index}: ${pass.title}`}
+                    aria-label={`Step ${pass.index}: ${pass.title}`}
                     aria-pressed={at === pass.level}
                     onClick={() => go(pass.level)}
                   >

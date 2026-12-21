@@ -48,8 +48,8 @@ describe("the map of a nested study", () => {
   it("has a pass for each level, the deepest first, each choosing for the one above", () => {
     expect(model.passes.map((p) => [p.level, p.index, p.title])).toEqual([
       [2, 1, "Optimize the cluster size"],
-      [1, 2, "Optimize the hit threshold"],
-      [0, 3, "Optimize the barrel radius"],
+      [1, 2, "Measure"],
+      [0, 3, "Measure"],
     ]);
     const [deepest, middle, top] = model.passes;
     expect(deepest?.ends.map((e) => [e.kind, e.title, e.isUp])).toEqual([
@@ -57,8 +57,54 @@ describe("the map of a nested study", () => {
     ]);
     expect(middle?.values.map((v) => [v.param.name, v.isChosen])).toEqual([["size", true]]);
     expect(top?.ends.map((e) => e.kind).sort()).toEqual(["constraint", "objective", "objective"]);
-    expect(middle?.why).toBe("2 settings for each barrel radius, each with its best cluster size");
-    expect(top?.why).toBe("3 settings, each with its best hit threshold and cluster size");
+    expect(deepest?.why).toBe("2 values for each hit threshold");
+    expect(middle?.why).toBe("with the best cluster size");
+    expect(top?.why).toBe("with the best hit threshold and cluster size");
+  });
+
+  it("says what it is for, and what it repeats for each candidate", () => {
+    expect(model.goal).toEqual({
+      ask: "Find the barrel radius with the best trade-off between cells hit (low) and cost (low), keeping cells hit ≤ 60",
+      how: "Try 3 values, and for each, search for the best hit threshold and cluster size.",
+    });
+    expect(model.loops.map((l) => [l.level, l.title, l.why])).toEqual([
+      [0, "For each barrel radius", "3 values"],
+      [1, "For each hit threshold", "2 values"],
+    ]);
+  });
+
+  it("counts no trials where the study does not say how many a level runs", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.levels[1].trials = null; // of the hit threshold: the study has 3 trials of its own
+    const [deepest, middle, top] = modelOf(data).passes;
+    expect(modelOf(data).loops.map((l) => l.why)).toEqual(["3 values", null]);
+    expect(deepest?.why).toBe("2 values for each hit threshold");
+    expect(deepest?.strips[0]?.stages[0]?.planned).toBe("once, shared");
+    expect(middle?.strips[0]?.stages[0]?.planned).toBe("once, shared");
+    expect(top?.strips[0]?.stages[0]?.planned).toBe("every candidate");
+    data.map.levels[2].trials = null;
+    expect(modelOf(data).passes[0]?.why).toBe("for each hit threshold");
+    // the top one has as many as it recorded
+    data.map.levels[0].trials = null;
+    expect(modelOf(data).loops[0]?.why).toBe("3 values");
+  });
+
+  it("draws each loop around the steps it repeats, one within the other", () => {
+    const isAround = (a: Box, b: Box) =>
+      a.x < b.x && a.y < b.y && a.x + a.w > b.x + b.w && a.y + a.h > b.y + b.h;
+    const levels = new Set(model.passes.map((p) => p.level));
+    for (const folds of [NO_FOLDS, { ...NO_FOLDS, passes: levels }]) {
+      const deck = layDeck(model, folds);
+      const at = (key: string) => deck.boxes.find((b) => b.key === key) as Box;
+      const [outer, inner] = [at("loop/0"), at("loop/1")];
+      for (const box of deck.boxes) if (box !== outer) expect(isAround(outer, box)).toBe(true);
+      expect(["pass/2", "pass/1"].every((key) => isAround(inner, at(key)))).toBe(true);
+      expect(at("pass/0").y).toBeGreaterThan(inner.y + inner.h);
+      // from what decides, back to the parameter the loop goes through
+      const radius = at("parameter:radius");
+      expect(deck.again?.text).toBe("next barrel radius");
+      expect(deck.again?.end).toEqual([radius.x + radius.w / 2, radius.y + radius.h, -90]);
+    }
   });
 
   it("says how often each stage runs anew, as the map plans it", () => {
@@ -90,13 +136,87 @@ describe("the map of a nested study", () => {
   it("can select every card and part it draws", () => {
     const things = thingsOf(model);
     for (const box of layDeck(model, NO_FOLDS).boxes)
-      if (box.kind !== "pass" && box.kind !== "folded") expect(things.has(box.key)).toBe(true);
+      if (!["loop", "pass", "folded"].includes(box.kind)) expect(things.has(box.key)).toBe(true);
+  });
+});
+
+describe("what a study is for", () => {
+  const goalOf = (change: (data: Any) => void) => {
+    const data: Any = structuredClone(quickstart);
+    change(data);
+    return modelOf(data).goal;
+  };
+  /** Another parameter of the study, which sets the geometry. */
+  const add = (data: Any, name: string, title: string) => {
+    data.study.problem.definition.parameters[name] = { title, type: "continuous" };
+    data.study.optimization.parameters[name] = { values: [1, 2] };
+    data.map.levels[0].searches.push(name);
+    data.map.nodes.push({
+      id: `parameter:${name}`,
+      kind: "parameter",
+      element: `parameter:${name}`,
+      level: 0,
+      defined: ["problem", "parameters", name],
+      name,
+    });
+    data.map.edges.push({
+      kind: "sets",
+      source: `parameter:${name}`,
+      target: "0/geometry",
+      what: name,
+      parameter: name,
+    });
+  };
+  it("is said of one parameter, of two, and of a design of many", () => {
+    const judged = "with the best trade-off between angular residual (low) and fired cells (low)";
+    expect(goalOf(() => {})).toEqual({
+      ask: `Find the ECAL cell size ${judged}`,
+      how: "Try 2 values.",
+    });
+    expect(goalOf((data) => add(data, "gap", "Gap"))).toEqual({
+      ask: `Find the ECAL cell size and gap ${judged}`,
+      how: "Try 2 combinations.",
+    });
+    const many = goalOf((data) => {
+      add(data, "gap", "Gap");
+      add(data, "depth", "Depth");
+    });
+    expect(many).toEqual({
+      ask: `Find the design ${judged}`,
+      how: "Try 2 combinations of 3 parameters.",
+    });
+  });
+  it("counts the constraints where they are many", () => {
+    const many = goalOf((data) => {
+      const objective = data.map.nodes.find((n: Any) => n.kind === "objective");
+      const [held] = data.study.optimization.objectives;
+      data.study.optimization.constraints = [1, 2, 3].map((max) => {
+        const { direction: _, ...rest } = held;
+        return { ...rest, title: `Limit ${max}`, max };
+      });
+      for (const k of [0, 1, 2])
+        data.map.nodes.push({
+          ...objective,
+          id: `0/constraint:${k}`,
+          kind: "constraint",
+          direction: undefined,
+          defined: ["optimization", "constraints", k],
+        });
+    });
+    expect(many?.ask).toMatch(/, keeping 3 constraints$/);
+  });
+  it("draws no loop around a study of one level", () => {
+    const model = modelOf(quickstart);
+    expect(model.loops).toEqual([]);
+    const deck = layDeck(model, NO_FOLDS);
+    expect(deck.again).toBeNull();
+    expect(deck.boxes.some((b) => b.kind === "loop")).toBe(false);
   });
 });
 
 describe("a map laid out", () => {
   const overlaps = (boxes: Box[]) => {
-    const cards = boxes.filter((b) => b.kind !== "pass");
+    const cards = boxes.filter((b) => b.kind !== "pass" && b.kind !== "loop");
     return cards.flatMap((a, i) =>
       cards
         .slice(i + 1)
@@ -130,10 +250,78 @@ describe("a map laid out", () => {
     expect(layDeck(model, NO_FOLDS)).toEqual(open);
   });
 
-  it("starts folded only where the study would be too small to read", () => {
+  it("starts folded only where the study would be too small to read, and folding helps", () => {
     const model = modelOf(quickstart);
     expect(firstFolds(model, 1920, 1080)).toEqual(NO_FOLDS);
-    expect(firstFolds(model, 500, 300).pipes.size).toBeGreaterThan(0);
+    // what decides stands higher than its one pipeline: folded, the map would be no smaller
+    const pipes = new Set(model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key)));
+    expect(layDeck(model, { ...NO_FOLDS, pipes }).h).toBe(layDeck(model, NO_FOLDS).h);
+    expect(firstFolds(model, 500, 300).pipes.size).toBe(0);
+    const nested = modelOf(nestedStudy);
+    const small = firstFolds(nested, 500, 300);
+    expect(small.passes.size).toBeGreaterThan(0);
+    expect(layDeck(nested, small).h).toBeLessThan(layDeck(nested, NO_FOLDS).h);
+  });
+
+  it("is laid out as many times for many samples as for a few, to find what to fold", () => {
+    const layouts = (samples: number) => {
+      const data: Any = structuredClone(quickstart);
+      const { samples: held } = data.study.problem.definition;
+      const [first = ""] = Object.keys(held);
+      const own = data.map.nodes.filter(
+        (n: Any) => n.sample === first && ["stage", "evaluator"].includes(n.kind),
+      );
+      const ids = new Set(own.map((n: Any) => n.id));
+      const inner = data.map.edges.filter((e: Any) => ids.has(e.target));
+      for (let k = 1; k < samples; k++) {
+        const renamed = (value: Any) =>
+          JSON.parse(
+            JSON.stringify(value)
+              .replaceAll(`/${first}/`, `/s${k}/`)
+              .replaceAll(`"${first}"`, `"s${k}"`),
+          );
+        held[`s${k}`] = { ...held[first], title: `Sample ${k}` };
+        data.map.nodes.push(...own.map(renamed));
+        data.map.edges.push(...inner.map(renamed));
+      }
+      const model = modelOf(data);
+      expect(model.passes[0]?.strips).toHaveLength(samples);
+      // every layout reads the loops of the study, as often each time
+      let reads = 0;
+      const { loops } = model;
+      Object.defineProperty(model, "loops", {
+        get: () => {
+          reads += 1;
+          return loops;
+        },
+      });
+      expect(firstFolds(model, 1600, 900).pipes.size).toBeGreaterThan(0);
+      return reads;
+    };
+    expect(layouts(200)).toBe(layouts(20));
+  });
+
+  it("starts with what there is room for open", () => {
+    const model = modelOf(nestedStudy);
+    const keys = model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key));
+    // the more room, the less is folded; what is open never makes the map outgrow its frame
+    const sizes = [700, 1000, 1300, 1600].map((h) => {
+      const folds = firstFolds(model, 1920, h);
+      const deck = layDeck(model, folds);
+      if (folds.passes.size === 0)
+        expect((h - 150) / (deck.h - deck.y)).toBeGreaterThanOrEqual(0.72);
+      return folds.passes.size * keys.length + folds.pipes.size;
+    });
+    expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
+    expect(sizes.at(-1)).toBe(0);
+    // however small the frame, a pipeline that takes no more of the map open is open
+    const small = firstFolds(model, 500, 300);
+    for (const key of small.pipes) {
+      const pipes = new Set([...small.pipes].filter((k) => k !== key));
+      const isShown = layDeck(model, small).boxes.some((b) => b.key === key);
+      if (isShown)
+        expect(layDeck(model, { ...small, pipes }).h).toBeGreaterThan(layDeck(model, small).h);
+    }
   });
 
   it("draws one wire for every edge it shows, from a part to another", () => {
@@ -486,6 +674,7 @@ describe("a map with many parameters beside its geometry", () => {
       for (const data_ of [data, nestedStudy]) {
         const deck = layDeck(modelOf(data_), NO_FOLDS);
         for (const box of deck.boxes) {
+          if (box.kind === "loop") continue; // around all of them
           expect(box.y).toBeGreaterThanOrEqual(0);
           expect(box.y + box.h).toBeLessThanOrEqual(deck.h);
           expect(box.x + box.w).toBeLessThanOrEqual(deck.w);

@@ -53,9 +53,10 @@ provenance.
 are looking at and the selected trial: copy it to show them to someone else. A link to a trial opens its
 results.
 
-**What a study does.** The map reads from left to right: what varies, the geometry built from it, what runs for
-each sample, what measures it, and what decides. A study that tries several settings for each trial
-([nested](nested-optimization.md)) has a band for each pass, the one that runs first at the top.
+**What a study does.** The line above the map says what the study is for. The map reads from left to right: what
+varies, the geometry built from it, what runs for each sample, what measures it, and what decides. In a
+[nested](nested-optimization.md) study, a frame such as *For each ECAL cell size* holds the steps repeated for each
+one, in order from the top: its best settings are found first, then what the study compares is measured with them.
 
 - Click a card to see what the study's definition says of it, how often it runs, and what it depends on and
   influences. Everything else fades. **Trace only this** follows one direction alone.
@@ -63,7 +64,7 @@ each sample, what measures it, and what decides. A study that tries several sett
   use one output, because nothing that changes between them reaches that stage. These are planned runs: a
   stage that fails is tried again by the next candidate.
 - A dashed line *sets* a value, a line *is read by* the next task, and a double line *measures* what decides.
-- The arrow beside a sample or a pass folds it. **Show each** draws alike samples one by one, and **Collapse
+- The arrow beside a sample or a step folds it. **Show each** draws alike samples one by one, and **Collapse
   all** folds everything. Moving the map or folding something keeps the rest in place.
 - **Present** goes through the study full screen, part by part, with the arrow keys.
 - What you select on the map and in the results stays apart: switching between **Study** and **Results** leaves

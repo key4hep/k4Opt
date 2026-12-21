@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const file = (path: string) => readFileSync(new URL(path, import.meta.url));
 const read = (path: string) => JSON.parse(file(path).toString());
@@ -99,19 +99,29 @@ test("the passes of a nested study are folded, opened, traced and gone through",
   await page.setViewportSize({ width: 1920, height: 1080 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
   const tools = map(page).locator(".tools");
-  for (const pass of ["Pass 1: Optimize the cluster size", "Pass 3: Optimize the barrel radius"])
+  for (const pass of ["Step 1: Optimize the cluster size", "Step 3: Measure"])
     await expect(tools.getByRole("button", { name: pass })).toBeVisible();
+  await expect(map(page).getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
+  for (const loop of ["For each barrel radius", "For each hit threshold"])
+    await expect(map(page).getByRole("heading", { name: loop })).toBeVisible();
+  // a click between the cards of a loop is one on the canvas: it lets go of what is selected
+  await card(page, "parameter:radius").click();
+  await expect(details(page)).toBeVisible();
+  const loop = await map(page).locator(".loop").first().boundingBox();
+  if (!loop) throw new Error("the loop is not drawn");
+  await page.mouse.click(loop.x + 60, loop.y + loop.height - 60);
+  await expect(details(page)).toBeHidden();
   const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
   if ((await toggle.textContent()) === "Collapse all") await toggle.click();
   await tools.getByRole("button", { name: "Open all" }).click();
   await expect(map(page).locator(".frame:not(.folded)")).toHaveCount(3);
   // a pass folded by hand stays folded when the rest follows
-  await map(page).getByRole("button", { name: "Collapse pass 3" }).click();
+  await map(page).getByRole("button", { name: "Collapse step 3" }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(1);
   await tools.getByRole("button", { name: "Collapse all" }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(3);
   await expect(toggle).toHaveText("Open all");
-  for (const pass of [/^Open pass 1/, /^Open pass 3/])
+  for (const pass of [/^Open step 1/, /^Open step 3/])
     await map(page).getByRole("button", { name: pass }).click();
   await expect(map(page).locator(".frame.folded")).toHaveCount(1);
 
@@ -188,12 +198,133 @@ test("nothing of a private file leaves the page from its map, full screen or fol
   expect(await page.evaluate(() => ({ ...localStorage, ...sessionStorage }))).toEqual({});
 });
 
+test("however long the names of a study, its map and its controls keep their room", async ({
+  page,
+}) => {
+  // a browser that keeps the page as it is, as one does that declines full screen
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error("declined"));
+  });
+  const study = read("../tests/fixtures/nested.json");
+  const { parameters } = study.study.problem.definition;
+  parameters.radius.title = "An inner radius with a name as long as anyone would write ".repeat(5);
+  parameters.size.title = "one_unbroken_name_".repeat(20);
+  const { objectives, constraints } = study.study.optimization;
+  for (const held of [...objectives, ...constraints])
+    held.title = "one_unbroken_identifier_".repeat(20);
+  /** Whether nothing in `part` is wider or higher than it. */
+  const holds = (part: Locator) =>
+    part.evaluate((e) => {
+      const own = e.getBoundingClientRect();
+      return [...e.querySelectorAll("*")].every((inner) => {
+        const r = inner.getBoundingClientRect();
+        return r.right <= own.right + 1 && r.bottom <= own.bottom + 1 && r.top >= own.top - 1;
+      });
+    });
+  for (const [width, height, least] of [
+    [1280, 720, 400],
+    [844, 390, 150],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await openFile(page, study);
+    const canvas = map(page).locator(".canvas");
+    expect((await canvas.boundingBox())?.height).toBeGreaterThan(least);
+    const goal = map(page).locator(".goal");
+    expect(await holds(goal)).toBe(true);
+    // cut where it is shown, whole for who asks
+    await expect(goal.getByRole("heading")).toHaveAttribute("title", /^Find the .*identifier/);
+
+    const toggle = map(page)
+      .locator(".tools")
+      .getByRole("button", { name: /^(Collapse all|Open all)$/ });
+    if ((await toggle.textContent()) === "Collapse all") await toggle.click();
+    await expect(map(page).locator(".frame.folded")).toHaveCount(3);
+    for (const step of await map(page).locator(".frame.folded").all()) {
+      expect(await holds(step)).toBe(true);
+      const [name, says] = [step.locator("> div"), step.locator("ul")];
+      const [a, b] = [await name.boundingBox(), await says.boundingBox()];
+      expect((a?.x ?? 0) + (a?.width ?? 0)).toBeLessThanOrEqual(b?.x ?? 0);
+    }
+
+    await toggle.click();
+    await expect(map(page).locator(".frame:not(.folded)")).toHaveCount(3);
+    for (const step of await map(page).locator(".frame:not(.folded)").all())
+      expect(await holds(step)).toBe(true);
+    // nor does a name run out of its card
+    const wide = await map(page)
+      .locator(".node:not([data-kind=loop], [data-kind=pass])")
+      .evaluateAll((cards) =>
+        cards.flatMap((e) => {
+          const { right } = e.getBoundingClientRect();
+          const out = [...e.querySelectorAll("b, small, p, span, em")].filter(
+            (inner) => inner.getBoundingClientRect().right > right + 1,
+          );
+          return out.map((inner) => inner.textContent);
+        }),
+      );
+    expect(wide).toEqual([]);
+
+    await map(page).getByRole("button", { name: "Present" }).click();
+    const steps = map(page).locator(".caption li button");
+    for (let k = 0; k < (await steps.count()); k++) {
+      await steps.nth(k).click();
+      expect((await canvas.boundingBox())?.height).toBeGreaterThan(least);
+      await expect(map(page).getByRole("button", { name: "Leave" })).toBeInViewport({ ratio: 1 });
+    }
+    await map(page).getByRole("button", { name: "Leave" }).click();
+  }
+});
+
+test("a long name leaves the buttons of a phone in reach", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const study = read("../tests/fixtures/nested.json");
+  for (const held of Object.values<{ title: string }>(study.study.problem.definition.parameters))
+    held.title = "Pandora_ECal_Barrel_Layer_Reconstructed_Energy_Threshold";
+  for (const held of study.study.optimization.objectives)
+    held.title = "one_unbroken_identifier_".repeat(20);
+  await openFile(page, study);
+  const stack = map(page).locator(".stack");
+  await expect(stack.locator("section")).toHaveCount(3);
+  expect(await stack.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  for (const fold of await stack.getByRole("button", { name: /^Collapse step/ }).all()) {
+    const box = await fold.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  }
+});
+
+test("the details count no runs where the study does not say how many trials a level has", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const study = read("../tests/fixtures/nested.json");
+  study.map.levels[1].trials = null;
+  await openFile(page, study);
+  await expect(map(page).locator(".loop p")).toHaveText(["3 values"]);
+  const toggle = map(page)
+    .locator(".tools")
+    .getByRole("button", { name: /^(Collapse all|Open all)$/ });
+  if ((await toggle.textContent()) === "Collapse all") await toggle.click();
+  await toggle.click();
+  await card(page, "2/gamma/simulation").click();
+  await expect(details(page)).toContainText("3, the other candidates reuse an output");
+  await card(page, "geometry").click();
+  await expect(details(page)).toContainText("3 times, once for every candidate"); // the last step
+  await expect(details(page).locator("dd", { hasText: /^once for every candidate$/ })).toHaveCount(
+    2,
+  );
+});
+
 test("a phone shows the same cards one below the other", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
   const stack = map(page).locator(".stack");
   await expect(stack).toBeVisible();
   await expect(stack.locator("section")).toHaveCount(3);
+  // the goal goes out of the way with the cards, and each loop holds what it repeats
+  await expect(stack.getByRole("heading", { name: /^Find the barrel radius/ })).toBeVisible();
+  const outer = stack.locator(".round", { hasText: "For each barrel radius" }).first();
+  await expect(outer.locator("section")).toHaveCount(3);
+  await expect(outer.locator(".round").locator("section")).toHaveCount(2);
   await stack.getByRole("button", { name: "Parameter Barrel radius" }).click();
   await expect(details(page)).toBeVisible();
   await expect(views(page)).toBeInViewport();

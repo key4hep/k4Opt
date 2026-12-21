@@ -60,9 +60,15 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
   const { levels } = model.map;
   const isNested = levels.length > 1;
   const top = levels[0]?.trials ?? model.tried.length;
-  /** How many candidates a level has in all, over every trial above it. */
+  /** How many candidates a level has in all, over every trial above it; `null` where that is not
+   * known. */
   const candidates = (level: number) =>
-    levels.slice(1, level + 1).reduce((n, each) => n * (each.trials ?? 1), top);
+    levels
+      .slice(1, level + 1)
+      .reduce<number | null>(
+        (n, each) => (n === null || each.trials === null ? null : n * each.trials),
+        top,
+      );
   const node = thing.node;
   // the parameters the trials of the top study differ in: not those fixed for all
   const searched = model.outer.filter((p) => p.level === 0);
@@ -77,8 +83,8 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       rows.push([
         "Here",
         thing.value.isChosen
-          ? "the value the pass before has chosen"
-          : "the value the pass above tries",
+          ? "the value the step before has chosen"
+          : "the value of this round of the loop around it",
       ]);
   }
   if (thing.geometry) {
@@ -89,13 +95,15 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
     );
     plan.push([
       "Definition",
-      isNested ? "the same in every pass, for one candidate" : "one for each candidate",
+      isNested ? "the same in every step, for one candidate" : "one for each candidate",
     ]);
-    for (const level of [...levels].reverse())
+    for (const level of [...levels].reverse()) {
+      const all = candidates(level.level);
       plan.push([
-        isNested ? `Built, pass ${levels.length - level.level}` : "Built",
-        `${candidates(level.level)} times, once for every candidate`,
+        isNested ? `Built, step ${levels.length - level.level}` : "Built",
+        `${all === null ? "" : `${all} times, `}once for every candidate`,
       ]);
+    }
     plan.push(["Reused", "never: only a stage can take another's output"]);
   }
   // the samples a part stands for, by its nodes
@@ -173,7 +181,16 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       const all = candidates(node.level);
       const runs = node.fresh === null ? 1 : candidates(node.fresh);
       const each = many ? " for each sample" : "";
-      if (runs < all)
+      if (all === null)
+        plan.push([
+          "Runs, at most",
+          node.fresh === node.level
+            ? `one${each} for each candidate`
+            : runs === null
+              ? `one${each} for several candidates, which share its output`
+              : `${runs}${each}, the other candidates reuse an output`,
+        ]);
+      else if (runs !== null && runs < all)
         plan.push(
           ["Candidates", `${all}${each}`],
           ["Runs, at most", `${runs}${each}, the other ${all - runs} reuse an output`],
@@ -277,7 +294,7 @@ export function Details({ model, thing, things, onSelect, way, onWay }: Props) {
       <header>
         <span data-kind={thing.kind}>
           {KIND_NAMES[thing.kind]}
-          {thing.pass && isNested ? ` · pass ${thing.pass.index}` : ""}
+          {thing.pass && isNested ? ` · step ${thing.pass.index}` : ""}
         </span>
         <h2>{thing.title}</h2>
         <button type="button" className="close" aria-label="Close" onClick={() => onSelect(null)}>

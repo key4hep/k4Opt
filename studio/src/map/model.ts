@@ -125,6 +125,17 @@ export interface Pass {
   ids: string[];
 }
 
+/** What is repeated for each candidate of a level that has levels below it: the steps of those
+ * levels, and the one that measures the candidate with the best of them. */
+export interface Loop {
+  level: number;
+  title: string;
+  /** How many candidates it goes through; `null` where that is not known. */
+  why: string | null;
+  /** What comes after each round. */
+  next: string;
+}
+
 export interface Geometry {
   key: string;
   ids: string[];
@@ -155,6 +166,10 @@ export interface Model {
   geometry: Geometry;
   /** The passes from the deepest, which runs first, to the top. */
   passes: Pass[];
+  /** The loops around the passes, from the outermost; none in a study of one level. */
+  loops: Loop[];
+  /** What the study is for, and how it goes about it, in words; `null` where nothing is judged. */
+  goal: { ask: string; how: string } | null;
   /** What each evaluator measures, by its name. */
   metrics: Map<string, { stage: string; metric: string; unit: string }[]>;
   /** The class that implements each evaluator. */
@@ -258,8 +273,11 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
   const nodes = map.nodes;
   const edges = map.edges;
   const depth = map.levels.length - 1;
-  const recordedTrials = results.trials.length;
-  const trialsOf = (level: number) => map.levels[level]?.trials ?? recordedTrials;
+  /** How many trials the study runs, or has recorded where it does not say. */
+  const topTrials = map.levels[0]?.trials ?? results.trials.length;
+  /** How many each study of `level` runs; `null` where that is not known. */
+  const trialsOf = (level: number) =>
+    level === 0 ? topTrials : (map.levels[level]?.trials ?? null);
   const fixed = fields(optimization[0]?.fixed ?? {}, "the fixed values");
 
   const metrics = new Map<string, { stage: string; metric: string; unit: string }[]>();
@@ -322,6 +340,18 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
   const perDesign = (level: number) =>
     titlesOf(level).length > 2 ? "design" : listed(titlesOf(level));
 
+  /** How many candidates of `level` are tried, each time it is searched; `null` where that is not
+   * known. */
+  const tries = (level: number) => {
+    const n = trialsOf(level);
+    return n === null ? null : some(n, titlesOf(level).length > 1 ? "combination" : "value");
+  };
+  /** The parameters of every level below `level`, or how many they are. */
+  const bestBelow = (level: number) => {
+    const titles = map.levels.slice(level + 1).flatMap((_, i) => titlesOf(level + 1 + i));
+    return titles.length > 3 ? `values of ${titles.length} parameters` : listed(titles);
+  };
+
   /** How often a task runs anew, in words. */
   const planned = (node: MapNode): string => {
     if (node.given === "file") return "from a file";
@@ -332,9 +362,12 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     if (node.fresh === level)
       return depth === 0 || level === 0 ? "every candidate" : "every setting";
     if (node.fresh === null) return "once, for all";
-    let shared = 1;
-    for (let l = node.fresh + 1; l <= level; l++) shared *= trialsOf(l);
-    return `once, shared by ${shared}`;
+    let shared: number | null = 1;
+    for (let l = node.fresh + 1; l <= level; l++) {
+      const n = trialsOf(l);
+      shared = shared === null || n === null ? null : shared * n;
+    }
+    return shared === null ? "once, shared" : `once, shared by ${shared}`;
   };
 
   const judged = new Set(edges.filter((e) => e.kind === "measures").map((e) => e.source));
@@ -566,24 +599,23 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       .filter((n) => n.kind === "objective" || n.kind === "constraint" || n.kind === "choice")
       .map(end);
     const own = titlesOf(level);
-    const deeper = depth > level ? titlesOf(level + 1) : [];
+    // the deepest level is optimized within one step; of each above it, a step measures its
+    // candidates with the best of the levels below: by what, the cards that decide say
+    const isMeasured = level < depth;
     const title =
-      level > 0
-        ? `Optimize the ${listed(own)}`
-        : depth > 0
-          ? `Optimize the ${perDesign(0)}`
-          : own.length > 2
-            ? "Evaluate each design"
-            : `Evaluate each ${listed(own)}`;
-    const deepest = map.levels.slice(1).flatMap((_, i) => titlesOf(i + 1));
+      depth === 0
+        ? `Evaluate each ${perDesign(0)}`
+        : isMeasured
+          ? "Measure"
+          : `Optimize the ${listed(own)}`;
     const why =
-      level > 0
-        ? `${some(trialsOf(level), "setting")} for each ${perDesign(level - 1)}${deeper.length ? `, each with its best ${listed(deeper)}` : ""}`
-        : depth > 0
-          ? `${some(trialsOf(0), "setting")}, each with its best ${listed(deepest)}`
-          : own.length > 2
-            ? `${own.length} parameters vary together`
-            : some(trialsOf(0), "candidate");
+      depth === 0
+        ? own.length > 2
+          ? `${own.length} parameters vary together`
+          : some(topTrials, "candidate")
+        : isMeasured
+          ? `with the best ${bestBelow(level)}`
+          : [tries(level), `for each ${perDesign(level - 1)}`].filter(Boolean).join(" ");
     return {
       level,
       index: depth - level + 1,
@@ -615,6 +647,33 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
 
   const passes: Pass[] = [];
   for (let level = depth; level >= 0; level--) passes.push(pass(level));
+  const loops = map.levels.slice(0, -1).map((_, level) => ({
+    level,
+    title: `For each ${perDesign(level)}`,
+    why: tries(level),
+    // on a wire, which has no room for long names
+    next: perDesign(level).length > 48 ? "next" : `next ${perDesign(level)}`,
+  }));
+  const goal = () => {
+    const ends = passes.at(-1)?.ends ?? [];
+    const judged = ends.filter((e) => e.kind === "objective");
+    const [only] = judged;
+    if (only === undefined || titlesOf(0).length === 0) return null;
+    const wanted =
+      judged.length === 1
+        ? `the ${only.isUp ? "highest" : "lowest"} ${lower(only.title)}`
+        : judged.length > 3
+          ? `the best trade-off between ${judged.length} objectives`
+          : `the best trade-off between ${listed(judged.map((e) => `${lower(e.title)} (${e.isUp ? "high" : "low"})`))}`;
+    const limits = ends
+      .filter((e) => e.kind === "constraint")
+      .map((e) => `${lower(e.title)} ${e.bound}`);
+    return {
+      ask: `Find the ${perDesign(0)} with ${wanted}${limits.length ? `, keeping ${limits.length > 2 ? `${limits.length} constraints` : listed(limits)}` : ""}`,
+      // what the study sets out to do: how far it came, its trials say
+      how: `Try ${tries(0)}${titlesOf(0).length > 2 ? ` of ${titlesOf(0).length} parameters` : ""}${depth > 0 ? `, and for each, search for the best ${bestBelow(0)}` : ""}.`,
+    };
+  };
   const geometry = definition.geometry;
   const geometryFields = typeof geometry === "string" ? null : fields(geometry, "the geometry");
   const file =
@@ -627,6 +686,8 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     params,
     outer: params.filter((p) => (p.level ?? 0) === 0),
     passes,
+    loops,
+    goal: goal(),
     metrics,
     classes,
     geometry: {
@@ -927,7 +988,7 @@ export function stepsOf(model: Model, title: string): Step[] {
     {
       id: "whole",
       caption: title,
-      text: isNested ? `A study in ${model.passes.length} passes` : "The whole study",
+      text: model.goal?.ask ?? "The whole study",
       keys: [],
     },
     {
@@ -1031,7 +1092,7 @@ export function nameOf(model: Model, thing: Thing): string {
   const alike = thing.pass.strips.filter((s) => s.title === strip?.title).length > 1;
   const called = strip && (alike ? strip.members.join(", ") : strip.title);
   const sample = strip && thing.pass.strips.length > 1 ? ` · ${called}` : "";
-  const pass = model.passes.length > 1 ? ` · pass ${thing.pass.index}` : "";
+  const pass = model.passes.length > 1 ? ` · step ${thing.pass.index}` : "";
   return `${thing.title}${sample}${pass}`;
 }
 
