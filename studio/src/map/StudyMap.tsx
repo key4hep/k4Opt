@@ -560,14 +560,14 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
     [deck, toggle],
   );
   const pipes = model.passes.flatMap((pass) => pass.strips.map((strip) => strip.key));
-  const inner = model.passes.filter((pass) => pass.level > 0).map((pass) => pass.level);
+  // the one pass of a study that is not nested has no frame to fold
+  const passes = model.passes.length > 1 ? model.passes.map((pass) => pass.level) : [];
   const isAnyOpen =
-    pipes.some((k) => !folds.pipes.has(k)) ||
-    (model.passes.length > 1 && inner.some((level) => !folds.passes.has(level)));
+    pipes.some((k) => !folds.pipes.has(k)) || passes.some((level) => !folds.passes.has(level));
   const all = (close: boolean) => {
     const next = {
       pipes: new Set(close ? pipes : []),
-      passes: new Set(close ? inner : []),
+      passes: new Set(close ? passes : []),
       stacks: new Set<string>(),
     };
     setFolds(next);
@@ -859,7 +859,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, step, onPresen
             +
           </button>
           <hr />
-          {(pipes.length > 0 || inner.length > 0) && (
+          {(pipes.length > 0 || passes.length > 0) && (
             <>
               <button type="button" onClick={() => all(isAnyOpen)}>
                 {isAnyOpen ? "Collapse all" : "Open all"}
