@@ -629,7 +629,7 @@ export function EndCard({ end }: { end: End }) {
           </div>
         </header>
         {end.within.map((constraint) => (
-          <small key={constraint} className="within">
+          <small key={constraint} className="within" title={constraint}>
             with {constraint}
           </small>
         ))}
@@ -668,8 +668,8 @@ export function PassFrame({ pass }: { pass: Pass }) {
       <header>
         <span className="number">{pass.index}</span>
         <div>
-          <h2>{pass.title}</h2>
-          <p>{pass.why}</p>
+          <h2 title={pass.title}>{pass.title}</h2>
+          <p title={pass.why}>{pass.why}</p>
         </div>
       </header>
       <Fold
@@ -687,7 +687,7 @@ export function LoopName({ loop }: { loop: Loop }) {
     <header className="loop-name">
       <MapIcon name="again" size={17} />
       <h2>{loop.title}</h2>
-      <p>{loop.why}</p>
+      {loop.why !== null && <p>{loop.why}</p>}
     </header>
   );
 }
@@ -716,6 +716,7 @@ export function FoldedPass({ pass }: { pass: Pass }) {
       data-level={pass.level}
       aria-expanded={false}
       aria-label={`Open step ${pass.index}: ${pass.title}`}
+      title={`${pass.title}: ${pass.why}`}
       data-dim={lit !== null && !pass.ids.some((id) => lit.has(id))}
       onClick={() => fold("passes", pass.level)}
     >

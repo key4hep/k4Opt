@@ -13,7 +13,7 @@ export function widthOf(text: string, size: number, weight = 500): number {
   return pen.measureText(text).width;
 }
 
-/** How many lines `text` takes, broken between words, in `width` px. */
+/** How many lines `text` takes in `width` px, broken between words, and within one too long for a line. */
 export function linesOf(text: string, size: number, weight: number, width: number): number {
   let lines = 1;
   let used = 0;
@@ -23,7 +23,8 @@ export function linesOf(text: string, size: number, weight: number, width: numbe
       lines += 1;
       used = 0;
     }
-    used += w;
+    lines += Math.max(0, Math.ceil(w / width) - 1);
+    used += w > width ? w % width : w;
   }
   return lines;
 }

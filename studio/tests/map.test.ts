@@ -73,6 +73,22 @@ describe("the map of a nested study", () => {
     ]);
   });
 
+  it("counts no trials where the study does not say how many a level runs", () => {
+    const data: Any = structuredClone(nestedStudy);
+    data.map.levels[1].trials = null; // of the hit threshold: the study has 3 trials of its own
+    const [deepest, middle, top] = modelOf(data).passes;
+    expect(modelOf(data).loops.map((l) => l.why)).toEqual(["3 values", null]);
+    expect(deepest?.why).toBe("2 values for each hit threshold");
+    expect(deepest?.strips[0]?.stages[0]?.planned).toBe("once, shared");
+    expect(middle?.strips[0]?.stages[0]?.planned).toBe("once, shared");
+    expect(top?.strips[0]?.stages[0]?.planned).toBe("every candidate");
+    data.map.levels[2].trials = null;
+    expect(modelOf(data).passes[0]?.why).toBe("for each hit threshold");
+    // the top one has as many as it recorded
+    data.map.levels[0].trials = null;
+    expect(modelOf(data).loops[0]?.why).toBe("3 values");
+  });
+
   it("draws each loop around the steps it repeats, one within the other", () => {
     const isAround = (a: Box, b: Box) =>
       a.x < b.x && a.y < b.y && a.x + a.w > b.x + b.w && a.y + a.h > b.y + b.h;

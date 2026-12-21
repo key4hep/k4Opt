@@ -706,6 +706,9 @@
   --c: inherit;
 }
 .map .choice .within {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin: 7px 0 0 40px;
 }
 .chosen {
@@ -753,6 +756,21 @@
   gap: 9px;
   align-items: flex-start;
   width: 176px;
+}
+/* as many lines as the layout keeps room for (layout.ts) */
+.frame > header > div {
+  min-width: 0;
+}
+.frame > header > div > * {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+.frame > header > div > h2 {
+  -webkit-line-clamp: 6;
 }
 .map .frame h2 {
   margin: 0;
@@ -937,6 +955,17 @@
 .folded > div {
   flex: none;
   max-width: 50%;
+}
+/* the card is as high as it is: all of it is in its tooltip */
+.folded > div > * {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+.folded > div > h2 {
+  -webkit-line-clamp: 2;
 }
 .folded ul {
   display: flex;
@@ -1288,6 +1317,38 @@
   min-height: 132px;
   padding: 16px 46px 30px;
   background: var(--map-canvas);
+}
+/* however long what it says, the map keeps its room and the controls stay in reach */
+.caption > div {
+  flex: 1;
+  min-width: 0;
+}
+.caption > div > * {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.caption > ol,
+.caption > .button {
+  flex: none;
+}
+/* where the page is not on the full screen, its footer stays below */
+.map:not(:fullscreen) > .caption {
+  padding-bottom: calc(var(--footer) + 14px);
+}
+@media (max-height: 560px) {
+  .map .caption {
+    min-height: 0;
+    padding: 8px 24px 12px;
+  }
+  .map:not(:fullscreen) > .caption {
+    padding-bottom: calc(var(--footer) + 6px);
+  }
+  .caption > div > * {
+    -webkit-line-clamp: 1;
+  }
 }
 .map .caption h2 {
   font-size: clamp(28px, 3.2vw, 50px);

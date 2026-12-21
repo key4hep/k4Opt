@@ -172,8 +172,8 @@ export function StudyMap({ model, title, theme, isShown }: Props) {
       {at && step !== null && (
         <div className="caption">
           <div>
-            <h2>{at.caption}</h2>
-            <p>{at.text}</p>
+            <h2 title={at.caption}>{at.caption}</h2>
+            <p title={at.text}>{at.text}</p>
           </div>
           <ol>
             {steps.map((s, i) => (

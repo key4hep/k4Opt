@@ -130,7 +130,8 @@ export interface Pass {
 export interface Loop {
   level: number;
   title: string;
-  why: string;
+  /** How many candidates it goes through; `null` where that is not known. */
+  why: string | null;
   /** What comes after each round. */
   next: string;
 }
@@ -272,8 +273,11 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
   const nodes = map.nodes;
   const edges = map.edges;
   const depth = map.levels.length - 1;
-  const recordedTrials = results.trials.length;
-  const trialsOf = (level: number) => map.levels[level]?.trials ?? recordedTrials;
+  /** How many trials the study runs, or has recorded where it does not say. */
+  const topTrials = map.levels[0]?.trials ?? results.trials.length;
+  /** How many each study of `level` runs; `null` where that is not known. */
+  const trialsOf = (level: number) =>
+    level === 0 ? topTrials : (map.levels[level]?.trials ?? null);
   const fixed = fields(optimization[0]?.fixed ?? {}, "the fixed values");
 
   const metrics = new Map<string, { stage: string; metric: string; unit: string }[]>();
@@ -336,9 +340,12 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
   const perDesign = (level: number) =>
     titlesOf(level).length > 2 ? "design" : listed(titlesOf(level));
 
-  /** How many candidates of `level` are tried, each time it is searched. */
-  const tries = (level: number) =>
-    some(trialsOf(level), titlesOf(level).length > 1 ? "combination" : "value");
+  /** How many candidates of `level` are tried, each time it is searched; `null` where that is not
+   * known. */
+  const tries = (level: number) => {
+    const n = trialsOf(level);
+    return n === null ? null : some(n, titlesOf(level).length > 1 ? "combination" : "value");
+  };
   /** The parameters of every level below `level`, or how many they are. */
   const bestBelow = (level: number) => {
     const titles = map.levels.slice(level + 1).flatMap((_, i) => titlesOf(level + 1 + i));
@@ -355,9 +362,12 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
     if (node.fresh === level)
       return depth === 0 || level === 0 ? "every candidate" : "every setting";
     if (node.fresh === null) return "once, for all";
-    let shared = 1;
-    for (let l = node.fresh + 1; l <= level; l++) shared *= trialsOf(l);
-    return `once, shared by ${shared}`;
+    let shared: number | null = 1;
+    for (let l = node.fresh + 1; l <= level; l++) {
+      const n = trialsOf(l);
+      shared = shared === null || n === null ? null : shared * n;
+    }
+    return shared === null ? "once, shared" : `once, shared by ${shared}`;
   };
 
   const judged = new Set(edges.filter((e) => e.kind === "measures").map((e) => e.source));
@@ -602,10 +612,10 @@ function modelOf(map: MapData, study: Fields, results: Results): Model {
       depth === 0
         ? own.length > 2
           ? `${own.length} parameters vary together`
-          : some(trialsOf(0), "candidate")
+          : some(topTrials, "candidate")
         : isMeasured
           ? `with the best ${bestBelow(level)}`
-          : `${tries(level)} for each ${perDesign(level - 1)}`;
+          : [tries(level), `for each ${perDesign(level - 1)}`].filter(Boolean).join(" ");
     return {
       level,
       index: depth - level + 1,

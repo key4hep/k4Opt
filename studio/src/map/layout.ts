@@ -375,7 +375,10 @@ export function layDeck(model: Model, folds: Folds): Deck {
     const tallest = Math.max(0, ...controls.map((c) => c.h));
     const headH = isNested
       ? Math.max(
-          6 + linesOf(pass.title, 16, 660, 138) * 20 + linesOf(pass.why, 12, 500, 138) * 16.5,
+          // as many lines as are shown of them, at most (map.css)
+          6 +
+            Math.min(6, linesOf(pass.title, 16, 660, 138)) * 20 +
+            Math.min(5, linesOf(pass.why, 12, 500, 138)) * 16.5,
           tallest,
         )
       : tallest;
