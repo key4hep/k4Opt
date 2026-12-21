@@ -14,7 +14,7 @@ anew for every candidate of the outer ones, then compares the outer candidates e
 
 For each of 8 cell sizes proposed by Optuna, an inner study scans five Pandora thresholds, and
 the best by `pi0.resolved` represents that cell size. The five thresholds of one cell size share
-one simulation; the selected threshold is then evaluated again on new events, which needs a second
+one simulation; the selected threshold is then evaluated on independent events, which needs a second
 simulation. `k4opt explain` shows the plan: 16 simulations and 48 reconstructions for the 8 cell
 sizes.
 
@@ -35,8 +35,9 @@ k4opt optimize examples/workspace/studies/cld-pi0-nested.yaml --workers 16 --out
 ## Why the best is evaluated again
 
 The best of several trials on the same events looks better than it is: it is partly selected for
-its fluctuations. k4opt therefore evaluates the selected inner candidate once more, **on new
-events**, and reports that to the outer level. Every sample must make its own events for this,
+its fluctuations. k4opt therefore evaluates the selected inner candidate once more, **on
+statistically independent events** (the same samples, generated with a new random seed), and reports
+that to the outer level. Every sample must make its own events for this,
 so a sample read from an event file is refused in nested studies.
 
 The outer level still picks its best among its candidates, which is optimistic in turn.

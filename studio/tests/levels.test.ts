@@ -168,7 +168,7 @@ describe("what a trial is to the one above", () => {
   it("is what the record says, whichever trial is looked at", () => {
     expect(role([], 0)).toBeNull();
     expect(role([0], 1)).toBe(
-      "Chosen as the best settings for trial 0, and used there. They were measured again there, so the two measurements can differ.",
+      "Chosen as the best settings for trial 0, and used there. They were evaluated on independent events there, so the two results can differ.",
     );
     expect(role([0], 0)).toBe(
       "Tried for trial 0, but not used: trial 1 here was chosen as the best.",
@@ -180,10 +180,14 @@ describe("what a trial is to the one above", () => {
   it("says how far an interrupted search got", () => {
     const stop = (change: object) => (data: Any) => Object.assign(data.trials[0], change);
     expect(role([0], 0, stop({ ...interrupted, selected: null }))).toMatch(/is not chosen yet\.$/);
-    expect(role([0], 1, stop(interrupted))).toMatch(/still to be measured again\.$/);
-    expect(role([0], 1, stop({ ...interrupted, outcome: "error" }))).toMatch(/were not measured/);
+    expect(role([0], 1, stop(interrupted))).toMatch(
+      /still to be evaluated on independent events\.$/,
+    );
+    expect(role([0], 1, stop({ ...interrupted, outcome: "error" }))).toMatch(/were not evaluated/);
     const failed = { outcome: "failed", assessment: null };
-    expect(role([0], 1, stop(failed))).toMatch(/Measuring them again ended as failed\.$/);
+    expect(role([0], 1, stop(failed))).toMatch(
+      /Evaluating them on independent events ended as failed\.$/,
+    );
   });
   it("compares nothing where the settings are chosen by what the trial above has no objective of", () => {
     const apart = read((data) => {
@@ -199,7 +203,7 @@ describe("what a trial is to the one above", () => {
     ]);
     // a level further down, both have it
     expect(tuning(inner.results, trialAt(inner, 1))).toMatch(/can differ from the one/);
-    expect(roleOf(at(apart, 0, 1), trialAt(at(apart, 0, 1), 0))).toMatch(/measurements can differ/);
+    expect(roleOf(at(apart, 0, 1), trialAt(at(apart, 0, 1), 0))).toMatch(/results can differ/);
   });
   it("leaves the two measurements of one configuration apart", () => {
     const level = at(read(), 0);

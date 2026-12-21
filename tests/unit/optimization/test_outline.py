@@ -70,8 +70,8 @@ def test_the_levels_read_as_loops_with_what_picks_and_what_judges(example: Any) 
     search = lines.index("Search")
     assert lines[search + 1 : search + 5] == [
         "for each ECAL cell size (8 trials of optuna, seed 42)",
-        "├── tune Pandora ECAL hit threshold (grid of 5 points)",
-        "│ └── keep the best by ▲ π⁰ photons resolved, measured again on new events",
+        "├── optimize Pandora ECAL hit threshold (grid of 5 points)",
+        "│ └── keep the best by ▲ π⁰ photons resolved, then evaluate it on independent events",
         "└── compare by ▲ π⁰ photons resolved and ▼ Readout channels",
     ]
     assert not any(line.startswith("warning:") for line in lines)
@@ -155,9 +155,9 @@ def test_each_level_below_is_a_loop_inside_the_one_above_with_events_of_its_own(
     assert lines[search + 1 : search + 7] == [
         "for each ECAL cell size (4 trials of optuna, seed 42)",
         "├── for each Pandora ECAL hit threshold (2 of a grid of 5 points)",
-        "│ ├── tune HCAL hit threshold (3 trials of optuna, seed drawn at start)",
-        "│ │ └── keep the best by ▲ π⁰ photons resolved, measured again on new events",
-        "│ └── keep the best by ▲ π⁰ photons resolved, measured again on new events",
+        "│ ├── optimize HCAL hit threshold (3 trials of optuna, seed drawn at start)",
+        "│ │ └── keep the best by ▲ π⁰ photons resolved, then evaluate it on independent events",
+        "│ └── keep the best by ▲ π⁰ photons resolved, then evaluate it on independent events",
         "└── compare by ▲ π⁰ photons resolved and ▼ Readout channels",
     ]
 
@@ -171,7 +171,9 @@ def test_an_inner_objective_is_called_by_its_own_title(example: Any) -> None:
         document["inner"]["objective"] = objective
 
     lines = pictured(example(levels=titled), 8)
-    assert "│ └── keep the best by ▲ Tuned π⁰ photons, measured again on new events" in lines
+    assert (
+        "│ └── keep the best by ▲ Tuned π⁰ photons, then evaluate it on independent events" in lines
+    )
     assert "└── compare by ▲ π⁰ photons resolved and ▼ Readout channels" in lines
 
 

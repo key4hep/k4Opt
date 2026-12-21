@@ -166,7 +166,7 @@ test("what the optimization selected stays so, and its two measurements apart", 
   const role = inspector(page).locator(".role");
   await expect(role).toContainText("Chosen as the best settings for trial 0");
   await expect(measured(page, "Cells hit")).toHaveText(cellsHit([0], 1));
-  await expect(measured(page, "Cells hit, measured again")).toHaveText(cellsHit([], 0));
+  await expect(measured(page, "Cells hit, on independent events")).toHaveText(cellsHit([], 0));
   await expect(row(page, 1)).toContainText("used for trial 0");
 
   await row(page, 0).click(); // looked at, not selected by the optimization
@@ -512,7 +512,7 @@ test("settings chosen by what the trial has no objective of are compared with no
   await shows(page, [0], 1);
   const role = inspector(page).locator(".role"); // its own settings, below, are comparable
   await expect(role).toContainText("not an objective of trial 0");
-  await expect(role).not.toContainText("measured again");
+  await expect(role).not.toContainText("independent events");
   await expect(role).not.toContainText("can differ");
 });
 

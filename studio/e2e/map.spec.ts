@@ -99,7 +99,7 @@ test("the passes of a nested study are folded, opened, traced and gone through",
   await page.setViewportSize({ width: 1920, height: 1080 });
   await openFile(page, file("../tests/fixtures/nested.json").toString(), "nested.json");
   const tools = map(page).locator(".tools");
-  for (const pass of ["Pass 1: Choose the cluster size", "Pass 3: Measure again, on other events"])
+  for (const pass of ["Pass 1: Optimize the cluster size", "Pass 3: Optimize the barrel radius"])
     await expect(tools.getByRole("button", { name: pass })).toBeVisible();
   const toggle = tools.getByRole("button", { name: /^(Collapse all|Open all)$/ });
   if ((await toggle.textContent()) === "Collapse all") await toggle.click();

@@ -254,7 +254,7 @@ function Role(props: Pick<Props, "level" | "onSelect"> & { trial: Trial; isExact
             held && (
               <Row
                 key={label}
-                name={`${called}, measured again`}
+                name={`${called}, on independent events`}
                 hint={`${label}, of trial ${tuned.number}, which uses these settings`}
                 value={number(held.value, held.unit, held.uncertainty)}
               >

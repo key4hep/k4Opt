@@ -49,7 +49,7 @@ access to add one.
 
 - **The same study again** on the same software: run the same study file with a new output
   directory. Every stage runs with the same seeds.
-- **On other events**: write a candidate's values into a study without `optimization` and
+- **On independent events**: write a candidate's values into a study without `optimization` and
   evaluate it with `k4opt evaluate --replicate N`, other seeds: an independent check of a result
   ([how](nested-optimization.md#check-a-chosen-configuration-on-new-events)).
 - **Elsewhere**: `k4opt software show` prints the software of the current shell and the id a

@@ -99,7 +99,7 @@ def test_each_cell_size_is_judged_at_its_best_threshold_on_new_events(
     said = [" ".join(line.split()) for line in first.splitlines()]
     assert said[said.index("Search") + 1 : said.index("Search") + 3] == [
         "for each ECAL cell size (1 trial of optuna, seed 42)",
-        f"├── tune Pandora ECAL hit threshold (grid of {TUNING} points)",
+        f"├── optimize Pandora ECAL hit threshold (grid of {TUNING} points)",
     ], first
     assert any(line.startswith("Pandora ECAL hit threshold 0.1 · 0.5 · 2 →") for line in said)
     assert f"simulation 2× ({2 * EVENTS} events) · reconstruction 4× · pi0 4× · readout 1×" in said
