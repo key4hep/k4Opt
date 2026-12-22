@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from k4opt.evaluation import (
@@ -49,11 +50,36 @@ def test_separation_uses_whole_bins_and_includes_background_overflow(tmp_path: P
         },
     )
     evaluator.check(request)
-    assert evaluator.evaluate(request) == {
-        ("analysis", "background_rejection"): pytest.approx(0.7),
-        ("analysis", "signal_efficiency"): 1.0,
-        ("analysis", "cut"): 2,
+    measured = {m.metric: m for m in evaluator.evaluate(request).measurements}
+    assert {name: m.value for name, m in measured.items()} == {
+        "background_rejection": pytest.approx(0.7),
+        "signal_efficiency": 1.0,
+        "cut": 2,
     }
+
+
+def test_the_uncertainty_of_the_separation_is_the_spread_of_repeated_measurements(
+    tmp_path: Path,
+) -> None:
+    """Also that of the cut, which is chosen on the same events: a binomial uncertainty of the
+    rejection alone would be too small."""
+    truth = {"gamma": [0.6, 0.25, 0.15], "pi0": [0.2, 0.3, 0.5]}
+    rng, evaluator = np.random.default_rng(7), example("separation.py", "Separation")
+    rejections = []
+    for _ in range(300):
+        items = {
+            name: (histogram(tmp_path, name, rng.multinomial(400, shares).tolist()),)
+            for name, shares in truth.items()
+        }
+        request = EvaluationRequest(
+            settings={"signal_efficiency": 0.85},
+            roles={"signal": items["gamma"], "background": items["pi0"]},
+        )
+        rejections.append(evaluator.evaluate(request).measurements[0])
+    spread = np.std([m.value for m in rejections])
+    said = np.mean([m.uncertainty for m in rejections])
+    assert said == pytest.approx(spread, rel=0.25)
+    assert said > 3 * math.sqrt(0.5 * 0.5 / 400)  # the binomial one
 
 
 @pytest.mark.parametrize(

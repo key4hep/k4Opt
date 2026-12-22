@@ -4,13 +4,35 @@ Signal and background are histograms of one dimensionless shower variable, low f
 Accept values through the first whole bin reaching the requested signal efficiency. Report
 rejection as the fraction of background rejected (1 - efficiency), finite even for zero passes.
 There is no interpolation within a bin and no claim of independent validation of the cut.
+
+The uncertainties come from a bootstrap: both histograms are drawn again from themselves many
+times, the cut is chosen anew each time, and the spread of the results is the uncertainty. So it
+includes that the cut itself depends on the signal events.
 """
 
 import json
 import math
 from itertools import pairwise
 
-from k4opt.evaluation import EvaluationContractError, Evaluator, Role
+import numpy as np
+
+from k4opt.evaluation import (
+    EvaluationContractError,
+    EvaluationResult,
+    Evaluator,
+    Measurement,
+    Role,
+)
+
+REPLICAS = 400  # how often the histograms are drawn again: the uncertainty is good to 4 %
+
+
+def separate(signal, background, edges, efficiency):
+    """The background rejection, the signal efficiency and the cut, at the upper edge of the first
+    bin up to which at least ``efficiency`` of the signal lies."""
+    kept = np.cumsum(signal) / sum(signal)
+    last = np.argmax(kept >= efficiency)
+    return 1 - sum(background[: last + 1]) / sum(background), kept[last], edges[last + 1]
 
 
 class Separation(Evaluator):
@@ -63,16 +85,26 @@ class Separation(Evaluator):
         bedges, b, background_overflow = self._histogram(background)
         if edges != bedges:
             self.fail("signal and background histograms need identical bin edges")
-        total = sum(s) + signal_overflow
-        selected, accepted = 0, 0
-        for index, count in enumerate(s):
-            selected += count
-            accepted += b[index]
-            if selected / total >= request.settings["signal_efficiency"]:
-                return {
-                    ("analysis", "background_rejection"): 1
-                    - accepted / (sum(b) + background_overflow),
-                    ("analysis", "signal_efficiency"): selected / total,
-                    ("analysis", "cut"): edges[index + 1],
-                }
-        self.invalid("signal efficiency needs overflow events; increase the last bin edge")
+        # the events beyond the last edge are one more bin, which the cut may not reach
+        s, b = np.array([*s, signal_overflow]), np.array([*b, background_overflow])
+        edges = [*edges, edges[-1]]
+        efficiency = request.settings["signal_efficiency"]
+        if sum(s[:-1]) / sum(s) < efficiency:
+            self.invalid("signal efficiency needs overflow events; increase the last bin edge")
+        values = separate(s, b, edges, efficiency)
+        rng = np.random.default_rng(1)  # the same histograms give the same uncertainties
+        again = [
+            separate(
+                rng.multinomial(sum(s), s / sum(s)),
+                rng.multinomial(sum(b), b / sum(b)),
+                edges,
+                efficiency,
+            )
+            for _ in range(REPLICAS)
+        ]
+        return EvaluationResult.valid(
+            Measurement(stage, metric, float(value), "1", float(spread))
+            for (stage, metric), value, spread in zip(
+                self.metrics, values, np.std(again, axis=0), strict=True
+            )
+        )

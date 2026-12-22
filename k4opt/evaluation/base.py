@@ -25,7 +25,8 @@ anyway:
   ones, and ``request.roles["signal"]`` holds them (:class:`~k4opt.evaluation.Role`);
 * ``evaluate`` may return ``{"hit_cells": 3.2}`` or ``{"hit_cells": [3, 4, 2]}`` (a number, or
   per-event values, a list or a numpy array, that become their unweighted mean with its
-  standard error) instead of an :class:`EvaluationResult`;
+  standard error; ``[True, False, True]`` the fraction that passed, with the uncertainty of an
+  efficiency) instead of an :class:`EvaluationResult`;
 * ``cls.reject(...)`` in ``check`` rejects the candidate before anything of it runs;
   ``self.invalid(...)`` and ``self.fail(...)`` end an evaluation with that status.
 

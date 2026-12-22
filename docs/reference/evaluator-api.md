@@ -83,7 +83,11 @@ To read files directly: `read_events`, `read_collection`, `available_collections
 Return either a mapping or an `EvaluationResult`:
 
 ```python
-return {"ecal.cells": cells}  # list: mean ± standard error; number: itself
+return {
+    "ecal.cells": [212, 198, 220],         # a list: mean ± standard error
+    "ecal.found": [True, False, True],     # True or False: the fraction ± its uncertainty
+    "ecal.channels": 91_500_000,           # a number: itself
+}
 ```
 
 ```python
@@ -103,5 +107,8 @@ return EvaluationResult.valid(
 | `blocked` | Set by k4opt when something the evaluator reads did not succeed. |
 
 A list of per-event values becomes its unweighted mean with the standard error of the mean
-(`s/√N`); weighted events need the evaluator's own estimate. An uncertainty left out means *not
+(`s/√N`); weighted events need the evaluator's own estimate. A list of `True` and `False` becomes
+an efficiency: the fraction that is `True`, with the standard deviation of the efficiencies these
+counts allow ([Ullrich and Xu](https://arxiv.org/abs/physics/0701199)). It is close to
+`√(p(1−p)/N)`, but not zero when every event passes, or none. An uncertainty left out means *not
 provided*, not zero. A missing measurement is absent, never replaced by 0 or infinity.
