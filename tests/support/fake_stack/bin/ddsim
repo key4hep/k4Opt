@@ -37,8 +37,18 @@ if here.parent.name == "attempts":  # <run>/samples/<sample>/simulation/attempts
 sample, run = here.parent.name, here.parents[2].name
 told = {**control.get("*", {}), **control.get(sample, {}), **control.get(f"{run}.{sample}", {})}
 marks = Path(control["dir"]) if "dir" in control else None
+
+
+def mark(name):
+    """Make the file ``name`` with the pid, whole from the moment it is there: a test may read it
+    at once."""
+    unfinished = marks / f".{name}.{os.getpid()}"
+    unfinished.write_text(str(os.getpid()))
+    unfinished.replace(marks / name)
+
+
 if marks is not None:
-    (marks / f"{run}.{sample}.started").write_text(str(os.getpid()))
+    mark(f"{run}.{sample}.started")
 waited = told.get("await")
 if waited is not None:
     assert marks is not None
@@ -95,5 +105,5 @@ if "allocate" in told:
 events = told.get("hits") or [[1]] * int(options.get("numberOfEvents", "1"))
 Path(options["outputFile"]).write_text(json.dumps({"events": events}))
 if marks is not None:
-    (marks / f"{run}.{sample}.ended").write_text(str(os.getpid()))
+    mark(f"{run}.{sample}.ended")
 sys.exit(told.get("exit", 0))

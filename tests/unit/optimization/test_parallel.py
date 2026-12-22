@@ -54,7 +54,9 @@ GATED = """
             told = json.loads(os.environ["PYTEST_K4OPT_GATE"])
             run = request.workdir.parents[3].name  # <trial>/evaluators/test.trade_off/attempts/<a>
             marks = Path(told["marks"])
-            (marks / f"{run}.started").write_text(str(os.getpid()))
+            unfinished = marks / f".{run}"  # a test may read it as soon as it is there
+            unfinished.write_text(str(os.getpid()))
+            unfinished.replace(marks / f"{run}.started")
             deadline = time.monotonic() + 60
             waiting = told.get("await", {}).get(run)
             while len(list(marks.glob("*.started"))) < told.get("gate", 0) or (
