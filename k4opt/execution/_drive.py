@@ -360,7 +360,7 @@ def _drive(
                     total[_kind(task.id)] -= 1
         key = run.workspace.id
         running = scheduler.drop(key)  # its parked stages too, which were never handed out
-        _give_up(run, running, backend)
+        _give_up([(run, running)], backend)
         backend.close_workspace(key)
         runs.pop(key, None)
         ended.append(run)
@@ -597,9 +597,9 @@ def _drive(
             # each candidate under way has a task running, ready, or parked on one that runs
             assert scheduler.running or not scheduler.idle
     finally:
-        for run in list(runs.values()):
-            key = run.workspace.id
-            _give_up(run, scheduler.drop(key), backend)
+        # all at once: a batch system is asked once, however many candidates are under way
+        _give_up([(run, scheduler.drop(key)) for key, run in runs.items()], backend)
+        for key in runs:
             backend.close_workspace(key)
         if reuse is not None:  # none of these is published now: a later evaluation waits for
             # none of their stages, and reuses none of their outputs
@@ -615,16 +615,20 @@ def recover(run: _Run, reuse: Reuse) -> None:
         reuse.recover(root, made_for if isinstance(made_for, Mapping) else None)
 
 
-def _give_up(run: _Run, tasks: Collection[TaskId], backend: Backend) -> None:
-    """Give up the attempts of ``tasks`` of ``run`` that are under way: cancelled in ``backend``,
-    and each abandoned in its outcome file unless it ended first, so that an execution of it that
-    starts late (a job a batch system creates after its submission seemed to fail) runs nothing,
-    and one that still runs can write no outcome."""
-    handles = [run.handles.pop(task) for task in tasks if task in run.handles]
-    backend.cancel(handles)
-    root = run.workspace.root
-    for handle in handles:
-        spec = run.specs[handle.task]
+def _give_up(stopped: Collection[tuple[_Run, Collection[TaskId]]], backend: Backend) -> None:
+    """Give up the attempts under way of each run and its tasks: cancelled in ``backend``, and each
+    abandoned in its outcome file unless it ended first, so that an execution of it that starts
+    late (a job a batch system creates after its submission seemed to fail) runs nothing, and one
+    that still runs can write no outcome."""
+    given = [
+        (run, run.handles.pop(task))
+        for run, tasks in stopped
+        for task in tasks
+        if task in run.handles
+    ]
+    backend.cancel([handle for _, handle in given])
+    for run, handle in given:
+        root, spec = run.workspace.root, run.specs[handle.task]
         if root is None or spec.attempt is None or spec.task.directory is None:
             continue
         with contextlib.suppress(FileExistsError, OSError):  # ended first, or cannot be said
