@@ -59,4 +59,5 @@ access to add one.
 
     A study run on a Key4hep nightly can be rerun exactly only while that build exists: a later
     nightly replaces it. The study's records keep what it ran on, so a later rerun can tell what
-    differs.
+    differs. They and a publication name the commit of every package that the nightly built from
+    the head of a repository (k4geo, DD4hep, …), so its versions can still be looked up and built.

@@ -16,7 +16,7 @@ from k4opt.cli import main
 from k4opt.credentials import KEYED, secrets_in
 from k4opt.evaluation import Measurement
 from k4opt.frozen import thaw
-from k4opt.optimization import StudyResults, TrialResult, load_results
+from k4opt.optimization import OptimizationError, StudyResults, TrialResult, load_results
 from k4opt.publication import (
     CATALOG_NAME,
     Catalog,
@@ -497,14 +497,26 @@ def test_a_message_that_names_a_credential_is_withheld_as_a_mapping_would_be(
     assert [f.what for f in exposed({key: "hunter2" * 2}, "the study's")] == [KEYED]
 
 
-def test_a_snapshot_a_reader_would_refuse_is_not_published(
+def test_a_study_is_published_however_many_values_it_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from k4opt import frozen
 
+    monkeypatch.setattr(frozen, "_MAX_VALUES", 10)  # of the aliases of a YAML file, not of a study
     results = load_results(mixed_study(tmp_path / "s", trials=2))
-    values = json.dumps(results.to_dict()).count(",")  # about as many values as it holds
-    monkeypatch.setattr(frozen, "_MAX_VALUES", values // 2)  # small enough for its size alone
+    entry = publish(results, tmp_path / "pub")
+    assert len(open_publication(tmp_path / "pub").study(entry).trials) == 2
+
+
+def test_a_snapshot_a_reader_would_refuse_is_not_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    results = load_results(mixed_study(tmp_path / "s", trials=2))
+
+    def refuse(data: object) -> StudyResults:
+        raise OptimizationError("the JSON form of a study: no")
+
+    monkeypatch.setattr(StudyResults, "from_dict", refuse)
     with pytest.raises(PublicationError, match=r"would not read back, so it is not published"):
         publish(results, tmp_path / "pub")
     assert not (tmp_path / "pub").exists() or files(tmp_path / "pub") == {}

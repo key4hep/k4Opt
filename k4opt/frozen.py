@@ -55,9 +55,9 @@ def freeze(value: object, path: str, error: Callable[[str], Exception]) -> Json:
     are stored as the Python ``int`` or ``float`` they stand for. Anything else, including
     non-finite numbers, dates, bytes, sets and self-referencing structures, raises
     ``error(message)`` with a message naming ``path``. A value shared by several YAML aliases
-    is frozen once, yet counts with its full size and depth at every place it is used; a
-    document whose aliases expand to more than ``_MAX_VALUES`` values is refused, so that
-    serializing or hashing the result stays cheap.
+    is frozen once, yet counts with its full depth at every place it is used; a document whose
+    aliases repeat more than ``_MAX_VALUES`` values is refused, so that a few lines never make
+    a result that is expensive to serialize or hash. One without aliases is as large as it is.
     """
     return _freeze(value, path, _Walk(error), 0).value
 
@@ -75,6 +75,7 @@ class _Walk:
         self.error = error
         self.active: set[int] = set()  # containers being frozen now: a hit is a cycle
         self.done: dict[int, _Frozen] = {}  # containers already frozen, by identity
+        self.repeated = 0  # values the aliases met so far stand for
 
 
 def _freeze(value: object, path: str, walk: _Walk, depth: int) -> _Frozen:
@@ -90,6 +91,9 @@ def _freeze(value: object, path: str, walk: _Walk, depth: int) -> _Frozen:
             done = walk.done[id(value)]
             if depth + done.height > _MAX_DEPTH:
                 raise walk.error(f"{path}: nested deeper than {_MAX_DEPTH} levels")
+            walk.repeated += done.size
+            if walk.repeated > _MAX_VALUES:
+                raise walk.error(f"{path}: aliases expand to more than {_MAX_VALUES} values")
             return done
         if depth >= _MAX_DEPTH:
             raise walk.error(f"{path}: nested deeper than {_MAX_DEPTH} levels")
@@ -117,8 +121,6 @@ def _freeze(value: object, path: str, walk: _Walk, depth: int) -> _Frozen:
                     size += child.size
                     height = max(height, child.height + 1)
                 frozen = tuple(elements)
-            if size > _MAX_VALUES:
-                raise walk.error(f"{path}: aliases expand to more than {_MAX_VALUES} values")
         finally:
             walk.active.discard(id(value))
         result = _Frozen(frozen, size, height)

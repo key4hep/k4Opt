@@ -1298,7 +1298,7 @@ def _facts(requirement: Requirement) -> dict[str, Json]:
         facts["package"] = entry.get("package")
         return facts
     if requirement.kind == "base":
-        return {"release": source.get("release"), "head_packages": source.get("head_packages")}
+        return {"release": source.get("release"), "heads": source.get("heads")}
     if requirement.kind == "steering":
         return {
             "package": source.get("package"),

@@ -298,6 +298,10 @@ def test_what_was_approved_is_published_exactly_and_reads_back(
     assert "rebuild needed" in sheet.status and "needs access" not in sheet.status
     rebuilt = next(r for r in sheet.requirements if r.label == "ddmarlinpandora")
     assert rebuilt.facts["rebuildable"] is True and rebuilt.ran is not None
+    # the nightly is overwritten: the commits its packages were built from say what it was
+    base = next(r for r in sheet.requirements if r.kind == "base")
+    heads = {"DD4hep": "4644ad2", "cldconfig": "8879e4e", "ddmarlinpandora": "821384f"}
+    assert base.facts["heads"] == heads
     assert rebuilt.ran["original"] == "fingerprint-only"  # never the binary
 
 
