@@ -23,6 +23,10 @@
     <constant name="GlobalTrackerReadoutID" type="string" value="system:5,side:-2,layer:6,module:11,sensor:8"/>
   </define>
 
+  <regions>
+    <region name="StudyRegion" lunit="mm" eunit="MeV" cut="Study_radius" threshold="Study_layers"/>
+  </regions>
+
   <!-- resolved by DD4hep at runtime from the installation, not a local file -->
   <include ref="${DD4hepINSTALL}/DDDetectors/compact/detector_types.xml"/>
   <include ref="display.xml"/>
