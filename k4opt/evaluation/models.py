@@ -79,7 +79,7 @@ def _efficiency(passed: int, total: int) -> tuple[float, float]:
     distribution; T. Ullrich and Z. Xu, physics/0701199). It is ``sqrt(p (1 - p) / N)`` where both
     counts are large, and not zero where all passed or none did."""
     n, k = total, passed
-    variance = (k + 1) * (k + 2) / ((n + 2) * (n + 3)) - ((k + 1) / (n + 2)) ** 2
+    variance = (k + 1) * (n - k + 1) / ((n + 2) ** 2 * (n + 3))
     return k / n, math.sqrt(variance)
 
 

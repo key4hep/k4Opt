@@ -24,6 +24,7 @@ from k4opt.evaluation import (
     Status,
     result_from,
 )
+from k4opt.evaluation.models import _efficiency
 
 M = Measurement("s", "m", 1)  # any measurement, for results that only need to be valid
 
@@ -166,6 +167,14 @@ def test_from_values_of_true_and_false_is_an_efficiency_with_an_uncertainty() ->
     assert Measurement.from_values("s", "m", [True]).uncertainty == pytest.approx(math.sqrt(1 / 18))
     with pytest.raises(EvaluationContractError, match="must be a number, got True"):
         Measurement.from_values("s", "m", [True, 0.5])  # one or the other
+
+
+@pytest.mark.parametrize("total", [10**3, 10**8, 10**9, 10**15])
+def test_the_uncertainty_of_an_efficiency_holds_for_any_number_of_entries(total: int) -> None:
+    for passed in (0, 1, total - 1, total):  # 1 / total and sqrt(2) / total
+        _, uncertainty = _efficiency(passed, total)
+        expected = math.sqrt(2 if passed in (1, total - 1) else 1) / total
+        assert uncertainty == pytest.approx(expected, rel=0.01)
 
 
 @pytest.mark.parametrize("true", [0.003, 0.01, 0.5, 0.95, 0.997])

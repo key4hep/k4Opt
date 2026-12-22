@@ -7,7 +7,8 @@ There is no interpolation within a bin and no claim of independent validation of
 
 The uncertainties come from a bootstrap: both histograms are drawn again from themselves many
 times, the cut is chosen anew each time, and the spread of the results is the uncertainty. So it
-includes that the cut itself depends on the signal events.
+includes that the cut itself depends on the signal events. A histogram that ends so early that some
+of these cuts would lie beyond its last edge is not valid: what they reject is not known.
 """
 
 import json
@@ -93,15 +94,16 @@ class Separation(Evaluator):
             self.invalid("signal efficiency needs overflow events; increase the last bin edge")
         values = separate(s, b, edges, efficiency)
         rng = np.random.default_rng(1)  # the same histograms give the same uncertainties
-        again = [
-            separate(
-                rng.multinomial(sum(s), s / sum(s)),
-                rng.multinomial(sum(b), b / sum(b)),
-                edges,
-                efficiency,
-            )
-            for _ in range(REPLICAS)
-        ]
+        again = []
+        for _ in range(REPLICAS):
+            signal_again = rng.multinomial(sum(s), s / sum(s))
+            background_again = rng.multinomial(sum(b), b / sum(b))
+            if sum(signal_again[:-1]) / sum(signal_again) < efficiency:
+                self.invalid(
+                    "so much signal lies in the overflow that other events of the same kind could "
+                    "need it, so there is no uncertainty; increase the last bin edge"
+                )
+            again.append(separate(signal_again, background_again, edges, efficiency))
         return EvaluationResult.valid(
             Measurement(stage, metric, float(value), "1", float(spread))
             for (stage, metric), value, spread in zip(

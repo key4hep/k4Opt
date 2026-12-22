@@ -87,6 +87,9 @@ def test_the_uncertainty_of_the_separation_is_the_spread_of_repeated_measurement
     [
         ([0, 0, 0], 0, "empty histogram"),
         ([1, 0, 0], 9, "needs overflow events"),
+        # it is reached, but not by some events drawn like these: their cut, and what they reject,
+        # is beyond the last edge
+        ([300, 400, 205], 95, "increase the last bin edge"),
     ],
 )
 def test_separation_refuses_empty_or_unresolved_signal(
@@ -101,6 +104,22 @@ def test_separation_refuses_empty_or_unresolved_signal(
     )
     with pytest.raises(EvaluationInvalid, match=message):
         example("separation.py", "Separation").evaluate(request)
+
+
+def test_an_overflow_that_no_cut_could_need_changes_nothing(tmp_path: Path) -> None:
+    def rejection(signal: list[int], overflow: int) -> Any:
+        request = EvaluationRequest(
+            settings={"signal_efficiency": 0.9},
+            roles={
+                "signal": (histogram(tmp_path, "gamma", signal, overflow),),
+                "background": (histogram(tmp_path, "pi0", [5, 20, 75], 900),),
+            },
+        )
+        return example("separation.py", "Separation").evaluate(request).measurements[0]
+
+    some, none = rejection([300, 400, 250], 50), rejection([300, 400, 300], 0)
+    assert some.value == none.value == pytest.approx(0.9)
+    assert some.uncertainty == pytest.approx(math.sqrt(0.9 * 0.1 / 1000), rel=0.15)
 
 
 def test_halo_fraction_is_the_energy_beyond_the_radius_transverse_to_the_axis(
