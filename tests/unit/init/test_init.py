@@ -515,6 +515,15 @@ def test_the_evaluator_measures_the_direction_and_counts_cells(
     }
 
 
+def test_a_cell_far_from_the_shower_is_hit_but_does_not_move_its_center(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = measure(root, monkeypatch, event((0, 0.3), (4, 0.1), (30, 0.35)))
+    measured = {m.metric: m.value for m in result.measurements}
+    assert measured["direction_error"] == pytest.approx(1000 * math.atan(1 / 2000))
+    assert measured["cells_hit"] == 3
+
+
 def test_no_photon_in_the_calorimeter_is_invalid(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

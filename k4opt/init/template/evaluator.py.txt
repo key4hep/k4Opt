@@ -40,11 +40,17 @@ class PhotonShower(Evaluator):
                 continue  # it became an electron pair before the calorimeter
 
             # The measurement: the center of the shower, each cell weighted by its energy (in GeV).
-            energies = [hit.getEnergy() for hit in event.hits]
-            if sum(energies) <= 0:
+            energies = np.array([hit.getEnergy() for hit in event.hits])
+            if energies.sum() <= 0:
                 continue  # it missed the calorimeter
-            positions = [xyz(hit.getPosition()) for hit in event.hits]
-            center = np.average(positions, axis=0, weights=energies)
+            positions = np.array([xyz(hit.getPosition()) for hit in event.hits])
+            # Only the core of the shower counts: a few cells far from it would move the center
+            # more than the size of the cells does. The core is around the cell that has the most
+            # energy within 10 mrad of it, seen from the origin (20 mm at a distance of 2 m).
+            directions = positions / np.linalg.norm(positions, axis=1, keepdims=True)
+            near = directions @ directions.T > np.cos(0.01)  # near[i, j]: is cell j near cell i?
+            core = near[np.argmax(near @ energies)]
+            center = np.average(positions[core], axis=0, weights=energies[core])
 
             # Compare the two. Photons start at the origin, so the center is also a direction.
             values["direction_error"].append(1000 * angle(center, xyz(photon.getMomentum())))

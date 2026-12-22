@@ -13,8 +13,13 @@ event is left out. A cell *fires* when it holds at least ``threshold``.
 
 - ``simulation`` / ``ecal_barrel.fired_cells`` [1]: the number of fired cells per photon;
 - ``simulation`` / ``ecal_barrel.angular_residual`` [mrad]: the angle between the photon's true
-  direction and the line from its vertex to the energy-weighted center of the fired cells, each
-  cell at its center, which is how the cell size enters.
+  direction and the line from its vertex to the center of the shower, each cell at its center,
+  which is how the cell size enters.
+
+The center of the shower is an average over the fired cells of its core, weighted by the logarithm
+of their energy (Awes et al., NIM A 311 (1992) 130). The core is where, seen from the vertex, most
+energy lies within ``CORE`` of one cell. An average over all cells would hide what the cell size
+does: a few cells far from the shower move it more than the size of the cells.
 
 Both are means over the photons with the standard error of the mean, statistical only. There is
 no noise, digitization or reconstruction, which would change both.
@@ -25,11 +30,31 @@ import numpy as np
 from k4opt.evaluation import Collection, Evaluator, Quantity
 
 PHOTON = 22  # PDG code
+CORE = 20.0  # mm, the radius of the core of a shower, across the photon's direction
+# a cell counts from a share of exp(-LOG_WEIGHT) of the energy, here 0.7 %. A larger value lets
+# in more cells: better for large cells, worse for small ones
+LOG_WEIGHT = 5.0
 
 
 def xyz(vector):
     """An EDM4hep vector (a position, a momentum) as a numpy array."""
     return np.array((vector.x, vector.y, vector.z))
+
+
+def shower_center(positions, energies):
+    """The center of a shower, from the positions of its cells (from the vertex, in mm) and their
+    energies; None if every cell holds too little of the energy to count."""
+    lengths = np.linalg.norm(positions, axis=1)
+    directions = positions / lengths[:, np.newaxis]
+    # near[i, j]: whether cell j is within CORE of the line from the vertex through cell i
+    angles = np.arccos(np.clip(directions @ directions.T, -1.0, 1.0))
+    near = lengths * angles <= CORE
+    # the core is around the cell with most energy near it. The hottest cell may be elsewhere: one
+    # strongly ionizing particle can leave more in a cell than the shower in any of its own
+    core = near[np.argmax(near @ energies)] & (energies > 0)
+    positions, energies = positions[core], energies[core]
+    weights = np.maximum(0, LOG_WEIGHT + np.log(energies / energies.sum()))
+    return np.average(positions, axis=0, weights=weights) if weights.any() else None
 
 
 class CaloPhoton(Evaluator):
@@ -75,16 +100,18 @@ class CaloPhoton(Evaluator):
                 continue
             fired = [hit for hit in event.hits if hit.getEnergy() >= threshold]
             fired_cells.append(len(fired))
-            energies = [hit.getEnergy() for hit in fired]
+            energies = np.array([hit.getEnergy() for hit in fired])
             # nothing to take a direction from: no cell fired, or (threshold 0) none has energy
-            if sum(energies) <= 0:
+            if energies.sum() <= 0:
                 continue
-            # measured direction: from the vertex to the energy-weighted center of the fired
-            # cells (a hit sits at the center of its cell)
-            center = np.average([xyz(hit.getPosition()) for hit in fired], axis=0, weights=energies)
-            measured = center - xyz(photon.getVertex())
-            if not np.linalg.norm(measured):  # a center at the vertex points nowhere
-                continue
+            # measured direction: from the vertex to the center of the shower (a hit sits at the
+            # center of its cell)
+            vertex = xyz(photon.getVertex())
+            measured = shower_center(
+                np.array([xyz(hit.getPosition()) - vertex for hit in fired]), energies
+            )
+            if measured is None:  # leaving such photons out would bias the mean
+                self.fail("no cell holds enough of the shower to count: LOG_WEIGHT is too small")
             cosine = measured @ true / (np.linalg.norm(measured) * np.linalg.norm(true))
             residuals.append(1e3 * np.arccos(np.clip(cosine, -1.0, 1.0)))  # mrad
         # the evaluation ran, but there is nothing to measure

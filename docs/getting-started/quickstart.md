@@ -28,7 +28,7 @@ which says what can be varied and how a candidate is measured: the CLD geometry,
 evaluator `calo.photon`, which measures two things per photon:
 
 - `ecal_barrel.angular_residual`: the angle between the photon's true direction and the direction
-  from the vertex to the energy-weighted center of the fired cells, in mrad;
+  from the vertex to the center of the shower, in mrad;
 - `ecal_barrel.fired_cells`: the number of cells above 70 keV.
 
 ## Check what it will do
@@ -76,8 +76,8 @@ For each cell size, k4opt writes the modified geometry, simulates the photons wi
 the evaluator. `--workers 2` runs both candidates at once.
 
 ```text
-trial 0:   valid    feasible    ecal_cell_size=5.1  .../ecal_barrel.angular_residual=1.88527  .../ecal_barrel.fired_cells=342.043
-trial 1:   valid    feasible    ecal_cell_size=20  .../ecal_barrel.angular_residual=2.35625  .../ecal_barrel.fired_cells=158.413
+trial 0:   valid    feasible    ecal_cell_size=5.1  .../ecal_barrel.angular_residual=0.231833  .../ecal_barrel.fired_cells=337.532
+trial 1:   valid    feasible    ecal_cell_size=20  .../ecal_barrel.angular_residual=1.29551  .../ecal_barrel.fired_cells=156.872
 study:    quickstart-d22227b0, 2 objective(s), 0 limit(s), runs/quickstart/study.json
 trials:   2: 2 valid (2 feasible, 0 infeasible)
 pareto:   0, 1
@@ -94,14 +94,15 @@ k4opt study trial runs/quickstart 0
 ```text
 trial:      0: valid, feasible, on the Pareto front
 candidate:  ecal_cell_size = 5.1 mm
-objectives: gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual = 1.8852658133381242 ± 0.9579654760581633 mrad, minimize
-            gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells = 342.04347826086956 ± 2.6450129031290124 1, minimize
+objectives: gamma_10gev/calo.photon/simulation/ecal_barrel.angular_residual = 0.23183293429622132 ± 0.017971108081624453 mrad, minimize
+            gamma_10gev/calo.photon/simulation/ecal_barrel.fired_cells = 337.531914893617 ± 2.7332622520045384 1, minimize
 ...
 ```
 
 Every value comes with its statistical uncertainty, here the standard error of the mean over the
-photons. An angular residual of 1.9 ± 1.0 mrad says little: a few photons with large residuals
-dominate the mean of 50. That is what the next page fixes.
+photons. Cells of 5.1 mm measure the direction to 0.23 ± 0.02 mrad, cells of 20 mm to
+1.30 ± 0.10 mrad: 50 photons are enough to tell these two apart. Closer cell sizes need more
+photons, as on the next page.
 
 Everything a trial did is in `runs/quickstart/trial-000000/`: the geometry, the simulated events
 and `summary.json`, the record of what was run, on which software, and what it measured.
