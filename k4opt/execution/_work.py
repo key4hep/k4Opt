@@ -639,7 +639,8 @@ def _evaluation(
         with surrounding:  # what its __init__ prints goes where its evaluate() prints
             evaluator = _instance(bound)
             started = time.perf_counter()
-            answer = _called(bound, evaluator, request, root)
+            logged = None if output is None or workdir is None else portable(workdir, root)
+            answer = _called(bound, evaluator, request, logged)
             result = result_from(evaluator, answer, measuring.declaration)
     except (EvaluationFailed, EvaluationInvalid) as exc:
         # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
@@ -689,12 +690,12 @@ def _evaluation(
 
 
 def _called(
-    bound: _Bound, evaluator: EvaluatorProtocol, request: EvaluationRequest, root: Path | None
+    bound: _Bound, evaluator: EvaluatorProtocol, request: EvaluationRequest, logged: Path | None
 ) -> EvaluationResult | Values:
     """What ``evaluator`` returns for ``request``. An exception that is a mistake in it (none of
     those that are a verdict, nor k4opt's own or the filesystem's) is an
     :class:`EvaluationContractError` that says the line of its code it came through; its traceback
-    goes where the evaluator prints: its log, if it has one."""
+    goes where the evaluator prints: its log in ``logged``, the terminal if that is ``None``."""
     try:
         return evaluator.evaluate(request)
     except (EvaluationFailed, EvaluationInvalid, CandidateRejected):
@@ -705,9 +706,7 @@ def _called(
         if isinstance(exc, K4OptError) and not isinstance(exc, EvaluationContractError):
             raise
         traceback.print_exc()
-        log = (
-            "" if request.workdir is None else f"; see {portable(request.workdir, root)}/{LOG_NAME}"
-        )
+        log = "" if logged is None else f"; see {logged}/{LOG_NAME}"
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: evaluate() failed: "
             f"{raised(exc, bound.implementation)}{log}"
