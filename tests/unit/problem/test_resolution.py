@@ -240,6 +240,11 @@ RADIUS = "InnerTracker_Barrel_radius_1"  # 400*mm
         ("SolenoidField", {"type": "continuous"}, "a magnetic field, but the parameter has no "
          "unit, so DD4hep would read it in a unit of its own; give the parameter one, e.g. unit: "
          "tesla"),
+        ("Study_window", {"type": "continuous"}, "a time, but the parameter has no unit, so DD4hep "
+         "would read it in s; give the parameter one, e.g. unit: ns"),
+        ("Study_area", {"type": "continuous"}, "a quantity with a unit, but the parameter has no "
+         "unit, so DD4hep would read it in a unit of its own; use a categorical parameter, with "
+         "the unit in each choice"),
     ],
 )  # fmt: skip
 def test_a_value_that_is_no_quantity_of_the_geometry_s_kind_is_refused(
@@ -262,6 +267,8 @@ def test_a_value_that_is_no_quantity_of_the_geometry_s_kind_is_refused(
         (RADIUS, {"type": "integer", "unit": "mm"}),
         (RADIUS, {"type": "categorical", "choices": ["1*cm", "2*Tracker_cooling_gap", "0"]}),
         ("SolenoidField", {"type": "continuous", "unit": "tesla"}),
+        ("Study_window", {"type": "continuous", "unit": "ns"}),
+        ("Study_area", {"type": "categorical", "choices": ["4*mm2", "0.1*cm2"]}),
         ("Study_layers", {"type": "integer"}),  # a number, of whatever it is one
         ("Study_layers", {"type": "continuous", "unit": "mm"}),
     ],

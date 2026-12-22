@@ -65,7 +65,7 @@ most 64 characters. It is what studies, records and `--param` use.
 | --- | --- | --- |
 | `type` | yes | `continuous`, `integer` or `categorical`. |
 | `choices` | categorical only | The values: unique strings, booleans or numbers, not mixed. |
-| `unit` | if the geometry has one | The unit of the parameter's numbers: `um`, `mm`, `cm`, `m`, `mrad`, `rad`, `deg`, `MeV`, `GeV`, `TeV` or `tesla`. Required where the geometry holds a value with a unit (`5.1*mm`). Not for categorical parameters: write the unit into each choice (`'5*mm'`). |
+| `unit` | if the geometry has one | The unit of the parameter's numbers: `um`, `mm`, `cm`, `m`, `mrad`, `rad`, `deg`, `MeV`, `GeV`, `TeV`, `ns`, `ms`, `s` or `tesla`. Required where the geometry holds a value with a unit (`5.1*mm`). Not for categorical parameters: write the unit into each choice (`'5*mm'`). |
 | `default` | no | The reference value. `geometry` takes the value the geometry holds at the parameter's geometry target (continuous or integer parameters). Without a default, every candidate must give a value. |
 | `targets` | yes | Where the value goes: the [parameter bindings](#targets). |
 | `title` | no | What figures and Studio show instead of the name (one line, no unit). |

@@ -21,7 +21,7 @@ _BASE = {
     "energy": "eV electronvolt keV kiloelectronvolt MeV megaelectronvolt GeV gigaelectronvolt "
     "TeV teraelectronvolt PeV petaelectronvolt",
     "angle": "rad radian mrad milliradian deg degree",
-    "time": "ps picosecond ns nanosecond ms millisecond s second",
+    "time": "picosecond ns nanosecond ms millisecond s second",
     "field": "tesla gauss kilogauss",
 }
 _UNITS: dict[str, Dimension] = {

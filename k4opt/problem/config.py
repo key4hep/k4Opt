@@ -245,7 +245,7 @@ def _check_unit(
         dimension = catalog.dimension(text)
         if dimension is None or dimension == held or not text.strip("+-0. "):  # 0 is 0 in any unit
             continue
-        named = [*re.findall(r"[A-Za-z]+", target.value), "mm", "GeV", "deg", "tesla"]
+        named = [*re.findall(r"[A-Za-z]+", target.value), "mm", "GeV", "deg", "ns", "tesla"]
         alike = (u for u in named if u in EXPRESSION_UNITS and catalog.dimension(u) == held)
         unit = next(alike, None)
         own = parameter is not None and parameter.kind != "categorical"  # its unit is its own
@@ -254,10 +254,14 @@ def _check_unit(
             what = f"{whose} has no unit, so DD4hep would read it in {read_in(held)}"
         else:
             what = f"{whose} is {described(dimension)}"
-        fix = f"; give the parameter one, e.g. unit: {unit}" if own else f"; write e.g. '5*{unit}'"
+        if unit is None:  # an area, say
+            fix = "; use a categorical parameter, with the unit in each choice" if own else ""
+        elif own:
+            fix = f"; give the parameter one, e.g. unit: {unit}"
+        else:
+            fix = f"; write e.g. '5*{unit}'"
         raise ProblemConfigError(
-            f"{where} is {target.value!r} in {target.file}, {described(held)}, but {what}"
-            + (fix if unit else "")
+            f"{where} is {target.value!r} in {target.file}, {described(held)}, but {what}" + fix
         )
 
 

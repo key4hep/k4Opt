@@ -267,7 +267,13 @@ def parse_candidate(
     return candidate
 
 
-EXPRESSION_UNITS = ("um", "mm", "cm", "m", "mrad", "rad", "deg", "MeV", "GeV", "TeV", "tesla")
+EXPRESSION_UNITS = (
+    *("um", "mm", "cm", "m"),
+    *("mrad", "rad", "deg"),
+    *("MeV", "GeV", "TeV"),
+    *("ns", "ms", "s"),
+    "tesla",
+)
 """The units a value is written with into a DD4hep expression (``6.0*mm``), in the geometry and
 in a ddsim option; a parameter with another unit is refused when the problem is read."""
 
