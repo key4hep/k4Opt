@@ -388,7 +388,7 @@ def mixed_study(directory: Path, trials: int = 8) -> Path:
         directory,
         trials,
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": list(MIXED),
         },
@@ -419,7 +419,7 @@ def nested_study(directory: Path, monkeypatch: pytest.MonkeyPatch, trials: int =
         ],
         objectives=[("test.cell_count", *cells.values())],
     )
-    document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
+    document["parameters"][RADIUS]["targets"] = {"geometry": "Study_radius"}
     document["parameters"]["x"] = {
         "type": "continuous",
         "range": [1.0, 2.0],

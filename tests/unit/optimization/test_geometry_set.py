@@ -40,7 +40,7 @@ def test_a_resume_after_set_changed_is_refused(tmp_path: Path) -> None:
 def test_a_resume_after_set_was_reordered_goes_on(tmp_path: Path) -> None:
     # the same values written in another order are the same problem: the resume is accepted,
     # and so are the records of the trials it makes
-    two = {"world_side": "7*m", "InnerTracker_Barrel_radius_0": "120*mm"}
+    two = {"world_side": "7*m", "Study_layers": "120*mm"}
     output = tmp_path / "study"
     optimize_problem(problem(tmp_path, two), [trade_off()], output, trials=2, seed=1)
     reordered = problem(tmp_path, dict(reversed(two.items())))

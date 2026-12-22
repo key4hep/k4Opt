@@ -207,7 +207,7 @@ def unsettled(problem: ResolvedProblem, message: str) -> None:
         ),
         ("continuous", "mm", "2*200*mm", "which is no number in mm"),  # an expression
         ("continuous", "mm", "Tracker_cooling_gap*80", "which is no number in mm"),
-        ("continuous", None, "400*mm", "which is no number without a unit"),
+        ("continuous", None, "2*Unknown", "which is no number without a unit"),
         ("integer", "mm", "400.5*mm", "is '400.5*mm' in compact/det_v1/tracker.xml, no integer"),
         ("continuous", "mm", "1e999*mm", "which no double holds"),  # no finite default
     ],

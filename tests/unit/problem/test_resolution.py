@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -64,6 +65,7 @@ def test_parameters_resolve_in_order_with_one_discovery(
     tmp_path: Path, problem_doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     problem_doc["parameters"]["world_side"] = {
+        "unit": "mm",
         "targets": {"geometry": "world_side"},
         "type": "continuous",
     }
@@ -220,3 +222,65 @@ def test_loading_is_read_only_and_runs_no_tools(
     load_problem(path)
     assert _tree_hash(MINI_GEO) == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["problem.yaml"]  # no snapshot
+
+
+RADIUS = "InnerTracker_Barrel_radius_1"  # 400*mm
+
+
+@pytest.mark.parametrize(
+    ("target", "parameter", "message"),
+    [
+        (RADIUS, {"type": "continuous"}, "a length, but the parameter has no unit, so DD4hep would "
+         "read it in cm; give the parameter one, e.g. unit: mm"),
+        (RADIUS, {"type": "integer"}, "but the parameter has no unit"),
+        (RADIUS, {"type": "continuous", "unit": "GeV"}, "but the parameter is an energy; give"),
+        (RADIUS, {"type": "categorical", "choices": [5.1, 10.0]}, "but '5.1' has no unit, so "
+         "DD4hep would read it in cm; write e.g. '5*mm'"),
+        (RADIUS, {"type": "categorical", "choices": ["1*cm", "2"]}, "but '2' has no unit"),
+        ("SolenoidField", {"type": "continuous"}, "a magnetic field, but the parameter has no "
+         "unit, so DD4hep would read it in a unit of its own; give the parameter one, e.g. unit: "
+         "tesla"),
+    ],
+)  # fmt: skip
+def test_a_value_that_is_no_quantity_of_the_geometry_s_kind_is_refused(
+    tmp_path: Path,
+    problem_doc: dict[str, Any],
+    target: str,
+    parameter: dict[str, Any],
+    message: str,
+) -> None:
+    """``5.1*mm`` became ``6.0``, which is 6 cm, and nothing said so."""
+    problem_doc["parameters"]["radius"] = parameter | {"targets": {"geometry": target}}
+    with pytest.raises(ProblemConfigError, match=re.escape(message)):
+        resolve_problem(write_problem(tmp_path, problem_doc))
+
+
+@pytest.mark.parametrize(
+    ("target", "parameter"),
+    [
+        (RADIUS, {"type": "continuous", "unit": "cm"}),  # another unit of the same kind
+        (RADIUS, {"type": "integer", "unit": "mm"}),
+        (RADIUS, {"type": "categorical", "choices": ["1*cm", "2*Tracker_cooling_gap", "0"]}),
+        ("SolenoidField", {"type": "continuous", "unit": "tesla"}),
+        ("Study_layers", {"type": "integer"}),  # a number, of whatever it is one
+        ("Study_layers", {"type": "continuous", "unit": "mm"}),
+    ],
+)
+def test_a_value_of_the_geometry_s_kind_is_taken(
+    tmp_path: Path, problem_doc: dict[str, Any], target: str, parameter: dict[str, Any]
+) -> None:
+    problem_doc["parameters"]["radius"] = parameter | {"targets": {"geometry": target}}
+    assert resolve_problem(write_problem(tmp_path, problem_doc)).targets
+
+
+def test_a_fixed_value_without_the_geometry_s_unit_is_refused(
+    tmp_path: Path, problem_doc: dict[str, Any]
+) -> None:
+    compact = problem_doc["geometry"]
+    problem_doc["geometry"] = {"file": compact, "set": {"world_side": 6}}
+    with pytest.raises(
+        ProblemConfigError, match=r"geometry\.set: 'world_side' is '6100\*mm'.* '6' "
+    ):
+        resolve_problem(write_problem(tmp_path, problem_doc))
+    problem_doc["geometry"]["set"] = {"world_side": f"12*{RADIUS} + 1*m"}
+    assert resolve_problem(write_problem(tmp_path, problem_doc)).set_targets

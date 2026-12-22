@@ -142,7 +142,7 @@ def test_invalid_and_failed_candidates_are_told_without_values_and_the_study_goe
     settings = {"invalid_below": 350, "failed_below": 200}
     problem = write_problem(
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": [450, 300, 150],  # valid, invalid, failed; the probe takes 450
         },
@@ -255,7 +255,7 @@ def checked_problem(write_problem: Callable[..., Path], **settings: float) -> Pa
     """A problem whose radius is 150 or 250, measured by ``test.candidate_check``."""
     return write_problem(
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": [150, 250],
         },

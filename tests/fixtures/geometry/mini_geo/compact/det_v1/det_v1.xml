@@ -17,6 +17,9 @@
     <constant name="SolenoidField" value="2*tesla"/>
     <constant name="DetID_NOTUSED"          value=" 0"/>
     <constant name="Pixel array" value="1"/>
+    <!-- numbers without a unit, set by the parameters of the test studies -->
+    <constant name="Study_radius" value="400"/>
+    <constant name="Study_layers" value="127"/>
     <constant name="GlobalTrackerReadoutID" type="string" value="system:5,side:-2,layer:6,module:11,sensor:8"/>
   </define>
 

@@ -273,7 +273,7 @@ def test_a_study_without_optimization_is_explained_and_run_by_evaluate_alone(
     assert (code, err) == (0, "")
     lines = [" ".join(line.split()) for line in out.splitlines()]
     assert lines[0].startswith("plain.study · problem trade ─")  # the study's name
-    assert f"{RADIUS} = 300 (fixed) → geometry InnerTracker_Barrel_radius_1" in lines
+    assert f"{RADIUS} = 300 (fixed) → geometry Study_radius" in lines
     # its one candidate: its events and seed, what runs, and nothing of a search
     assert "The one candidate · evaluation seed 5" in lines
     assert "gamma · 2,000 events" in lines and "Search" not in lines

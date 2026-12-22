@@ -312,7 +312,7 @@ def test_study_show_trial_and_export_read_a_study_and_change_nothing(
     assert lines[3] == "strategy:   grid of 6 points, exhausted: it has nothing more to propose"
     assert lines[4] == (
         f"parameters: {RADIUS}  continuous {{150.0, 250.0, 350.0, 450.0, 500.0, 600.0}}  "
-        "(geometry constants.InnerTracker_Barrel_radius_1, evaluator test.trade_off: x)"
+        "(geometry constants.Study_radius, evaluator test.trade_off: x)"
     )
     assert lines[5:7] == [
         "objectives: test.trade_off/analysis/a  minimize  (mm)",
