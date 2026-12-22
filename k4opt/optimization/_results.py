@@ -310,8 +310,9 @@ class StudyResults:
 
     @property
     def unmoved(self) -> bool:
-        """Whether valid trials of different candidates all measured exactly the same: what was
-        varied then had no effect on what is measured, or the evaluators could not see it."""
+        """Whether valid trials of different candidates all have the same objective values: what was
+        varied then had no effect on them, or the evaluators could not see it. Other metrics may
+        differ."""
         valid = [t for t in self.trials if t.assessment is not None and t.assessment.objectives]
         measured = {
             tuple(m.value for m in t.assessment.objectives or ())

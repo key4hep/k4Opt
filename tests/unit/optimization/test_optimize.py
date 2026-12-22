@@ -579,7 +579,7 @@ def test_evaluators_that_read_the_simulation_share_one_ddsim_run_per_trial(
     assert len([w for w in log.warnings if "is not expected to write" in w]) == 2
 
 
-def test_a_study_whose_trials_all_measured_the_same_says_so(
+def test_a_study_whose_trials_all_have_the_same_objective_values_says_so(
     tmp_path: Path,
     sampled_problem: Path,
     write_problem: Callable[..., Path],
@@ -590,7 +590,7 @@ def test_a_study_whose_trials_all_measured_the_same_says_so(
         render_study(load_results(directory), ended)
         render_results(load_results(directory), read)
         return [
-            "every valid trial measured exactly the same" in t.getvalue() for t in (ended, read)
+            "every valid trial has the same objective values" in t.getvalue() for t in (ended, read)
         ]
 
     # the fake ddsim gives every geometry the same events

@@ -25,8 +25,8 @@ Geometry paths are relative to `$K4GEO`, the k4geo of the active stack.
 A `U` in front of a constant means that nothing else in the geometry files uses it, such as
 `InnerTracker_inner_radius` in CLD. Changing it does nothing, unless the detector's C++ code reads
 the constant by its name. k4opt warns when a parameter sets such a constant. If all trials of a
-study then measure exactly the same, `k4opt study show` says so: this means that the parameter had
-no effect, not that the detector does not depend on it.
+study then have the same objective values, `k4opt study show` says so: this means that the parameter
+had no effect on them, not that the detector does not depend on it.
 
 ## Bind a parameter to it
 

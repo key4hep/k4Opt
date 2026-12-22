@@ -86,8 +86,8 @@ def _counts(results: StudyResults, style: Style) -> str:
 
 
 UNMOVED = (
-    "every valid trial measured exactly the same: what was varied had no effect on it, or the "
-    "evaluators cannot see one"
+    "every valid trial has the same objective values: what was varied had no effect on them, or "
+    "the evaluators cannot see one"
 )
 
 
