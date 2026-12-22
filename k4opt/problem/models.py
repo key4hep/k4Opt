@@ -157,9 +157,17 @@ class Parameter:
     title: str | None = None
     default: str | bool | Number | None = None
     geometry_default: bool = False
+    _members: frozenset[str | bool | Number] = field(
+        init=False, repr=False, compare=False, default=frozenset()
+    )  # the choices: a long list is asked for every value
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "targets", tuple(self.targets))
+        object.__setattr__(self, "_members", frozenset(self.choices or ()))
+
+    def offers(self, value: str | bool | Number) -> bool:
+        """Whether ``value``, of the kind of its choices, is one of them: 1 and 1.0 are one."""
+        return value in self._members
 
     def to_dict(self) -> dict[str, object]:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in

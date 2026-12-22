@@ -110,6 +110,26 @@ def test_a_long_list_of_values_is_not_gone_through_for_each_value_asked(
     assert asked == [5.125]
 
 
+def test_a_long_list_of_choices_is_not_gone_through_for_every_value() -> None:
+    class Counted(str):
+        compared = 0
+
+        def __eq__(self, other: object) -> bool:
+            Counted.compared += 1
+            return str.__eq__(self, other)
+
+        __hash__ = str.__hash__
+
+    names = [Counted(f"tile-{number}") for number in range(500)]
+    many = Parameter("many", "categorical", (), choices=tuple(names))
+    domain = read(many, {"values": [Counted(name) for name in names]})
+    for name in names:
+        in_domain(many, domain, Counted(name))
+    assert Counted.compared < 10 * len(names)  # not the square of their number
+    with pytest.raises(CandidateError, match="many: 'other' is not one of"):
+        validate_value(many, "other")
+
+
 def test_a_value_is_in_a_domain_by_its_range_or_its_values() -> None:
     interval, finite = Domain(range=(2.5, 20.0)), Domain(values=(2.5, 5.1))
     for value in (2.5, 10, 20.0):

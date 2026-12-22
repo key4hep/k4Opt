@@ -190,9 +190,11 @@ def _choices(raw: object, path: str) -> tuple[str | bool | Number, ...]:
             raise _fail(where, f"values must be strings, booleans or numbers, got {_show(item)}")
     if len(classes) > 1:
         raise _fail(path, f"values must all be of one kind, found {sorted(classes)}")
+    seen: set[str | bool | Number] = set()  # 1 and 1.0 are one
     for index, item in enumerate(items):
-        if item in items[:index]:
+        if item in seen:
             raise _fail(f"{path}[{index}]", f"duplicate value {_show(item)}")
+        seen.add(item)
     return tuple(items)
 
 

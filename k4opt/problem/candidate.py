@@ -99,16 +99,17 @@ def validate_value(parameter: Parameter, value: object) -> tuple[str, str]:
         number = value
     else:
         choices = parameter.choices or ()
-        if all(isinstance(choice, str) for choice in choices):
-            if not isinstance(value, str) or value not in choices:
+        first = choices[0] if choices else ""  # they are all of one kind
+        if isinstance(first, str):
+            if not isinstance(value, str) or not parameter.offers(value):
                 raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
             return "str", value
-        if all(isinstance(choice, bool) for choice in choices):
-            if not isinstance(value, bool) or value not in choices:
+        if isinstance(first, bool):
+            if not isinstance(value, bool) or not parameter.offers(value):
                 raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
             return "bool", "true" if value else "false"
         number = _check_number(value, name)
-        if not any(number == choice for choice in choices):
+        if not parameter.offers(number):
             raise CandidateError(f"{name}: {value!r} is not one of {list(choices)!r}")
         return "num", _canonical_number(number)
     return ("int" if parameter.kind == "integer" else "num"), _canonical_number(number)
