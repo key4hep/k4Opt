@@ -73,9 +73,6 @@ LEDGER_NAME = "trials.jsonl"
 RECORDED = ("valid", "invalid", "failed")
 """The statuses of a record."""
 
-ENDINGS = ("recorded", "rejected", "unscored", "error")
-"""How a running trial ends, as an event."""
-
 _KEYS: Mapping[str, tuple[str, ...]] = {
     "study": ("study", "strategy", "states"),
     "session": ("started",),
@@ -101,10 +98,10 @@ class NotSetUpError(OptimizationError):
 
 @dataclass(frozen=True, slots=True)
 class Ending:
-    """How a trial ended: ``kind`` is an event of :data:`ENDINGS`, or ``malformed``, in the
-    session numbered ``session``, as event ``seq`` of the ledger; ``status`` and ``record``
-    (``id``, ``sha256``) are those of a ``recorded`` one, ``by`` names the task that rejected a
-    ``rejected`` one."""
+    """How a trial ended: ``kind`` is the event (``recorded``, ``rejected``, ``unscored``,
+    ``error`` or ``malformed``), in the session numbered ``session``, as event ``seq`` of the
+    ledger; ``status`` and ``record`` (``id``, ``sha256``) are those of a ``recorded`` one, ``by``
+    names the task that rejected a ``rejected`` one."""
 
     kind: str
     session: int

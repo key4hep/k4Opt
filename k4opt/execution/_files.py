@@ -221,16 +221,11 @@ NOTHING = Observed()
 """What is watched of a task that made no file, or never ran."""
 
 
-def changed_files(observed: Mapping[TaskId, Observed]) -> list[str]:
-    """The files the tasks ``observed`` made that changed since, or went: the reference of each,
-    or for a tree its path below the task (``geometry/compact/ECalBarrel.xml``)."""
-    return list(file_looks(observed))
-
-
 def file_looks(observed: Mapping[TaskId, Observed]) -> dict[str, Look]:
-    """The files the tasks ``observed`` made that are not as they were, named as
-    :func:`changed_files` names them, each as one look finds it: ``gone`` or ``changed``. Raises
-    :class:`OSError` if the filesystem cannot say."""
+    """The files the tasks ``observed`` made that are not as they were, each as one look finds it:
+    ``gone`` or ``changed``. A file goes by its reference, or in a tree by its path below the task
+    (``geometry/compact/ECalBarrel.xml``). Raises :class:`OSError` if the filesystem cannot
+    say."""
     found: dict[str, Look] = {}
     for task, watched in observed.items():
         if watched.tree is not None:

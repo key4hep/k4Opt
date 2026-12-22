@@ -67,10 +67,8 @@ from k4opt.problem.stages import (
     executors,
     graph,
     plan_stages,
-    reads_geometry,
     stage_output,
     stage_type,
-    writes_files,
 )
 from k4opt.xmlio import Location, identity, parse
 from k4opt.xmlio import locate as locate_value
@@ -141,7 +139,7 @@ def _run_simulation(
 ) -> StageOutcome:
     stage = context.stages["simulation"]
     assert stage.events is not None  # checked by _check_simulation
-    assert workdir is not None  # checked by check_run_inputs
+    assert workdir is not None  # a stage that writes files has one
     particle_gun, input_file = _primaries(context, inputs.get("generation"))
     files = _option_files(context, stage.options)
     read = {key: readable_identity(path) for key, path in files.items()}  # before ddsim does
@@ -450,16 +448,6 @@ def input_files(
             options = _RUNNERS[name].files(context, stage)
             named |= {f"{context.where(name)}.{key}": path for key, path in options.items()}
     return named
-
-
-def check_run_inputs(run: Collection[str], geometry: bool, workdir: Path | None) -> None:
-    """Raise if a stage that is to ``run`` needs a geometry and there is none, or a directory and
-    there is no ``workdir`` to make it in; stages given as files need neither."""
-    for name in run:
-        if reads_geometry(name) and not geometry:
-            raise EvaluationContractError(f"the {name!r} stage needs inputs['geometry']")
-        if writes_files(name) and workdir is None:
-            raise EvaluationContractError(f"the {name!r} stage needs a workdir")
 
 
 def run_stage(

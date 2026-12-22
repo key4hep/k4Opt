@@ -682,12 +682,6 @@ class ProblemSpec:
                 found.setdefault(destination.stage, []).append((parameter, destination))
         return {stage: tuple(items) for stage, items in found.items()}
 
-    def time_limit(self, own: Number | None) -> float | None:
-        """How many seconds a stage or an evaluation whose own ``timeout`` is ``own`` may take:
-        its own, or the problem's; ``None`` for no limit."""
-        limit = self.timeout if own is None else own
-        return None if limit is None else float(limit)
-
     def to_dict(self) -> dict[str, object]:
         """Plain JSON-compatible data in schema order; a fresh copy on every call.
 

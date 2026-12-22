@@ -643,10 +643,6 @@ def _public_name(entry: Mapping[str, Any]) -> str:
     return str(entry.get("package") or os.path.basename(str(entry.get("prefix")).rstrip("/")))
 
 
-def _binary(data: bytes) -> bool:
-    return b"\0" in data[:8000]
-
-
 def _from_origin(
     requirement: Requirement,
     store: Store,

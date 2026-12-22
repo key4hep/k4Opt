@@ -101,17 +101,6 @@ class Copied:
 # --- what a profile leaves unsaid
 
 
-def local_python() -> list[Path]:
-    """Where this process's Python packages that no stack brings lie: its virtual environment
-    and k4opt."""
-    import k4opt
-
-    found = [Path(k4opt.__file__).resolve().parent]
-    if sys.prefix != sys.base_prefix:
-        found.append(Path(sys.prefix))
-    return found
-
-
 def seen_as(path: Path, unreachable: Unreachable) -> Path:
     """``path`` (absolute) as the batch system's machines see it: as it is written, or, where only
     a link on its way lies on a disk of this machine (a site's ``/homes`` that leads to a shared

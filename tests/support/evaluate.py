@@ -25,7 +25,6 @@ from k4opt.execution._binding import Implementations, _bind_problem, _context, i
 from k4opt.execution._drive import _drive, _finish_plan, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._schedule import Scheduler
-from k4opt.execution._stages import check_run_inputs
 from k4opt.execution._tasks import GeometryWork, Workspace
 from k4opt.problem import Statistics
 from k4opt.problem.candidate import configure, unseeded, validate_candidate
@@ -132,8 +131,6 @@ def _execute_plan(
     """
     started = time.perf_counter() - checked_seconds
     binding = prepared.binding
-    stages = binding.plan.of(Kind.STAGE)
-    check_run_inputs([t.id.name for t in stages if t.given is None], geometry is not None, workdir)
     run = _Run(
         Workspace("candidate", workdir),
         prepared,

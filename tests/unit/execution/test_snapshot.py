@@ -532,7 +532,6 @@ def test_what_the_jobs_would_not_see_is_copied_beside_the_output(
     shutil.rmtree(root / ".git")
     output = tmp_path / "eos" / "runs" / "scan"
     output.parent.mkdir(parents=True)
-    monkeypatch.setattr(_placement, "local_python", lambda: [tmp_path / "local" / "venv"])
     monkeypatch.setattr(
         _snapshot, "python_files", lambda: {"pkg/__init__.py": root / ".k4opt-root"}
     )

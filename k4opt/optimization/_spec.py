@@ -316,11 +316,6 @@ class StudySpec:
         """The strategy of each level, the top's first."""
         return tuple(level.strategy for level in self.levels)
 
-    @property
-    def is_resolved(self) -> bool:
-        """Whether every level's strategy is resolved (:attr:`StrategySpec.record`)."""
-        return all(strategy.record is not None for strategy in self.strategies)
-
     def resolved(self, records: list[Mapping[str, Json]]) -> StudySpec:
         """The study with the resolved strategy of each level (``records``, the top's first:
         :func:`~k4opt.optimization._strategy.resolve`), and the seed each records."""

@@ -10,7 +10,7 @@ import pytest
 
 from k4opt import hashing
 from k4opt.execution import _files
-from k4opt.execution._files import Made, Observed, Tree, changed_files, snapshot
+from k4opt.execution._files import Made, Observed, Tree, file_looks, snapshot
 from k4opt.execution._reuse import Reuse, Source, reused
 from k4opt.hashing import file_identity, stat_of
 from k4opt.problem.plan import GEOMETRY, Task, evaluator_task, stage_task
@@ -83,7 +83,7 @@ def test_the_changed_files_are_those_of_the_tasks_observed(tmp_path: Path) -> No
         pion: Observed({"events": Made.file(pion, "events", rewritten, hashed=False)}),
     }
     rewritten.write_bytes(b"more events")
-    assert changed_files(observed) == ["pion/simulation#events"]
+    assert list(file_looks(observed)) == ["pion/simulation#events"]
 
 
 def test_a_file_that_is_not_there_is_looked_at_again_and_never_taken_for_one_that_changed(
@@ -143,7 +143,11 @@ def test_a_tree_is_changed_by_any_file_in_it_that_changes_goes_or_is_added(
     (tmp_path / "c.xml").write_text("<c/>")
     assert tree.changed() == ["b.xml", "compact/a.xml", "c.xml"]
     observed = {GEOMETRY: Observed(tree=tree)}
-    assert changed_files(observed) == ["geometry/b.xml", "geometry/compact/a.xml", "geometry/c.xml"]
+    assert list(file_looks(observed)) == [
+        "geometry/b.xml",
+        "geometry/compact/a.xml",
+        "geometry/c.xml",
+    ]
 
 
 def test_a_tree_whose_stats_are_others_is_unchanged_if_its_bytes_are_the_same(
@@ -192,7 +196,7 @@ def test_a_filesystem_that_cannot_say_is_no_change_of_a_file(
         with pytest.raises(OSError, match="Input/output error"):
             tree.changed()
         with pytest.raises(OSError, match="Input/output error"):
-            changed_files({SIMULATION: Observed({"events": made})})
+            file_looks({SIMULATION: Observed({"events": made})})
         with pytest.raises(OSError, match="Input/output error"):
             Made.file(SIMULATION, "events", path, hashed=True)
     os.utime(path, ns=(1, 1))  # hashed again: read, which fails
@@ -240,7 +244,7 @@ def test_a_reused_output_replaced_after_it_was_checked_is_seen_changed(tmp_path:
         Task(SIMULATION, (GEOMETRY,), "samples/gamma/simulation"), source, stat, tmp_path
     )
     # watched from the stat at which its hash was checked, so the other bytes are seen
-    assert changed_files({SIMULATION: observed}) == ["gamma/simulation#events"]
+    assert list(file_looks({SIMULATION: observed})) == ["gamma/simulation#events"]
 
 
 def test_one_look_tells_a_file_that_is_gone_from_one_that_changed(

@@ -42,7 +42,6 @@ escape sequences (:func:`~k4opt.terminal.printable`).
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -74,7 +73,6 @@ _GAP = 3  # columns between two columns of the parameters
 _NARROWEST_VALUE = 16  # columns of what a parameter takes, at least, to be shown beside its name
 LONGEST_DETAIL = 30  # columns of how a task is made, at most: the rest is cut short
 _LONGEST = 32  # characters of an option's value told apart in a sample's line
-_EVENTS = re.compile(r" · \d+ events$")
 
 
 def _listed(items: Iterable[str]) -> str:
