@@ -1,7 +1,9 @@
 """Strict YAML loading, shared by the components that read YAML files.
 
 ``yaml.load(text, Loader=UniqueKeyLoader)`` is ``yaml.safe_load`` that rejects duplicate mapping
-keys: PyYAML silently keeps the last one, so a repeated key would drop part of what was written.
+keys (PyYAML silently keeps the last one, so a repeated key would drop part of what was written)
+and reads numbers as people write them: PyYAML follows YAML 1.1, where ``1e-3`` is a text, ``010``
+is 8 and ``1:30`` is 90. :func:`dump` writes a document that reads back the same.
 
 :func:`compose` reads a configuration file that may be made of several (a problem, a study), in
 a workspace (:mod:`k4opt.workspace`): ``!include PATH`` stands for the content of the file PATH
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,11 +29,34 @@ import yaml
 from k4opt.errors import ConfigError
 from k4opt.workspace import check_belongs, check_reference
 
+_INT, _FLOAT = "tag:yaml.org,2002:int", "tag:yaml.org,2002:float"
+# the numbers of YAML 1.2, in its order: what matches neither is a text
+_NUMBERS = (
+    (_INT, re.compile(r"(?:[-+]?[0-9]+|0x[0-9a-fA-F]+|0o[0-7]+)$")),
+    (
+        _FLOAT,
+        re.compile(
+            r"(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+            r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
+        ),
+    ),
+)
+
 
 class UniqueKeyLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` that raises :class:`yaml.YAMLError` for a duplicate mapping key, and
-    for a value PyYAML recognizes but cannot construct (``2026-02-30``, ``!!int abc``), where
-    the base class lets the constructor's own exception escape."""
+    """``yaml.SafeLoader`` that reads the numbers of YAML 1.2 (``1e-3``, ``010`` as 10) and raises
+    :class:`yaml.YAMLError` for a duplicate mapping key, and for a value PyYAML recognizes but
+    cannot construct (``2026-02-30``, ``!!int abc``), where the base class lets the constructor's
+    own exception escape."""
+
+    yaml_implicit_resolvers = {
+        first: [(tag, pattern) for tag, pattern in resolvers if tag not in (_INT, _FLOAT)]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+
+    def construct_int(self, node: yaml.ScalarNode) -> int:
+        text = str(self.construct_scalar(node))
+        return int(text, 0) if text.startswith(("0x", "0o")) else int(text)
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
         try:
@@ -59,6 +85,22 @@ class UniqueKeyLoader(yaml.SafeLoader):
                     )
                 seen.add(key)
         return super().construct_mapping(node, deep)  # rejects unhashable keys itself
+
+
+class _Dumper(yaml.SafeDumper):
+    """``yaml.SafeDumper`` that also quotes a text :class:`UniqueKeyLoader` would read as a number
+    (``'1e-3'``); it quotes those of YAML 1.1 already, for any other reader."""
+
+
+UniqueKeyLoader.add_constructor(_INT, UniqueKeyLoader.construct_int)
+for _tag, _pattern in _NUMBERS:
+    for _class in (UniqueKeyLoader, _Dumper):
+        _class.add_implicit_resolver(_tag, _pattern, list("-+.0123456789"))
+
+
+def dump(document: object) -> str:
+    """``document``, plain data, as YAML that reads back as what it is."""
+    return yaml.dump(document, Dumper=_Dumper, sort_keys=False, allow_unicode=True)
 
 
 # --- composition ---------------------------------------------------------------------------
@@ -210,7 +252,10 @@ class _Composer:
                 raise CompositionError(f"{name}: not valid UTF-8: {exc}") from exc
             except OSError as exc:
                 raise CompositionError(f"{name}: cannot read: {exc}") from exc
-            loader = _ComposingLoader(text)
+            try:
+                loader = _ComposingLoader(text)
+            except yaml.YAMLError as exc:  # a character YAML does not allow
+                raise CompositionError(f"{name}: invalid YAML: {exc}") from exc
             try:
                 data = loader.get_single_data()
             except yaml.YAMLError as exc:

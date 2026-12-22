@@ -13,9 +13,8 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-import yaml
-
 from k4opt.problem.config import read_problem
+from k4opt.yamlio import dump
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -44,5 +43,5 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_resolve(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     spec = read_problem(args.problem)
-    out.write(yaml.safe_dump(spec.to_dict(), sort_keys=False, allow_unicode=True))
+    out.write(dump(spec.to_dict()))
     return 0
