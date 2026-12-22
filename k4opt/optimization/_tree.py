@@ -159,6 +159,9 @@ class _Node:
     held: bool = False
     # its strategy has nothing more to propose
     exhausted: bool = False
+    # how the trials of the studies below ended that its ``unscored`` trials stand for, at the
+    # level where something ran
+    below: set[str] = field(default_factory=set)
     parent: _Node | None = None
 
 
@@ -749,9 +752,11 @@ class Tree:
             told = unscore(parent, number, no_best_trial(results))
             self._release(node, number)
             self._exhausted(node)
+            ended = below.below | {trial.status for trial in results} - {"unscored"}
+            node.below |= ended
             if node is self._root:
                 self._progress(told)
-                self._judge(number, [trial.status for trial in results])
+                self._judge(number, ended)
             return None
         selected = {
             "study": inner.document["id"],
@@ -816,8 +821,9 @@ class Tree:
     def _judge(self, number: int, statuses: Iterable[str]) -> None:
         """Stop a new study whose first :data:`FIRST_FAILURES` trials all failed, once trial
         ``number`` of the top study ended: with ``statuses``, its own, or those of all trials of
-        the study it stands for if none of them was feasible. The first by number, with none
-        before them still under way: of trials that run at once, those that fail end first."""
+        the studies below it, at every level, if none of them was feasible. The first by number,
+        with none before them still under way: of trials that run at once, those that fail end
+        first."""
         if self._failures is None:
             return
         found = set(statuses) - {"rejected", "malformed"}  # nothing ran: they say nothing

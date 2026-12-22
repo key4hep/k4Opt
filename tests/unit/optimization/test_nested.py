@@ -7,6 +7,7 @@ import copy
 import io
 import json
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -352,6 +353,33 @@ def three_levels(nested: Path) -> Path:
     document["objectives"][0]["sample"] = "gamma"
     nested.write_text(yaml.safe_dump(document))
     return nested
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_study_of_three_levels_stops_only_if_all_that_ran_at_the_bottom_failed(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The trials of the middle level are then ``unscored``, which says nothing of why."""
+    simulation.install(monkeypatch, returncode=1 if fails else 0)
+    document = yaml.safe_load(three_levels(nested).read_text())
+    evaluator, stage, metric, direction = CELLS
+    cells = {"sample": "gamma", "evaluator": evaluator, "stage": stage, "metric": metric}
+    middle = document["optimization"]["inner"]
+    for level in (middle, middle["inner"]):
+        level["objective"] = cells | {"direction": direction}
+    if not fails:  # it works, and no candidate keeps the limit
+        document["constraints"] = [cells | {"max": 0}]
+    nested.write_text(yaml.safe_dump(document))
+    implementations = [cell_count(), candidate_check(), trade_off()]
+    kwargs = chosen("optuna")
+    stops = pytest.raises(OptimizationError, match="its first 5 trials all failed")
+    with stops if fails else nullcontext():
+        optimize_problem(nested, implementations, tmp_path / "s", trials=6, **kwargs)
+    trials = load_results(tmp_path / "s").trials
+    assert [t.status for t in trials] == ["unscored"] * (5 if fails else 6)
+    assert {t.status for t in trials[0].inner.trials} == {"unscored"}
+    bottom = {t.status for t in trials[0].inner.trials[0].inner.trials}
+    assert bottom == {"failed" if fails else "valid"}
 
 
 def test_three_levels_each_select_on_events_the_level_below_did_not_tune_on(
