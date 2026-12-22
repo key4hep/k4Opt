@@ -59,6 +59,8 @@ INTERRUPTING = """
         def evaluate(self, request):
             if request.settings["how"] == "sigterm":
                 os.kill(os.getpid(), signal.SIGTERM)  # as a batch system ends a job
+            if request.settings["how"] == "sighup":
+                os.kill(os.getpid(), signal.SIGHUP)  # as a terminal that closes does
             raise KeyboardInterrupt  # as Ctrl-C does
 """
 
@@ -165,7 +167,7 @@ def test_of_processes_starting_one_study_at_once_exactly_one_runs_it(
     assert endings(output) == ["recorded", "recorded"]
 
 
-@pytest.mark.parametrize("how", ["sigterm", "ctrl-c"])
+@pytest.mark.parametrize("how", ["sigterm", "sighup", "ctrl-c"])
 def test_an_interrupted_trial_stays_running_and_the_lock_is_removed(
     tmp_path: Path, write_problem: Callable[..., Path], how: str
 ) -> None:
@@ -173,12 +175,13 @@ def test_an_interrupted_trial_stays_running_and_the_lock_is_removed(
         evaluators=[{"name": "test.trade_off", "version": "1", "settings": {"how": how}}]
     )
     interrupting = evaluator_from(tmp_path / "evaluators", f"interrupting_{how}", INTERRUPTING)
-    handler = signal.getsignal(signal.SIGTERM)
+    handlers = [signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)]
     with pytest.raises(KeyboardInterrupt):
         optimize_problem(
             problem, [interrupting], tmp_path / "s", trials=3, strategy="grid", grid=GRID
         )
-    assert signal.getsignal(signal.SIGTERM) is handler  # put back
+    after = [signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)]
+    assert after == handlers  # put back
     assert not (tmp_path / "s" / ".lock").exists()
     assert endings(tmp_path / "s") == [None]  # without a result: a resume evaluates it again
     assert (tmp_path / "s" / "trial-000000").is_dir()  # what it had made, kept as it is
@@ -277,11 +280,31 @@ def test_a_killed_study_is_refused_until_its_lock_is_removed_and_then_recovered(
     assert "owner.json" not in after
 
 
+def test_a_study_told_to_ignore_a_closing_terminal_runs_on(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    problem = write_problem(
+        evaluators=[{"name": "test.trade_off", "version": "1", "settings": {"how": "sighup"}}]
+    )
+    source = INTERRUPTING.replace("raise KeyboardInterrupt", 'self.fail("it ran on")')
+    ignoring = evaluator_from(tmp_path / "evaluators", "ignoring", source)
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as nohup does
+    try:
+        report = optimize_problem(
+            problem, [ignoring], tmp_path / "s", trials=1, strategy="grid", grid=GRID
+        )
+    finally:
+        signal.signal(signal.SIGHUP, before)
+    assert [t.message for t in report.trials] == ["test.trade_off failed: it ran on"]
+
+
+@pytest.mark.parametrize("closing", [[signal.SIGTERM], [signal.SIGHUP, signal.SIGHUP]])
 def test_a_terminated_study_removes_its_lock_and_resumes_at_once(
-    tmp_path: Path, blocked: Callable[[], Blocked]
+    tmp_path: Path, blocked: Callable[[], Blocked], closing: list[signal.Signals]
 ) -> None:
     study = blocked()
-    study.process.terminate()  # SIGTERM
+    for signum in closing:
+        study.process.send_signal(signum)
     _, err = study.process.communicate(timeout=60)
     assert study.process.returncode == 1, err
     assert b"interrupted; continue the study with --resume" in err

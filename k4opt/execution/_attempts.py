@@ -294,8 +294,8 @@ class Owner:
     A new run directory is created exclusively too, so that of two coordinators given the same
     new one, one alone evaluates. One that an interrupted evaluation left (``again``) is taken
     only if it holds no ``owner.json``, or, by a coordinator that holds an :class:`Authority`
-    over it (``authority``: a study's lock, over its trials), one that a process of this host left
-    which no longer runs: no other coordinator can work there, the authority being this one's.
+    over it (``authority``: a study's lock, over its trials), unless it names a process of this
+    host that still runs: no other coordinator can work there, the authority being this one's.
     Otherwise it is never taken over, as a study's lock is not: an ``owner.json`` a killed
     coordinator left stays until a person removes it, and the error says whose it is and which
     file to remove once nothing works on the directory."""
@@ -310,9 +310,8 @@ class Owner:
         return self.root / OWNER
 
     def acquire(self, again: bool, authority: Authority | None = None) -> None:
-        """Own the run directory, a new one unless ``again``; under ``authority``, one whose
-        ``owner.json`` a process of this host that no longer runs left. Raises
-        :class:`OwnedError`."""
+        """Own the run directory, a new one unless ``again``; under ``authority``, also one whose
+        ``owner.json`` a coordinator that no longer runs left. Raises :class:`OwnedError`."""
         if not again:
             try:
                 self.root.mkdir(parents=True)
@@ -348,7 +347,9 @@ class Owner:
 
     def _may_take_over(self, authority: Authority | None) -> bool:
         """Whether the ``owner.json`` there, if any, may be removed: ``authority`` is held over
-        the run directory, and the file names a process of this host that no longer runs."""
+        the run directory, and the file names no process of this host that still runs. Of another
+        host nobody can ask that: a killed coordinator there left the authority's own lock too,
+        which a person removed for this one, saying that it is gone."""
         if authority is None or not authority.held:
             return False
         inside = Path(os.path.realpath(authority.directory))
@@ -359,8 +360,9 @@ class Owner:
             host, pid = held["host"], held["pid"]
         except (OSError, ValueError, KeyError, TypeError):
             return False  # none, or one nobody can say is gone
-        alive = not isinstance(pid, int) or isinstance(pid, bool) or _running(pid)
-        return host == socket.gethostname() and not alive
+        if not isinstance(pid, int) or isinstance(pid, bool):
+            return False
+        return host != socket.gethostname() or not _running(pid)
 
     def release(self) -> None:
         """Give the run directory up: remove ``owner.json`` if it is still the one this owner
