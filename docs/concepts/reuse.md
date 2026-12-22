@@ -35,7 +35,7 @@ A stage is kept as soon as it has ended and k4opt has accepted its output. If th
 | The simulation had ended, the reconstruction or an evaluator had not | The simulation is reused. |
 | The simulation was still running | It runs again from the start. |
 | A batch job ended while k4opt itself was not running | It runs again: nothing had accepted its output. |
-| The output was deleted or changed since, or a file the stage read changed | It runs again. |
+| The output was deleted or changed since, or a file the stage read changed | It runs again. If a trial with a result read that file too, the resume is refused: one study holds one set of inputs. |
 
 - `k4opt optimize STUDY --resume --output DIR` continues **the same study** and finds these stages
   by itself. It says how many it found, and checks each one when a trial needs it.
@@ -47,6 +47,10 @@ The record of a trial that reused such a stage names the attempt that made it
 (`reused.attempt`), and counts no run time for it.
 
 Both need the software the stage ran on: after a change of the environment, nothing is reused.
+
+k4opt can only notice a changed file if it recorded that the stage read it. With
+`--observe libraries` or `none`, or where `strace` is missing, a resume warns that it cannot tell:
+start a new study if you changed a file that the simulation or the reconstruction reads.
 
 When something a stage depends on changes (a new nightly, an edited evaluator, another seed), its
 signature changes and it runs again. Reuse never trades correctness for time.

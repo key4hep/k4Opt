@@ -332,6 +332,8 @@ class Tree:
                 # refused before anything is written: inputs or a geometry changed since
                 session.reuse(self.runs, resumed=True)
                 self.recovered = session.recover(self._unrecorded)
+                if (unknown := session.unknown_inputs()) is not None:
+                    warn(unknown)
             kept = {level: custom.kept() for level, custom in self._customs.items()}
             self._root = self._commit(validated, trials, progress, keeper=keeper, keeps=kept)
 

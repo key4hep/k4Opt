@@ -151,7 +151,7 @@ class Source:
             return None
         observed = self.observed if isinstance(self.observed, Mapping) else {}
         if self.across:
-            if observed.get("level") != "files" or observed.get("complete") is not True:
+            if not _known(observed):
                 return "its stage was not observed at the files level, so what it read is not known"
             if observed.get("network"):
                 return "its stage used the network, which no footprint can vouch for"
@@ -213,6 +213,13 @@ class Source:
         """``path`` as the record of the run in ``at`` names it: relative to ``at``, in the
         study; absolute, of another study."""
         return str(path) if self.across else Path(os.path.relpath(path, at)).as_posix()
+
+
+def _known(observed: Json) -> bool:
+    """Whether every file a stage read is known, by how it was ``observed``."""
+    if not isinstance(observed, Mapping):
+        return False
+    return observed.get("level") == "files" and observed.get("complete") is True
 
 
 @dataclass(slots=True)
@@ -278,6 +285,17 @@ class Reuse:
         if key not in self._verdicts:
             self._verdicts[key] = source.refused()
         return self._verdicts[key]
+
+    def unknown(self) -> list[Source]:
+        """The outputs of the study a session resumes of whose stages it is not known which files
+        they read: whether one of those changed since cannot be told. They serve all the same,
+        as the study's trials hold what was made of those files already."""
+        kept = (source for sources in self._sources.values() for source in sources.values())
+        return [
+            source
+            for source in kept
+            if source.recorded and not source.across and not _known(source.observed)
+        ]
 
     def refusal(self, signature: str) -> str | None:
         """Why an output recorded with ``signature`` did not stand in for a stage, ``None`` if
