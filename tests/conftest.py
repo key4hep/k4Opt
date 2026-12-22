@@ -19,6 +19,7 @@ def no_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     run with, under the user's ``k5start``."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("no-settings")))
+        patch.delenv("K4OPT_PROFILES", raising=False)  # names a file of them anywhere
         yield
 
 
