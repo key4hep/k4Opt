@@ -455,7 +455,7 @@ def test_a_local_service_may_answer_with_anything_and_the_system_s_own_does_not(
         "files",
         [],
     )
-    assert found.connected == ("unix:/run/user/1/agent", f"unix:{service}")
+    assert found.connected == tuple(sorted(["unix:/run/user/1/agent", f"unix:{service}"]))
     assert found.missing == (str(absent),)
 
 

@@ -10,6 +10,7 @@ import json
 import os
 import pty
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -22,7 +23,6 @@ from k4opt.auth import AuthError, Key
 from k4opt.execution import RunError, _kerberos, _placement
 from k4opt.software.identity import compared_variables, is_credential
 
-KEEP = _kerberos.keep  # the other tests run without it (tests/conftest.py)
 ACCOUNT = "jdoe@CERN.CH"
 
 K5START = """\
@@ -277,7 +277,7 @@ def _kept(monkeypatch: pytest.MonkeyPatch, command: str = "optimize") -> tuple[b
     monkeypatch.setattr(_kerberos, "_run", lambda *given: ran.append(given) or 0)
     err = io.StringIO()
     try:
-        KEEP(argparse.Namespace(command=command, argv=[command, "s.yaml"]), err)
+        _kerberos.keep(argparse.Namespace(command=command, argv=[command, "s.yaml"]), err)
     except SystemExit:
         assert ran
     return bool(ran), err.getvalue()
@@ -404,6 +404,19 @@ def test_the_command_is_run_again_as_it_was_given(monkeypatch: pytest.MonkeyPatc
     # k4opt's main() called with arguments of its own
     again = [sys.executable, "-P", "-m", "k4opt", "evaluate", "p"]
     assert _kerberos._command(["evaluate", "p"]) == again
+
+
+def test_a_k4opt_started_by_a_test_finds_no_key_of_the_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One was found, and the tests' studies ran on the user's own tickets (tests/conftest.py)."""
+    key = tmp_path / ".config" / "k4opt" / "kerberos" / f"{ACCOUNT}.keytab"
+    key.parent.mkdir(parents=True)
+    key.write_text("good")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    code = "from k4opt.auth.key import saved; print(saved())"
+    found = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert found.stdout == "None\n"
 
 
 def test_the_variable_that_names_the_ticket_is_never_compared_or_recorded() -> None:

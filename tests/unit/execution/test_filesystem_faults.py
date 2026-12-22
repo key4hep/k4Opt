@@ -69,10 +69,11 @@ _COUNTED = re.compile(r"(?<=/)dry-run-\d+(?=$|/)")
 
 def _template(path: str, run: Path) -> str:
     """``path`` with what differs from one evaluation to the next named alike: the run
-    directory ``run``, each attempt's (or file's) id, the session's scratch directories."""
+    directory ``run``, the test's own directory, two above it, each attempt's (or file's) id,
+    the session's scratch directories."""
     # the fixed places first, whose own names may look like ids
     text = path.replace(_K4OPT, "{k4opt}").replace(str(_EVALUATORS), "{evaluators}")
-    text = text.replace(str(run), "{run}")
+    text = text.replace(str(run), "{run}").replace(str(run.parents[1]), "{test}")
     text = _SCRATCH.sub("{scratch}", text)
     text = _COUNTED.sub("dry-run-{n}", text)
     text = _TEMPORARY.sub("{tmp}", text)  # what a file is written as before it is renamed
@@ -348,7 +349,7 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
     assert {"{run}", "{run}/geometry"} <= paths
     assert any("/attempts/{id}" in path for path in paths)  # an attempt's own files
     assert any(path.endswith(SETTINGS) and "{run}" in path for path in paths)  # its XML copy
-    assert any(path.startswith(str(tmp_path / "scratch")) for path in paths)  # its dry run
+    assert any(path.startswith("{test}/scratch") for path in paths)  # its dry run
     # the code a candidate is checked to run: k4opt's own, the evaluator's
     assert any(path.startswith("{k4opt}/") for path in paths)
     assert any(path.startswith("{evaluators}/") for path in paths)
