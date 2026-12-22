@@ -30,7 +30,7 @@ FULL = (errno.ENOSPC, errno.EDQUOT)
 MACHINE = (
     *FULL,
     errno.EIO,
-    errno.EREMOTEIO,
+    *((errno.EREMOTEIO,) if hasattr(errno, "EREMOTEIO") else ()),  # Linux alone has it
     errno.ESTALE,
     errno.ENOTCONN,
     errno.ETIMEDOUT,

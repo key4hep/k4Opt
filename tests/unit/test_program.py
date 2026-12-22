@@ -3,8 +3,11 @@ interpreter that runs it, as ``PATH`` finds it."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -148,6 +151,8 @@ def test_a_program_whose_log_says_the_machine_failed_it_is_no_failure_of_its_own
         ("kill -BUS $$", False, "SIGBUS"),  # a mapped file that cannot be read
         ("exit 143", False, "status 143 (SIGTERM)"),
         ("exit 137", False, "status 137 (SIGKILL)"),
+        ("exit 163", True, "status 163 "),  # 128 and a real-time signal, which has no name
+        ("exit 192", True, "status 192 "),
     ],
 )
 def test_a_program_ended_by_a_signal_from_outside_did_not_end_by_itself(
@@ -156,6 +161,13 @@ def test_a_program_ended_by_a_signal_from_outside_did_not_end_by_itself(
     done = run("sh", ["-c", script], workdir=tmp_path, logs=LOGS)
     assert done.returncode is not None and program.crashed(done.returncode) is own
     assert says in (done.error or "")
+
+
+def test_the_errors_of_a_machine_need_no_name_that_linux_alone_has() -> None:
+    code = "import errno; del errno.EREMOTEIO; from k4opt.errors import MACHINE; print(*MACHINE)"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert str(errno.EIO) in done.stdout.split()
+    assert str(errno.EREMOTEIO) not in done.stdout.split()
 
 
 @traceable

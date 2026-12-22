@@ -262,13 +262,18 @@ nothing about the candidate; so does SIGBUS, which the kernel sends when a file 
 (a library, a ROOT file) cannot be read or written: the filesystem failing, or full."""
 
 
+_STANDARD = frozenset(number for number in signal.Signals if number < 32)
+"""The signals that end programs: not the real-time ones, which no shell or batch system sends."""
+
+
 def _signal(status: int) -> int | None:
-    """The signal that ended a process with ``status``: a negative one, or 128 and the signal, with
-    which a shell script and Gaudi exit when one ended what they ran; ``None`` for a status of the
-    process's own."""
+    """The signal that ended a process with ``status``: a negative one, or 128 and one of
+    :data:`_STANDARD`, with which a shell script and Gaudi exit when one ended what they ran (a
+    program may choose such a status itself, which nothing tells apart); ``None`` for a status of
+    the process's own."""
     if status < 0:
         return -status
-    return status - 128 if status - 128 in signal.valid_signals() else None
+    return status - 128 if status - 128 in _STANDARD else None
 
 
 def crashed(status: int) -> bool:
