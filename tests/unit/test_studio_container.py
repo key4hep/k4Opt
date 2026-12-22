@@ -35,6 +35,7 @@ class Publication(http.server.ThreadingHTTPServer):
     def __init__(self, directory: Path) -> None:
         asked: list[tuple[str, set[str]]] = []
         self.down: int | None = None
+        self.down_type = "text/html"
         publication = self
 
         class Handler(http.server.SimpleHTTPRequestHandler):
@@ -44,7 +45,7 @@ class Publication(http.server.ThreadingHTTPServer):
                     super().do_GET()
                     return
                 self.send_response(publication.down)
-                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Type", publication.down_type)
                 self.send_header("Content-Length", "4")
                 if publication.down == 302:
                     self.send_header("Location", "/maintenance")
@@ -118,8 +119,9 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             assert path == "/catalog.json" and names <= {"host", "user-agent", "connection"}
 
             # what comes in place of a study is kept neither here nor by the reader
-            for down in (200, 302):
-                publication.down = down
+            html = "text/html"
+            for down, kind in ((200, html), (200, "application/json-seq"), (302, html)):
+                publication.down, publication.down_type = down, kind
                 status, text, headers = ask(f"/data/{snapshot}")
                 assert (status, text) == (down, "down")
                 assert headers["Cache-Control"] == "no-cache" and "Location" not in headers
