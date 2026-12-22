@@ -820,6 +820,7 @@ def test_a_supplied_generation_still_represents_the_candidate(
     [
         (False, 2, f"incomplete simulation: 2 of {EVENTS} events"),
         (False, 0, f"incomplete simulation: 0 of {EVENTS}"),
+        (False, EVENTS + 1, f"incomplete simulation: {EVENTS + 1} of {EVENTS} events"),
         # a file the caller supplies is never sliced: it must hold the events the study asks for
         (
             True,

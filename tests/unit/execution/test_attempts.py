@@ -38,6 +38,7 @@ from k4opt.execution._attempts import (
     new_attempt,
     publish_outcome,
     read_outcome,
+    same_outcome,
 )
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
@@ -653,3 +654,9 @@ def test_whether_an_attempt_has_an_outcome_is_not_answered_by_a_filesystem_that_
     monkeypatch.setattr(os, "stat", failing)
     with pytest.raises(OSError, match="Stale file handle"):
         has_outcome(tmp_path, DIRECTORY, attempt)
+
+
+def test_two_outcomes_are_the_same_only_if_they_differ_in_where_they_were_written() -> None:
+    outcome = {"attempt": "a", "status": "ok", "ran": {"host": "one"}}
+    assert same_outcome(outcome, outcome | {"ran": {"host": "two"}})
+    assert not same_outcome(outcome, outcome | {"status": "failed"})

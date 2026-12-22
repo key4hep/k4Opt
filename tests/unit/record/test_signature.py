@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from k4opt.problem import Stage
-from k4opt.record.signature import signed, stage_document
+from k4opt.record.signature import geometry_identity, made_identity, signed, stage_document
 
 SIMULATION = Stage("simulation", executor="ddsim", events=10, seed=1)
 
@@ -123,3 +123,29 @@ def test_a_path_a_program_is_given_as_it_is_stays_signed(
     moved = json.loads(json.dumps(options).replace("/home/me/configA", "/home/me/configB"))
     moved = json.loads(json.dumps(moved).replace("calibration/", "calibration"))
     assert signature(options) != signature(moved)
+
+
+def test_the_code_of_k4opt_that_prepares_a_stage_is_signed() -> None:
+    def signature(k4opt: str) -> dict[str, Any]:
+        document = stage_document(
+            "simulation", SIMULATION, reads={}, files={}, program=None, software="s", k4opt=k4opt
+        )
+        return signed(document)
+
+    assert signature("1" * 64) == signature("1" * 64) != signature("2" * 64)
+
+
+def test_a_geometry_is_what_its_files_and_those_outside_it_hold() -> None:
+    def identity(sha256: str, path: str) -> object:
+        entry = {"path": path, "bytes": 5, "sha256": sha256}
+        return geometry_identity({"fingerprint": "f", "externals": {"${DD4hepINSTALL}/e": entry}})
+
+    assert identity("a" * 64, "/cvmfs/one/e.xml") == identity("a" * 64, "/cvmfs/two/e.xml")
+    assert identity("a" * 64, "/cvmfs/one/e.xml") != identity("b" * 64, "/cvmfs/one/e.xml")
+
+
+def test_a_stage_is_to_its_reader_the_file_it_made_not_only_how_it_was_made() -> None:
+    signature = {"sha256": "5" * 64}
+    first = made_identity(signature, {"bytes": 9, "sha256": "a" * 64})
+    assert first == {"signature": "5" * 64, "bytes": 9, "sha256": "a" * 64}
+    assert first != made_identity(signature, {"bytes": 9, "sha256": "b" * 64})

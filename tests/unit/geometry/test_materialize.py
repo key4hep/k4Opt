@@ -232,6 +232,34 @@ def test_failure_leaves_no_trace(
     assert tree_digest(MINI_GEO) == before
 
 
+def test_an_edit_that_changes_anything_else_is_refused(
+    mini_source: GeometrySource, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serialize = materialize_module.serialize_tree
+
+    def careless(tree: Any, **kwargs: Any) -> bytes:
+        data: bytes = serialize(tree, **kwargs)
+        assert b'nphi="14*2"' in data
+        return data.replace(b'nphi="14*2"', b'nphi="14*3"')  # an attribute nobody asked for
+
+    monkeypatch.setattr(materialize_module, "serialize_tree", careless)
+    override = Override("InnerTrackerBarrel.layer[id=1].rphi_layout.nphi", "44*2")
+    with pytest.raises(MaterializationError, match="unexpected attribute change"):
+        mini_source.materialize([override], tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_copy_that_no_longer_holds_the_value_to_replace_is_not_edited(
+    mini_source: GeometrySource, tmp_path: Path
+) -> None:
+    (edit,) = mini_source.resolve([Override("constants.SolenoidField", "3*tesla")])
+    shutil.copytree(MINI_GEO, tmp_path / "copy")
+    found = dataclasses.replace(edit.parameter, value="1*tesla")
+    stale = dataclasses.replace(edit, parameter=found)
+    with pytest.raises(MaterializationError, match="the source changed since discovery"):
+        materialize_module._apply_edits(MINI_GEO, tmp_path / "copy", [stale])
+
+
 def test_source_change_after_discovery_detected(tmp_path: Path) -> None:
     geo = tmp_path / "geo"
     shutil.copytree(MINI_GEO, geo)

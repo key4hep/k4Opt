@@ -8,7 +8,8 @@ import pytest
 from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import OptimizationError, Rule, StudyResults, TrialResult, trade_offs
 from k4opt.optimization._config import recorded_study
-from k4opt.optimization._results import pareto_front
+from k4opt.optimization._results import best_trial, pareto_front
+from k4opt.problem.models import Criteria
 from k4opt.record import Assessment, ObjectiveValue
 from tests.support.studies import recorded_parts
 from tests.unit.optimization.conftest import RADIUS, problem_document
@@ -94,6 +95,28 @@ def test_differences_within_the_uncertainties_count_as_none() -> None:
     # an improvement must exceed the uncertainty: 1 % better is no improvement at all
     assert trade_offs(results, 0, [Rule(RES, "improve", 0.0)]).matches == (1, 3, 4)
     assert trade_offs(results, 0, [Rule(RES, "improve", 0.001)]).matches == ()
+    # added in quadrature: 0.05 worse is beyond 0.042, though not beyond 0.03 + 0.03
+    worse = study([("feasible", 1.0, 1.0), ("feasible", 1.05, 1.0)], uncertainty=0.03)
+    assert trade_offs(worse, 0, [Rule(RES, "keep")]).matches == ()
+
+
+def test_a_share_of_a_negative_value_is_of_its_size() -> None:
+    # 10 % better than -2.0 is -2.2, and 10 % worse is -1.8
+    results = study([("feasible", -2.0, 1.0), ("feasible", -2.1, 1.0), ("feasible", -1.9, 1.0)])
+    assert trade_offs(results, 0, [Rule(RES, "improve", 0.10)]).matches == ()
+    assert trade_offs(results, 0, [Rule(RES, "improve", 0.04)]).matches == (1,)
+    assert trade_offs(results, 0, [Rule(RES, "worsen", 0.10)]).matches == (1, 2)
+
+
+@pytest.mark.parametrize("direction", ["minimize", "maximize"])
+def test_the_best_of_equal_trials_is_the_first(direction: str) -> None:
+    results = study(
+        [("infeasible", 1.0, 0.0), ("feasible", 1.0, 0.0), ("feasible", 1.0, 0.0)],
+        directions=(direction, "minimize"),
+    )
+    (objective, _) = results.scope.criteria.objectives
+    best = best_trial(results.trials, Criteria((objective,)))
+    assert best is not None and best.number == 1
 
 
 def test_what_cannot_be_asked_is_refused() -> None:

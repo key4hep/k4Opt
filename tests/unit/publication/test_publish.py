@@ -26,7 +26,7 @@ from k4opt.publication import (
     open_publication,
     publish,
 )
-from k4opt.publication.exposure import WITHHELD, exposed, public_snapshot
+from k4opt.publication.exposure import WITHHELD, _snapshot_found, exposed, public_snapshot
 from k4opt.record.results import recorded_message
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
@@ -365,6 +365,20 @@ def test_a_message_that_looks_like_it_holds_a_secret_is_published_as_a_note(
     assert main(command, stdout=out, stderr=io.StringIO()) == 0
     withheld = f"withheld    trial {invalid[0]}'s task test.trade_off looks like it holds {what}"
     assert withheld in out.getvalue()
+
+
+def test_a_secret_in_a_trial_is_found_at_every_level() -> None:
+    token = "ghp_" + "a1" * 18
+
+    def level(held: str | None, inner: object = None) -> dict[str, object]:
+        return {"study": {"name": "s"}, "trials": [{"number": 4, "x": held, "inner": inner}]}
+
+    def labels(data: dict[str, object]) -> list[str]:
+        return [f.label for f, _ in _snapshot_found(data, "the study's", "")]
+
+    assert labels(level(None, level(None))) == []
+    assert labels(level(token, level(None))) == ["trial 4's x"]
+    assert labels(level(None, level(token))) == ["trial 4's inner trial 4's x"]
 
 
 def test_a_secret_in_the_study_itself_blocks_publishing_it(tmp_path: Path) -> None:
