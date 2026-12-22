@@ -134,8 +134,9 @@ TERMINAL = (
 )
 """The environment variables of the terminal k4opt is started from; a name that ends in ``*``
 stands for every name it starts. They differ from one login, or one pane of ``tmux``, to the next,
-so nothing a candidate runs is given them (:func:`handed_on`): they can then be left out of what
-two sessions compare (:data:`k4opt.software.IGNORED`)."""
+so neither ``ddsim``, ``k4run`` nor a worker process is given them (:func:`handed_on`), and two
+sessions do not compare them (:data:`k4opt.software.IGNORED`). An evaluator that runs in k4opt's own
+process does see them, as it sees the others that are not compared, such as ``COLUMNS``."""
 
 _TERMINAL = frozenset(name for name in TERMINAL if not name.endswith("*"))
 _TERMINALS = tuple(name[:-1] for name in TERMINAL if name.endswith("*"))

@@ -37,7 +37,7 @@ from k4opt.software.overlays import SITE, Local, Seen, identified, site_identifi
 type Kind = Literal["lcg", "unrecognized"]
 
 IGNORED = (
-    *TERMINAL,  # nothing a candidate runs is given them
+    *TERMINAL,  # neither ddsim, k4run nor a worker process is given them
     # shell and terminal state
     "_",
     "PWD",
