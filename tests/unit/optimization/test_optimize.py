@@ -4,6 +4,7 @@ no stage (and, once, two that share a fake ddsim)."""
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 from collections.abc import Callable
@@ -17,8 +18,9 @@ from k4opt import K4OptError
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import Evaluations, RunError
 from k4opt.optimization import STUDY_NAME, OptimizationError, load_results
-from k4opt.optimization._render import trial_line
+from k4opt.optimization._render import render_study, trial_line
 from k4opt.optimization._scope import limit_names
+from k4opt.optimization._show import render_results
 from k4opt.problem import load_problem
 from k4opt.record import CheckedRecord
 from tests.support import simulation
@@ -575,6 +577,35 @@ def test_evaluators_that_read_the_simulation_share_one_ddsim_run_per_trial(
     assert [t.status for t in report.trials] == ["valid"] * 3
     # each unexpected collection is warned about once, not once per trial
     assert len([w for w in log.warnings if "is not expected to write" in w]) == 2
+
+
+def test_a_study_whose_trials_all_measured_the_same_says_so(
+    tmp_path: Path,
+    sampled_problem: Path,
+    write_problem: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def shown(directory: Path) -> list[bool]:
+        ended, read = io.StringIO(), io.StringIO()
+        render_study(load_results(directory), ended)
+        render_results(load_results(directory), read)
+        return [
+            "every valid trial measured exactly the same" in t.getvalue() for t in (ended, read)
+        ]
+
+    # the fake ddsim gives every geometry the same events
+    simulation.install(monkeypatch, simulation.events_with([1, 2], [3]))
+    study(sampled_problem, tmp_path / "same", trials=1, evaluators=[cell_count()])
+    assert shown(tmp_path / "same") == [False, False]  # one trial says nothing
+    study(sampled_problem, tmp_path / "all", trials=3, evaluators=[cell_count()])
+    assert shown(tmp_path / "all") == [True, True]
+    traded = write_problem(
+        evaluators=[TRADE],
+        objectives=[("analysis", "a", "minimize"), ("analysis", "b", "minimize")],
+        constraints=[],
+    )
+    study(traded, tmp_path / "moved", trials=3, evaluators=[trade_off()])
+    assert shown(tmp_path / "moved") == [False, False]
 
 
 SLASHED = """

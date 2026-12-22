@@ -53,9 +53,9 @@ def test_inspect_text_is_grouped_by_file() -> None:
     }
     assert tracker["InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"] == ("", "43*2")
     assert tracker["InnerTrackers.shape.zplane[2].z"] == ("O", "+10*mm")
-    assert tracker["constants.Tracker_cooling_gap"] == ("A", "5*mm")
+    assert tracker["constants.Tracker_cooling_gap"] == ("AU", "5*mm")
     shared = {t: (f, v) for f, t, v in groups["compact/common/shared_constants.xml"]}
-    assert shared["constants.Tracker_cooling_gap"] == ("A", "7*mm")
+    assert shared["constants.Tracker_cooling_gap"] == ("AU", "7*mm")
     listed = sum(len(rows) for rows in groups.values())
     assert listed == len(GeometrySource(MINI_COMPACT, root=MINI_GEO).discover())
 

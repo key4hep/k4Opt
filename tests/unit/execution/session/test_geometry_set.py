@@ -151,3 +151,32 @@ def test_a_dry_run_shows_what_set_writes(problem_file: Path, fake: simulation.Fa
         "  6100*mm -> 2*InnerTracker_Barrel_radius_1 + 1*m"
     ) in text
     assert not fake.calls  # a dry run simulates nothing
+
+
+def test_a_constant_that_nothing_uses_is_warned_about(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    doc: dict[str, Any] = yaml.safe_load(problem_file.read_text())
+    doc["parameters"]["idle"] = {
+        "type": "continuous",
+        "unit": "mm",
+        "default": 1.0,
+        "targets": {"geometry": "ExtraConstant"},
+    }
+    path = problem_file.with_name("idle.yaml")
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+
+    def warned(problem: Path) -> list[str]:
+        with EvaluationSession.open(problem, [cell_count()]) as session:
+            return [w for w in session.warnings if "no XML file of the geometry uses" in w]
+
+    (warning,) = warned(path)
+    assert warning.startswith("parameter 'idle' sets constants.ExtraConstant, which no XML file")
+    assert warned(problem_file) == []  # its parameter sets a constant the tracker uses
+    # a constant that only geometry.set uses is used
+    assert (
+        warned(
+            with_set(path, {"InnerTrackerBarrelModule_01.module_envelope.width": "ExtraConstant"})
+        )
+        == []
+    )

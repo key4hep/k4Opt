@@ -7,7 +7,7 @@ Parameters are grouped under the file they live in; targets are never shortened
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TextIO
 
 from k4opt.geometry.discovery import Catalog, Parameter
@@ -15,7 +15,7 @@ from k4opt.terminal import Style
 
 ELLIPSIS = "…"
 INDENT = 2
-GUTTER = 2  # width of the flag column ("A", "O" or both)
+GUTTER = 2  # width of the flag column ("A", "O", "U" or two of them)
 MIN_VALUE_WIDTH = 16
 MAX_EXTERNALS_SHOWN = 5
 TIP_THRESHOLD = 40
@@ -23,6 +23,7 @@ TIP_THRESHOLD = 40
 LEGEND = {
     "A": "ambiguous: also defined in another file; the target alone does not select one",
     "O": "order-sensitive: positional [index] in the target, breaks if siblings are reordered",
+    "U": "unused: no XML file uses this constant; only detector code could",
 }
 
 
@@ -38,8 +39,12 @@ def display_value(value: str) -> str:
     return f'"{value}"' if value == "" or value != value.strip() else value
 
 
-def _flags(parameter: Parameter) -> str:
-    return ("A" if parameter.ambiguous else "") + ("O" if parameter.order_sensitive else "")
+def _flags(parameter: Parameter, unused: Collection[str]) -> str:
+    return (
+        ("A" if parameter.ambiguous else "")
+        + ("O" if parameter.order_sensitive else "")
+        + ("U" if parameter.target in unused else "")
+    )
 
 
 def _group_by_file(
@@ -75,7 +80,8 @@ def render_parameters(
         print("No parameters match. Try a shorter --filter text.", file=out)
         return
 
-    present = {flag for p in parameters for flag in _flags(p)}
+    unused = catalog.unused()
+    present = {flag for p in parameters for flag in _flags(p, unused)}
     legend = [(flag, text) for flag, text in LEGEND.items() if flag in present]
     if legend:
         print(file=out)
@@ -94,7 +100,7 @@ def render_parameters(
         for p in group:
             # `X.name` rows only echo an element's own name: keep them, but quiet
             quiet = p.attribute == "name"
-            flags = style.yellow(_flags(p).ljust(GUTTER))
+            flags = style.yellow(_flags(p, unused).ljust(GUTTER))
             value = fit(display_value(p.value), value_width)
             value = style.dim(value) if quiet else style.cyan(value)
             head = " " * INDENT + flags + " "

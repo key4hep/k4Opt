@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from k4opt.optimization._outline import statistics_line
-from k4opt.optimization._render import _counts, _paint, _value
+from k4opt.optimization._render import UNMOVED, _counts, _paint, _value
 from k4opt.optimization._results import StudyResults, TrialResult
 from k4opt.optimization._spec import recorded_strategies
 from k4opt.optimization._strategy import describe
@@ -195,6 +195,8 @@ def render_results(
     _print(out, style, "limits", _limits(results))
     _roles(spec, out, style)
     _print(out, style, "trials", [_counts(results, style)])
+    if results.unmoved:
+        _print(out, style, "note", [style.yellow(UNMOVED)])
     if results.pareto:
         front = [results.trial(number) for number in results.pareto]
         numbers = style.green(", ".join(map(str, results.pareto)))

@@ -85,6 +85,12 @@ def _counts(results: StudyResults, style: Style) -> str:
     return f"{len(results.trials)}: {', '.join(parts)}"
 
 
+UNMOVED = (
+    "every valid trial measured exactly the same: what was varied had no effect on it, or the "
+    "evaluators cannot see one"
+)
+
+
 def render_study(results: StudyResults, out: TextIO, *, color: bool = False) -> None:
     """Print the study: its name, how many trials ended how, and its Pareto front."""
     style = Style(color)
@@ -96,6 +102,8 @@ def render_study(results: StudyResults, out: TextIO, *, color: bool = False) -> 
         file=out,
     )
     print(f"{style.dim('trials:')}   {_counts(results, style)}", file=out)
+    if results.unmoved:
+        print(f"{style.dim('note:')}     {style.yellow(UNMOVED)}", file=out)
     pareto = ", ".join(map(str, results.pareto)) if results.pareto else "none feasible yet"
     print(f"{style.dim('pareto:')}   {style.green(pareto) if results.pareto else pareto}", file=out)
     if results.exhausted:

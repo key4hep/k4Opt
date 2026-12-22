@@ -309,6 +309,18 @@ class StudyResults:
         return names(self.problem, study.all_objectives, study.constraints)
 
     @property
+    def unmoved(self) -> bool:
+        """Whether valid trials of different candidates all measured exactly the same: what was
+        varied then had no effect on what is measured, or the evaluators could not see it."""
+        valid = [t for t in self.trials if t.assessment is not None and t.assessment.objectives]
+        measured = {
+            tuple(m.value for m in t.assessment.objectives or ())
+            for t in valid
+            if t.assessment is not None
+        }
+        return len(measured) == 1 and len({frozenset(t.candidate.items()) for t in valid}) > 1
+
+    @property
     def outcomes(self) -> Mapping[str, int]:
         """How many trials ended how, by :attr:`TrialResult.outcome`; every outcome is a key."""
         return FrozenMap({o: sum(t.outcome == o for t in self.trials) for o in OUTCOMES})

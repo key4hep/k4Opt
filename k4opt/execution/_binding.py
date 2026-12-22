@@ -65,6 +65,7 @@ from k4opt.problem.models import (
     ProblemSpec,
     SettingDestination,
     StageDestination,
+    canonical_reference,
 )
 from k4opt.problem.plan import (
     Judging,
@@ -270,6 +271,24 @@ def _canonical(settings: Mapping[str, Json]) -> str:
     return json.dumps(thaw(settings), sort_keys=True, default=repr)
 
 
+def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, ...]:
+    """A warning for each constant that a parameter or ``geometry.set`` writes and nothing in the
+    geometry's XML files uses (:meth:`~k4opt.geometry.Catalog.unused`): a scan of it would show
+    that nothing depends on it, whatever it is called. Only a warning: detector code may read it."""
+    if catalog is None:
+        return ()
+    fixed = {canonical_reference(target): value for target, value in spec.geometry_set.items()}
+    unused = catalog.unused(fixed)
+    written = [(f"parameter {p.name!r}", d.canonical_target) for p, d in spec.geometry_destinations]
+    written += [("geometry.set", target) for target in fixed]
+    return tuple(
+        f"{who} sets {target}, which no XML file of the geometry uses: its value changes nothing "
+        "unless detector code reads the constant by its name. Compare two values before a study"
+        for who, target in written
+        if target in unused
+    )
+
+
 def _unexpected_collections(
     spec: ProblemSpec,
     catalog: Catalog | None,
@@ -461,7 +480,11 @@ def _bind_problem(
     demands = check_bindings(
         spec, declarations, EvaluationContractError, criteria, task_declarations
     )
-    warnings = _unexpected_collections(spec, catalog, bound, provided) + _identical(spec, bound)
+    warnings = (
+        _unused_constants(spec, catalog)
+        + _unexpected_collections(spec, catalog, bound, provided)
+        + _identical(spec, bound)
+    )
     evaluators = tuple(
         _Bound(entry, found, entry_declarations[id(entry)], declarations[entry.binding])
         for entry, found in probed
