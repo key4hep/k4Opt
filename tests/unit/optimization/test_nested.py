@@ -280,6 +280,30 @@ def test_a_top_trial_without_a_feasible_inner_trial_is_unscored_and_says_why(
     assert StudyResults.from_dict(json.loads(study.to_json())).to_dict() == study.to_dict()
 
 
+@pytest.mark.parametrize("fails", ["selected", "inner"])
+def test_a_nested_study_whose_first_trials_all_fail_stops(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    simulation.install(monkeypatch, returncode=1)
+    if fails == "inner":  # tuned by what the simulation gives: no trial of the inner study works
+        document = yaml.safe_load(nested.read_text())
+        evaluator, stage, metric, direction = CELLS
+        document["optimization"]["inner"]["objective"] = {
+            "sample": "gamma",
+            "evaluator": evaluator,
+            "stage": stage,
+            "metric": metric,
+            "direction": direction,
+        }
+        nested.write_text(yaml.safe_dump(document))
+    with pytest.raises(OptimizationError, match="its first 5 trials all failed"):
+        run(nested, tmp_path / "s", 7)
+    study = load_results(tmp_path / "s")
+    assert [t.status for t in study.trials] == (
+        ["unscored"] * 5 if fails == "inner" else ["failed"] * 5
+    )
+
+
 def test_a_selection_infeasible_on_new_events_makes_its_top_trial_infeasible(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, strategy: str
 ) -> None:

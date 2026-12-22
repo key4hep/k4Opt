@@ -17,7 +17,7 @@ their status is recorded but does not decide the candidate's.
 | Status | Meaning |
 | --- | --- |
 | `valid` | Evaluated; *feasible* if every constraint holds, *infeasible* otherwise. Only feasible trials can be on the Pareto front. |
-| `invalid`, `failed` | As above. The study goes on. |
+| `invalid`, `failed` | As above. The study goes on, unless its first five trials all failed. |
 | `rejected` | An evaluator's `check` refused the candidate before anything ran (or a reconstruction job refused an argument). |
 | `malformed` | The strategy proposed values outside the study's domains. Nothing ran. |
 | `unscored` | A nested level found no feasible trial for this one. |
@@ -26,6 +26,11 @@ their status is recorded but does not decide the candidate's.
 
 Invalid and failed trials never get invented values (0, infinity). Optuna treats them as
 failures and ignores them.
+
+A new study stops when its first five trials all failed: the cause is then most likely in the
+problem or the setup, and the other trials would fail too. `k4opt study trial <output> 0` shows why
+one failed. If only these candidates fail, for example at one end of a grid, go on with
+`--resume`.
 
 An evaluation that stops without a verdict on its candidate gives no status at all: the trial is
 evaluated again, with the same values and events, and its strategy hears nothing of it. That is
@@ -40,6 +45,6 @@ once. No trial counts towards `--trials` until it has a result.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success. `k4opt evaluate`: the candidate is valid. `k4opt optimize`: every trial asked for ended, whatever its status. |
-| 1 | An error k4opt reports (`✘ ...` in a terminal, `k4opt: error: ...` in a log), an invalid or failed candidate of `k4opt evaluate`, or an interrupted study. |
+| 0 | Success. `k4opt evaluate`: the candidate is valid. `k4opt optimize`: every trial asked for ended, and at least one is valid. |
+| 1 | An error k4opt reports (`✘ ...` in a terminal, `k4opt: error: ...` in a log), an invalid or failed candidate of `k4opt evaluate`, a study without a valid trial, or an interrupted study. |
 | 2 | A usage error on the command line. |
