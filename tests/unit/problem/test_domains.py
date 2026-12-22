@@ -95,6 +95,21 @@ def test_huge_integers_are_ordinary_ends_of_a_range() -> None:
     assert read(LAYERS, {"range": [-(10**400), 0]}).range == (-(10**400), 0)
 
 
+def test_a_long_list_of_values_is_not_gone_through_for_each_value_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # every trial asks, so going through them would take the square of a long grid
+    asked: list[object] = []
+
+    def counted(parameter: Parameter, value: object) -> tuple[str, str]:
+        asked.append(value)
+        return validate_value(parameter, value)
+
+    monkeypatch.setattr("k4opt.problem.candidate.validate_value", counted)
+    in_domain(CELL, Domain(values=tuple(n / 8 for n in range(1000))), 5.125)
+    assert asked == [5.125]
+
+
 def test_a_value_is_in_a_domain_by_its_range_or_its_values() -> None:
     interval, finite = Domain(range=(2.5, 20.0)), Domain(values=(2.5, 5.1))
     for value in (2.5, 10, 20.0):

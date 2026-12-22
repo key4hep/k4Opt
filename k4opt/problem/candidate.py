@@ -118,20 +118,18 @@ def in_domain(parameter: Parameter, domain: Domain, value: object) -> None:
     """Raise :class:`CandidateError` unless ``value``, one ``parameter`` takes, is in the search
     ``domain``: within its range, or one of its values (of the same type: 1, 1.0 and True are
     different values)."""
-    tag, canonical = validate_value(parameter, value)
+    validate_value(parameter, value)
+    assert isinstance(value, (str, bool, int, float))
     name = parameter.name
     if domain.range is not None:
         low, high = domain.range
-        assert isinstance(value, (int, float))
+        assert not isinstance(value, str)
         if not low <= value <= high:
             raise CandidateError(f"{name}: {value!r} is outside the range [{low}, {high}]")
         return
     assert domain.values is not None
     # the very values the study gives: 2 is not one of [1.0, 2.0], nor 2.0 of [1, 2]
-    if not any(
-        type(choice) is type(value) and validate_value(parameter, choice) == (tag, canonical)
-        for choice in domain.values
-    ):
+    if not domain.holds(value):
         raise CandidateError(f"{name}: {value!r} is not one of {list(domain.values)!r}")
 
 
