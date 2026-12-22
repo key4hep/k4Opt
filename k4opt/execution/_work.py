@@ -15,11 +15,12 @@ from __future__ import annotations
 import contextlib
 import os
 import time
+import traceback
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from k4opt.errors import MACHINE, exists, is_dir
+from k4opt.errors import MACHINE, K4OptError, exists, is_dir, is_io_failure
 from k4opt.evaluation import (
     Artifact,
     CandidateRejected,
@@ -28,6 +29,7 @@ from k4opt.evaluation import (
     EvaluationInvalid,
     EvaluationRequest,
     EvaluationResult,
+    EvaluatorProtocol,
     ReaderUnavailable,
     RoleInput,
     Status,
@@ -36,6 +38,7 @@ from k4opt.evaluation import (
     declared_collections,
     result_from,
 )
+from k4opt.evaluation.base import Values
 from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
     Made,
@@ -77,6 +80,10 @@ from k4opt.program import crashed
 from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
 from k4opt.software.observe import observe
+from k4opt.usercode import raised
+
+LOG_NAME = "evaluator.log"
+"""The file in an evaluation's own directory that holds what its evaluator prints."""
 
 
 def candidate_externals(
@@ -632,7 +639,8 @@ def _evaluation(
         with surrounding:  # what its __init__ prints goes where its evaluate() prints
             evaluator = _instance(bound)
             started = time.perf_counter()
-            result = result_from(evaluator, evaluator.evaluate(request), measuring.declaration)
+            answer = _called(bound, evaluator, request, root)
+            result = result_from(evaluator, answer, measuring.declaration)
     except (EvaluationFailed, EvaluationInvalid) as exc:
         # k4opt's EDM4hep reader, which the evaluator read with, cannot be loaded here or was
         # failed by the filesystem: the machine's failure, never the evaluator's verdict on the
@@ -678,6 +686,32 @@ def _evaluation(
         workdir=None if workdir is None else portable(workdir, root),
         call_seconds=elapsed,
     ), Observations(made={file.artifact.ref: file.stat for file in made.values()})
+
+
+def _called(
+    bound: _Bound, evaluator: EvaluatorProtocol, request: EvaluationRequest, root: Path | None
+) -> EvaluationResult | Values:
+    """What ``evaluator`` returns for ``request``. An exception that is a mistake in it (none of
+    those that are a verdict, nor k4opt's own or the filesystem's) is an
+    :class:`EvaluationContractError` that says the line of its code it came through; its traceback
+    goes where the evaluator prints: its log, if it has one."""
+    try:
+        return evaluator.evaluate(request)
+    except (EvaluationFailed, EvaluationInvalid, CandidateRejected):
+        raise
+    except Exception as exc:
+        if isinstance(exc, OSError) and is_io_failure(exc):
+            raise
+        if isinstance(exc, K4OptError) and not isinstance(exc, EvaluationContractError):
+            raise
+        traceback.print_exc()
+        log = (
+            "" if request.workdir is None else f"; see {portable(request.workdir, root)}/{LOG_NAME}"
+        )
+        raise EvaluationContractError(
+            f"evaluator {bound.entry.binding!r}: evaluate() failed: "
+            f"{raised(exc, bound.implementation)}{log}"
+        ) from exc
 
 
 def _check_result(

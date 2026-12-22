@@ -10,6 +10,7 @@ session bound it.
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from k4opt.evaluation import (
 )
 from k4opt.evaluation.declaration import DECLARED
 from k4opt.problem.models import EvaluatorSpec
+from k4opt.usercode import raised
 
 
 def _stage(evaluator: object) -> str | None:
@@ -113,9 +115,9 @@ def _instance(bound: _Bound) -> EvaluatorProtocol:
             f"({exc}); a candidate is rejected in check() alone, before anything of it runs"
         ) from exc
     except Exception as exc:
+        traceback.print_exc()  # goes where the evaluator prints
         raise EvaluationContractError(
-            f"evaluator {bound.entry.binding!r}: creating {label}() failed: "
-            f"{type(exc).__name__}: {exc}"
+            f"evaluator {bound.entry.binding!r}: creating {label}() failed: {raised(exc, cls)}"
         ) from exc
     own = [name for name in DECLARED if name in getattr(evaluator, "__dict__", {})]
     if own:

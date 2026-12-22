@@ -299,7 +299,7 @@ def test_a_check_that_ends_otherwise_than_rejecting_stops_the_study_at_it(
     *before, stopped = ledger(tmp_path / "s").entries
     assert all(t.values[RADIUS] == 150 and t.ending.kind == "recorded" for t in before)
     assert stopped.ending.kind == "error" and stopped.values[RADIUS] == 250
-    assert "EvaluationContractError" in stopped.ending.message
+    assert "cannot work with 250" in stopped.ending.message
     assert load_results(tmp_path / "s").trial(stopped.number).status == "error"
     assert not (tmp_path / "s" / f"trial-{stopped.number:06d}").exists()  # nothing was created
     assert not (tmp_path / "s" / ".lock").exists()
@@ -358,9 +358,12 @@ BROKEN = {
 @pytest.mark.parametrize(
     ("kind", "error"),
     [
-        ("missing", "EvaluationContractError: evaluator 'test.trade_off' returned a valid result"),
-        ("unit", "EvaluationContractError: measurement analysis/a has unit 'cm'"),
-        ("bug", "ZeroDivisionError: division by zero"),
+        ("missing", "evaluator 'test.trade_off' returned a valid result"),
+        ("unit", "measurement analysis/a has unit 'cm'"),
+        (
+            "bug",
+            "evaluator 'test.trade_off': evaluate() failed: ZeroDivisionError: division by zero (",
+        ),
     ],
 )
 def test_an_evaluator_that_breaks_the_contract_stops_the_study(

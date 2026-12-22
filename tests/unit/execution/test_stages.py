@@ -1007,7 +1007,7 @@ def test_a_bad_metrics_declaration_fails_before_any_stage(
     assert fake.calls == []
 
 
-def test_other_exceptions_of_the_evaluator_still_propagate(
+def test_other_exceptions_of_the_evaluator_are_errors_not_verdicts(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch)
@@ -1016,10 +1016,11 @@ def test_other_exceptions_of_the_evaluator_still_propagate(
         def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
             raise ZeroDivisionError
 
-    with pytest.raises(ZeroDivisionError):
+    with pytest.raises(EvaluationContractError, match="failed: ZeroDivisionError") as info:
         evaluate_one(
             spec, {CELL: 6}, Buggy(), inputs={"geometry": geometry}, workdir=tmp_path / "run"
         )
+    assert isinstance(info.value.__cause__, ZeroDivisionError)
 
 
 @pytest.mark.parametrize(

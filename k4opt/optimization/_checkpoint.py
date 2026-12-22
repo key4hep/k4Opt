@@ -32,6 +32,7 @@ from k4opt.frozen import freeze, thaw
 from k4opt.jsonio import replace, sync_directory
 from k4opt.optimization._ledger import Ledger
 from k4opt.optimization.errors import OptimizationError
+from k4opt.usercode import raised
 
 DIRECTORY = "strategy"
 """Where a study keeps the state its strategy committed, relative to the study directory."""
@@ -79,7 +80,7 @@ def encode(strategy: Any) -> tuple[bytes, str]:
         state = strategy.checkpoint()
     except Exception as exc:
         raise OptimizationError(
-            f"the strategy could not checkpoint its state: {type(exc).__name__}: {exc}"
+            f"the strategy could not checkpoint its state: {raised(exc, type(strategy))}"
         ) from exc
     plain = freeze(state, "its state", OptimizationError)
     try:
@@ -229,6 +230,6 @@ def restored(
     except Exception as exc:
         raise OptimizationError(
             f"the strategy could not restore the state it committed ({sha256[:12]}...): "
-            f"{type(exc).__name__}: {exc}"
+            f"{raised(exc, type(strategy))}"
         ) from exc
     return files, seq

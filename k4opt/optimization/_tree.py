@@ -128,6 +128,7 @@ from k4opt.optimization._trials import (
 from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.problem.plan import Kind, judged_plan
 from k4opt.record import SUMMARY_NAME, unverified_edits
+from k4opt.usercode import raised
 
 type Check = Callable[[Mapping[str, Any], Mapping[str, Any], StudyScope], None]
 """What refuses to resume a study with what this session runs: ``study.json``, the session's
@@ -641,7 +642,7 @@ class Tree:
         except Exception as exc:
             raise OptimizationError(
                 f"{study.document['name']}: the strategy could not propose trial {number}: "
-                f"{type(exc).__name__}: {exc}"
+                f"{raised(exc, type(study.strategy))}"
             ) from exc
         if answer is EXHAUSTED:
             self._exhausted(node, asked=True)
