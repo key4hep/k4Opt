@@ -72,6 +72,7 @@ def test_a_job_is_described_for_a_shared_filesystem_with_its_tags_and_resources(
     assert described["MY.K4OptTask"] == '"gamma/simulation"'
     assert described["MY.SendCredential"] == "true"
     assert described["MY.JobFlavour"] == '"longlunch"'
+    assert described["allowed_job_duration"] == "7200"  # whatever the site makes of the flavour
     assert described["periodic_remove"] == PERIODIC_REMOVE
     assert described["log"] == str(logs / f"{TAGS.attempt}.log")
     assert described["initialdir"] == str(logs)
@@ -164,6 +165,7 @@ def test_classad_strings_are_escaped_and_tags_hold_nothing_to_escape(
         "getenv",
         "+JobFlavour",
         "+MaxRuntime",
+        "+AllowedJobDuration",
         "MY.SendCredential",
         "+K4OptAttempt",
         "queue",
@@ -215,6 +217,24 @@ def test_a_profile_adds_custom_attributes_an_accounting_group_and_requirements(
     assert described["requirements"] == "Arch == 1"
     assert described["MY.MaxRuntime"] == "600" and "MY.JobFlavour" not in described
     assert HTCondorJobs(settings).runtime == 600.0
+
+
+def test_the_run_time_is_asked_for_in_the_attribute_the_site_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(htcondor, "_user", lambda: USER)
+    settings = HTCondorSettings(tmp_path, max_runtime=86400, runtime_attribute="RequestRuntime")
+    described = HTCondorJobs(settings).description(request(tmp_path))
+    assert described["MY.RequestRuntime"] == described["allowed_job_duration"] == "86400"
+    assert "MY.MaxRuntime" not in described
+    unlimited = HTCondorJobs(HTCondorSettings(tmp_path)).description(request(tmp_path))
+    assert not {"MY.MaxRuntime", "allowed_job_duration"} & set(unlimited)
+
+
+@pytest.mark.parametrize("name", ["RequestMemory", "Cmd", "", "a b", "MY.MaxRuntime", "X\nRuntime"])
+def test_a_runtime_attribute_names_a_run_time(tmp_path: Path, name: str) -> None:
+    with pytest.raises(RunError, match="is no name of a job attribute for the run time"):
+        HTCondorSettings(tmp_path, runtime_attribute=name)
 
 
 def test_closing_never_leaves_a_helper_that_does_not_end(tmp_path: Path) -> None:
@@ -311,6 +331,7 @@ def ad(status: int, **more: Any) -> dict[str, Any]:
             {"exceeded": "memory", "reason": "memory"},
         ),
         (ad(5, HoldReasonCode=34, HoldReasonSubCode=104), JobState.HELD, {"exceeded": "disk"}),
+        (ad(5, HoldReasonCode=46), JobState.HELD, {"exceeded": "runtime"}),
         (ad(5, HoldReasonCode=47), JobState.HELD, {"exceeded": "runtime"}),
         (ad(5, HoldReasonCode=26, HoldReason="policy"), JobState.HELD, {"exceeded": None}),
         (

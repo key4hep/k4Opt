@@ -214,6 +214,7 @@ def test_a_job_known_to_be_short_asks_htcondor_for_no_more(tmp_path: Path) -> No
     try:
         day = HTCondorJobs(HTCondorSettings(tmp_path, flavour="workday"))
         assert day.description(short)["MY.JobFlavour"] == '"espresso"'
+        assert day.description(short)["allowed_job_duration"] == "1200"
         assert day.description(task)["MY.JobFlavour"] == '"workday"'
         long = JobRequest(tags, ("/usr/bin/python3", "x"), tmp_path / "log", runtime=86400.0)
         assert day.description(long)["MY.JobFlavour"] == '"workday"'  # never beyond the profile

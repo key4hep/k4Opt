@@ -162,6 +162,8 @@ _PROTECTED = {
     "getenv",
     "jobflavour",
     "maxruntime",
+    "allowedjobduration",
+    "allowedexecuteduration",
     "sendcredential",
 }
 """Job-ad attributes and submit commands (lower case) k4opt sets itself, which no profile may set:
@@ -181,16 +183,19 @@ class HTCondorSettings:
 
     ``directory`` holds what HTCondor writes of each job (``jobs/OWNER/ATTEMPT.log``, ``.out``,
     ``.err``) and the helper's own log: a directory the schedd can write and every machine reads
-    (AFS at CERN). ``flavour`` (CERN's ``+JobFlavour``) or ``max_runtime`` (seconds,
-    ``+MaxRuntime``) say how long a job may run; ``schedd`` and ``pool`` which schedd it is
-    submitted to (``None``: the machine's default); ``python`` the interpreter with HTCondor's
-    bindings; ``timeout`` how long a call may take, in seconds; ``submit`` further submit commands
-    of a site (custom attributes, an accounting group, requirements), never one k4opt sets itself;
-    ``credential`` whether each job is given the user's Kerberos credential (AFS, EOS)."""
+    (AFS at CERN). ``flavour`` (CERN's ``+JobFlavour``) or ``max_runtime`` (seconds) say how
+    long a job may run; HTCondor stops one that takes longer, and the site is told in the job
+    attribute it reads, ``runtime_attribute`` (CERN's is ``MaxRuntime``). ``schedd`` and ``pool``
+    say which schedd it is submitted to (``None``: the machine's default); ``python`` the
+    interpreter with HTCondor's bindings; ``timeout`` how long a call may take, in seconds;
+    ``submit`` further submit commands of a site (custom attributes, an accounting group,
+    requirements), never one k4opt sets itself; ``credential`` whether each job is given the
+    user's Kerberos credential (AFS, EOS)."""
 
     directory: Path
     flavour: str | None = None
     max_runtime: int | None = None
+    runtime_attribute: str = "MaxRuntime"
     schedd: str | None = None
     pool: str | None = None
     python: str | None = None
@@ -214,6 +219,11 @@ class HTCondorSettings:
             or self.max_runtime < 1
         ):
             raise RunError("htcondor: max_runtime must be a positive number of seconds")
+        if not _is_runtime_attribute(self.runtime_attribute):
+            raise RunError(
+                f"htcondor: runtime_attribute: {self.runtime_attribute!r} is no name of a job "
+                "attribute for the run time, as MaxRuntime (CERN) or RequestRuntime (DESY)"
+            )
         if (
             isinstance(self.timeout, bool)
             or not isinstance(self.timeout, int | float)
@@ -224,6 +234,17 @@ class HTCondorSettings:
         # as given from where k4opt runs: the schedd and the helper read it from elsewhere
         object.__setattr__(self, "directory", Path(os.path.abspath(self.directory)))
         extras(self.submit)  # refused now, not at the first submission
+
+
+def _is_runtime_attribute(name: str) -> bool:
+    """Whether ``name`` may be the job attribute a site reads the run time from: a name that says
+    so, and none that k4opt or HTCondor sets or reads for something else."""
+    lower = name.lower()
+    return (
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is not None
+        and lower.endswith(("runtime", "walltime"))
+        and lower not in _READ
+    )
 
 
 def extras(submit: Mapping[str, str]) -> dict[str, str]:
@@ -489,7 +510,10 @@ class HTCondorJobs:
         if flavour is not None:
             description["MY.JobFlavour"] = quoted(flavour)
         if max_runtime is not None:
-            description["MY.MaxRuntime"] = str(max_runtime)
+            description[f"MY.{settings.runtime_attribute}"] = str(max_runtime)
+        allowed = FLAVOURS[flavour] if flavour is not None else max_runtime
+        if allowed is not None:  # by HTCondor itself, also where the site reads no attribute
+            description["allowed_job_duration"] = str(allowed)
         for key, value in extras(settings.submit).items():
             if key == "requirements" and "requirements" in description:
                 value = f"({description['requirements']}) && ({value})"
@@ -1153,6 +1177,7 @@ _SETTINGS = (
     "directory",
     "flavour",
     "max_runtime",
+    "runtime_attribute",
     "schedd",
     "pool",
     "python",
@@ -1181,7 +1206,7 @@ def _settings(fields: Any, given: object, where: str) -> dict[str, Any]:
                 "on AFS (it holds small files only)",
             )
         settings["directory"] = directory
-    for key in ("flavour", "schedd", "pool", "python"):
+    for key in ("flavour", "runtime_attribute", "schedd", "pool", "python"):
         if key in section:
             settings[key] = fields.text(section[key], join(where, key))
     if "max_runtime" in section:
