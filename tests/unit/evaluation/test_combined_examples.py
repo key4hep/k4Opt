@@ -17,6 +17,7 @@ from k4opt.evaluation import (
     RoleInput,
     load_evaluator,
 )
+from k4opt.evaluation.models import _efficiency
 from tests.support import simulation
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "evaluators"
@@ -29,7 +30,14 @@ def example(file: str, name: str) -> Any:
 def histogram(tmp_path: Path, name: str, counts: list[int], overflow: int = 0) -> RoleInput:
     path = tmp_path / f"{name}.json"
     path.write_text(
-        json.dumps({"edges": [0, 1, 2, 3], "counts": counts, "underflow": 0, "overflow": overflow})
+        json.dumps(
+            {
+                "edges": list(range(len(counts) + 1)),
+                "counts": counts,
+                "underflow": 0,
+                "overflow": overflow,
+            }
+        )
     )
     return RoleInput(
         name,
@@ -80,6 +88,53 @@ def test_the_uncertainty_of_the_separation_is_the_spread_of_repeated_measurement
     said = np.mean([m.uncertainty for m in rejections])
     assert said == pytest.approx(spread, rel=0.25)
     assert said > 3 * math.sqrt(0.5 * 0.5 / 400)  # the binomial one
+
+
+def test_the_uncertainty_of_the_signal_efficiency_is_that_of_the_cut_on_other_events(
+    tmp_path: Path,
+) -> None:
+    """With many bins, the cut always keeps the wanted share of the events it is chosen on: how
+    much that differs says nothing of how many it keeps of others."""
+    falling = np.exp(-np.linspace(0, 5, 100))
+    shares = falling / sum(falling)
+    rng, evaluator = np.random.default_rng(7), example("separation.py", "Separation")
+    background = (histogram(tmp_path, "pi0", [10] * 100),)
+    off, said = [], []
+    for _ in range(300):
+        signal = histogram(tmp_path, "gamma", rng.multinomial(400, shares).tolist())
+        request = EvaluationRequest(
+            settings={"signal_efficiency": 0.8},
+            roles={"signal": (signal,), "background": background},
+        )
+        _, kept, cut = evaluator.evaluate(request).measurements
+        off.append(kept.value - sum(shares[: int(cut.value)]))
+        said.append(kept.uncertainty)
+    assert np.mean(said) == pytest.approx(np.sqrt(np.mean(np.square(off))), rel=0.15)
+
+
+@pytest.mark.parametrize(
+    ("signal", "background"),
+    [
+        ([10, 0, 0], [0, 5, 5]),
+        ([500, 500, 0], [0, 0, 10]),
+        ([1, 0, 0], [0, 1, 0]),
+        ([10**8, 0, 0], [0, 10**8, 0]),
+    ],
+)
+def test_a_perfect_separation_of_few_events_is_not_certain(
+    tmp_path: Path, signal: list[int], background: list[int]
+) -> None:
+    request = EvaluationRequest(
+        settings={"signal_efficiency": 0.9},
+        roles={
+            "signal": (histogram(tmp_path, "gamma", signal),),
+            "background": (histogram(tmp_path, "pi0", background),),
+        },
+    )
+    rejection, kept, _ = example("separation.py", "Separation").evaluate(request).measurements
+    for measured, events in ((rejection, sum(background)), (kept, sum(signal))):
+        assert measured.value == 1  # and as uncertain as k4opt says of any efficiency
+        assert measured.uncertainty == pytest.approx(_efficiency(events, events)[1])
 
 
 @pytest.mark.parametrize(

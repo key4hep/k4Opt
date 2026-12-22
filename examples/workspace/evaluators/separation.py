@@ -5,10 +5,12 @@ Accept values through the first whole bin reaching the requested signal efficien
 rejection as the fraction of background rejected (1 - efficiency), finite even for zero passes.
 There is no interpolation within a bin and no claim of independent validation of the cut.
 
-The uncertainties come from a bootstrap: both histograms are drawn again from themselves many
-times, the cut is chosen anew each time, and the spread of the results is the uncertainty. So it
-includes that the cut itself depends on the signal events. A histogram that ends so early that some
-of these cuts would lie beyond its last edge is not valid: what they reject is not known.
+The uncertainty of an efficiency is the standard deviation of what the true one may be after the
+counted events (``counted``), so it is not zero where all events passed or none did. For the
+rejection it also includes that the cut depends on the signal events: the signal histogram is drawn
+again from itself many times (a bootstrap), and the cut is chosen anew each time. The uncertainty of
+the cut is the spread of these cuts, zero if all are the same bin edge. A histogram that ends so
+early that some of them would lie beyond its last edge is not valid: what they reject is not known.
 """
 
 import json
@@ -25,15 +27,22 @@ from k4opt.evaluation import (
     Role,
 )
 
-REPLICAS = 400  # how often the histograms are drawn again: the uncertainty is good to 4 %
+REPLICAS = 400  # how often the signal is drawn again: the uncertainty is good to 4 %
 
 
-def separate(signal, background, edges, efficiency):
-    """The background rejection, the signal efficiency and the cut, at the upper edge of the first
-    bin up to which at least ``efficiency`` of the signal lies."""
-    kept = np.cumsum(signal) / sum(signal)
-    last = np.argmax(kept >= efficiency)
-    return 1 - sum(background[: last + 1]) / sum(background), kept[last], edges[last + 1]
+def cut_bin(signal, efficiency):
+    """The first bin up to which at least ``efficiency`` of the signal lies, of one histogram or of
+    each row of several."""
+    kept = np.cumsum(signal, axis=-1) / np.sum(signal, axis=-1, keepdims=True)
+    return np.argmax(kept >= efficiency, axis=-1)
+
+
+def counted(passed, total):
+    """The mean and the variance of what the true efficiency may be after ``passed`` of ``total``
+    events, each efficiency as likely before them (a Beta distribution; T. Ullrich and Z. Xu,
+    physics/0701199)."""
+    a, b = passed + 1.0, total - passed + 1.0
+    return a / (a + b), a * b / ((a + b) ** 2 * (a + b + 1))
 
 
 class Separation(Evaluator):
@@ -92,21 +101,30 @@ class Separation(Evaluator):
         efficiency = request.settings["signal_efficiency"]
         if sum(s[:-1]) / sum(s) < efficiency:
             self.invalid("signal efficiency needs overflow events; increase the last bin edge")
-        values = separate(s, b, edges, efficiency)
-        rng = np.random.default_rng(1)  # the same histograms give the same uncertainties
-        again = []
-        for _ in range(REPLICAS):
-            signal_again = rng.multinomial(sum(s), s / sum(s))
-            background_again = rng.multinomial(sum(b), b / sum(b))
-            if sum(signal_again[:-1]) / sum(signal_again) < efficiency:
-                self.invalid(
-                    "so much signal lies in the overflow that other events of the same kind could "
-                    "need it, so there is no uncertainty; increase the last bin edge"
-                )
-            again.append(separate(signal_again, background_again, edges, efficiency))
-        return EvaluationResult.valid(
-            Measurement(stage, metric, float(value), "1", float(spread))
-            for (stage, metric), value, spread in zip(
-                self.metrics, values, np.std(again, axis=0), strict=True
+        last = cut_bin(s, efficiency)
+        # the same histograms give the same uncertainties
+        again = np.random.default_rng(1).multinomial(sum(s), s / sum(s), size=REPLICAS)
+        others = cut_bin(again, efficiency)
+        if any(others == len(s) - 1):
+            self.invalid(
+                "so much signal lies in the overflow that other events of the same kind could need "
+                "it, so there is no uncertainty; increase the last bin edge"
             )
+        kept, passed = np.cumsum(s), np.cumsum(b)
+        # the background counted at each of these cuts, and how much that differs between them
+        mean, variance = counted(passed[others], sum(b))
+        measured = {
+            "background_rejection": (
+                1 - passed[last] / sum(b),
+                math.sqrt(np.mean(variance) + np.var(mean)),
+            ),
+            "signal_efficiency": (
+                kept[last] / sum(s),
+                math.sqrt(counted(kept[last], sum(s))[1]),
+            ),
+            "cut": (edges[last + 1], np.std(np.array(edges)[others + 1])),
+        }
+        return EvaluationResult.valid(
+            Measurement("analysis", metric, float(value), "1", float(uncertainty))
+            for metric, (value, uncertainty) in measured.items()
         )
