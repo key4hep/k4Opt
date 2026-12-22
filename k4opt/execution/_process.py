@@ -106,9 +106,10 @@ class ProcessBackend:
     tries the task again, :attr:`retries` times at most; crashed on its own, the task fails.
     A task that runs longer than its time limit (``spec.timeout``; a stage gets
     :data:`_BACKSTOP` more, as it stops its own program at the limit) has its worker ended as a
-    cancelled one is, fails, naming its limit, and the worker is replaced; a time limit reached is
-    no death. Cancelled tasks end their workers: SIGTERM, then SIGKILL after a grace period, then
-    every process group of what they started.
+    cancelled one is, and the worker is replaced: an evaluation fails, naming its limit, and any
+    other task is lost (only a filesystem that stalls holds it that long). Cancelled tasks end
+    their workers: SIGTERM, then SIGKILL after a grace period, then every process group of what
+    they started.
     """
 
     retries = 2
@@ -273,8 +274,10 @@ class ProcessBackend:
         return ended + self._expire(expired)
 
     def _expire(self, workers: list[_Worker]) -> list[Completion]:
-        """End ``workers``, whose tasks ran longer than their time limit, as :meth:`cancel` does:
-        each task fails, naming its limit, with what it left."""
+        """End ``workers``, whose tasks ran longer than their time limit, as :meth:`cancel` does. An
+        evaluation fails, naming its limit, with what it left. A geometry, and a stage, which
+        stops its program itself at its limit, are lost: only k4opt's own work on their files
+        takes that long, on a filesystem that stalls."""
         for worker in workers:
             _signal(worker, signal.SIGTERM)
         deadline = time.monotonic() + _GRACE
@@ -286,11 +289,21 @@ class ProcessBackend:
             self._end(worker, terminate=False, deadline=deadline)
             elapsed = time.monotonic() - worker.began
             assert spec.timeout is not None
+            task, root = spec.task.id, self._roots.get(spec.workspace)
+            if task.kind is not Kind.EVALUATOR:
+                beyond = f"{spec.timeout:g} s"
+                if task.kind is Kind.STAGE:
+                    beyond = f"its timeout of {beyond} and {_BACKSTOP:g} s more"
+                lost = InfrastructureLossError(
+                    f"{task.label}: k4opt's own work on its files had not ended after {beyond}, "
+                    "and was stopped (does the filesystem respond?)"
+                )
+                ended.append((handle, lost, Observations()))
+                continue
             how = (
-                f"{spec.task.id.label} ran longer than {_LIMITS[spec.task.id.kind]} "
-                f"({spec.timeout:g} s) and was stopped"
+                f"{task.label} ran longer than the evaluator timeout ({spec.timeout:g} s) and was "
+                "stopped"
             )
-            root = self._roots.get(spec.workspace)
             ended.append((handle, _died(spec, root, how, elapsed), Observations()))
         return ended
 
@@ -436,13 +449,6 @@ def _ended(status: int) -> str:
             return f"killed by {signal.Signals(-status).name}"
         return f"killed by signal {-status}"
     return f"exit status {status}"
-
-
-_LIMITS = {
-    Kind.GEOMETRY: "the time limit of a geometry",
-    Kind.STAGE: "the stage timeout",
-    Kind.EVALUATOR: "the evaluator timeout",
-}
 
 
 def _limit(spec: TaskSpec) -> float | None:

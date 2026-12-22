@@ -16,6 +16,7 @@ import pytest
 
 from k4opt.execution import EvaluationSession, ProvenanceError, RunError, _session
 from k4opt.execution._reuse import run_directories
+from k4opt.execution.errors import InfrastructureLossError
 from k4opt.problem import load_problem
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord, unused_local
@@ -231,7 +232,7 @@ def test_a_file_that_appears_while_its_candidate_runs_leaves_it_unrecorded(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
-def test_a_stage_whose_input_changed_while_it_ran_fails(
+def test_a_stage_whose_input_changed_while_it_ran_is_lost_never_failed(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     file, marks = tmp_path / "calibration", tmp_path / "marks"
@@ -245,14 +246,15 @@ def test_a_stage_whose_input_changed_while_it_ran_fails(
 
     changing = threading.Thread(target=another_process_changes_it)
     changing.start()
-    with EvaluationSession.open(problem_file, [cell_count()]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    # what it read is not known: no record says it read anything, and no candidate is at fault
+    with (
+        EvaluationSession.open(problem_file, [cell_count()]) as session,
+        pytest.raises(InfrastructureLossError, match=f"{file} changed while it ran") as raised,
+    ):
+        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     changing.join()
-    # what it read is not known: no record says it read anything, nor is it reused
-    assert outcome.candidate.status == "failed"
-    made = simulated(tmp_path / "a")
-    assert made["status"] == "failed" and made["observed"]["undeclared"][str(file)] is None
-    assert f"{file} changed while it ran, so the record cannot say what it read" in made["message"]
+    assert "--observe libraries" in str(raised.value)
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
 def test_an_unknown_level_is_refused(problem_file: Path) -> None:

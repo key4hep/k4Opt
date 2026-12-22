@@ -114,6 +114,50 @@ def test_a_program_ends_as_it_ends_however_it_is_observed(
     assert json.loads(done.command.read_text())["observed"] == observe
 
 
+@pytest.mark.parametrize(
+    ("script", "machine"),
+    [
+        ("echo 'IOError: [Errno 28] No space left on device' >&2; exit 1", True),
+        ("echo 'TFile::Flush: Input/output error (EIO)'; exit 134", True),  # also in its output
+        ("echo 'cannot open /cvmfs/x: Transport endpoint is not connected' >&2; exit 1", True),
+        # it goes on, with a file cut short: ROOT does
+        ("echo 'SysError in <TFile::WriteBuffer>: (Disk quota exceeded)' >&2; exit 0", True),
+        ("echo 'probing /dev/x: Input/output error' >&2; exit 0", False),  # it coped with it
+        ("echo 'G4Exception: no such volume' >&2; exit 1", False),
+        ("echo 'cannot open x.root: No such file or directory' >&2; exit 1", False),
+    ],
+)
+def test_a_program_whose_log_says_the_machine_failed_it_is_no_failure_of_its_own(
+    tmp_path: Path, script: str, machine: bool
+) -> None:
+    done = run("sh", ["-c", script], workdir=tmp_path, logs=LOGS)
+    assert done.infrastructure is machine
+    if machine:  # the line that says so, first
+        said = script.split("'")[1]
+        assert done.error is not None and said in done.error.splitlines()[0]
+        assert "the machine failed sh" in done.error
+
+
+@pytest.mark.parametrize(
+    ("script", "own", "says"),
+    [
+        ("kill -SEGV $$", True, "SIGSEGV"),
+        ("exit 139", True, "status 139 (SIGSEGV)"),  # as a shell and Gaudi say it
+        ("exit 3", True, "status 3 "),
+        ("exit 255", True, "status 255 "),
+        ("kill -BUS $$", False, "SIGBUS"),  # a mapped file that cannot be read
+        ("exit 143", False, "status 143 (SIGTERM)"),
+        ("exit 137", False, "status 137 (SIGKILL)"),
+    ],
+)
+def test_a_program_ended_by_a_signal_from_outside_did_not_end_by_itself(
+    tmp_path: Path, script: str, own: bool, says: str
+) -> None:
+    done = run("sh", ["-c", script], workdir=tmp_path, logs=LOGS)
+    assert done.returncode is not None and program.crashed(done.returncode) is own
+    assert says in (done.error or "")
+
+
 @traceable
 def test_a_crash_under_strace_says_how_to_get_its_backtrace(tmp_path: Path) -> None:
     done = run("sh", ["-c", "kill -SEGV $$"], workdir=tmp_path, logs=LOGS, observe="files")

@@ -125,6 +125,20 @@ def test_a_stage_the_machine_failed_is_lost_never_failed(
     assert isinstance(again, RunOutcome) and again.candidate.status == "valid"
 
 
+@pytest.mark.parametrize("status", [1, 0])
+def test_a_simulation_that_met_a_full_disk_is_lost_never_failed(
+    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    said = {"say": "SysError in <TFile::WriteBuffer>: No space left on device", "exit": status}
+    monkeypatch.setenv("PYTEST_FAKE_DDSIM", json.dumps({"gamma": said}))
+    with pytest.raises(InfrastructureLossError, match=r"gamma/simulation: .*No space left"):
+        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    monkeypatch.setenv("PYTEST_FAKE_DDSIM", "{}")  # there is room again
+    again = evaluated(session, {RADIUS: 450.0}, tmp_path / "b")
+    assert isinstance(again, RunOutcome) and again.candidate.status == "valid"
+
+
 def test_an_output_a_stage_said_it_made_and_did_not_fails_the_stage(
     tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -177,22 +191,36 @@ def test_an_evaluator_whose_directory_cannot_be_made_is_never_called_and_fails_n
     assert failed and not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
-def test_an_error_of_an_evaluators_own_stays_its_own(
-    tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("told", "says", "lost"),
+    [
+        ({"raise": "no hits in the barrel"}, "no hits", False),
+        ({"errno": errno.ENOENT}, "No such file", False),
+        ({"errno": errno.EACCES}, "Permission denied", False),
+        ({"errno": errno.ESTALE}, r"the machine failed its evaluator: Stale .*cells\.csv", True),
+        ({"errno": errno.ENOSPC}, "No space left", True),
+    ],
+)
+def test_an_error_of_an_evaluators_own_stays_its_own_and_one_of_the_machine_is_lost(
+    tmp_path: Path,
+    doc: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    told: dict[str, Any],
+    says: str,
+    lost: bool,
 ) -> None:
-    # an OSError an evaluator raises is the evaluator's: nothing of its code is taken for the
-    # machine's failure
+    # what an evaluator raises is the evaluator's, a file it reads that is not there too
     stack.install(monkeypatch)
-    probe(monkeypatch, p={"raise": "the evaluator read a file that is not there"})
+    probe(monkeypatch, p=told)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     with (
         EvaluationSession.open(
             problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
         ) as opened,
-        pytest.raises(Exception, match="a file that is not there") as raised,
+        pytest.raises(Exception, match=says) as raised,
     ):
         evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
-    assert not isinstance(raised.value, LostError)
+    assert isinstance(raised.value, LostError) is lost
 
 
 # --- a program that never ran, behind something that ended in its place ---
