@@ -11,6 +11,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -532,6 +533,27 @@ def test_a_run_directory_whose_owner_left_its_file_is_never_taken_over(tmp_path:
     assert json.loads((tmp_path / "owner.json").read_text())["workspace"] == "later"
     owner.release()
     assert not (tmp_path / "owner.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("held", "over", "taken"), [(True, ".", True), (False, ".", False), (True, "other", False)]
+)
+def test_an_abandoned_run_directory_is_taken_over_only_with_the_lock_over_it_held(
+    tmp_path: Path, held: bool, over: str, taken: bool
+) -> None:
+    run = tmp_path / "trial"
+    run.mkdir()
+    left = json.dumps({"workspace": "w", "host": "a-node-that-died", "pid": 1})
+    (run / "owner.json").write_text(left)
+    lock = SimpleNamespace(directory=tmp_path / over, held=held)
+    owner = Owner(run, "later")
+    if taken:
+        owner.acquire(again=True, authority=lock)
+        assert json.loads((run / "owner.json").read_text())["workspace"] == "later"
+        return
+    with pytest.raises(OwnedError, match="is in use"):
+        owner.acquire(again=True, authority=lock)
+    assert (run / "owner.json").read_text() == left
 
 
 def test_an_owner_releases_its_own_file_alone(tmp_path: Path) -> None:
