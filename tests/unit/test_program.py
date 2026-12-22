@@ -96,6 +96,20 @@ def test_a_program_runs_with_what_k4opt_identified_not_what_a_library_set_beneat
     assert (tmp_path / "out").read_text() == "unset seen\n"
 
 
+def test_a_program_is_not_given_the_variables_of_the_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They are not compared (``k4opt.software.IGNORED``), so nothing may depend on them."""
+    script = _executable(tmp_path / "show", "#!/bin/sh\nenv\n")
+    for name in ("TMUX", "TMUX_PANE", "KITTY_WINDOW_ID", "EDITOR", "TMUX_LIKE"):
+        monkeypatch.setenv(name, "1")
+    logs = {"stdout": "out", "stderr": "err", "command": "command.json"}
+    assert run("show", [], workdir=tmp_path, logs=logs, executable=script).error is None
+    given = {line.partition("=")[0] for line in (tmp_path / "out").read_text().splitlines()}
+    assert "TMUX_LIKE" in given and "PATH" in given
+    assert not given & {"TMUX", "TMUX_PANE", "KITTY_WINDOW_ID", "EDITOR"}
+
+
 LOGS = {"stdout": "out.log", "stderr": "err.log", "command": "command.json"}
 traceable = pytest.mark.skipif(
     program.unobservable("files") is not None, reason="strace cannot trace here"

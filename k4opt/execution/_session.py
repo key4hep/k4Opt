@@ -110,7 +110,7 @@ from k4opt.record.signature import (
     stage_document,
 )
 from k4opt.record.write import SUMMARY_NAME, recorded_footprints, recorded_inputs
-from k4opt.software import Local
+from k4opt.software import Local, Software, SoftwareError
 from k4opt.software.observe import changed_inputs, changes
 
 
@@ -797,8 +797,11 @@ class EvaluationSession:
         :class:`~k4opt.execution.RunError` for a directory that does not exist (or, resumed, holds
         no record), and :class:`~k4opt.execution.ProvenanceError` for a resumed study one of
         whose undeclared inputs changed since a trial read it, or whose candidates' geometries read
-        other files than the trials of the study read (:func:`_study_geometry`)."""
+        other files than the trials of the study read (:func:`_study_geometry`). A directory
+        none of whose outputs can serve, whatever a candidate asks for, is said in
+        :attr:`warnings`, with why (:meth:`_useless`)."""
         runs: list[Path] = []
+        named: list[tuple[Path, list[Path]]] = []  # each directory given, and its runs
         for given in directories:
             path = Path(os.path.abspath(Path(given).expanduser()))
             try:
@@ -811,7 +814,8 @@ class EvaluationSession:
             if not there:
                 raise RunError(f"reuse {os.fspath(given)}: {path} is no directory")
             if not resumed:
-                runs += run_directories(path)
+                named.append((path, run_directories(path)))
+                runs += named[-1][1]
             else:
                 try:  # a trial the study kept with its record: no "none" from a failing look
                     held = is_run(path / SUMMARY_NAME, strict=True)
@@ -830,7 +834,42 @@ class EvaluationSession:
             self._baseline.remember_looked(looked, made)
             externals, added = _study_geometry(runs, self._baseline.problem.source.root)
             self._baseline.remember(externals, added)
-        return self._reuse.index(runs, across=not resumed)
+        kept = self._reuse.index(runs, across=not resumed)
+        self._warnings += tuple(filter(None, (self._useless(*each) for each in named)))
+        return kept
+
+    def _useless(self, directory: Path, runs: Sequence[Path]) -> str | None:
+        """Why no output of the ``runs`` in ``directory`` can stand in for a stage of this
+        session, whatever its candidates ask for: there is none, or all were made on other
+        software or by other code of k4opt, which each stage's signature holds. ``None`` where
+        one may."""
+        sources = self._reuse.made_in(runs)
+        if not sources:
+            return f"nothing to reuse in {directory}: its runs made no simulation or reconstruction"
+        process = self._baseline.process
+        software, k4opt = process["software"], process["k4opt"]
+        assert isinstance(software, Mapping)
+        assert isinstance(k4opt, Mapping)
+        if any(
+            source.software == software["id"] and source.k4opt == k4opt["sha256"]
+            for source in sources
+        ):
+            return None
+        if all(source.software != software["id"] for source in sources):
+            why = f"it ran on other software: {self._other_software(directory)}"
+        else:
+            why = "k4opt's code changed since"
+        return f"nothing of {directory} can be reused, so every stage runs again: {why}"
+
+    def _other_software(self, directory: Path) -> str:
+        """How the software of the study in ``directory`` differs from this session's, for a
+        person; of a single run, whose record does not name what differs, only that it does."""
+        try:
+            study = json.loads((directory / "study.json").read_bytes())  # optimization's
+            then = Software.from_dict(study["software"])
+        except (OSError, ValueError, LookupError, TypeError, SoftwareError):
+            return "its environment, its build or its system differ"
+        return "; ".join(then.differences(self._baseline.software))
 
     def recover(self, interrupted: Mapping[Path, Mapping[str, Json]]) -> int:
         """Let the stages of this session's candidates reuse what the study it resumes finished

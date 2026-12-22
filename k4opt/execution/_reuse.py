@@ -142,6 +142,9 @@ class Source:
     unverified: tuple[str, ...] = ()
     ran: Json = None  # where its stage ran, as its record says (its host)
     attempt: str | None = None
+    # what its stage's signature says it ran on: the software's id, the SHA-256 of k4opt's code
+    software: Json = None
+    k4opt: Json = None
 
     def refused(self) -> str | None:
         """Why this output may not stand in for a stage now, ``None`` if it may: an output of an
@@ -267,6 +270,12 @@ class Reuse:
                 return source, stat
             self._refusals[signature] = f"{source.task} of {source.run_dir}: {why}"
         return None
+
+    def made_in(self, run_dirs: Iterable[Path]) -> list[Source]:
+        """The outputs kept that were made in one of ``run_dirs``."""
+        wanted = {os.path.realpath(run) for run in run_dirs}
+        kept = (source for sources in self._sources.values() for source in sources.values())
+        return [source for source in kept if os.path.realpath(source.run_dir) in wanted]
 
     def _refused(self, source: Source) -> str | None:
         """:meth:`Source.refused`, asked once of each recorded output. That an output of this
@@ -440,6 +449,7 @@ def _recovered(stage: KeptStage) -> Source | None:
         unverified=unverified(outcome.provenance.get("edited")),
         ran=stage.ran,
         attempt=stage.attempt,
+        **_ran_on(stage.signature),
     )
 
 
@@ -573,8 +583,16 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
         unverified=unverified(stage.get("edited")) or tuple(stage.get("unverified", ())),
         ran=stage.get("ran"),
         attempt=attempt,
+        **_ran_on(signature),
     )
     return str(sha256), source
+
+
+def _ran_on(signature: Mapping[str, Any]) -> dict[str, Any]:
+    """What a stage's ``signature`` says it ran on, as :class:`Source` keeps it."""
+    document = signature.get("document")
+    document = document if isinstance(document, Mapping) else {}
+    return {key: document.get(key) for key in ("software", "k4opt")}
 
 
 def _as_made(stage: Mapping[str, Any], reused: Mapping[str, Any]) -> dict[str, Any]:
