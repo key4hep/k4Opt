@@ -189,6 +189,7 @@ memory beyond a limit), the study stops, and a resume goes on once the profile i
 | `Slurm's accounting cannot be read here` | The cluster runs no accounting (`sacct`), which k4opt needs; ask the site, or run on one machine. |
 | `Slurm would not take a job of this profile: ...` | Slurm's own reason follows: an account, partition, QOS or constraint it does not know, or a run time or memory beyond what they allow. Change the profile or the options. |
 | `Slurm takes no more jobs of yours for now (...)` | Nothing: the other jobs are submitted as jobs end. |
+| `... and has taken none for 1800 s with no other job of this study under way` | Slurm did not say which limit the job is beyond. If you have many other jobs in the queue, resume once they ended; otherwise correct the profile, or `--runtime` and `--memory`, and resume. |
 | `jobs wait in the queue (REASON)` | Slurm's own reason why jobs do not start, when it is not just their turn. `Licenses` or `QOSMaxJobsPerUserLimit` pass; `AccountNotAllowed` does not: stop the study (Ctrl-C), correct the profile and resume. The [reasons are listed by Slurm](https://slurm.schedmd.com/job_reason_codes.html). |
 | `Slurm refused the job (...)` | Slurm's own reason is in the brackets. Correct the account, partition, QOS or constraint in the profile, or `--runtime` and `--memory`, and resume. |
 | `jobs cannot run on HOST ...` | The check job found a problem on a compute node: a path it cannot read or write, or other software. The message names it and the job's log. |

@@ -1592,6 +1592,36 @@ def test_a_job_the_batch_system_takes_no_more_of_for_now_waits_however_long_and_
     assert not set(names[3:]) & backend._sweep and backend.waits() == ()
 
 
+def test_a_refusal_that_may_never_pass_is_waited_for_while_a_job_could_make_room_and_no_longer(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # one text for every limit: too many jobs for now, or a job larger than any may be
+    from k4opt.execution.errors import RefusedLossError
+
+    backend, system, clock = scripted
+    submit = system.submit
+
+    def limited(request: JobRequest) -> str:
+        if system.known:
+            raise _batch.SubmissionRefusedError("beyond a limit", passes=None)
+        return submit(request)
+
+    system.submit = limited  # type: ignore[method-assign]
+    first, second = (backend.submit(_attempt(number), Observations()) for number in (1, 2))
+    for _ in range(50):  # five times the patience of 100 s
+        clock.now += 10.0
+        assert backend._poll() == []
+    backend.cancel([first])  # under way no more, and refused all the same: another's jobs, perhaps
+    for _ in range(10):
+        clock.now += 10.0
+        assert backend._poll() == []
+    assert backend.waits() == ("beyond a limit",)
+    clock.now += 10.0
+    ((handle, lost, _),) = backend._poll()
+    assert handle == second and isinstance(lost, RefusedLossError) and lost.final
+    assert "beyond a limit, and has taken none for 100 s" in str(lost)
+
+
 def test_a_job_the_batch_system_never_takes_ends_its_attempt_and_is_not_tried_again(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:

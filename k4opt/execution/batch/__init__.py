@@ -65,9 +65,10 @@ class SchedulerError(RunError):
 class SubmissionRefusedError(SchedulerError):
     """The batch system answered a submission, and took no job: none is there. ``passes`` if it
     may take the same job later, once others ended (a limit on how many jobs a person may have);
-    otherwise it never will, as the execution profile asks for it."""
+    if not, it never will, as the execution profile asks for it; ``None`` if it does not say
+    which of the two."""
 
-    def __init__(self, message: str, *, passes: bool) -> None:
+    def __init__(self, message: str, *, passes: bool | None) -> None:
         super().__init__(message)
         self.passes = passes
 

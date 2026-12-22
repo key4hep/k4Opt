@@ -1262,8 +1262,8 @@ def _last(err: str, code: int) -> str:
 def _refusal(err: str) -> SubmissionRefusedError | None:
     """What ``err``, the errors of ``sbatch``, says of a job Slurm did not take; ``None`` if it does
     not say that it refused it: its job may be there all the same. A limit on how many jobs
-    there may be passes, and so may one Slurm does not name (an old version says one text for
-    every limit); any other holds for every job asked for like this one."""
+    there may be passes; whether one Slurm does not name does (an old version says one text for
+    every limit) is not known; any other holds for every job asked for like this one."""
     lines = [line.strip() for line in err.splitlines()]
     said = next(
         (line for line in lines if any(known.lower() in line.lower() for known in _REFUSED)), None
@@ -1274,7 +1274,8 @@ def _refusal(err: str) -> SubmissionRefusedError | None:
     if _POLICY.lower() in said.lower() and (named is None or "SubmitJob" in named.group()):
         why = named.group() if named is not None else said
         return SubmissionRefusedError(
-            f"Slurm takes no more jobs of yours for now ({why})", passes=True
+            f"Slurm takes no more jobs of yours for now ({why})",
+            passes=None if named is None else True,
         )
     why = f"{said}, {named.group()}" if named is not None else said
     return SubmissionRefusedError(

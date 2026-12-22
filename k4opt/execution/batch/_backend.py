@@ -23,7 +23,9 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   look, never one per free slot (each as long as the batch system's calls may take) before
   anything is looked at. An attempt whose job the batch system answered that it takes no more of
   for now (:class:`~k4opt.execution.batch.SubmissionRefusedError`) stays deferred too, as long as
-  it says so, as a job waits in the queue: jobs that end make room. One it never takes ends its
+  it says so, as a job waits in the queue: jobs that end make room. If it does not say that this
+  passes, and no job of the owner is under way that could make room, it stays so for
+  :attr:`~k4opt.execution.batch.Timing.patience` at most. One it never takes ends its
   attempt (:class:`~k4opt.execution.errors.RefusedLossError`), and so does a job it queued and
   then says it will never start;
 * a job queued or running is waited for, as long as it waits in the queue; one that runs longer
@@ -181,6 +183,8 @@ class BatchBackend:
         self._swept = 0.0  # when the owner's jobs were last searched for those
         # when a submission last had no answer, or was refused for now
         self._unanswered: float | None = None
+        # since when it refuses every job, not saying that this passes, with none of them under way
+        self._refused: float | None = None
         self._polled = 0.0
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
@@ -494,10 +498,22 @@ class BatchBackend:
             attempt.job = self._batch.jobs.submit(request)
         except SubmissionRefusedError as exc:  # it answered: no job of it is there
             attempt.request = request
-            if not exc.passes:
-                lost = RefusedLossError(f"{attempt.spec.task.id.label}: {exc}")
-                return self._lost(attempt, lost)
-            self._unanswered = time.monotonic()
+            now = time.monotonic()
+            said = f"{attempt.spec.task.id.label}: {exc}"
+            if exc.passes is False:
+                return self._lost(attempt, RefusedLossError(said))
+            if exc.passes or any(each.job is not None for each in self._attempts.values()):
+                self._refused = None
+            elif self._refused is None:
+                self._refused = now
+            elif now - self._refused >= self._batch.timing.patience:
+                said += (
+                    f", and has taken none for {self._batch.timing.patience:g} s with no other job "
+                    "of this study under way: it may never take a job like this one. Check the "
+                    "account, partition and QOS of the profile, and --runtime and --memory"
+                )
+                return self._lost(attempt, RefusedLossError(said))
+            self._unanswered = now
             attempt.waits, attempt.unknown = str(exc), None
             return None
         except SchedulerError as exc:
@@ -508,7 +524,7 @@ class BatchBackend:
             attempt.looked = 0
             attempt.unanswered = str(exc)
             return None
-        self._unanswered = attempt.waits = None
+        self._unanswered = self._refused = attempt.waits = None
         self._states[attempt.handle] = JobState.QUEUED  # until the batch system says otherwise
         self._rehandle(attempt)
         return None

@@ -416,10 +416,10 @@ _POLICY = (
 @pytest.mark.parametrize(
     ("said", "passes", "says"),
     [
-        # as many jobs as the account may have: the limit named after, before, or not at all
+        # as many jobs as the account may have: the limit named after or before
         (f"{_POLICY}\nsbatch: error: AssocGrpSubmitJobsLimit", True, "AssocGrpSubmitJobsLimit"),
         (f"sbatch: error: QOSMaxSubmitJobPerUserLimit\n{_POLICY}", True, "PerUserLimit"),
-        (_POLICY, True, "job submit limit"),
+        (_POLICY, "unknown", "job submit limit"),  # that limit, or another
         # a job larger than any may be, and what the site does not know
         (f"sbatch: error: QOSMaxCpuPerJobLimit\n{_POLICY}", False, "QOSMaxCpuPerJobLimit"),
         (
@@ -429,15 +429,16 @@ _POLICY = (
             "check the slurm: settings of the profile",
         ),
         # no answer: its job may be there
-        ("sbatch: error: Batch job submission failed: Socket timed out", None, ""),
-        ("sbatch: error: Batch job submission failed: Unspecified error", None, ""),
+        ("sbatch: error: Batch job submission failed: Socket timed out", "no answer", ""),
+        ("sbatch: error: Batch job submission failed: Unspecified error", "no answer", ""),
     ],
 )
 def test_a_submission_slurm_refused_is_told_from_one_without_an_answer(
-    said: str, passes: bool | None, says: str
+    said: str, passes: bool | str, says: str
 ) -> None:
     refused = _refusal(said)
-    assert (None if refused is None else refused.passes) is passes
+    found = "no answer" if refused is None else refused.passes
+    assert ("unknown" if found is None else found) == passes
     assert refused is None or says in str(refused)
 
 
