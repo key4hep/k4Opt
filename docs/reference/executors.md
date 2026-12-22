@@ -51,7 +51,8 @@ simulation: {physics.list: FTFP_BERT, physics.rangecut: 0.7*mm}
 
 ddsim validates names and values when it starts. Options that would change what k4opt controls
 are refused: the geometry, output, event count, seed, input, gun and steering files.
-`numberOfThreads` is allowed; such a simulation holds that many `--workers` slots.
+`numberOfThreads` is allowed; such a simulation holds that many `--workers` slots and makes the
+same events, in another order.
 
 A parameter can set any single-valued option; a value with a unit is written as `0.5*mm`.
 

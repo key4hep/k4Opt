@@ -23,9 +23,10 @@ candidate is the same candidate on other events: replicate 0 is the study's own,
   digest reduced modulo :data:`REPLICATES`), which nothing checks;
 * distinct seeds start distinct pseudorandom streams; that those are statistically independent
   is a property of the program's generator, not one k4opt proves;
-* the candidates of a study are evaluated with the same seeds (common random numbers), but two
-  candidates whose geometry or options draw their random numbers otherwise do not see identical
-  events.
+* the candidates of a study are evaluated with the same seeds (common random numbers): a particle
+  gun gives them the same primaries, event by event (:func:`k4opt.ddsim.command.ddsim_arguments`),
+  but two candidates whose geometry or options draw their random numbers otherwise do not see the
+  same showers.
 
 Seeds lie in ``[1, 2**31 - 1]``: within what ddsim draws itself when given none
 (``--random.seed``) and what Gaudi's random engine and ``UniqueIDGenSvc`` take, and never 0,

@@ -213,7 +213,11 @@ def test_options_follow_the_managed_ones_in_order() -> None:
     assert built[0] == "--compactFile=/run/geometry/c.xml"
     assert "--outputFile=/run/simulation/out.root" in built
     assert "--numberOfEvents=7" in built
-    assert built[len(built) - len(user) - 1] == "--random.seed=42"
+    assert built[len(built) - len(user) - 2] == "--random.seed=42"
+
+
+def test_each_event_has_a_seed_of_its_own_so_that_candidates_share_their_primaries() -> None:
+    assert "--random.enableEventSeed" in build(seed=42)
 
 
 def test_seed_is_optional() -> None:

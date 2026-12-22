@@ -82,8 +82,8 @@ photon by photon, relative to 5.1 mm:
 | 20 mm | +0.467 ± 0.019 mrad |
 
 This holds because the parameter changes only the readout. A parameter that changes the
-material or the shape of volumes changes how Geant4 uses its random numbers, and the showers
-differ; how correlated such candidates still are has to be measured. See
+material or the shape of volumes changes how Geant4 uses its random numbers: the photons are the
+same, but their showers differ, and how correlated such candidates still are has to be measured. See
 [Statistical precision](../concepts/statistical-precision.md).
 
 **What the numbers mean.** These are simulation-level quantities: no electronic noise,

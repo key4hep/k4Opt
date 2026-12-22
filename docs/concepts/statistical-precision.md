@@ -9,26 +9,29 @@ uncertainties mean when candidates are compared, and what they do not cover.
 A study sets how many events of each sample every candidate is evaluated on (`events`) and the
 evaluation `seed`. The seed of each stage is derived from it and from the sample's name, the same
 on every machine and whatever the order in which trials run. Every candidate of a study is
-therefore evaluated with the same random seeds.
+therefore evaluated with the same random seeds. Each event of a simulation has its own, made of
+the stage's seed and the event's number, so a particle gun shoots the same particles, event by
+event, whatever a candidate changes.
 
 ## Same seeds, correlated candidates
 
-Sharing seeds does not by itself make two candidates see the same events, and different events
-are not necessarily independent measurements. How strongly two candidates are correlated depends
-on what the parameter changes, and is best measured rather than assumed.
+The same particles enter every candidate, but what they do there can differ. How strongly two
+candidates are correlated depends on what the parameter changes and on what is measured, and is
+best measured rather than assumed.
 
 - **A parameter that changes only the readout** (a cell size defined by the readout segmentation,
-  an evaluator threshold, a reconstruction setting): Geant4 can track the same particles through
+  an evaluator threshold, a reconstruction setting): Geant4 tracks the same particles through
   the same material. For the CLD ECAL cell size this was checked: in all 50 events compared, 5.1 mm
   and 20 mm cells had identical generated and secondary particles and the same deposited energy to
   10⁻⁸. The candidates are then strongly correlated, and their difference is far more precise than
   each value: in the [first study](../getting-started/first-study.md), each residual is
   ±0.035 mrad, but the difference between 10 mm and 5.1 mm cells is +0.039 ± 0.006 mrad.
 - **A parameter that changes material or volumes** (an absorber angle, a layer thickness, the
-  number of plates): particles can take other steps, Geant4 draws its random numbers in another
-  order, and the showers differ. In the ALLEGRO absorber study of k4OptHub, splitting a volume in
-  two changed the events one by one. The candidates can still be correlated, for example through
-  the generated particles they share, so do not assume independence either.
+  number of plates): the particles take other steps, Geant4 draws its random numbers in another
+  order, and the showers differ. What remains in common are the generated particles. For 181
+  photons of 10 GeV and tungsten plates of the CLD ECAL of 1.8 mm instead of 1.9 mm, the energy
+  deposited in the ECAL was still correlated (ρ = 0.59): the difference is known to ±1.3 MeV, not
+  the ±2.1 MeV of independent samples. The angular residuals were not correlated.
 
 For a difference between two candidates A and B,
 
