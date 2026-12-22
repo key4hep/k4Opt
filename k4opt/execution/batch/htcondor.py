@@ -233,7 +233,7 @@ class HTCondorSettings:
             raise RunError("htcondor: timeout must be a positive number of seconds")
         # as given from where k4opt runs: the schedd and the helper read it from elsewhere
         object.__setattr__(self, "directory", Path(os.path.abspath(self.directory)))
-        extras(self.submit)  # refused now, not at the first submission
+        extras(self.submit, self.runtime_attribute)  # refused now, not at the first submission
 
 
 def _is_runtime_attribute(name: str) -> bool:
@@ -247,10 +247,11 @@ def _is_runtime_attribute(name: str) -> bool:
     )
 
 
-def extras(submit: Mapping[str, str]) -> dict[str, str]:
+def extras(submit: Mapping[str, str], runtime_attribute: str = "MaxRuntime") -> dict[str, str]:
     """The submit commands of a site (``htcondor: submit:``), checked: custom attributes
     (``+Name``, ``MY.Name``) and :data:`_ALLOWED_COMMANDS`, none of which names what k4opt sets
-    itself, however it is spelled. :class:`~k4opt.execution.RunError` otherwise."""
+    itself, the site's ``runtime_attribute`` among it, however it is spelled.
+    :class:`~k4opt.execution.RunError` otherwise."""
     checked = {}
     for key, value in submit.items():
         if not isinstance(key, str) or not isinstance(value, str):
@@ -265,6 +266,7 @@ def extras(submit: Mapping[str, str]) -> dict[str, str]:
         if not allowed and (
             not custom
             or attribute in _PROTECTED
+            or attribute == runtime_attribute.lower()
             or attribute in _READ  # what k4opt reads of a job says what became of it
             or attribute.startswith(_PROTECTED_PREFIXES)
         ):
@@ -514,7 +516,7 @@ class HTCondorJobs:
         allowed = FLAVOURS[flavour] if flavour is not None else max_runtime
         if allowed is not None:  # by HTCondor itself, also where the site reads no attribute
             description["allowed_job_duration"] = str(allowed)
-        for key, value in extras(settings.submit).items():
+        for key, value in extras(settings.submit, settings.runtime_attribute).items():
             if key == "requirements" and "requirements" in description:
                 value = f"({description['requirements']}) && ({value})"
             description[key] = value

@@ -231,6 +231,18 @@ def test_the_run_time_is_asked_for_in_the_attribute_the_site_reads(
     assert not {"MY.MaxRuntime", "allowed_job_duration"} & set(unlimited)
 
 
+@pytest.mark.parametrize("key", ["+SiteWalltime", "MY.SiteWalltime", "+sitewalltime"])
+def test_a_submit_command_never_sets_another_run_time_than_the_settings(
+    tmp_path: Path, key: str
+) -> None:
+    submit = {key: "10"}
+    with pytest.raises(RunError, match="not for a profile to set"):
+        HTCondorSettings(
+            tmp_path, max_runtime=7200, runtime_attribute="SiteWalltime", submit=submit
+        )
+    HTCondorSettings(tmp_path, max_runtime=7200, submit=submit)  # any attribute, at this site
+
+
 @pytest.mark.parametrize("name", ["RequestMemory", "Cmd", "", "a b", "MY.MaxRuntime", "X\nRuntime"])
 def test_a_runtime_attribute_names_a_run_time(tmp_path: Path, name: str) -> None:
     with pytest.raises(RunError, match="is no name of a job attribute for the run time"):
