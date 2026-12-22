@@ -173,6 +173,18 @@ def test_trials_that_end_together_count_as_often_as_they_end() -> None:
     assert "4 running  8/8 slots  2:30/trial" in line
 
 
+def test_what_jobs_wait_for_is_said_once_each_also_in_a_log() -> None:
+    out = io.StringIO()
+    shown = Progress(5, out, out, bar=False, color=False, interval=3600, clock=Clock())
+    licenses, limit = "jobs wait in the queue (Licenses)", "Slurm takes no more jobs for now"
+    for waits in ((licenses,), (), (licenses, limit), (licenses,)):
+        shown.activity(Activity(1, 2, 4, waits=waits))
+    assert out.getvalue().splitlines() == [
+        f"k4opt: warning: {licenses}",
+        f"k4opt: warning: {limit}",
+    ]
+
+
 def test_with_one_job_the_bar_shows_no_running_trials_nor_slots() -> None:
     shown = progress(5, Clock())
     shown.activity(Activity(candidates=1, busy=1, capacity=1))

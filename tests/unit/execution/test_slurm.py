@@ -32,6 +32,7 @@ from k4opt.execution.batch.slurm import (
     JOB_SCRIPT,
     SlurmJobs,
     SlurmSettings,
+    _refusal,
     _Row,
     duration,
     job_name,
@@ -404,6 +405,49 @@ def test_a_submission_without_an_answer_is_found_by_its_attempt_and_a_refused_on
         jobs.submit(request("a3"))
     time.sleep(0.4)
     assert len(jobs.find(OWNER, "a3")) == 1  # made late: found by its attempt
+
+
+_POLICY = (
+    "sbatch: error: Batch job submission failed: Job violates accounting/QOS policy (job submit "
+    "limit, user's size and/or time limits)"
+)
+
+
+@pytest.mark.parametrize(
+    ("said", "passes", "says"),
+    [
+        # as many jobs as the account may have: the limit named after, before, or not at all
+        (f"{_POLICY}\nsbatch: error: AssocGrpSubmitJobsLimit", True, "AssocGrpSubmitJobsLimit"),
+        (f"sbatch: error: QOSMaxSubmitJobPerUserLimit\n{_POLICY}", True, "PerUserLimit"),
+        (_POLICY, True, "job submit limit"),
+        # a job larger than any may be, and what the site does not know
+        (f"sbatch: error: QOSMaxCpuPerJobLimit\n{_POLICY}", False, "QOSMaxCpuPerJobLimit"),
+        (
+            "sbatch: error: Batch job submission failed: Invalid account or account/partition "
+            "combination specified",
+            False,
+            "check the slurm: settings of the profile",
+        ),
+        # no answer: its job may be there
+        ("sbatch: error: Batch job submission failed: Socket timed out", None, ""),
+        ("sbatch: error: Batch job submission failed: Unspecified error", None, ""),
+    ],
+)
+def test_a_submission_slurm_refused_is_told_from_one_without_an_answer(
+    said: str, passes: bool | None, says: str
+) -> None:
+    refused = _refusal(said)
+    assert (None if refused is None else refused.passes) is passes
+    assert refused is None or says in str(refused)
+
+
+def test_a_job_that_waits_for_something_else_than_its_turn_says_what(tmp_path: Path) -> None:
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    for reason in ("Priority", "Resources", "None"):
+        assert jobs._info(row("PENDING", reason)).reason is None
+    info = jobs._info(row("PENDING", "ReqNodeNotAvail, UnavailableNodes:n[1-3]"))
+    assert (info.state, info.reason, info.refused) == (JobState.QUEUED, "ReqNodeNotAvail", False)
+    assert jobs._info(row("PENDING", "InvalidQOS")).refused  # and held: never waited for
 
 
 def test_a_command_that_does_not_answer_is_killed_in_its_time(

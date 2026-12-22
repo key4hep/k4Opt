@@ -76,8 +76,8 @@ see `k4opt/execution/_drive.py` and `k4opt/optimization/_tree.py`.
 **One scheduler, any batch system.** k4opt decides what runs when. A batch system is a
 `JobManager` with four bounded calls (submit, query, find by tag, remove,
 `k4opt/execution/batch.py`); `BatchBackend` (`_batch.py`) does the rest: intent kept before
-submission, ambiguous submissions found by their attempt's tag and never resubmitted, stray jobs
-removed under the study's lock. Jobs run in an environment made from a recipe and checked against
+submission, ambiguous submissions found by their attempt's tag and never resubmitted, submissions
+the batch system refuses for now asked again as jobs end, stray jobs removed under the study's lock. Jobs run in an environment made from a recipe and checked against
 the study's software, with no value of the coordinator's environment sent (`k4opt/software/recipe.py`).
 The fake batch system in `tests/support/batch.py` runs the real jobs with injected faults.
 

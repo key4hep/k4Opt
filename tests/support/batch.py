@@ -20,8 +20,9 @@ Faults are injected deterministically:
 * of the batch system (:attr:`FakeJobs.calls`): by call (``submit``, ``query``, ``find``,
   ``remove``), a list of what its first, second, ... call does: ``None`` (answers), ``"down"``
   (raises :class:`~k4opt.execution.batch.SchedulerError` at once), ``"hang"`` (raises after
-  :attr:`FakeJobs.call_timeout`, as a bounded call does), ``"ambiguous"`` (``submit`` creates the
-  job, then raises), ``"late"`` (``submit`` raises, and creates the job a moment later);
+  :attr:`FakeJobs.call_timeout`, as a bounded call does), ``"refused"`` (``submit`` answers that
+  it never takes the job), ``"ambiguous"`` (``submit`` creates the job, then raises), ``"late"``
+  (``submit`` raises, and creates the job a moment later);
 * around a submission: :attr:`FakeJobs.before` and :attr:`FakeJobs.after` are called with the
   request, before it reaches the batch system and once it did (a coordinator that dies there).
 """
@@ -40,7 +41,14 @@ from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
-from k4opt.execution.batch import JobInfo, JobRequest, JobState, JobTags, SchedulerError
+from k4opt.execution.batch import (
+    JobInfo,
+    JobRequest,
+    JobState,
+    JobTags,
+    SchedulerError,
+    SubmissionRefusedError,
+)
 from k4opt.software import compared_variables
 from k4opt.software.identity import is_credential
 from k4opt.software.recipe import PASSED, Recipe
@@ -113,6 +121,8 @@ class FakeJobs:
             self.before(request)
         self.submitted.append(request)
         how = self._call("submit")
+        if how == "refused":
+            raise SubmissionRefusedError("no account of this name", passes=False)
         if how == "late":
             timer = threading.Timer(self.late_after, self._create, (request,))
             timer.daemon = True

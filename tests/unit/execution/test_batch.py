@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -213,6 +214,10 @@ def test_an_attempt_the_infrastructure_lost_runs_again_and_its_record_names_it(
     assert directory is not None
     assert accepted(run_dir, directory).name != lost["attempt"]  # never the one given up
     left = run_dir / directory / "attempts" / f"{lost['attempt']}.outcome.json"
+    if "kill" in fault or "node" in fault:  # it ran, and failed: where, and what it said
+        log = left.with_name(f"{lost['attempt']}.log")
+        assert f"on {socket.gethostname()}" in lost["message"]
+        assert f"its log: {log})" in lost["message"]
     if "truncate" not in fault:  # given up in its outcome file, which no job can write since
         assert "abandoned" in json.loads(left.read_text()) or "refused" in left.read_text()
     assert [r.tags.task for r in jobs.submitted].count(label) == 2
@@ -1228,7 +1233,7 @@ def test_an_outcome_the_filesystem_cannot_look_for_waits_for_patience_not_grace(
     clock.now += 1.0
     ((ended, lost, _),) = backend._poll()
     assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
-    assert "ended without an outcome (exit status 0)" in str(lost)
+    assert "ended without an outcome: exit status 0" in str(lost)
     # and a filesystem that never answers loses the attempt once its patience ran out
     other = backend.submit(_attempt(2), Observations())
     system.known["2"] = replace(system.known["2"], state=JobState.ENDED, exit_code=0)
@@ -1263,7 +1268,7 @@ def test_a_job_started_again_after_an_eviction_is_removed_and_its_attempt_runs_a
     system.known["1"] = replace(system.known["1"], state=state, starts=starts, host="node7")
     ((ended, lost, _),) = backend._poll()
     assert ended == handle and isinstance(lost, LostError) and lost.cause == "infrastructure"
-    assert "was evicted on node7" in str(lost)
+    assert "its job 1 on node7 was evicted" in str(lost)
     backend._tidy()
     assert "1" in system.removed
 
@@ -1321,7 +1326,7 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     held = {"state": JobState.HELD, "exceeded": "memory", "memory": 3 * 10**9, "peak": 6 * 10**9}
     system.known["1"] = replace(system.known["1"], **held)  # type: ignore[arg-type]
     ((_, lost, _),) = backend._poll()
-    assert isinstance(lost, ResourceLossError) and not lost.retry and lost.cause == "resources"
+    assert isinstance(lost, ResourceLossError) and lost.final and lost.cause == "resources"
     assert "used 6.0 GB of 3.0 GB" in str(lost)
     assert "k4opt optimize --resume --memory 9GB" in str(lost)  # half as much again as it used
     assert ("the batch system's default" in str(lost)) == (profile is None)
@@ -1420,7 +1425,7 @@ def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_s
     assert _over(lost, invalid) is invalid
     assert _over(lost, UnexplainedLossError("ddsim was killed (SIGKILL)")) is lost
     failed = _over(lost, TaskOutcome(task, "failed", message="k4run exited with 134"))
-    assert isinstance(failed, ResourceLossError) and not failed.retry
+    assert isinstance(failed, ResourceLossError) and failed.final
     assert "went beyond its memory" in str(failed) and "k4run exited with 134" in str(failed)
     raised = _over(lost, TaskError("ValueError: no hits"))
     assert isinstance(raised, ResourceLossError) and "ValueError: no hits" in str(raised)
@@ -1534,7 +1539,7 @@ def test_a_job_beyond_a_limit_no_new_attempt_can_meet_is_not_tried_again(
     state = JobState.HELD if exceeded != "runtime" else JobState.REMOVED
     system.known["1"] = replace(system.known["1"], state=state, exceeded=exceeded)  # type: ignore[arg-type]
     ((_, lost, _),) = backend._poll()
-    assert isinstance(lost, ResourceLossError) and not lost.retry and says in str(lost)
+    assert isinstance(lost, ResourceLossError) and lost.final and says in str(lost)
     # a resume keeps the study's memory and run time, whatever the profile says now (its disk
     # is the profile's): only the options change them
     assert exceeded == "disk" or "profile" not in str(lost)
@@ -1550,6 +1555,84 @@ def test_the_jobs_under_way_are_counted_by_where_they_are(
     system.known["2"] = replace(system.known["2"], state=JobState.QUEUED)
     assert backend._poll() == []
     assert backend.counts() == {"queued": 2, "running": 2, "held": 0}
+
+
+def test_a_job_the_batch_system_takes_no_more_of_for_now_waits_however_long_and_is_no_loss(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    # a site lets a person have two jobs in the queue: a third is refused, which says that no job
+    # of it is there. It is asked for again as the others end, once per look, however long that
+    # takes, and no attempt is lost for it
+    backend, system, clock = scripted
+    asked: list[str] = []
+    submit = system.submit
+
+    def limited(request: JobRequest) -> str:
+        asked.append(request.tags.attempt)
+        if len(system.known) >= 2:
+            raise _batch.SubmissionRefusedError("no more jobs for now", passes=True)
+        return submit(request)
+
+    system.submit = limited  # type: ignore[method-assign]
+    handles = [backend.submit(_attempt(number), Observations()) for number in range(1, 6)]
+    names = [handle.attempt for handle in handles]
+    assert asked == names[:3]  # the first that was refused: the next wait for a look
+    assert backend.waits() == ("no more jobs for now",)
+    for _ in range(50):  # five times the patience of 100 s
+        clock.now += 10.0
+        assert backend._poll() == []
+    assert asked == names[:3] + 50 * [names[2]]
+    assert list(backend.states().values()).count("queued") == 3
+    backend.cancel([handles[0]])  # a place in the queue
+    del system.known["1"]
+    clock.now += 10.0
+    assert backend._poll() == []
+    assert asked[-2:] == names[2:4]  # taken, and the next refused
+    backend.cancel(handles[1:])  # what was never taken leaves no job to look for
+    assert not set(names[3:]) & backend._sweep and backend.waits() == ()
+
+
+def test_a_job_the_batch_system_never_takes_ends_its_attempt_and_is_not_tried_again(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    from k4opt.execution.errors import RefusedLossError
+
+    backend, system, clock = scripted
+    submit = system.submit
+
+    def refusing(request: JobRequest) -> str:
+        raise _batch.SubmissionRefusedError("no such account", passes=False)
+
+    system.submit = refusing  # type: ignore[method-assign]
+    first = backend.submit(_attempt(1), Observations())
+    ((handle, lost, _),) = backend.wait(0)
+    assert handle == first and isinstance(lost, RefusedLossError) and lost.final
+    assert "no such account" in str(lost) and not backend._sweep
+    # queued, and then said never to start: the same
+    system.submit = submit  # type: ignore[method-assign]
+    second = backend.submit(_attempt(2), Observations())
+    never = {"state": JobState.HELD, "refused": True, "reason": "InvalidAccount"}
+    system.known["1"] = replace(system.known["1"], **never)  # type: ignore[arg-type]
+    clock.now += 10.0
+    ((handle, lost, _),) = backend._poll()
+    assert handle == second and isinstance(lost, RefusedLossError) and "InvalidAccount" in str(lost)
+
+
+def test_what_queued_jobs_wait_for_besides_their_turn_is_said(
+    scripted: tuple[Any, Scripted, Clock],
+) -> None:
+    backend, system, clock = scripted
+    for number in range(1, 4):
+        backend.submit(_attempt(number), Observations())
+    for job, reason in (("1", None), ("2", "Licenses"), ("3", "Licenses")):
+        system.known[job] = replace(system.known[job], state=JobState.QUEUED, reason=reason)
+    assert backend._poll() == []
+    assert backend.waits() == ("jobs wait in the queue (Licenses)",)
+    system.known = {
+        job: replace(info, state=JobState.RUNNING) for job, info in system.known.items()
+    }
+    clock.now += 10.0
+    assert backend._poll() == [] and backend.waits() == ()
 
 
 def test_a_submission_that_takes_long_to_fail_still_defers_the_next(

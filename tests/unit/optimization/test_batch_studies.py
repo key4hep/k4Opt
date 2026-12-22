@@ -348,6 +348,24 @@ def test_a_coordinator_killed_anywhere_resumes_with_one_result_per_trial_and_no_
         assert all(named["attempt"] != job.tags.attempt for job in stray)
 
 
+def test_a_job_the_batch_system_never_takes_stops_the_study_until_the_profile_is_changed(
+    tmp_path: Path, write_problem: Callable[..., Path], jobs: FakeJobs, told: Told
+) -> None:
+    # an account the site does not know: every job would be refused, so none is asked for again;
+    # the trial is still to be evaluated, and a resume with another account evaluates it
+    from k4opt.optimization import OptimizationError
+
+    problem, grid, output = write_problem(), {RADIUS: GRID}, tmp_path / "study"
+    jobs.calls = {"submit": ["refused"]}
+    with pytest.raises(OptimizationError, match=r"does not run its jobs: .*no account"):
+        optimize_problem(problem, [trade_off()], output, grid=grid, workers=batch(jobs, 1))
+    assert len(jobs.submitted) == 1 and not told.told
+    report = optimize_problem(
+        problem, [trade_off()], output, grid=grid, workers=batch(jobs), resume=True
+    )
+    assert [(t.number, t.status) for t in report.trials] == [(n, "valid") for n in range(len(GRID))]
+
+
 @pytest.mark.parametrize("exceeded", ["runtime", "disk", "memory"])
 def test_a_job_beyond_a_limit_of_the_batch_system_stops_the_study_after_one_job(
     tmp_path: Path,

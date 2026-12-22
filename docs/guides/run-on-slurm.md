@@ -175,7 +175,12 @@ profiles:
 
 A job that is lost to Slurm (preempted, cancelled by someone, a node that failed) is run again,
 up to `retries` times, and says nothing about the candidate. The record of a trial lists every
-job that was lost for it.
+job that was lost for it, with the node it ran on and its log.
+
+A job that Slurm does not take is not lost. If your account has as many jobs in the queue as it
+may have, k4opt says so and submits the others as jobs end, so `--jobs` may be larger than that
+limit. If Slurm will never take the job (an account or a QOS that does not exist, a run time or
+memory beyond a limit), the study stops, and a resume goes on once the profile is corrected.
 
 | Message | What to do |
 | --- | --- |
@@ -183,6 +188,9 @@ job that was lost for it.
 | `Slurm's squeue is not in DIR, where the profile says Slurm's commands are` | The profile's `commands` must name a directory that holds all of Slurm's commands (`sbatch`, `squeue`, `sacct`, `scancel`, `scontrol`): k4opt takes none of them from elsewhere, which could be another cluster's. |
 | `Slurm's accounting cannot be read here` | The cluster runs no accounting (`sacct`), which k4opt needs; ask the site, or run on one machine. |
 | `Slurm would not take a job of this profile: ...` | Slurm's own reason follows: an account, partition, QOS or constraint it does not know, or a run time or memory beyond what they allow. Change the profile or the options. |
+| `Slurm takes no more jobs of yours for now (...)` | Nothing: the other jobs are submitted as jobs end. |
+| `jobs wait in the queue (REASON)` | Slurm's own reason why jobs do not start, when it is not just their turn. `Licenses` or `QOSMaxJobsPerUserLimit` pass; `AccountNotAllowed` does not: stop the study (Ctrl-C), correct the profile and resume. The [reasons are listed by Slurm](https://slurm.schedmd.com/job_reason_codes.html). |
+| `Slurm refused the job (...)` | Slurm's own reason is in the brackets. Correct the account, partition, QOS or constraint in the profile, or `--runtime` and `--memory`, and resume. |
 | `jobs cannot run on HOST ...` | The check job found a problem on a compute node: a path it cannot read or write, or other software. The message names it and the job's log. |
 | `... went beyond its memory (used 6.0 GB of 4.0 GB ...)` | A program of the job ran out of memory. Run the command it gives, with more `--memory`. |
 | `... ran longer than the batch system allows` | Resume with a longer `--runtime`. |

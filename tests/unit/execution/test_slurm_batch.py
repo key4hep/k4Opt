@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.execution import EvaluationSession, RunOutcome
+from k4opt.execution import Activity, EvaluationSession, RunOutcome, RunRequest
 from k4opt.execution.batch import Batch, JobState, Timing, _mounts
 from k4opt.execution.batch.slurm import SlurmJobs, SlurmSettings
 from k4opt.execution.errors import ResourceLossError
@@ -23,7 +23,7 @@ from tests.support import stack
 from tests.support.batch import recipe_for_this_process
 from tests.support.common import scientific
 from tests.support.fake_slurm import FakeSlurm
-from tests.support.problems import evaluated
+from tests.support.problems import evaluated, statistics
 from tests.unit.execution.test_batch import OWNER, local, mini_k4geo, problem, sessions
 from tests.unit.execution.test_parallel import GAMMA_CELLS, RADIUS, classes_of, probe, verified
 
@@ -98,6 +98,36 @@ def test_a_candidate_whose_tasks_ran_as_slurm_jobs_has_the_record_of_one_a_worke
     assert all("--export=NIL" in call["args"] for call in submitted)
     assert {job.state for job in slurm.jobs.all()} == {JobState.ENDED}
     assert not slurm.jobs.poisoned.exists()  # nothing of the node's start-up ran
+
+
+def test_a_candidate_with_more_tasks_than_jobs_slurm_takes_is_evaluated_as_they_end(
+    tmp_path: Path,
+    problem: Path,
+    slurm: FakeSlurm,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a limit of one job in the queue and four slots: what Slurm refuses is submitted as jobs end,
+    # said to who watches, and lost no attempt
+    stack.install(monkeypatch)
+    probe(monkeypatch)
+    slurm.configure(submit_limit=1)
+    session = on_slurm(problem, slurm, sessions, preflight=False, capacity=4)
+    told: list[Activity] = []
+    requests = [
+        RunRequest({RADIUS: radius}, tmp_path / f"{radius:g}", statistics(session.spec))
+        for radius in (450.0, 470.0)
+    ]
+    with session.owned(None, OWNER), session.evaluate_each(requests, activity=told.append) as each:
+        outcomes = [outcome for _, outcome in each]
+    for outcome in outcomes:
+        assert isinstance(outcome, RunOutcome), outcome
+        assert outcome.candidate.status == "valid", outcome.candidate.message
+        assert '"lost"' not in outcome.summary_path.read_text()
+    assert ("Slurm takes no more jobs of yours for now (QOSMaxSubmitJobPerUserLimit)",) in {
+        now.waits for now in told
+    }
+    assert told[-1].waits == ()
 
 
 @pytest.mark.parametrize(
