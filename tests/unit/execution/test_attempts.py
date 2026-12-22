@@ -556,6 +556,19 @@ def test_an_abandoned_run_directory_is_taken_over_only_with_the_lock_over_it_hel
     assert (run / "owner.json").read_text() == left
 
 
+@pytest.mark.parametrize("host", ["", None, 1])
+def test_a_run_directory_whose_owner_is_on_no_known_host_is_never_taken_over(
+    tmp_path: Path, host: Any
+) -> None:
+    run = tmp_path / "trial"
+    run.mkdir()
+    (run / "owner.json").write_text(json.dumps({"workspace": "w", "host": host, "pid": 1}))
+    with pytest.raises(OwnedError, match="is in use"):
+        Owner(run, "later").acquire(
+            again=True, authority=SimpleNamespace(directory=tmp_path, held=True)
+        )
+
+
 def test_an_owner_releases_its_own_file_alone(tmp_path: Path) -> None:
     first = Owner(tmp_path, "first")
     first.acquire(again=True)

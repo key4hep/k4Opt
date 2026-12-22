@@ -362,6 +362,8 @@ class Owner:
             return False  # none, or one nobody can say is gone
         if not isinstance(pid, int) or isinstance(pid, bool):
             return False
+        if not isinstance(host, str) or not host:
+            return False
         return host != socket.gethostname() or not _running(pid)
 
     def release(self) -> None:
