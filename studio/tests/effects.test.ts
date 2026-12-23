@@ -108,6 +108,12 @@ describe("averages that are not of the study they are with", () => {
     ["of an unknown support", (o) => (o.one[0].support = "ssw?"), /which of them/],
     ["with a value nothing supports", (o) => (o.one[0].support = "sswn"), /which of them/],
     ["of an unknown status", (o) => Object.assign(o, { status: "sure" }), /status/],
+    [
+      "by a parameter that never varied",
+      (o) => (o.held = { size: 2.5 }),
+      /which parameters varied/,
+    ],
+    ["without a parameter not searched", (o) => (o.held = { angle: 1 }), /which parameters varied/],
     ["measured, but there", (o) => Object.assign(o, { status: "measured" }), /without a reason/],
     ["with text for a number", (o) => (o.one[0].mean[0] = "0.4"), /is not a number/],
   ])("are refused: %s", (_, how, message) => {
@@ -297,6 +303,11 @@ describe("a range of whole numbers", () => {
       readingOf(matrix, { panel: "n", across: 5, up: 0 }, isExact)?.nearby;
     expect(at(true)?.map(({ trial }) => trial.number)).toEqual([5]);
     expect(at(false)?.map(({ trial }) => trial.number)).toEqual([5, 99, 4, 6]);
+  });
+
+  it("has a size also without a parameter to show", () => {
+    const { width, height, boxes } = placesOf({ ...ranged("s"), axes: [], panels: [] }, 600, 400);
+    expect([Number.isFinite(width), Number.isFinite(height), boxes]).toEqual([true, true, []]);
   });
 
   it("has nothing to say of a value another objective had and this one has not", () => {

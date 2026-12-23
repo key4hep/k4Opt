@@ -157,6 +157,11 @@ function effectOf(value: unknown, searched: ReadonlyMap<string, Parameter>): Eff
     throw wrong(at, "are there twice for the same parameters");
   if ((status === "measured") !== (averages.length === 0))
     throw wrong(at, "are missing, or there without a reason");
+  const never = Object.entries(fields(held.held, `${at}'s held`));
+  if (
+    never.some(([name]) => !searched.has(name) || averages.some((a) => a.parameters.includes(name)))
+  )
+    throw wrong(at, "contradict themselves on which parameters varied");
   return {
     label,
     status,
@@ -167,9 +172,7 @@ function effectOf(value: unknown, searched: ReadonlyMap<string, Parameter>): Eff
       outcome,
       finite(n, `${at}'s ${outcome}`),
     ]),
-    held: new Map(
-      Object.entries(fields(held.held, `${at}'s held`)).map(([name, v]) => [name, scalar(v, at)]),
-    ),
+    held: new Map(never.map(([name, v]) => [name, scalar(v, at)])),
     skill: optional(held.skill, `${at}'s skill`, finite),
     supported: optional(held.supported, `${at}'s supported`, finite),
     averages,

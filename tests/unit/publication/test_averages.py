@@ -85,12 +85,14 @@ def test_averages_that_cannot_be_written_do_not_stop_the_study(
 
 
 @pytest.mark.parametrize("wrong", [{"studies": [{"objectives": [{}]}]}, {"studies": [{1, 2}]}])
+@pytest.mark.parametrize("is_first", [True, False])
 def test_averages_of_another_form_are_told_and_the_study_is_published(
-    tmp_path: Path, results: StudyResults, wrong: dict[str, object]
+    tmp_path: Path, results: StudyResults, wrong: dict[str, object], is_first: bool
 ) -> None:
-    before = publish(results, tmp_path, effects=made(results, tmp_path))
+    before = publish(results, tmp_path, effects=None if is_first else made(results, tmp_path))
     said: list[str] = []
     assert publish(results, tmp_path, effects=wrong, warn=said.append) == before
+    assert (before.effects is None) == is_first
     assert any("averages were not published" in message for message in said)
 
 

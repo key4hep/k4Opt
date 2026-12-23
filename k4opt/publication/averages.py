@@ -75,9 +75,11 @@ def _averaged(
 def fewer_than_published(effects: Mapping[str, Any], root: Path, study: str, snapshot: str) -> bool:
     """Whether the averages ``effects`` lack what those published in ``root`` of the same snapshot
     have, for a reason that is not the study's. To be asked while the catalog is locked: others may
-    have been published since ``effects`` were begun."""
+    have been published since ``effects`` were begun. Raises what comes of reading ``effects`` of
+    another form, whatever is published."""
+    lacking = _lacking(effects)
     held = _published(root, study, snapshot)
-    return held is not None and _lacking(effects) > _lacking(held)
+    return held is not None and lacking > _lacking(held)
 
 
 def _lacking(effects: Mapping[str, Any]) -> int:

@@ -296,7 +296,7 @@ export function placesOf(
       corners: [],
     };
   }
-  const n = axes.length;
+  const n = Math.max(1, axes.length);
   const gaps = APART * (n - 1);
   const across = Math.max(LEAST.width, (width - LEFT - RIGHT - gaps) / n);
   const up = Math.max(LEAST.height, (height - ABOVE - BELOW - gaps) / n);
