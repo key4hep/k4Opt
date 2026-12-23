@@ -41,9 +41,7 @@ export function statusOf({ averages, effect }: Asked): Status | null {
 }
 
 /** Why the panels hold measurements only; none if they do not. */
-export function reasonOf({ averages, effect, inputs }: Asked): string | null {
-  const [only] = inputs;
-  if (inputs.length === 1 && only) return `Only ${only.called} was varied: nothing to average.`;
+export function reasonOf({ averages, effect }: Asked): string | null {
   if (averages.state === "loading") return "Loading the averages…";
   if (averages.state === "none") return averages.said;
   if (effect === null) return NONE;

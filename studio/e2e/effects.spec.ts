@@ -21,8 +21,8 @@ const panel = (page: Page, name: string) => page.getByRole("group", { name, exac
 const status = (page: Page) => page.locator("button.effect-status"); // not before the averages are there
 const selected = (page: Page) => page.locator("tr[aria-selected=true]");
 
-/** Open `content` as a file of the reader's own, at the effects of its parameters. */
-async function open(page: Page, content: unknown) {
+/** Open `content` as a file of the reader's own, at its results. */
+async function load(page: Page, content: unknown) {
   await page.goto("./local.html");
   await page.locator("input[type=file]").setInputFiles({
     name: "study.json",
@@ -32,6 +32,11 @@ async function open(page: Page, content: unknown) {
   const results = page.getByRole("button", { name: "Results" });
   await expect(results.or(page.locator(".refused")).first()).toBeVisible();
   if (await results.isVisible()) await results.click();
+}
+
+/** Open `content` as a file of the reader's own, at the effects of its parameters. */
+async function open(page: Page, content: unknown) {
+  await load(page, content);
   await tab(page).click();
 }
 
@@ -271,13 +276,13 @@ test("a file without averages shows its trials, and says how to get them", async
   await expect(page.locator(".note").getByText(/^Averages not shown:/)).toBeVisible();
 });
 
-test("each level of a nested study has the effects of what it searched", async ({ page }) => {
-  await open(page, nested);
-  await expect(status(page)).toHaveText(/Measurements only/);
+test("one varied parameter has no tab: the scatter plot shows its effect", async ({ page }) => {
+  await load(page, nested); // which varies one parameter at each level
+  await expect(page.locator(".plot")).toBeVisible();
+  await expect(tab(page)).toHaveCount(0);
   await page.locator(".explore").first().click();
-  await tab(page).click();
-  await expect(page.locator(".panel").first()).toBeVisible();
-  await expect(status(page)).toHaveText(/Measurements only/);
+  await expect(page.locator(".plot")).toBeVisible();
+  await expect(tab(page)).toHaveCount(0);
 });
 
 test("the panels are downloaded as an image, with what is said beside them", async ({ page }) => {

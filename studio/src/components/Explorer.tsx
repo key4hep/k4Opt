@@ -106,9 +106,9 @@ export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
 }
 
 /** The ways there are to look at the trials of `results`: lines say no more than two axes of a study of
- * one parameter and one objective, and one that searches nothing has no parameter to see the effect of. */
+ * one parameter and one objective, and the effect of the only parameter is what the scatter plot shows. */
 function viewsOf(results: Results, quantities: Quantity[]): View[] {
-  const hasEffects = results.objectives.length > 0 && inputsOf(results, null).length > 0;
+  const hasEffects = results.objectives.length > 0 && inputsOf(results, null).length > 1;
   return [
     "scatter",
     ...(hasLines(quantities) ? (["parallel"] as const) : []),
