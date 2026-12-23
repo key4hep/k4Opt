@@ -1,6 +1,6 @@
 """The example evaluator calo.photon reading fake podio events; no ddsim is involved.
 
-The photons fly along x from the origin and the cells sit 2000 mm away, so a centroid displaced
+The photons fly along x from the origin and the cells sit 2000 mm away, so a center displaced
 by ``d`` mm sideways is ``atan(d / 2000)`` off the photon's direction.
 """
 
@@ -76,7 +76,7 @@ def test_the_evaluator_asks_for_the_simulation_stage() -> None:
 def test_valid_run_reports_means_and_standard_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # centroids 1 mm and 0 mm off the photon's line; 2 and 1 fired cells
+    # centers 1 mm and 0 mm off the photon's line; 2 and 1 fired cells
     measured = evaluate(tmp_path, monkeypatch, event([cell(0), cell(2)]), event([cell(0)]))
     residual, cells = measured[RESIDUAL], measured[CELLS]
     assert (residual.stage, residual.unit, cells.unit) == ("simulation", "mrad", "1")
@@ -85,15 +85,46 @@ def test_valid_run_reports_means_and_standard_errors(
     assert (cells.value, cells.uncertainty) == (pytest.approx(1.5), pytest.approx(0.5))
 
 
-def test_the_centroid_is_energy_weighted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cells_count_by_the_logarithm_of_their_energy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     measured = evaluate(tmp_path, monkeypatch, event([cell(0, 3 * FIRES), cell(4, FIRES)]))
-    assert measured[RESIDUAL].value == pytest.approx(mrad(1))
+    near, far = 5 + math.log(3 / 4), 5 + math.log(1 / 4)
+    assert measured[RESIDUAL].value == pytest.approx(mrad(4 * far / (near + far)))
+
+
+def test_a_cell_with_too_little_of_the_energy_fires_but_does_not_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hits = [cell(0, 0.1), cell(10, 0.0006)]  # 0.6 %, less than exp(-5)
+    measured = evaluate(tmp_path, monkeypatch, event(hits))
+    assert measured[CELLS].value == 2
+    assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
+
+
+def test_only_the_core_of_the_shower_gives_the_direction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aside = cell(21, 0.9 * FIRES)  # 21 mm from the line through the other two
+    behind = Hit(cell=0, energy=FIRES, position=(2200.0, 0.0, 0.0))  # 200 mm deeper, on it
+    measured = evaluate(tmp_path, monkeypatch, event([cell(0, FIRES), aside, behind]))
+    assert measured[CELLS].value == 3
+    assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
+
+
+def test_the_core_is_where_most_energy_lies_not_at_the_hottest_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shower = [cell(-2), cell(0), cell(2)]
+    opposite = Hit(cell=0, energy=FIRES, position=(-2000.0, 0.0, 0.0))  # behind the vertex
+    measured = evaluate(tmp_path, monkeypatch, event([*shower, cell(500, 2.5 * FIRES), opposite]))
+    assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
 
 
 def test_cells_below_the_threshold_neither_fire_nor_pull(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hits = [cell(0), cell(500, 69e-6), cell(0, 70e-6)]  # the last one is exactly at threshold
+    hits = [cell(0), cell(10, 69e-6), cell(0, 70e-6)]  # the last one is exactly at threshold
     measured = evaluate(tmp_path, monkeypatch, event(hits))
     assert measured[CELLS].value == 2
     assert measured[RESIDUAL].value == pytest.approx(0, abs=1e-9)
@@ -144,12 +175,12 @@ def test_cells_without_energy_give_no_direction_at_threshold_zero(
     assert measured[RESIDUAL].value == pytest.approx(mrad(1))
 
 
-def test_a_centroid_at_the_vertex_gives_no_direction(
+def test_a_shower_spread_over_too_many_cells_fails_and_is_not_left_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    at_vertex = Hit(cell=0, energy=FIRES, position=(0.0, 0.0, 0.0))
-    measured = evaluate(tmp_path, monkeypatch, event([cell(0), cell(2)]), event([at_vertex]))
-    assert measured[RESIDUAL].value == pytest.approx(mrad(1))
+    simulation.install_events(monkeypatch, [event([cell(0)]), event([cell(0)] * 200)])
+    with pytest.raises(EvaluationFailed, match="LOG_WEIGHT is too small"):
+        calo_photon()().evaluate(request(tmp_path))
 
 
 @pytest.mark.parametrize(

@@ -23,15 +23,16 @@ best measured rather than assumed.
   an evaluator threshold, a reconstruction setting): Geant4 tracks the same particles through
   the same material. For the CLD ECAL cell size this was checked: in all 50 events compared, 5.1 mm
   and 20 mm cells had identical generated and secondary particles and the same deposited energy to
-  10⁻⁸. The candidates are then strongly correlated, and their difference is far more precise than
-  each value: in the [first study](../getting-started/first-study.md), each residual is
-  ±0.035 mrad, but the difference between 10 mm and 5.1 mm cells is +0.039 ± 0.006 mrad.
+  10⁻⁸. The candidates then differ only in what the readout makes of the same showers, and their
+  difference is more precise than from independent events: in the
+  [first study](../getting-started/first-study.md), the angular residual with 2.5 mm cells is
+  0.096 ± 0.004 mrad smaller than with 5.1 mm cells; independent events would give ±0.008 mrad.
 - **A parameter that changes material or volumes** (an absorber angle, a layer thickness, the
   number of plates): the particles take other steps, Geant4 draws its random numbers in another
   order, and the showers differ. What remains in common are the generated particles. For 181
   photons of 10 GeV and tungsten plates of the CLD ECAL of 1.8 mm instead of 1.9 mm, the energy
   deposited in the ECAL was still correlated (ρ = 0.59): the difference is known to ±1.3 MeV, not
-  the ±2.1 MeV of independent samples. The angular residuals were not correlated.
+  the ±2.1 MeV of independent samples. The angular residuals were less correlated (ρ = 0.27).
 
 For a difference between two candidates A and B,
 

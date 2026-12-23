@@ -34,7 +34,7 @@ optimization:
 
   # Idea 1: accept only cell sizes that measure the direction well enough.
   # constraints:
-  #   - {stage: simulation, metric: direction_error, max: 1.2, unit: mrad}
+  #   - {stage: simulation, metric: direction_error, max: 1.0, unit: mrad}
 
   strategy: {name: grid}  # try every value above
 

@@ -37,18 +37,18 @@ k4opt optimize examples/workspace/studies/cld-ecal-cell-size-scan.yaml --workers
 grid: 4 points: ecal_cell_size 2.5, 5.1, 10.0, 20.0
 Search ECAL cell size (grid of 4 points) by Angular residual (minimize) and Fired cells (minimize)
 each candidate evaluated on 1000 events of 10 GeV γ, evaluation seed 42
-trial 2:   valid    feasible    ecal_cell_size=10   .../angular_residual=0.902858  .../fired_cells=228.248
-trial 1:   valid    feasible    ecal_cell_size=5.1  .../angular_residual=0.863528  .../fired_cells=332.851
-trial 0:   valid    feasible    ecal_cell_size=2.5  .../angular_residual=0.860906  .../fired_cells=489.93
-trial 3:   valid    feasible    ecal_cell_size=20   .../angular_residual=1.33084   .../fired_cells=154.945
+trial 2:   valid    feasible    ecal_cell_size=10   .../angular_residual=0.49635   .../fired_cells=229.046
+trial 1:   valid    feasible    ecal_cell_size=5.1  .../angular_residual=0.254484  .../fired_cells=333.172
+trial 0:   valid    feasible    ecal_cell_size=2.5  .../angular_residual=0.158655  .../fired_cells=488.768
+trial 3:   valid    feasible    ecal_cell_size=20   .../angular_residual=1.45538   .../fired_cells=156.01
 pareto:   0, 1, 2, 3
 ```
 
 Trials are printed as they end; the metric labels are shortened here.
 
 Four CLD calorimeter cell sizes, 1000 simulated photons each, in seven minutes: with cells half
-the size of CLD's 5.1 mm, each photon fires half again as many cells, and the measured photon
-direction does not improve. [Run it yourself](getting-started/first-study.md).
+the size of CLD's 5.1 mm, each photon fires half again as many cells, and its direction is
+measured more than a third better. [Run it yourself](getting-started/first-study.md).
 
 ## Get started
 

@@ -55,15 +55,15 @@ k4opt evaluate examples/workspace/studies/hottest-cell-check.yaml --param ecal_c
 ```text
 status:      valid
 evaluator:   calo.hottest_cell 1 on gamma_10gev: valid
-metric:      simulation/ecal_barrel.hottest_cell_fraction = 0.0380733 +- 0.000756596 [1]
+metric:      simulation/ecal_barrel.hottest_cell_fraction = 0.037326 +- 0.000537099 [1]
 ```
 
 | Cell size | Share of the energy in the hottest cell |
 | ---: | ---: |
-| 5.1 mm | 0.0381 ± 0.0008 |
-| 20 mm | 0.0636 ± 0.0011 |
+| 5.1 mm | 0.0373 ± 0.0005 |
+| 20 mm | 0.0626 ± 0.0009 |
 
-<small>200 photons of 10 GeV each, Key4hep nightly of 2026-12-04; about 3.5 minutes per
+<small>200 photons of 10 GeV each, Key4hep nightly of 2026-12-22; about 2 minutes per
 candidate.</small>
 
 Use `--dry-run` instead of `--output` to check the evaluator's settings and collections without
