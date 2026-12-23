@@ -68,9 +68,10 @@ def publish(
     software sheet included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
     values a reader takes), the catalog is malformed, another publication holds its lock, or
-    the catalog's entry of this study is further along (more trials, more of them ended, or more
-    of them selected the best trial of their inner study, at any level: an inner study's count
-    too): a publisher that read the study earlier never takes it back to that state.
+    the catalog's entry of this study is further along (more trials, more of them ended, more
+    of them selected the best trial of their inner study, or more strategies exhausted, at any
+    level: an inner study's count too): a publisher that read the study earlier never takes it back
+    to that state.
     """
     directory = Path(os.path.abspath(Path(root).expanduser()))
     study = results.directory
