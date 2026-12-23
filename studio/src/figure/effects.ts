@@ -441,6 +441,8 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
       }),
     );
   const nearby = matrix.marks
+    // an exact average is of those with a value alone; near a predicted one, the others say something too
+    .filter((mark) => !isExact || mark.value !== null)
     .map((mark) => ({ mark, far: far(mark) }))
     .filter((each) => each.far <= NEARBY + 1e-9)
     .sort((a, b) => a.far - b.far || a.mark.trial.number - b.mark.trial.number);

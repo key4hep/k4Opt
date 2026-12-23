@@ -263,9 +263,8 @@ class _Support:
 
     def __init__(self, samples: Samples, surfaces: Sequence[Sequence[Scalar]]) -> None:
         self.samples, self.surfaces = samples, surfaces
-        near = [self._of(i, grid, samples.points) for i, grid in enumerate(surfaces)]
-        self.near = np.vstack(near)  # for each value of every parameter, one after the other
-        self.starts: Array = np.cumsum([0, *(len(each) for each in near[:-1])])
+        # for each parameter, which trials are near each of its values
+        self.near = [self._of(i, grid, samples.points) for i, grid in enumerate(surfaces)]
         # which of the values tried each trial has, for each parameter
         tried = [
             {value: at for at, value in enumerate(dict.fromkeys(p[i] for p in samples.points))}
@@ -280,18 +279,21 @@ class _Support:
             return np.zeros((len(grid), 0))
         return _near(self.samples.axes[index], grid, [p[index] for p in points])
 
-    def _covered(self, near: Sequence[Array]) -> Array:
-        """The share of each parameter's values that the trials near a value shown are near to: of
-        a pair, the trials that are near both of its values, each trial by itself. None of a
-        parameter all those trials have the same value of: it can be near to many listed ones, or
-        be one of two, and what the others change is unseen."""
-        lengths = [len(grid) for grid in self.surfaces]
+    def _covered(self, near: Sequence[Array], others: Sequence[int]) -> Array:
+        """The share of the values of each parameter of ``others`` that the trials near a value
+        shown are near to: of a pair, the trials that are near both of its values, each trial by
+        itself. None of a parameter all those trials have the same value of: it can be near to
+        many listed ones, or be one of two, and what the others change is unseen."""
+        # not of those shown: every value of one by every other is too much for a long list
+        every = np.vstack([self.near[k] for k in others])
+        lengths = [len(self.near[k]) for k in others]
+        starts: Array = np.cumsum([0, *lengths[:-1]])
         rows = []
         for first in near[0] > 0:
             there = near[1][:, first] if len(near) == 2 else np.ones((1, first.sum()))
-            found = there @ self.near[:, first].T > 0
-            share = np.add.reduceat(found, self.starts, axis=1, dtype=float) / lengths
-            tried = self.tried[:, first]
+            found = there @ every[:, first].T > 0
+            share = np.add.reduceat(found, starts, axis=1, dtype=float) / lengths
+            tried = self.tried[others][:, first]
             count = there.sum(axis=1, keepdims=True)
             differ = count * (there @ (tried**2).T) > (there @ tried.T) ** 2  # whole numbers
             rows.append(share * differ)
@@ -322,7 +324,7 @@ class _Support:
         others = [k for k in range(len(axes)) if k not in shown]
         well = (count >= effects.WELL) & ~held
         if others:
-            covered = self._covered(near)[..., others]
+            covered = self._covered(near, others)
             # one parameter that hardly varied there is not made up for by the others
             well &= covered.mean(axis=-1) >= effects.COVERED - 1e-9
             well &= covered.min(axis=-1) >= effects.EACH_COVERED - 1e-9

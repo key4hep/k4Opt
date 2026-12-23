@@ -286,6 +286,19 @@ describe("a range of whole numbers", () => {
     expect(at(false)?.map((mark) => mark.trial.number)).toEqual([5, 4, 6]);
   });
 
+  it("has no trial without a value behind an exact average", () => {
+    const matrix = ranged("s".repeat(11));
+    const [mark] = matrix.marks.slice(5);
+    if (!mark) throw new Error("no mark");
+    const invalid: Any = { ...mark, group: "none", value: null };
+    invalid.trial = { ...mark.trial, number: 99, outcome: "invalid" };
+    matrix.marks.push(invalid);
+    const at = (isExact: boolean) =>
+      readingOf(matrix, { panel: "n", across: 5, up: 0 }, isExact)?.nearby;
+    expect(at(true)?.map(({ trial }) => trial.number)).toEqual([5]);
+    expect(at(false)?.map(({ trial }) => trial.number)).toEqual([5, 99, 4, 6]);
+  });
+
   it("has nothing to say of a value another objective had and this one has not", () => {
     const matrix = ranged("s".repeat(11));
     expect(readingOf(matrix, { panel: "n", across: 11, up: 0 }, false)).toBeNull();

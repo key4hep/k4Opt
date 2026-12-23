@@ -344,6 +344,27 @@ def test_many_choices_take_little_memory() -> None:
     assert peak < 100e6 and one[1] == pytest.approx([0, 1], abs=0.05)
 
 
+def test_many_choices_few_of_them_tried_take_little_memory() -> None:
+    """One array of every choice by every other would take 100 MB here."""
+    pytest.importorskip("sklearn")
+    import tracemalloc
+
+    from k4opt.optimization import _surrogate
+
+    names = tuple(f"v{i}" for i in range(3000))
+    axes = (*unit(2), Axis("kind", Domain(values=names), True))
+    points = [(*point, names[i % 4]) for i, point in enumerate(scattered(20, 2))]
+    samples = of(axes, points, lambda a, b, _: a + b)
+    grids = [axis.shown(effects.SURFACE, cells=True) for axis in axes]
+    tracemalloc.start()
+    try:
+        states = _surrogate._Support(samples, grids)((0, 2), [grids[0], grids[2]])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(states) == 16 * 3000 and peak < 20e6
+
+
 def test_an_interaction_no_curve_shows_is_in_the_surface_and_an_idle_parameter_is_flat() -> None:
     pytest.importorskip("sklearn")
     import numpy as np
