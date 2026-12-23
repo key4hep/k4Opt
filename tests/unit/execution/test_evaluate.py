@@ -261,7 +261,7 @@ def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> N
         evaluate_one(spec, {CELL: 5.0}, toy)
 
 
-def test_constraint_unit_must_match_when_declared(doc: dict[str, Any]) -> None:
+def test_a_limited_metric_is_in_the_unit_its_evaluator_declares(doc: dict[str, Any]) -> None:
     constraints = [{"stage": "simulation", "metric": "a.cells", "max": 100, "unit": "1"}]
     s = make(doc)
     for unit in ("mm", None):

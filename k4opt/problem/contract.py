@@ -112,7 +112,8 @@ def check_bindings(
             )
     for constraint in dict.fromkeys(c for each in criteria for c in each.constraints):
         metrics = declaration_of(constraint.evaluator, constraint.sample).metrics
-        unit = (metrics or {})[(constraint.stage, constraint.metric)]
+        assert metrics is not None  # or refused above
+        unit = metrics[(constraint.stage, constraint.metric)]
         if constraint.unit not in (None, unit):
             raise error(
                 f"constraint on {constraint.label} declares unit {constraint.unit!r} but "
