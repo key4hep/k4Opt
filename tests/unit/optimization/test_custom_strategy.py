@@ -485,7 +485,7 @@ def test_settings_that_look_like_a_credential_are_refused_before_anything_is_cre
     recorder = load_strategy(f"{strategy_file(tmp_path / 'code', RECORDER)}:Recorder")
     settings = {"radii": [300.0], "api_key": "sk-ant-api03-0123456789abcdef"}
     with pytest.raises(
-        OptimizationError, match=r"its setting api_key looks like it holds a secret"
+        OptimizationError, match=r"its setting api_key looks like it holds an API key"
     ):
         optimize_problem(
             write_problem(),

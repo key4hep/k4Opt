@@ -178,6 +178,30 @@ def test_the_scan_leaves_ordinary_text_alone(text: str) -> None:
     assert not scan([Piece("code", "o", "x", text.encode(), (), ())])
 
 
+# each in two pieces: a test run with changes to this file publishes it, and its scan reads it
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("gldt-" + "aB3_" * 5, True),
+        ("glrt-t1_" + "aB3x" * 5 + ".01.abc", True),
+        ("sk-proj-" + "aB3_" * 10, True),
+        ("sk-ant-api03-" + "aB3-" * 10, True),
+        ("sk-" + "aB3x" * 12, True),
+        ("hf_" + "aBcD" * 9, True),
+        ("pypi-" + "AgEI" * 20, True),
+        ("zteos64:" + "MDAw" * 10, True),
+        ("eyJhbGciOiJFUzI1NiJ9." + "eyJzdWIiOiJqZG9lIn0." + "c2lnbmF0dXJl", True),
+        ("task-" + "a1" * 30, False),
+        ("disk-ant-" + "b" * 30, False),
+        ("pypi-publish", False),
+        ("glrt-short", False),
+        ("hf_layer_thickness_of_the_calorimeter", False),
+    ],
+)
+def test_the_scan_knows_the_tokens_of_services_by_how_they_start(text: str, found: bool) -> None:
+    assert bool(scan([Piece("code", "o", "x", text.encode(), (), ())])) is found
+
+
 def test_a_file_named_as_credentials_blocks() -> None:
     assert [f.what for f in scan([Piece("code", "o", ".netrc", b"", (), ())])] == [
         "a file of credentials, by its name"

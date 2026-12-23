@@ -81,13 +81,15 @@ type Unreachable = Callable[[Sequence[Path]], list[str]]
 class Copied:
     """The copy of what a study runs: the directory ``root`` its parts are in, the names of its
     ``workspace`` and ``python`` parts (``None``: not copied, used where it is), the workspace
-    it was taken from (``origin``), and how many files and bytes each part holds."""
+    it was taken from (``origin``), how many files and bytes each part holds, and the files of the
+    workspace that were ``left`` out as ones that hold credentials, by their names."""
 
     root: Path
     workspace: str | None
     python: str | None
     origin: Path | None
     counts: Mapping[str, tuple[int, int]]
+    left: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -862,12 +864,13 @@ def copied(
         )
     counts: dict[str, tuple[int, int]] = {}
     names: dict[str, str | None] = {"workspace": None, "python": None}
+    left: list[str] = []
     try:
         into.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     if takes_workspace:
-        files = _snapshot.workspace_files(workspace)
+        files = _snapshot.workspace_files(workspace, left)
         _seen_through(files, unreachable)
         part = _snapshot.make(
             "workspace",
@@ -887,7 +890,7 @@ def copied(
             progress=None if bar is None else bar("the Python packages"),
         )
         names["python"], counts["python"] = part.name, (part.files, part.size)
-    return Copied(into, names["workspace"], names["python"], workspace, counts)
+    return Copied(into, names["workspace"], names["python"], workspace, counts, tuple(left))
 
 
 def _seen_through(files: Mapping[str, Path], unreachable: Unreachable) -> None:
@@ -1130,6 +1133,10 @@ def described(
         if copy.workspace is not None and copy.origin is not None:
             said = style.dim(_counted(copy.counts.get("workspace")))
             lines.append(label("code") + f"{homed(str(copy.origin))}{said}, copied")
+            if copy.left:
+                shown = ", ".join(copy.left[:3])
+                more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
+                lines.append(blank + style.dim(f"without {shown}{more}: named like credentials"))
         lines.append(label("copies") + homed(str(copy.root)))
     for what, text, note in scheduler.described(profile.settings):
         lines.append(label(what) + homed(text) + (style.dim(f"  ({note})") if note else ""))

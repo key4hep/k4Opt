@@ -81,6 +81,22 @@ def test_a_workspace_is_copied_without_its_caches_environments_and_outputs(tmp_p
     assert _snapshot.changed(copy, _snapshot.workspace_files(root)) == 2
 
 
+@pytest.mark.parametrize("git", [False, True], ids=["walked", "git"])
+def test_a_file_named_like_credentials_is_left_out_and_said(tmp_path: Path, git: bool) -> None:
+    """The copy lies beside the output, which others may read, however private the workspace."""
+    root = workspace(tmp_path / "hub")
+    shutil.rmtree(root / ".git")
+    secret = [".env", ".netrc", "keys/id_rsa", "keys/server.pem"]
+    for name in [*secret, ".env.example"]:  # a template is meant to be shared
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text("x")
+    if git:
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    left: list[str] = []
+    assert list(_snapshot.workspace_files(root, left)) == [".env.example", *KEPT]
+    assert left == secret
+
+
 def test_in_a_checkout_what_git_ignores_is_left_out_and_an_untracked_file_taken(
     tmp_path: Path,
 ) -> None:
@@ -610,6 +626,11 @@ def test_what_was_settled_is_written_down_read_back_and_said_as_it_runs(tmp_path
         "  copies     /eos/runs/.k4opt/snapshots",
         "  job logs   /afs/h/.cache/k4opt/htcondor  (what HTCondor writes of each job)",
     ]
+    # what was left out of the copy is said below it, in one line
+    names = (".env", "a.pem", "b.pem", "c.pem", "d.pem")
+    for left, text in ((names[:1], ".env"), (names, ".env, a.pem, b.pem and 2 more")):
+        without = _placement.described(profile, 60, replace(copy, left=left)).splitlines()
+        assert f"             without {text}: named like credentials" in without
     resumed = _placement.described(profile, 60, None, reused=True)
     assert "as the study was started" in resumed and "code" not in resumed
 

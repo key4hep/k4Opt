@@ -33,9 +33,23 @@ _SECRETS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
     ("a private key", re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")),
     ("an AWS access key", re.compile(rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("a GitHub token", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{22,})\b")),
-    ("a GitLab token", re.compile(rb"\bglpat-[\w-]{20,}\b")),
+    (  # a person's, and those of deployments, runners, jobs, triggers and services
+        "a GitLab token",
+        re.compile(rb"\bgl(?:pat|dt|rt|cbt|ptt|ft|soat|agent|imt|oas)-[\w.-]{20,}"),
+    ),
     ("a Slack token", re.compile(rb"\bxox[abprs]-[\w-]{10,}\b")),
     ("a Google API key", re.compile(rb"\bAIza[\w-]{35}\b")),
+    (  # of a language model's service
+        "an API key",
+        re.compile(rb"\bsk-(?:(?:ant|proj|svcacct|admin)-[\w-]{20,}|[A-Za-z0-9]{40,}\b)"),
+    ),
+    ("a Hugging Face token", re.compile(rb"\bhf_[A-Za-z0-9]{30,}\b")),
+    ("a PyPI token", re.compile(rb"\bpypi-[\w-]{50,}")),
+    ("an EOS token", re.compile(rb"\bzteos64:[\w+/=-]{20,}")),
+    (  # what grids, HTCondor and single sign-on give
+        "a bearer token (JWT)",
+        re.compile(rb"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"),
+    ),
     (
         "a URL with a password",
         re.compile(rb"\b[a-z][a-z0-9+.-]{0,31}://[^/\s:@'\"${}]{1,256}:[^/\s@'\"${}]{1,256}@"),

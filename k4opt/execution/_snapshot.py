@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import k4opt
-from k4opt.credentials import of_the_account
+from k4opt.credentials import credentials_named, of_the_account
 from k4opt.execution.errors import RunError
 from k4opt.hashing import read_sha256
 from k4opt.jsonio import replace
@@ -75,24 +75,31 @@ class Part:
     hashes: Mapping[str, str]
 
 
-def workspace_files(root: Path) -> dict[str, Path]:
+def workspace_files(root: Path, left: list[str] | None = None) -> dict[str, Path]:
     """The files of the workspace ``root`` a snapshot takes, by path relative to it: never what
     k4opt wrote there (a study's or a candidate's directory, the copies in ``.k4opt``) nor a
     virtual environment, also where git does not ignore them, so that an output inside the
     workspace is not copied into the next copy of it; nor the account's own credentials
-    (:func:`~k4opt.credentials.of_the_account`), where a home directory is the workspace."""
+    (:func:`~k4opt.credentials.of_the_account`), where a home directory is the workspace; nor a
+    file whose name says it holds credentials (``.env``, ``server.pem``:
+    :func:`~k4opt.credentials.credentials_named`), each added to ``left``: the copy lies beside the
+    output, which others may read."""
     listed = _git_files(root)
     if listed is None:
         listed = _walked(root)
     else:
         none: dict[str, bool] = {}
         listed = [name for name in listed if not _generated(root, name, none)]
-    secret = of_the_account()
-    return {
-        name: root / name
-        for name in sorted(listed)
-        if not secret(root / name) and (root / name).is_file()
-    }
+    secret, found = of_the_account(), {}
+    for name in sorted(listed):
+        path = root / name
+        if secret(path) or not path.is_file():
+            continue
+        if not credentials_named(name):
+            found[name] = path
+        elif left is not None:
+            left.append(name)
+    return found
 
 
 def _generated(root: Path, name: str, none: dict[str, bool]) -> bool:
