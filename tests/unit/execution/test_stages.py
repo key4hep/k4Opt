@@ -1023,29 +1023,6 @@ def test_other_exceptions_of_the_evaluator_are_errors_not_verdicts(
     assert isinstance(info.value.__cause__, ZeroDivisionError)
 
 
-@pytest.mark.parametrize(
-    ("missing", "message"),
-    [
-        ("geometry", r"'simulation' stage needs inputs\['geometry'\]"),
-        ("workdir", r"'simulation' stage needs a workdir"),
-    ],
-)
-def test_the_simulation_stage_needs_a_geometry_and_a_workdir(
-    spec: ProblemSpec,
-    geometry: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    missing: str,
-    message: str,
-) -> None:
-    fake = simulation.install(monkeypatch)
-    inputs = {} if missing == "geometry" else {"geometry": geometry}
-    workdir = None if missing == "workdir" else tmp_path / "run"
-    with pytest.raises(EvaluationContractError, match=message):
-        evaluate_one(spec, {CELL: 6}, Reader(), inputs=inputs, workdir=workdir)
-    assert fake.calls == []
-
-
 def test_a_generation_file_problem_runs_generation_then_simulation_and_records_the_hash(
     file_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

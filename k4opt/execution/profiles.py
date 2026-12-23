@@ -74,12 +74,6 @@ whatever the recipe made of ``HOME``."""
 LOCAL = "local"
 """The profile that is always there: this machine."""
 
-CONDOR = "condor"
-"""The HTCondor profile that is there unless the file defines one of that name: what it does not
-say (the environment, where HTCondor writes, how long a job may run) is settled when it is used
-(:mod:`k4opt.execution._placement`). Each kind of batch system has such a profile
-(:attr:`~k4opt.execution.batch.Scheduler.profile`: ``slurm`` for Slurm)."""
-
 BUILT_IN = "built in"
 """Where a profile no file defines comes from, as a message says it."""
 
@@ -586,23 +580,6 @@ def duration(seconds: float) -> str:
     if seconds >= 60 and seconds % 60 == 0:
         return f"{int(seconds // 60)} min"
     return f"{seconds:g} s"
-
-
-def suggested_environment() -> str:
-    """The ``environment`` of a batch profile that would make this process's software again, as
-    far as its environment tells: the Key4hep stack that is set up and the virtual environment
-    that is active. A suggestion to check, never used as it is."""
-    lines = []
-    stack = os.environ.get("KEY4HEP_STACK")
-    lines.append(f"source {stack}" if stack else "source /cvmfs/.../key4hep/setup.sh")
-    venv = os.environ.get("VIRTUAL_ENV")
-    if venv:
-        lines.append(f"source {venv}/bin/activate")
-    listed = "\n".join(f"      - {line}" for line in lines)
-    return (
-        "its environment lists what sets up the software where a job runs, as you would in a "
-        f"new shell; for this shell's, as far as it tells:\n    environment:\n{listed}"
-    )
 
 
 def profile_named(on: str | None, path: str | os.PathLike[str] | None = None) -> Profile:

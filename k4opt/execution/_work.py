@@ -322,26 +322,12 @@ def _tree_observed(tree: Tree | None) -> Observations:
     return Observations() if tree is None else Observations(tree=tree.stats, hashes=tree.hashes)
 
 
-def changed_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
-    """The files the task's reads made that changed since: the reference of each, or for the
-    geometry its path below the task (``geometry/compact/ECalBarrel.xml``). A file whose stat
-    is another here than where it was made is unchanged if it holds the same bytes. Raises
-    :class:`OSError` if the filesystem cannot say: that is no change of any file."""
-    changed = []
-    if spec.tree is not None and seen.tree is not None:
-        tree = Tree(local(spec.tree, root), seen.tree, seen.hashes)
-        changed += [f"{GEOMETRY.label}/{name}" for name in tree.changed()]
-    for artifact in spec.watched:
-        made = Made(local_artifact(artifact, root), seen.made[artifact.ref])
-        if made.changed():
-            changed.append(artifact.ref)
-    return changed
-
-
 def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[str], list[str]]:
     """The files the task reads that are not there where it runs, and those that changed since
-    they were made, named as :func:`changed_reads` names them: one look at each file decides
-    which (:meth:`~k4opt.execution._files.Made.look`), so that a file which goes between two
+    they were made: the reference of each, or for the geometry its path below the task
+    (``geometry/compact/ECalBarrel.xml``). A file whose stat is another here than where it was
+    made is unchanged if it holds the same bytes. One look at each file decides which
+    (:meth:`~k4opt.execution._files.Made.look`), so that a file which goes between two
     looks is never taken for one that changed. Where a task runs is not always where its files
     were made (a job of a batch system, on a filesystem its machine shares): a file that machine
     does not see, yet or at all, says nothing about the file, and nothing about the candidate.
@@ -385,11 +371,6 @@ def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
     for name, path in given:
         once.setdefault(path, name)
     return [(name, path) for path, name in once.items()]
-
-
-def missing_reads(spec: TaskSpec, root: Path | None, seen: Observations) -> list[str]:
-    """The files the task reads that are not there where it runs (:func:`reads`)."""
-    return reads(spec, root, seen)[0]
 
 
 def _not_there(label: str, refs: Sequence[str]) -> InfrastructureLossError:

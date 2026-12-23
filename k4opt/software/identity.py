@@ -409,12 +409,6 @@ class Software:
         }
         return _sha256(json.dumps(parts, sort_keys=True, separators=(",", ":")).encode())
 
-    @property
-    def by_stat(self) -> tuple[Local, ...]:
-        """The local entries too large to identify by content: identified by each file's size and
-        mtime."""
-        return tuple(entry for entry in self.local if not entry.content)
-
     def differences(self, now: Software) -> list[str]:
         """What differs in ``now``, each said for a person; empty for the same software."""
         found = []

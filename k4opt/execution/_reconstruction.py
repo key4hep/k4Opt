@@ -141,7 +141,7 @@ def _run_reconstruction(
     context: StageContext, inputs: Mapping[str, Path], workdir: Path | None
 ) -> StageOutcome:
     stage = context.stages["reconstruction"]
-    assert workdir is not None  # checked by check_run_inputs
+    assert workdir is not None  # a stage that writes files has one
     files, directory = _job(context, stage)
     before = _listed(context, stage)
     read = {label: readable_identity(path) for label, path in before.items()}

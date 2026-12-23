@@ -150,7 +150,7 @@ def test_an_entry_too_large_to_read_is_identified_by_its_very_files(
     for path in lib.iterdir():
         os.utime(path, ns=(old, old))  # an install of long ago
     first = software(LD_LIBRARY_PATH=str(lib))
-    (entry,) = first.by_stat
+    (entry,) = first.local
     assert (entry.variable, entry.files, entry.content) == ("LD_LIBRARY_PATH", 3, False)
     assert software(LD_LIBRARY_PATH=str(lib)).id == first.id
     time.sleep(0.01)

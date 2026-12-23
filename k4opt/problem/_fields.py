@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from k4opt.fields import Fields, is_number, join, show
+from k4opt.fields import Fields, is_number, show
 from k4opt.problem.errors import ProblemConfigError
 
 _FIELDS = Fields(ProblemConfigError)
@@ -18,6 +18,5 @@ _number = _FIELDS.number
 _seconds = _FIELDS.seconds
 _integer = _FIELDS.integer
 _choice = _FIELDS.choice
-_join = join
 _show = show
 _is_number = is_number

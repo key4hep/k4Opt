@@ -420,7 +420,6 @@ def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         lambda uid: SimpleNamespace(pw_name="someone", pw_dir="/home/someone"),
     )
     monkeypatch.setattr(_placement, "HOMES", (str(shared / "afs" / "{initial}" / "{user}"),))
-    monkeypatch.setattr(_placement, "local_python", lambda: [local / "venv"])
     monkeypatch.setattr(_placement, "check_submitter", lambda python: None)  # no HTCondor here
     monkeypatch.setattr(_placement, "ensure_credentials", lambda afs: None)  # nor Kerberos
     monkeypatch.setattr(_placement, "kerberos", lambda: None)

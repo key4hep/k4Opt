@@ -17,7 +17,7 @@ import pytest
 from k4opt.execution import EvaluationSession, RunError, RunRequest
 from k4opt.execution._files import Tree
 from k4opt.execution._tasks import TaskSpec
-from k4opt.execution._work import asked, changed_reads
+from k4opt.execution._work import asked, reads
 from k4opt.hashing import stat_of
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
@@ -150,22 +150,23 @@ def test_files_another_machine_sees_with_other_stats_are_the_same_files_by_their
     assert simulation_spec.tree is not None and simulation_seen.hashes  # it reads the geometry
     assert yields_spec.watched  # and the evaluation, the simulation's output
     for spec, seen in ((simulation_spec, simulation_seen), (yields_spec, yields_seen)):
-        assert changed_reads(spec, tmp_path / "a", seen) == []
-        assert changed_reads(spec, copy_dir, seen) == []
+        assert reads(spec, tmp_path / "a", seen) == ([], [])
+        assert reads(spec, copy_dir, seen) == ([], [])
     # the stats alone would have called every file of the geometry changed there
     by_stat = dataclasses.replace(simulation_seen, hashes=None)
-    assert len(changed_reads(simulation_spec, copy_dir, by_stat)) == len(simulation_seen.tree)
+    _, changed = reads(simulation_spec, copy_dir, by_stat)
+    assert len(changed) == len(simulation_seen.tree)
     # and other bytes are still seen, whatever the stats
     name = sorted(simulation_seen.tree)[0]
     edited = copy_dir / simulation_spec.tree / name
     edited.write_bytes(edited.read_bytes() + b"<!-- edited -->")
-    assert changed_reads(simulation_spec, copy_dir, simulation_seen) == [f"geometry/{name}"]
+    assert reads(simulation_spec, copy_dir, simulation_seen) == ([], [f"geometry/{name}"])
     (copy_dir / simulation_spec.tree / "added.xml").write_text("<added/>")
     edited.unlink()
-    assert changed_reads(simulation_spec, copy_dir, simulation_seen) == [
-        f"geometry/{name}",
-        "geometry/added.xml",
-    ]
+    assert reads(simulation_spec, copy_dir, simulation_seen) == (
+        [f"geometry/{name}"],
+        ["geometry/added.xml"],
+    )
 
 
 def test_a_record_reads_back_without_any_optimizer(
