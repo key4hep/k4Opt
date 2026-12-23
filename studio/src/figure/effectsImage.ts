@@ -1,5 +1,6 @@
 // The panels of an objective as an image that stands alone: what the page says beside them is in it.
 
+import type { Support } from "../results/effects";
 import { GROUPS, type Group, type Kept } from "./draw";
 import {
   crossed,
@@ -11,7 +12,6 @@ import {
   paint,
   placesOf,
 } from "./effects";
-import type { Support } from "../results/effects";
 import { linesOf, NOTE } from "./figure";
 import { shadeAt, sharpnessOf, textsOf } from "./parallel";
 import { rowsOf } from "./parallelImage";
