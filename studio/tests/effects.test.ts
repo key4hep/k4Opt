@@ -20,7 +20,7 @@ import {
   pointOf,
   readingOf,
 } from "../src/figure/effects";
-import { keyOf } from "../src/figure/effectsImage";
+import { keyOf, rampEnds } from "../src/figure/effectsImage";
 import { explained, notesOf, reasonOf, statusOf } from "../src/figure/effectsText";
 import { fetchEffects } from "../src/publication";
 import { type Averages, averagesIn, type Effect, readEffects } from "../src/results/effects";
@@ -428,6 +428,61 @@ describe("a range of whole numbers", () => {
       return drawn(left, 900).starts;
     };
     expect(lines("x")).toBeGreaterThan(lines("n"));
+  });
+});
+
+describe("the surfaces of a model", () => {
+  /** How each surface of `matrix` is drawn: `[across, up]`, whether each goes on between its values. */
+  const smooth = (matrix: Matrix) =>
+    Object.fromEntries(
+      matrix.panels.flatMap(({ key, surface }) =>
+        surface ? [[key, [surface.across.isSmooth, surface.up.isSmooth]]] : [],
+      ),
+    );
+
+  it("have steps between names, listed values and whole numbers that are all there", () => {
+    const names = ["size", "layers", "material"];
+    const { matrix } = of(made(), names);
+    expect(smooth(matrix)).toEqual({
+      "size × layers": [true, true], // four of 31 numbers of layers
+      "size × material": [true, false],
+      "layers × material": [true, false],
+    });
+    const few = made();
+    const { optimization } = few.study;
+    optimization.parameters = { ...optimization.parameters, layers: { range: [10, 13] } };
+    for (const each of few.trials) each.candidate.layers = 10 + (each.number % 4);
+    for (const { one, two } of few.effects.studies[0].objectives) {
+      for (const each of one) if (each.parameter === "layers") each.grid = [10, 11, 12, 13];
+      for (const each of two)
+        each.parameters.forEach((name: string, i: number) => {
+          if (name === "layers") each.grids[i] = [10, 11, 12, 13];
+        });
+    }
+    expect(smooth(of(few, names).matrix)["size × layers"]).toEqual([true, false]);
+    expect(of(few, ["layers", "material"]).matrix.contours).toBeNull();
+  });
+
+  it("have none of that where every combination was measured", () => {
+    const { matrix } = of({ ...grid, effects: exact });
+    expect(Object.values(smooth(matrix))).toEqual([[false, false]]);
+    expect(matrix.contours).toBeNull();
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).lines).toBeNull();
+  });
+
+  it("have lines at round values, the same ones on all, and none at the very ends", () => {
+    const { matrix } = of(made());
+    const { levels = [], step } = matrix.contours ?? {};
+    expect(step).toBe(0.05);
+    expect(levels[0]).toBe(0.25); // the lowest average is 0.2
+    expect(levels.at(-1)).toBe(0.55);
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).lines).toBe("a line every 0.05");
+  });
+
+  it("have a key no more precise than its colors", () => {
+    expect(rampEnds({ low: -0.0005225, high: 0.6951 })).toEqual(["0", "0.7"]);
+    expect(rampEnds({ low: 0.2464, high: 0.6533 })).toEqual(["0.246", "0.653"]);
+    expect(rampEnds({ low: 0.5, high: 0.5 })).toEqual(["0.5", "0.5"]);
   });
 });
 

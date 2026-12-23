@@ -1,10 +1,12 @@
 // The panels of an objective as an image that stands alone: what the page says beside them is in it.
 
 import type { Support } from "../results/effects";
+import { number } from "../results/format";
 import { GROUPS, type Group, type Kept } from "./draw";
 import {
   crossed,
   dot,
+  hasLines,
   hatch,
   type Mark,
   type Matrix,
@@ -13,7 +15,7 @@ import {
   placesOf,
 } from "./effects";
 import { linesOf, NOTE } from "./figure";
-import { shadeAt, sharpnessOf, textsOf } from "./parallel";
+import { clean, shadeAt, sharpnessOf, textsOf } from "./parallel";
 import { rowsOf } from "./parallelImage";
 
 type Color = (name: string) => string;
@@ -25,6 +27,8 @@ export interface Key {
   weak: "surface" | "curve" | null;
   isBlank: boolean;
   isInvalid: boolean;
+  /** How far apart the lines on the surfaces are, in words; `null` where there are none. */
+  lines: string | null;
   /** What the colors are of: a surface, or else the trials; `null` where only curves are shown. */
   colors: "average" | "measured" | null;
   /** Whether every trial drawn is in those colors, which leaves the shapes to tell them apart. */
@@ -55,6 +59,10 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
     weak: has("w", [2]) ? "surface" : has("w", [1]) ? "curve" : null,
     isBlank: has("n", [2]),
     isInvalid: has("x", [1, 2]),
+    lines:
+      matrix.contours && at.boxes.some(({ panel }) => hasLines(panel))
+        ? `a line every ${number(matrix.contours.step, matrix.unit)}`
+        : null,
     colors:
       matrix.shades === null || at.boxes.every(({ panel }) => panel.across === panel.up)
         ? null
@@ -70,6 +78,13 @@ export const KEY = {
   blank: "no trials nearby",
   invalid: "invalid trials",
 };
+
+/** The ends of the scale of the colors, as precise as colors can be told apart. */
+export function rampEnds({ low, high }: { low: number; high: number }): string[] {
+  const step = high > low ? 10 ** Math.floor(Math.log10((high - low) / 50)) : 0;
+  const near = (value: number) => (step > 0 ? clean(Math.round(value / step) * step) || 0 : value);
+  return textsOf([near(low), near(high)]);
+}
 
 const ROW = 22;
 
@@ -116,7 +131,7 @@ export function imageOf(
   const { shades } = matrix;
   const { colors } = key;
   if (shades && colors) {
-    const [low = "", high = ""] = textsOf([shades.low, shades.high]);
+    const [low = "", high = ""] = rampEnds(shades);
     const before = wide(colors, 12) + 6;
     const from = before + wide(low, 12) + 6;
     entries.push({
@@ -136,6 +151,16 @@ export function imageOf(
       },
     });
   }
+  const { lines } = key;
+  if (lines)
+    entries.push({
+      width: 24 + wide(lines, 12),
+      draw: (x, y) => {
+        context.fillStyle = color("ramp-6");
+        context.fillRect(x, y - 0.5, 18, 1.25);
+        say(lines, x + 24, y);
+      },
+    });
   for (const { mark, called } of key.groups)
     entries.push({
       width: 14 + wide(called, 12),

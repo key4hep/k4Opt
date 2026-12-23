@@ -859,6 +859,11 @@ main.study[data-view="results"]:has(.matrix[data-many="true"]) {
   border: 0;
   border-top: 1.5px dashed var(--text);
 }
+.swatch[data-of="line"] {
+  height: 0;
+  border: 0;
+  border-top: 1.25px solid var(--ramp-6);
+}
 .swatch[data-state="invalid"] {
   background:
     linear-gradient(to top right, transparent 46%, var(--muted) 46% 54%, transparent 54%),

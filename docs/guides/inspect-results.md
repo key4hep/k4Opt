@@ -92,6 +92,11 @@ Lines that run together show that trials have values in common, not that one cau
 **Parameter effects.** This tab shows how one objective changes with one parameter (on the diagonal) or two
 (below it), averaged over the full ranges of the other parameters. Click a curve or a cell to read its value and
 the nearest trials. A study that varies one parameter has no such tab: the scatter plot shows its effect.
+
+Where a model predicts the averages, the colors change smoothly, and lines join equal values like the contours of
+a map: where they are close together, the objective changes fast. Enlarge a panel to read their values. Exact
+averages and parameters with listed values are drawn as boxes, as there is nothing between two settings.
+
 The label above the figure says how far to trust it:
 
 | Label | Meaning |

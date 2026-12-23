@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { contoursOf, type Side, type Surface, valuesAt } from "../src/figure/smooth";
+
+/** `count` cells beside each other, each with its value in the middle. */
+const side = (count: number, isSmooth = true): Side => ({
+  places: Array.from({ length: count }, (_, i) => (i + 0.5) / count),
+  cells: Array.from({ length: count }, (_, i) => [i / count, (i + 1) / count]),
+  isSmooth,
+});
+/** The surface of `value` in 16 × 16 cells, with a gap where `isGap`. */
+function surfaceOf(
+  value: (across: number, up: number) => number,
+  isGap: (across: number, up: number) => boolean = () => false,
+): Surface {
+  const [across, up] = [side(16), side(16)];
+  const values = across.places.flatMap((x) =>
+    up.places.map((y) => (isGap(x, y) ? null : value(x, y))),
+  );
+  return { across, up, values };
+}
+const at = (surface: Surface, across: number, up: number) => valuesAt(surface, [across], [up])[0];
+
+describe("a surface", () => {
+  it("has the values it was given, and a plane is a plane up to the edges", () => {
+    const plane = surfaceOf((x, y) => 3 * x - y);
+    plane.across.places.forEach((x, i) => {
+      expect(at(plane, x, plane.up.places[3] ?? 0)).toBeCloseTo(plane.values[16 * i + 3] ?? 0, 12);
+    });
+    for (const [x, y] of [
+      [0, 0],
+      [1, 1],
+      [0.37, 0.81],
+      [0.01, 0.99],
+    ] as const)
+      expect(at(plane, x, y)).toBeCloseTo(3 * x - y, 12);
+  });
+
+  it("is close to a smooth function between its values", () => {
+    const bump = (x: number, y: number) => Math.exp(-(((x - 0.4) / 0.2) ** 2) - (y - 0.5) ** 2);
+    const surface = surfaceOf(bump);
+    for (let i = 0; i <= 50; i += 1)
+      expect(Math.abs((at(surface, i / 50, 0.52) ?? 0) - bump(i / 50, 0.52))).toBeLessThan(0.01);
+  });
+
+  it("shows nothing in a gap, and beside it goes on as before", () => {
+    const surface = surfaceOf(
+      (x, y) => x + y,
+      (x, y) => x > 0.5 && y > 0.5,
+    );
+    expect(at(surface, 0.51, 0.51)).toBeNaN();
+    expect(at(surface, 0.51, 0.49)).toBeCloseTo(1, 3);
+    expect(at(surface, 0.99, 0.49)).toBeCloseTo(1.48, 3);
+  });
+
+  it("keeps one value for the whole of a name", () => {
+    const surface = { across: side(2), up: side(2, false), values: [0, 10, 1, 20] };
+    expect(at(surface, 0.25, 0.01)).toBe(0);
+    expect(at(surface, 0.25, 0.49)).toBe(0);
+    expect(at(surface, 0.25, 0.51)).toBe(10);
+    expect(at(surface, 0.5, 0.9)).toBeCloseTo(15, 12);
+    // nor does a gap of one name learn from another
+    const gap = { ...surface, values: [0, 10, 1, null] };
+    expect(at(gap, 0.49, 0.9)).toBeCloseTo(10, 12);
+    expect(at(gap, 0.51, 0.9)).toBeNaN();
+  });
+});
+
+describe("the lines of equal value", () => {
+  it("are where the value is, each in one piece from edge to edge", () => {
+    const found = contoursOf(
+      surfaceOf((x, y) => x + 0.5 * y),
+      [0.5, 0.9],
+    );
+    expect(found.map(({ level }) => level)).toEqual([0.5, 0.9]);
+    for (const { level, line } of found) {
+      for (const [x, y] of line) expect(x + 0.5 * y).toBeCloseTo(level, 9);
+      const ends = [line[0]?.[1] ?? 0.5, line.at(-1)?.[1] ?? 0.5].sort();
+      expect(ends).toEqual([0, 1]);
+    }
+  });
+
+  it("are closed around a peak", () => {
+    const [ring, ...others] = contoursOf(
+      surfaceOf((x, y) => -Math.hypot(x - 0.5, y - 0.5)),
+      [-0.3],
+    );
+    expect(others).toEqual([]);
+    expect(ring?.line[0]).toEqual(ring?.line.at(-1));
+    for (const [x, y] of ring?.line ?? []) expect(Math.hypot(x - 0.5, y - 0.5)).toBeCloseTo(0.3, 2);
+  });
+
+  it("do not cross at a saddle", () => {
+    const lines = contoursOf(
+      surfaceOf((x, y) => (x - 0.503) * (y - 0.503)),
+      [0],
+    );
+    expect(lines).toHaveLength(2);
+  });
+
+  it("end at a gap, and are nowhere the value is not", () => {
+    const surface = surfaceOf(
+      (x) => x,
+      (_, y) => y > 0.5,
+    );
+    const [line, ...others] = contoursOf(surface, [0.3]);
+    expect(others).toEqual([]);
+    for (const [, y] of line?.line ?? []) expect(y).toBeLessThanOrEqual(0.5);
+    expect(contoursOf(surface, [2])).toEqual([]);
+  });
+});

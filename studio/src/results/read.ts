@@ -22,6 +22,8 @@ export interface Parameter {
   unit: string | null;
   /** Whether its values are names to choose from, not numbers on a scale. */
   isCategorical: boolean;
+  /** Whether its values are whole numbers. */
+  isInteger: boolean;
   /** Whether this study searches it, a study of a level below tunes it for each trial, or it has
    * one value for every trial (`held`). */
   role: "searched" | "tuned" | "fixed";
@@ -243,6 +245,7 @@ export function readResults(data: unknown): Results {
         title: optional(held.title, `${at}'s title`, text),
         unit: optional(held.unit, `${at}'s unit`, text),
         isCategorical: held.type === "categorical",
+        isInteger: held.type === "integer",
       };
     },
   );
@@ -292,7 +295,7 @@ export function readResults(data: unknown): Results {
       path: list(scope.path ?? [], "scope.path").map((n) => finite(n, "scope.path")),
       isNested: level < levels.length - 1,
     },
-    parameters: declared.map(({ name, unit, isCategorical }) => {
+    parameters: declared.map(({ name, unit, isCategorical, isInteger }) => {
       const held = optional(own(fixed, name), `the fixed value of ${name}`, scalar);
       const domain = domains
         .slice(level)
@@ -303,6 +306,7 @@ export function readResults(data: unknown): Results {
         called: calledParameters.get(name) ?? name,
         unit,
         isCategorical,
+        isInteger,
         // as the record says, never from the values of the trials, which may agree by chance
         role: searched.includes(name) ? "searched" : held === null ? "tuned" : "fixed",
         domain: held === null ? domainOf(domain, unit, `the domain of ${name}`) : null,

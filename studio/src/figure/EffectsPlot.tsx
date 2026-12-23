@@ -31,11 +31,11 @@ import {
   xOf,
   yOf,
 } from "./effects";
-import { imageOf, KEY, keyOf } from "./effectsImage";
+import { imageOf, KEY, keyOf, rampEnds } from "./effectsImage";
 import { pageColors, type Theme } from "./figure";
 import { Facts, prepared, save } from "./ParallelPlot";
 import type { PlotActions } from "./Plot";
-import { shadeAt, textsOf } from "./parallel";
+import { shadeAt } from "./parallel";
 
 interface Props {
   results: Results;
@@ -380,7 +380,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
   const key = keyOf(matrix, at, kept);
   const { shades } = matrix;
   const color = pageColors();
-  const [low, high] = shades ? textsOf([shades.low, shades.high]) : [];
+  const [low, high] = shades ? rampEnds(shades) : [];
   const steps = [0, 0.2, 0.4, 0.6, 0.8, 1].map((place) => shadeAt(place, color)).join(", ");
   const entry = (called: string, mark: ReactNode) => (
     <li key={called}>
@@ -403,6 +403,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
           <small>{high}</small>
         </li>
       )}
+      {key.lines && entry(key.lines, <i className="swatch" data-of="line" />)}
       {key.groups
         .filter(({ group }) => group === "none")
         .map(({ called, mark: { trial } }) => {
