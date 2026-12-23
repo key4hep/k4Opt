@@ -22,7 +22,7 @@ from k4opt.optimization._scope import StudyScope
 from k4opt.problem import parse_problem
 from tests.support.evaluators import TRADE_OFF, trade_off
 from tests.support.studies import optimize_problem, split, study_of, write_study
-from tests.unit.optimization.conftest import RADIUS, ledger, left_running, problem_document
+from tests.unit.optimization.conftest import OUTCOME, RADIUS, ledger, left_running, problem_document
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -246,10 +246,10 @@ from k4opt.optimization import load_results
 argv = ["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "2",
         "--output", {str(output)!r}]
 assert main(argv) == 0
-assert main(["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "4",
+assert main(["optimize", {str(study)!r}, "--evaluator", {given!r}, "--trials", "12",
              "--resume", "--output", {str(output)!r}]) == 0
 study = load_results({str(output)!r})
-assert [t.outcome for t in study.trials] == ["feasible", "infeasible", "invalid", "failed"]
+assert [t.outcome for t in study.trials] == {list(OUTCOME.values())!r}
 assert study.exhausted
 for action in (["show"], ["trial", "1"], ["export", "--format", "csv"]):
     assert main(["study", action[0], {str(output)!r}, *action[1:]]) == 0
@@ -257,7 +257,7 @@ assert not [m for m, held in sys.modules.items() if m.startswith("optuna") and h
 """
     run = _python(code, tmp_path)
     assert run.returncode == 0, run.stderr
-    assert "strategy:   grid of 4 points, exhausted" in run.stdout
+    assert "strategy:   grid of 12 points, exhausted" in run.stdout
 
 
 def test_a_grid_changed_after_the_study_began_neither_reads_back_nor_resumes(

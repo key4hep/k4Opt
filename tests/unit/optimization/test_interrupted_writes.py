@@ -61,7 +61,7 @@ PROBLEMS: dict[str, tuple[Callable[[Callable[..., Path]], Path], str]] = {
 }
 GRIDS = {
     "graded": {RADIUS: [500.0, 300.0, 200.0, 150.0, 450.0, 350.0, 100.0, 600.0]},
-    "rejecting": {RADIUS: [150, 250]},  # categorical: 250 is rejected
+    "rejecting": {RADIUS: [150, 250, *range(300, 600, 50)]},  # categorical: 250 is rejected
 }
 
 
@@ -125,7 +125,7 @@ def _study(problem: Path, output: Path, kind: str, name: str, strategy: str, **k
             kwargs |= {"strategy": "grid", "grid": GRIDS[name]}
         else:
             pytest.importorskip("optuna")
-            kwargs["seed"] = 2
+            kwargs["seed"] = 3
     # a resume goes to as many more trials than the study has, those left without a result too
     total = {"more": TRIALS} if kwargs.get("resume") else {"trials": TRIALS}
     return optimize_problem(problem, _evaluators(kind), output, **total, **kwargs)

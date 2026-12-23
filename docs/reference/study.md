@@ -33,7 +33,7 @@ Every parameter of the problem is searched, held in `fixed`, or takes the proble
 | `objectives` | yes | One or more [objectives](#objectives). Several give a Pareto front. |
 | `constraints` | no | [Limits](#constraints) a feasible candidate must satisfy. |
 | `strategy` | no | What proposes candidates ([below](#strategy)). Default: Optuna. |
-| `trials` | for Optuna and custom strategies | How many trials a run goes to. `--trials` overrides it. A grid runs every point by default. |
+| `trials` | for Optuna and custom strategies | How many trials a run goes to. `--trials` overrides it. A grid runs every point by default. Optuna stops earlier once it has tried every combination of finite domains. |
 | `inner` | no | A [nested level](#nested-levels). |
 
 ### Search domains
@@ -41,7 +41,7 @@ Every parameter of the problem is searched, held in `fixed`, or takes the proble
 | Domain | For | Meaning |
 | --- | --- | --- |
 | `{range: [low, high]}` | continuous, integer | Every value from `low` to `high`, both included. |
-| `{values: [a, b, ...]}` | any | These values only. |
+| `{values: [a, b, ...]}` | any | These values only. Optuna searches numbers in order, so give a number with a few steps to a continuous or integer parameter, not a categorical one. |
 | `{}` | categorical | All choices. |
 
 A grid needs finite domains: give a continuous parameter `values`, not a `range`. Domains are

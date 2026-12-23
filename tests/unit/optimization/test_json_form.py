@@ -161,7 +161,7 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "an unknown status": (lambda d: _valid(d).update(status="done"), "not a status"),
     "trials out of order": (lambda d: d["trials"].reverse(), "after trial"),
     "a missing trial key": (lambda d: _valid(d).pop("outcome"), "lacks"),
-    "another outcome": (lambda d: _valid(d).update(outcome="infeasible"), "its status gives"),
+    "another outcome": (lambda d: _valid(d).update(outcome="invalid"), "its status gives"),
     "a valid trial without a record": (lambda d: _valid(d).update(record=None), "without a record"),
     "a record of another form": (
         lambda d: _valid(d)["record"].update(sha256="abc"),

@@ -21,7 +21,7 @@ from optuna.distributions import (
 
 from k4opt.optimization import OptimizationError, parse_study
 from k4opt.optimization._grid import level_values
-from k4opt.optimization._optuna import search_space
+from k4opt.optimization._optuna import TPE, search_space
 from k4opt.optimization._scope import StudyScope, limit_names
 from k4opt.optimization._trials import constraint_values, objective_values
 from k4opt.problem import parse_problem
@@ -82,11 +82,11 @@ def test_each_parameter_is_searched_as_declared(
 @pytest.mark.parametrize(
     ("kind", "choices", "distribution"),
     [
-        ("continuous", [100, 250.5], CategoricalDistribution([100.0, 250.5])),
-        ("integer", [3, 1], CategoricalDistribution([3, 1])),
+        ("continuous", [100, 250.5, 90], IntDistribution(0, 2)),
+        ("integer", [3, 1], IntDistribution(0, 1)),
     ],
 )
-def test_a_number_searched_through_a_set_of_values_takes_one_of_them(
+def test_a_number_searched_through_a_set_of_values_is_sampled_by_its_place_among_them(
     kind: str, choices: list[Any], distribution: Any
 ) -> None:
     # the parameter stays continuous (or integer) in the problem; the study searches a set
@@ -246,6 +246,10 @@ def test_whole_numbers_no_double_tells_apart_stay_two_values(tmp_path: Path) -> 
     )
     assert float(big) == float(big + 1)  # what a float would have made of them
     assert grid_values(StudyScope.of(study))["size"] == [big, big + 1]
-    distribution = search_space(study.problem, study.domains(0))["size"]
-    assert isinstance(distribution, CategoricalDistribution)
-    assert [(type(c), c) for c in distribution.choices] == [(int, big), (int, big + 1)]
+    strategy = TPE(StudyScope.of(study), {"sampler": {"seed": 1}})
+    proposed = []
+    for number in range(2):
+        proposal = strategy.propose(number)
+        strategy.proposed(number, proposal)
+        proposed.append(proposal.values["size"])
+    assert sorted((type(value), value) for value in proposed) == [(int, big), (int, big + 1)]

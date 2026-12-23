@@ -24,8 +24,9 @@ their status is recorded but does not decide the candidate's.
 | `error` | The trial stopped the study: a changed input file, an evaluator breaking its contract, a strategy failure. |
 | `running` | Under way, or without a result yet: left by a stopped session, `--resume` evaluates it again. |
 
-Invalid and failed trials never get invented values (0, infinity). Optuna treats them as
-failures and ignores them.
+A trial that is not `valid` never gets invented values (0, infinity). Optuna is told that an
+`invalid`, `failed`, `rejected` or `unscored` candidate is worse than any with a result, so it looks
+elsewhere.
 
 A new study stops when its first five trials all failed: the cause is then most likely in the
 problem or the setup, and the other trials would fail too. `k4opt study trial <output> 0` shows why
