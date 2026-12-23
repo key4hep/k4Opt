@@ -10,7 +10,7 @@ import os
 import socket
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -483,6 +483,44 @@ def test_a_cancelled_candidate_leaves_no_job_and_no_process(
     pids = [pid for run in runs for pid in (run["pid"], *run.get("payloads", []))]
     assert pids and stack.eventually(lambda: not any(stack.alive(pid) for pid in pids))
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+
+
+def test_candidates_interrupted_together_are_given_up_in_one_removal(
+    tmp_path: Path,
+    problem: Path,
+    jobs: FakeJobs,
+    sessions: list[EvaluationSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a batch system is slow to answer: asked for each candidate, Ctrl-C would take minutes
+    stack.install(monkeypatch, **{"gamma": {"sleep": 600}, "pion": {"sleep": 600}})
+    probe(monkeypatch)
+    session = on_batch(problem, jobs, sessions, capacity=3)
+    requests = [
+        RunRequest({RADIUS: radius}, tmp_path / name, statistics(session.spec))
+        for name, radius in (("a", 450.0), ("b", 500.0), ("c", 550.0))
+    ]
+    removals: list[int] = []
+
+    def remove(ids: Collection[str]) -> None:
+        removals.append(len(ids))
+        FakeJobs.remove(jobs, ids)
+
+    monkeypatch.setattr(jobs, "remove", remove)
+
+    def interrupt(now: Activity) -> None:
+        running = lambda: sum(j.state is JobState.RUNNING for j in jobs.all()) == 3  # noqa: E731
+        if now.candidates == 3 and now.busy == 3 and stack.eventually(running):
+            raise KeyboardInterrupt
+
+    with session.owned(None, OWNER):
+        with (
+            pytest.raises(KeyboardInterrupt),
+            session.evaluate_each(requests, activity=interrupt) as evaluations,
+        ):
+            list(evaluations)
+        assert removals == [3]
+        assert not jobs.live()
 
 
 class Stale:
