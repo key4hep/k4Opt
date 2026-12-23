@@ -38,6 +38,13 @@ def refused(entry: Path, root: Path) -> str:
     return str(caught.value)
 
 
+def test_a_control_character_is_an_error_of_the_file_that_holds_it(root: Path) -> None:
+    write(root, "b.yaml", 'title: "a\x01b"\n')  # as pasted from a terminal
+    entry = write(root, "a.yaml", "x: !include b.yaml\n")
+    message = refused(entry, root)
+    assert "b.yaml: invalid YAML" in message and "#x0001" in message
+
+
 # --- what it composes ----------------------------------------------------------------------------
 
 

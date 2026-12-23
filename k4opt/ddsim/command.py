@@ -74,6 +74,7 @@ _REFUSED = {
     "dumpParameter": "ddsim prints its configuration and exits without simulating",
     "dumpSteeringFile": "ddsim prints a steering file and exits without simulating",
     "gdb": "it runs ddsim under a debugger",
+    "physicsList": "it is deprecated, and overrides physics.list; write physics.list",
 }
 # Geant4 UI commands (in the ui.commands* options) that read a file k4opt cannot identify (a
 # macro) or run a program: refused as the steering file is

@@ -253,8 +253,8 @@ class _Composer:
             except OSError as exc:
                 raise CompositionError(f"{name}: cannot read: {exc}") from exc
             try:
-                loader = _ComposingLoader(text)
-            except yaml.YAMLError as exc:  # a character YAML does not allow
+                loader = _ComposingLoader(text)  # refuses a control character
+            except yaml.YAMLError as exc:
                 raise CompositionError(f"{name}: invalid YAML: {exc}") from exc
             try:
                 data = loader.get_single_data()
