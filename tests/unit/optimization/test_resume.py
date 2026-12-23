@@ -70,8 +70,9 @@ def test_a_resumed_study_continues_with_new_proposals_and_keeps_its_trials(
     assert {p.name: tree_digest(p) for p in output.glob("trial-*") if p.name in before} == before
     # the resumed session does not replay the first one's proposals
     assert resumed.trials[3].candidate != first.trials[0].candidate
-    seeds = [entry.proposal["seed"] for entry in ledger(output).entries]
-    assert seeds[0] == seeds[1] == seeds[2] != seeds[3] == seeds[4]
+    # and proposes what the study would have if it had not stopped
+    whole = run(problem, tmp_path / "whole", 5, seed=11)
+    assert [t.candidate for t in resumed.trials] == [t.candidate for t in whole.trials]
     assert resumed.id == first.id and resumed.name == first.name
     # the same study, started again by itself, is another one
     assert run(problem, tmp_path / "again", 1, seed=11).id != first.id
@@ -808,10 +809,6 @@ def _edit_study(output: Path, change: Callable[[dict[str, Any]], None]) -> None:
             lambda d: d["strategy"]["sampler"].update(seed="7"),
             "the recorded sampler seed '7' is no seed",
         ),
-        (
-            lambda d: d["strategy"]["distributions"][RADIUS]["attributes"].update(low=50.0),
-            "its recorded distributions is",
-        ),
         (lambda d: d["strategy"].update(name="annealing"), "records no strategy k4opt runs"),
         # a seed of its own, which the sampler would take: only the ledger tells
         (
@@ -1305,14 +1302,14 @@ def test_a_study_whose_parameter_sets_the_geometry_and_a_stage_resumes_configure
 
 
 def rejecting(write_problem: Callable[..., Path], diagnostic: str | None = None) -> Path:
-    """A problem whose radius is 150 or 250, and whose evaluator rejects 250; with a
+    """A problem whose radius has eight values, and whose evaluator rejects 250; with a
     ``diagnostic``, also a ``test.candidate_check`` of that name, which no objective reads."""
     check = {"name": "test.candidate_check", "version": "1"}
     return write_problem(
         parameter={
             "targets": {"geometry": "Study_radius"},
             "type": "categorical",
-            "choices": [150, 250],
+            "choices": [150, 250, *range(300, 600, 50)],
         },
         evaluators=[check | {"settings": {"reject": 250}}]
         + ([check | {"as": diagnostic}] if diagnostic else []),
@@ -1326,13 +1323,13 @@ def test_a_resumed_study_keeps_its_rejected_trials_rejected(
     from tests.support.evaluators import candidate_check
 
     problem, output = rejecting(write_problem), tmp_path / "s"
-    first = run(problem, output, 6, seed=2, evaluators=[candidate_check()])
+    first = run(problem, output, 3, seed=3, evaluators=[candidate_check()])
     before = {t.number: t.status for t in first.trials}
     assert "rejected" in before.values() and "valid" in before.values()
-    resumed = run(problem, output, 3, resume=True, evaluators=[candidate_check()])
+    resumed = run(problem, output, 1, resume=True, evaluators=[candidate_check()])
     after = {t.number: t.status for t in resumed.trials}
     assert {n: after[n] for n in before} == before  # as they were, each read back strictly
-    assert len(after) == 9
+    assert len(after) == 4
     rejected = [t for t in resumed.trials if t.status == "rejected"]
     assert all(t.record is None and t.assessment is None for t in rejected)
     assert not set(resumed.pareto) & {t.number for t in rejected}

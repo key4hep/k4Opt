@@ -19,7 +19,7 @@ import yaml
 
 from k4opt.optimization import OptimizationError, StudyResults, load_results
 from k4opt.optimization._ledger import LEDGER_NAME
-from k4opt.optimization._strategy import node_seed, session_seed
+from k4opt.optimization._strategy import node_seed, trial_seed
 from tests.support import simulation, stack
 from tests.support.evaluators import candidate_check, cell_count, trade_off
 from tests.support.studies import optimize_problem
@@ -179,7 +179,7 @@ def test_a_grid_above_optuna_seeds_each_inner_study_from_its_level_and_path(
         inner = trial.inner
         assert inner is not None and len(inner.trials) == 2
         sampler = inner.document["strategy"]["sampler"]
-        assert sampler["seed"] == node_seed(5, (trial.number,)) == session_seed(5, trial.number)
+        assert sampler["seed"] == node_seed(5, (trial.number,)) == trial_seed(5, trial.number)
         seeds.append(sampler["seed"])
     assert len(set(seeds)) == 2  # siblings draw other random numbers
 
@@ -223,7 +223,7 @@ def test_an_inherited_strategy_seeds_its_studies_as_ever(
     for trial in study.trials:
         assert trial.inner is not None
         # the parent's seed and the trial's number, as nested studies were always seeded
-        assert trial.inner.document["strategy"]["sampler"]["seed"] == session_seed(1, trial.number)
+        assert trial.inner.document["strategy"]["sampler"]["seed"] == trial_seed(1, trial.number)
 
 
 def test_a_level_that_states_a_seeded_strategy_without_a_seed_draws_its_own(
@@ -421,31 +421,9 @@ def test_a_record_of_a_child_strategy_its_level_does_not_give_is_refused_when_re
     study = run(problem, output, 1, strategy="grid", grid={RADIUS: [200.0]})
     data = json.loads(study.to_json())
     assert StudyResults.from_dict(data).to_dict() == study.to_dict()  # its JSON form whole
-    for change, message in (
-        (lambda s: s["sampler"].update(seed=1), "is not its level's"),
-        (
-            lambda s: s["distributions"]["x"]["attributes"].update(high=100.0),
-            "not the study's search domains",
-        ),
-    ):
-        broken = json.loads(json.dumps(data))
-        change(broken["trials"][0]["inner"]["study"]["strategy"])
-        with pytest.raises(OptimizationError, match=message):
-            StudyResults.from_dict(broken)
-
-
-def test_optunas_distributions_are_recomputed_without_optuna_as_optuna_records_them(
-    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pytest.importorskip("optuna")
-    from k4opt.optimization._strategy import distributions
-
-    simulation.install(monkeypatch)
-    output = tmp_path / "s"
-    study = run(nested, output, 1, seed=1)
-    assert study.trials[0].inner is not None
-    for read in (study, study.trials[0].inner):
-        assert read.document["strategy"]["distributions"] == distributions(read.scope)
+    data["trials"][0]["inner"]["study"]["strategy"]["sampler"]["seed"] = 1
+    with pytest.raises(OptimizationError, match="is not its level's"):
+        StudyResults.from_dict(data)
 
 
 def test_a_tree_of_strategies_is_read_explained_and_exported_without_optuna_or_its_code(

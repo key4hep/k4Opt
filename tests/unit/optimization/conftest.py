@@ -168,12 +168,16 @@ def combined_problem(write_problem: Callable[..., Path]) -> Path:
 
 TRADE = {"name": "test.trade_off", "version": "1"}
 # what each radius gives, with invalid_below 200, failed_below 150 and the limit a <= 400
-OUTCOME = {300: "feasible", 500: "infeasible", 170: "invalid", 120: "failed"}
+_ENDS = ("feasible", "infeasible", "invalid", "failed")
+OUTCOME = {
+    radius: _ENDS[n % 4]
+    for n, radius in enumerate([300, 500, 170, 120, 350, 420, 160, 110, 380, 550, 180, 130])
+}
 
 
 @pytest.fixture
 def mixed_problem(write_problem: Callable[..., Path]) -> Path:
-    """A problem whose trials end every way a record can, some of them with equal values."""
+    """A problem whose trials end every way a record can."""
     return write_problem(
         parameter={
             "targets": {"geometry": "Study_radius"},

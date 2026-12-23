@@ -2,25 +2,31 @@
 
 Optuna keeps nothing on disk: its study is made in memory at the first proposal of a session of
 a study of k4opt (:class:`TPE`), with every trial the study's ledger holds, which it was told as
-the study opened, in number order, as Optuna would have held them (COMPLETE with their objective
-values and constraint values, FAIL, or RUNNING for one still under way), so that its trials and
-the study's have the same numbers; then the sampler is seeded for the session
-(:func:`session_seed`). TPE learns from the trials alone, so a session
-proposes what one that kept Optuna's study on disk would have proposed, and a session stopped
-anywhere loses nothing of it. ``study.json`` records the sampler, its seed and the distributions
-(:func:`config`); a resume needs the same, and the same version of Optuna.
+the study opened, in number order. TPE learns from the trials alone, and its sampler is seeded
+anew for each proposal, from the study's seed and the trial's number
+(:func:`~k4opt.optimization._strategy.trial_seed`), so a session proposes what one that never
+stopped would have proposed, and a session stopped anywhere loses nothing of it. ``study.json``
+records the sampler and its seed (:func:`config`); a resume needs the same, and the same version of
+Optuna.
 
 Each parameter becomes one distribution (:func:`search_space`): continuous uniformly in its
-range, integer every integer in it, one searched in values (categorical or not) one of them. A
-trial is told its objective values and the normalized margin of each limit as its constraint
-value; one without values (invalid, failed, rejected, ...) is FAIL, which TPE ignores.
+range, integer every integer in it, a number searched in values one step of those values in order,
+a categorical one of its choices.
+
+A trial is told its objective values and the normalized margin of each limit as its constraint
+value (:func:`_told`). A candidate that gave no values (invalid, failed, rejected, unscored) is
+told as one that violates a limit by more than any other can: TPE ignores a trial that is FAIL,
+and would propose from the same region again. No candidate is proposed twice: it would be the same
+simulation and the same result.
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
-from collections.abc import Iterator, Mapping
+import math
+import random
+import sys
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import optuna
@@ -29,22 +35,24 @@ from optuna.distributions import (
     CategoricalDistribution,
     FloatDistribution,
     IntDistribution,
-    distribution_to_json,
 )
 from optuna.trial import Trial, TrialState, create_trial
 
+from k4opt.evaluation import Scalar
 from k4opt.frozen import same_json
-from k4opt.optimization._proposal import Answer, Feedback, Proposal
+from k4opt.optimization._proposal import EXHAUSTED, Answer, Feedback, Proposal
 from k4opt.optimization._scope import StudyScope
-from k4opt.optimization._strategy import session_seed
+from k4opt.optimization._strategy import trial_seed
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import Domain, ProblemSpec
 
 NAME = "optuna"
-STARTUP_TRIALS = 10  # random proposals until this many trials are COMPLETE
+STARTUP_TRIALS = 10  # random proposals until this many trials ended, one of them with values
 CONSTANT_LIAR = True  # trials still running count as bad ones, so trials at once spread out
-SEEDING = "per session, from the seed and the number of trials"
+SEEDING = "per trial, from the seed and the trial's number"
 
+_ATTEMPTS = 20  # how often TPE is asked for a candidate that is new before one is drawn
+_NO_VALUES = ("invalid", "failed", "rejected", "unscored")  # what is wrong with a candidate
 _EXACT_INTEGERS = 2**53  # TPE samples integers through floats, exact up to here
 
 
@@ -65,9 +73,9 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
 
     A parameter searched in a range is sampled uniformly in it, with no log scale and no step;
     the ends of a continuous range must be floats exactly, and so must its width; an integer range
-    must stay within 2**53, below which the sampler's floats hold every integer. A parameter
-    searched in values (categorical, or a finite set of numbers) takes one of them, as the study
-    gives them: a whole number stays the integer it is, which no float rounds into its neighbor.
+    must stay within 2**53, below which the sampler's floats hold every integer. A number
+    searched in values is sampled by its place among them in order (:func:`_ordered`), so that TPE
+    knows which are neighbors; a categorical one takes one of its values, which have no order.
     """
     space: dict[str, BaseDistribution] = {}
     for parameter in spec.parameters:
@@ -76,7 +84,10 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
         if domain is None:
             continue
         if domain.values is not None:
-            space[name] = CategoricalDistribution(list(domain.values))
+            if parameter.kind == "categorical":
+                space[name] = CategoricalDistribution(list(domain.values))
+            else:
+                space[name] = IntDistribution(0, len(domain.values) - 1)
             continue
         assert domain.range is not None
         low, high = domain.range
@@ -92,6 +103,18 @@ def search_space(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, 
             raise OptimizationError(f"{name}: the range [{low}, {high}] is too wide to sample")
         space[name] = FloatDistribution(lower, upper)
     return space
+
+
+def _ordered(spec: ProblemSpec, domains: Mapping[str, Domain]) -> dict[str, list[Scalar]]:
+    """The values of each number searched in values, in order, as the study gives them: a whole
+    number stays the integer it is, which no float rounds into its neighbor."""
+    return {
+        parameter.name: sorted(domain.values)
+        for parameter in spec.parameters
+        if parameter.kind != "categorical"
+        and (domain := domains.get(parameter.name)) is not None
+        and domain.values is not None
+    }
 
 
 def version() -> str:
@@ -110,18 +133,9 @@ def sampler() -> dict[str, Any]:
     }
 
 
-def config(scope: StudyScope, seed: int) -> dict[str, Any]:
-    """What ``study.json`` records of the sampler of the study of ``scope``, seeded with
-    ``seed``."""
-    return {
-        "name": NAME,
-        "version": version(),
-        "sampler": {**sampler(), "seed": seed},
-        "distributions": {
-            key: json.loads(distribution_to_json(distribution))
-            for key, distribution in search_space(scope.spec, scope.domains).items()
-        },
-    }
+def config(seed: int) -> dict[str, Any]:
+    """What ``study.json`` records of the sampler of a study seeded with ``seed``."""
+    return {"name": NAME, "version": version(), "sampler": {**sampler(), "seed": seed}}
 
 
 def _seed(recorded: Mapping[str, Any]) -> int:
@@ -131,11 +145,11 @@ def _seed(recorded: Mapping[str, Any]) -> int:
     return seed
 
 
-def differences(recorded: Mapping[str, Any], scope: StudyScope) -> list[str]:
-    """Why the recorded sampler is not the one this k4opt would run the study of ``scope`` with,
-    each said for a person; none if it is."""
+def differences(recorded: Mapping[str, Any]) -> list[str]:
+    """Why the recorded sampler is not the one this k4opt would run the study with, each said for
+    a person; none if it is."""
     try:
-        expected = config(scope, _seed(recorded))
+        expected = config(_seed(recorded))
     except OptimizationError as exc:
         return [str(exc)]
     found = [
@@ -162,100 +176,155 @@ def _quiet() -> Iterator[None]:
         optuna.logging.set_verbosity(level)
 
 
+def _told(feedback: Feedback) -> tuple[TrialState, list[float] | None, dict[str, float]]:
+    """How a trial that ended is told to Optuna: its state, objective values and constraint
+    values, above zero for a limit that is violated."""
+    if feedback.status == "valid":
+        assert feedback.values is not None
+        return TrialState.COMPLETE, list(feedback.values), dict(feedback.constraints)
+    if feedback.status in _NO_VALUES:  # worse than any candidate that has values
+        return TrialState.PRUNED, None, {"no values": math.inf}
+    return TrialState.FAIL, None, {}  # nothing about the candidate: TPE ignores it
+
+
+class _Points:
+    """The candidates of a study whose every parameter has a finite number of values, and which of
+    them were proposed; of another study, whose candidates never repeat, nothing."""
+
+    def __init__(self, space: Mapping[str, BaseDistribution]) -> None:
+        self._values: dict[str, Sequence[Any]] = {}
+        for name, each in space.items():
+            if isinstance(each, CategoricalDistribution):
+                self._values[name] = each.choices
+            elif isinstance(each, IntDistribution):
+                self._values[name] = range(each.low, each.high + 1)
+        self._finite = len(self._values) == len(space)
+        self._number = math.prod(len(values) for values in self._values.values())
+        self._proposed: set[tuple[Any, ...]] = set()
+
+    def _point(self, params: Mapping[str, Any]) -> tuple[Any, ...]:
+        return tuple(params[name] for name in self._values)
+
+    @property
+    def exhausted(self) -> bool:
+        return self._finite and len(self._proposed) == self._number
+
+    def add(self, params: Mapping[str, Any]) -> None:
+        if self._finite:
+            self._proposed.add(self._point(params))
+
+    def __contains__(self, params: Mapping[str, Any]) -> bool:
+        return self._finite and self._point(params) in self._proposed
+
+    def new(self, seed: int) -> dict[str, Any]:
+        """One that was not proposed yet, drawn with ``seed``; there must be one."""
+        draw = random.Random(seed)
+        while True:
+            params = {name: draw.choice(values) for name, values in self._values.items()}
+            if params not in self:
+                return params
+
+
 class TPE:
     """Optuna's TPE sampler for one study, in an Optuna study in memory. What it is told before
     its first proposal of the session (the study's trials so far, as the study opens) is
     collected; that proposal makes the Optuna study of them, in number order, each as Optuna holds
-    a trial that ended so, or as a RUNNING trial for one still under way, and seeds the sampler
-    for the session from the trials so far."""
+    a trial that ended so, or as a RUNNING trial for one still under way."""
 
     def __init__(self, scope: StudyScope, recorded: Mapping[str, Any]) -> None:
         self._space = search_space(scope.spec, scope.domains)
+        self._ordered = _ordered(scope.spec, scope.domains)
+        self._places = {
+            name: {value: place for place, value in enumerate(values)}
+            for name, values in self._ordered.items()
+        }
         self._directions = cast(list[Literal["minimize", "maximize"]], scope.directions)
         self._seed = _seed(recorded)
+        self._points = _Points(self._space)
         # until its first proposal: each trial it was told, its values and how it ended
-        self._before: dict[int, tuple[dict[str, Any], Feedback | None]] = {}
+        self._before: dict[int, tuple[Mapping[str, Any], Feedback | None]] = {}
         self._study: optuna.Study | None = None
         self._running: dict[int, Trial] = {}
-        self.seed: int | None = None
+        self._valued = False  # whether any trial has values
 
-    def _open(self, number: int) -> optuna.Study:
-        """The Optuna study of the trials told so far, the next to ask being trial ``number``."""
-        with _quiet():
-            # filled by a sampler that draws nothing, so that TPE's draws are those of a study
-            # that held these trials all along
-            self._study = study = optuna.create_study(
-                directions=self._directions, sampler=optuna.samplers.RandomSampler(seed=0)
+    def _params(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        """The candidate ``values`` as Optuna holds it."""
+        places = self._places
+        return {k: places[k][v] if k in places else v for k, v in values.items()}
+
+    def _open(self) -> optuna.Study:
+        """The Optuna study of the trials told so far."""
+        study = optuna.create_study(
+            directions=self._directions, sampler=optuna.samplers.RandomSampler(seed=0)
+        )
+        for number, (values, feedback) in sorted(self._before.items()):
+            params = self._params(values)
+            if feedback is None:
+                study.enqueue_trial(params)
+                self._running[number] = study.ask(fixed_distributions=self._space)
+                continue
+            state, objectives, constraints = _told(feedback)
+            study.add_trial(
+                create_trial(
+                    state=state,
+                    params=params,
+                    distributions=self._space,
+                    values=objectives,
+                    constraints=constraints,
+                )
             )
-            for told, (values, feedback) in sorted(self._before.items()):
-                if feedback is None:
-                    study.enqueue_trial(values)
-                    self._running[told] = self._take(told)
-                    continue
-                study.add_trial(self._frozen(values, feedback))
         self._before = {}
-        self.seed = session_seed(self._seed, number)
-        study.sampler = optuna.samplers.TPESampler(
-            seed=self.seed, n_startup_trials=STARTUP_TRIALS, constant_liar=CONSTANT_LIAR
-        )
         return study
-
-    def _frozen(self, values: Mapping[str, Any], feedback: Feedback) -> optuna.trial.FrozenTrial:
-        if feedback.status == "malformed":  # no candidate: a failure without parameters
-            return create_trial(state=TrialState.FAIL, params={}, distributions={})
-        params = dict(values)
-        distributions = {key: self._space[key] for key in params}
-        if feedback.status != "valid":
-            return create_trial(state=TrialState.FAIL, params=params, distributions=distributions)
-        assert feedback.values is not None
-        return create_trial(
-            params=params,
-            distributions=distributions,
-            values=list(feedback.values),
-            constraints=dict(feedback.constraints),
-        )
-
-    def _take(self, number: int) -> Trial:
-        """Ask Optuna for trial ``number``, which must be the next of its study too."""
-        assert self._study is not None
-        trial = self._study.ask(fixed_distributions=dict(self._space))
-        if trial.number != number:
-            raise OptimizationError(
-                f"Optuna's trial {trial.number} is not trial {number} of the study"
-            )
-        return trial
 
     @property
     def exhausted(self) -> bool:
-        """TPE proposes as long as it is asked."""
-        return False
+        """Whether every candidate was proposed, where there is a finite number of them."""
+        return self._points.exhausted
 
     def propose(self, number: int) -> Proposal | Answer:
-        if self._study is None:
-            self._open(number)
+        if self.exhausted:
+            return EXHAUSTED
+        seed = trial_seed(self._seed, number)
         with _quiet():
-            trial = self._take(number)
-        self._running[number] = trial
-        return Proposal({key: trial.params[key] for key in self._space}, {"seed": self.seed})
+            if self._study is None:
+                self._study = self._open()
+            self._study.sampler = optuna.samplers.TPESampler(
+                seed=seed,
+                # with no values at all, TPE would take the first candidate for the best one
+                n_startup_trials=STARTUP_TRIALS if self._valued else sys.maxsize,
+                constant_liar=CONSTANT_LIAR,
+            )
+            self._running[number] = trial = self._ask(self._study, seed)
+        ordered = self._ordered
+        params = {name: trial.params[name] for name in self._space}
+        return Proposal({k: ordered[k][v] if k in ordered else v for k, v in params.items()})
+
+    def _ask(self, study: optuna.Study, seed: int) -> Trial:
+        for _ in range(_ATTEMPTS):
+            trial = study.ask(fixed_distributions=self._space)
+            if trial.params not in self._points:
+                return trial
+            study.tell(trial, state=TrialState.FAIL)  # TPE ignores it
+        study.enqueue_trial(self._points.new(seed))
+        return study.ask(fixed_distributions=self._space)
 
     def proposed(self, number: int, proposal: Proposal) -> None:
         """Before its first proposal, a trial of the study so far; after it, one it asked Optuna
         for itself."""
         if self._study is None:
-            self._before[number] = (dict(proposal.values), None)
+            self._before[number] = (proposal.values, None)
         elif number not in self._running:
             raise OptimizationError(f"trial {number} is none that Optuna's TPE proposed")
+        self._points.add(self._params(proposal.values))
 
     def tell(self, number: int, feedback: Feedback) -> None:
+        self._valued |= feedback.status == "valid"
         if self._study is None:
             self._before[number] = (self._before[number][0], feedback)
             return
         trial = self._running.pop(number)
+        state, objectives, constraints = _told(feedback)
         with _quiet():
-            if feedback.status != "valid":
-                self._study.tell(trial, state=TrialState.FAIL)
-                return
-            assert feedback.values is not None
-            for key, value in feedback.constraints.items():
+            for key, value in constraints.items():
                 trial.set_constraint(key, value)
-            self._study.tell(trial, list(feedback.values))
+            self._study.tell(trial, objectives, state)

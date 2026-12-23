@@ -129,8 +129,8 @@ def test_every_trial_has_a_directory_with_its_complete_record(
             "id": record["id"],
             "sha256": hashlib.sha256(data).hexdigest(),
         }
-        # what the strategy noted of its proposal: Optuna its session's seed, the grid the point
-        assert set(entry.proposal) == ({"seed"} if strategy == "optuna" else {"point"})
+        # what the strategy noted of its proposal: Optuna nothing, the grid the point
+        assert set(entry.proposal) == (set() if strategy == "optuna" else {"point"})
         assert (reported.record, report.record_path(reported)) == (
             record["id"],
             output / name / "summary.json",
@@ -150,9 +150,8 @@ def test_invalid_and_failed_candidates_are_told_without_values_and_the_study_goe
         },
         evaluators=[TRADE | {"settings": settings}],
     )
-    trials = 12 if strategy == "optuna" else 3  # the grid has three points
-    report = study(problem, tmp_path / "s", trials=trials, strategy=strategy, grid=None)
-    assert len(report.trials) == trials  # nothing stopped it
+    report = study(problem, tmp_path / "s", trials=3, strategy=strategy, grid=None)
+    assert len(report.trials) == 3  # nothing stopped it
     feedback = told.feedback()
     for reported in report.trials:
         x = reported.candidate[RADIUS]

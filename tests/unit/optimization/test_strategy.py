@@ -1,7 +1,6 @@
 """What a study and its strategy say to each other, whatever the strategy: scripted strategies
 that propose what a study must not trust (malformed proposals, and proposals it cannot keep), wait
-for trials, or are exhausted, and are made again from the ledger as they were told it live; and
-Optuna's TPE, which proposes what a sampler holding the study all along would."""
+for trials, or are exhausted, and are made again from the ledger as they were told it live."""
 
 from __future__ import annotations
 
@@ -185,65 +184,3 @@ def test_a_resumed_strategy_is_told_every_trial_as_the_live_one_was(
     assert dict(first.calls[0][2].note) == {"why": "low"}
     assert dict(first.calls[2][2].values) == {RADIUS: 50.0}  # malformed, as it was given
     assert first.calls[1][2].result == load_results(output).trial(0)  # as the study reads it
-
-
-# --- Optuna's TPE ----------------------------------------------------------------------------
-
-
-def test_optuna_proposes_what_a_sampler_that_held_the_study_all_along_would(
-    tmp_path: Path, write_problem: Callable[..., Path]
-) -> None:
-    optuna = pytest.importorskip("optuna")
-    from optuna.trial import TrialState, create_trial
-
-    from k4opt.optimization import load_study
-    from k4opt.optimization._optuna import CONSTANT_LIAR, STARTUP_TRIALS, search_space, session_seed
-
-    settings = {"invalid_below": 250.0}  # some trials without values: FAIL for TPE
-    problem = write_problem(
-        evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}]
-    )
-    output, seed = tmp_path / "s", 17
-    first = optimize_problem(problem, [trade_off()], output, trials=12, seed=seed)
-    resumed = optimize_problem(problem, [trade_off()], output, more=4, resume=True)
-    study = load_study(problem.with_name(f"{problem.stem}.study.yaml"))
-    space = search_space(study.problem, study.domains(0))
-
-    def tpe(session: int) -> Any:
-        sampler = optuna.samplers.TPESampler(
-            seed=session_seed(seed, session),
-            n_startup_trials=STARTUP_TRIALS,
-            constant_liar=CONSTANT_LIAR,
-        )
-        optuna.logging.set_verbosity(optuna.logging.WARNING)
-        return optuna.create_study(directions=["minimize", "minimize"], sampler=sampler)
-
-    def tell(study: Any, trial: Any, result: Any) -> None:
-        if result.status == "valid":
-            study.tell(trial, [float(v) for v in result.objectives.values()])
-        else:
-            study.tell(trial, state=TrialState.FAIL)
-
-    # one session after another, each told every trial as it ended: the proposals of the study
-    alone = tpe(0)
-    for result in first.trials:
-        trial = alone.ask(fixed_distributions=space)
-        assert trial.params == dict(result.candidate)
-        tell(alone, trial, result)
-    # the resumed session: a sampler seeded anew, holding every trial of the first session
-    again = tpe(12)
-    for result in first.trials:
-        values = (
-            [float(v) for v in result.objectives.values()] if result.status == "valid" else None
-        )
-        state = TrialState.COMPLETE if values else TrialState.FAIL
-        again.add_trial(
-            create_trial(
-                state=state, values=values, params=dict(result.candidate), distributions=space
-            )
-        )
-    for result in resumed.trials[12:]:
-        trial = again.ask(fixed_distributions=space)
-        assert trial.params == dict(result.candidate)
-        tell(again, trial, result)
-    assert {t.status for t in first.trials} == {"valid", "invalid"}  # both kinds, to mean much

@@ -68,27 +68,24 @@ _IDENTITY = ("sha256", "helpers")
 executed) only says where it came from."""
 
 
-def session_seed(study_seed: int, trials: int) -> int:
-    """The seed of Optuna's sampler for a session that starts when the study has ``trials``
-    trials, and the seed of the study of the level below that trial ``trials`` stands for
-    (:func:`node_seed`).
-
-    Derived, so that a resumed session does not replay the proposals the first session started
-    with; the same history and seed give the same proposals again.
-    """
-    digest = hashlib.sha256(f"{study_seed}:{trials}".encode()).digest()
+def trial_seed(study_seed: int, number: int) -> int:
+    """The seed of trial ``number`` of a study whose seed is ``study_seed``: of Optuna's sampler as
+    it proposes the trial, and of the study of the level below that the trial stands for
+    (:func:`node_seed`). The same history and seed give the same proposals, in however many
+    sessions."""
+    digest = hashlib.sha256(f"{study_seed}:{number}".encode()).digest()
     return int.from_bytes(digest[:4], "big")
 
 
 def node_seed(level_seed: int, path: Sequence[int]) -> int:
     """The seed of the study of a level whose seed is ``level_seed``, reached from the top by the
     trial numbers ``path`` (:attr:`~._scope.StudyScope.path`): the level's seed at the top, and
-    below, each number in turn derived into it (:func:`session_seed`). A level that inherits its
+    below, each number in turn derived into it (:func:`trial_seed`). A level that inherits its
     strategy from the one above has its seed, so each of its studies is seeded from the parent's
     seed and its trial's number, as the parent's study would seed it."""
     seed = level_seed
     for number in path:
-        seed = session_seed(seed, number)
+        seed = trial_seed(seed, number)
     return seed
 
 
@@ -302,7 +299,7 @@ def node_record(
     level: Mapping[str, Any], scope: StudyScope, custom: Custom | None = None
 ) -> dict[str, Any]:
     """The strategy of the study of ``scope`` whose level's record is ``level``: Optuna's sampler
-    with the study's seed (:func:`node_seed`) and its distributions; the grid of the study's
+    with the study's seed (:func:`node_seed`); the grid of the study's
     parameters, with its points; a class of one's own as the session runs it (``custom``, whose
     record says the revision its source is at now) with the study's seed."""
     kind = level["name"]
@@ -316,13 +313,12 @@ def node_record(
     assert seed is not None
     with needs_optuna("the strategy optuna"):
         from k4opt.optimization import _optuna
-    return _optuna.config(scope, seed)
+    return _optuna.config(seed)
 
 
 def node_differences(level: object, node: object, scope: StudyScope) -> list[str]:
     """Why the strategy a study records (``node``, of ``scope``) is not the one its level's record
-    (``level``) gives it: another kind, or for Optuna another version, sampler or seed, or
-    distributions other than the study's search domains make (:func:`distributions`); for the
+    (``level``) gives it: another kind, or for Optuna another version, sampler or seed; for the
     grid other values or points; for a class of one's own another method or seed. Each said for
     a person; none if it is. Needs no strategy: a study read back is checked as a resume checks
     it."""
@@ -356,44 +352,7 @@ def node_differences(level: object, node: object, scope: StudyScope) -> list[str
     found_ = {"version": node.get("version"), "sampler": node.get("sampler")}
     if not same_json(found_, expected):
         return [f"its sampler {thaw(found_)!r} is not its level's ({expected!r})"]
-    expected = distributions(scope)
-    if not same_json(node.get("distributions"), expected):
-        return [
-            f"its sampler searches {thaw(node.get('distributions'))!r}, not the study's search "
-            f"domains ({expected!r})"
-        ]
     return []
-
-
-def distributions(scope: StudyScope) -> dict[str, Any]:
-    """The distribution Optuna's sampler draws each parameter the study of ``scope`` searches
-    from, as ``study.json`` records it (Optuna's JSON of it: :func:`_optuna.search_space`), made
-    without Optuna, so that a study read back is checked against its search domains: a range
-    uniformly (an integer one every integer in it), values one of them, as the study gives
-    them."""
-    kinds = {p.name: p.kind for p in scope.spec.parameters}
-    found: dict[str, Any] = {}
-    for name, domain in scope.domains.items():
-        if domain.values is not None:
-            found[name] = {
-                "name": "CategoricalDistribution",
-                "attributes": {"choices": list(domain.values)},
-            }
-            continue
-        assert domain.range is not None
-        low, high = domain.range
-        if kinds[name] == "integer":
-            attributes: dict[str, Any] = {
-                "log": False,
-                "step": 1,
-                "low": int(low),
-                "high": int(high),
-            }
-            found[name] = {"name": "IntDistribution", "attributes": attributes}
-        else:
-            attributes = {"step": None, "low": float(low), "high": float(high), "log": False}
-            found[name] = {"name": "FloatDistribution", "attributes": attributes}
-    return found
 
 
 def _name(recorded: object) -> str:
@@ -430,7 +389,7 @@ def differences(recorded: object, scope: StudyScope, custom: Custom | None = Non
         return _grid.differences(recorded, scope)
     with needs_optuna("resuming a study of the strategy optuna"):
         from k4opt.optimization import _optuna
-    return _optuna.differences(recorded, scope)
+    return _optuna.differences(recorded)
 
 
 def open_strategy(

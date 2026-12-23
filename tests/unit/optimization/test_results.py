@@ -37,7 +37,6 @@ from tests.support.studies import budget, optimize_problem, split, study_of
 from tests.unit.optimization.conftest import (
     OUTCOME,
     RADIUS,
-    TRADE,
     endings,
     evaluator_from,
     ledger,
@@ -100,7 +99,7 @@ def test_a_study_reads_back_with_its_problem_and_every_trial_as_recorded(
     (parameter,) = study.problem.parameters
     assert (parameter.name, parameter.kind) == (RADIUS, "categorical")
     assert parameter.targets[0].canonical_target == "constants.Study_radius"  # type: ignore[union-attr]
-    assert parameter.choices == (300, 500, 170, 120)
+    assert parameter.choices == tuple(OUTCOME)
     assert [(o.metric, o.direction) for o in study.study.objectives] == [
         ("a", "minimize"),
         ("b", "minimize"),
@@ -120,7 +119,7 @@ def test_a_study_reads_back_with_its_problem_and_every_trial_as_recorded(
             assert limits == [(None, None, None)]
     counted = Counter(OUTCOME[t.candidate[RADIUS]] for t in study.trials)
     assert dict(study.outcomes) == {outcome: counted[outcome] for outcome in OUTCOMES}
-    # the front: every feasible trial, all at 300 and so tied, as Optuna has it
+    # the front: every feasible trial, for a falls where b rises, as Optuna has it
     feasible = tuple(t.number for t in study.trials if t.outcome == "feasible")
     assert len(feasible) > 1 and study.pareto == feasible == report.pareto
     assert study.pareto == optuna_front(study)
@@ -145,23 +144,9 @@ def test_the_front_follows_every_direction_as_the_optimizer_does(
     assert all(study.trial(n).outcome == "feasible" for n in study.pareto)
 
 
-def test_one_objective_has_all_its_best_trials_on_the_front(
-    tmp_path: Path, write_problem: Callable[..., Path]
-) -> None:
-    problem = write_problem(
-        parameter={
-            "targets": {"geometry": "Study_radius"},
-            "type": "categorical",
-            "choices": [300, 500, 170],
-        },
-        evaluators=[TRADE | {"settings": {"invalid_below": 200}}],
-        objectives=[("analysis", "a", "maximize")],
-    )
-    run(problem, tmp_path / "s", 10, seed=1)
-    study = load_results(tmp_path / "s")
-    best = tuple(t.number for t in study.trials if t.candidate[RADIUS] == 500)
-    assert len(best) > 1 and study.pareto == best
-    assert study.pareto == optuna_front(study)
+def test_one_objective_has_all_its_best_trials_on_the_front() -> None:
+    trials = [_trial(n, [value], True) for n, value in enumerate([300, 500, 400, 500])]
+    assert pareto_front(trials, criteria_of([("analysis", "m0", "maximize")])) == (1, 3)
 
 
 def criteria_of(objectives: list[tuple[str, str, str]]) -> Criteria:

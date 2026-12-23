@@ -91,7 +91,6 @@ def test_a_study_with_the_geometry_fixed_searches_the_rest_and_simulates_once(
         "path": [],
         "parent": None,
     }
-    assert list(document["strategy"]["distributions"]) == ["x"]  # what the sampler searches
     read = load_results(output)
     assert read.scope.fixed == {RADIUS: 300.0} and read.scope.searched == ("x",)
     assert [t.candidate for t in read.trials] == [t.candidate for t in study.trials]
