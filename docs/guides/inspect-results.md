@@ -91,7 +91,8 @@ Lines that run together show that trials have values in common, not that one cau
 
 **Parameter effects.** This tab shows how one objective changes with one parameter (on the diagonal) or two
 (below it), averaged over the full ranges of the other parameters. Click a curve or a cell to read its value and
-the nearest trials. The label above the figure says how far to trust it:
+the nearest trials. A study that varies one parameter has no such tab: the scatter plot shows its effect.
+The label above the figure says how far to trust it:
 
 | Label | Meaning |
 | --- | --- |
