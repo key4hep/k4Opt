@@ -29,15 +29,28 @@ pytestmark = pytest.mark.skipif(not IMAGE, reason="K4OPT_STUDIO_IMAGE names no i
 
 class Publication(http.server.ThreadingHTTPServer):
     """The files of a directory, each answer with a cookie, and what was asked for: the path and
-    the names of the headers of every request."""
+    the names of the headers of every request. While ``down``, it answers every request with a
+    page that says so (status 200), or with a redirect to one (302)."""
 
     def __init__(self, directory: Path) -> None:
         asked: list[tuple[str, set[str]]] = []
+        self.down: int | None = None
+        self.down_type = "text/html"
+        publication = self
 
         class Handler(http.server.SimpleHTTPRequestHandler):
             def do_GET(self) -> None:
                 asked.append((self.path, {name.lower() for name in self.headers}))
-                super().do_GET()
+                if publication.down is None:
+                    super().do_GET()
+                    return
+                self.send_response(publication.down)
+                self.send_header("Content-Type", publication.down_type)
+                self.send_header("Content-Length", "4")
+                if publication.down == 302:
+                    self.send_header("Location", "/maintenance")
+                self.end_headers()
+                self.wfile.write(b"down")
 
             def end_headers(self) -> None:
                 self.send_header("Set-Cookie", "session=1")
@@ -104,6 +117,15 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             assert found[:2] == (200, "{}")
             ((path, names),) = publication.asked
             assert path == "/catalog.json" and names <= {"host", "user-agent", "connection"}
+
+            # what comes in place of a study is kept neither here nor by the reader
+            html = "text/html"
+            for down, kind in ((200, html), (200, "application/json-seq"), (302, html)):
+                publication.down, publication.down_type = down, kind
+                status, text, headers = ask(f"/data/{snapshot}")
+                assert (status, text) == (down, "down")
+                assert headers["Cache-Control"] == "no-cache" and "Location" not in headers
+            publication.down = None
             status, text, headers = ask(f"/data/{snapshot}")
             assert (status, text) == (200, files[snapshot])
             assert headers["Cache-Control"] == "public, max-age=31536000, immutable"
