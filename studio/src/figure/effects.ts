@@ -398,7 +398,7 @@ export function moved(panel: Panel, cell: Cell, across: number, up: number): Cel
 
 export const STATES: Record<Support, string> = {
   s: "Enough trials nearby.",
-  w: "Few trials nearby: may be wrong.",
+  w: "Weakly supported: may be wrong.",
   n: "No trials nearby.",
   x: "Trials here or nearby were invalid.",
 };
@@ -501,7 +501,7 @@ export function paint(
   context.restore();
 }
 
-/** Diagonal lines over `box`, which say that few trials support what is below them. */
+/** Diagonal lines over `box`, which say that what is below them is weakly supported. */
 export function hatch(context: CanvasRenderingContext2D, box: Box, color: Color): void {
   context.beginPath();
   for (let along = -box.height; along < box.width; along += HATCH) {

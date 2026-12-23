@@ -171,10 +171,13 @@ class _Model:
         if listed is not None:  # some at a time: a list can be long
             parts = (listed[i : i + 256] for i in range(0, len(listed), 256))
             return sum(self._factor(index, part).sum(axis=0) for part in parts) / len(listed)
+        every = self.encoding.axes[index].every
+        # each of many integers stands for the step around it, half of one beyond the ends
+        half = 0.0 if every is None else 0.5 / (len(every) - 1)
         at = self.rows[:, index]
         wide = np.sqrt(2) * scale
-        area: Array = erf((1 - at) / wide) + erf(at / wide)
-        return scale * np.sqrt(np.pi / 2) * area
+        area: Array = erf((1 + half - at) / wide) + erf((at + half) / wide)
+        return scale * np.sqrt(np.pi / 2) * area / (1 + 2 * half)
 
     def averages(
         self, curves: Sequence[Sequence[Scalar]], surfaces: Sequence[Sequence[Scalar]]
@@ -254,12 +257,25 @@ class _Support:
 
     def __init__(self, samples: Samples, surfaces: Sequence[Sequence[Scalar]]) -> None:
         self.samples, self.surfaces = samples, surfaces
-        self.near = [self._of(i, grid, samples.points) for i, grid in enumerate(surfaces)]
+        near = [self._of(i, grid, samples.points) for i, grid in enumerate(surfaces)]
+        self.near = np.vstack(near)  # for each value of every parameter, one after the other
+        self.starts: Array = np.cumsum([0, *(len(each) for each in near[:-1])])
 
     def _of(self, index: int, grid: Sequence[Scalar], points: Sequence[tuple[Any, ...]]) -> Array:
         if not points:
             return np.zeros((len(grid), 0))
         return _near(self.samples.axes[index], grid, [p[index] for p in points])
+
+    def _covered(self, near: Sequence[Array]) -> Array:
+        """The share of each parameter's values that the trials near a value shown are near to: of
+        a pair, the trials that are near both of its values, each trial by itself."""
+        lengths = [len(grid) for grid in self.surfaces]
+        rows = []
+        for first in near[0] > 0:
+            there = near[1][:, first] if len(near) == 2 else np.ones((1, first.sum()))
+            found = there @ self.near[:, first].T > 0
+            rows.append(np.add.reduceat(found, self.starts, axis=1, dtype=float) / lengths)
+        return np.array(rows) if len(near) == 2 else np.concatenate(rows)
 
     def __call__(self, shown: tuple[int, ...], grids: Sequence[Sequence[Scalar]]) -> str:
         axes, invalid = self.samples.axes, self.samples.invalid
@@ -284,15 +300,12 @@ class _Support:
 
         held = inside(invalid)
         others = [k for k in range(len(axes)) if k not in shown]
-        covered = np.ones(shape)
+        well = (count >= effects.WELL) & ~held
         if others:
-            covered = np.zeros(shape)
-            for k in others:
-                there = [(each @ self.near[k].T > 0).astype(float) for each in near]
-                both = there[0].mean(axis=1) if len(shown) == 1 else there[0] @ there[1].T
-                covered += both if len(shown) == 1 else both / len(self.surfaces[k])
-            covered /= len(others)
-        well = (count >= effects.WELL) & (covered >= effects.COVERED) & ~held
+            covered = self._covered(near)[..., others]
+            # one parameter that hardly varied there is not made up for by the others
+            well &= covered.mean(axis=-1) >= effects.COVERED - 1e-9
+            well &= covered.min(axis=-1) >= effects.EACH_COVERED - 1e-9
         state = np.where(well, "s", "w")
         state = np.where(count == 0, "n", state)
         # where as many nearby were invalid as measured, a cell is invalid, unless it is one

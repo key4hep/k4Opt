@@ -56,7 +56,10 @@ NEARBY = 1 / 8
 WELL = 3
 """The fewest trials nearby that support a value well."""
 COVERED = 0.5
-"""The least share of the averaged parameters' domains the trials nearby have to cover."""
+"""The least share of the averaged parameters' domains the trials nearby have to cover, the mean of
+all of them."""
+EACH_COVERED = 3 * NEARBY
+"""The least share of each one's: more than the trials around one value of it cover."""
 CURVE = 32
 """The values a curve is drawn at, of a range."""
 SURFACE = 16
@@ -76,7 +79,8 @@ STARTS = 2
 """The places the fit of the length scales starts from. Five take three times as long and predict no
 better: the verdict is the same in 354 of the 360 cases of ``tests/benchmarks/effects.py``."""
 LISTED = 1000
-"""The most integers of a range that are averaged one by one."""
+"""The most integers of a range that are averaged one by one. In a longer range each stands for the
+step around it, which gives the same average to about 1e-5 of the objective's spread."""
 
 EXACT, PREDICTED, LIMITED, MEASURED = "exact", "predicted", "limited", "measured"
 STATUSES = {

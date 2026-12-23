@@ -124,7 +124,7 @@ export function explained(asked: Asked): Explained {
       {
         name: "Well supported",
         value: `${Math.round(100 * (effect.supported ?? 0))}% of averages`,
-        hint: "Hatched or dashed: few trials nearby. Blank: none.",
+        hint: "Hatched or dashed: weakly supported. Blank: no trials nearby.",
       },
     ],
     caution:

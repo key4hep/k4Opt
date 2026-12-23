@@ -247,6 +247,22 @@ def test_the_averages_of_the_model_are_those_of_its_predictions() -> None:
     assert two[1, 3][1, 1] == pytest.approx(model.predict(encoding.all(points)).mean(), abs=2e-4)
 
 
+def test_the_average_over_a_long_range_of_integers_is_that_over_each_of_them() -> None:
+    """A range too long to go through one by one, and the same integers as a list."""
+    pytest.importorskip("sklearn")
+    points = [(round(1500 * a), b) for a, b in scattered(60, 2)]
+    ways = (
+        Axis("a", Domain(range=(0, 1500)), integer=True),
+        Axis("a", Domain(values=tuple(range(1501)))),
+    )
+    assert ways[0].listed is None
+    one, two = (
+        averaged(of((way, *unit(1)), points, lambda a, b: (a / 1500) ** 8 * (1 + b)))["one"][1]
+        for way in ways
+    )
+    assert one["mean"] == pytest.approx(two["mean"], abs=1e-5)
+
+
 def test_many_choices_take_little_memory() -> None:
     """One array of every choice by every trial by every choice would take 8 GB here."""
     pytest.importorskip("sklearn")
@@ -381,6 +397,31 @@ def test_what_no_trial_is_near_has_no_prediction() -> None:
     rows = surface_states(averaged(of(unit(2), points, lambda a, b: a + b)))
     assert rows[0][-1] == rows[-1][0] == "n"
     assert rows[8][8] == "s"
+
+
+@pytest.mark.parametrize("more", [0, 2])
+def test_trials_of_other_cells_do_not_support_one_where_a_parameter_hardly_varied(
+    more: int,
+) -> None:
+    """At a = b = 0 only 3 of the 20 values of c were measured, though all were at a = 0 and all at
+    b = 0: a jump at the others is unseen, and nothing may call that average well supported, also
+    not the ``more`` parameters that varied fully there."""
+    pytest.importorskip("sklearn")
+    two = Domain(values=(0, 1))
+    axes = (Axis("a", two), Axis("b", two), Axis("c", Domain(values=tuple(range(20)))))
+    cells = [(a, b, c) for a in (0, 1) for b in (0, 1) for c in range(20) if a or b or c < 3]
+    cells = [cell for cell in cells for _ in range(7 if more and cell[:2] == (0, 0) else 1)]
+    rest = scattered(len(cells), more)
+    points = [(*cell, *others) for cell, others in zip(cells, rest, strict=True)]
+
+    def jump(a: int, b: int, c: int, *_: float) -> float:
+        return c + 50 * (a == b == 0 and c > 2)
+
+    found = averaged(of(axes + unit(more), points, jump))
+    assert found["skill"] > 0.99  # it cannot be known from the trials
+    surface = next(each for each in found["two"] if each["parameters"] == ["a", "b"])
+    assert surface["mean"][0] == pytest.approx(9.5, abs=0.1)  # 52 in truth
+    assert surface["support"] == "wsss"
 
 
 def test_an_invalid_configuration_is_known_though_its_neighbors_are_valid() -> None:

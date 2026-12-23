@@ -105,8 +105,8 @@ Click the label for the details:
 - **Prediction quality** compares the model with trials left out of its fit. 1 is perfect, 0 no better than the
   mean. It is tested only where there are trials: after a search that concentrated on good designs, it can be too
   optimistic elsewhere.
-- **Well supported** is the share of the averages with enough trials nearby. The others are hatched or dashed, and
-  blank where there are none.
+- **Well supported** is the share of the averages with enough trials nearby that also vary the other parameters.
+  The others are hatched or dashed, and blank where there are none.
 
 Use predicted averages to choose what to measure next, not to rule out designs:
 
