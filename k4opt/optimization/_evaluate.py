@@ -89,21 +89,29 @@ def candidate_of(study: StudySpec, values: Mapping[str, Scalar] | None) -> dict[
 
 @contextlib.contextmanager
 def terminate_as_interrupt() -> Iterator[None]:
-    """SIGTERM (a batch system ending the job) stops what runs as Ctrl-C does, so that what it
-    holds is given back (a study's lock, the jobs it submitted); in the main thread only, where
-    signals are handled."""
+    """SIGTERM (a batch system ending the job) and SIGHUP (a terminal or a connection that closed)
+    stop what runs as Ctrl-C does, so that what it holds is given back (a study's lock, the jobs
+    it submitted); in the main thread only, where signals are handled. A SIGHUP that whoever
+    started this process has it ignore (``nohup``) stays ignored."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
 
     def interrupt(signum: int, frame: FrameType | None) -> None:
+        if signum == signal.SIGHUP:  # the shell and the kernel may each send one: stopped once
+            signal.signal(signum, signal.SIG_IGN)
         raise KeyboardInterrupt(f"signal {signum}")
 
-    previous = signal.signal(signal.SIGTERM, interrupt)
+    previous = {
+        signum: signal.signal(signum, interrupt)
+        for signum in (signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(signum) is not signal.SIG_IGN
+    }
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def _open(

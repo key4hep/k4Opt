@@ -63,6 +63,12 @@ k4opt optimize STUDY --resume --output runs/my-study
 k4opt optimize STUDY --resume --trials 60 --output runs/my-study   # also: run to 60 trials in all
 ```
 
+While a study runs, the file `.lock` in its directory names the machine and the process that work
+on it. A k4opt that was killed (`kill -9`, out of memory, a machine that went down) leaves the file
+behind, and `--resume` then says whose it is. Make sure that nothing works on the study any more,
+remove the file, and resume, on that machine or on another. To stop a study you have no terminal
+for, run `kill <pid>` on that machine with the process in `.lock`: it ends as with Ctrl-C.
+
 A study resumes only with exactly what it was made with: the same problem, study, evaluator code,
 input files and software. Otherwise it refuses and says what changed. Start a new study for a
 changed setup, and use `--reuse` to keep what still applies.

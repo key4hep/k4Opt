@@ -184,7 +184,7 @@ def optimize(
     trial, and the study goes on. Raises :class:`OptimizationError` for a study that cannot start
     or resume, and when a trial stops it (a broken evaluation contract, a record that does not
     hold up); a :class:`~k4opt.errors.K4OptError` for an invalid study, problem or evaluator,
-    before anything is created. Ctrl-C and SIGTERM stop the running trials (kept with their
+    before anything is created. Ctrl-C, SIGTERM and SIGHUP stop the running trials (kept with their
     records if published, left running otherwise, for a resume), remove the lock and raise
     :class:`KeyboardInterrupt`; a trial that stops the study stops the others the same way.
     """

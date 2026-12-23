@@ -418,24 +418,30 @@ def test_a_trial_directory_the_filesystem_cannot_look_at_is_lost_and_evaluated_a
     assert [t.status for t in report.trials] == ["valid"] and endings(output) == ["recorded"]
 
 
-def test_a_resume_takes_over_a_trial_directory_a_dead_session_of_this_host_owned(
+@pytest.mark.parametrize("host", ["this", "another"])
+def test_a_resume_takes_over_a_trial_directory_a_killed_session_owned(
     tmp_path: Path,
     write_problem: Callable[..., Path],
     losing: Callable[..., Any],
+    host: str,
 ) -> None:
+    """Under the study's lock, which a person removed if a killed session left one: no other
+    session works on the study, wherever the one that owned the directory ran."""
     problem, output = write_problem(), tmp_path / "s"
     probe = losing({})
     optimize_problem(problem, [probe], output, trials=1, seed=1)
     number = left_running(output, problem, directory=True)
     owned = output / f"trial-{number:06d}" / "owner.json"
     dead = {"workspace": "w", "host": socket.gethostname(), "pid": _dead_pid(), "at": 0}
+    if host == "another":  # where a process of the same number runs here, and says nothing
+        dead |= {"host": "elsewhere", "pid": os.getpid()}
     owned.write_text(json.dumps(dead))
     report = optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
     assert report.trials[number].status == "valid"
     assert not owned.exists()  # released by the evaluation that took it over
 
 
-def test_a_resume_never_takes_over_a_trial_directory_owned_from_another_host(
+def test_a_resume_never_takes_over_a_trial_directory_a_running_process_owns(
     tmp_path: Path,
     write_problem: Callable[..., Path],
     losing: Callable[..., Any],
@@ -445,7 +451,8 @@ def test_a_resume_never_takes_over_a_trial_directory_owned_from_another_host(
     optimize_problem(problem, [probe], output, trials=1, seed=1)
     number = left_running(output, problem, directory=True)
     owned = output / f"trial-{number:06d}" / "owner.json"
-    owned.write_text(json.dumps({"workspace": "w", "host": "elsewhere", "pid": 1, "at": 0}))
+    alive = {"workspace": "w", "host": socket.gethostname(), "pid": os.getppid(), "at": 0}
+    owned.write_text(json.dumps(alive))
     with pytest.raises(OptimizationError, match="is in use"):
         optimize_problem(problem, [probe], output, trials=2, seed=1, resume=True)
     assert endings(output)[number] is None  # still to be evaluated

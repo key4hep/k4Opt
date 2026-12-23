@@ -21,8 +21,8 @@ class Lock:
     the error says whose it is and which file to remove once nothing works on the study; removing
     it is a person's word that nothing does. Held, it is the authority over the study's trial
     directories (:class:`~k4opt.execution._attempts.Authority`): a run directory there that a
-    process of this host that no longer runs left owned is taken over, and the study's batch jobs
-    that such a process left are removed before anything is submitted.
+    process that no longer runs left owned is taken over, whatever machine it ran on, and the
+    study's batch jobs that such a process left are removed before anything is submitted.
     """
 
     def __init__(self, directory: Path, name: str = LOCK_NAME, subject: str | None = None) -> None:
