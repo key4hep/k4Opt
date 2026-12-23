@@ -25,6 +25,10 @@ What this means in practice:
 A reused output is checked by its SHA-256 before use. The record of the candidate that reused it
 says where it came from, so every result can still be traced to the run that made each file.
 
+The output is not copied: it stays in the directory of the run that made it. Keep that directory
+where it is for as long as you may resume the study that reused it. Without it, the study's results
+can still be read and exported, but the study does not resume.
+
 ## What survives an interruption
 
 A stage is kept as soon as it has ended and k4opt has accepted its output. If the study stops later

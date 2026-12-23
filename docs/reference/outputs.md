@@ -56,8 +56,18 @@ The record of one candidate (`"schema": "k4opt.run/1"`). The fields most often n
 | `environment` | The software it ran on, the programs, and the files each stage was observed to read. |
 | `diagnostics`, `warnings` | Evaluations that did not succeed but do not decide the status, and warnings. |
 
-`k4opt.record.CheckedRecord.from_summary(path)` reads a record and checks that its assessment
-follows from its measurements.
+To read one in Python, checked against its problem:
+
+```python
+import json
+from pathlib import Path
+from k4opt.problem import read_problem
+from k4opt.record import CheckedRecord
+
+summary = json.loads(Path("runs/cell-size-scan/trial-000000/summary.json").read_text())
+record = CheckedRecord.from_summary(read_problem("problems/cld-ecal-granularity.yaml"), summary)
+record.measurements    # every measurement of each valid evaluation
+```
 
 ## Export
 

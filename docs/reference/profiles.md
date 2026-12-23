@@ -1,7 +1,9 @@
 # Execution profiles
 
 An execution profile says where the tasks of a study run and how. It is never part of a study:
-the same study gives the same records on every profile. Use one with `--on NAME`
+on every profile, a study evaluates the same candidates on the same events with the same software.
+Between machines with different processors, the last digits of a number may differ. Use one with
+`--on NAME`
 ([Run on HTCondor](../guides/run-on-htcondor.md), [Run on Slurm](../guides/run-on-slurm.md)).
 
 Profiles are read from `$XDG_CONFIG_HOME/k4opt/profiles.yaml`, by default

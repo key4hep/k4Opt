@@ -31,7 +31,9 @@ to          published/
 ```
 
 The publication holds the study's definition, every trial with every measurement, the Pareto front,
-and what a rerun needs, without any local path. It never includes simulated events.
+and what a rerun needs. It never includes simulated events. The paths k4opt records itself are left
+out; a path you wrote into the study, for example in the options of a stage, is published, and
+`publish` names each one.
 
 If the study used local code or files (your own evaluator, a modified reconstruction, a local
 build), `publish` lists them and asks before including them, and scans them for anything that

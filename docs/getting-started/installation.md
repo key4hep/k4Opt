@@ -43,6 +43,17 @@ source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh -r Fri
 source setup.sh
 ```
 
+## Update
+
+```bash
+git pull
+source setup.sh
+```
+
+Do this when no study is running, and finish a study before you update: a study does not resume with
+another version of k4opt. To keep it, clone the version you need for the next one into another
+directory.
+
 ## Without CVMFS
 
 Reading results, explaining studies and plotting work in any Python 3.13.4+ environment:
