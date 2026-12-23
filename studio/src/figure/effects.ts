@@ -74,6 +74,8 @@ export interface Matrix {
   contours: { levels: number[]; step: number } | null;
   /** Whether the panels of two parameters have averages: a study of many has curves alone. */
   hasSurfaces: boolean;
+  /** Whether every combination was measured, so that nothing here is of a model. */
+  isExact: boolean;
   unit: string | null;
 }
 
@@ -146,6 +148,7 @@ export function matrixOf(
     },
     contours: shown && panels.some(hasLines) ? levelsOf(...shown) : null,
     hasSurfaces,
+    isExact: effect?.status === "exact",
     unit: unit ? objective.unit(unit) : null,
   };
 }
@@ -530,7 +533,7 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
       ({ axis, value }) => `${axis.parameter.called} ${parameterText(axis.parameter, value)}`,
     ),
     mean: mean === null || Number.isNaN(mean) ? null : number(mean, matrix.unit),
-    band: bandText(average.band?.[index] ?? null, matrix.unit),
+    band: bandText(average.band?.[index] ?? null, matrix),
     state: isExact
       ? "Mean of the combinations with these values."
       : STATES[average.support[index] ?? "n"],
@@ -538,8 +541,12 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
   };
 }
 
-const bandText = (band: Band, unit: string | null) =>
-  band && `at least 68% of designs: ${number(band[0])} to ${number(band[1], unit)}`;
+/** What a band has in it. That of a model is estimated: of its predictions for some of all settings. */
+export const bandCalled = ({ isExact }: Matrix) =>
+  isExact ? "at least 68% of combinations" : "about 68% of predictions";
+
+const bandText = (band: Band, matrix: Matrix) =>
+  band && `${bandCalled(matrix)}: ${number(band[0])} to ${number(band[1], matrix.unit)}`;
 
 /** How far two values are from each other, as a share of what is searched. */
 function distance({ listed, low, high }: Axis, one: Scalar | undefined, two: Scalar): number {

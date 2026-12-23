@@ -5,6 +5,7 @@ import { number } from "../results/format";
 import { GROUPS, type Group, type Kept } from "./draw";
 import {
   BAND,
+  bandCalled,
   crossed,
   dot,
   hasLines,
@@ -28,7 +29,8 @@ export interface Key {
   weak: "surface" | "curve" | null;
   isBlank: boolean;
   isInvalid: boolean;
-  hasBand: boolean;
+  /** What the bands around the curves have in them; `null` where there are none. */
+  band: string | null;
   /** How far apart the lines on the surfaces are, in words; `null` where there are none. */
   lines: string | null;
   /** What the colors are of: a surface, or else the trials; `null` where only curves are shown. */
@@ -61,7 +63,9 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
     weak: has("w", [2]) ? "surface" : has("w", [1]) ? "curve" : null,
     isBlank: has("n", [2]),
     isInvalid: has("x", [1, 2]),
-    hasBand: averages.some(({ band }) => band?.some((ends) => ends !== null)),
+    band: averages.some(({ band }) => band?.some((ends) => ends !== null))
+      ? bandCalled(matrix)
+      : null,
     lines:
       matrix.contours && at.boxes.some(({ panel }) => hasLines(panel))
         ? `a line every ${number(matrix.contours.step, matrix.unit)}`
@@ -77,7 +81,6 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
 }
 
 export const KEY = {
-  band: "at least 68% of designs",
   weak: "weakly supported",
   blank: "no trials nearby",
   invalid: "invalid trials",
@@ -190,15 +193,16 @@ export function imageOf(
         say(called, x + 24, y);
       },
     });
-  if (key.hasBand)
+  const { band } = key;
+  if (band !== null)
     entries.push({
-      width: 24 + wide(KEY.band, 12),
+      width: 24 + wide(band, 12),
       draw: (x, y) => {
         context.globalAlpha = BAND;
         context.fillStyle = color("ramp-3");
         context.fillRect(x, y - 6, 18, 12);
         context.globalAlpha = 1;
-        say(KEY.band, x + 24, y);
+        say(band, x + 24, y);
       },
     });
   if (key.weak === "curve")

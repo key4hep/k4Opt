@@ -559,6 +559,13 @@ describe("the surfaces of a model", () => {
 
 describe("the band of the other parameters", () => {
   const curveOf = (data: Any) => data.effects.studies[0].objectives[0].one[0];
+  /** A band at a value of `curve` that is made one of the support `state`. */
+  const addTo = (curve: Any, state: string) => {
+    curve.support = curve.support.slice(0, -1) + state;
+    curve.mean[curve.mean.length - 1] = state === "w" ? 0.5 : null;
+    curve.low[curve.low.length - 1] = 0.4;
+    curve.high[curve.high.length - 1] = 0.6;
+  };
 
   it("holds what was measured with the other settings, where all were", () => {
     const { matrix, results } = of({ ...grid, effects: exact });
@@ -571,8 +578,10 @@ describe("the band of the other parameters", () => {
       expect(curve?.average?.band?.[i]).toEqual([Math.min(...values), Math.max(...values)]);
     });
     const reading = readingOf(matrix, { panel: "ecal_cell_size", across: 0, up: 0 }, true);
-    expect(reading?.band).toBe("at least 68% of designs: 0.1062 to 0.4875");
-    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).hasBand).toBe(true);
+    expect(reading?.band).toBe("at least 68% of combinations: 0.1062 to 0.4875");
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).band).toBe(
+      "at least 68% of combinations",
+    );
   });
 
   it("is on the scale, and only where trials support the curve well", () => {
@@ -588,9 +597,16 @@ describe("the band of the other parameters", () => {
       }
   });
 
+  it("is called an estimate where a model made it", () => {
+    const { matrix } = of(made());
+    const reading = readingOf(matrix, { panel: "size", across: 0, up: 0 }, false);
+    expect(reading?.band).toBe("about 68% of predictions: 0.35 to 0.5");
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).band).toBe("about 68% of predictions");
+  });
+
   it("is missing with limited evidence, and in a file made before there was one", () => {
     const limited = of(made(averages(grid.study.id, "limited")));
-    expect(keyOf(limited.matrix, placesOf(limited.matrix, 900, 700), null).hasBand).toBe(false);
+    expect(keyOf(limited.matrix, placesOf(limited.matrix, 900, 700), null).band).toBeNull();
     expect(notesOf(limited, [], false).join()).toMatch(/No band/);
     const old = made();
     delete curveOf(old).low;
@@ -604,9 +620,20 @@ describe("the band of the other parameters", () => {
     ["has one end", (curve: Any) => Object.assign(curve.low, [null])],
     ["is upside down", (curve: Any) => Object.assign(curve.low, [9])],
     ["is too short", (curve: Any) => curve.high.pop()],
+    ["has no upper ends", (curve: Any) => delete curve.high],
+    ["has no lower ends", (curve: Any) => delete curve.low],
+    ["is where the trials support little", (curve: Any) => addTo(curve, "w")],
+    ["is where no trial is", (curve: Any) => addTo(curve, "n")],
+    ["is where designs were invalid", (curve: Any) => addTo(curve, "x")],
+    ["is missing where trials support it", (curve: Any) => (curve.low[0] = curve.high[0] = null)],
+    ["is of limited evidence", (_: Any, effect: Any) => (effect.status = "limited")],
+    [
+      "is of two parameters",
+      (_: Any, { two }: Any) => Object.assign(two[0], { low: [], high: [] }),
+    ],
   ])("is refused if it %s", (_, change) => {
     const data = made();
-    change(curveOf(data));
+    change(curveOf(data), data.effects.studies[0].objectives[0]);
     expect(of(data).averages).toMatchObject({ state: "none" });
   });
 });

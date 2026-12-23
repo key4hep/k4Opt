@@ -422,7 +422,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
           const isDrawn = ["invalid", "rejected"].includes(trial.outcome); // the others as a circle
           return entry(called, <Shape kind={isDrawn ? trial.outcome : "none"} />);
         })}
-      {key.hasBand && entry(KEY.band, <i className="swatch" data-of="band" />)}
+      {key.band && entry(key.band, <i className="swatch" data-of="band" />)}
       {key.weak && entry(KEY.weak, <i className="swatch" data-state="weak" data-of={key.weak} />)}
       {key.isBlank && entry(KEY.blank, <i className="swatch" />)}
       {key.isInvalid && entry(KEY.invalid, <i className="swatch" data-state="invalid" />)}

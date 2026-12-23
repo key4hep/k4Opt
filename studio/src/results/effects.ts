@@ -36,8 +36,9 @@ export interface Average {
   /** `null` where there is nothing to show: not supported, or known to be invalid. */
   mean: (number | null)[];
   support: Support[];
-  /** Of one parameter: where the objective is at each value for at least 68% of the settings of the
-   * others, which says how much they matter. `null` where too few trials support it. */
+  /** Of one parameter: where the objective is at each value for the middle 68% of the settings of the
+   * others, or more of them if few were measured. `null` where too few trials support it; missing in
+   * averages made before k4opt had it. */
   band?: Band[];
 }
 
@@ -150,11 +151,14 @@ function effectOf(value: unknown, searched: ReadonlyMap<string, Parameter>): Eff
   const averages = [
     ...list(held.one, `${at} by one parameter`).map((entry) => {
       const { parameter, grid, ...rest } = fields(entry, at);
-      return averageOf([parameter], [grid], rest, searched, at);
+      const average = averageOf([parameter], [grid], rest, searched, at);
+      const band = bandOf(rest, average.support, status, at);
+      return band === null ? average : { ...average, band };
     }),
     ...list(held.two, `${at} by two parameters`).map((entry) => {
       const { parameters, grids, ...rest } = fields(entry, at);
       if (list(parameters, at).length !== 2) throw wrong(at, "do not say by which parameters");
+      if ("low" in rest || "high" in rest) throw wrong(at, "have a band for two parameters");
       return averageOf(list(parameters, at), list(grids, at), rest, searched, at);
     }),
   ];
@@ -209,18 +213,22 @@ function averageOf(
     throw wrong(at, "do not have a value for each setting");
   if (support.some((s, i) => !"swnx".includes(s) || "nx".includes(s) !== (mean[i] === null)))
     throw wrong(at, "do not say which of them the trials support");
-  const average = { parameters, grids: read, mean, support: support as Support[] };
-  return rest.low === undefined ? average : { ...average, band: bandOf(rest, size, at) };
+  return { parameters, grids: read, mean, support: support as Support[] };
 }
 
-function bandOf(rest: Fields, size: number, at: string): Band[] {
+/** The band of a curve, as k4opt makes it: with two ends where the trials support the average well, and
+ * nowhere else; none at all from limited evidence. */
+function bandOf(rest: Fields, support: Support[], status: Status, at: string): Band[] | null {
+  if (!("low" in rest || "high" in rest)) return null;
   const [low = [], high = []] = [rest.low, rest.high].map((ends) =>
     list(ends, `${at}'s band`).map((v) => optional(v, `${at}'s band`, finite)),
   );
-  if (low.length !== size || high.length !== size)
+  if (low.length !== support.length || high.length !== support.length)
     throw wrong(at, "do not have a band for each setting");
-  return low.map((from, i) => {
-    const to = high[i] ?? null;
+  return support.map((state, i) => {
+    const [from, to] = [low[i] ?? null, high[i] ?? null];
+    if ((from !== null || to !== null) !== (state === "s" && status !== "limited"))
+      throw wrong(at, "do not have a band where the trials support them, and only there");
     if (from === null && to === null) return null;
     if (from === null || to === null || from > to) throw wrong(at, "have a band without two ends");
     return [from, to];

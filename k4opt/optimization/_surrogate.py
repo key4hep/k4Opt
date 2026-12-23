@@ -377,10 +377,14 @@ class _Support:
 
 
 def predicted(
-    samples: Samples, fitted: Callable[[], None], starts: int = effects.STARTS
+    samples: Samples,
+    fitted: Callable[[], None],
+    starts: int = effects.STARTS,
+    held: bool = False,
 ) -> dict[str, Any]:
     """The averages of a model fitted to ``samples``, whose parameters all varied, and its skill;
-    no averages where the skill is too low to show them. ``fitted`` is called after each fit."""
+    no averages where the skill is too low to show them, no bands where they are limited evidence.
+    ``held`` says whether another parameter never varied. ``fitted`` is called after each fit."""
     encoding = _Encoding(samples.axes)
     rows = encoding.all(samples.points)
     some = spread_out(rows, effects.MOST_TRIALS, encoding.choices)
@@ -405,38 +409,38 @@ def predicted(
     paired = len(axes) <= effects.MOST_PAIRED and cells <= effects.MOST_CELLS
     one, two = model.averages(curves, surfaces if paired else [])
     support = _Support(samples, surfaces)
-    result["one"] = []
-    bands = model.bands(curves)
-    for i, mean in enumerate(one):
-        states = support((i,), [curves[i]])
-        result["one"].append(
-            {
-                "parameter": axes[i].name,
-                "grid": list(curves[i]),
-                "mean": _shown(mean, states),
-                "low": _shown(bands[i][0], states, "s"),
-                "high": _shown(bands[i][1], states, "s"),
-                "support": states,
-            }
-        )
-    result["two"] = []
-    for (j, i), mean in two.items():
-        states = support((j, i), [surfaces[j], surfaces[i]])
-        result["two"].append(
-            {
-                "parameters": [axes[j].name, axes[i].name],
-                "grids": [list(surfaces[j]), list(surfaces[i])],
-                "mean": _shown(mean, states),
-                "support": states,
-            }
-        )
-    states = "".join(each["support"] for each in result["two"] or result["one"])
+    near = [support((i,), [grid]) for i, grid in enumerate(curves)]
+    paired_near = {(j, i): support((j, i), [surfaces[j], surfaces[i]]) for j, i in two}
+    states = "".join(paired_near.values() if two else near)
     result["supported"] = states.count("s") / len(states)
+    strong = effects.well_predicted(found, result["supported"], held)
+    bands = model.bands(curves) if strong else [(mean, mean) for mean in one]
+    banded = "s" if strong else ""
+    result["one"] = [
+        {
+            "parameter": axes[i].name,
+            "grid": list(curves[i]),
+            "mean": _shown(mean, near[i]),
+            "low": _shown(bands[i][0], near[i], banded),
+            "high": _shown(bands[i][1], near[i], banded),
+            "support": near[i],
+        }
+        for i, mean in enumerate(one)
+    ]
+    result["two"] = [
+        {
+            "parameters": [axes[j].name, axes[i].name],
+            "grids": [list(surfaces[j]), list(surfaces[i])],
+            "mean": _shown(mean, paired_near[j, i]),
+            "support": paired_near[j, i],
+        }
+        for (j, i), mean in two.items()
+    ]
     return result
 
 
 def _shown(mean: Array, states: str, which: str = "sw") -> list[float | None]:
-    """The values that are shown: none where no trial supports them or they are invalid."""
+    """The values that are shown: those with a state of ``which``."""
     values: Array = np.asarray(mean, dtype=float).ravel()
     if not np.isfinite(values).all():
         raise ValueError("an average is not finite")

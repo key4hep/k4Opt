@@ -14,9 +14,10 @@ support them. A study for which neither holds has its measurements, and the reas
 (:data:`REASONS`): no study is refused.
 
 With each average by one parameter comes the band the objective is in as the others vary, but for a
-share :data:`TAIL` at each end. It says how much the others matter, and is no uncertainty of the
-average. A model that few trials support misses what the others do and gives too narrow a one: only
-exact and well supported averages have it.
+share :data:`TAIL` at each end. A wide one says that the others matter; a narrow one can hide what
+they do in a small part of their domains. It is no uncertainty of the average. A model that few
+trials support misses what the others do and gives too narrow a one: only exact and well supported
+averages have it.
 
 :func:`plan` says what there is to average, and :meth:`Plan.run` does it (:func:`watched` as a
 person watches it in a terminal): plain JSON-compatible data, which ``k4opt study export`` adds to
@@ -70,8 +71,9 @@ CURVE = 32
 SURFACE = 16
 """The cells a surface has along a range."""
 TAIL = 0.16
-"""The share of the other parameters' settings left out of a band at each end: 68% are in it, or
-more where they are too few to leave out that many."""
+"""The share of the other parameters' settings left out of a band at each end. Of measured ones at
+least 68% are in it, more where they are too few to leave out that many; a model's is an estimate,
+from :data:`DRAWN` of all the settings there are."""
 DRAWN = 1024
 """The settings of the other parameters a model's band is of, spread evenly; a power of 2."""
 MOST_PAIRED = 20
@@ -260,25 +262,31 @@ def tail(count: int) -> int:
     return math.floor(TAIL * count + 1e-9)
 
 
+def well_predicted(skill: float, supported: float, held: bool) -> bool:
+    """Whether averages of a model are more than limited evidence. Over a parameter that never
+    varied (``held``) nothing is averaged, however many trials there are."""
+    return skill >= STRONG and supported >= 0.5 and not held
+
+
 def exact(samples: Samples) -> dict[str, object]:
     """The averages of :attr:`~Samples.complete` samples: means of what was measured."""
 
-    def measured(shown: tuple[int, ...]) -> list[list[float]]:
+    def measured(*shown: int) -> list[list[float]]:
         found: dict[Point, list[float]] = {}
         for point, value in zip(samples.points, samples.values, strict=True):
             found.setdefault(tuple(point[i] for i in shown), []).append(value)
         grids = [samples.axes[i].every or () for i in shown]
-        return [sorted(found[at]) for at in itertools.product(*grids)]
+        return [found[at] for at in itertools.product(*grids)]
 
-    def means(shown: tuple[int, ...]) -> list[float]:
-        return [math.fsum(values) / len(values) for values in measured(shown)]
+    def means(values: list[list[float]]) -> list[float]:
+        return [math.fsum(each) / len(each) for each in values]
 
     names = [axis.name for axis in samples.axes]
     grids = [list(axis.every or ()) for axis in samples.axes]
     one, two = [], []
     for i, name in enumerate(names):
-        mean = means((i,))
-        values = measured((i,))
+        values = [sorted(each) for each in measured(i)]
+        mean = means(values)
         out = tail(len(values[0]))  # as many at each: every combination was measured
         one.append(
             {
@@ -291,7 +299,7 @@ def exact(samples: Samples) -> dict[str, object]:
             }
         )
         for j in range(i):
-            mean = means((j, i))
+            mean = means(measured(j, i))
             two.append(
                 {
                     "parameters": [names[j], name],
@@ -345,17 +353,13 @@ def analyzed(
     if surrogate is None:
         return only("unavailable"), None
     try:
-        found = surrogate.predicted(varied, fitted, starts)
+        found = surrogate.predicted(varied, fitted, starts, held=bool(held))
     except Exception as exc:  # whatever it is, the measurements are shown and the study is kept
         return only("failed"), f"{type(exc).__name__}: {exc}"
     skill = found["skill"]
     if skill is None or skill < SHOWN:
         return base | {"used": found["used"], "skill": skill, "reason": "skill"}, None
-    # over a parameter that never varied nothing is averaged, however many trials there are
-    strong = skill >= STRONG and found["supported"] >= 0.5 and not held
-    if not strong:
-        for curve in found["one"]:
-            curve["low"] = curve["high"] = [None] * len(curve["mean"])
+    strong = well_predicted(skill, found["supported"], bool(held))
     return base | {"status": PREDICTED if strong else LIMITED} | found, None
 
 

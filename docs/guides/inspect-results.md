@@ -99,9 +99,13 @@ click anywhere to read the value there; the arrow keys in an enlarged panel then
 k4opt computed. The colors between those are interpolated, never across a blank or crossed-out area. Exact
 averages and parameters with listed values are drawn as boxes, as there is nothing between two settings.
 
-The band around a curve shows where at least 68% of the designs are as the other parameters vary. A wide band
-means that the others matter much, a narrow one that they matter little. It is not an uncertainty of the curve,
-and it is drawn only where the averages are exact or well supported: from few trials it could be far too narrow.
+The band around a curve shows where the objective is for most settings of the other parameters, each value of
+their search ranges counting the same. For exact averages it holds at least 68% of the measured combinations; for
+predicted ones it is an estimate of the central 68% of the model's predictions.
+
+- A wide band means that the objective typically varies more as the other parameters change.
+- A narrow band can still hide a large effect in a small part of their ranges.
+- It is not an uncertainty of the curve. From limited evidence there is none: it could be far too narrow.
 
 The label above the figure says how far to trust it:
 

@@ -209,12 +209,17 @@ def test_a_grid_that_leaves_a_parameter_at_one_value_is_exact_there_and_says_so(
     assert found["one"][0]["mean"] == [3.5, 6.5, 11.5, 18.5]
 
 
-def test_a_model_of_a_study_that_leaves_a_parameter_at_one_value_is_limited() -> None:
+def test_a_model_of_a_study_that_leaves_a_parameter_at_one_value_is_limited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pytest.importorskip("sklearn")
+    from k4opt.optimization import _surrogate
+
     points = scattered(200, 2)
     found = averaged(of(unit(2), points, lambda a, b: a + b))
     assert (found["status"], found["supported"] > 0.5) == ("predicted", True)
     axes = (*unit(2), Axis("c", Domain(values=(0, 1))))
+    monkeypatch.delattr(_surrogate._Model, "bands")  # not asked for: it would not be shown
     held = averaged(of(axes, [(*point, 1) for point in points], lambda a, b, c: a + b))
     assert (held["status"], held["held"]) == ("limited", {"c": 1})
     assert [c["mean"] for c in held["one"]] == [c["mean"] for c in found["one"]]

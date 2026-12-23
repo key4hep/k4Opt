@@ -76,7 +76,7 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
         "No band: with so little evidence it could be far too narrow.",
       );
     else if (effect.averages.some((a) => a.band?.some((ends) => ends !== null)))
-      notes.push("The band shows how much the other parameters matter. It is not an uncertainty.");
+      notes.push("A wide band means that the other parameters matter. It is not an uncertainty.");
     if (effect.used < effect.configurations)
       notes.push(`Uses ${number(effect.used)} of ${number(effect.configurations)} combinations`);
   }
