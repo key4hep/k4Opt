@@ -34,7 +34,7 @@ def effects_file(
 ) -> tuple[Snapshot, bytes]:
     """The file of the averages ``effects`` of the snapshot of ``study`` with the SHA-256
     ``snapshot``: where it goes, and its bytes."""
-    data = (compact({"format": EFFECTS_FORMAT, "snapshot": snapshot, **effects}) + "\n").encode()
+    data = (compact({**effects, "format": EFFECTS_FORMAT, "snapshot": snapshot}) + "\n").encode()
     if len(data) > MAX_EFFECTS_BYTES:
         raise PublicationError(
             f"the averages would be {len(data)} bytes, more than the {MAX_EFFECTS_BYTES} a "
@@ -53,24 +53,24 @@ def averaged(
     if _published(root, results.id, snapshot):
         return None
     found = watched(results, err, room=MAX_EFFECTS_BYTES - 2**10)
-    return found if found["studies"] else None
+    return found if found is not None and found["studies"] else None
 
 
 def _published(root: Path, study: str, snapshot: str) -> bool:
     """Whether the averages the catalog in ``root`` names are those that would be made now; not if
-    anything about them is in doubt, and then they are made. One that failed (no memory left, say)
-    may not fail again, and is made again too."""
+    anything about them is in doubt, and then they are made. What failed (no memory left, say)
+    or found no scikit-learn that works may succeed now, and is made again too."""
     try:
         entry = Catalog.from_json((root / CATALOG_NAME).read_bytes()).study(study)
         if entry is None or entry.effects is None or entry.snapshot.sha256 != snapshot:
             return False
         data = (root / entry.effects.path).read_bytes()
         held = json.loads(data)
-        failed = any(o["reason"] == "failed" for s in held["studies"] for o in s["objectives"])
+        reasons = {o["reason"] for s in held["studies"] for o in s["objectives"]}
     except (OSError, ValueError, KeyError, TypeError, PublicationError):
         return False
     return (
-        not failed
+        reasons.isdisjoint(("failed", "unavailable"))
         and hashlib.sha256(data).hexdigest() == entry.effects.sha256
         and held.get("snapshot") == snapshot
         and made_alike(held, {"made_with": made_with(), "settings": settings()})

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from k4opt.cli import main
-from k4opt.optimization import StudyResults, effects
+from k4opt.optimization import OptimizationError, StudyResults, effects
 from k4opt.optimization import _export as exporting
 from k4opt.optimization.effects import Axis, Samples, analyzed, cell_of, needs_model, plan
 from k4opt.problem import Domain
@@ -140,7 +140,9 @@ def test_the_averages_of_a_real_grid_study_are_the_means_of_its_measurements() -
         ([], lambda a, b: a, "few"),
         ([(0.1 * i, 0.09 * i) for i in range(9)], lambda a, b: a, "few"),
         ([(0.1, 0.2), (0.3, 0.4)] * 10, lambda a, b: a, "few"),  # two configurations
+        ([(0.1, 0.2)] * 3, lambda a, b: a, "few"),  # one configuration: nothing varied
         ([(0.05 * i, 0.04 * i) for i in range(20)], lambda a, b: 4.0, "constant"),
+        ([(0.05 * i, 0.04 * i) for i in range(20)], lambda a, b: 1e3 + 5e-10 * a, "constant"),
         ([(0.05 * i, 0.5) for i in range(20)], lambda a, b: a, "one"),  # b never varied
     ],
 )
@@ -149,6 +151,7 @@ def test_a_study_that_cannot_be_averaged_says_why(points: Any, function: Any, re
     assert (found["status"], found["reason"]) == ("measured", reason)
     assert found["one"] == found["two"] == []
     assert found["configurations"] == len(set(points))
+    assert bool(found["held"]) == (reason == "one")
 
 
 def test_a_parameter_that_never_varied_is_said_and_is_no_axis() -> None:
@@ -163,6 +166,28 @@ def test_a_parameter_that_never_varied_is_said_and_is_no_axis() -> None:
     ).varied()
     assert held == {"n": 2} and [a.name for a in samples.axes] == ["x0", "m"]
     assert samples.invalid == ((0.5, "u"),)  # the other one has another n
+
+
+def test_a_grid_that_leaves_a_parameter_at_one_value_is_exact_there_and_says_so() -> None:
+    four = Domain(values=(1, 2, 3, 4))
+    axes = (Axis("a", four), Axis("b", four), Axis("c", Domain(values=(0, 1, 2))))
+    points = [(a, b, 1) for a in four.values or () for b in four.values or ()]
+    samples = of(axes, points, lambda a, b, c: float(a**2 + b))
+    assert not needs_model(samples)
+    found = averaged(samples)
+    assert (found["status"], found["held"]) == ("exact", {"c": 1})
+    assert found["one"][0]["mean"] == [3.5, 6.5, 11.5, 18.5]
+
+
+def test_a_model_of_a_study_that_leaves_a_parameter_at_one_value_is_limited() -> None:
+    pytest.importorskip("sklearn")
+    points = scattered(200, 2)
+    found = averaged(of(unit(2), points, lambda a, b: a + b))
+    assert (found["status"], found["supported"] > 0.5) == ("predicted", True)
+    axes = (*unit(2), Axis("c", Domain(values=(0, 1))))
+    held = averaged(of(axes, [(*point, 1) for point in points], lambda a, b, c: a + b))
+    assert (held["status"], held["held"]) == ("limited", {"c": 1})
+    assert held["one"] == found["one"]
 
 
 def test_without_scikit_learn_the_measurements_stay(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -181,14 +206,26 @@ def test_without_scikit_learn_the_measurements_stay(monkeypatch: pytest.MonkeyPa
 
 
 def test_averages_that_would_make_the_file_too_large_are_left_out() -> None:
-    results, said = grid_study(), []
+    results = grid_study()
     whole = plan(results).run()
-    first = len(effects.compact(whole["studies"][0]["objectives"][0]))  # type: ignore[index]
-    made = plan(results).run(room=first + 2000, warn=said.append)
-    assert len(effects.compact(made)) <= first + 2000
-    said.clear()
-    made = plan(results).run(room=10, warn=said.append)
-    assert made["studies"] == [] and "too large" in said[-1]
+    assert whole is not None
+    size = len(effects.compact(whole))
+    said: list[str] = []
+    assert plan(results).run(room=size, warn=said.append) == whole and said == []
+    made = plan(results).run(room=size - 1, warn=said.append)
+    assert made is not None and len(effects.compact(made)) < size
+    first, second = made["studies"][0]["objectives"]  # type: ignore[index]
+    assert first == whole["studies"][0]["objectives"][0]  # type: ignore[index]
+    assert (second["status"], second["reason"], second["one"]) == ("measured", "size", [])
+    assert said == ["no averages for 1 of 2 objectives: the file would be too large to open"]
+
+
+def test_without_room_for_averages_no_model_is_fitted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(effects, "analyzed", lambda *args: pytest.fail("computed"))
+    err = Terminal()
+    assert effects.watched(grid_study(), err, room=-5) is None
+    assert "no averages: the file would be too large to open" in err.getvalue()
+    assert "Parameter effects" not in err.getvalue()
 
 
 # --- the model ---------------------------------------------------------------------------------
@@ -348,6 +385,17 @@ def test_the_unit_of_an_objective_changes_nothing(scale: float) -> None:
             )
 
 
+def test_a_model_of_values_that_are_all_the_same_has_flat_averages() -> None:
+    surrogate = pytest.importorskip("k4opt.optimization._surrogate")
+    points = scattered(20, 2)
+    encoding = surrogate._Encoding(unit(2))
+    values = surrogate.np.full(20, 7.0)
+    model = surrogate._Model(encoding, encoding.all(points), values, values * 0)
+    one, two = model.averages([(0.0, 1.0)] * 2, [(0.0, 0.5, 1.0), (0.0, 1.0)])
+    assert [each.tolist() for each in one] == [[7.0] * 2] * 2
+    assert two[0, 1].tolist() == [[7.0] * 2] * 3
+
+
 def test_repeating_a_trial_changes_nothing() -> None:
     pytest.importorskip("sklearn")
     points = scattered(30, 2)
@@ -424,6 +472,30 @@ def test_trials_of_other_cells_do_not_support_one_where_a_parameter_hardly_varie
     assert surface["support"] == "wsss"
 
 
+@pytest.mark.parametrize(
+    ("domain", "values"),
+    [
+        (Domain(values=("a", "b")), ("a", "b")),
+        (Domain(values=(0, 1)), (0, 1)),
+        # by its distance, 0.01 is near three of the four
+        (Domain(values=(0.01, 0.1, 1.0, 10.0)), (0.01, 0.1, 1.0, 10.0)),
+    ],
+)
+def test_a_parameter_that_had_one_value_nearby_supports_no_average(
+    domain: Domain, values: tuple[Any, ...]
+) -> None:
+    """Above x = 0.5 the second parameter was only ever at its first value, and nothing says what
+    the others do there."""
+    pytest.importorskip("sklearn")
+    axes = (*unit(1), Axis("second", domain, isinstance(values[0], str)))
+    points = [((i + 0.5) / 60, values[0 if i >= 30 else i % len(values)]) for i in range(60)]
+    found = averaged(of(axes, points, lambda x, v: x + 6 * max(0, x - 0.5) * (v != values[0])))
+    curve = found["one"][0]
+    states = dict(zip(curve["grid"], curve["support"], strict=True))
+    assert {s for x, s in states.items() if x > 0.63} == {"w"}
+    assert {s for x, s in states.items() if x < 0.37} == {"s"}
+
+
 def test_an_invalid_configuration_is_known_though_its_neighbors_are_valid() -> None:
     """Where a cell is one configuration, whatever surrounds it."""
     pytest.importorskip("sklearn")
@@ -489,7 +561,8 @@ class Terminal(io.StringIO):
 def loaded(monkeypatch: pytest.MonkeyPatch) -> StudyResults:
     """A study of 11 of the 12 points, which needs the model, read by the command."""
     results = grid_study()
-    results = replace(results, trials=results.trials[:-1])
+    front = tuple(n for n in results.pareto if n != results.trials[-1].number)
+    results = replace(results, trials=results.trials[:-1], pareto=front)
     monkeypatch.setattr("k4opt.optimization.cli.load_results", lambda path: results)
     return results
 
@@ -511,6 +584,9 @@ def test_an_export_holds_the_averages_and_reads_back_without_them(
         o.label for o in loaded.scope.criteria.objectives
     ]
     assert data["effects"]["made_with"]["k4opt"] and data["effects"]["settings"]["folds"] == 10
+    assert StudyResults.from_dict(data).to_dict() == loaded.to_dict()
+    with pytest.raises(OptimizationError, match="effects"):
+        StudyResults.from_dict(data | {"effects": []})
     del data["effects"]
     assert data == loaded.to_dict()
     assert "\x1b" not in err.getvalue() and "\r" not in err.getvalue()  # a log
@@ -577,6 +653,16 @@ def test_a_file_that_exists_is_refused_before_anything_is_computed(
     command = ["study", "export", "s", "--format", "json", "--output", str(tmp_path / "study.json")]
     assert main(command, stdout=io.StringIO(), stderr=io.StringIO()) == 1
     assert (tmp_path / "study.json").read_text() == "mine"
+
+
+def test_a_study_that_cannot_be_read_ends_its_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(path: str) -> StudyResults:
+        raise OptimizationError("no study there")
+
+    monkeypatch.setattr("k4opt.optimization.cli.load_results", broken)
+    err = Terminal()
+    assert main(["study", "export", "s", "--format", "json"], stdout=io.StringIO(), stderr=err) == 1
+    assert re.search("✘[^\n]*reading the study[^\n]*\n", err.getvalue())
 
 
 def test_an_export_never_grows_beyond_what_studio_opens() -> None:

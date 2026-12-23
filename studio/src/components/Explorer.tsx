@@ -30,7 +30,7 @@ interface Props {
   level: Level;
   opening: number;
   theme: Theme;
-  /** The view chosen last, in which a study not seen before starts. */
+  /** The view chosen last, or asked for since, in which a study not seen before starts. */
   view: View;
   onView: (view: View) => void;
   /** A view a link asks for: a new one each time a link is followed, `null` for none. */
@@ -52,12 +52,12 @@ export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
   const { id } = results;
   const quantities = useMemo(() => quantitiesOf(results), [results]);
   const [explored, setExplored] = useState<ReadonlyMap<string, Exploration>>(() => new Map());
-  const [followed, setFollowed] = useState<Props["asked"]>(null);
+  const [followed, setFollowed] = useState(asked);
   const views = useMemo(() => viewsOf(results, quantities), [results, quantities]);
   const chosen = explored.get(id) ?? {
     ...firstAxes(quantities),
     color: null,
-    view: asked?.view ?? view,
+    view,
     axes: axesOf(quantities),
     shade: shadeOf(quantities),
     effectOn: null,

@@ -47,8 +47,7 @@ FOLDS = 10
 FITS = FOLDS + 1
 """The fits of one objective: one for each part of the trials left out, and one with all."""
 SHOWN = 0.2
-"""The least skill at which averages are shown. Pure noise rarely reaches it (section "When averages
-are shown" of the documentation)."""
+"""The least skill at which averages are shown. Pure noise rarely reaches it."""
 STRONG = 0.5
 """The least skill at which a prediction is not called weak."""
 NEARBY = 1 / 8
@@ -59,7 +58,8 @@ COVERED = 0.5
 """The least share of the averaged parameters' domains the trials nearby have to cover, the mean of
 all of them."""
 EACH_COVERED = 3 * NEARBY
-"""The least share of each one's: more than the trials around one value of it cover."""
+"""The least share of each one's: more than the trials around one value of a range cover. Trials
+that all have the same value of it cover nothing."""
 CURVE = 32
 """The values a curve is drawn at, of a range."""
 SURFACE = 16
@@ -284,7 +284,7 @@ def analyzed(
 ) -> tuple[dict[str, object], str | None]:
     """What there is of ``samples``: its status and reason with the averages, and a warning where
     something kept them from being made. ``fits`` is what :func:`needs_model` said."""
-    varied, held = samples.varied() if samples.points else (samples, {})
+    varied, held = samples.varied() if len(samples.points) > 1 else (samples, {})
     base: dict[str, object] = {
         "status": MEASURED,
         "reason": None,
@@ -300,9 +300,9 @@ def analyzed(
     def only(reason: str) -> dict[str, object]:
         return base | {"reason": reason}
 
-    if len(samples.points) and len(varied.axes) < 2:
+    if len(varied.axes) < 2:
         return only("one"), None
-    if samples.points and varied.complete and not held:
+    if len(samples.points) > 1 and varied.complete:  # at the one value of each held
         return base | {"status": EXACT, "supported": 1.0} | exact(varied), None
     if not fits:
         return only("few" if len(samples.points) < LEAST else "constant"), None
@@ -316,16 +316,20 @@ def analyzed(
     skill = found["skill"]
     if skill is None or skill < SHOWN:
         return base | {"used": found["used"], "skill": skill, "reason": "skill"}, None
-    strong = skill >= STRONG and found["supported"] >= 0.5
+    # over a parameter that never varied nothing is averaged, however many trials there are
+    strong = skill >= STRONG and found["supported"] >= 0.5 and not held
     return base | {"status": PREDICTED if strong else LIMITED} | found, None
 
 
 def needs_model(samples: Samples) -> bool:
     """Whether a model has to be fitted to ``samples`` to average them."""
-    if len(samples.points) < LEAST or len(set(samples.values)) < 2:
+    if len(samples.points) < LEAST:
         return False
-    varied, held = samples.varied()
-    return len(varied.axes) > 1 and (bool(held) or not varied.complete)
+    low, high = min(samples.values), max(samples.values)
+    if high - low <= 1e-12 * max(abs(low), abs(high)):  # they differ by rounding alone, if at all
+        return False
+    varied, _ = samples.varied()
+    return len(varied.axes) > 1 and not varied.complete
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,6 +413,7 @@ def settings() -> dict[str, object]:
         "nearby": NEARBY,
         "well": WELL,
         "covered": COVERED,
+        "each_covered": EACH_COVERED,
     }
 
 
@@ -431,13 +436,19 @@ class Plan:
         status: Callable[[str], None] = lambda message: None,
         fitted: Callable[[], None] = lambda: None,
         warn: Callable[[str], None] = lambda message: None,
-    ) -> dict[str, object]:
+    ) -> dict[str, object] | None:
         """The averages, as an export holds them. ``status`` is told what is averaged,
-        ``fitted`` each time the model was fitted and ``warn`` what was left out and why. What would
-        take more than ``room`` bytes of JSON keeps its measurements only."""
+        ``fitted`` each time the model was fitted and ``warn`` what was left out and why. They take
+        no more than ``room`` bytes of JSON: the last objectives keep their measurements only.
+        ``None`` where there is no room for any, which is known before a model is fitted."""
         names = self.results.names
         studies: dict[str, dict[str, Any]] = {}
-        missing, large, used = 0, 0, 0
+        made: dict[str, Any] = {"made_with": made_with(), "settings": settings(), "studies": []}
+        if room is not None and len(compact(made)) > room:
+            warn(f"no averages: {REASONS['size']}")
+            return None
+        entries: list[dict[str, Any]] = []
+        missing = 0
         available = _surrogate() is not None
         for task in self.tasks:
             fitting = task.fits and available
@@ -471,12 +482,7 @@ class Plan:
                 "left_out": dict(task.left_out),
                 **found,
             }
-            text = len(compact(entry))
-            if room is not None and found["one"] and used + text > room:
-                entry |= {"status": MEASURED, "reason": "size", "one": [], "two": []}
-                large += 1
-            else:
-                used += text
+            entries.append(entry)
             study = studies.setdefault(
                 task.study.id, {"id": task.study.id, "level": task.study.scope.level}
             )
@@ -487,16 +493,24 @@ class Plan:
                 "All measured results are there.\n"
                 "pip install scikit-learn"
             )
+        made["studies"] = [*studies.values()]
+        if room is None:
+            return made
+        size, large = len(compact(made)), 0
+        for entry in reversed(entries):
+            if size <= room:
+                break
+            if entry["one"]:
+                before = len(compact(entry))
+                entry |= {"status": MEASURED, "reason": "size", "supported": None}
+                entry |= {"one": [], "two": []}
+                size -= before - len(compact(entry))
+                large += 1
+        if size > room:
+            warn(f"no averages: {REASONS['size']}")
+            return None
         if large:
-            warn(f"no averages for {large} objective(s): the file would be too large to open")
-        made: dict[str, Any] = {
-            "made_with": made_with(),
-            "settings": settings(),
-            "studies": [*studies.values()],
-        }
-        if room is not None and len(compact(made)) > room:
-            warn("no averages: the file would be too large to open")
-            made["studies"] = []
+            warn(f"no averages for {large} of {len(entries)} objectives: {REASONS['size']}")
         return made
 
 
@@ -517,7 +531,9 @@ def _surrogate() -> Any:
     return _surrogate
 
 
-def watched(results: StudyResults, err: TextIO, *, room: int | None = None) -> dict[str, object]:
+def watched(
+    results: StudyResults, err: TextIO, *, room: int | None = None
+) -> dict[str, object] | None:
     """The averages of ``results`` (:meth:`Plan.run`), made as a person watches it: on the terminal
     ``err`` each objective is a step, over a progress bar of the fits; piped, only warnings and
     what came of each objective are said."""
@@ -536,7 +552,8 @@ def watched(results: StudyResults, err: TextIO, *, room: int | None = None) -> d
             )
     else:
         found = planned.run(room=room, warn=Steps(err).warn)
-    _summarize(results, found, err)
+    if found is not None:
+        _summarize(results, found, err)
     return found
 
 
@@ -569,6 +586,9 @@ def _summarize(results: StudyResults, found: Mapping[str, Any], err: TextIO) -> 
                 detail = "every combination was measured"
             else:
                 detail = REASONS[each["reason"]]
+            if each["held"] and each["status"] != MEASURED:
+                never = ", ".join(results.names.parameter(name) for name in each["held"])
+                detail += f"; never varied: {printable(never)}"
             called = printable(results.names.objective(each["label"]))
             lines.append((called, each["status"], detail))
     wide = max((len(called) for called, _, _ in lines), default=0)

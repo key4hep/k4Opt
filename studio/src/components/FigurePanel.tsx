@@ -93,9 +93,9 @@ export function FigurePanel(props: Props) {
     () => (view === "parallel" ? parallelOf(results, quantities, axes, shade) : null),
     [view, results, quantities, axes, shade],
   );
+  const goals = useMemo(() => quantities.filter(({ kind }) => kind === "objective"), [quantities]);
+  const goal = goals.find(({ key }) => key === chosen.effectOn) ?? goals[0];
   const effects = useMemo(() => {
-    const goals = quantities.filter((quantity) => quantity.kind === "objective");
-    const goal = goals.find(({ key }) => key === chosen.effectOn) ?? goals[0];
     if (view !== "effects" || !goal) return null;
     const label = goal.key.replace(/^objective:/, "");
     const effect =
@@ -108,8 +108,8 @@ export function FigurePanel(props: Props) {
         `${goal.called} is recorded in several units: they are not drawn on one scale.`,
       );
     const matrix = matrixOf(results, goal, shown, effect);
-    return { asked: { averages, effect, inputs, results }, goals, goal, shown, matrix };
-  }, [view, results, quantities, averages, chosen.effectOn, chosen.inputs]);
+    return { asked: { averages, effect, inputs, results }, goal, shown, matrix };
+  }, [view, results, goal, averages, chosen.inputs]);
   const panels = effects instanceof DrawError ? null : effects;
   const notes = useMemo(
     () =>
@@ -144,21 +144,25 @@ export function FigurePanel(props: Props) {
       <div className="key">
         {isChoice && <Tabs views={views} view={view} onView={(view) => onChange({ view })} />}
         {view === "effects" ? (
-          panels && (
+          goal && (
             <>
               <Axis
                 label="Objective"
-                quantities={panels.goals}
+                quantities={goals}
                 trials={results.trials}
-                value={panels.goal.key}
+                value={goal.key}
                 onChange={(effectOn) => onChange({ effectOn })}
               />
-              <Inputs
-                inputs={panels.asked.inputs}
-                shown={panels.shown}
-                onChange={(inputs) => onChange({ inputs })}
-              />
-              <EffectsStatus {...panels.asked} />
+              {panels && (
+                <>
+                  <Inputs
+                    inputs={panels.asked.inputs}
+                    shown={panels.shown}
+                    onChange={(inputs) => onChange({ inputs })}
+                  />
+                  <EffectsStatus {...panels.asked} />
+                </>
+              )}
             </>
           )
         ) : view === "scatter" ? (

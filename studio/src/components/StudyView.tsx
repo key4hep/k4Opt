@@ -48,6 +48,11 @@ export function StudyView(props: Props) {
   const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
   const [inspector, setInspector] = useState(() => !narrow.matches);
   const [view, setView] = useState<View>("scatter");
+  const [followed, setFollowed] = useState<Props["asked"]>(null);
+  if (props.asked && props.asked !== followed) {
+    setFollowed(props.asked);
+    setView(props.asked.view);
+  }
   const map = useMemo(() => mapOf(top), [top]);
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";

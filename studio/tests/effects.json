@@ -20,7 +20,8 @@
   "strong": 0.5,
   "nearby": 0.125,
   "well": 3,
-  "covered": 0.5
+  "covered": 0.5,
+  "each_covered": 0.375
  },
  "studies": [
   {

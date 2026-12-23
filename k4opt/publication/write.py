@@ -77,19 +77,7 @@ def publish(
     of them selected the best trial of their inner study, at any level: an inner study's count
     too): a publisher that read the study earlier never takes it back to that state.
     """
-    directory = Path(os.path.abspath(Path(root).expanduser()))
-    study = results.directory
-    try:  # where both lead: a link that cannot be read now would leave one unresolved
-        inside = study is not None and Path(realpath(directory)).is_relative_to(realpath(study))
-    except OSError as exc:
-        raise PublicationUnavailableError(
-            f"cannot say where {directory} leads: {exc.strerror or exc}"
-        ) from exc
-    if inside:
-        raise PublicationError(
-            f"{directory} is in the study directory {study}; publishing adds nothing to a study, "
-            "so publish somewhere else"
-        )
+    directory = _directory(results, root)
     public = public_snapshot(results)
     data = public.data
     if len(data) > MAX_SNAPSHOT_BYTES:  # a reader refuses it: none is written
@@ -186,6 +174,30 @@ def publish(
                     made_now.unlink(missing_ok=True)
             raise
     return entry
+
+
+def check_target(results: StudyResults, root: str | os.PathLike[str]) -> None:
+    """Raise :class:`PublicationError` if :func:`publish` would refuse the directory ``root`` or
+    the catalog in it, before anything slow is made for them."""
+    _read_catalog(_directory(results, root))
+
+
+def _directory(results: StudyResults, root: str | os.PathLike[str]) -> Path:
+    """The publication directory ``root``, which is not in the study directory."""
+    directory = Path(os.path.abspath(Path(root).expanduser()))
+    study = results.directory
+    try:  # where both lead: a link that cannot be read now would leave one unresolved
+        inside = study is not None and Path(realpath(directory)).is_relative_to(realpath(study))
+    except OSError as exc:
+        raise PublicationUnavailableError(
+            f"cannot say where {directory} leads: {exc.strerror or exc}"
+        ) from exc
+    if inside:
+        raise PublicationError(
+            f"{directory} is in the study directory {study}; publishing adds nothing to a study, "
+            "so publish somewhere else"
+        )
+    return directory
 
 
 def _checked_catalog(catalog: Catalog, results: StudyResults) -> bytes:

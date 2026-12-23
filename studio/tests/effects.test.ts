@@ -13,6 +13,7 @@ import {
   matrixOf,
   moved,
   NEARBY,
+  paint,
   placeOn,
   placesOf,
   pointOf,
@@ -232,9 +233,58 @@ describe("the panels", () => {
     expect(said(0, 2)?.state).toMatch(/may be wrong/);
     expect(said(1, 2)).toMatchObject({
       mean: null,
-      state: expect.stringMatching(/No trials nearby/),
+      state: expect.stringMatching(/No valid trials nearby/),
     });
     expect(said(1, 3)).toMatchObject({ mean: null, state: expect.stringMatching(/were invalid/) });
+  });
+});
+
+describe("a range of whole numbers", () => {
+  const numbers = Array.from({ length: 11 }, (_, n) => n);
+  /** The matrix of one parameter from 0 to 10, measured at each number, with `support`. */
+  function ranged(support: string): Matrix {
+    const parameter = { name: "n", called: "n", unit: null, isCategorical: false };
+    const mean = [...support].map((state, n) => ("nx".includes(state) ? null : n));
+    const average = { parameters: ["n"], grids: [numbers], mean, support: [...support] };
+    const marks = numbers.map((n) => ({
+      trial: { number: n, outcome: "feasible", candidate: new Map([["n", n]]) },
+      group: "feasible",
+      value: n,
+      uncertainty: null,
+      places: [n / 10],
+    }));
+    const matrix: Any = {
+      axes: [{ parameter, title: "n", listed: null, low: 0, high: 10, ticks: [] }],
+      panels: [{ key: "n", across: 0, up: 0, average }],
+      marks,
+      scale: { title: "", low: 0, high: 10, ticks: [] },
+      shades: null,
+      hasAverages: true,
+      unit: null,
+    };
+    return matrix;
+  }
+
+  it("has the trials of an exact average alone, not those beside them", () => {
+    const at = (isExact: boolean) =>
+      readingOf(ranged("s".repeat(11)), { panel: "n", across: 5, up: 0 }, isExact)?.nearby;
+    expect(at(true)?.map((mark) => mark.trial.number)).toEqual([5]);
+    expect(at(false)?.map((mark) => mark.trial.number)).toEqual([5, 4, 6]);
+  });
+
+  it.each([
+    ["ssssssssssn", 9], // a line from each to the next
+    ["snnsnnwnnns", 4], // a bar for each: nothing is beside any
+    ["ssnnsnnnnnn", 2],
+  ])("draws every average there is: %s", (support, strokes) => {
+    const matrix = { ...ranged(support), marks: [] };
+    let lines = 0;
+    const context: Any = new Proxy(
+      { measureText: () => ({ width: 10 }), lineTo: () => lines++ },
+      { get: (held: Any, name) => held[name] ?? (() => {}), set: () => true },
+    );
+    paint(context, matrix, placesOf(matrix, 600, 400), () => "black", null);
+    expect(lines).toBe(strokes);
   });
 });
 
@@ -301,6 +351,11 @@ describe("what is said of the averages", () => {
     expect(notesOf(said({ status: "limited", skill: 0.9 }), [], false).join()).toMatch(
       /Few trials support this/,
     );
+    const held = new Map([["thickness", 1.9]]);
+    const never = notesOf(said({ status: "limited", skill: 0.9, supported: 0.8, held }), [], false);
+    expect(never.join()).toMatch(
+      /of the other parameters that varied,A parameter never varied: use/,
+    );
   });
 
   it.each(["few", "constant", "skill", "unavailable", "failed", "size"])(
@@ -312,6 +367,16 @@ describe("what is said of the averages", () => {
       expect(reasonOf(only)).not.toMatch(/for this study/);
     },
   );
+
+  it("shows the parameters of a study of which one configuration was measured", () => {
+    const data = averages(grid.study.id, "measured");
+    const [effect] = data.studies[0]?.objectives ?? [];
+    const held = { size: 0, layers: 10, thickness: 1.4, material: "W" };
+    Object.assign(effect ?? {}, { reason: "few", held, one: [], two: [] });
+    const { inputs, matrix } = of(made(data));
+    expect(inputs).toHaveLength(4);
+    expect(placesOf(matrix, 800, 600).width).toBeGreaterThan(0);
+  });
 
   it("names a parameter that never changed, and a part of the trials that was used", () => {
     const notes = notesOf(

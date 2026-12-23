@@ -35,6 +35,53 @@ async function open(page: Page, content: unknown) {
   await tab(page).click();
 }
 
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Answer the page's requests with `files`; what is asked for. */
+async function serve(page: Page, files: Record<string, string>) {
+  const asked: string[] = [];
+  await page.route("**/data/**", (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
+    asked.push(path);
+    const body = files[path];
+    return route.fulfill(body ? { body, contentType: "application/json" } : { status: 404 });
+  });
+  return asked;
+}
+
+/** The files of the study `data` in a publication with its averages, and its entry in the catalog. */
+function published(data: { study: { id: string } }, name: string, made: object) {
+  const { id } = data.study;
+  const study = JSON.stringify(data);
+  const snapshot = digest(study);
+  const effects = JSON.stringify({ format: "k4opt.effects/1", snapshot, ...made });
+  return {
+    link: `./?study=${id}&snapshot=${snapshot.slice(0, 16)}&effects=${digest(effects).slice(0, 16)}`,
+    entry: {
+      id,
+      name,
+      geometry: "CLD_o2_v09.xml",
+      trials: 40,
+      published: "2026-12-01T12:00:00+00:00",
+      snapshot: { sha256: snapshot },
+      effects: { sha256: digest(effects) },
+    },
+    files: {
+      [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
+      [`studies/${id}/effects/${digest(effects).slice(0, 16)}.json`]: effects,
+    },
+  };
+}
+
+const catalogOf = (studies: object[]) => JSON.stringify({ format: "k4opt.catalog/1", studies });
+
+/** Open the published study `data` at its averages. */
+async function publishOne(page: Page, data: { study: { id: string } }, made: object) {
+  const { link, entry, files } = published(data, "made-up", made);
+  await serve(page, { "catalog.json": catalogOf([entry]), ...files });
+  await page.goto(link);
+}
+
 /** Where a value of two parameters is in the middle of a panel's cell, as shares of the panel. */
 async function clickAt(page: Page, name: string, across: number, up: number) {
   const box = await panel(page, name).boundingBox();
@@ -96,7 +143,7 @@ test("a panel fills the figure, is read by keyboard, and Escape brings back the 
   for (const key of ["ArrowRight", "ArrowRight", "ArrowUp", "ArrowUp"])
     await page.keyboard.press(key);
   await expect(page.locator(".reading")).toContainText("The size 7.5 mm, The layers 30");
-  await expect(page.locator(".reading")).toContainText("No trials nearby.");
+  await expect(page.locator(".reading")).toContainText("No valid trials nearby.");
   await page.keyboard.press("Escape");
   await expect(page.locator(".panel")).toHaveCount(10);
   await expect(page.getByRole("button", { name: "Enlarge The size and The layers" })).toBeFocused();
@@ -135,6 +182,47 @@ test("how the averages were made is told in a few facts, with model and software
   await expect(told).toContainText("Prediction quality0.81");
   await told.getByText("Model and software").click();
   await expect(told).toContainText("scikit-learn");
+});
+
+test("the label opens a panel that stays in the window, also when it gets longer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await publishOne(page, made(null), averages(grid.study.id));
+  await status(page).click();
+  const told = page.getByRole("dialog", { name: "Predicted averages" });
+  await told.getByText("Model and software").click();
+  await expect
+    .poll(async () => {
+      const box = await told.boundingBox();
+      return box && box.y + box.height;
+    })
+    .toBeLessThanOrEqual(560);
+});
+
+test("an objective in several units is told, and another can be chosen", async ({ page }) => {
+  const data = structuredClone(grid);
+  data.trials.forEach(
+    (trial: { assessment: { objectives: { unit: string }[] } | null }, i: number) => {
+      const first = trial.assessment?.objectives?.[0];
+      if (first && i % 2) first.unit = "mm";
+    },
+  );
+  await open(page, data);
+  await expect(page.getByText(/is recorded in several units/).first()).toBeVisible();
+  await page.getByLabel("Objective", { exact: true }).selectOption({ index: 1 });
+  await expect(page.locator(".panel").first()).toBeVisible();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test("a panel shows the button that enlarges it", async ({ page }) => {
+    await open(page, made());
+    const button = page.getByRole("button", { name: "Enlarge The size and The layers" });
+    await expect(button).toHaveCSS("opacity", "1");
+    await button.tap();
+    await expect(page.locator(".panel")).toHaveCount(1);
+  });
 });
 
 test("a file without averages shows its trials, and says how to get them", async ({ page }) => {
@@ -181,7 +269,6 @@ for (const [where, width, height] of [
   });
 
 test.describe("published averages", () => {
-  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
   const { id } = grid.study;
   const study = JSON.stringify(made(null));
   const snapshot = digest(study);
@@ -206,19 +293,12 @@ test.describe("published averages", () => {
       effects: latest && { sha256: digest(latest) },
     };
     const files: Record<string, string> = {
-      "catalog.json": JSON.stringify({ format: "k4opt.catalog/1", studies: [entry] }),
+      "catalog.json": catalogOf([entry]),
       [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
       [`studies/${id}/effects/${name(first)}.json`]: first,
       [`studies/${id}/effects/${name(second)}.json`]: second,
     };
-    const asked: string[] = [];
-    await page.route("**/data/**", (route) => {
-      const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
-      asked.push(path);
-      const body = files[path];
-      return route.fulfill(body ? { body, contentType: "application/json" } : { status: 404 });
-    });
-    return asked;
+    return serve(page, files);
   }
 
   test("are asked for once they are looked at, and named in the address", async ({ page }) => {
@@ -261,5 +341,54 @@ test.describe("published averages", () => {
     await page.goto(`${link}&view=results`);
     await tab(page).click();
     await expect(page.locator(".note").getByText("No averages for this study.")).toBeVisible();
+  });
+
+  /** Two studies with a map, the first at its averages. */
+  async function two(page: Page) {
+    const [one, other] = [id, `${id.slice(0, -1)}${id.endsWith("0") ? 1 : 0}`].map((id, i) => {
+      const data = structuredClone(grid);
+      data.study.id = id;
+      const [held] = exact.studies;
+      return published(data, `study-${i}`, { ...exact, studies: [{ ...held, id }] });
+    });
+    if (!one || !other) throw new Error("no two studies");
+    const asked = await serve(page, {
+      "catalog.json": catalogOf([one.entry, other.entry]),
+      ...one.files,
+      ...other.files,
+    });
+    await page.goto(one.link);
+    await expect(status(page)).toHaveText(/Exact averages/);
+    const next = async () => {
+      await page
+        .getByRole("button", { name: /study-0/ })
+        .first()
+        .click();
+      await page.getByText("study-1").first().click();
+      await expect(page).toHaveURL(new RegExp(other.entry.id));
+    };
+    return { asked, next };
+  }
+
+  test("asked for by a link are not shown again of the next study", async ({ page }) => {
+    const { next } = await two(page);
+    await page.getByRole("tab", { name: "Scatter" }).click();
+    await next();
+    await expect(page.getByRole("tab", { name: "Scatter" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  test("of the next study are not asked for while its map is shown", async ({ page }) => {
+    const { asked, next } = await two(page);
+    await page.getByRole("button", { name: "Study", exact: true }).click();
+    await next();
+    const effects = () => asked.filter((path) => path.includes("/effects/")).length;
+    await expect(page.locator(".study")).toHaveAttribute("data-view", "study");
+    expect(effects()).toBe(1);
+    await page.getByRole("button", { name: "Results" }).click();
+    await expect(status(page)).toHaveText(/Exact averages/); // as the study before was left
+    expect(effects()).toBe(2);
   });
 });

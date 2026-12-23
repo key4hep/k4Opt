@@ -12,9 +12,10 @@ from typing import Any
 
 import pytest
 
+from k4opt.cli import main
 from k4opt.optimization import StudyResults, effects
 from k4opt.publication import Catalog, PublicationError, publish
-from k4opt.publication.averages import averaged
+from k4opt.publication.averages import averaged, effects_file
 from k4opt.publication.catalog import CATALOG_NAME
 
 GRID = Path(__file__).resolve().parents[3] / "studio" / "tests" / "fixtures" / "grid.json"
@@ -126,6 +127,28 @@ def test_averages_that_failed_are_made_again(
         patched.setattr(surrogate, "predicted", broken)
         publish(results, tmp_path, effects=made(results, tmp_path))
     assert reasons(tmp_path) == ["failed", "failed"]
+    with monkeypatch.context() as patched:  # installed, and broken
+        patched.setattr(effects, "_surrogate", lambda: None)
+        publish(results, tmp_path, effects=made(results, tmp_path))
+    assert reasons(tmp_path) == ["unavailable", "unavailable"]
     publish(results, tmp_path, effects=made(results, tmp_path))
     assert "failed" not in reasons(tmp_path)
     assert made(results, tmp_path) is None
+
+
+def test_averages_say_of_which_snapshot_they_are_whatever_they_hold(results: StudyResults) -> None:
+    held = {"format": "another", "snapshot": "0" * 64, "studies": []}
+    data = json.loads(effects_file(results.id, "a" * 64, held)[1])
+    assert (data["format"], data["snapshot"]) == ("k4opt.effects/1", "a" * 64)
+
+
+def test_a_catalog_that_is_refused_is_refused_before_anything_is_computed(
+    tmp_path: Path, results: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("k4opt.publication.cli.load_results", lambda path: results)
+    monkeypatch.setattr("k4opt.publication.cli.averaged", lambda *a: pytest.fail("computed"))
+    (tmp_path / CATALOG_NAME).write_text("{")
+    err = io.StringIO()
+    command = ["publish", "s", "--output", str(tmp_path), "--yes"]
+    assert main(command, stdout=io.StringIO(), stderr=err) == 1
+    assert "is left as it is" in err.getvalue()

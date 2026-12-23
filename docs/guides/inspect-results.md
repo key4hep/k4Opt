@@ -107,6 +107,8 @@ Click the label for the details:
   optimistic elsewhere.
 - **Well supported** is the share of the averages with enough trials nearby that also vary the other parameters.
   The others are hatched or dashed, and blank where there are none.
+- **A parameter that never varied** is named beside the figure. The averages hold only at its one value: predicted
+  ones are then limited evidence at most.
 
 Use predicted averages to choose what to measure next, not to rule out designs:
 

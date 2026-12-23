@@ -426,9 +426,13 @@ def _grid_points(study: StudySpec) -> int | None:
 
 def _load(args: argparse.Namespace, err: TextIO) -> StudyResults:
     results = load_results(args.study)
+    _warn(results, err)
+    return results
+
+
+def _warn(results: StudyResults, err: TextIO) -> None:
     for warning in results.warnings:  # it can name a path or what a record holds
         print(f"k4opt: warning: {printable(warning)}", file=err)
-    return results
 
 
 def cmd_show(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -446,8 +450,13 @@ def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     steps, live = Steps(err), interactive(err)
     if live:
         steps("reading the study")
-    results = _load(args, err)
+    try:
+        results = load_results(args.study)
+    except BaseException:
+        steps.done(ok=False)
+        raise
     steps.done()
+    _warn(results, err)
     if args.output is not None:  # before anything is computed for it
         check_output(results, args.output)
     effects = None

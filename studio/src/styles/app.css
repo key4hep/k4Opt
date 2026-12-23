@@ -1630,6 +1630,11 @@ code {
   .square {
     width: 40px;
   }
+  .panel > .button {
+    width: 32px;
+    height: 32px;
+    opacity: 1; /* nothing points at a panel before it is touched */
+  }
   .small {
     height: 32px;
   }

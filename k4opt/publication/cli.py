@@ -23,6 +23,7 @@ from k4opt.optimization import load_results
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
 from k4opt.publication.averages import averaged
 from k4opt.publication.exposure import said_of_path, said_of_withheld
+from k4opt.publication.write import check_target
 from k4opt.terminal import Style, color, is_tty, printable
 
 _LABEL = 12  # the column of what a line says, after its label
@@ -123,6 +124,7 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     release = found.release(code=code, inputs=inputs)
     effects = None
     if not args.no_effects:
+        check_target(results, args.output)
         try:
             effects = averaged(results, Path(args.output).expanduser(), found.snapshot, err)
         except KeyboardInterrupt:

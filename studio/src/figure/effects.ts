@@ -7,7 +7,7 @@
 // how it is painted, on the page and in an image alike.
 
 import { type Average, type Effect, keyOf, type Support } from "../results/effects";
-import { count, number, parameterText, type Scalar } from "../results/format";
+import { number, parameterText, type Scalar } from "../results/format";
 import type { Parameter, Results, Trial } from "../results/read";
 import { FAINT, GROUPS, type Group, groupOf, type Kept, type Quantity, reachOf } from "./draw";
 import { clean, roundStep, shadeAt, textsOf } from "./parallel";
@@ -72,16 +72,18 @@ export interface Matrix {
 }
 
 /** The parameters of `results` that can be an axis: those it searched that had more than one value,
- * whether or not a trial with the other one gave a result; never one with a single value to take. */
+ * whether or not a trial with the other one gave a result; never one with a single value to take. Those
+ * the averages of `effect` are by, if there are any. */
 export function inputsOf(results: Results, effect: Effect | null): Parameter[] {
-  return results.parameters.filter((p) => {
+  const varied = results.parameters.filter((p) => {
     if (p.role !== "searched" || p.reach === null) return false;
     if ("values" in p.reach && p.reach.values.length < 2) return false;
-    if (effect !== null) return !effect.held.has(p.name);
     const values = new Set(results.trials.map((trial) => trial.candidate.get(p.name)));
     values.delete(undefined);
     return values.size > 1;
   });
+  const averaged = varied.filter((p) => !effect?.held.has(p.name));
+  return averaged.length > 0 ? averaged : varied;
 }
 
 /** `inputs` as the reader chose them, by their names and in that order, or the first ones. */
@@ -399,7 +401,7 @@ export function moved(panel: Panel, cell: Cell, across: number, up: number): Cel
 export const STATES: Record<Support, string> = {
   s: "Enough trials nearby.",
   w: "Weakly supported: may be wrong.",
-  n: "No trials nearby.",
+  n: "No valid trials nearby.",
   x: "Trials here or nearby were invalid.",
 };
 
@@ -429,7 +431,7 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
       ...shown.map(({ place, axis, value }) => {
         const [is, here] = [mark.places[place] ?? null, placeOn(axis, value)];
         if (is === null || here === null) return Number.POSITIVE_INFINITY;
-        if (axis.listed && (axis.parameter.isCategorical || isExact))
+        if (isExact || (axis.listed && axis.parameter.isCategorical))
           return is === here ? 0 : Number.POSITIVE_INFINITY;
         return distance(axis, mark.trial.candidate.get(axis.parameter.name), value);
       }),
@@ -600,18 +602,18 @@ function curve(
     context.stroke();
     context.setLineDash([]);
   };
-  if (axis.listed) {
-    // values to choose from have nothing between them: a bar for each, and no line from one to the next
-    points.forEach((point, i) => {
-      const [from, to] = cells[i] ?? [0, 0];
-      const half = Math.min(28, 0.32 * (xOf(box, to) - xOf(box, from)));
-      if (point)
-        stroke(average.support[i] === "w", () => {
-          context.moveTo(point.x - half, point.y);
-          context.lineTo(point.x + half, point.y);
-        });
+  // values to choose from have nothing between them: a bar for each, and no line from one to the next;
+  // of a range, one with none beside it to draw a line to
+  points.forEach((point, i) => {
+    if (!point || !(axis.listed || (!points[i - 1] && !points[i + 1]))) return;
+    const [from, to] = cells[i] ?? [0, 0];
+    const half = Math.max(3, Math.min(28, 0.32 * (xOf(box, to) - xOf(box, from))));
+    stroke(average.support[i] === "w", () => {
+      context.moveTo(point.x - half, point.y);
+      context.lineTo(point.x + half, point.y);
     });
-  } else {
+  });
+  if (!axis.listed)
     for (const isWeak of [true, false])
       stroke(isWeak, () => {
         points.slice(1).forEach((to, i) => {
@@ -622,7 +624,6 @@ function curve(
           context.lineTo(to.x, to.y);
         });
       });
-  }
   cells.forEach(([from, to], i) => {
     if (average.support[i] !== "x") return;
     const x = xOf(box, from);
@@ -805,14 +806,4 @@ function written(
     for (const { at, text } of scale.ticks)
       context.fillText(cut(text, RIGHT - 10), box.x + box.width + 6, yOf(box, at));
   }
-}
-
-/** The trials that have no value of the objective, in words, by how they ended; none if all have. */
-export function leftOutText(marks: Mark[]): string | null {
-  const left = new Map<string, number>();
-  for (const { trial, value } of marks)
-    if (value === null) left.set(trial.outcome, (left.get(trial.outcome) ?? 0) + 1);
-  if (left.size === 0) return null;
-  const said = [...left].map(([outcome, n]) => `${n} ${outcome}`).join(", ");
-  return `${count(marks.length, "trial")}, of which without a value: ${said}`;
 }

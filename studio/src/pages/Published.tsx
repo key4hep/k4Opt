@@ -62,9 +62,9 @@ export function Published() {
   const [theme, setTheme] = useTheme();
   const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
-  const [figure, setFigure] = useState<Figure>("scatter");
+  const [wantedFor, setWantedFor] = useState<number | null>(null); // the opening that shows averages
   const [asked, setAsked] = useState<{ view: Figure } | null>(null);
-  const isWanted = useRef(false); // as `figure` says, also between two drawings of the page
+  const isWanted = useRef(false); // whether they are shown, also between two drawings of the page
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [isOut, setOut] = useState(false);
 
@@ -212,7 +212,7 @@ export function Published() {
   const seeFigure = useCallback(
     (view: Figure) => {
       isWanted.current = view === "effects";
-      setFigure(view);
+      setWantedFor(view === "effects" ? (now()?.opening ?? null) : null);
       const named = readLink(location.search); // not that of another study, on its way
       const about = now()?.about;
       if (named?.id === about?.id && named?.snapshot === about?.snapshot) nameShown();
@@ -230,7 +230,7 @@ export function Published() {
     shown === null || newest === null || newest === shown.about.effects
       ? null
       : linkTo({ ...shown.about, inner: null, trial: null, effects: newest, view: "results" });
-  const averages = useAverages(shown, figure === "effects", newer);
+  const averages = useAverages(shown, shown !== null && shown.opening === wantedFor, newer);
   return (
     <Page
       theme={theme}

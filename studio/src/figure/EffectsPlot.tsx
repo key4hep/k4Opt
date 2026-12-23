@@ -401,7 +401,10 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
       )}
       {key.groups
         .filter(({ group }) => group === "none")
-        .map(({ called, mark }) => entry(called, <Shape kind={mark.trial.outcome} />))}
+        .map(({ called, mark: { trial } }) => {
+          const isDrawn = ["invalid", "rejected"].includes(trial.outcome); // the others as a circle
+          return entry(called, <Shape kind={isDrawn ? trial.outcome : "none"} />);
+        })}
       {key.isWeak && entry(KEY.weak, <i className="swatch" data-state="weak" />)}
       {key.isBlank && entry(KEY.blank, <i className="swatch" />)}
       {key.isInvalid && entry(KEY.invalid, <i className="swatch" data-state="invalid" />)}

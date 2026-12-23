@@ -184,6 +184,12 @@ class _Model:
     ) -> tuple[list[Array], dict[tuple[int, int], Array]]:
         """The average at each value of ``curves`` of each parameter, over all others, and at each
         pair of values of ``surfaces`` (none for pairs that are not averaged)."""
+        if self.flat:
+            sizes = [len(grid) for grid in surfaces]
+            pairs = [(j, i) for i in range(len(sizes)) for j in range(i)]
+            return [np.full(len(grid), self.mean) for grid in curves], {
+                (j, i): np.full((sizes[j], sizes[i]), self.mean) for j, i in pairs
+            }
         logs = np.log(
             np.maximum([self._averaged(i) for i in range(len(self.scales))], np.finfo(float).tiny)
         )
@@ -260,6 +266,14 @@ class _Support:
         near = [self._of(i, grid, samples.points) for i, grid in enumerate(surfaces)]
         self.near = np.vstack(near)  # for each value of every parameter, one after the other
         self.starts: Array = np.cumsum([0, *(len(each) for each in near[:-1])])
+        # which of the values tried each trial has, for each parameter
+        tried = [
+            {value: at for at, value in enumerate(dict.fromkeys(p[i] for p in samples.points))}
+            for i in range(len(samples.axes))
+        ]
+        self.tried: Array = np.array(
+            [[each[p[i]] for p in samples.points] for i, each in enumerate(tried)], dtype=float
+        )
 
     def _of(self, index: int, grid: Sequence[Scalar], points: Sequence[tuple[Any, ...]]) -> Array:
         if not points:
@@ -268,13 +282,19 @@ class _Support:
 
     def _covered(self, near: Sequence[Array]) -> Array:
         """The share of each parameter's values that the trials near a value shown are near to: of
-        a pair, the trials that are near both of its values, each trial by itself."""
+        a pair, the trials that are near both of its values, each trial by itself. None of a
+        parameter all those trials have the same value of: it can be near to many listed ones, or
+        be one of two, and what the others change is unseen."""
         lengths = [len(grid) for grid in self.surfaces]
         rows = []
         for first in near[0] > 0:
             there = near[1][:, first] if len(near) == 2 else np.ones((1, first.sum()))
             found = there @ self.near[:, first].T > 0
-            rows.append(np.add.reduceat(found, self.starts, axis=1, dtype=float) / lengths)
+            share = np.add.reduceat(found, self.starts, axis=1, dtype=float) / lengths
+            tried = self.tried[:, first]
+            count = there.sum(axis=1, keepdims=True)
+            differ = count * (there @ (tried**2).T) > (there @ tried.T) ** 2  # whole numbers
+            rows.append(share * differ)
         return np.array(rows) if len(near) == 2 else np.concatenate(rows)
 
     def __call__(self, shown: tuple[int, ...], grids: Sequence[Sequence[Scalar]]) -> str:

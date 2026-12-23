@@ -58,15 +58,19 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
   const notes: string[] = reason === null ? [] : [reason];
   const isShown = effect !== null && effect.status !== "measured";
   if (isShown) {
+    const why =
+      (effect.skill ?? 0) < 0.5
+        ? "Weak prediction"
+        : effect.held.size > 0 && (effect.supported ?? 0) >= 0.5
+          ? "A parameter never varied"
+          : "Few trials support this";
     notes.push(
       effect.status === "exact"
         ? "Mean of all trials with these values"
-        : "Model prediction, averaged over the full ranges of the other parameters",
+        : `Model prediction, averaged over the full ranges of ${othersOf(effect)}`,
     );
     if (effect.status === "limited")
-      notes.push(
-        `${(effect.skill ?? 0) < 0.5 ? "Weak prediction" : "Few trials support this"}: use it only to choose what to measure next.`,
-      );
+      notes.push(`${why}: use it only to choose what to measure next.`);
     if (effect.used < effect.configurations)
       notes.push(`Uses ${number(effect.used)} of ${number(effect.configurations)} combinations`);
   }
@@ -90,6 +94,8 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
   return notes;
 }
 
+const othersOf = ({ held }: Effect) => `the other parameters${held.size > 0 ? " that varied" : ""}`;
+
 /** How the averages were made and how far to trust them, at a glance. */
 export interface Explained {
   summary: string;
@@ -111,13 +117,12 @@ export function explained(asked: Asked): Explained {
     return { summary: reasonOf(asked) ?? NONE, facts: [measured, ...quality], caution: null };
   if (effect.status === "exact")
     return {
-      summary: "Every combination was measured. Each average is a plain mean, without a model.",
+      summary: `Every combination ${effect.held.size > 0 ? "of the parameters that varied " : ""}was measured. Each average is a plain mean, without a model.`,
       facts: [measured],
       caution: null,
     };
   return {
-    summary:
-      "A model fitted to the trials predicts the objective. Its predictions are averaged over the full ranges of the other parameters.",
+    summary: `A model fitted to the trials predicts the objective. Its predictions are averaged over the full ranges of ${othersOf(effect)}.`,
     facts: [
       measured,
       ...quality,

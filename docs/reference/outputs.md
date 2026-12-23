@@ -98,7 +98,7 @@ without a map is not read: export the study again.
 PUBLICATION/
 ├── catalog.json                       every published study
 └── studies/<id>/
-    ├── snapshots/<hash>.json          the study's JSON export
+    ├── snapshots/<hash>.json          the study's JSON export, without `effects`
     ├── effects/<hash>.json            its parameter effects
     ├── software/<hash>.json           what it ran on
     └── artifacts/<hash>               files it chose to include

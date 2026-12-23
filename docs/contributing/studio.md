@@ -24,7 +24,7 @@ its snapshot and the selected trial, so a link keeps showing what it showed:
 `?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=DIGITS&view=study`. `inner` is there for a trial of an inner
 study alone, and names the study that holds it. `effects` is there while the parameter effects are shown, and
 names the averages. `view` is there only where it differs from what the link shows by itself: the map without a
-trial or `inner`, the results with one.
+trial, `inner` or `effects`, the results with one.
 
 ## The map of a study
 
