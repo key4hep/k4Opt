@@ -42,11 +42,12 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 | `src/publication.ts` | asking for the catalog and the studies: the one place that connects |
 | `src/results/` | reading an export, finding its inner studies (`levels.ts`), naming and wording its values, the table's columns; no React |
 | `src/filter.ts` | which trials the reader keeps, for the figure, the table and the counts alike; no React |
-| `src/figure/` | drawing the trials: as marks (`draw.ts`) with Plotly, which `Plot.tsx` alone calls, and as lines (`parallel.ts`) on a canvas |
+| `src/figure/` | drawing the trials: as marks (`draw.ts`) with Plotly, which `Plot.tsx` alone calls, as lines (`parallel.ts`) and as parameter effects (`effects.ts`) on a canvas |
 | `src/components/` | the parts of a page |
 | `src/styles/tokens.css` | every color and font, light and dark |
 | `nginx.conf`, `publication.conf`, `start.sh` | the server of the container |
 | `tests/*.json` | what the tests compare Studio with, written by k4opt |
+| `tests/made.ts` | a made-up study of four parameters, for the tests of the parameter effects |
 
 A trial is named by its study's id and its number, `[id, number]`, everywhere: in the selection, the
 table and the `customdata` of a figure's points. Never by its place in a list.

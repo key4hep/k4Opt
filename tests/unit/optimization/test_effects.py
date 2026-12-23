@@ -1,0 +1,482 @@
+"""The averages of a study's parameters: exact where every combination was measured, a model's where
+it predicts trials it was not fitted to, and the measurements alone, with the reason, everywhere
+else. No study is refused, and nothing here can stop an export."""
+
+from __future__ import annotations
+
+import io
+import itertools
+import json
+import math
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from k4opt.cli import main
+from k4opt.optimization import StudyResults, effects
+from k4opt.optimization import _export as exporting
+from k4opt.optimization.effects import Axis, Samples, analyzed, cell_of, needs_model, plan
+from k4opt.problem import Domain
+
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = ROOT / "studio" / "tests" / "fixtures"
+
+
+def unit(count: int) -> tuple[Axis, ...]:
+    return tuple(Axis(f"x{i}", Domain(range=(0.0, 1.0))) for i in range(count))
+
+
+def of(
+    axes: Sequence[Axis],
+    points: Sequence[Sequence[Any]],
+    function: Callable[..., float],
+    uncertainty: float | None = None,
+    invalid: Sequence[Sequence[Any]] = (),
+) -> Samples:
+    measured = [(tuple(p), function(*p), uncertainty) for p in points]
+    return Samples.merged(axes, measured, [tuple(p) for p in invalid])
+
+
+def scattered(count: int, wide: int, seed: int = 1) -> list[list[float]]:
+    import numpy as np
+
+    return np.random.default_rng(seed).random((count, wide)).tolist()
+
+
+def averaged(samples: Samples) -> dict[str, Any]:
+    found, problem = analyzed(samples, lambda: None, needs_model(samples))
+    assert problem is None
+    return found
+
+
+def grid_study() -> StudyResults:
+    """The 4 x 3 grid of cell sizes and thresholds of the CLD, two objectives."""
+    return StudyResults.from_dict(json.loads((FIXTURES / "grid.json").read_text()))
+
+
+# --- exact averages ----------------------------------------------------------------------------
+
+
+def test_a_complete_grid_is_averaged_exactly() -> None:
+    axes = (Axis("a", Domain(values=(1, 2))), Axis("b", Domain(values=("x", "y", "z")), True))
+    values = {
+        (1, "x"): 1.0,
+        (1, "y"): 2.0,
+        (1, "z"): 6.0,
+        (2, "x"): 3.0,
+        (2, "y"): 3.0,
+        (2, "z"): 0,
+    }
+    found = averaged(of(axes, list(values), lambda *p: values[p]))
+    assert (found["status"], found["skill"]) == ("exact", None)
+    a, b = found["one"]
+    assert (a["grid"], a["mean"]) == ([1, 2], [3.0, 2.0])
+    assert (b["grid"], b["mean"]) == (["x", "y", "z"], [2.0, 2.5, 3.0])
+    (surface,) = found["two"]
+    assert surface["parameters"] == ["a", "b"]
+    assert surface["mean"] == [1.0, 2.0, 6.0, 3.0, 3.0, 0.0]  # the first parameter's rows
+
+
+def test_a_range_of_integers_that_was_measured_whole_is_a_complete_grid() -> None:
+    axes = (Axis("n", Domain(range=(1, 3)), integer=True), Axis("b", Domain(values=(0.5, 1.0))))
+    samples = of(axes, list(itertools.product((1, 2, 3), (0.5, 1.0))), lambda n, b: n * b)
+    assert averaged(samples)["status"] == "exact"
+    assert not replace(samples, points=samples.points[:-1], values=samples.values[:-1]).complete
+
+
+def test_the_averages_of_a_real_grid_study_are_the_means_of_its_measurements() -> None:
+    results = grid_study()
+    made = plan(results).run()
+    (study,) = made["studies"]  # type: ignore[misc]
+    assert study["id"] == results.id and [o["status"] for o in study["objectives"]] == ["exact"] * 2
+    cell, threshold = study["objectives"][0]["one"]
+    for shown, at in ((cell, "ecal_cell_size"), (threshold, "ecal_mip_threshold")):
+        for value, mean in zip(shown["grid"], shown["mean"], strict=True):
+            measured = [
+                t.assessment.objectives[0].value
+                for t in results.trials
+                if t.assessment is not None and t.assessment.objectives and t.candidate[at] == value
+            ]
+            assert mean == pytest.approx(math.fsum(measured) / len(measured), rel=1e-15)
+
+
+# --- the measurements alone, and why -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("points", "function", "reason"),
+    [
+        ([], lambda a, b: a, "few"),
+        ([(0.1 * i, 0.09 * i) for i in range(9)], lambda a, b: a, "few"),
+        ([(0.1, 0.2), (0.3, 0.4)] * 10, lambda a, b: a, "few"),  # two configurations
+        ([(0.05 * i, 0.04 * i) for i in range(20)], lambda a, b: 4.0, "constant"),
+        ([(0.05 * i, 0.5) for i in range(20)], lambda a, b: a, "one"),  # b never varied
+    ],
+)
+def test_a_study_that_cannot_be_averaged_says_why(points: Any, function: Any, reason: str) -> None:
+    found = averaged(of(unit(2), points, function))
+    assert (found["status"], found["reason"]) == ("measured", reason)
+    assert found["one"] == found["two"] == []
+    assert found["configurations"] == len(set(points))
+
+
+def test_a_parameter_that_never_varied_is_said_and_is_no_axis() -> None:
+    axes = (
+        *unit(1),
+        Axis("n", Domain(values=(1, 2, 3))),
+        Axis("m", Domain(values=("u", "v")), True),
+    )
+    points = [(0.05 * i, 2, "uv"[i % 2]) for i in range(5)]
+    samples, held = of(
+        axes, points, lambda a, n, m: a, invalid=[(0.5, 3, "u"), (0.5, 2, "u")]
+    ).varied()
+    assert held == {"n": 2} and [a.name for a in samples.axes] == ["x0", "m"]
+    assert samples.invalid == ((0.5, "u"),)  # the other one has another n
+
+
+def test_without_scikit_learn_the_measurements_stay(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "k4opt.optimization._surrogate", None)
+    monkeypatch.delattr("k4opt.optimization._surrogate", raising=False)
+    results = grid_study()
+    said: list[str] = []
+    planned = plan(replace(results, trials=results.trials[:-1]))
+    made = planned.run(warn=said.append)
+    assert planned.fits == 0
+    assert [o["reason"] for o in made["studies"][0]["objectives"]] == ["unavailable"] * 2  # type: ignore[index]
+    assert len(said) == 1 and said[0].endswith("pip install scikit-learn")
+    assert plan(results).run()["studies"][0]["objectives"][0]["status"] == "exact"  # type: ignore[index]
+
+
+def test_averages_that_would_make_the_file_too_large_are_left_out() -> None:
+    results, said = grid_study(), []
+    whole = plan(results).run()
+    first = len(effects.compact(whole["studies"][0]["objectives"][0]))  # type: ignore[index]
+    made = plan(results).run(room=first + 2000, warn=said.append)
+    assert len(effects.compact(made)) <= first + 2000
+    said.clear()
+    made = plan(results).run(room=10, warn=said.append)
+    assert made["studies"] == [] and "too large" in said[-1]
+
+
+# --- the model ---------------------------------------------------------------------------------
+
+
+MIXED = (
+    Axis("size", Domain(range=(2.0, 20.0))),
+    Axis("layers", Domain(range=(10, 40)), integer=True),
+    Axis("thick", Domain(values=(1.4, 1.9, 2.6))),
+    Axis("kind", Domain(values=("W", "Pb", "Cu")), True),
+)
+
+
+def mixed(size: float, layers: int, thick: float, kind: str) -> float:
+    return size / 20 + 30 / layers * thick + {"W": 1.0, "Pb": 0.6, "Cu": 0.3}[kind] * size / 10
+
+
+def mixed_points(count: int) -> list[tuple[Any, ...]]:
+    import numpy as np
+
+    rng = np.random.default_rng(3)
+    return [
+        (
+            float(rng.uniform(2, 20)),
+            int(rng.integers(10, 41)),
+            float(rng.choice([1.4, 1.9, 2.6])),
+            str(rng.choice(["W", "Pb", "Cu"])),
+        )
+        for _ in range(count)
+    ]
+
+
+def test_the_averages_of_the_model_are_those_of_its_predictions() -> None:
+    """For every kind of parameter, against the plain mean over many points of the domain."""
+    pytest.importorskip("sklearn")
+    import numpy as np
+
+    from k4opt.optimization import _surrogate
+
+    samples = of(MIXED, mixed_points(50), mixed)
+    encoding = _surrogate._Encoding(MIXED)
+    model = _surrogate._Model(
+        encoding, encoding.all(samples.points), np.array(samples.values), np.zeros(50)
+    )
+    grids = [axis.shown(3, cells=True) for axis in MIXED]
+    one, two = model.averages(grids, grids)
+    size = np.linspace(2, 20, 2001)[:-1] + 0.0045  # the middles of 2000 cells
+    domains = [size[::50] + 0.2205, range(10, 41), (1.4, 1.9, 2.6), ("W", "Pb", "Cu")]
+    for i, grid in enumerate(grids):
+        for at, value in enumerate(grid):
+            points = list(
+                itertools.product(*(d if k != i else [value] for k, d in enumerate(domains)))
+            )
+            assert one[i][at] == pytest.approx(model.predict(encoding.all(points)).mean(), abs=2e-4)
+    points = list(itertools.product(domains[0], [grids[1][1]], domains[2], ["Pb"]))
+    assert two[1, 3][1, 1] == pytest.approx(model.predict(encoding.all(points)).mean(), abs=2e-4)
+
+
+def test_an_interaction_no_curve_shows_is_in_the_surface_and_an_idle_parameter_is_flat() -> None:
+    pytest.importorskip("sklearn")
+    import numpy as np
+
+    found = averaged(
+        of(unit(4), scattered(60, 4), lambda a, b, c, d: 3 * a + 6 * (b - 0.5) * (c - 0.5))
+    )
+    assert found["status"] in ("predicted", "limited") and found["skill"] > 0.9
+    curves = {c["parameter"]: np.array(c["mean"], float) for c in found["one"]}
+    grid = np.array(found["one"][0]["grid"])
+    shown = ~np.isnan(curves["x0"])
+    assert np.abs(curves["x0"] - 3 * grid)[shown].max() < 0.15  # 5% of its range
+    assert all(np.nanmax(curves[n]) - np.nanmin(curves[n]) < 0.2 for n in ("x1", "x2", "x3"))
+    (surface,) = (s for s in found["two"] if s["parameters"] == ["x1", "x2"])
+    b, c = (np.array(g) for g in surface["grids"])
+    truth = 1.5 + 6 * np.outer(b - 0.5, c - 0.5).ravel()
+    mean = np.array(surface["mean"], float)
+    there = ~np.isnan(mean)
+    assert 1 - ((mean - truth)[there] ** 2).sum() / ((truth[there] - 1.5) ** 2).sum() > 0.8
+
+
+def test_noise_is_not_averaged() -> None:
+    pytest.importorskip("sklearn")
+    import numpy as np
+
+    noise = iter(np.random.default_rng(5).normal(size=40).tolist())
+    found = averaged(of(unit(3), scattered(40, 3), lambda *p: next(noise)))
+    assert (found["status"], found["reason"], found["one"]) == ("measured", "skill", [])
+
+
+@pytest.mark.parametrize("scale", [100.0, 1e-6])
+def test_the_unit_of_an_objective_changes_nothing(scale: float) -> None:
+    """Values and uncertainties in percent, or in a unit a million times larger: a scaling missed in
+    any fit would weigh the trials otherwise."""
+    pytest.importorskip("sklearn")
+    import numpy as np
+
+    rng = np.random.default_rng(2)
+    points = scattered(40, 2)
+    sigma = [0.02 if i % 3 else 0.5 for i in range(40)]
+    values = [
+        p[0] + p[1] ** 2 + s * float(rng.normal()) for p, s in zip(points, sigma, strict=True)
+    ]
+
+    def made(by: float) -> dict[str, Any]:
+        measured = [
+            (tuple(p), by * v, by * s) for p, v, s in zip(points, values, sigma, strict=True)
+        ]
+        return averaged(Samples.merged(unit(2), measured))
+
+    one, other = made(1.0), made(scale)
+    assert other["skill"] == pytest.approx(one["skill"], abs=1e-4) and one["skill"] > 0.2
+    for a, b in zip(one["one"] + one["two"], other["one"] + other["two"], strict=True):
+        assert a["support"] == b["support"]
+        for x, y in zip(a["mean"], b["mean"], strict=True):
+            assert (x is None) == (y is None) and (
+                x is None or y / scale == pytest.approx(x, abs=1e-3)
+            )
+
+
+def test_repeating_a_trial_changes_nothing() -> None:
+    pytest.importorskip("sklearn")
+    points = scattered(30, 2)
+    one = averaged(of(unit(2), points, lambda a, b: a * b, 0.1))
+    again = averaged(of(unit(2), points + [points[4]] * 10, lambda a, b: a * b, 0.1))
+    assert again == one
+
+
+def test_a_failure_leaves_the_measurements_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In the first fit, in a later one, or in the averages: for that objective alone."""
+    surrogate = pytest.importorskip("k4opt.optimization._surrogate")
+    results = grid_study()
+    results = replace(results, trials=results.trials[:-1])
+    original, calls = surrogate._Model.__init__, itertools.count()
+
+    def broken(self: Any, *args: Any, **kwargs: Any) -> None:
+        if next(calls) == 4:
+            raise MemoryError("no room")
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(surrogate._Model, "__init__", broken)
+    said: list[str] = []
+    fitted: list[None] = []
+    planned = plan(results)
+    made = planned.run(warn=said.append, fitted=lambda: fitted.append(None))
+    first, second = made["studies"][0]["objectives"]  # type: ignore[index]
+    assert (first["status"], first["reason"]) == ("measured", "failed")
+    assert second["reason"] != "failed"
+    assert len(said) == 1 and "measurements only (MemoryError: no room)" in said[0]
+    assert len(fitted) == planned.fits == 2 * effects.FITS  # the progress bar still ends full
+
+
+# --- support -----------------------------------------------------------------------------------
+
+
+def surface_states(found: dict[str, Any]) -> list[str]:
+    (surface,) = found["two"]
+    wide = len(surface["grids"][1])
+    support = surface["support"]
+    assert [m is None for m in surface["mean"]] == [s in "nx" for s in support]
+    return [support[i : i + wide] for i in range(0, len(support), wide)]
+
+
+def test_what_no_trial_is_near_has_no_prediction() -> None:
+    pytest.importorskip("sklearn")
+    points = [(i / 39, i / 39) for i in range(40)]  # along a diagonal
+    rows = surface_states(averaged(of(unit(2), points, lambda a, b: a + b)))
+    assert rows[0][-1] == rows[-1][0] == "n"
+    assert rows[8][8] == "s"
+
+
+def test_an_invalid_configuration_is_known_though_its_neighbors_are_valid() -> None:
+    """Where a cell is one configuration, whatever surrounds it."""
+    pytest.importorskip("sklearn")
+    points = [(a / 9, b / 9) for a in range(10) for b in range(10)]
+    samples = of(unit(2), points, lambda a, b: a + b, invalid=[(0.5, 0.5)])
+    rows = surface_states(averaged(samples))
+    assert [(i, j) for i in range(16) for j in range(16) if rows[i][j] == "x"] == [(8, 8)]
+
+
+def test_an_invalid_configuration_among_many_is_weak_and_as_many_as_the_valid_are_invalid() -> None:
+    """Where a cell stands for many configurations, the others averaged."""
+    pytest.importorskip("sklearn")
+    points = scattered(80, 3)
+    one = averaged(of(unit(3), points, lambda a, b, c: a + b, invalid=[(0.5, 0.5, 0.5)]))
+    surface = one["two"][0]
+    assert surface["parameters"] == ["x0", "x1"] and surface["support"][8 * 16 + 8] == "w"
+    assert "x" not in surface["support"]
+    corner = [(0.95, 0.95, i / 40) for i in range(40)]
+    many = averaged(of(unit(3), points, lambda a, b, c: a + b, invalid=corner))
+    assert many["two"][0]["support"][-1] == "x"
+
+
+def test_a_value_belongs_to_the_nearest_of_a_range_and_to_itself_of_a_list() -> None:
+    axis = Axis("a", Domain(range=(0.0, 10.0)))
+    grid = axis.shown(5, cells=True)
+    assert grid == (1.0, 3.0, 5.0, 7.0, 9.0)
+    assert [cell_of(grid, axis, v) for v in (0.0, 1.9, 2.1, 10.0)] == [0, 0, 1, 4]
+    listed = Axis("b", Domain(values=(1.0, 4.0)))
+    assert (cell_of((1.0, 4.0), listed, 4.0), cell_of((1.0, 4.0), listed, 2.0)) == (1, None)
+
+
+def test_every_study_has_something_to_show() -> None:
+    """50 parameters with choices, 20 trials and an objective that jumps."""
+    pytest.importorskip("sklearn")
+    import numpy as np
+
+    rng = np.random.default_rng(8)
+    axes = [Axis(f"c{i}", Domain(values=("a", "b", "c", "d")), True) for i in range(50)]
+    points = [tuple(rng.choice(list("abcd"), size=50).tolist()) for _ in range(20)]
+    found = averaged(of(axes, points, lambda *p: float(p[0] == "a") + 10 * float(p[1] == p[2])))
+    assert found["status"] in effects.STATUSES and found["two"] == []
+
+
+# --- what the commands do ----------------------------------------------------------------------
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.fixture
+def loaded(monkeypatch: pytest.MonkeyPatch) -> StudyResults:
+    """A study of 11 of the 12 points, which needs the model, read by the command."""
+    results = grid_study()
+    results = replace(results, trials=results.trials[:-1])
+    monkeypatch.setattr("k4opt.optimization.cli.load_results", lambda path: results)
+    return results
+
+
+def exported(tmp_path: Path, *more: str, err: io.StringIO) -> Path:
+    path = tmp_path / "study.json"
+    command = ["study", "export", "s", "--format", "json", "--output", str(path), *more]
+    assert main(command, stdout=io.StringIO(), stderr=err) == 0
+    return path
+
+
+def test_an_export_holds_the_averages_and_reads_back_without_them(
+    tmp_path: Path, loaded: StudyResults
+) -> None:
+    err = io.StringIO()
+    text = exported(tmp_path, err=err).read_text()
+    data = json.loads(text)
+    assert [o["label"] for o in data["effects"]["studies"][0]["objectives"]] == [
+        o.label for o in loaded.scope.criteria.objectives
+    ]
+    assert data["effects"]["made_with"]["k4opt"] and data["effects"]["settings"]["folds"] == 10
+    del data["effects"]
+    assert data == loaded.to_dict()
+    assert "\x1b" not in err.getvalue() and "\r" not in err.getvalue()  # a log
+    assert "Parameter effects" in err.getvalue()
+
+
+def test_an_export_without_effects_is_the_study_alone(tmp_path: Path, loaded: StudyResults) -> None:
+    err = io.StringIO()
+    assert exported(tmp_path, "--no-effects", err=err).read_text() == loaded.to_json()
+    assert err.getvalue() == ""
+
+
+def test_standard_output_holds_nothing_but_the_export(loaded: StudyResults) -> None:
+    out, err = io.StringIO(), Terminal()
+    assert main(["study", "export", "s", "--format", "json"], stdout=out, stderr=err) == 0
+    assert "effects" in json.loads(out.getvalue())
+
+
+def test_a_person_sees_each_step_a_bar_and_what_came_of_it(
+    tmp_path: Path, loaded: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("sklearn")
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    err = Terminal()
+    exported(tmp_path, err=err)
+    text = err.getvalue()
+    plain = re.sub(r"\x1b\[[0-9;]*[mKA]", "", text)
+    for step in (
+        "reading the study",
+        "averaging π⁰ photons resolved",
+        "averaging Readout channels",
+    ):
+        assert f"✔ {step}" in plain
+    assert "22/22 fits" in plain and "━" in plain and "\x1b[36m" in text
+    assert "written" in plain and "local.html" in plain
+    monkeypatch.setenv("NO_COLOR", "1")
+    (tmp_path / "study.json").unlink()
+    err = Terminal()
+    exported(tmp_path, err=err)
+    assert not re.search(r"\x1b\[[0-9;]*m", err.getvalue())  # redrawn, without color
+
+
+def test_ctrl_c_writes_nothing(
+    tmp_path: Path, loaded: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    surrogate = pytest.importorskip("k4opt.optimization._surrogate")
+
+    def stopped(*args: Any, **kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(surrogate, "left_out", stopped)
+    path, err = tmp_path / "study.json", io.StringIO()
+    command = ["study", "export", "s", "--format", "json", "--output", str(path)]
+    assert main(command, stdout=io.StringIO(), stderr=err) == 1
+    assert not list(tmp_path.iterdir()) and "--no-effects" in err.getvalue()
+
+
+def test_a_file_that_exists_is_refused_before_anything_is_computed(
+    tmp_path: Path, loaded: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("k4opt.optimization.cli.watched", lambda *a, **k: pytest.fail("computed"))
+    (tmp_path / "study.json").write_text("mine")
+    command = ["study", "export", "s", "--format", "json", "--output", str(tmp_path / "study.json")]
+    assert main(command, stdout=io.StringIO(), stderr=io.StringIO()) == 1
+    assert (tmp_path / "study.json").read_text() == "mine"
+
+
+def test_an_export_never_grows_beyond_what_studio_opens() -> None:
+    read = (ROOT / "studio" / "src" / "results" / "read.ts").read_text()
+    found = re.search(r"LARGEST = (\d+) \* 1024 \* 1024;", read)
+    assert found is not None and int(found[1]) * 2**20 == exporting.LARGEST

@@ -1,0 +1,265 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
+import { averages, made } from "../tests/made";
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url)).toString();
+const grid = JSON.parse(read("../tests/fixtures/grid.json"));
+const nested = JSON.parse(read("../tests/fixtures/nested.json"));
+const exact = JSON.parse(read("../tests/effects.json"));
+
+const problems: string[] = [];
+test.beforeEach(({ page }) => {
+  problems.length = 0;
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+});
+test.afterEach(() => expect(problems).toEqual([]));
+
+const tab = (page: Page) => page.getByRole("tab", { name: "Parameter effects" });
+const panel = (page: Page, name: string) => page.getByRole("group", { name, exact: true });
+const status = (page: Page) => page.locator(".effect-status");
+const selected = (page: Page) => page.locator("tr[aria-selected=true]");
+
+/** Open `content` as a file of the reader's own, at the effects of its parameters. */
+async function open(page: Page, content: unknown) {
+  await page.goto("./local.html");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "study.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(content)),
+  });
+  const results = page.getByRole("button", { name: "Results" });
+  await expect(results.or(page.locator(".refused")).first()).toBeVisible();
+  if (await results.isVisible()) await results.click();
+  await tab(page).click();
+}
+
+/** Where a value of two parameters is in the middle of a panel's cell, as shares of the panel. */
+async function clickAt(page: Page, name: string, across: number, up: number) {
+  const box = await panel(page, name).boundingBox();
+  if (!box) throw new Error("no panel");
+  await page.mouse.click(
+    box.x + 7 + across * (box.width - 14),
+    box.y + box.height - 7 - up * (box.height - 14),
+  );
+}
+
+test("the effects of a grid are the means of its trials, of either objective", async ({ page }) => {
+  await open(page, { ...grid, effects: exact });
+  await expect(status(page)).toHaveText(/Exact averages/);
+  await clickAt(page, "ECAL cell size and Pandora ECAL hit threshold", 0.3, 0.6);
+  const reading = page.locator(".reading");
+  await expect(reading).toContainText(
+    "ECAL cell size 5.1 mm, Pandora ECAL hit threshold 0.5: average",
+  );
+  await page.getByLabel("Objective", { exact: true }).selectOption({ index: 1 });
+  await expect(reading).toContainText("91.82 M");
+});
+
+test("a trial is selected in the panels, the table and the inspector alike", async ({ page }) => {
+  await open(page, made());
+  await page.locator('tr[data-trial="3"]').click();
+  await expect(page.locator('.matrix [data-kind="selected"][data-trial="3"]')).toHaveCount(10);
+  // and the other way round: where trial 5 is drawn
+  const [across, up] = [((5 * 7) % 40) / 40, (Math.round(30 * (((5 * 11) % 40) / 40)) + 0) / 30];
+  await clickAt(page, "The size and The layers", across, up);
+  await expect(selected(page)).toHaveAttribute("data-trial", "5");
+});
+
+test("a click on an average says what it is, and selects a trial only if asked", async ({
+  page,
+}) => {
+  await open(page, made());
+  const before = await selected(page).getAttribute("data-trial");
+  await clickAt(page, "The thickness and The material", 0.32, 0.02);
+  const reading = page.locator(".reading");
+  await expect(reading).toContainText("predicted average");
+  expect(await selected(page).getAttribute("data-trial")).toBe(before);
+  const near = reading.getByRole("button", { name: /^Select trial/ }).first();
+  const number = (await near.textContent()) ?? "";
+  await near.click();
+  await expect(selected(page)).toHaveAttribute("data-trial", number);
+  await reading.getByRole("button", { name: /^Close/ }).click();
+  await expect(reading).toHaveCount(0);
+});
+
+test("a panel fills the figure, is read by keyboard, and Escape brings back the others", async ({
+  page,
+}) => {
+  await open(page, made());
+  await page.getByRole("button", { name: "Enlarge The size and The layers" }).focus();
+  await page.keyboard.press("Enter");
+  const large = panel(page, "The size and The layers");
+  await expect(large).toBeFocused();
+  await expect(page.locator(".panel")).toHaveCount(1);
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowUp", "ArrowUp"])
+    await page.keyboard.press(key);
+  await expect(page.locator(".reading")).toContainText("The size 7.5 mm, The layers 30");
+  await expect(page.locator(".reading")).toContainText("No trials nearby.");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".panel")).toHaveCount(10);
+  await expect(page.getByRole("button", { name: "Enlarge The size and The layers" })).toBeFocused();
+});
+
+test("cuts fade trials, and leave the averages", async ({ page }) => {
+  await open(page, made());
+  const drawn = () =>
+    page.locator(".matrix canvas").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const before = await drawn();
+  await page.getByRole("button", { name: /^infeasible|^no result/ }).click();
+  await expect(page.getByText("Cuts fade trials but do not change the averages")).toBeVisible();
+  expect(await drawn()).not.toBe(before);
+  await expect(status(page)).toHaveText(/Predicted averages/);
+});
+
+test("the parameters are chosen and put in another order", async ({ page }) => {
+  await open(page, made());
+  await page.getByRole("button", { name: "Parameters" }).click();
+  const menu = page.getByRole("dialog", { name: "Parameters" });
+  await menu.getByRole("checkbox", { name: "The material" }).uncheck();
+  await expect(page.locator(".panel")).toHaveCount(6);
+  await menu.getByRole("button", { name: "Move The layers up" }).click();
+  await expect(panel(page, "The layers and The size")).toBeVisible();
+  await menu.getByRole("button", { name: "Back to the first ones" }).click();
+  await expect(page.locator(".panel")).toHaveCount(10);
+});
+
+test("how the averages were made is told in a few facts, with model and software", async ({
+  page,
+}) => {
+  await open(page, made());
+  await status(page).click();
+  const told = page.getByRole("dialog", { name: "Predicted averages" });
+  await expect(told).toContainText("averaged over the full ranges");
+  await expect(told).toContainText("Prediction quality0.81");
+  await told.getByText("Model and software").click();
+  await expect(told).toContainText("scikit-learn");
+});
+
+test("a file without averages shows its trials, and says how to get them", async ({ page }) => {
+  await open(page, made(null));
+  await expect(status(page)).toHaveText(/Measurements only/);
+  await expect(
+    page.locator(".note").getByText(/No averages in this file\. Export the study again/),
+  ).toBeVisible();
+  await expect(page.locator(".panel")).toHaveCount(10);
+  await open(page, made({ ...averages(grid.study.id), studies: [{}] }));
+  await expect(page.locator(".note").getByText(/^Averages not shown:/)).toBeVisible();
+});
+
+test("each level of a nested study has the effects of what it searched", async ({ page }) => {
+  await open(page, nested);
+  await expect(status(page)).toHaveText(/Measurements only/);
+  await page.locator(".explore").first().click();
+  await tab(page).click();
+  await expect(page.locator(".panel").first()).toBeVisible();
+  await expect(status(page)).toHaveText(/Measurements only/);
+});
+
+test("the panels are downloaded as an image, with what is said beside them", async ({ page }) => {
+  await open(page, made());
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download as PNG" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("π⁰-photons-resolved-Parameter-effects.png");
+});
+
+for (const [where, width, height] of [
+  ["phone", 390, 844],
+  ["laptop", 1280, 720],
+] as const)
+  test(`a ${where} has room for the panels, without scrolling sideways`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, made());
+    await expect(page.locator(".panel").first()).toBeVisible();
+    const over = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(over).toBe(0);
+  });
+
+test.describe("published averages", () => {
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+  const { id } = grid.study;
+  const study = JSON.stringify(made(null));
+  const snapshot = digest(study);
+  const file = (skill: number) => {
+    const held = averages(id);
+    for (const { objectives } of held.studies) for (const each of objectives) each.skill = skill;
+    return JSON.stringify({ format: "k4opt.effects/1", snapshot, ...held });
+  };
+  const [first, second] = [file(0.61), file(0.72)];
+  const name = (text: string) => digest(text).slice(0, 16);
+  const link = `./?study=${id}&snapshot=${snapshot.slice(0, 16)}`;
+
+  /** The publication, whose catalog names the averages `latest`; and what is asked of it. */
+  async function publish(page: Page, latest: string | null) {
+    const entry = {
+      id,
+      name: "made-up",
+      geometry: "CLD_o2_v09.xml",
+      trials: 40,
+      published: "2026-12-01T12:00:00+00:00",
+      snapshot: { sha256: snapshot },
+      effects: latest && { sha256: digest(latest) },
+    };
+    const files: Record<string, string> = {
+      "catalog.json": JSON.stringify({ format: "k4opt.catalog/1", studies: [entry] }),
+      [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
+      [`studies/${id}/effects/${name(first)}.json`]: first,
+      [`studies/${id}/effects/${name(second)}.json`]: second,
+    };
+    const asked: string[] = [];
+    await page.route("**/data/**", (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
+      asked.push(path);
+      const body = files[path];
+      return route.fulfill(body ? { body, contentType: "application/json" } : { status: 404 });
+    });
+    return asked;
+  }
+
+  test("are asked for once they are looked at, and named in the address", async ({ page }) => {
+    const asked = await publish(page, second);
+    await page.goto(`${link}&view=results`);
+    await expect(tab(page)).toBeVisible();
+    expect(asked.filter((path) => path.includes("/effects/"))).toEqual([]);
+    await tab(page).click();
+    await expect(status(page)).toHaveText(/Predicted averages/);
+    await expect(page).toHaveURL(new RegExp(`effects=${name(second)}`));
+    await page.getByRole("tab", { name: "Scatter" }).click();
+    await expect(page).not.toHaveURL(/effects=/);
+  });
+
+  test("stay those of the link when others are made later, which it tells", async ({ page }) => {
+    await publish(page, second);
+    await page.goto(`${link}&effects=${name(first)}`);
+    await expect(tab(page)).toHaveAttribute("aria-selected", "true");
+    await status(page).click();
+    await expect(page.getByRole("dialog", { name: "Predicted averages" })).toContainText("0.61");
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "Newer averages" }).click();
+    await status(page).click();
+    await expect(page.getByRole("dialog", { name: "Predicted averages" })).toContainText("0.72");
+    await expect(page.getByRole("link", { name: "Newer averages" })).toHaveCount(0);
+  });
+
+  test("that are not there leave the study, and no others in their place", async ({ page }) => {
+    await publish(page, second);
+    await page.goto(`${link}&effects=${"0".repeat(16)}`);
+    await expect(
+      page.locator(".note").getByText(/not shown: the publication holds no such averages/),
+    ).toBeVisible();
+    await expect(page.locator(".panel")).toHaveCount(10);
+    expect(problems.splice(0)).toHaveLength(1); // the browser's own word of the 404
+  });
+
+  test("are not missed where a study has none", async ({ page }) => {
+    await publish(page, null);
+    await page.goto(`${link}&view=results`);
+    await tab(page).click();
+    await expect(page.locator(".note").getByText("No averages for this study.")).toBeVisible();
+  });
+});

@@ -1,0 +1,365 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { quantitiesOf } from "../src/figure/draw";
+import {
+  cellAt,
+  cellsOf,
+  chosenOf,
+  FIRST,
+  flatOf,
+  inputsOf,
+  type Matrix,
+  MOST,
+  markAt,
+  matrixOf,
+  moved,
+  NEARBY,
+  placeOn,
+  placesOf,
+  pointOf,
+  readingOf,
+} from "../src/figure/effects";
+import { explained, notesOf, reasonOf, statusOf } from "../src/figure/effectsText";
+import { fetchEffects } from "../src/publication";
+import { type Averages, averagesIn, type Effect, readEffects } from "../src/results/effects";
+import { levelsOf } from "../src/results/levels";
+import { readResults } from "../src/results/read";
+import exact from "./effects.json";
+import grid from "./fixtures/grid.json";
+import nested from "./fixtures/nested.json";
+import { averages, LABEL, made } from "./made";
+
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of an export
+type Any = any;
+
+/** All there is of one objective of `data`. */
+function of(data: Any, names: string[] | null = null) {
+  const results = readResults(data);
+  const levels = levelsOf(results);
+  const held = averagesIn(results, levels);
+  const effect =
+    (held.state === "there" && held.effects.studies.get(results.id)?.get(LABEL)) || null;
+  const inputs = inputsOf(results, effect);
+  const [objective] = quantitiesOf(results);
+  if (!objective) throw new Error("no objective");
+  const matrix = matrixOf(results, objective, chosenOf(inputs, names), effect);
+  return { results, levels, averages: held, effect, inputs, matrix };
+}
+const panelOf = (matrix: Matrix, across: number, up: number) => {
+  const panel = matrix.panels.find((p) => p.across === across && p.up === up);
+  if (!panel) throw new Error("no panel");
+  return panel;
+};
+
+describe("the averages k4opt makes of a complete grid", () => {
+  const { matrix, effect, results } = of({ ...grid, effects: exact });
+
+  it("are read, and are the means of the trials", () => {
+    expect(effect?.status).toBe("exact");
+    const curve = panelOf(matrix, 0, 0).average;
+    const values = (size: number) =>
+      results.trials
+        .filter((t) => t.candidate.get("ecal_cell_size") === size)
+        .map((t) => t.objectives.get(LABEL)?.value ?? Number.NaN);
+    curve?.grids[0]?.forEach((size, i) => {
+      const all = values(Number(size));
+      expect(curve.mean[i]).toBeCloseTo(all.reduce((a, b) => a + b) / all.length, 12);
+    });
+  });
+
+  it("say a surface of two parameters by the trial measured there", () => {
+    const { average, key } = panelOf(matrix, 0, 1);
+    const [sizes = [], thresholds = []] = average?.grids ?? [];
+    for (const trial of results.trials) {
+      const across = sizes.indexOf(trial.candidate.get("ecal_cell_size") ?? "");
+      const up = thresholds.indexOf(trial.candidate.get("ecal_mip_threshold") ?? "");
+      const reading = readingOf(matrix, { panel: key, across, up }, true);
+      expect(reading?.nearby.map((mark) => mark.trial.number)).toEqual([trial.number]);
+      expect(average?.mean[across * thresholds.length + up]).toBe(
+        trial.objectives.get(LABEL)?.value,
+      );
+    }
+  });
+
+  it("take a trial as near as k4opt does", () => {
+    expect(exact.settings.nearby).toBe(NEARBY);
+  });
+});
+
+describe("averages that are not of the study they are with", () => {
+  const change = (how: (objective: Any, all: Any) => void) => {
+    const all: Any = averages(grid.study.id);
+    how(all.studies[0].objectives[0], all);
+    return all;
+  };
+  it.each<[string, (objective: Any, all: Any) => void, RegExp]>([
+    ["of another study", (_, all) => Object.assign(all.studies[0], { id: "x" }), /no study here/],
+    ["of a study twice", (_, all) => all.studies.push(all.studies[0]), /there twice/],
+    ["of another objective", (o) => Object.assign(o, { label: "x" }), /no objective here/],
+    ["by another parameter", (o) => Object.assign(o.one[0], { parameter: "x" }), /not search/],
+    ["by one parameter twice", (o) => o.one.push(o.one[0]), /twice for the same/],
+    ["by a parameter and itself", (o) => (o.two[0].parameters[1] = "size"), /by which parameters/],
+    ["beyond the range", (o) => (o.one[0].grid[3] = 21), /does not search/],
+    ["out of order", (o) => o.one[0].grid.reverse(), /does not search/],
+    ["at a value not listed", (o) => (o.one[2].grid[0] = 1.5), /does not search/],
+    ["with a value too few", (o) => o.two[0].mean.pop(), /a value for each/],
+    ["of an unknown support", (o) => (o.one[0].support = "ssw?"), /which of them/],
+    ["with a value nothing supports", (o) => (o.one[0].support = "sswn"), /which of them/],
+    ["of an unknown status", (o) => Object.assign(o, { status: "sure" }), /status/],
+    ["measured, but there", (o) => Object.assign(o, { status: "measured" }), /without a reason/],
+    ["with text for a number", (o) => (o.one[0].mean[0] = "0.4"), /is not a number/],
+  ])("are refused: %s", (_, how, message) => {
+    const levels = levelsOf(readResults(made(null)));
+    expect(() => readEffects(change(how), levels)).toThrow(message);
+  });
+
+  it("leave the study whole, and say why", () => {
+    const { averages: held, effect, matrix, results, inputs } = of(made({ studies: 1 }));
+    expect(held.state).toBe("none");
+    expect(matrix.hasAverages).toBe(false);
+    expect(reasonOf({ averages: held, effect, results, inputs })).toMatch(
+      /not shown: .*not a list/,
+    );
+  });
+});
+
+describe("the panels", () => {
+  const { matrix, inputs } = of(made());
+
+  it("are a curve for each parameter, and a surface for each two", () => {
+    expect(matrix.panels.map(({ across, up }) => `${across}${up}`).join(" ")).toBe(
+      "00 01 11 02 12 22 03 13 23 33",
+    );
+    expect(matrix.panels.every(({ average }) => average !== null)).toBe(true);
+    expect(matrix.shades).toMatchObject({ low: 0.2, wanted: "high" });
+  });
+
+  it("are of the parameters chosen, in their order, the surfaces turned as needed", () => {
+    const turned = of(made(), ["layers", "size"]).matrix;
+    const [there, here] = [panelOf(matrix, 0, 1).average, panelOf(turned, 0, 1).average];
+    expect(here?.grids).toEqual([...(there?.grids ?? [])].reverse());
+    const n = 4;
+    for (let i = 0; i < n; i += 1)
+      for (let j = 0; j < n; j += 1) {
+        expect(here?.mean[i * n + j]).toBe(there?.mean[j * n + i]);
+        expect(here?.support[i * n + j]).toBe(there?.support[j * n + i]);
+      }
+    expect(chosenOf(inputs, null)).toHaveLength(FIRST);
+    expect(chosenOf([...inputs, ...inputs], ["gone"])).toHaveLength(FIRST);
+    expect(MOST).toBeGreaterThanOrEqual(FIRST);
+  });
+
+  it("cover the whole of an axis with their cells, without a gap", () => {
+    for (const [at, axis] of matrix.axes.entries()) {
+      const surface = matrix.panels.find((p) => p.across === at && p.up !== at);
+      const average = surface?.average ?? panelOf(matrix, at, at).average;
+      const cells = cellsOf(axis, average?.grids[0] ?? []);
+      expect(cells[0]?.[0]).toBeCloseTo(0);
+      expect(cells.at(-1)?.[1]).toBeCloseTo(1);
+      cells.slice(1).forEach(([from], i) => {
+        expect(from).toBeCloseTo(cells[i]?.[1] ?? Number.NaN);
+      });
+    }
+  });
+
+  it("have their ends where the search has them, also where no trial is", () => {
+    const [size, , thickness] = matrix.axes;
+    if (!size || !thickness) throw new Error("no axes");
+    expect([size.low, size.high]).toEqual([0, 20]);
+    expect([0, 10, 20].map((v) => placeOn(size, v))).toEqual([0, 0.5, 1]);
+    expect([1.4, 1.9, 2.6].map((v) => placeOn(thickness, v))).toEqual([1 / 6, 0.5, 5 / 6]);
+    expect(placeOn(thickness, 2)).toBeNull();
+  });
+
+  it.each([
+    [1200, 700],
+    [390, 340],
+  ])("fit a figure of %d × %d, or make it larger, and find what is in them", (width, height) => {
+    const at = placesOf(matrix, width, height);
+    for (const place of at.boxes) {
+      const { x, y, width: wide, height: high } = place.box;
+      expect(x + wide).toBeLessThanOrEqual(at.width);
+      expect(y + high).toBeLessThanOrEqual(at.height);
+      const mark = matrix.marks[5];
+      const point = mark && pointOf(matrix, place.panel, place.box, mark);
+      expect(point && markAt(matrix, place, point, null)).not.toBeNull();
+      expect(cellAt(matrix, place, [x + 1, y + high - 1])).toEqual({
+        panel: place.panel.key,
+        across: 0,
+        up: 0,
+      });
+    }
+    for (const corner of at.corners)
+      for (const { box } of at.boxes)
+        expect(
+          corner.x >= box.x + box.width ||
+            corner.x + corner.width <= box.x ||
+            corner.y + corner.height <= box.y,
+        ).toBe(true);
+  });
+
+  it("take one of them for the whole figure", () => {
+    const { key } = panelOf(matrix, 0, 1);
+    const at = placesOf(matrix, 1000, 600, key);
+    expect(at.boxes.map(({ panel }) => panel.key)).toEqual([key]);
+    expect(at.boxes[0]?.box.width).toBeGreaterThan(850);
+    expect(placesOf(matrix, 1000, 600, "gone").boxes).toHaveLength(10);
+  });
+
+  it("find a trial that is kept before one that is not, and none that is not to be seen", () => {
+    const place = placesOf(matrix, 1200, 700).boxes[1];
+    const mark = matrix.marks[5];
+    if (!place || !mark) throw new Error("no panel");
+    const point = pointOf(matrix, place.panel, place.box, mark) ?? [0, 0];
+    const others = new Set(matrix.marks.filter((m) => m !== mark).map((m) => m.trial.number));
+    const find = (showsExcluded: boolean) =>
+      markAt(matrix, place, point, { matching: others, showsExcluded });
+    expect(find(true)).toBe(mark);
+    expect(find(false)).not.toBe(mark);
+  });
+
+  it("go from average to average, and stop at the last", () => {
+    const panel = panelOf(matrix, 0, 1);
+    const cell = { panel: panel.key, across: 0, up: 0 };
+    expect(moved(panel, cell, 1, 2)).toEqual({ ...cell, across: 1, up: 2 });
+    expect(moved(panel, cell, -1, 9)).toEqual({ ...cell, across: 0, up: 3 });
+  });
+
+  it("say what an average is, or why there is none", () => {
+    const { key } = panelOf(matrix, 0, 1);
+    const said = (across: number, up: number) =>
+      readingOf(matrix, { panel: key, across, up }, false);
+    expect(said(0, 0)).toMatchObject({ at: ["The size 2.5 mm", "The layers 10"], mean: "0.2" });
+    expect(said(0, 2)?.state).toMatch(/may be wrong/);
+    expect(said(1, 2)).toMatchObject({
+      mean: null,
+      state: expect.stringMatching(/No trials nearby/),
+    });
+    expect(said(1, 3)).toMatchObject({ mean: null, state: expect.stringMatching(/were invalid/) });
+  });
+});
+
+describe("a study without averages", () => {
+  it("shows its trials in the same panels, in the colors of what they measured", () => {
+    const { matrix, results } = of(made(null));
+    expect(matrix.panels).toHaveLength(10);
+    expect(matrix.hasAverages).toBe(false);
+    expect(matrix.marks).toHaveLength(results.trials.length);
+    expect(matrix.shades?.low).toBeCloseTo(0.2);
+  });
+
+  it("of one parameter shows it, as does each level of a nested one", () => {
+    const top = readResults(nested);
+    for (const { results } of levelsOf(top).values()) {
+      const inputs = inputsOf(results, null);
+      expect(inputs.every((p) => p.role === "searched")).toBe(true);
+      const [objective] = quantitiesOf(results);
+      if (objective && inputs.length > 0)
+        expect(matrixOf(results, objective, inputs, null).panels.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("what is said of the averages", () => {
+  const asked = of(made());
+  const said = (part: Partial<Effect>, averages: Averages = asked.averages) => {
+    const effect = asked.effect && { ...asked.effect, ...part };
+    return { ...asked, averages, effect };
+  };
+
+  it("names how they were made, and never claims an interaction", () => {
+    expect(statusOf(asked)).toBe("predicted");
+    const notes = notesOf(asked, flatOf(asked.matrix), true).join("\n");
+    expect(notes).toMatch(/averaged over the full ranges of the other parameters/);
+    expect(notes).toMatch(/4 of 40 trials invalid/);
+    expect(notes).toMatch(
+      /Nearly flat for The layers, The thickness and The material: check the two-parameter plots for interactions/,
+    );
+    expect(notes).toMatch(/Cuts fade trials/);
+    const { summary, facts, caution } = explained(asked);
+    expect(summary).toMatch(/averaged over the full ranges/);
+    expect(facts.map(({ name, value }) => [name, value])).toEqual([
+      ["Measured", "36 combinations"],
+      ["Prediction quality", "0.81"],
+      ["Well supported", "50% of averages"],
+    ]);
+    expect(caution).toMatch(/not to rule out/);
+  });
+
+  it("warns of little evidence, of either kind", () => {
+    expect(notesOf(said({ status: "limited", skill: 0.3 }), [], false)).toContain(
+      "Weak prediction: use it only to choose what to measure next.",
+    );
+    expect(notesOf(said({ status: "limited", skill: 0.9 }), [], false).join()).toMatch(
+      /Few trials support this/,
+    );
+  });
+
+  it.each(["few", "constant", "skill", "unavailable", "failed", "size"])(
+    "says why there are measurements only: %s",
+    (reason) => {
+      const only = said({ status: "measured", reason, averages: [] });
+      expect(statusOf(only)).toBe("measured");
+      expect(notesOf(only, [], true)).toHaveLength(1);
+      expect(reasonOf(only)).not.toMatch(/for this study/);
+    },
+  );
+
+  it("names a parameter that never changed, and a part of the trials that was used", () => {
+    const notes = notesOf(
+      said({ held: new Map([["thickness", 1.9]]), configurations: 12400, used: 5000 }),
+      [],
+      false,
+    ).join("\n");
+    expect(notes).toMatch(/The thickness was always 1\.9: effect unknown/);
+    expect(notes).toMatch(/5000 of 12\.4 k combinations/);
+  });
+
+  it("tells a file without averages how to get them", () => {
+    const none = of(made(null));
+    expect(reasonOf(none)).toMatch(/Export the study again/);
+    expect(statusOf({ ...none, averages: { state: "loading" } })).toBeNull();
+  });
+});
+
+describe("published averages", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+  const levels = levelsOf(readResults(made(null)));
+  const { id } = grid.study;
+  const snapshot = "ab".repeat(8);
+  const file = (part: object = {}) =>
+    JSON.stringify({
+      format: "k4opt.effects/1",
+      snapshot: "ab".repeat(32),
+      ...averages(id),
+      ...part,
+    });
+  const digest = async (text: string) =>
+    Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(text))).toString("hex");
+  const ask = async (text: string, name?: string) => {
+    const asked = vi.fn(async () => new Response(text));
+    vi.stubGlobal("fetch", asked);
+    const effects = name ?? (await digest(text));
+    return { asked, found: fetchEffects({ id, snapshot }, effects, levels) };
+  };
+
+  it("are asked for by their names alone, and read once their checksum holds", async () => {
+    const text = file();
+    const { asked, found } = await ask(text);
+    expect((await found).studies.get(id)?.get(LABEL)?.averages).toHaveLength(10);
+    const name = (await digest(text)).slice(0, 16);
+    expect(asked).toHaveBeenCalledWith(
+      `data/studies/${id}/effects/${name}.json`,
+      expect.anything(),
+    );
+  });
+
+  it("are refused if they are others", async () => {
+    const other = await ask(file(), "00".repeat(8));
+    await expect(other.found).rejects.toThrow("checksum differs");
+    const snapshots = await ask(file({ snapshot: "cd".repeat(32) }));
+    await expect(snapshots.found).rejects.toThrow("another version of the study");
+    const format = await ask(file({ format: "k4opt.effects/2" }));
+    await expect(format.found).rejects.toThrow("format");
+    await expect((await ask("<html>")).found).rejects.toThrow("not JSON");
+  });
+});

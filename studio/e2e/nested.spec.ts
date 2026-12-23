@@ -259,7 +259,8 @@ test("every level below is reached and left, by one step or by several", async (
   await isAt(page, [1, 0], 1);
   await expect(crumbs(page)).toContainText("Barrel radius 300 mm, Hit threshold 0.5");
   await expect(explore(page)).toHaveCount(0); // nothing is tuned for it
-  await expect(page.getByRole("tab")).toHaveCount(0); // two quantities: the marks alone
+  // two quantities: no lines
+  await expect(page.getByRole("tab")).toHaveText(["Scatter", "Parameter effects"]);
   await expect(points(page)).toHaveCount(2);
   await up(page).click();
   await shows(page, [1], 0);

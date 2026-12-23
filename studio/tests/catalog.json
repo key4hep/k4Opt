@@ -29,7 +29,8 @@
     "sha256": "d1af035912fb325a8fa9a52443de3110ac5f08122459272aa4b42e4937913355",
     "bytes": 16896
    },
-   "software": null
+   "software": null,
+   "effects": null
   },
   {
    "id": "d174480d-c1af-467f-ae1c-70917b5b9262",
@@ -59,7 +60,8 @@
     "sha256": "f2492fb9ead0017991e7352aedc3788bc7322d86cdceb997d01ec125ab8c4dd2",
     "bytes": 27674
    },
-   "software": null
+   "software": null,
+   "effects": null
   }
  ]
 }

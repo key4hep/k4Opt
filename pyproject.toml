@@ -46,6 +46,9 @@ k4opt = ["py.typed", "init/template/*"]
 [project.optional-dependencies]
 # k4opt optimize; k4opt evaluate and everything else work without it
 optimize = ["optuna>=5.0,<6"]
+# the averages of parameter effects a study's trials do not hold (k4opt study export, k4opt
+# publish); without it, both go on without them
+effects = ["scikit-learn>=1.7"]
 # k4opt.visualization's figures; nothing else imports Plotly
 plot = ["plotly>=6.0"]
 # numpy: the example evaluator uses it (k4opt itself does not)
@@ -55,6 +58,7 @@ test = [
     "pytest-xdist>=3.8",
     "numpy>=2.2",
     "optuna>=5.0,<6",
+    "scikit-learn>=1.7",
 ]
 dev = [
     "pytest>=9.1",
@@ -62,6 +66,7 @@ dev = [
     "pytest-xdist>=3.8",
     "numpy>=2.2",
     "optuna>=5.0,<6",
+    "scikit-learn>=1.7",
     "plotly>=6.0",
     "ruff>=0.17.2",
     "mypy>=2.4",
@@ -123,6 +128,12 @@ ignore_missing_imports = true
 # HTCondor's own bindings, which the helper process imports under the system's Python
 module = ["htcondor2", "htcondor2.*", "classad2", "classad2.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# for the averages of parameter effects (k4opt.optimization._surrogate only); types where installed
+module = ["numpy", "numpy.*", "scipy", "scipy.*", "sklearn", "sklearn.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.ruff]
 line-length = 100

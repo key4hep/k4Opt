@@ -11,7 +11,7 @@
     k4opt explain STUDY|PROBLEM [--trials N]
     k4opt study show DIR [--needs]
     k4opt study trial DIR NUMBER
-    k4opt study export DIR --format {csv,json} [--output FILE]
+    k4opt study export DIR --format {csv,json} [--output FILE] [--no-effects]
 
 STUDY is a study file (``k4opt.study/v1alpha1``: :func:`k4opt.optimization.load_study`): its
 problem, the events and seed every candidate is evaluated with, and what to optimize of it and
@@ -51,7 +51,7 @@ from k4opt.optimization import (
 )
 from k4opt.optimization._config import is_study, load_study
 from k4opt.optimization._evaluate import preview
-from k4opt.optimization._export import FORMATS, export
+from k4opt.optimization._export import FORMATS, check_output, export, room_for_effects
 from k4opt.optimization._grid import level_values
 from k4opt.optimization._grid import points as points_of
 from k4opt.optimization._outline import render_evaluation, render_outline, render_problem
@@ -60,10 +60,14 @@ from k4opt.optimization._render import Progress, render_study
 from k4opt.optimization._report import render_outcome, render_preview
 from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._spec import StudySpec
+from k4opt.optimization.effects import watched
 from k4opt.problem import read_problem
 from k4opt.problem.candidate import parse_candidate
 from k4opt.program import OBSERVATIONS
-from k4opt.terminal import color, interactive, printable
+from k4opt.terminal import Steps, Style, color, interactive, printable
+
+STUDIO = "https://k4opt-dashboard.app.cern.ch/local.html"
+"""Where k4Opt Studio opens an export; the file stays in the browser."""
 
 
 def _trials(parser: argparse.ArgumentParser) -> None:
@@ -309,13 +313,20 @@ def _register_study(commands: argparse._SubParsersAction[argparse.ArgumentParser
     exported = action(
         "export",
         "the results of a study as CSV or JSON, for plotting and analysis",
-        "Write one CSV row per trial, or the whole study as JSON, every value as recorded.",
+        "Write one CSV row per trial, or the whole study as JSON, every value as recorded. The "
+        "JSON also holds the parameter effects k4Opt Studio shows: how each objective changes "
+        "with one or two parameters, averaged over the others.",
     )
     exported.add_argument("--format", required=True, choices=FORMATS, help="csv or json")
     exported.add_argument(
         "--output",
         metavar="FILE",
         help="a new file outside the study directory; standard output without it",
+    )
+    exported.add_argument(
+        "--no-effects",
+        action="store_true",
+        help="leave the parameter effects out of the JSON",
     )
     exported.set_defaults(func=cmd_export)
 
@@ -432,7 +443,26 @@ def cmd_trial(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def cmd_export(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    export(_load(args, err), args.format, out, args.output)
+    steps, live = Steps(err), interactive(err)
+    if live:
+        steps("reading the study")
+    results = _load(args, err)
+    steps.done()
+    if args.output is not None:  # before anything is computed for it
+        check_output(results, args.output)
+    effects = None
+    if args.format == "json" and not args.no_effects:
+        try:
+            effects = watched(results, err, room=room_for_effects(results))
+        except KeyboardInterrupt:
+            print("k4opt: interrupted; nothing was written (--no-effects skips this)", file=err)
+            return 1
+    export(results, args.format, out, args.output, effects)
+    if live and args.output is not None:
+        style = Style(color(err))
+        print(f"  {style.green('written')}   {printable(args.output)}", file=err)
+        if args.format == "json":
+            print(f"  open it   {style.cyan(STUDIO)}", file=err)
     return 0
 
 

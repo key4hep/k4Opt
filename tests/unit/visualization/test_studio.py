@@ -7,7 +7,8 @@ such a file is not what k4opt makes today. After a change that is meant, write t
 ``expected.json`` holds every value of the studies as k4opt words it, of a nested one at every
 level; ``figures.json`` what ``trials_figure`` draws of them on every pair of axes, in every color
 and with some of the trials highlighted; ``parallel.json`` the axes and lines of
-``parallel_figure``; ``catalog.json`` the catalog of a publication of them.
+``parallel_figure``; ``effects.json`` the averages of a complete grid; ``catalog.json`` the
+catalog of a publication of them.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 import pytest
 
 from k4opt.optimization import StudyResults, TrialResult
+from k4opt.optimization.effects import plan
 from k4opt.publication import CATALOG_NAME, publish
 from k4opt.visualization import (
     axis_choices,
@@ -224,6 +226,11 @@ def _trial(results: StudyResults, trial: TrialResult) -> dict[str, object]:
     }
 
 
+def averages(results: StudyResults) -> dict[str, object]:
+    """The averages k4opt makes of ``results``, whichever software is installed."""
+    return plan(results).run() | {"made_with": {"k4opt": "of today"}}
+
+
 def catalog(studies: dict[str, StudyResults], directory: Path) -> dict[str, object]:
     """The catalog ``k4opt publish`` writes of ``studies``, published a day after each other."""
     for results in studies.values():
@@ -269,6 +276,7 @@ def test_studio_is_compared_with_what_k4opt_makes_today(
         "parallel.json": {
             name: lines(results) for name, results in {**studies, "grid": _read("grid")}.items()
         },
+        "effects.json": averages(_read("grid")),
         "catalog.json": catalog(studies, tmp_path),
     }
     texts = {

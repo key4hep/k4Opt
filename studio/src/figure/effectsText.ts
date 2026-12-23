@@ -1,0 +1,139 @@
+// What Studio says of the averages of a study: how they were made, how far to trust them, and why there
+// are none. Every sentence is general: only names and numbers are of the study.
+
+import type { Averages, Effect, Status } from "../results/effects";
+import { count, number, parameterText } from "../results/format";
+import type { Parameter, Results } from "../results/read";
+
+/** The mark and the name of each status, as the terminal has them. */
+export const STATUS: Record<Status, { mark: string; name: string }> = {
+  exact: { mark: "●", name: "Exact averages" },
+  predicted: { mark: "≈", name: "Predicted averages" },
+  limited: { mark: "◐", name: "Predicted, limited evidence" },
+  measured: { mark: "○", name: "Measurements only" },
+};
+
+/** Why there are measurements only, by the reasons k4opt gives. */
+const REASONS: Record<string, string> = {
+  few: "No averages: too few combinations were measured.",
+  constant: "No averages: every trial gave the same value.",
+  skill: "No averages: a model cannot predict these trials well enough.",
+  unavailable: "No averages: scikit-learn was missing. Install it and export or publish again.",
+  failed: "No averages: no model could be fitted to the trials.",
+  size: "No averages: they would make the file too large to open.",
+};
+
+const listed = new Intl.ListFormat("en-GB");
+
+export interface Asked {
+  averages: Averages;
+  effect: Effect | null;
+  /** The parameters that had more than one value. */
+  inputs: Parameter[];
+  results: Results;
+}
+
+/** What there is, as the page names it; none while it is on its way. */
+export function statusOf({ averages, effect }: Asked): Status | null {
+  return averages.state === "loading" ? null : (effect?.status ?? "measured");
+}
+
+/** Why the panels hold measurements only; none if they do not. */
+export function reasonOf({ averages, effect, inputs }: Asked): string | null {
+  const [only] = inputs;
+  if (inputs.length === 1 && only) return `Only ${only.called} was varied: nothing to average.`;
+  if (averages.state === "loading") return "Loading the averages…";
+  if (averages.state === "none") return averages.said;
+  if (effect === null) return NONE;
+  if (effect.status !== "measured") return null;
+  return REASONS[effect.reason ?? ""] ?? NONE;
+}
+
+const NONE = "No averages for this study.";
+
+/** What is said beside the panels; `flat` names the parameters whose curve hardly changes. */
+export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[] {
+  const { effect, results } = asked;
+  const reason = reasonOf(asked);
+  const notes: string[] = reason === null ? [] : [reason];
+  const isShown = effect !== null && effect.status !== "measured";
+  if (isShown) {
+    notes.push(
+      effect.status === "exact"
+        ? "Mean of all trials with these values"
+        : "Model prediction, averaged over the full ranges of the other parameters",
+    );
+    if (effect.status === "limited")
+      notes.push(
+        `${(effect.skill ?? 0) < 0.5 ? "Weak prediction" : "Few trials support this"}: use it only to choose what to measure next.`,
+      );
+    if (effect.used < effect.configurations)
+      notes.push(`Uses ${number(effect.used)} of ${number(effect.configurations)} combinations`);
+  }
+  for (const [name, value] of effect?.held ?? []) {
+    const parameter = results.parameters.find((p) => p.name === name);
+    if (parameter)
+      notes.push(
+        `${parameter.called} was always ${parameterText(parameter, value)}: effect unknown`,
+      );
+  }
+  const invalid = results.trials.filter((t) => ["invalid", "rejected"].includes(t.outcome)).length;
+  if (isShown && invalid > 0)
+    notes.push(
+      `${invalid} of ${count(results.trials.length, "trial")} invalid: averages may include designs that do not work`,
+    );
+  if (isShown && flat.length > 0)
+    notes.push(
+      `Nearly flat for ${listed.format(flat)}: check the two-parameter plots for interactions`,
+    );
+  if (isShown && hasCuts) notes.push("Cuts fade trials but do not change the averages");
+  return notes;
+}
+
+/** How the averages were made and how far to trust them, at a glance. */
+export interface Explained {
+  summary: string;
+  facts: { name: string; value: string; hint?: string }[];
+  caution: string | null;
+}
+
+export function explained(asked: Asked): Explained {
+  const { effect } = asked;
+  if (effect === null) return { summary: reasonOf(asked) ?? NONE, facts: [], caution: null };
+  const left = effect.leftOut.map(([outcome, n]) => `${n} ${outcome}`).join(", ");
+  const measured = {
+    name: "Measured",
+    value: count(effect.configurations, "combination"),
+    ...(left && { hint: `Not used: ${left}` }),
+  };
+  const quality = effect.skill === null ? [] : [qualityOf(effect.skill)];
+  if (effect.status === "measured")
+    return { summary: reasonOf(asked) ?? NONE, facts: [measured, ...quality], caution: null };
+  if (effect.status === "exact")
+    return {
+      summary: "Every combination was measured. Each average is a plain mean, without a model.",
+      facts: [measured],
+      caution: null,
+    };
+  return {
+    summary:
+      "A model fitted to the trials predicts the objective. Its predictions are averaged over the full ranges of the other parameters.",
+    facts: [
+      measured,
+      ...quality,
+      {
+        name: "Well supported",
+        value: `${Math.round(100 * (effect.supported ?? 0))}% of averages`,
+        hint: "Hatched or dashed: few trials nearby. Blank: none.",
+      },
+    ],
+    caution:
+      "Use this to choose what to measure next, not to rule out designs. A flat average can hide an effect.",
+  };
+}
+
+const qualityOf = (skill: number) => ({
+  name: "Prediction quality",
+  value: skill.toFixed(2),
+  hint: "1 is perfect, 0 no better than the mean. Tested only where there are trials.",
+});

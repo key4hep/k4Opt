@@ -18,7 +18,7 @@ import contextlib
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +27,7 @@ from k4opt import jsonio
 from k4opt.errors import make_dirs, realpath
 from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
+from k4opt.publication.averages import effects_file
 from k4opt.publication.catalog import (
     CATALOG_NAME,
     MAX_CATALOG_BYTES,
@@ -51,6 +52,7 @@ def publish(
     *,
     warn: Callable[[str], None] | None = None,
     release: Release | None = None,
+    effects: Mapping[str, object] | None = None,
 ) -> CatalogEntry:
     """Publish ``results`` in the publication directory ``root``; its catalog entry.
 
@@ -63,7 +65,10 @@ def publish(
     withheld. With a release, its offer said so to the author, and is not said again. ``warn`` is
     always told of what an earlier publication made public and stays so. Publishing the same state
     of a study again checks what a
-    rerun needs again and adds no snapshot: its software sheet says when it was last checked. Raises
+    rerun needs again and adds no snapshot: its software sheet says when it was last checked.
+    ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
+    beside the snapshot; without them, those published of the same snapshot stay. If they cannot be
+    written, ``warn`` is told and the study is published without them. Raises
     :class:`PublicationError` if what would be published looks like it holds a secret (the
     software sheet included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
@@ -151,11 +156,20 @@ def publish(
         else:  # its JSON form says nothing of its software: what was published of it stays
             software = current.software if same and current is not None else None
         entry = replace(current if same and current is not None else entry, software=software)
-        # made and checked as a reader reads it before any file is written: a catalog no reader
-        # would read is never written, nor anything it would have named
-        text = None if entry == current else _checked_catalog(catalog.with_entry(entry), results)
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
+            text = None
+            if effects is not None:  # first, as the catalog names them only if they are there
+                try:
+                    held, content = effects_file(results.id, sha256, effects)
+                    _write_once(directory / held.path, content, written)
+                    entry = replace(entry, effects=held)
+                except PublicationError as exc:
+                    (warn or (lambda message: None))(f"the averages were not published: {exc}")
+            # made and checked as a reader reads it before any other file is written: a catalog no
+            # reader would read is never written, nor anything it would have named
+            if entry != current:
+                text = _checked_catalog(catalog.with_entry(entry), results)
             _write_once(directory / snapshot.path, data, written)
             for artifact, content in artifacts:
                 _write_once(directory / artifact.path, content, written)

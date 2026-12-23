@@ -1,7 +1,7 @@
 """Command-line interface of the publication component: ``k4opt publish``.
 
     k4opt publish DIR --output PUBLICATION [--yes] [--include-inputs NAME ...]
-                      [--include NAME ...] [--exclude NAME ...] [--include-large]
+                      [--include NAME ...] [--exclude NAME ...] [--include-large] [--no-effects]
 
 A thin wrapper over :func:`k4opt.optimization.load_results`, :func:`k4opt.publication.offer` and
 :func:`k4opt.publication.publish`; :func:`register` plugs it into the top-level ``k4opt`` command
@@ -16,10 +16,12 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TextIO
 
 from k4opt.optimization import load_results
 from k4opt.publication import BUDGET, Offer, Piece, PublicationError, offer, publish
+from k4opt.publication.averages import averaged
 from k4opt.publication.exposure import said_of_path, said_of_withheld
 from k4opt.terminal import Style, color, is_tty, printable
 
@@ -82,6 +84,11 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         action="store_true",
         help=f"publish also what passes the budget of {BUDGET / 1e6:g} MB per group",
     )
+    parser.add_argument(
+        "--no-effects",
+        action="store_true",
+        help="publish without the parameter effects k4Opt Studio shows",
+    )
     parser.set_defaults(func=cmd_publish)
 
 
@@ -114,7 +121,14 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     code = _code(found, args.yes, out, style)
     inputs = _inputs(found, args.include_inputs, args.output, out, style)
     release = found.release(code=code, inputs=inputs)
-    entry = publish(results, args.output, warn=warn, release=release)
+    effects = None
+    if not args.no_effects:
+        try:
+            effects = averaged(results, Path(args.output).expanduser(), found.snapshot, err)
+        except KeyboardInterrupt:
+            print("k4opt: interrupted; nothing was published (--no-effects skips this)", file=err)
+            return 1
+    entry = publish(results, args.output, warn=warn, release=release, effects=effects)
     owners = {piece.owner or piece.name for piece in release.pieces if piece.group == "code"}
     sent = sum(piece.group == "inputs" for piece in release.pieces)
     large = sum(piece in found.large for piece in release.pieces)

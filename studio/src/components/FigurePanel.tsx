@@ -11,36 +11,41 @@ import {
   NAMES,
   type Quantity,
 } from "../figure/draw";
+import { EffectsPlot } from "../figure/EffectsPlot";
+import { chosenOf, flatOf, inputsOf, matrixOf } from "../figure/effects";
+import { notesOf as effectNotesOf, STATUS, statusOf } from "../figure/effectsText";
 import { pageColors, type Theme } from "../figure/figure";
 import { ParallelPlot } from "../figure/ParallelPlot";
 import { Plot, type PlotActions } from "../figure/Plot";
-import {
-  hasLines,
-  notesOf,
-  parallelOf,
-  type Scale,
-  STROKES,
-  shadeAt,
-  textsOf,
-} from "../figure/parallel";
-import { type Filter, filterText } from "../filter";
+import { notesOf, parallelOf, type Scale, STROKES, shadeAt, textsOf } from "../figure/parallel";
+import { type Filter, filterText, unitsOf } from "../filter";
+import type { Averages } from "../results/effects";
 import type { Results, Trial, TrialRef } from "../results/read";
 import { Axes } from "./Axes";
 import { Cuts } from "./Cuts";
+import { EffectsStatus } from "./EffectsStatus";
 import type { Exploration } from "./Explorer";
 import { Icon } from "./Icon";
+import { Inputs } from "./Inputs";
 import { Mark } from "./Outcome";
 
 /** How the trials are drawn. */
-export type View = "scatter" | "parallel";
+export type View = "scatter" | "parallel" | "effects";
 
-const VIEWS = { scatter: "Scatter", parallel: "Parallel coordinates" } as const;
+const VIEWS = {
+  scatter: "Scatter",
+  parallel: "Parallel coordinates",
+  effects: "Parameter effects",
+} as const;
 
 interface Props {
   results: Results;
   /** Which study of a nested one it is, which an image says; `null` for the top one. */
   place: string | null;
   quantities: Quantity[];
+  /** The ways there are to look at them; `chosen` is one of these. */
+  views: View[];
+  averages: Averages;
   chosen: Exploration;
   onChange: (part: Partial<Exploration>) => void;
   /** The trials the reader keeps; `null` for all. */
@@ -54,16 +59,15 @@ interface Props {
   onHover: (ref: TrialRef | null) => void;
 }
 
-/** The trials of a study, on two axes of the reader's choice or as lines through many. The key of the
- * marks says which are shown. */
+/** The trials of a study, on two axes of the reader's choice, as lines through many, or with what they
+ * say of the effect of each parameter. The key of the marks says which are shown. */
 export function FigurePanel(props: Props) {
   const { results, place, quantities, chosen, onChange, kept, opening, theme } = props;
   const { selected, hovered, onSelect, onHover } = props;
   const shared = { selected, hovered, onSelect, onHover };
-  const { x, y, color, axes, shade, filter } = chosen;
-  // a study of one parameter and one objective has no more to show than two axes do
-  const isChoice = useMemo(() => hasLines(quantities), [quantities]);
-  const view = isChoice ? chosen.view : "scatter";
+  const { views, averages } = props;
+  const { view, x, y, color, axes, shade, filter } = chosen;
+  const isChoice = views.length > 1;
   const panel = useRef<HTMLElement>(null);
   const [dragmode, setDragmode] = useState<"zoom" | "pan">("zoom");
   const [actions, setActions] = useState<PlotActions | null>(null);
@@ -89,14 +93,34 @@ export function FigurePanel(props: Props) {
     () => (view === "parallel" ? parallelOf(results, quantities, axes, shade) : null),
     [view, results, quantities, axes, shade],
   );
+  const effects = useMemo(() => {
+    const goals = quantities.filter((quantity) => quantity.kind === "objective");
+    const goal = goals.find(({ key }) => key === chosen.effectOn) ?? goals[0];
+    if (view !== "effects" || !goal) return null;
+    const label = goal.key.replace(/^objective:/, "");
+    const effect =
+      (averages.state === "there" && averages.effects.studies.get(results.id)?.get(label)) || null;
+    const inputs = inputsOf(results, effect);
+    const shown = chosenOf(inputs, chosen.inputs);
+    const units = unitsOf(goal, results.trials);
+    if (units.length > 1)
+      return new DrawError(
+        `${goal.called} is recorded in several units: they are not drawn on one scale.`,
+      );
+    const matrix = matrixOf(results, goal, shown, effect);
+    return { asked: { averages, effect, inputs, results }, goals, goal, shown, matrix };
+  }, [view, results, quantities, averages, chosen.effectOn, chosen.inputs]);
+  const panels = effects instanceof DrawError ? null : effects;
   const notes = useMemo(
     () =>
-      parallel
-        ? notesOf(results, parallel, kept)
-        : drawn === null || drawn instanceof DrawError
-          ? []
-          : drawn.notes,
-    [results, parallel, drawn, kept],
+      panels
+        ? effectNotesOf(panels.asked, flatOf(panels.matrix), kept !== null)
+        : parallel
+          ? notesOf(results, parallel, kept)
+          : drawn === null || drawn instanceof DrawError
+            ? []
+            : drawn.notes,
+    [results, parallel, drawn, panels, kept],
   );
 
   // what the page says beside the plot, and an image has to say itself
@@ -107,15 +131,37 @@ export function FigurePanel(props: Props) {
 
   const called = (key: string) => quantities.find((q) => q.key === key)?.called ?? key;
   // the controls of the plot shown; none while a figure cannot be drawn
-  const plotted = drawn instanceof DrawError ? null : actions;
+  const refused =
+    drawn instanceof DrawError ? drawn : effects instanceof DrawError ? effects : null;
+  const plotted = refused === null ? actions : null;
+  const status = panels && statusOf(panels.asked);
+  const what = panels && `${headingOf(panels.goal, results.trials)}`;
   // a browser may refuse it (a phone, an embedding page): the button is then off, or does nothing
   const toggle = () =>
     void (full ? document.exitFullscreen() : panel.current?.requestFullscreen())?.catch(() => {});
   return (
     <section className="figure" aria-label="Figure" ref={panel}>
       <div className="key">
-        {isChoice && <Tabs view={view} onView={(view) => onChange({ view })} />}
-        {view === "scatter" ? (
+        {isChoice && <Tabs views={views} view={view} onView={(view) => onChange({ view })} />}
+        {view === "effects" ? (
+          panels && (
+            <>
+              <Axis
+                label="Objective"
+                quantities={panels.goals}
+                trials={results.trials}
+                value={panels.goal.key}
+                onChange={(effectOn) => onChange({ effectOn })}
+              />
+              <Inputs
+                inputs={panels.asked.inputs}
+                shown={panels.shown}
+                onChange={(inputs) => onChange({ inputs })}
+              />
+              <EffectsStatus {...panels.asked} />
+            </>
+          )
+        ) : view === "scatter" ? (
           <Axis
             label="Vertical axis"
             quantities={quantities}
@@ -132,27 +178,29 @@ export function FigurePanel(props: Props) {
           lines={parallel && (parallel.scale ? "shaded" : "plain")}
           onChange={(filter) => onChange({ filter })}
         />
-        <label className="pick">
-          <span>Color</span>
-          <select
-            aria-label="Color"
-            value={(view === "scatter" ? color : shade) ?? ""}
-            onChange={(event) => {
-              const key = event.target.value || null;
-              onChange(view === "scatter" ? { color: key } : { shade: key });
-            }}
-          >
-            <option value="">by outcome</option>
-            {quantities
-              .filter((quantity) => !quantity.isCategorical)
-              .map((quantity) => (
-                <option key={quantity.key} value={quantity.key}>
-                  {quantity.kind === "trial" ? "by trial number" : `by ${quantity.apart}`}
-                </option>
-              ))}
-          </select>
-          <Icon name="down" />
-        </label>
+        {view !== "effects" && (
+          <label className="pick">
+            <span>Color</span>
+            <select
+              aria-label="Color"
+              value={(view === "scatter" ? color : shade) ?? ""}
+              onChange={(event) => {
+                const key = event.target.value || null;
+                onChange(view === "scatter" ? { color: key } : { shade: key });
+              }}
+            >
+              <option value="">by outcome</option>
+              {quantities
+                .filter((quantity) => !quantity.isCategorical)
+                .map((quantity) => (
+                  <option key={quantity.key} value={quantity.key}>
+                    {quantity.kind === "trial" ? "by trial number" : `by ${quantity.apart}`}
+                  </option>
+                ))}
+            </select>
+            <Icon name="down" />
+          </label>
+        )}
         <div className="tools">
           {view === "scatter" &&
             (["zoom", "pan"] as const).map((mode) => (
@@ -182,7 +230,12 @@ export function FigurePanel(props: Props) {
             isOff={plotted === null}
             onClick={() =>
               plotted?.download(
-                (view === "parallel" ? VIEWS.parallel : `${called(y)} ${called(x)}`)
+                (view === "scatter"
+                  ? `${called(y)} ${called(x)}`
+                  : view === "parallel"
+                    ? VIEWS.parallel
+                    : `${panels?.goal.called} ${VIEWS.effects}`
+                )
                   .replaceAll(/[^\p{L}\p{N}]+/gu, "-")
                   .replaceAll(/^-|-$/g, ""),
               )
@@ -210,10 +263,25 @@ export function FigurePanel(props: Props) {
         className="view"
         {...(isChoice && { role: "tabpanel", id: "view", "aria-label": VIEWS[view] })}
       >
-        {drawn instanceof DrawError && (
+        {refused && (
           <p className="plot notice" role="status">
-            {drawn.message}
+            {refused.message}
           </p>
+        )}
+        {panels && what && (
+          <EffectsPlot
+            {...shared}
+            results={results}
+            matrix={panels.matrix}
+            kept={kept}
+            isExact={panels.asked.effect?.status === "exact"}
+            title={status === null ? what : `${what} · ${STATUS[status].name.toLowerCase()}`}
+            notes={notes}
+            said={said}
+            theme={theme}
+            label={`${panels.goal.called} by ${panels.shown.map((p) => p.called).join(", ")}. Every trial is also in the table.`}
+            onReady={setActions}
+          />
         )}
         {drawn !== null && !(drawn instanceof DrawError) && (
           <Plot
@@ -253,11 +321,12 @@ export function FigurePanel(props: Props) {
             />
           )}
           {parallel?.scale && <ScaleBar {...parallel.scale} />}
-          {notes.map((note) => (
-            <p key={note} className="note">
-              {note}
-            </p>
-          ))}
+          {!panels &&
+            notes.map((note) => (
+              <p key={note} className="note">
+                {note}
+              </p>
+            ))}
         </div>
       </div>
     </section>
@@ -265,9 +334,9 @@ export function FigurePanel(props: Props) {
 }
 
 /** The ways to look at the trials, one at a time. */
-function Tabs({ view, onView }: { view: View; onView: (view: View) => void }) {
+function Tabs(props: { views: View[]; view: View; onView: (view: View) => void }) {
+  const { views, view, onView } = props;
   const list = useRef<HTMLDivElement>(null);
-  const views = Object.keys(VIEWS) as View[];
   const move = (event: KeyboardEvent) => {
     const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     const next = by && views[(views.indexOf(view) + by + views.length) % views.length];
@@ -332,6 +401,8 @@ function ScaleBar({ title, low, high, wanted }: Scale) {
   );
 }
 
+const KINDS = { objective: "Objectives", parameter: "Parameters", trial: "Order" };
+
 /** The title of an axis, which is also the choice of what it shows. */
 function Axis(props: {
   label: string;
@@ -352,9 +423,16 @@ function Axis(props: {
   return (
     <span className="pick axis">
       <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
-        <optgroup label="Objectives">{options("objective")}</optgroup>
-        <optgroup label="Parameters">{options("parameter")}</optgroup>
-        <optgroup label="Order">{options("trial")}</optgroup>
+        {(["objective", "parameter", "trial"] as const).map((kind) => {
+          const found = options(kind);
+          return (
+            found.length > 0 && (
+              <optgroup key={kind} label={KINDS[kind]}>
+                {found}
+              </optgroup>
+            )
+          );
+        })}
       </select>
       <Icon name="down" />
     </span>
