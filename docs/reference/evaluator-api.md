@@ -37,7 +37,7 @@ the helpers below. Attributes must be plain data on the class.
 | `stage` | The stage it reads (`simulation`, `reconstruction`). Omit for an evaluator that reads no stage. |
 | `collections` | Role → `Collection(type, default=None)`. The type is an EDM4hep type without `edm4hep::` (`"SimCalorimeterHit"`), or a link (`"Link<ReconstructedParticle,MCParticle>"`). The problem names the collection of each role; a `default` makes that optional. |
 | `settings` | Key → a type (`str`, `int`, `float`, `bool`, `list`, `dict`) for a required setting, a default value for an optional one, or `Quantity(unit, default=...)` for a number with a unit. |
-| `metrics` | Metric → unit (`"1"` for dimensionless). A metric under another stage is written `("analysis", "rms")`. |
+| `metrics` | Metric → unit (`"1"` for dimensionless). A metric under another stage is written `("analysis", "rms")`. Every metric that a study optimizes or limits must be here, so that all candidates are compared in one unit. |
 | `artifacts` | Name → description of the files a valid result returns. |
 | `roles` | For combined evaluators: role → `Role(metrics=..., artifacts=..., many=False, stage=None)`. |
 

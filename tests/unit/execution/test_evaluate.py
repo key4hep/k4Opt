@@ -10,7 +10,7 @@ import subprocess
 import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -33,6 +33,7 @@ CELL = "ecal_cell_size"
 class Toy:
     name = "calo.single_particle_shower"
     version = "1"
+    metrics: ClassVar[Any] = {("simulation", "a.rms"): "mm", ("simulation", "a.cells"): "1"}
     # the setting a parameter sets in tests of large numbers, which no geometry takes
     settings = {"collection": str, "value": 0.0}
 
@@ -246,14 +247,14 @@ def test_evaluator_mismatch_fails_before_evaluation(
 
 
 def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> None:
-    toy = Toy(EvaluationResult("valid", (Measurement("simulation", "a.rms", 1.0),)))
+    toy = Toy(EvaluationResult("valid", (Measurement("simulation", "a.rms", 1.0, "mm"),)))
     with pytest.raises(EvaluationContractError, match=r"simulation/a\.cells"):
         evaluate_one(spec, {CELL: 5.0}, toy)
     # same metric name in another stage does not satisfy the requirement
     toy = Toy(
         EvaluationResult(
             "valid",
-            (Measurement("simulation", "a.rms", 1.0), Measurement("analysis", "a.cells", 1)),
+            (Measurement("simulation", "a.rms", 1.0, "mm"), Measurement("analysis", "a.cells", 1)),
         )
     )
     with pytest.raises(EvaluationContractError, match=r"simulation/a\.cells"):
@@ -268,7 +269,7 @@ def test_constraint_unit_must_match_when_declared(doc: dict[str, Any]) -> None:
             EvaluationResult(
                 "valid",
                 (
-                    Measurement("simulation", "a.rms", 1.0),
+                    Measurement("simulation", "a.rms", 1.0, "mm"),
                     Measurement("simulation", "a.cells", 5, unit=unit),
                 ),
             )
@@ -281,7 +282,10 @@ def test_constraint_unit_must_match_when_declared(doc: dict[str, Any]) -> None:
 def test_constraint_value_is_not_judged(spec: ProblemSpec) -> None:
     result = EvaluationResult(
         "valid",
-        (Measurement("simulation", "a.rms", 1.0), Measurement("simulation", "a.cells", 1e9)),
+        (
+            Measurement("simulation", "a.rms", 1.0, "mm"),
+            Measurement("simulation", "a.cells", 1e9, "1"),
+        ),
     )
     assert evaluate_one(spec, {CELL: 5.0}, Toy(result)).result == result
 
@@ -383,16 +387,10 @@ def test_record_keeps_the_identity_that_was_validated(spec: ProblemSpec) -> None
 # --- units are those the evaluator declares for its metrics (review) ---
 
 
-class Declaring(Toy):
-    """A toy evaluator that advertises the unit of each metric it reports."""
-
-    metrics = {("simulation", "a.rms"): "mm", ("simulation", "a.cells"): "1"}
-
-
-def returning(*measurements: Measurement, status: str = "valid") -> Declaring:
+def returning(*measurements: Measurement, status: str = "valid") -> Toy:
     if status == "valid":
-        return Declaring(EvaluationResult.valid(measurements))
-    return Declaring(EvaluationResult.invalid("checks failed", measurements))
+        return Toy(EvaluationResult.valid(measurements))
+    return Toy(EvaluationResult.invalid("checks failed", measurements))
 
 
 RMS_MM = Measurement("simulation", "a.rms", 1.5, unit="mm")
@@ -427,8 +425,12 @@ def test_a_metric_the_evaluator_does_not_declare_is_not_unit_checked(spec: Probl
 
 
 def test_an_evaluator_without_declared_metrics_is_not_unit_checked(spec: ProblemSpec) -> None:
+    class Free(Toy):
+        metrics = None
+
     result = EvaluationResult.valid([Measurement("simulation", "a.rms", 1.0, unit="parsec"), CELLS])
-    assert evaluate_one(spec, {CELL: 6}, Toy(result)).result.status == "valid"
+    found = evaluate_candidate(spec, {CELL: 6}, implementations(Free(result)))  # judged by nothing
+    assert [record.result.status for record in found.records] == ["valid"]
 
 
 @pytest.mark.parametrize("workdir", [None, "run"])
