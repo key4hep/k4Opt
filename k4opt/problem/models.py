@@ -157,9 +157,17 @@ class Parameter:
     title: str | None = None
     default: str | bool | Number | None = None
     geometry_default: bool = False
+    _members: frozenset[str | bool | Number] = field(
+        init=False, repr=False, compare=False, default=frozenset()
+    )  # the choices: a long list is asked for every value
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "targets", tuple(self.targets))
+        object.__setattr__(self, "_members", frozenset(self.choices or ()))
+
+    def offers(self, value: str | bool | Number) -> bool:
+        """Whether ``value``, of the kind of its choices, is one of them: 1 and 1.0 are one."""
+        return value in self._members
 
     def to_dict(self) -> dict[str, object]:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in
@@ -211,6 +219,9 @@ class Domain:
 
     range: tuple[Number, Number] | None = None
     values: tuple[str | bool | Number, ...] | None = None
+    _members: frozenset[tuple[type, str | bool | Number]] = field(
+        init=False, repr=False, compare=False, default=frozenset()
+    )  # the values, each with its type: a long list is asked once per trial
 
     def __post_init__(self) -> None:
         if (self.range is None) == (self.values is None):
@@ -219,6 +230,12 @@ class Domain:
             object.__setattr__(self, "range", tuple(self.range))
         if self.values is not None:
             object.__setattr__(self, "values", tuple(self.values))
+            members = frozenset((type(value), value) for value in self.values)
+            object.__setattr__(self, "_members", members)
+
+    def holds(self, value: str | bool | Number) -> bool:
+        """Whether ``value`` is one of its values, of the same type: 1, 1.0 and True differ."""
+        return (type(value), value) in self._members
 
     @property
     def edges(self) -> tuple[str | bool | Number, ...]:
