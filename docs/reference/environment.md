@@ -21,3 +21,9 @@ Credentials are never part of it, nor recorded anywhere: `KRB5CCNAME`, `X509_USE
 ends in a word like `TOKEN`, `PASSWORD`, `SECRET` or `API_KEY`. Every other variable counts,
 including thread settings such as `OMP_NUM_THREADS`: two shells that differ in one run different
 software.
+
+Variables of the terminal are the exception: `TMUX`, `TERM_PROGRAM`, `EDITOR`, `PAGER`, `LS_COLORS`,
+the shell's history and mail settings and the like. k4opt does not pass them on to `ddsim`, `k4run`
+or an evaluator that runs in a worker process, so you can resume a study from any terminal. An
+evaluator that runs in k4opt's own process can still see them, so its result should not depend on
+one.

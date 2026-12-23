@@ -46,7 +46,8 @@ A stage is kept as soon as it has ended and k4opt has accepted its output. If th
 The record of a trial that reused such a stage names the attempt that made it
 (`reused.attempt`), and counts no run time for it.
 
-Both need the software the stage ran on: after a change of the environment, nothing is reused.
+Both need the software the stage ran on: after a change of the environment, nothing is reused. If
+nothing in a directory given with `--reuse` can be used, k4opt says so and why before it starts.
 
 When something a stage depends on changes (a new nightly, an edited evaluator, another seed), its
 signature changes and it runs again. Reuse never trades correctness for time.

@@ -30,12 +30,14 @@ from typing import Literal, cast
 
 from k4opt.credentials import names_credential
 from k4opt.frozen import FrozenMap
+from k4opt.program import TERMINAL
 from k4opt.software.errors import SoftwareError
 from k4opt.software.overlays import SITE, Local, Seen, identified, site_identified, sites
 
 type Kind = Literal["lcg", "unrecognized"]
 
 IGNORED = (
+    *TERMINAL,  # neither ddsim, k4run nor a worker process is given them
     # shell and terminal state
     "_",
     "PWD",

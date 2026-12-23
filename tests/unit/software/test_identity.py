@@ -140,6 +140,11 @@ def test_every_variable_is_compared_by_its_digest_known_or_not(name: str) -> Non
         "XDG_SESSION_ID",
         "GIT_PAGER",
         "K4GEO",
+        "TMUX",
+        "TMUX_PANE",
+        "TERM_PROGRAM_VERSION",
+        "KITTY_WINDOW_ID",
+        "EDITOR",
     ],
 )
 def test_a_variable_known_to_be_irrelevant_is_not_compared(name: str) -> None:

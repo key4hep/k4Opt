@@ -91,6 +91,68 @@ else (``--seccomp-bpf``: a few percent of a short job), and the program killed i
 (``--kill-on-exit``)."""
 
 
+TERMINAL = (
+    # the terminal, and what shares one among several shells
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "LC_TERMINAL",
+    "LC_TERMINAL_VERSION",
+    "COLORTERM",
+    "WINDOWID",
+    "VTE_VERSION",
+    "GNOME_TERMINAL_*",
+    "ITERM_*",
+    "KITTY_*",
+    "KONSOLE_*",
+    "WEZTERM_*",
+    "ZELLIJ*",
+    # its colors, prompt, history and mail
+    "LS_COLORS",
+    "PS1",
+    "PROMPT_COMMAND",
+    "VIRTUAL_ENV_PROMPT",
+    "CONDA_PROMPT_MODIFIER",
+    "HISTCONTROL",
+    "HISTFILE",
+    "HISTFILESIZE",
+    "HISTSIZE",
+    "HISTTIMEFORMAT",
+    "MAIL",
+    "MAILCHECK",
+    # the programs a person reads and writes with
+    "BROWSER",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "MANPAGER",
+    "LESS",
+    "LESSOPEN",
+    "LESSCLOSE",
+)
+"""The environment variables of the terminal k4opt is started from; a name that ends in ``*``
+stands for every name it starts. They differ from one login, or one pane of ``tmux``, to the next,
+so neither ``ddsim``, ``k4run`` nor a worker process is given them (:func:`handed_on`), and two
+sessions do not compare them (:data:`k4opt.software.IGNORED`). An evaluator that runs in k4opt's own
+process does see them, as it sees the others that are not compared, such as ``COLUMNS``."""
+
+_TERMINAL = frozenset(name for name in TERMINAL if not name.endswith("*"))
+_TERMINALS = tuple(name[:-1] for name in TERMINAL if name.endswith("*"))
+
+
+def handed_on() -> dict[str, str]:
+    """This process's environment as what a candidate runs is given it: without the variables of
+    the terminal (:data:`TERMINAL`)."""
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if name not in _TERMINAL and not name.startswith(_TERMINALS)
+    }
+
+
 class ProgramError(K4OptError):
     """The settings of a stage cannot be turned into a command of the program that runs it, or set
     what k4opt manages. Raised before anything runs; each program's component has its own
@@ -509,8 +571,9 @@ def execute(
 ) -> int | None:
     """Run ``argv`` to its end: its exit status, ``None`` if it ran longer than ``timeout``.
 
-    It runs with exactly this process's ``os.environ`` and the variables ``added`` (those of an
-    observation, never compared), which is what k4opt identified
+    It runs with exactly this process's ``os.environ``, but for the variables of the terminal
+    (:func:`handed_on`), and the variables ``added`` (those of an observation, never compared),
+    which is what k4opt identified
     (:class:`k4opt.software.Software`), not with what a library set beneath Python (ROOT's
     interpreter sets ``CLING_PREBUILT_MODULE_PATH`` with C's ``setenv``), which a child would
     otherwise inherit unseen. It runs in a process group of its own, which is killed as a whole
@@ -538,7 +601,7 @@ def execute(
             process = subprocess.Popen(
                 argv,
                 cwd=cwd,
-                env={**os.environ, **(added or {})},
+                env={**handed_on(), **(added or {})},
                 stdin=subprocess.DEVNULL,
                 stdout=stdout,
                 stderr=stderr,

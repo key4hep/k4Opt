@@ -731,7 +731,9 @@ def test_a_variable_a_study_did_not_have_refuses_by_name(
         run(problem, output, 1, resume=True)
 
 
-@pytest.mark.parametrize("name", ["OLDPWD", "SSH_CONNECTION", "XDG_SESSION_ID", "XDG_RUNTIME_DIR"])
+@pytest.mark.parametrize(
+    "name", ["OLDPWD", "SSH_CONNECTION", "XDG_SESSION_ID", "XDG_RUNTIME_DIR", "TMUX", "TMUX_PANE"]
+)
 def test_a_variable_known_to_be_irrelevant_does_not_refuse(
     tmp_path: Path,
     write_problem: Callable[..., Path],

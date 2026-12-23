@@ -40,7 +40,7 @@ from k4opt.execution._work import LOG_NAME
 from k4opt.execution._worker import Failure, RefusedError, SessionSpec
 from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
 from k4opt.problem.plan import Kind
-from k4opt.program import crashed
+from k4opt.program import crashed, handed_on
 
 _HOME = Path(k4opt.__file__).resolve().parents[1]  # where a worker imports this very k4opt from
 
@@ -178,7 +178,7 @@ class ProcessBackend:
                 argv,
                 # what the session identified, not what a library set beneath Python since
                 # (ROOT's interpreter sets CLING_PREBUILT_MODULE_PATH with C's setenv)
-                env=dict(os.environ),
+                env=handed_on(),
                 stdin=subprocess.DEVNULL,
                 stdout=2,  # what it prints outside an evaluation: the coordinator's stderr
                 pass_fds=(theirs.fileno(),),

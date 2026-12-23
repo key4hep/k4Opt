@@ -140,6 +140,32 @@ def test_a_study_reuses_what_another_one_it_is_given_made(
     assert _reused(tmp_path / "second", 0)["record"] == record["id"]  # type: ignore[index]
 
 
+@needs_tracing
+def test_a_study_says_why_nothing_of_another_can_be_reused(
+    tmp_path: Path, analysis_problem: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All was simulated again, and nothing said so."""
+    fake = simulation.install(monkeypatch)
+    said: list[str] = []
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1/default,100,0")
+    _optimize(analysis_problem, tmp_path / "first", 1, seed=1)
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1/default,200,0")  # another terminal: no matter
+    given = {"reuse": [tmp_path / "first"], "warn": said.append}
+    _optimize(analysis_problem, tmp_path / "second", 1, seed=2, **given)
+    assert len(fake.calls) == 1 and not [each for each in said if "reuse" in each]
+    monkeypatch.setenv("MY_SCALE", "2")
+    _optimize(analysis_problem, tmp_path / "third", 1, seed=2, **given)
+    assert len(fake.calls) == 2
+    (why,) = [each for each in said if "reuse" in each]
+    assert why.startswith(f"nothing of {tmp_path / 'first'} can be reused, so every stage runs")
+    assert why.endswith("it ran on other software: the environment differs in MY_SCALE")
+    (tmp_path / "empty").mkdir()
+    _optimize(
+        analysis_problem, tmp_path / "fourth", 1, reuse=[tmp_path / "empty"], warn=said.append
+    )
+    assert [each for each in said if each.startswith(f"nothing to reuse in {tmp_path / 'empty'}: ")]
+
+
 @pytest.fixture
 def private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A file the fake ddsim of a study reads, which the problem does not name."""
