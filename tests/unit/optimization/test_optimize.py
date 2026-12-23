@@ -562,12 +562,12 @@ def test_a_new_study_needs_a_new_or_empty_directory(
     problem = write_problem()
     (tmp_path / "used").mkdir()
     (tmp_path / "used" / "notes.txt").write_text("mine")
-    with pytest.raises(OptimizationError, match="is in use; resume the study in it with --resume"):
+    with pytest.raises(OptimizationError, match="is in use, and holds no study"):
         study(problem, tmp_path / "used")
     assert [p.name for p in (tmp_path / "used").iterdir()] == ["notes.txt"]
     (tmp_path / "empty").mkdir()
     assert len(study(problem, tmp_path / "empty", trials=1).trials) == 1
-    with pytest.raises(OptimizationError, match="is in use"):  # a study now, so not a new one
+    with pytest.raises(OptimizationError, match="holds a study; go on with it with --resume"):
         study(problem, tmp_path / "empty")
 
 

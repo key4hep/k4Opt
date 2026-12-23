@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from k4opt.optimization._outline import statistics_line
-from k4opt.optimization._render import UNMOVED, _counts, _paint, _value
+from k4opt.optimization._render import UNMOVED, _counts, _paint, _value, gist
 from k4opt.optimization._results import StudyResults, TrialResult
 from k4opt.optimization._spec import recorded_strategies
 from k4opt.optimization._strategy import describe
@@ -86,9 +86,10 @@ def _limits(results: StudyResults) -> list[str]:
 
 def _print(out: TextIO, style: Style, label: str, lines: list[str]) -> None:
     """``lines`` under one label, the label on the first."""
+    wide = max(LABEL, len(label) + 2)
     for index, line in enumerate(lines or ["none"]):
         head = f"{label}:" if index == 0 else ""
-        print(f"{style.dim(head.ljust(LABEL))}{line}", file=out)
+        print(f"{style.dim(head.ljust(wide))}{line}", file=out)
 
 
 def _roles(spec: ProblemSpec, out: TextIO, style: Style) -> None:
@@ -112,7 +113,7 @@ def _inner_line(trial: TrialResult, style: Style) -> str:
     where = style.dim(f"{INNER_NAME}/{trial_directory(trial.number)}")
     inner, selected = trial.inner, trial.selected
     if inner is None or selected is None:
-        return f"trial {trial.number}:  {printable(trial.message or trial.status)}  {where}"
+        return f"trial {trial.number}:  {gist(trial.message or trial.status)}  {where}"
     best = inner.trial(int(str(selected["trial"])))
     assert best.assessment is not None
     assert best.assessment.objectives
@@ -376,9 +377,9 @@ def render_trial(
         times = "not recorded"
     else:
         stages = ", ".join(
-            f"{printable(stage)} {seconds!r} s" for stage, seconds in trial.stage_seconds.items()
+            f"{printable(stage)} {seconds:.1f} s" for stage, seconds in trial.stage_seconds.items()
         )
-        times = f"{trial.elapsed_seconds!r} s in all" + (f"; {stages}" if stages else "")
+        times = f"{trial.elapsed_seconds:.1f} s in all" + (f"; {stages}" if stages else "")
     _print(out, style, "time", [times])
     if trial.record is None:
         _print(out, style, "record", [_NO_RECORD.get(trial.status, "none")])
@@ -392,7 +393,7 @@ def render_trial(
     if used:
         _print(out, style, "software", used)
     if trial.message is not None:
-        _print(out, style, "message", [printable(trial.message)])
+        _print(out, style, "message", [printable(line) for line in trial.message.splitlines()])
     if trial.diagnostics:  # what the status leaves out
         diagnostics = [
             printable(f"{entry.label} {entry.status}: {entry.message}")

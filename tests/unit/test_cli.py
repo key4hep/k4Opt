@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +39,51 @@ def test_unexpected_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("k4opt.geometry.cli.GeometrySource", boom)
     with pytest.raises(RuntimeError, match="a genuine bug"):
         main(["geometry", "inspect", "x.xml"], stdout=io.StringIO(), stderr=io.StringIO())
+
+
+@pytest.mark.parametrize("unbuffered", ["", "1"])
+@pytest.mark.parametrize(
+    "output",
+    [
+        "for n in range(100_000): print('a line of the output', n, file=out)",
+        "print('a line of the output 0\\n' + 'x' * 10_000_000, file=out)",
+    ],
+    ids=["lines", "at-once"],
+)
+def test_a_reader_that_ends_before_the_output_does_is_no_error(
+    output: str, unbuffered: str
+) -> None:
+    """``k4opt ... | head``: no traceback, neither from the command nor as Python exits, however
+    much of the output is still in Python's buffers when writing it fails."""
+    code = (
+        "import sys\n"
+        "from k4opt import cli, problem\n"
+        "def many(args, out, err):\n"
+        f"    {output}\n"
+        "problem.cli.cmd_resolve = many\n"
+        "sys.exit(cli.main(['problem', 'resolve', 'p.yaml']))\n"
+    )
+    command = '"$0" -c "$1" | head -n 1; echo "${PIPESTATUS[0]}"'
+    done = subprocess.run(
+        ["bash", "-c", command, sys.executable, code],
+        env={**os.environ, "PYTHONUNBUFFERED": unbuffered},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.stdout, done.stderr) == ("a line of the output 0\n1\n", "")
+
+
+def test_a_broken_pipe_elsewhere_is_an_error_while_the_output_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise BrokenPipeError("a program k4opt talks to")
+
+    monkeypatch.setattr("k4opt.geometry.cli.GeometrySource", broken)
+    reads, writes = os.pipe()
+    with open(reads), open(writes, "w") as out, pytest.raises(BrokenPipeError, match="talks to"):
+        main(["geometry", "inspect", "x.xml"], stdout=out, stderr=io.StringIO())
 
 
 def test_module_entry_point_and_version() -> None:

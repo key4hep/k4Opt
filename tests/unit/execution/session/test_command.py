@@ -61,7 +61,7 @@ def test_command_prints_the_result_and_exits_zero(
         "status:      valid\n"
     )
     assert "evaluator:   test.cell_count 1 on gamma: valid" in out
-    assert "simulation/ecal_barrel.mean_hit_cells = 3 +- 0.57735 [1]" in out
+    assert "simulation/ecal_barrel.mean_hit_cells = 3 ± 0.57735 [1]" in out
     assert "feasible:" not in out and "limit:" not in out  # judged by no criteria
     assert "events:      gamma: 3 of 3" in out
     assert "geometry:    " in out
@@ -92,8 +92,9 @@ def test_a_dry_run_shows_what_the_candidate_sets_and_runs_nothing(
         "evaluation seed 42, replicate 0",
         f"  gamma/simulation: 3 events, seed {stage_seed(SEED, 'gamma', 'simulation')}",
         "",
-        "Configuration validated: the candidate's values, the options of every stage it runs, and "
-        "every evaluator's settings and check().",
+        "Configuration validated: the candidate's values, the arguments of every stage it runs, "
+        "and every evaluator's settings and check(). ddsim checks the names and values of its own "
+        "options when it starts.",
         "No simulation executed; no evaluation output created.",
     ]
     assert fake.calls == [] and sorted(p.name for p in tmp_path.iterdir()) == [

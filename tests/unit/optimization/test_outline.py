@@ -229,7 +229,7 @@ def test_an_inner_level_that_reaches_the_simulation_is_warned_of(example: Any) -
 
     lines = pictured(example(levels=swapped), 2)
     assert lines[-1] == (
-        "warning: ECAL cell size of an inner level reach the simulation: each of its trials "
+        "warning: ECAL cell size of an inner level reaches the simulation: each of its trials "
         "simulates anew instead of sharing one"
     )
 

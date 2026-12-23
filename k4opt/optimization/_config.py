@@ -204,6 +204,11 @@ def _parse(data: object, root: Path, source: Path | None) -> StudySpec:
 def _check_version(value: object) -> None:
     if not isinstance(value, str):
         raise _fail("schema_version", f"must be a string, got {type(value).__name__}")
+    if value.startswith("k4opt.problem/"):
+        raise _fail(
+            "schema_version",
+            "this is a problem, not a study; give a study that names it (problem: FILE)",
+        )
     if not value.startswith(_SCHEMA_FAMILY):
         raise _fail(
             "schema_version", f"{value!r} is not a k4opt study schema; use {SCHEMA_VERSION!r}"

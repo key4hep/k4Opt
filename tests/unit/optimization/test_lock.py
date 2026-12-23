@@ -163,7 +163,7 @@ def test_of_processes_starting_one_study_at_once_exactly_one_runs_it(
     assert codes == [0, 1, 1, 1], results
     for code, (_, err) in results:
         if code:
-            assert b"in use" in err
+            assert b"in use" in err or b"holds a study" in err  # while it runs, or once it has
     assert endings(output) == ["recorded", "recorded"]
 
 

@@ -19,14 +19,14 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard, cast
 
 from k4opt.errors import ConfigError, make_dirs
 from k4opt.execution import Activity, EvaluationSession, Implementations
 from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME, Batch
-from k4opt.frozen import same_json
+from k4opt.frozen import Json, same_json, thaw
 from k4opt.jsonio import replace
 from k4opt.optimization._custom import Custom, load_strategy, resolved
 from k4opt.optimization._custom import revision_warnings as custom_revision_warnings
@@ -54,11 +54,12 @@ from k4opt.optimization._strategy import (
     open_strategy,
     resolve,
 )
-from k4opt.optimization._study import LOCK_NAME, new_document, read_study, write_study
+from k4opt.optimization._study import LOCK_NAME, STUDY_NAME, new_document, read_study, write_study
 from k4opt.optimization._tree import Tree
 from k4opt.optimization._trials import Progress, Warn
 from k4opt.optimization.errors import OptimizationError
 from k4opt.program import Observation
+from k4opt.terminal import shorten
 from k4opt.workspace import check_belongs
 
 type Watch = Callable[[Activity], None]
@@ -86,6 +87,29 @@ _STUDY_PARTS = {
     "inner": "levels below the top",
 }
 """What each part of a recorded optimization is, as a refused resume names it."""
+
+
+def _records(value: Json) -> TypeGuard[Sequence[Mapping[str, Json]]]:
+    """Whether ``value`` is a list of mappings."""
+    return isinstance(value, list | tuple) and all(isinstance(item, Mapping) for item in value)
+
+
+def _changes(then: Json, now: Json, at: str = "") -> Iterator[str]:
+    """Each value of the JSON-like ``then`` that is another in ``now``, by where it is."""
+    if isinstance(then, Mapping) and isinstance(now, Mapping):
+        for key in dict.fromkeys([*then, *now]):
+            if not same_json(then.get(key), now.get(key)):
+                yield from _changes(then.get(key), now.get(key), f"{at}.{key}" if at else str(key))
+        return
+    if _records(then) and _records(now) and len(then) == len(now):  # objectives, constraints
+        for index, (old, new) in enumerate(zip(then, now, strict=True)):
+            if not same_json(old, new):
+                yield from _changes(old, new, f"{at}[{index}]")
+        return
+    was, is_ = (
+        "not given" if value is None else shorten(repr(thaw(value)), 80) for value in (then, now)
+    )
+    yield f"{at or 'it'}: {was} before, {is_} now"
 
 
 def check_resume(
@@ -116,8 +140,8 @@ def check_resume(
                 if not same_json(recorded.get(key), now.get(key))
             ]
         found.append(
-            f"the study's {', '.join(changed) or 'optimization'} changed (it is optimized as "
-            f"{document.get('optimization')!r}, not as {scope.study.recorded()!r})"
+            f"the study's {', '.join(changed) or 'optimization'} changed "
+            f"({'; '.join(_changes(cast(Json, recorded), cast(Json, now)))})"
         )
     found += level_differences(document.get("optimization"), scope.study)
     if not same_json(document.get("scope"), scope.to_dict()):
@@ -132,7 +156,8 @@ def check_resume(
     if found:
         raise OptimizationError(
             f"cannot resume {document.get('name', document['id'])}: {'; '.join(found)}. Start a "
-            "new study for this"
+            "new study for this, in another --output; with --reuse and the directory of this one, "
+            "it takes over each simulation that is still the same"
         )
     for warning in revision_warnings(document["implementations"], identity["implementations"]):
         warn(warning)
@@ -334,7 +359,7 @@ def _run_study(
                 raise OptimizationError(f"cannot write {directory / LAUNCH_NAME}: {exc}") from exc
             write_study(directory, document)
         if status is not None:
-            status("keeping, in the study, what it runs that is not public")
+            status("keeping a copy of the local code and files it runs in the study")
         keeper = Keeper(directory, warn)
         tree = Tree(
             session,
@@ -394,7 +419,11 @@ def _refuse_used(directory: Path, *ours: str) -> None:
     if [name for name in held if name not in ours] or (
         (directory.exists() or directory.is_symlink()) and not directory.is_dir()
     ):
+        if (directory / STUDY_NAME).exists():
+            raise OptimizationError(
+                f"{directory} holds a study; go on with it with --resume, or choose another "
+                "directory"
+            )
         raise OptimizationError(
-            f"{directory} is in use; resume the study in it with --resume, or choose a new "
-            "directory"
+            f"{directory} is in use, and holds no study; choose another directory"
         )
