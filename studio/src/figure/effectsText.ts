@@ -66,7 +66,7 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
           : "Few trials support this";
     notes.push(
       effect.status === "exact"
-        ? "Mean of all trials with these values"
+        ? "Mean of all combinations with these values"
         : `Model prediction, averaged over the full ranges of ${othersOf(effect)}`,
     );
     if (effect.status === "limited")

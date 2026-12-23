@@ -503,9 +503,22 @@ def test_an_invalid_configuration_is_known_though_its_neighbors_are_valid() -> N
     """Where a cell is one configuration, whatever surrounds it."""
     pytest.importorskip("sklearn")
     points = [(a / 9, b / 9) for a in range(10) for b in range(10)]
-    samples = of(unit(2), points, lambda a, b: a + b, invalid=[(0.5, 0.5)])
+    samples = of(unit(2), points, lambda a, b: a + b, invalid=[(0.6, 0.6)])
     rows = surface_states(averaged(samples))
-    assert [(i, j) for i in range(16) for j in range(16) if rows[i][j] == "x"] == [(8, 8)]
+    assert [(i, j) for i in range(16) for j in range(16) if rows[i][j] == "x"] == [(9, 9)]
+
+
+def test_a_measured_configuration_is_shown_though_an_invalid_one_is_in_its_cell() -> None:
+    """Of a range, a cell stands for more configurations than one."""
+    pytest.importorskip("sklearn")
+    middles = [(i + 0.5) / 16 for i in range(16)]
+    points = list(itertools.product(middles, middles))
+    invalid = [(0.032, 0.032), (0.97, 0.5)]
+    found = averaged(of(unit(2), points, lambda a, b: a + b, invalid=invalid))
+    rows = surface_states(found)
+    weak = [(i, j) for i in range(16) for j in range(16) if rows[i][j] != "s"]
+    assert weak == [(0, 0), (15, 8)] and rows[0][0] == rows[15][8] == "w"
+    assert found["two"][0]["mean"][0] == pytest.approx(0.0625, abs=0.01)
 
 
 def test_a_measured_configuration_is_shown_though_its_neighbors_are_invalid() -> None:
@@ -656,6 +669,19 @@ def test_a_file_that_exists_is_refused_before_anything_is_computed(
     command = ["study", "export", "s", "--format", "json", "--output", str(tmp_path / "study.json")]
     assert main(command, stdout=io.StringIO(), stderr=io.StringIO()) == 1
     assert (tmp_path / "study.json").read_text() == "mine"
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_an_export_goes_on_whatever_happens_to_its_averages(
+    tmp_path: Path, loaded: StudyResults, monkeypatch: pytest.MonkeyPatch, terminal: bool
+) -> None:
+    def broken(*args: Any) -> None:
+        raise OverflowError("too large a sum")
+
+    monkeypatch.setattr(effects, "_summarize", broken)
+    err = Terminal() if terminal else io.StringIO()
+    assert exported(tmp_path, err=err).read_text() == loaded.to_json()
+    assert "no averages: OverflowError: too large a sum" in err.getvalue()
 
 
 def test_a_file_in_no_directory_is_refused_before_anything_is_computed(

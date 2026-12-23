@@ -328,17 +328,20 @@ class _Support:
             well &= covered.min(axis=-1) >= effects.EACH_COVERED - 1e-9
         state = np.where(well, "s", "w")
         state = np.where(count == 0, "n", state)
-        # where as many nearby were invalid as measured, a cell is invalid, unless it is one
-        # configuration: then what was found there says, and the others only make it weak
+        # where as many nearby were invalid as measured, a cell is invalid. If nothing is averaged
+        # there, what was found in the cell itself says so, and one that was measured is shown: the
+        # invalid ones in it or nearby only make it weak
         mostly = (bad > 0) & (bad >= count)
         if not others:
             state = np.where(mostly & (state == "s"), "w", state)
-            mostly = held | (mostly & ~inside(self.samples.points))
+            mostly = (held | mostly) & ~inside(self.samples.points)
         state = np.where(mostly, "x", state)
         return "".join(state.ravel())
 
 
-def predicted(samples: Samples, fitted: Callable[[], None]) -> dict[str, Any]:
+def predicted(
+    samples: Samples, fitted: Callable[[], None], starts: int = effects.STARTS
+) -> dict[str, Any]:
     """The averages of a model fitted to ``samples``, whose parameters all varied, and its skill;
     no averages where the skill is too low to show them. ``fitted`` is called after each fit."""
     encoding = _Encoding(samples.axes)
@@ -349,13 +352,14 @@ def predicted(samples: Samples, fitted: Callable[[], None]) -> dict[str, Any]:
     noise = np.array(samples.uncertainties, dtype=float)[some] ** 2
     if not (np.isfinite(rows).all() and np.isfinite(values).all() and np.isfinite(noise).all()):
         raise ValueError("a value is not finite")
-    guessed = left_out(encoding, rows, values, noise, folds(len(rows), effects.FOLDS), fitted)
+    part = folds(len(rows), effects.FOLDS)
+    guessed = left_out(encoding, rows, values, noise, part, fitted, starts)
     found = skill(values, guessed)
     result: dict[str, Any] = {"used": len(rows), "skill": found}
     if found is None or not np.isfinite(found) or found < effects.SHOWN:
         fitted()
         return result | {"skill": found if found is not None and np.isfinite(found) else None}
-    model = _Model(encoding, rows, values, noise)
+    model = _Model(encoding, rows, values, noise, starts)
     fitted()
     axes = samples.axes
     curves = [axis.shown(effects.CURVE, cells=False) for axis in axes]

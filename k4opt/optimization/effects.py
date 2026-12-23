@@ -77,7 +77,8 @@ LENGTH_SCALES = (0.05, 20.0)
 """The length scales a parameter can have, in units of its range."""
 STARTS = 2
 """The places the fit of the length scales starts from. Five take three times as long and predict no
-better: the verdict is the same in 354 of the 360 cases of ``tests/benchmarks/effects.py``."""
+better: 17 of the 360 held-out cases of ``tests/benchmarks/effects.py`` get another status, and none
+of them is or becomes ``predicted``."""
 LISTED = 1000
 """The most integers of a range that are averaged one by one. In a longer range each stands for the
 step around it, which gives the same average to about 1e-5 of the objective's spread."""
@@ -280,7 +281,7 @@ def cell_of(grid: Sequence[Scalar], axis: Axis, value: Scalar) -> int | None:
 
 
 def analyzed(
-    samples: Samples, fitted: Callable[[], None], fits: bool
+    samples: Samples, fitted: Callable[[], None], fits: bool, starts: int = STARTS
 ) -> tuple[dict[str, object], str | None]:
     """What there is of ``samples``: its status and reason with the averages, and a warning where
     something kept them from being made. ``fits`` is what :func:`needs_model` said."""
@@ -310,7 +311,7 @@ def analyzed(
     if surrogate is None:
         return only("unavailable"), None
     try:
-        found = surrogate.predicted(varied, fitted)
+        found = surrogate.predicted(varied, fitted, starts)
     except Exception as exc:  # whatever it is, the measurements are shown and the study is kept
         return only("failed"), f"{type(exc).__name__}: {exc}"
     skill = found["skill"]
@@ -546,7 +547,16 @@ def watched(
 ) -> dict[str, object] | None:
     """The averages of ``results`` (:meth:`Plan.run`), made as a person watches it: on the terminal
     ``err`` each objective is a step, over a progress bar of the fits; piped, only warnings and
-    what came of each objective are said."""
+    what came of each objective are said. ``None`` where there are none, whatever the reason: the
+    study is exported and published without them."""
+    try:
+        return _watched(results, err, room)
+    except Exception as exc:
+        Steps(err).warn(f"no averages: {type(exc).__name__}: {exc}")
+        return None
+
+
+def _watched(results: StudyResults, err: TextIO, room: int | None) -> dict[str, object] | None:
     planned = plan(results)
     if planned.fits and _has_room(room):
         with Progress(

@@ -446,7 +446,7 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
     ),
     mean: mean === null ? null : number(mean, matrix.unit),
     state: isExact
-      ? "Mean of the trials with these values."
+      ? "Mean of the combinations with these values."
       : STATES[average.support[index] ?? "n"],
     nearby: nearby.map(({ mark }) => mark),
   };

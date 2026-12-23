@@ -268,7 +268,7 @@ def case(name: str, count: int, design: str, noise: str, seed: int, starts: int)
     truth = np.asarray(function.of(dense), float)
     spread = float(truth.std())
     samples = trials(function, count, design, noise, rng, spread)
-    said, problem = effects.analyzed(samples, lambda: None, effects.needs_model(samples))
+    said, problem = effects.analyzed(samples, lambda: None, effects.needs_model(samples), starts)
     assert problem is None, problem
     varied, _ = samples.varied()
     encoding = _surrogate._Encoding(varied.axes)
@@ -403,6 +403,7 @@ def initialization(found: list[dict[str, Any]]) -> None:
             f"{sum(d > 0.05 for d in apart):3} of {len(apart)}, skill by more than 0.05 in "
             f"{sum(d > 0.05 for d in skill):3}; dense skill worse by 0.05 in "
             f"{sum(d < -0.05 for d in dense):3}, better in {sum(d > 0.05 for d in dense):3}; "
+            f"another status in {sum(a['said'] != b['said'] for a, b in pairs):3}; "
             f"{statistics.mean(a['seconds'] for a, _ in pairs):.2f} s a fit"
         )
 
