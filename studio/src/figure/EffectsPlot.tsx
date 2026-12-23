@@ -41,8 +41,6 @@ interface Props {
   results: Results;
   matrix: Matrix;
   kept: Kept | null;
-  /** Whether the averages are means of what was measured, not predictions. */
-  isExact: boolean;
   /** What is said of the averages, beside the panels where there is room. */
   notes: string[];
   /** What an image says above the panels, and below them before the notes. */
@@ -64,7 +62,7 @@ const FREE = { width: 240, height: 84 }; // pixels the key needs beside the curv
 /** The panels of an objective. A click on a trial selects it; one on an average says what it is and
  * which trials are near, and selects none. A panel fills the figure with its button, until Escape. */
 export function EffectsPlot(props: Props) {
-  const { results, matrix, kept, isExact, theme, label, selected, hovered } = props;
+  const { results, matrix, kept, theme, label, selected, hovered } = props;
   const { onSelect, onHover } = props;
   const node = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -140,7 +138,7 @@ export function EffectsPlot(props: Props) {
   const point = (event: PointerEvent, place: Places["boxes"][number]) => {
     if (event.pointerType === "touch") return;
     const { mark, cell } = find(event, place);
-    const reading = cell && readingOf(matrix, cell, isExact);
+    const reading = cell && readingOf(matrix, cell);
     const where = { x: event.clientX, y: event.clientY };
     setPointed(mark ? { ...where, mark } : reading ? { ...where, reading } : null);
     if ((mark?.trial.number ?? null) !== (hovered?.[1] ?? null))
@@ -174,14 +172,14 @@ export function EffectsPlot(props: Props) {
 
   const of = (ref: TrialRef | null) =>
     ref?.[0] === results.id ? matrix.marks.find((m) => m.trial.number === ref[1]) : undefined;
-  const reading = cell && readingOf(matrix, cell, isExact);
+  const reading = cell && readingOf(matrix, cell);
   const beside = (
     <>
       <Key matrix={matrix} at={at} kept={kept} />
       {reading && (
         <ReadingOf
           reading={reading}
-          isExact={isExact}
+          isExact={matrix.isExact}
           onSelect={(mark) => onSelect([results.id, mark.trial.number])}
           onClose={() => setCell(null)}
         />
@@ -294,7 +292,9 @@ export function EffectsPlot(props: Props) {
                     ...pointed.reading.at,
                     ...(pointed.reading.mean === null
                       ? []
-                      : [`${isExact ? "average" : "predicted average"} ${pointed.reading.mean}`]),
+                      : [
+                          `${matrix.isExact ? "average" : "predicted average"} ${pointed.reading.mean}`,
+                        ]),
                     ...(pointed.reading.band === null ? [] : [pointed.reading.band]),
                     pointed.reading.state,
                   ].map((line) => <span key={line}>{line}</span>)}

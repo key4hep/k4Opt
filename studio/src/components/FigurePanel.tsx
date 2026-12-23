@@ -278,7 +278,6 @@ export function FigurePanel(props: Props) {
             results={results}
             matrix={panels.matrix}
             kept={kept}
-            isExact={panels.asked.effect?.status === "exact"}
             title={status === null ? what : `${what} · ${STATUS[status].name.toLowerCase()}`}
             notes={notes}
             said={said}

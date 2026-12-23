@@ -493,7 +493,8 @@ export const NEARBY = 1 / 8; // as in k4opt/optimization/effects.py
 
 /** What there is to say of `cell`: its average, or that at the very place in it, how the trials support
  * it, and the nearest of them. */
-export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading | null {
+export function readingOf(matrix: Matrix, cell: Cell): Reading | null {
+  const { isExact } = matrix;
   const panel = matrix.panels.find((each) => each.key === cell.panel);
   const average = panel?.average;
   if (!panel || !average) return null;
