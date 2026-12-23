@@ -766,12 +766,12 @@ button.tick[aria-pressed="false"] {
   height: 100%;
   pointer-events: none;
 }
-.matrix :is(circle, rect) {
+.matrix > svg :is(circle, rect, path) {
   fill: none;
   stroke: var(--text);
   stroke-width: 2;
 }
-.matrix .ground {
+.matrix > svg .ground {
   stroke: var(--surface);
   stroke-width: 5;
 }
@@ -858,6 +858,11 @@ main.study[data-view="results"]:has(.matrix[data-many="true"]) {
   height: 0;
   border: 0;
   border-top: 1.5px dashed var(--text);
+}
+.swatch[data-of="line"] {
+  height: 0;
+  border: 0;
+  border-top: 1.25px solid var(--ramp-6);
 }
 .swatch[data-state="invalid"] {
   background:

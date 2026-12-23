@@ -31,11 +31,11 @@ import {
   xOf,
   yOf,
 } from "./effects";
-import { imageOf, KEY, keyOf } from "./effectsImage";
+import { imageOf, KEY, keyOf, rampEnds } from "./effectsImage";
 import { pageColors, type Theme } from "./figure";
 import { Facts, prepared, save } from "./ParallelPlot";
 import type { PlotActions } from "./Plot";
-import { shadeAt, textsOf } from "./parallel";
+import { shadeAt } from "./parallel";
 
 interface Props {
   results: Results;
@@ -306,12 +306,22 @@ export function EffectsPlot(props: Props) {
   );
 }
 
-/** The frame of the average that is read. */
+/** The frame of the average that is read, or the place in a surface. */
 function Outline(props: { matrix: Matrix; place: Places["boxes"][number]; cell: Cell | null }) {
   const { matrix, cell } = props;
   const { panel, box } = props.place;
   const [across, up] = [matrix.axes[panel.across], matrix.axes[panel.up]];
   if (!cell || cell.panel !== panel.key || !panel.average || !across || !up) return null;
+  if (cell.at) {
+    const [x, y] = [xOf(box, cell.at[0]), yOf(box, cell.at[1])];
+    const cross = `M${x - 7} ${y}h14M${x} ${y - 7}v14`;
+    return (
+      <>
+        <path className="ground" d={cross} />
+        <path d={cross} />
+      </>
+    );
+  }
   const [columns = [], rows] = panel.average.grids;
   const [left, right] = cellsOf(across, columns)[cell.across] ?? [0, 0];
   const [bottom, top] = rows ? (cellsOf(up, rows)[cell.up] ?? [0, 0]) : [0, 1];
@@ -380,7 +390,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
   const key = keyOf(matrix, at, kept);
   const { shades } = matrix;
   const color = pageColors();
-  const [low, high] = shades ? textsOf([shades.low, shades.high]) : [];
+  const [low, high] = shades ? rampEnds(shades) : [];
   const steps = [0, 0.2, 0.4, 0.6, 0.8, 1].map((place) => shadeAt(place, color)).join(", ");
   const entry = (called: string, mark: ReactNode) => (
     <li key={called}>
@@ -403,6 +413,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
           <small>{high}</small>
         </li>
       )}
+      {key.lines && entry(key.lines, <i className="swatch" data-of="line" />)}
       {key.groups
         .filter(({ group }) => group === "none")
         .map(({ called, mark: { trial } }) => {

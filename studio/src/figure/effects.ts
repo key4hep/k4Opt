@@ -10,8 +10,9 @@ import { type Average, type Effect, keyOf, type Support } from "../results/effec
 import { number, parameterText, type Scalar } from "../results/format";
 import type { Parameter, Results, Trial } from "../results/read";
 import { FAINT, GROUPS, type Group, groupOf, type Kept, type Quantity, reachOf } from "./draw";
-import { clean, roundStep, shadeAt, textsOf } from "./parallel";
+import { clean, mixedAt, roundStep, shadeAt, textsOf } from "./parallel";
 import { titleLines } from "./parallelImage";
+import { contoursOf, cellAt as indexAt, type Point, type Surface, valuesAt } from "./smooth";
 
 /** So many parameters at first, and at most: with more, the panels are too small to read. */
 export const FIRST = 4;
@@ -49,6 +50,8 @@ export interface Panel {
   up: number;
   /** Turned if need be, so that its first parameter is the one across. */
   average: Average | null;
+  /** The average of two parameters as it is drawn: without steps where a model has values in between. */
+  surface: Surface | null;
 }
 
 export interface Mark {
@@ -67,6 +70,8 @@ export interface Matrix {
   scale: Scale;
   /** What the colors of the surfaces say; or, where there are no averages, those of the trials. */
   shades: Shades | null;
+  /** The values of the lines on the surfaces, the same ones on all, and how far apart they are. */
+  contours: { levels: number[]; step: number } | null;
   /** Whether the panels of two parameters have averages: a study of many has curves alone. */
   hasSurfaces: boolean;
   unit: string | null;
@@ -107,7 +112,11 @@ export function matrixOf(
       const names = [...new Set([across, up])].map((at) => inputs[at]?.name ?? "");
       const average = found.get(keyOf(names));
       const turned = average && average.parameters[0] !== names[0] ? transposed(average) : average;
-      return { key: names.join(" × "), across, up, average: turned ?? null };
+      const surface =
+        turned && across !== up
+          ? surfaceOf(turned, [axes[across] as Axis, axes[up] as Axis], effect?.status !== "exact")
+          : null;
+      return { key: names.join(" × "), across, up, average: turned ?? null, surface };
     }),
   );
   const marks = results.trials.map((trial): Mark => {
@@ -135,9 +144,41 @@ export function matrixOf(
       high: shown[1],
       wanted: objective.direction === "minimize" ? "low" : "high",
     },
+    contours: shown && panels.some(hasLines) ? levelsOf(...shown) : null,
     hasSurfaces,
     unit: unit ? objective.unit(unit) : null,
   };
+}
+
+/** `average` as a surface. If a model made it, it has no steps along the parameters with values between
+ * those it lists: not names or listed values, nor whole numbers that are all there. */
+function surfaceOf({ grids, mean }: Average, axes: [Axis, Axis], isModel: boolean): Surface {
+  const [across, up] = axes.map((axis, i) => {
+    const grid = grids[i] ?? [];
+    const isWhole = axis.parameter.isInteger && axis.high - axis.low + 1 <= grid.length;
+    return {
+      places: grid.map((value) => placeOn(axis, value) ?? 0),
+      cells: cellsOf(axis, grid),
+      isSmooth: isModel && axis.listed === null && grid.length > 1 && !isWhole,
+    };
+  }) as [Surface["across"], Surface["up"]];
+  return { across, up, values: mean };
+}
+
+/** Whether lines of equal value are drawn on `panel`. */
+export const hasLines = ({ surface }: Panel) =>
+  Boolean(surface?.across.isSmooth && surface.up.isSmooth);
+
+/** Round values between `low` and `high`, some eight of them. None is at an end: where an average is as
+ * good as constant, the line of that constant goes anywhere. */
+function levelsOf(low: number, high: number): Matrix["contours"] {
+  if (!(high > low)) return null;
+  const step = roundStep((high - low) / 10);
+  const [from, to] = [Math.ceil(low / step + 0.05), Math.floor(high / step - 0.05)];
+  const levels = Array.from({ length: Math.max(0, to - from + 1) }, (_, i) =>
+    clean((from + i) * step),
+  );
+  return levels.length > 0 ? { levels, step } : null;
 }
 
 function endsOf(values: (number | null)[]): readonly [number, number] | null {
@@ -236,11 +277,15 @@ export function placeOn({ listed, low, high }: Axis, value: Scalar | null): numb
 
 /** The part of `axis` each value of `grid` stands for: up to halfway to the next one. */
 export function cellsOf(axis: Axis, grid: Scalar[]): [from: number, to: number][] {
-  const places = grid.map((value) => placeOn(axis, value) ?? 0);
   if (axis.listed) {
-    const half = 0.5 / axis.listed.length;
-    return places.map((place) => [place - half, place + half]);
+    const { length } = axis.listed;
+    const numbers = numbersOf(axis.listed);
+    // each ends exactly where the next one starts
+    return grid
+      .map((value) => numbers.get(value) ?? 0)
+      .map((at) => [at / length, (at + 1) / length]);
   }
+  const places = grid.map((value) => placeOn(axis, value) ?? 0);
   const between = places.slice(1).map((place, i) => (place + (places[i] ?? 0)) / 2);
   return places.map((_, i) => [between[i - 1] ?? 0, between[i] ?? 1]);
 }
@@ -373,6 +418,8 @@ export interface Cell {
   panel: string;
   across: number;
   up: number;
+  /** The very place that was pointed at, from 0 to 1, where a surface has values between its averages. */
+  at?: Point;
 }
 
 export function cellAt(
@@ -384,26 +431,38 @@ export function cellAt(
   const [across, up] = [axes[panel.across], axes[panel.up]];
   if (!average || !across || !up) return null;
   const within = (place: number) => Math.min(1, Math.max(0, place));
-  const find = (axis: Axis, grid: Scalar[] | undefined, place: number) =>
-    cellsOf(axis, grid ?? []).findIndex(([from, to]) => place >= from && place <= to);
-  const column = find(
-    across,
-    average.grids[0],
+  const at: Point = [
     within((x - xOf(box, 0)) / (xOf(box, 1) - xOf(box, 0))),
-  );
-  const row =
-    panel.across === panel.up
-      ? 0
-      : find(up, average.grids[1], within((y - yOf(box, 0)) / (yOf(box, 1) - yOf(box, 0))));
-  return column < 0 || row < 0 ? null : { panel: panel.key, across: column, up: row };
+    within((y - yOf(box, 0)) / (yOf(box, 1) - yOf(box, 0))),
+  ];
+  const { surface } = panel;
+  const isBetween = surface !== null && (surface.across.isSmooth || surface.up.isSmooth);
+  if (isBetween) {
+    if (surface.across.isSmooth) at[0] = wholeAt(across, at[0]);
+    if (surface.up.isSmooth) at[1] = wholeAt(up, at[1]);
+  }
+  const column = indexAt(cellsOf(across, average.grids[0] ?? []), at[0]);
+  const row = panel.across === panel.up ? 0 : indexAt(cellsOf(up, average.grids[1] ?? []), at[1]);
+  if (column < 0 || row < 0) return null;
+  const cell = { panel: panel.key, across: column, up: row };
+  if (!isBetween) return cell;
+  if (!surface.across.isSmooth) at[0] = surface.across.places[column] ?? at[0];
+  if (!surface.up.isSmooth) at[1] = surface.up.places[row] ?? at[1];
+  return { ...cell, at };
 }
 
-/** `cell` moved by so many steps, within its panel. */
+/** `place`, or that of the nearest whole number on an axis of whole numbers. */
+function wholeAt({ parameter, low, high }: Axis, place: number): number {
+  if (!parameter.isInteger || !(high > low)) return place;
+  return (Math.round(low + place * (high - low)) - low) / (high - low);
+}
+
+/** The average so many steps from `cell`, within its panel. */
 export function moved(panel: Panel, cell: Cell, across: number, up: number): Cell {
   const [columns = [], rows = [0]] = panel.average?.grids ?? [];
   const within = (at: number, size: number) => Math.min(size - 1, Math.max(0, at));
   return {
-    ...cell,
+    panel: cell.panel,
     across: within(cell.across + across, columns.length),
     up: within(cell.up + up, rows.length),
   };
@@ -425,7 +484,8 @@ export interface Reading {
 
 export const NEARBY = 1 / 8; // as in k4opt/optimization/effects.py
 
-/** What there is to say of `cell`: its average, how the trials support it, and the nearest of them. */
+/** What there is to say of `cell`: its average, or that at the very place in it, how the trials support
+ * it, and the nearest of them. */
 export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading | null {
   const panel = matrix.panels.find((each) => each.key === cell.panel);
   const average = panel?.average;
@@ -436,9 +496,15 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
   const index = cell.across * (rows?.length ?? 1) + cell.up;
   const shown = [...new Set([panel.across, panel.up])].map((place, i) => {
     const axis = matrix.axes[place] as Axis;
-    return { place, axis, value: (i === 0 ? columns[cell.across] : rows?.[cell.up]) as Scalar };
+    const value = (i === 0 ? columns[cell.across] : rows?.[cell.up]) as Scalar;
+    const at = cell.at?.[i];
+    if (at === undefined || axis.listed) return { place, axis, value };
+    const between = axis.low + at * (axis.high - axis.low);
+    return { place, axis, value: axis.parameter.isInteger ? Math.round(between) : between };
   });
-  const mean = average.mean[index] ?? null;
+  const { surface } = panel;
+  const drawn = cell.at && surface ? valuesAt(surface, [cell.at[0]], [cell.at[1]])[0] : undefined;
+  const mean = drawn === undefined ? (average.mean[index] ?? null) : drawn;
   const far = (mark: Mark) =>
     Math.max(
       ...shown.map(({ place, axis, value }) => {
@@ -459,7 +525,7 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
     at: shown.map(
       ({ axis, value }) => `${axis.parameter.called} ${parameterText(axis.parameter, value)}`,
     ),
-    mean: mean === null ? null : number(mean, matrix.unit),
+    mean: mean === null || Number.isNaN(mean) ? null : number(mean, matrix.unit),
     state: isExact
       ? "Mean of the combinations with these values."
       : STATES[average.support[index] ?? "n"],
@@ -487,9 +553,8 @@ export function flatOf({ panels, axes, scale }: Matrix): string[] {
 
 type Color = (name: string) => string;
 
-const DOT = 3.5;
+const DOT = 3.5; // the radius of a trial
 const HATCH = 6;
-const MANY = 400;
 
 /** Paint the panels, their axes and the trials. */
 export function paint(
@@ -506,9 +571,14 @@ export function paint(
     context.beginPath();
     context.rect(box.x, box.y, box.width, box.height);
     context.clip();
-    if (panel.across !== panel.up) surface(context, matrix, panel, box, color);
-    else curve(context, matrix, panel, box, color);
+    const isCurve = panel.across === panel.up;
+    if (isCurve) ground(context, matrix, panel, box, color);
+    else surface(context, matrix, panel, box, color, at.isSingle);
+    // a few trials are seen on a curve, and the curve only before many
+    const isCrowded = sizeOf(matrix, panel, box) < DOT;
+    if (isCurve && !isCrowded) curve(context, matrix, panel, box, color, false);
     trials(context, matrix, panel, box, color, kept);
+    if (isCurve && isCrowded) curve(context, matrix, panel, box, color, true);
     context.restore();
     context.strokeStyle = color("border-strong");
     context.lineWidth = 1;
@@ -526,7 +596,7 @@ export function hatch(context: CanvasRenderingContext2D, box: Box, color: Color)
     context.lineTo(box.x + along + box.height, box.y);
   }
   context.strokeStyle = color("surface");
-  context.lineWidth = 1.5;
+  context.lineWidth = 1.25;
   context.stroke();
 }
 
@@ -550,12 +620,15 @@ const strengthOf = ({ low, high, wanted }: Shades, value: number) => {
 
 function surface(
   context: CanvasRenderingContext2D,
-  { axes, shades }: Matrix,
-  { across, up, average }: Panel,
+  matrix: Matrix,
+  panel: Panel,
   box: Box,
   color: Color,
+  isLarge: boolean,
 ) {
-  const [x, y] = [axes[across], axes[up]];
+  const { axes, shades } = matrix;
+  const { average } = panel;
+  const [x, y] = [axes[panel.across], axes[panel.up]];
   if (!average || !x || !y) return;
   const [columns = [], rows = []] = average.grids;
   const [wide, high] = [cellsOf(x, columns), cellsOf(y, rows)];
@@ -567,16 +640,11 @@ function surface(
       const index = column * rows.length + row;
       return {
         cell: { x: from, y: upper, width: to - from, height: lower - upper },
-        mean: average.mean[index] ?? null,
         support: average.support[index],
       };
     }),
   );
-  for (const { cell, mean } of cells) {
-    if (mean === null || !shades) continue; // none has one where all of them are invalid or blank
-    context.fillStyle = shadeAt(strengthOf(shades, mean), color);
-    context.fillRect(cell.x, cell.y, cell.width, cell.height);
-  }
+  if (panel.surface && shades) gradient(context, panel.surface, shades, box, color);
   context.save();
   context.beginPath();
   for (const { cell, support } of cells)
@@ -584,10 +652,168 @@ function surface(
   context.clip();
   hatch(context, box, color);
   context.restore();
+  lines(context, matrix, panel, box, color, isLarge);
   for (const { cell, support } of cells) if (support === "x") crossed(context, cell, color);
 }
 
-function curve(
+const SHADES = 256;
+
+/** The colors of `surface`, a pixel at a time. */
+function gradient(
+  context: CanvasRenderingContext2D,
+  surface: Surface,
+  shades: Shades,
+  box: Box,
+  color: Color,
+) {
+  const [left, right] = [Math.round(xOf(box, 0)), Math.round(xOf(box, 1))];
+  const [top, bottom] = [Math.round(yOf(box, 1)), Math.round(yOf(box, 0))];
+  const [width, height] = [right - left, bottom - top];
+  const middles = (count: number) => Array.from({ length: count }, (_, i) => (i + 0.5) / count);
+  const values = valuesAt(surface, middles(width), middles(height));
+  const colors = Array.from({ length: SHADES }, (_, i) => mixedAt(i / (SHADES - 1), color));
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas, { width, height });
+  const own = canvas.getContext("2d");
+  if (!own) return;
+  const image = own.createImageData(width, height);
+  for (let column = 0; column < width; column += 1)
+    for (let row = 0; row < height; row += 1) {
+      const value = values[column * height + height - 1 - row] ?? Number.NaN;
+      if (Number.isNaN(value)) continue;
+      const strength = Math.min(1, Math.max(0, strengthOf(shades, value)));
+      const [red = 0, green = 0, blue = 0] = colors[Math.round(strength * (SHADES - 1))] ?? [];
+      const at = 4 * (row * width + column);
+      image.data[at] = red;
+      image.data[at + 1] = green;
+      image.data[at + 2] = blue;
+      image.data[at + 3] = 255;
+    }
+  own.putImageData(image, 0, 0);
+  context.drawImage(canvas, left, top);
+}
+
+const drawnLines = new WeakMap<Panel, ReturnType<typeof contoursOf>>(); // found once, painted often
+
+/** The lines of equal value, with the values on them where the panel is large. */
+function lines(
+  context: CanvasRenderingContext2D,
+  matrix: Matrix,
+  panel: Panel,
+  box: Box,
+  color: Color,
+  isLarge: boolean,
+) {
+  const { shades, contours } = matrix;
+  if (!panel.surface || !shades || !contours || !hasLines(panel)) return;
+  const { levels } = contours;
+  const taken: Point[] = !isLarge
+    ? []
+    : [
+        [box.x + box.width - 16, box.y + 16], // the button
+        ...matrix.marks.flatMap((mark) => {
+          const at = pointOf(matrix, panel, box, mark);
+          return at ? [at] : [];
+        }),
+      ];
+  const found = drawnLines.get(panel) ?? contoursOf(panel.surface, levels);
+  drawnLines.set(panel, found);
+  const texts = textsOf(levels);
+  context.lineJoin = "round";
+  const drawn = found.map(({ level, line }) => {
+    const strength = strengthOf(shades, level);
+    const way = line.map(([across, up]): Point => [xOf(box, across), yOf(box, up)]);
+    // from the other end of the scale, to be seen on this one
+    return { level, strength, way, own: color(strength < 0.5 ? "ramp-6" : "ramp-1") };
+  });
+  for (const { way, own } of drawn) {
+    rounded(context, way);
+    context.strokeStyle = own;
+    context.lineWidth = isLarge ? 1.25 : 1;
+    context.stroke();
+  }
+  if (!isLarge) return;
+  // then the values, which no line crosses
+  for (const { level, strength, way, own } of drawn) {
+    const place = labelOf(way, box, taken);
+    if (!place) continue;
+    taken.push(place.at);
+    context.save();
+    context.translate(...place.at);
+    context.rotate(place.turn);
+    context.font = `500 11px ${color("font")}`;
+    context.textAlign = "center";
+    context.lineJoin = "round";
+    context.lineWidth = 6;
+    const text = texts[levels.indexOf(level)] ?? "";
+    context.fillStyle = own;
+    context.strokeStyle = shadeAt(strength, color);
+    context.strokeText(text, 0, 0);
+    context.fillText(text, 0, 0);
+    context.restore();
+  }
+}
+
+/** A path along `way` without corners: from the middle of each piece to that of the next. */
+function rounded(context: CanvasRenderingContext2D, way: Point[]) {
+  const middle = (i: number): Point => {
+    const [[x, y], [nextX, nextY]] = [way[i] as Point, way[i + 1] as Point];
+    return [(x + nextX) / 2, (y + nextY) / 2];
+  };
+  const last = way.length - 1;
+  const isRing = way[0]?.[0] === way[last]?.[0] && way[0]?.[1] === way[last]?.[1];
+  context.beginPath();
+  if (last < 1) return;
+  context.moveTo(...(isRing ? middle(0) : (way[0] as Point)));
+  for (let i = 1; i < last; i += 1) context.quadraticCurveTo(...(way[i] as Point), ...middle(i));
+  if (isRing) context.quadraticCurveTo(...(way[last] as Point), ...middle(0));
+  else context.lineTo(...(way[last] as Point));
+}
+
+const LABELED = 120; // pixels a line needs for its value
+const CLEAR = 24; // around it, where there is room
+const TIGHT = 15; // the least: a value is not written over a trial or another value
+
+/** Where the value of the line `way` is written, away from what is `taken` and near the middle, and how it
+ * is turned to be read; nowhere if there is no room. */
+export function labelOf(
+  way: Point[],
+  box: Box,
+  taken: Point[],
+): { at: Point; turn: number } | null {
+  const lengths = way.slice(1).map(([x, y], i) => {
+    const [fromX, fromY] = way[i] ?? [x, y];
+    return Math.hypot(x - fromX, y - fromY);
+  });
+  const whole = lengths.reduce((sum, each) => sum + each, 0);
+  if (whole < LABELED) return null;
+  /** The point so many pixels from the start. */
+  const along = (far: number): Point => {
+    let [left, index] = [far, 0];
+    while (index < lengths.length - 1 && (lengths[index] ?? 0) < left) {
+      left -= lengths[index] ?? 0;
+      index += 1;
+    }
+    const [from, to] = [way[index] as Point, way[index + 1] as Point];
+    const share = left / (lengths[index] || 1);
+    return [from[0] + share * (to[0] - from[0]), from[1] + share * (to[1] - from[1])];
+  };
+  let best = { far: 0.5 * whole, free: Number.NEGATIVE_INFINITY };
+  for (const share of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82]) {
+    const [x, y] = along(share * whole);
+    let free = Math.min(CLEAR, x - box.x, box.x + box.width - x, y - box.y, box.y + box.height - y);
+    for (const [otherX, otherY] of taken) free = Math.min(free, Math.hypot(otherX - x, otherY - y));
+    if (free > best.free) best = { far: share * whole, free };
+  }
+  if (best.free < TIGHT) return null;
+  const [before, after] = [along(best.far - 14), along(best.far + 14)];
+  const turn = Math.atan2(after[1] - before[1], after[0] - before[0]);
+  const upright = Math.abs(turn) > Math.PI / 2 ? turn - Math.sign(turn) * Math.PI : turn;
+  return { at: along(best.far), turn: upright };
+}
+
+/** What is behind the trials of a curve: the lines of its scale, and where designs were invalid. */
+function ground(
   context: CanvasRenderingContext2D,
   { axes, scale }: Matrix,
   { across, average }: Panel,
@@ -596,6 +822,23 @@ function curve(
 ) {
   context.fillStyle = color("grid");
   for (const { at } of scale.ticks) context.fillRect(box.x, Math.round(yOf(box, at)), box.width, 1);
+  const axis = axes[across];
+  if (!average || !axis) return;
+  cellsOf(axis, average.grids[0] ?? []).forEach(([from, to], i) => {
+    if (average.support[i] !== "x") return;
+    const x = xOf(box, from);
+    crossed(context, { x, y: box.y, width: xOf(box, to) - x, height: box.height }, color);
+  });
+}
+
+function curve(
+  context: CanvasRenderingContext2D,
+  { axes, scale }: Matrix,
+  { across, average }: Panel,
+  box: Box,
+  color: Color,
+  isApart: boolean,
+) {
   const axis = axes[across];
   if (!average || !axis) return;
   const [grid = []] = average.grids;
@@ -607,13 +850,17 @@ function curve(
       : { x: xOf(box, placeOn(axis, value) ?? 0), y: yOf(box, onScale(scale, mean)) };
   });
   context.lineJoin = "round";
-  context.strokeStyle = color("text");
-  context.fillStyle = color("text");
   const stroke = (isWeak: boolean, way: () => void) => {
-    context.lineWidth = isWeak ? 1.5 : 2.25;
-    context.setLineDash(isWeak ? [4, 4] : []);
     context.beginPath();
     way();
+    if (isApart) {
+      context.strokeStyle = color("surface"); // from the trials behind it
+      context.lineWidth = isWeak ? 4 : 5;
+      context.stroke();
+    }
+    context.strokeStyle = color("text");
+    context.lineWidth = isWeak ? 1.75 : 2.25;
+    context.setLineDash(isWeak ? [4, 4] : []);
     context.stroke();
     context.setLineDash([]);
   };
@@ -641,11 +888,12 @@ function curve(
           last = i + 1;
         });
       });
-  cells.forEach(([from, to], i) => {
-    if (average.support[i] !== "x") return;
-    const x = xOf(box, from);
-    crossed(context, { x, y: box.y, width: xOf(box, to) - x, height: box.height }, color);
-  });
+}
+
+/** The radius of the trials in `panel`: less where they are many for its size. */
+function sizeOf({ hasSurfaces, marks }: Matrix, { across, up }: Panel, box: Box): number {
+  const room = Math.sqrt((box.width * box.height) / Math.max(1, marks.length));
+  return Math.min(hasSurfaces || across === up ? DOT : 5, Math.max(1.5, 0.18 * room));
 }
 
 function trials(
@@ -665,7 +913,7 @@ function trials(
       (a, b) =>
         Number(matches(a)) - Number(matches(b)) || order.indexOf(a.group) - order.indexOf(b.group),
     );
-  const size = drawn.length > MANY ? 2 : hasSurfaces || panel.across === panel.up ? DOT : 5;
+  const size = sizeOf(matrix, panel, box);
   for (const mark of drawn) {
     const point = pointOf(matrix, panel, box, mark);
     if (!point) continue;
@@ -709,7 +957,7 @@ export function dot(
           else context.lineTo(x + dx * size, y + dy * size);
         });
       context.strokeStyle = isGround ? color("surface") : (filled ?? own);
-      context.lineWidth = isGround ? 4 : 1.75;
+      context.lineWidth = 1.75 + (isGround ? 2 * Math.min(1.125, 0.35 * size) : 0);
       context.stroke();
     }
   };
@@ -741,7 +989,7 @@ export function dot(
     context.lineTo(x - far, y);
     context.closePath();
   };
-  outline(size + (isOpen ? 0 : 1));
+  outline(size + (isOpen ? 0 : Math.min(1, 0.35 * size)));
   context.fillStyle = color("surface");
   context.fill();
   outline(size);

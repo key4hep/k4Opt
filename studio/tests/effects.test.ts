@@ -8,6 +8,7 @@ import {
   FIRST,
   flatOf,
   inputsOf,
+  labelOf,
   type Matrix,
   MOST,
   markAt,
@@ -19,9 +20,12 @@ import {
   placesOf,
   pointOf,
   readingOf,
+  xOf,
+  yOf,
 } from "../src/figure/effects";
-import { keyOf } from "../src/figure/effectsImage";
+import { keyOf, rampEnds } from "../src/figure/effectsImage";
 import { explained, notesOf, reasonOf, statusOf } from "../src/figure/effectsText";
+import { contoursOf, valuesAt } from "../src/figure/smooth";
 import { fetchEffects } from "../src/publication";
 import { type Averages, averagesIn, type Effect, readEffects } from "../src/results/effects";
 import { levelsOf } from "../src/results/levels";
@@ -191,7 +195,7 @@ describe("the panels", () => {
       const mark = matrix.marks[5];
       const point = mark && pointOf(matrix, place.panel, place.box, mark);
       expect(point && markAt(matrix, place, point, null)).not.toBeNull();
-      expect(cellAt(matrix, place, [x + 1, y + high - 1])).toEqual({
+      expect(cellAt(matrix, place, [x + 1, y + high - 1])).toMatchObject({
         panel: place.panel.key,
         across: 0,
         up: 0,
@@ -428,6 +432,128 @@ describe("a range of whole numbers", () => {
       return drawn(left, 900).starts;
     };
     expect(lines("x")).toBeGreaterThan(lines("n"));
+  });
+});
+
+describe("the surfaces of a model", () => {
+  /** How each surface of `matrix` is drawn: `[across, up]`, whether each goes on between its values. */
+  const smooth = (matrix: Matrix) =>
+    Object.fromEntries(
+      matrix.panels.flatMap(({ key, surface }) =>
+        surface ? [[key, [surface.across.isSmooth, surface.up.isSmooth]]] : [],
+      ),
+    );
+
+  it("have steps between names, listed values and whole numbers that are all there", () => {
+    const names = ["size", "layers", "material"];
+    const { matrix } = of(made(), names);
+    expect(smooth(matrix)).toEqual({
+      "size × layers": [true, true], // four of 31 numbers of layers
+      "size × material": [true, false],
+      "layers × material": [true, false],
+    });
+    const few = made();
+    const { optimization } = few.study;
+    optimization.parameters = { ...optimization.parameters, layers: { range: [10, 13] } };
+    for (const each of few.trials) each.candidate.layers = 10 + (each.number % 4);
+    for (const { one, two } of few.effects.studies[0].objectives) {
+      for (const each of one) if (each.parameter === "layers") each.grid = [10, 11, 12, 13];
+      for (const each of two)
+        each.parameters.forEach((name: string, i: number) => {
+          if (name === "layers") each.grids[i] = [10, 11, 12, 13];
+        });
+    }
+    expect(smooth(of(few, names).matrix)["size × layers"]).toEqual([true, false]);
+    expect(of(few, ["layers", "material"]).matrix.contours).toBeNull();
+  });
+
+  it("have none of that where every combination was measured", () => {
+    const { matrix } = of({ ...grid, effects: exact });
+    expect(Object.values(smooth(matrix))).toEqual([[false, false]]);
+    expect(matrix.contours).toBeNull();
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).lines).toBeNull();
+  });
+
+  it("have lines at round values, the same ones on all, and none at the very ends", () => {
+    const { matrix } = of(made());
+    const { levels = [], step } = matrix.contours ?? {};
+    expect(step).toBe(0.05);
+    expect(levels[0]).toBe(0.25); // the lowest average is 0.2
+    expect(levels.at(-1)).toBe(0.55);
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).lines).toBe("a line every 0.05");
+  });
+
+  it("are read where the pointer is, so that a line has the value written on it", () => {
+    const data = made();
+    data.study.problem.definition.parameters.layers.type = "continuous";
+    const { matrix } = of(data, ["size", "layers"]);
+    const { boxes } = placesOf(matrix, 900, 700);
+    const place = boxes.find(({ panel }) => panel.surface);
+    const surface = place?.panel.surface;
+    if (!place || !surface) throw new Error("no surface");
+    const { box } = place;
+    const lines = contoursOf(surface, matrix.contours?.levels ?? []);
+    expect(lines.length).toBeGreaterThan(2);
+    for (const { level, line } of lines) {
+      const [across, up] = line[Math.floor(line.length / 2)] ?? [0, 0];
+      const cell = cellAt(matrix, place, [xOf(box, across), yOf(box, up)]);
+      const reading = cell && readingOf(matrix, cell, false);
+      expect(Number(reading?.mean)).toBeCloseTo(level, 2);
+      expect(reading?.at[0]).toBe(`The size ${Number((20 * across).toPrecision(4))} mm`);
+      // an arrow key goes on to the averages k4opt gave
+      const next = cell && moved(place.panel, cell, 0, 0);
+      expect(next).toEqual({ panel: cell?.panel, across: cell?.across, up: cell?.up });
+    }
+  });
+
+  it("are read at a whole number, and at a name or listed value itself", () => {
+    const { matrix } = of(made(), ["size", "layers", "material"]);
+    const { boxes } = placesOf(matrix, 900, 700);
+    const read = (key: string, across: number, up: number) => {
+      const place = boxes.find(({ panel }) => panel.key === key);
+      if (!place) throw new Error("no panel");
+      const cell = cellAt(matrix, place, [xOf(place.box, across), yOf(place.box, up)]);
+      return { cell, reading: cell && readingOf(matrix, cell, false), panel: place.panel };
+    };
+    const { cell, reading, panel } = read("size × layers", 0.2, 0.11); // 13.3 layers
+    expect(reading?.at).toEqual(["The size 4 mm", "The layers 13"]);
+    expect(cell?.at?.[1]).toBeCloseTo(0.1, 12);
+    const drawn = panel.surface && valuesAt(panel.surface, [0.2], [0.1])[0];
+    expect(Number(reading?.mean)).toBeCloseTo(drawn ?? Number.NaN, 3);
+    const named = read("size × material", 0.2, 0.05);
+    expect(named.reading?.at).toEqual(["The size 4 mm", "The material W"]);
+    expect(named.cell?.at?.[1]).toBeCloseTo(1 / 6, 12);
+  });
+
+  it("have no seam between names or listed values, however many there are", () => {
+    for (let n = 2; n <= 24; n += 1) {
+      const values = Array.from({ length: n }, (_, i) => `v${i}`);
+      const axis: Any = { listed: values, low: 0, high: n };
+      const cells = cellsOf(axis, values);
+      expect([cells[0]?.[0], cells.at(-1)?.[1]]).toEqual([0, 1]);
+      cells.slice(1).forEach(([from], i) => {
+        expect(from).toBe(cells[i]?.[1]);
+      });
+    }
+  });
+
+  it("have a value on a line only where there is room for it", () => {
+    const box = { x: 0, y: 0, width: 400, height: 200 };
+    const way = [
+      [0, 100],
+      [400, 100],
+    ] as [number, number][];
+    expect(labelOf(way, box, [])?.at).toEqual([200, 100]);
+    expect(labelOf(way, box, [[200, 100]])?.at).not.toEqual([200, 100]);
+    // trials all along it, more of them than a function takes arguments
+    const taken = Array.from({ length: 200_000 }, (_, i): [number, number] => [i % 400, 104]);
+    expect(labelOf(way, box, taken)).toBeNull();
+  });
+
+  it("have a key no more precise than its colors", () => {
+    expect(rampEnds({ low: -0.0005225, high: 0.6951 })).toEqual(["0", "0.7"]);
+    expect(rampEnds({ low: 0.2464, high: 0.6533 })).toEqual(["0.246", "0.653"]);
+    expect(rampEnds({ low: 0.5, high: 0.5 })).toEqual(["0.5", "0.5"]);
   });
 });
 

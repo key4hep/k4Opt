@@ -417,17 +417,19 @@ const STEPS = 24;
 const MANY = 500;
 
 /** The color at `place` of the scale, from 0 to 1. */
-export function shadeAt(place: number, color: Color): string {
+export const shadeAt = (place: number, color: Color) => `rgb(${mixedAt(place, color).join(", ")})`;
+
+/** Its red, green and blue, each from 0 to 255. */
+export function mixedAt(place: number, color: Color): number[] {
   const along = Math.min(Math.max(place, 0), 1) * 5;
   const at = Math.min(Math.floor(along), 4);
   const [from, to] = [at + 1, at + 2].map((step) => {
     const hex = color(`ramp-${step}`);
     return [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
   });
-  const mixed = from?.map((part, each) =>
+  return (from ?? []).map((part, each) =>
     Math.round(part + (along - at) * ((to?.[each] ?? 0) - part)),
   );
-  return `rgb(${mixed?.join(", ")})`;
 }
 
 /** Paint `lines` in the colors of the page: many of them paler, so that where they run together shows. */
