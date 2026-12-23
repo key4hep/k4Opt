@@ -22,6 +22,12 @@ A constant is named by its name (`ECal_cell_size`). Any other attribute is named
 reference in the first column, such as `InnerTrackerBarrel.layer[id=1].rphi_layout.nphi`.
 Geometry paths are relative to `$K4GEO`, the k4geo of the active stack.
 
+A `U` in front of a constant means that nothing else in the geometry files uses it, such as
+`InnerTracker_inner_radius` in CLD. Changing it does nothing, unless the detector's C++ code reads
+the constant by its name. k4opt warns when a parameter sets such a constant. If all trials of a
+study then have the same objective values, `k4opt study show` says so: this means that the parameter
+had no effect on them, not that the detector does not depend on it.
+
 ## Bind a parameter to it
 
 ```yaml

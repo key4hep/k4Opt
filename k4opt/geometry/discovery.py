@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -44,6 +45,8 @@ from k4opt.geometry.xmlio import (
     sha256_file,
     unreadable,
 )
+
+_WORD = re.compile(r"[A-Za-z_]\w*")  # what may be a constant's name in an expression
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +226,34 @@ class Catalog(Sequence[Parameter]):
             if p.attribute == "name" and p.tag in ("readout", "hits_collection")
         )
         return tuple(dict.fromkeys(names))
+
+    def unused(self, written: Mapping[str, str] | None = None) -> frozenset[str]:
+        """The constants that nothing in the XML files uses, directly or through another constant,
+        as targets (``constants.NAME``; raw text, never evaluated), once the values ``written``,
+        by target, replace what the files hold. Another value of an unused constant changes
+        nothing, unless detector code reads it by its name, which the files do not show."""
+        written = written or {}
+        names = {
+            (p.file, p.locator): p.value
+            for p in self._parameters
+            if p.tag == "constant" and p.attribute == "name"
+        }
+        used: set[str] = set()
+        reads: dict[str | None, set[str]] = defaultdict(set)  # by constant: what its value uses
+        for p in self._parameters:
+            words = _WORD.findall(written.get(p.target, p.value))
+            if p.tag != "constant":
+                used.update(words)
+            elif p.attribute != "name":
+                reads[names.get((p.file, p.locator))].update(words)
+        reached = list(used)
+        while reached:
+            new = reads.get(reached.pop(), set()) - used
+            used |= new
+            reached += new
+        return frozenset(
+            f"{CONSTANTS_PREFIX}.{name}" for name in names.values() if name not in used
+        )
 
     # -- queries ------------------------------------------------------------
     def filter(self, text: str) -> tuple[Parameter, ...]:

@@ -464,3 +464,32 @@ def test_unreadable_resource_is_a_controlled_error(
 
 def test_readouts_are_the_named_readout_elements(mini_catalog: Catalog) -> None:
     assert mini_catalog.readouts == ("InnerTrackerBarrelCollection",)
+
+
+USES = """<lccdd>
+  <define>
+    <constant name="radius" value="1*m"/>
+    <constant name="half" value="radius/2"/>
+    <constant name="gap" value="2*mm"/>
+    <constant name="idle" value="gap + spare"/>
+    <constant name="spare" value="3*mm"/>
+  </define>
+  <detectors><detector name="Barrel" rmin="0.5*half" vis="gapped"/></detectors>
+</lccdd>
+"""
+
+
+def test_a_constant_nothing_uses_is_unused_and_so_is_one_only_such_a_constant_uses(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "d.xml").write_text(USES)
+    catalog = GeometrySource("d.xml", root=tmp_path).discover()
+    # Barrel uses half, which uses radius; ``gapped`` is another name than gap
+    assert catalog.unused() == {"constants.gap", "constants.idle", "constants.spare"}
+
+
+def test_what_is_written_into_the_geometry_uses_constants_too(tmp_path: Path) -> None:
+    (tmp_path / "d.xml").write_text(USES)
+    catalog = GeometrySource("d.xml", root=tmp_path).discover()
+    assert catalog.unused({"Barrel.rmin": "half + gap"}) == {"constants.idle", "constants.spare"}
+    assert "constants.radius" in catalog.unused({"Barrel.rmin": "1*m"})  # nor through half

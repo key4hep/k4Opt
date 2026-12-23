@@ -713,11 +713,12 @@ class EvaluationSession:
 
     @property
     def warnings(self) -> tuple[str, ...]:
-        """Collections an evaluator reads that the simulation is not expected to write; the
-        simulation's output decides, so they do not stop an evaluation (each summary keeps them
-        too). Then how the session's workers suit what it runs: a simulation on more threads than
-        there are workers, more workers than processors; and that a file the caller supplies is
-        identified, not verified to be the stage it stands for (no summary keeps these)."""
+        """Constants the problem sets that nothing in the geometry uses, and collections an
+        evaluator reads that the simulation is not expected to write: neither stops an evaluation
+        (each summary keeps them too). Then how the session's workers suit what it runs: a
+        simulation on more threads than there are workers, more workers than processors; and that
+        a file the caller supplies is identified, not verified to be the stage it stands for (no
+        summary keeps these)."""
         return self._warnings
 
     def diagnostics(self, judging: Judging | None = None) -> tuple[str, ...]:
