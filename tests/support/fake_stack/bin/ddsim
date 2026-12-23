@@ -37,8 +37,10 @@ if here.parent.name == "attempts":  # <run>/samples/<sample>/simulation/attempts
 sample, run = here.parent.name, here.parents[2].name
 told = {**control.get("*", {}), **control.get(sample, {}), **control.get(f"{run}.{sample}", {})}
 marks = Path(control["dir"]) if "dir" in control else None
-if marks is not None:
-    (marks / f"{run}.{sample}.started").write_text(str(os.getpid()))
+if marks is not None:  # whole from the moment it is there: a test may read it at once
+    unfinished = marks / f".{run}.{sample}.{os.getpid()}"
+    unfinished.write_text(str(os.getpid()))
+    unfinished.replace(marks / f"{run}.{sample}.started")
 waited = told.get("await")
 if waited is not None:
     assert marks is not None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -222,6 +223,23 @@ def test_a_snapshot_is_the_hash_of_the_file_at_its_stat(tmp_path: Path) -> None:
     assert stat == stat_of(path) and identity == file_identity(path)
     with pytest.raises(OSError, match="is no file"):
         snapshot(tmp_path / "missing")
+
+
+@pytest.mark.parametrize(
+    ("observed", "why"),
+    [
+        ({"level": "libraries", "complete": True}, "not observed at the files level"),
+        ({"level": "files", "complete": False}, "not observed at the files level"),
+        ({"level": "files", "complete": True, "network": True}, "used the network"),
+        ({"level": "files", "complete": True}, "its footprint is missing"),
+    ],
+)
+def test_an_output_of_another_study_needs_to_be_known_whole(
+    tmp_path: Path, observed: dict[str, object], why: str
+) -> None:
+    made = Source(tmp_path / "e", 1, "0" * 64, "r", "gamma/simulation", tmp_path)
+    other = replace(made, recorded=True, across=True, observed=observed)
+    assert why in (other.refused() or "")
 
 
 def test_a_reused_output_replaced_after_it_was_checked_is_seen_changed(tmp_path: Path) -> None:

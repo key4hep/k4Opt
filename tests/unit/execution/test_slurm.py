@@ -726,6 +726,21 @@ def test_a_new_job_under_an_id_known_before_has_nothing_of_the_old_one(
     fake.jobs.shutdown()
 
 
+@pytest.mark.parametrize(("exit_", "code"), [("0:9", None), ("0:0", 0), ("3:0", 3)])
+def test_a_script_ended_by_a_signal_has_no_status_and_is_no_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_: str, code: int | None
+) -> None:
+    jobs = SlurmJobs(SlurmSettings(tmp_path))
+    jobs._user = "root"
+    said = accounting(
+        {"id": "23", "name": job_name(OWNER, "a1"), "state": "FAILED", "exit": exit_},
+        {"id": "23.batch", "state": "FAILED", "exit": exit_},
+    )
+    monkeypatch.setattr(jobs, "_run", lambda program, args: (0, said, ""))
+    info, _, _ = jobs._accounting(["23"])["23"]
+    assert (info.state, info.exit_code) == (JobState.ENDED, code)
+
+
 def test_a_limit_the_accounting_says_is_taken_at_once_and_an_unfinished_record_not_forever(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
