@@ -84,7 +84,8 @@ the record's path and SHA-256, and `message`. A missing value is empty, never 0.
 **JSON** (`k4opt.study-results/1`): the study's definition without local paths, its map (what
 it runs at each level: `study_map`), every trial with its tasks and measurements, the Pareto
 front, and whether the strategy was exhausted. It also holds `effects`: for each objective, its averages over
-the other parameters, for every parameter and pair of parameters, with the settings and software that made them
+the other parameters, for every parameter (with the band from `low` to `high` that most settings of the others
+reach) and pair of parameters, with the settings and software that made them
 ([Parameter effects](../guides/inspect-results.md#in-the-browser)). `--no-effects` leaves them out, and so does
 k4opt if the file would pass the 50 MB that Studio opens. A file exported
 without a map is not read: export the study again.

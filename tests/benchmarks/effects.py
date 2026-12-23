@@ -24,6 +24,9 @@ grid, clustered around one place, or by Optuna's TPE as a study does), a noise a
   other two estimate;
 - ``curve``, ``well``, ``weak``: the error of the curves, and of the surfaces where they are said to
   be well and weakly supported, as shares of the function's spread (its standard deviation);
+- ``band``: the error of the ends of the bands where they are shown, as a share of that spread;
+- ``wide``: how wide they are, as a share of the true ones (in the JSON also ``narrowest``, the one
+  of a case that falls short most, of those that are not narrow in truth);
 - ``forest``: the dense skill of a random forest, for comparison;
 - ``said``: what k4opt says of the case.
 """
@@ -253,6 +256,18 @@ def true_averages(function: Function, shown: tuple[int, ...], grids: Any, dense:
     return np.array(found)
 
 
+def true_bands(function: Function, index: int, grid: Any, dense: list[Any]) -> tuple[Any, Any]:
+    ends = []
+    for value in grid:
+        x = list(dense)
+        x[index] = np.full(len(dense[index]), value, dtype=np.asarray(dense[index]).dtype)
+        values = np.sort(np.broadcast_to(function.of(x), len(dense[index])))
+        out = effects.tail(len(values))
+        ends.append((values[out], values[-1 - out]))
+    low, high = np.array(ends, float).T
+    return low, high
+
+
 def r2(truth: Any, guess: Any) -> float:
     return float(1 - ((truth - guess) ** 2).sum() / ((truth - truth.mean()) ** 2).sum())
 
@@ -296,6 +311,17 @@ def case(name: str, count: int, design: str, noise: str, seed: int, starts: int)
         ((mean - true_averages(function, (i,), [curves[i]], few)) ** 2).mean()
         for i, mean in enumerate(one)
     ]
+    off_band, widths, true_widths = [], [], []
+    for i, curve in enumerate(said["one"]):
+        given = [k for k, end in enumerate(curve["low"]) if end is not None]
+        if not given:
+            continue
+        ends = true_bands(function, i, curves[i], few)
+        low, high = (np.array(curve[key], float)[given] for key in ("low", "high"))
+        true_low, true_high = (each[given] for each in ends)
+        off_band.append(((low - true_low) ** 2 + (high - true_high) ** 2).mean() / 2)
+        widths.append(float((high - low).mean()))
+        true_widths.append(float((true_high - true_low).mean()))
     by_state: dict[str, list[float]] = {"s": [], "w": []}
     for (j, i), mean in list(two.items())[:6]:  # the first four parameters: those that matter
         off = (mean.ravel() - true_averages(function, (j, i), [surfaces[j], surfaces[i]], few)) ** 2
@@ -314,6 +340,12 @@ def case(name: str, count: int, design: str, noise: str, seed: int, starts: int)
         "dense": r2(truth, model.predict(everywhere)),
         "forest": r2(truth, forest.predict(everywhere)),
         "curve": float(np.sqrt(np.mean(errors))) / spread,
+        "band": float(np.sqrt(np.mean(off_band))) / spread if off_band else None,
+        "wide": sum(widths) / sum(true_widths) if off_band else None,
+        "narrowest": min(
+            (w / t for w, t in zip(widths, true_widths, strict=True) if t > 0.1 * spread),
+            default=None,
+        ),
         "well": share["s"],
         "weak": share["w"],
         "curves": [each.tolist() for each in one],
@@ -344,7 +376,7 @@ def table(found: list[dict[str, Any]], by: tuple[str, ...]) -> None:
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     for each in found:
         groups.setdefault(tuple(each[key] for key in by), []).append(each)
-    columns = ("random", "blocked", "dense", "forest", "curve", "well", "weak")
+    columns = ("random", "blocked", "dense", "forest", "curve", "band", "wide", "well", "weak")
     print("  ".join([*(f"{key:<10}" for key in by), *(f"{c:>7}" for c in columns), "said"]))
     for key, group in groups.items():
         medians = []

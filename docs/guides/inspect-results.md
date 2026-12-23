@@ -99,6 +99,10 @@ click anywhere to read the value there; the arrow keys in an enlarged panel then
 k4opt computed. The colors between those are interpolated, never across a blank or crossed-out area. Exact
 averages and parameters with listed values are drawn as boxes, as there is nothing between two settings.
 
+The band around a curve shows where at least 68% of the designs are as the other parameters vary. A wide band
+means that the others matter much, a narrow one that they matter little. It is not an uncertainty of the curve,
+and it is drawn only where the averages are exact or well supported: from few trials it could be far too narrow.
+
 The label above the figure says how far to trust it:
 
 | Label | Meaning |

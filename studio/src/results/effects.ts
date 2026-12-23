@@ -36,7 +36,12 @@ export interface Average {
   /** `null` where there is nothing to show: not supported, or known to be invalid. */
   mean: (number | null)[];
   support: Support[];
+  /** Of one parameter: where the objective is at each value for at least 68% of the settings of the
+   * others, which says how much they matter. `null` where too few trials support it. */
+  band?: Band[];
 }
+
+export type Band = readonly [low: number, high: number] | null;
 
 const STATUSES = ["exact", "predicted", "limited", "measured"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -204,7 +209,22 @@ function averageOf(
     throw wrong(at, "do not have a value for each setting");
   if (support.some((s, i) => !"swnx".includes(s) || "nx".includes(s) !== (mean[i] === null)))
     throw wrong(at, "do not say which of them the trials support");
-  return { parameters, grids: read, mean, support: support as Support[] };
+  const average = { parameters, grids: read, mean, support: support as Support[] };
+  return rest.low === undefined ? average : { ...average, band: bandOf(rest, size, at) };
+}
+
+function bandOf(rest: Fields, size: number, at: string): Band[] {
+  const [low = [], high = []] = [rest.low, rest.high].map((ends) =>
+    list(ends, `${at}'s band`).map((v) => optional(v, `${at}'s band`, finite)),
+  );
+  if (low.length !== size || high.length !== size)
+    throw wrong(at, "do not have a band for each setting");
+  return low.map((from, i) => {
+    const to = high[i] ?? null;
+    if (from === null && to === null) return null;
+    if (from === null || to === null || from > to) throw wrong(at, "have a band without two ends");
+    return [from, to];
+  });
 }
 
 /** The values `value` lists, each one the study searches, and those of a range in their order. */

@@ -13,6 +13,11 @@ predicts trials it was not fitted to clearly better than their mean, and marked 
 support them. A study for which neither holds has its measurements, and the reason
 (:data:`REASONS`): no study is refused.
 
+With each average by one parameter comes the band the objective is in as the others vary, but for a
+share :data:`TAIL` at each end. It says how much the others matter, and is no uncertainty of the
+average. A model that few trials support misses what the others do and gives too narrow a one: only
+exact and well supported averages have it.
+
 :func:`plan` says what there is to average, and :meth:`Plan.run` does it (:func:`watched` as a
 person watches it in a terminal): plain JSON-compatible data, which ``k4opt study export`` adds to
 its JSON (``effects``) and ``k4opt publish`` writes as a file of its own. Nothing here runs or
@@ -64,6 +69,11 @@ CURVE = 32
 """The values a curve is drawn at, of a range."""
 SURFACE = 16
 """The cells a surface has along a range."""
+TAIL = 0.16
+"""The share of the other parameters' settings left out of a band at each end: 68% are in it, or
+more where they are too few to leave out that many."""
+DRAWN = 1024
+"""The settings of the other parameters a model's band is of, spread evenly; a power of 2."""
 MOST_PAIRED = 20
 """The most parameters whose pairs are all averaged; a study of more has curves alone."""
 MOST_CELLS = 2_000_000
@@ -245,22 +255,41 @@ class Samples:
         )
 
 
+def tail(count: int) -> int:
+    """How many of ``count`` settings are left out of a band at each end."""
+    return math.floor(TAIL * count + 1e-9)
+
+
 def exact(samples: Samples) -> dict[str, object]:
     """The averages of :attr:`~Samples.complete` samples: means of what was measured."""
 
-    def means(shown: tuple[int, ...]) -> list[float]:
-        sums: dict[Point, list[float]] = {}
+    def measured(shown: tuple[int, ...]) -> list[list[float]]:
+        found: dict[Point, list[float]] = {}
         for point, value in zip(samples.points, samples.values, strict=True):
-            sums.setdefault(tuple(point[i] for i in shown), []).append(value)
+            found.setdefault(tuple(point[i] for i in shown), []).append(value)
         grids = [samples.axes[i].every or () for i in shown]
-        return [math.fsum(sums[at]) / len(sums[at]) for at in itertools.product(*grids)]
+        return [sorted(found[at]) for at in itertools.product(*grids)]
+
+    def means(shown: tuple[int, ...]) -> list[float]:
+        return [math.fsum(values) / len(values) for values in measured(shown)]
 
     names = [axis.name for axis in samples.axes]
     grids = [list(axis.every or ()) for axis in samples.axes]
     one, two = [], []
     for i, name in enumerate(names):
         mean = means((i,))
-        one.append({"parameter": name, "grid": grids[i], "mean": mean, "support": "s" * len(mean)})
+        values = measured((i,))
+        out = tail(len(values[0]))  # as many at each: every combination was measured
+        one.append(
+            {
+                "parameter": name,
+                "grid": grids[i],
+                "mean": mean,
+                "low": [each[out] for each in values],
+                "high": [each[-1 - out] for each in values],
+                "support": "s" * len(mean),
+            }
+        )
         for j in range(i):
             mean = means((j, i))
             two.append(
@@ -324,6 +353,9 @@ def analyzed(
         return base | {"used": found["used"], "skill": skill, "reason": "skill"}, None
     # over a parameter that never varied nothing is averaged, however many trials there are
     strong = skill >= STRONG and found["supported"] >= 0.5 and not held
+    if not strong:
+        for curve in found["one"]:
+            curve["low"] = curve["high"] = [None] * len(curve["mean"])
     return base | {"status": PREDICTED if strong else LIMITED} | found, None
 
 
@@ -419,6 +451,8 @@ def settings() -> dict[str, object]:
         "nearby": NEARBY,
         "well": WELL,
         "covered": COVERED,
+        "tail": TAIL,
+        "drawn": DRAWN,
         "each_covered": EACH_COVERED,
     }
 

@@ -295,6 +295,7 @@ export function EffectsPlot(props: Props) {
                     ...(pointed.reading.mean === null
                       ? []
                       : [`${isExact ? "average" : "predicted average"} ${pointed.reading.mean}`]),
+                    ...(pointed.reading.band === null ? [] : [pointed.reading.band]),
                     pointed.reading.state,
                   ].map((line) => <span key={line}>{line}</span>)}
             </Facts>
@@ -349,7 +350,7 @@ function ReadingOf(props: {
   onClose: () => void;
 }) {
   const { reading, isExact, onSelect, onClose } = props;
-  const { at, mean, state, nearby } = reading;
+  const { at, mean, band, state, nearby } = reading;
   return (
     <div className="reading">
       <p aria-live="polite">
@@ -359,7 +360,8 @@ function ReadingOf(props: {
             : {isExact ? "average" : "predicted average"} <strong>{mean}</strong>
           </>
         )}
-        . <span>{state}</span>
+        {band !== null && `, ${band}`}. {/* what most designs with this value reach */}
+        <span>{state}</span>
       </p>
       {nearby.length > 0 && (
         <div className="near">
@@ -420,6 +422,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
           const isDrawn = ["invalid", "rejected"].includes(trial.outcome); // the others as a circle
           return entry(called, <Shape kind={isDrawn ? trial.outcome : "none"} />);
         })}
+      {key.hasBand && entry(KEY.band, <i className="swatch" data-of="band" />)}
       {key.weak && entry(KEY.weak, <i className="swatch" data-state="weak" data-of={key.weak} />)}
       {key.isBlank && entry(KEY.blank, <i className="swatch" />)}
       {key.isInvalid && entry(KEY.invalid, <i className="swatch" data-state="invalid" />)}

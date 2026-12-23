@@ -557,6 +557,60 @@ describe("the surfaces of a model", () => {
   });
 });
 
+describe("the band of the other parameters", () => {
+  const curveOf = (data: Any) => data.effects.studies[0].objectives[0].one[0];
+
+  it("holds what was measured with the other settings, where all were", () => {
+    const { matrix, results } = of({ ...grid, effects: exact });
+    const [curve] = matrix.panels;
+    const [sizes = []] = curve?.average?.grids ?? [];
+    sizes.forEach((size, i) => {
+      const values = results.trials
+        .filter((trial) => trial.candidate.get("ecal_cell_size") === size)
+        .map((trial) => trial.objectives.get(LABEL)?.value ?? 0);
+      expect(curve?.average?.band?.[i]).toEqual([Math.min(...values), Math.max(...values)]);
+    });
+    const reading = readingOf(matrix, { panel: "ecal_cell_size", across: 0, up: 0 }, true);
+    expect(reading?.band).toBe("at least 68% of designs: 0.1062 to 0.4875");
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).hasBand).toBe(true);
+  });
+
+  it("is on the scale, and only where trials support the curve well", () => {
+    const { matrix } = of(made());
+    const { average } = panelOf(matrix, 0, 0);
+    expect(average?.band?.map((ends) => ends !== null)).toEqual(
+      average?.support.map((state) => state === "s"),
+    );
+    for (const ends of average?.band ?? [])
+      if (ends) {
+        expect(ends[0]).toBeGreaterThan(matrix.scale.low);
+        expect(ends[1]).toBeLessThan(matrix.scale.high);
+      }
+  });
+
+  it("is missing with limited evidence, and in a file made before there was one", () => {
+    const limited = of(made(averages(grid.study.id, "limited")));
+    expect(keyOf(limited.matrix, placesOf(limited.matrix, 900, 700), null).hasBand).toBe(false);
+    expect(notesOf(limited, [], false).join()).toMatch(/No band/);
+    const old = made();
+    delete curveOf(old).low;
+    delete curveOf(old).high;
+    const read = of(old);
+    expect(read.averages.state).toBe("there");
+    expect(panelOf(read.matrix, 0, 0).average?.band).toBeUndefined();
+  });
+
+  it.each([
+    ["has one end", (curve: Any) => Object.assign(curve.low, [null])],
+    ["is upside down", (curve: Any) => Object.assign(curve.low, [9])],
+    ["is too short", (curve: Any) => curve.high.pop()],
+  ])("is refused if it %s", (_, change) => {
+    const data = made();
+    change(curveOf(data));
+    expect(of(data).averages).toMatchObject({ state: "none" });
+  });
+});
+
 describe("a study without averages", () => {
   it("shows its trials in the same panels, in the colors of what they measured", () => {
     const { matrix, results } = of(made(null));

@@ -6,7 +6,7 @@
 // Here is all of it but the page: which panels there are, where everything is, what is at a point, and
 // how it is painted, on the page and in an image alike.
 
-import { type Average, type Effect, keyOf, type Support } from "../results/effects";
+import { type Average, type Band, type Effect, keyOf, type Support } from "../results/effects";
 import { number, parameterText, type Scalar } from "../results/format";
 import type { Parameter, Results, Trial } from "../results/read";
 import { FAINT, GROUPS, type Group, groupOf, type Kept, type Quantity, reachOf } from "./draw";
@@ -242,7 +242,9 @@ function scaleOf(
     ...marks.flatMap(({ value, uncertainty }) =>
       value === null ? [] : [value - (uncertainty ?? 0), value + (uncertainty ?? 0)],
     ),
-    ...averages.filter((a) => a.parameters.length === 1).flatMap((a) => a.mean),
+    ...averages
+      .filter((a) => a.parameters.length === 1)
+      .flatMap((a) => [...a.mean, ...(a.band ?? []).flatMap((ends) => ends ?? [])]),
   ]) ?? [0, 1];
   const room = (ends[1] - ends[0]) * 0.06 || Math.abs(ends[0]) * 0.1 || 1;
   const [low, high] = [ends[0] - room, ends[1] + room];
@@ -478,6 +480,8 @@ export const STATES: Record<Support, string> = {
 export interface Reading {
   at: string[];
   mean: string | null;
+  /** Where the objective is for most settings of the other parameters. */
+  band: string | null;
   state: string;
   nearby: Mark[];
 }
@@ -526,12 +530,16 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
       ({ axis, value }) => `${axis.parameter.called} ${parameterText(axis.parameter, value)}`,
     ),
     mean: mean === null || Number.isNaN(mean) ? null : number(mean, matrix.unit),
+    band: bandText(average.band?.[index] ?? null, matrix.unit),
     state: isExact
       ? "Mean of the combinations with these values."
       : STATES[average.support[index] ?? "n"],
     nearby: nearby.map(({ mark }) => mark),
   };
 }
+
+const bandText = (band: Band, unit: string | null) =>
+  band && `at least 68% of designs: ${number(band[0])} to ${number(band[1], unit)}`;
 
 /** How far two values are from each other, as a share of what is searched. */
 function distance({ listed, low, high }: Axis, one: Scalar | undefined, two: Scalar): number {
@@ -572,8 +580,11 @@ export function paint(
     context.rect(box.x, box.y, box.width, box.height);
     context.clip();
     const isCurve = panel.across === panel.up;
-    if (isCurve) ground(context, matrix, panel, box, color);
-    else surface(context, matrix, panel, box, color, at.isSingle);
+    if (isCurve) {
+      ground(context, matrix, panel, box, color);
+      band(context, matrix, panel, box, color);
+    }
+    if (!isCurve) surface(context, matrix, panel, box, color, at.isSingle);
     // a few trials are seen on a curve, and the curve only before many
     const isCrowded = sizeOf(matrix, panel, box) < DOT;
     if (isCurve && !isCrowded) curve(context, matrix, panel, box, color, false);
@@ -831,6 +842,56 @@ function ground(
   });
 }
 
+/** Half the width of the bar that stands for one value of an axis, whose cell is `from` to `to`. */
+const halfOf = (box: Box, [from, to]: [number, number]) =>
+  Math.max(3, Math.min(28, 0.32 * (xOf(box, to) - xOf(box, from))));
+
+export const BAND = 0.28; // how much of its color shows
+
+/** Where the objective is as the other parameters vary, behind the curve. */
+function band(
+  context: CanvasRenderingContext2D,
+  { axes, scale }: Matrix,
+  { across, average }: Panel,
+  box: Box,
+  color: Color,
+) {
+  const axis = axes[across];
+  if (!average?.band || !axis) return;
+  const [grid = []] = average.grids;
+  const cells = cellsOf(axis, grid);
+  const ends = average.band.map((each, i) =>
+    each
+      ? {
+          x: xOf(box, placeOn(axis, grid[i] ?? null) ?? 0),
+          low: yOf(box, onScale(scale, each[0])),
+          high: yOf(box, onScale(scale, each[1])),
+        }
+      : null,
+  );
+  context.beginPath(); // one of all, so that no two pieces show through each other
+  ends.forEach((from, i) => {
+    if (!from) return;
+    const to = ends[i + 1];
+    if (axis.listed || (!to && !ends[i - 1])) {
+      const half = halfOf(box, cells[i] ?? [0, 0]);
+      context.rect(from.x - half, from.high, 2 * half, from.low - from.high);
+    } else if (!ends[i - 1]) {
+      let last = i; // of a range, up to the next value without one
+      while (ends[last + 1]) last += 1;
+      const piece = ends.slice(i, last + 1).flatMap((each) => each ?? []);
+      context.moveTo(from.x, from.low);
+      for (const { x, high } of piece) context.lineTo(x, high);
+      for (const { x, low } of piece.reverse()) context.lineTo(x, low);
+      context.closePath();
+    }
+  });
+  context.globalAlpha = BAND;
+  context.fillStyle = color("ramp-3");
+  context.fill();
+  context.globalAlpha = 1;
+}
+
 function curve(
   context: CanvasRenderingContext2D,
   { axes, scale }: Matrix,
@@ -868,8 +929,7 @@ function curve(
   // of a range, one with none beside it to draw a line to
   points.forEach((point, i) => {
     if (!point || !(axis.listed || (!points[i - 1] && !points[i + 1]))) return;
-    const [from, to] = cells[i] ?? [0, 0];
-    const half = Math.max(3, Math.min(28, 0.32 * (xOf(box, to) - xOf(box, from))));
+    const half = halfOf(box, cells[i] ?? [0, 0]);
     stroke(average.support[i] === "w", () => {
       context.moveTo(point.x - half, point.y);
       context.lineTo(point.x + half, point.y);

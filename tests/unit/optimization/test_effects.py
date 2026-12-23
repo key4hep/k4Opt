@@ -81,6 +81,33 @@ def test_a_complete_grid_is_averaged_exactly() -> None:
     assert surface["mean"] == [1.0, 2.0, 6.0, 3.0, 3.0, 0.0]  # the first parameter's rows
 
 
+def test_the_band_of_an_exact_average_holds_the_middle_two_thirds_of_the_others() -> None:
+    axes = (Axis("a", Domain(values=(0, 1))), Axis("b", Domain(values=tuple(range(25)))))
+    points = list(itertools.product((0, 1), range(25)))
+    curve, other = averaged(of(axes, points, lambda a, b: 100 * a + (7 * b) % 25))["one"]
+    assert (curve["low"], curve["high"]) == ([4, 104], [20, 120])  # 17 of 25
+    # of two settings none is left out: the band is all there is
+    assert (other["low"][0], other["high"][0]) == (0, 100)
+
+
+def test_the_band_of_a_model_is_that_of_the_function() -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("sklearn")
+    axes = (*unit(2), Axis("c", Domain(values=("u", "v")), True))
+    points = [(a, b, "uv"[i % 2]) for i, (a, b) in enumerate(scattered(200, 2))]
+    found = averaged(of(axes, points, lambda a, b, c: 1 + a * b + 0.5 * (c == "v")))
+    assert found["status"] == "predicted"
+    b = (np.arange(4096) + 0.5) / 4096
+    for value, low, high in zip(
+        *(found["one"][0][key] for key in ("grid", "low", "high")), strict=True
+    ):
+        if low is None:
+            continue
+        true = np.sort(np.concatenate([1 + value * b, 1.5 + value * b]))
+        assert low == pytest.approx(true[int(0.16 * 8192)], abs=0.02)
+        assert high == pytest.approx(true[int(0.84 * 8192)], abs=0.02)
+
+
 def test_a_range_of_integers_that_was_measured_whole_is_a_complete_grid() -> None:
     axes = (Axis("n", Domain(range=(1, 3)), integer=True), Axis("b", Domain(values=(0.5, 1.0))))
     samples = of(axes, list(itertools.product((1, 2, 3), (0.5, 1.0))), lambda n, b: n * b)
@@ -190,7 +217,8 @@ def test_a_model_of_a_study_that_leaves_a_parameter_at_one_value_is_limited() ->
     axes = (*unit(2), Axis("c", Domain(values=(0, 1))))
     held = averaged(of(axes, [(*point, 1) for point in points], lambda a, b, c: a + b))
     assert (held["status"], held["held"]) == ("limited", {"c": 1})
-    assert held["one"] == found["one"]
+    assert [c["mean"] for c in held["one"]] == [c["mean"] for c in found["one"]]
+    assert None not in found["one"][0]["low"] and set(held["one"][0]["low"]) == {None}
 
 
 def test_without_scikit_learn_the_measurements_stay(monkeypatch: pytest.MonkeyPatch) -> None:

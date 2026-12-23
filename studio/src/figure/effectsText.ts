@@ -71,7 +71,12 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
         : `Model prediction, averaged over the full ranges of ${othersOf(effect)}`,
     );
     if (effect.status === "limited")
-      notes.push(`${why}: use it only to choose what to measure next.`);
+      notes.push(
+        `${why}: use it only to choose what to measure next.`,
+        "No band: with so little evidence it could be far too narrow.",
+      );
+    else if (effect.averages.some((a) => a.band?.some((ends) => ends !== null)))
+      notes.push("The band shows how much the other parameters matter. It is not an uncertainty.");
     if (effect.used < effect.configurations)
       notes.push(`Uses ${number(effect.used)} of ${number(effect.configurations)} combinations`);
   }

@@ -3,7 +3,8 @@
 The kernel is a squared exponential with one length scale for each parameter (all choices of a
 categorical one are equally far apart), so it is a product with a factor for each parameter. The
 average of the model over a parameter is then the average of that factor, a sum or an error
-function: no points are drawn, and the averages are the model's own to rounding.
+function: no points are drawn, and the averages are the model's own to rounding. How far the model
+goes to either side of them has no such form: for that, it is asked at points that cover the domain.
 
 The recorded uncertainty of each trial is noise of its own, independent of the other trials', and
 one more noise is fitted. Trials of a study may share their events, so that their fluctuations go
@@ -21,6 +22,7 @@ from typing import Any
 import numpy as np
 from scipy.linalg import cho_solve, cholesky
 from scipy.special import erf
+from scipy.stats.qmc import Sobol
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import (
     ConstantKernel,
@@ -90,6 +92,19 @@ class _Encoding:
     def all(self, points: Sequence[tuple[Scalar, ...]]) -> Array:
         return np.column_stack([self.one(i, [p[i] for p in points]) for i in range(len(self.axes))])
 
+    def covering(self, count: int) -> Array:
+        """``count`` rows, a power of 2, that cover the search domain evenly: always the same."""
+        shares = Sobol(len(self.axes), scramble=False).random(count) + 0.5 / count
+        columns = []
+        for index, axis in enumerate(self.axes):
+            every, share = axis.every, shares[:, index]
+            columns.append(
+                share
+                if every is None
+                else self.one(index, [every[int(each * len(every))] for each in share.tolist()])
+            )
+        return np.column_stack(columns)
+
 
 def spread_out(rows: Array, count: int, choices: Sequence[bool]) -> Array:
     """The indices of ``count`` rows that cover all of them: from the one nearest the middle on,
@@ -143,11 +158,13 @@ class _Model:
         lower = cholesky(covariance, lower=True, overwrite_a=True)
         self.weights = cho_solve((lower, True), scaled)
 
-    def _kernel(self, one: Array, two: Array) -> Array:
+    def _kernel(self, one: Array, two: Array, without: int | None = None) -> Array:
+        """The kernel between two sets of rows, but for the factor of the parameter ``without``."""
         choices = np.asarray(self.encoding.choices)
-        a, b = ((each / self.scales)[:, ~choices] for each in (one, two))
+        kept = np.arange(len(choices)) != without
+        a, b = ((each / self.scales)[:, ~choices & kept] for each in (one, two))
         apart = np.maximum((a**2).sum(axis=1)[:, None] + (b**2).sum(axis=1) - 2 * a @ b.T, 0)
-        for i in np.flatnonzero(choices):
+        for i in np.flatnonzero(choices & kept):
             apart += (one[:, i][:, None] != two[:, i]) / self.scales[i] ** 2
         return self.variance * np.exp(-0.5 * apart)
 
@@ -209,6 +226,21 @@ class _Model:
             for j in range(i)
         }
         return one, two
+
+    def bands(self, curves: Sequence[Sequence[Scalar]]) -> list[tuple[Array, Array]]:
+        """The ends of the band the model is in at each value of ``curves`` of each parameter, as
+        all others vary."""
+        if self.flat:
+            return [(np.full(len(grid), self.mean),) * 2 for grid in curves]
+        others = self.encoding.covering(effects.DRAWN)
+        out = effects.tail(len(others))
+        found = []
+        for i, grid in enumerate(curves):
+            weighted = self._kernel(others, self.rows, without=i) * self.weights
+            values = np.sort(weighted @ self._factor(i, grid).T, axis=0)
+            low, high = (self.mean + self.spread * values[at] for at in (out, -1 - out))
+            found.append((low, high))
+        return found
 
 
 def folds(count: int, parts: int) -> Array:
@@ -374,6 +406,7 @@ def predicted(
     one, two = model.averages(curves, surfaces if paired else [])
     support = _Support(samples, surfaces)
     result["one"] = []
+    bands = model.bands(curves)
     for i, mean in enumerate(one):
         states = support((i,), [curves[i]])
         result["one"].append(
@@ -381,6 +414,8 @@ def predicted(
                 "parameter": axes[i].name,
                 "grid": list(curves[i]),
                 "mean": _shown(mean, states),
+                "low": _shown(bands[i][0], states, "s"),
+                "high": _shown(bands[i][1], states, "s"),
                 "support": states,
             }
         )
@@ -400,11 +435,12 @@ def predicted(
     return result
 
 
-def _shown(mean: Array, states: str) -> list[float | None]:
-    """The averages that are shown: none where no trial supports them or they are invalid."""
+def _shown(mean: Array, states: str, which: str = "sw") -> list[float | None]:
+    """The values that are shown: none where no trial supports them or they are invalid."""
     values: Array = np.asarray(mean, dtype=float).ravel()
     if not np.isfinite(values).all():
         raise ValueError("an average is not finite")
     return [
-        float(value) if state in "sw" else None for value, state in zip(values, states, strict=True)
+        float(value) if state in which else None
+        for value, state in zip(values, states, strict=True)
     ]

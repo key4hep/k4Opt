@@ -859,6 +859,10 @@ main.study[data-view="results"]:has(.matrix[data-many="true"]) {
   border: 0;
   border-top: 1.5px dashed var(--text);
 }
+.swatch[data-of="band"] {
+  border: 0;
+  background: color-mix(in srgb, var(--ramp-3) 28%, transparent); /* BAND in effects.ts */
+}
 .swatch[data-of="line"] {
   height: 0;
   border: 0;
