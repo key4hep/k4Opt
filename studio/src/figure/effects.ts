@@ -72,10 +72,11 @@ export interface Matrix {
 }
 
 /** The parameters of `results` that can be an axis: those it searched that had more than one value,
- * whether or not a trial with the other one gave a result. */
+ * whether or not a trial with the other one gave a result; never one with a single value to take. */
 export function inputsOf(results: Results, effect: Effect | null): Parameter[] {
   return results.parameters.filter((p) => {
     if (p.role !== "searched" || p.reach === null) return false;
+    if ("values" in p.reach && p.reach.values.length < 2) return false;
     if (effect !== null) return !effect.held.has(p.name);
     const values = new Set(results.trials.map((trial) => trial.candidate.get(p.name)));
     values.delete(undefined);
@@ -399,7 +400,7 @@ export const STATES: Record<Support, string> = {
   s: "Enough trials nearby.",
   w: "Few trials nearby: may be wrong.",
   n: "No trials nearby.",
-  x: "Trials here were invalid.",
+  x: "Trials here or nearby were invalid.",
 };
 
 export interface Reading {

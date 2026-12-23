@@ -1,6 +1,6 @@
 // A study with made-up numbers and all there is to see of the effects of its parameters: a range, whole
 // numbers, listed values and names, trials that were invalid, and averages well supported, weakly, not
-// at all, and known to be invalid.
+// at all, and invalid.
 
 import grid from "./fixtures/grid.json" with { type: "json" };
 

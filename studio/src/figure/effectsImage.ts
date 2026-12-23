@@ -56,7 +56,7 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
 export const KEY = {
   weak: "few trials nearby",
   blank: "no trials nearby",
-  invalid: "known to be invalid",
+  invalid: "invalid trials",
 };
 
 const ROW = 22;

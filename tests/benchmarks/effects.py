@@ -237,10 +237,10 @@ def trials(
     return Samples.merged(axes, list(zip(points, values, sigmas, strict=True)))
 
 
-def blocks(rows: Any, parts: int) -> Any:
+def blocks(rows: Any, parts: int, choices: Any) -> Any:
     """Which of ``parts`` neighborhoods each row is in."""
-    middles = rows[_surrogate.spread_out(rows, parts)]
-    return ((rows[:, None] - middles[None]) ** 2).sum(axis=2).argmin(axis=1)
+    middles = rows[_surrogate.spread_out(rows, parts, choices)]
+    return _surrogate._distances(rows, middles, choices).sum(axis=2).argmin(axis=1)
 
 
 def true_averages(function: Function, shown: tuple[int, ...], grids: Any, dense: list[Any]) -> Any:
@@ -278,7 +278,7 @@ def case(name: str, count: int, design: str, noise: str, seed: int, starts: int)
     skills = {}
     for way, part in (
         ("random", _surrogate.folds(len(rows), effects.FOLDS)),
-        ("blocked", blocks(rows, effects.FOLDS)),
+        ("blocked", blocks(rows, effects.FOLDS, encoding.choices)),
     ):
         guess = _surrogate.left_out(encoding, rows, values, variances, part, starts=starts)
         skills[way] = _surrogate.skill(values, guess)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -101,3 +102,30 @@ def test_an_entry_names_no_other_file(
     data["studies"][0]["effects"] |= changed
     with pytest.raises(PublicationError, match="effects"):
         Catalog.from_json(json.dumps(data))
+
+
+def test_averages_that_failed_are_made_again(
+    tmp_path: Path, results: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What failed may have been short of memory once; what a study cannot say stays said."""
+    surrogate = pytest.importorskip("k4opt.optimization._surrogate")
+    last = results.trials[-1].number
+    front = tuple(number for number in results.pareto if number != last)
+    results = replace(results, trials=results.trials[:-1], pareto=front)
+
+    def broken(*args: Any) -> None:
+        raise MemoryError("no room")
+
+    def reasons(root: Path) -> list[str | None]:
+        entry = Catalog.from_json((root / CATALOG_NAME).read_bytes()).study(results.id)
+        assert entry is not None and entry.effects is not None
+        held = json.loads((root / entry.effects.path).read_bytes())
+        return [each["reason"] for each in held["studies"][0]["objectives"]]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(surrogate, "predicted", broken)
+        publish(results, tmp_path, effects=made(results, tmp_path))
+    assert reasons(tmp_path) == ["failed", "failed"]
+    publish(results, tmp_path, effects=made(results, tmp_path))
+    assert "failed" not in reasons(tmp_path)
+    assert made(results, tmp_path) is None

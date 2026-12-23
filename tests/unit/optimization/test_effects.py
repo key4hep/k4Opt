@@ -88,6 +88,33 @@ def test_a_range_of_integers_that_was_measured_whole_is_a_complete_grid() -> Non
     assert not replace(samples, points=samples.points[:-1], values=samples.values[:-1]).complete
 
 
+@pytest.mark.parametrize(
+    "axes",
+    [
+        # more integers than are averaged one by one where a model is needed
+        (Axis("n", Domain(range=(0, 1000)), integer=True), Axis("c", Domain(values=("u", "v")))),
+        # a parameter given a single value is no question left open
+        (
+            Axis("n", Domain(values=tuple(range(11)))),
+            Axis("c", Domain(values=("u", "v")), True),
+            Axis("fixed", Domain(values=(5,))),
+        ),
+    ],
+)
+def test_a_complete_grid_needs_no_model_however_long_or_partly_fixed(axes: Any) -> None:
+    points = list(itertools.product(*(axis.every for axis in axes)))
+    samples = of(axes, points, lambda n, *_: float(n % 7))
+    assert not needs_model(samples)
+    found = averaged(samples)
+    assert (found["status"], found["held"], len(found["one"])) == ("exact", {}, 2)
+    assert found["one"][0]["mean"] == [float(n % 7) for n in axes[0].every]
+
+
+def test_a_range_of_billions_is_not_listed_to_see_whether_it_was_measured_whole() -> None:
+    axes = (Axis("n", Domain(range=(0, 10**12)), integer=True), Axis("m", Domain(values=(1, 2))))
+    assert not of(axes, [(n, m) for n in range(6) for m in (1, 2)], lambda n, m: n).complete
+
+
 def test_the_averages_of_a_real_grid_study_are_the_means_of_its_measurements() -> None:
     results = grid_study()
     made = plan(results).run()
@@ -220,6 +247,31 @@ def test_the_averages_of_the_model_are_those_of_its_predictions() -> None:
     assert two[1, 3][1, 1] == pytest.approx(model.predict(encoding.all(points)).mean(), abs=2e-4)
 
 
+def test_many_choices_take_little_memory() -> None:
+    """One array of every choice by every trial by every choice would take 8 GB here."""
+    pytest.importorskip("sklearn")
+    import tracemalloc
+
+    import numpy as np
+
+    from k4opt.optimization import _surrogate
+
+    names = tuple(f"v{i}" for i in range(1000))
+    axes = (Axis("kind", Domain(values=names), True), Axis("x", Domain(range=(0.0, 1.0))))
+    samples = of(axes, [(names[i], i / 999) for i in range(1000)], lambda _, x: x)
+    encoding = _surrogate._Encoding(axes)
+    rows = encoding.all(samples.points)
+    assert rows.shape == (1000, 2)
+    model = _surrogate._Model(encoding, rows, np.array(samples.values), np.zeros(1000))
+    tracemalloc.start()
+    try:
+        one, _ = model.averages([names, (0.0, 1.0)], [])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 100e6 and one[1] == pytest.approx([0, 1], abs=0.05)
+
+
 def test_an_interaction_no_curve_shows_is_in_the_surface_and_an_idle_parameter_is_flat() -> None:
     pytest.importorskip("sklearn")
     import numpy as np
@@ -338,6 +390,16 @@ def test_an_invalid_configuration_is_known_though_its_neighbors_are_valid() -> N
     samples = of(unit(2), points, lambda a, b: a + b, invalid=[(0.5, 0.5)])
     rows = surface_states(averaged(samples))
     assert [(i, j) for i in range(16) for j in range(16) if rows[i][j] == "x"] == [(8, 8)]
+
+
+def test_a_measured_configuration_is_shown_though_its_neighbors_are_invalid() -> None:
+    pytest.importorskip("sklearn")
+    axes = (Axis("a", Domain(values=tuple(range(11)))), Axis("b", Domain(values=tuple(range(11)))))
+    points = [(1, 0)] + [(a, b) for a in range(11) for b in range(2, 11) if (a + b) % 2]
+    found = averaged(of(axes, points, lambda a, b: a + 2 * b, invalid=[(0, 0), (2, 0)]))
+    rows = surface_states(found)
+    assert [rows[a][0] for a in range(3)] == ["x", "w", "x"]
+    assert found["two"][0]["mean"][11] == pytest.approx(1, abs=1)
 
 
 def test_an_invalid_configuration_among_many_is_weak_and_as_many_as_the_valid_are_invalid() -> None:

@@ -58,17 +58,20 @@ def averaged(
 
 def _published(root: Path, study: str, snapshot: str) -> bool:
     """Whether the averages the catalog in ``root`` names are those that would be made now; not if
-    anything about them is in doubt, and then they are made."""
+    anything about them is in doubt, and then they are made. One that failed (no memory left, say)
+    may not fail again, and is made again too."""
     try:
         entry = Catalog.from_json((root / CATALOG_NAME).read_bytes()).study(study)
         if entry is None or entry.effects is None or entry.snapshot.sha256 != snapshot:
             return False
         data = (root / entry.effects.path).read_bytes()
         held = json.loads(data)
-    except (OSError, ValueError, PublicationError):
+        failed = any(o["reason"] == "failed" for s in held["studies"] for o in s["objectives"])
+    except (OSError, ValueError, KeyError, TypeError, PublicationError):
         return False
     return (
-        hashlib.sha256(data).hexdigest() == entry.effects.sha256
+        not failed
+        and hashlib.sha256(data).hexdigest() == entry.effects.sha256
         and held.get("snapshot") == snapshot
         and made_alike(held, {"made_with": made_with(), "settings": settings()})
     )

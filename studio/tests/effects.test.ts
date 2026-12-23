@@ -247,6 +247,15 @@ describe("a study without averages", () => {
     expect(matrix.shades?.low).toBeCloseTo(0.2);
   });
 
+  it("has no panel of a parameter with a single value to take", () => {
+    const data = made();
+    const { optimization } = data.study;
+    optimization.parameters = { ...optimization.parameters, thickness: { values: [1.4] } };
+    const results = readResults(data);
+    const { effect } = of(made());
+    expect(inputsOf(results, effect).map((p) => p.name)).toEqual(["size", "layers", "material"]);
+  });
+
   it("of one parameter shows it, as does each level of a nested one", () => {
     const top = readResults(nested);
     for (const { results } of levelsOf(top).values()) {

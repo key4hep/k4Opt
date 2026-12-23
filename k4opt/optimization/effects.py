@@ -63,6 +63,9 @@ SURFACE = 16
 """The cells a surface has along a range."""
 MOST_PAIRED = 20
 """The most parameters whose pairs are all averaged; a study of more has curves alone."""
+MOST_CELLS = 2_000_000
+"""The most cells of all pairs together: more would make a file too large to open, and a study of
+them has curves alone."""
 MOST_TRIALS = 5000
 """The most configurations a model holds; of more, as many are chosen to cover the domain."""
 LENGTH_SCALE_TRIALS = 300
@@ -118,6 +121,14 @@ class Axis:
         if self.integer and high - low < LISTED:
             return tuple(range(int(low), int(high) + 1))
         return None
+
+    @property
+    def every(self) -> Sequence[Scalar] | None:
+        """Every value it can take, however many: ``None`` for a range of real numbers alone."""
+        if self.integer and self.domain.range is not None:
+            low, high = self.domain.range
+            return range(int(low), int(high) + 1)
+        return self.domain.values
 
     @property
     def ends(self) -> tuple[float, float]:
@@ -178,8 +189,9 @@ class Samples:
         )
 
     def varied(self) -> tuple[Samples, dict[str, Scalar]]:
-        """These samples by the parameters that varied, and the value of each that did not. An
-        invalid configuration with another value of one of those is no part of them."""
+        """These samples by the parameters that varied, and the value of each that could have varied
+        and did not: one with a single value to take is no question left open. An invalid
+        configuration with another value of one that did not is no part of them."""
         first = self.points[0]
         kept = [i for i in range(len(self.axes)) if any(p[i] != first[i] for p in self.points)]
         held = {i: first[i] for i in range(len(self.axes)) if i not in kept}
@@ -196,24 +208,30 @@ class Samples:
                 self.uncertainties,
                 tuple(dict.fromkeys(invalid)),
             ),
-            {self.axes[i].name: value for i, value in held.items()},
+            {
+                self.axes[i].name: value
+                for i, value in held.items()
+                if len(self.axes[i].every or (0, 1)) > 1
+            },
         )
 
     @property
     def complete(self) -> bool:
         """Whether every combination of the axes' values was measured."""
-        combinations = 1
-        for axis in self.axes:
-            listed = axis.listed
-            if listed is None:
-                return False
-            combinations *= len(listed)
-            if combinations > len(self.points):
-                return False
-        return combinations == len(self.points) and all(
-            value in (axis.listed or ())
-            for point in self.points
-            for axis, value in zip(self.axes, point, strict=True)
+        every = [axis.every for axis in self.axes]
+        if any(values is None for values in every):
+            return False
+        # those of more values than there are points are not looked at: a range can have billions
+        most = len(self.points)
+        listed = [frozenset(values or ()) for values in every if len(values or ()) <= most]
+        return (
+            len(listed) == len(every)
+            and math.prod(map(len, listed)) == most
+            and all(
+                value in values
+                for point in self.points
+                for values, value in zip(listed, point, strict=True)
+            )
         )
 
 
@@ -224,11 +242,11 @@ def exact(samples: Samples) -> dict[str, object]:
         sums: dict[Point, list[float]] = {}
         for point, value in zip(samples.points, samples.values, strict=True):
             sums.setdefault(tuple(point[i] for i in shown), []).append(value)
-        grids = [samples.axes[i].listed or () for i in shown]
+        grids = [samples.axes[i].every or () for i in shown]
         return [math.fsum(sums[at]) / len(sums[at]) for at in itertools.product(*grids)]
 
     names = [axis.name for axis in samples.axes]
-    grids = [list(axis.listed or ()) for axis in samples.axes]
+    grids = [list(axis.every or ()) for axis in samples.axes]
     one, two = [], []
     for i, name in enumerate(names):
         mean = means((i,))

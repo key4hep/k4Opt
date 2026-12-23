@@ -13,6 +13,7 @@ fit, the uncertainties too. The one module that imports scikit-learn, SciPy and 
 
 from __future__ import annotations
 
+import itertools
 import warnings
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -38,12 +39,13 @@ Array = Any  # NumPy ships its types, but the checks run where it is not install
 
 
 class _PerParameter(StationaryKernelMixin, NormalizedKernelMixin, Kernel):  # type: ignore[misc]
-    """A squared exponential with one length scale for each group of ``columns``."""
+    """A squared exponential with one length scale for each parameter; ``choices`` says which are
+    choices."""
 
-    def __init__(self, length_scale: Array, length_scale_bounds: Any, columns: Any) -> None:
+    def __init__(self, length_scale: Array, length_scale_bounds: Any, choices: Any) -> None:
         self.length_scale = length_scale
         self.length_scale_bounds = length_scale_bounds
-        self.columns = columns
+        self.choices = choices
 
     @property
     def hyperparameter_length_scale(self) -> Any:
@@ -52,55 +54,54 @@ class _PerParameter(StationaryKernelMixin, NormalizedKernelMixin, Kernel):  # ty
         )
 
     def __call__(self, X: Array, Y: Array = None, eval_gradient: bool = False) -> Any:  # noqa: N803
-        distances = _distances(X, X if Y is None else Y, self.columns)
+        distances = _distances(X, X if Y is None else Y, self.choices)
         distances = distances / np.asarray(self.length_scale) ** 2
         kernel = np.exp(-0.5 * distances.sum(axis=2))
         return (kernel, kernel[:, :, None] * distances) if eval_gradient else kernel
 
 
-def _distances(one: Array, two: Array, columns: Any) -> Array:
-    """The squared distance of each row of ``one`` to each of ``two``, for each parameter."""
-    apart = (one[:, None, :] - two[None, :, :]) ** 2
-    if apart.shape[2] == len(columns):
-        return apart
-    return np.stack([apart[:, :, first:last].sum(axis=2) for first, last in columns], axis=2)
+def _distances(one: Array, two: Array, choices: Any) -> Array:
+    """The squared distance of each row of ``one`` to each of ``two``, for each parameter: 1 between
+    any two ``choices``."""
+    apart = one[:, None, :] - two[None, :, :]
+    return np.where(np.asarray(choices), apart != 0, apart**2)
 
 
 class _Encoding:
-    """Configurations as the model takes them: a number between 0 and 1 by its search domain, a
-    choice as one column for each of its choices, any two of them at a distance of 1."""
+    """Configurations as the model takes them, one column for each parameter: a number between 0 and
+    1 by its search domain, or which of its choices one is. A choice is compared with others alone,
+    never by that number: any two are at a distance of 1, however many there are."""
 
     def __init__(self, axes: Sequence[Axis]) -> None:
         self.axes = axes
-        self.columns: list[tuple[int, int]] = []
-        for axis in axes:
-            first = self.columns[-1][1] if self.columns else 0
-            wide = len(axis.domain.values or ()) if axis.choices else 1
-            self.columns.append((first, first + wide))
+        self.choices = tuple(axis.choices for axis in axes)
+        self.numbered = [
+            {value: at for at, value in enumerate(axis.domain.values or ())} if axis.choices else {}
+            for axis in axes
+        ]
 
     def one(self, index: int, values: Sequence[Scalar]) -> Array:
         """``values`` of one parameter."""
-        axis = self.axes[index]
-        if not axis.choices:
-            return np.array([[axis.place(value)] for value in values], dtype=float)
-        listed = axis.domain.values or ()
+        axis, numbered = self.axes[index], self.numbered[index]
         return np.array(
-            [[np.sqrt(0.5) * (value == each) for each in listed] for value in values], dtype=float
+            [numbered[v] if axis.choices else axis.place(v) for v in values], dtype=float
         )
 
     def all(self, points: Sequence[tuple[Scalar, ...]]) -> Array:
-        return np.hstack([self.one(i, [p[i] for p in points]) for i in range(len(self.axes))])
+        return np.column_stack([self.one(i, [p[i] for p in points]) for i in range(len(self.axes))])
 
 
-def spread_out(rows: Array, count: int) -> Array:
+def spread_out(rows: Array, count: int, choices: Sequence[bool]) -> Array:
     """The indices of ``count`` rows that cover all of them: from the one nearest the middle on,
     always the one farthest from those chosen."""
     if len(rows) <= count:
         return np.arange(len(rows))
-    chosen = [int(((rows - 0.5) ** 2).sum(axis=1).argmin())]
+    numbers = rows[:, ~np.asarray(choices)]
+    chosen = [int(((numbers - 0.5) ** 2).sum(axis=1).argmin())]
     nearest = np.full(len(rows), np.inf)
     for _ in range(count - 1):
-        nearest = np.minimum(nearest, ((rows - rows[chosen[-1]]) ** 2).sum(axis=1))
+        last = _distances(rows, rows[chosen[-1]][None], choices)[:, 0].sum(axis=1)
+        nearest = np.minimum(nearest, last)
         chosen.append(int(nearest.argmax()))
     return np.array(chosen)
 
@@ -125,9 +126,9 @@ class _Model:
             return
         scaled = (values - self.mean) / self.spread
         noise = np.maximum(noise / self.spread**2, 1e-10)
-        some = spread_out(rows, effects.LENGTH_SCALE_TRIALS)
+        some = spread_out(rows, effects.LENGTH_SCALE_TRIALS, encoding.choices)
         kernel = ConstantKernel(1.0, (1e-2, 1e2)) * _PerParameter(
-            np.full(len(encoding.columns), 0.5), effects.LENGTH_SCALES, tuple(encoding.columns)
+            np.full(len(encoding.axes), 0.5), effects.LENGTH_SCALES, encoding.choices
         ) + WhiteKernel(0.05, (1e-5, 1.0))
         with warnings.catch_warnings():  # a length scale at a bound is what the bound is for
             warnings.simplefilter("ignore")
@@ -137,22 +138,18 @@ class _Model:
         product, white = fit.kernel_.k1, fit.kernel_.k2
         self.variance = float(product.k1.constant_value)
         self.scales = np.asarray(product.k2.length_scale, dtype=float)
-        # each column by the length scale of its parameter
-        self.wide = np.concatenate(
-            [
-                np.full(last - first, scale)
-                for (first, last), scale in zip(encoding.columns, self.scales, strict=True)
-            ]
-        )
         covariance = self._kernel(rows, rows)
         covariance[np.diag_indices(len(rows))] += white.noise_level + noise
         lower = cholesky(covariance, lower=True, overwrite_a=True)
         self.weights = cho_solve((lower, True), scaled)
 
     def _kernel(self, one: Array, two: Array) -> Array:
-        one, two = one / self.wide, two / self.wide
-        apart = (one**2).sum(axis=1)[:, None] + (two**2).sum(axis=1) - 2 * one @ two.T
-        return self.variance * np.exp(-0.5 * np.maximum(apart, 0))
+        choices = np.asarray(self.encoding.choices)
+        a, b = ((each / self.scales)[:, ~choices] for each in (one, two))
+        apart = np.maximum((a**2).sum(axis=1)[:, None] + (b**2).sum(axis=1) - 2 * a @ b.T, 0)
+        for i in np.flatnonzero(choices):
+            apart += (one[:, i][:, None] != two[:, i]) / self.scales[i] ** 2
+        return self.variance * np.exp(-0.5 * apart)
 
     def predict(self, rows: Array) -> Array:
         if self.flat:
@@ -161,17 +158,20 @@ class _Model:
 
     def _factor(self, index: int, values: Sequence[Scalar]) -> Array:
         """The factor of one parameter between ``values`` of it and each trial."""
-        first, last = self.encoding.columns[index]
-        shown = self.encoding.one(index, values)
-        apart = ((shown[:, None, :] - self.rows[None, :, first:last]) ** 2).sum(axis=2)
-        return np.exp(-0.5 * apart / self.scales[index] ** 2)
+        apart = self.encoding.one(index, values)[:, None] - self.rows[:, index]
+        squared = apart != 0 if self.encoding.choices[index] else apart**2
+        return np.exp(-0.5 * squared / self.scales[index] ** 2)
 
     def _averaged(self, index: int) -> Array:
         """That factor averaged over the parameter's search domain, for each trial."""
-        listed = self.encoding.axes[index].listed
-        if listed is not None:
-            return self._factor(index, listed).mean(axis=0)
-        at, scale = self.rows[:, self.encoding.columns[index][0]], self.scales[index]
+        listed, scale = self.encoding.axes[index].listed, self.scales[index]
+        if listed is not None and self.encoding.choices[index]:  # itself, and all others alike
+            other = np.exp(-0.5 / scale**2)
+            return np.full(len(self.rows), (1 + (len(listed) - 1) * other) / len(listed))
+        if listed is not None:  # some at a time: a list can be long
+            parts = (listed[i : i + 256] for i in range(0, len(listed), 256))
+            return sum(self._factor(index, part).sum(axis=0) for part in parts) / len(listed)
+        at = self.rows[:, index]
         wide = np.sqrt(2) * scale
         area: Array = erf((1 - at) / wide) + erf(at / wide)
         return scale * np.sqrt(np.pi / 2) * area
@@ -240,7 +240,9 @@ def left_out(
 def _near(axis: Axis, grid: Sequence[Scalar], points: Sequence[Scalar]) -> Array:
     """Which of ``points`` are near each value of ``grid``, both values of ``axis``."""
     if axis.choices:
-        return np.array([[value == point for point in points] for value in grid], dtype=float)
+        numbered = {value: at for at, value in enumerate(axis.domain.values or ())}
+        one, two = (np.array([numbered[v] for v in each]) for each in (grid, points))
+        return (one[:, None] == two).astype(float)
     at = np.array([axis.place(value) for value in grid])[:, None]
     near = np.abs(at - np.array([axis.place(point) for point in points]))
     return (near <= effects.NEARBY + 1e-9).astype(float)
@@ -270,11 +272,17 @@ class _Support:
             count, bad = near[0].sum(axis=1), wrong[0].sum(axis=1)
         else:
             count, bad = near[0] @ near[1].T, wrong[0] @ wrong[1].T
-        held: Array = np.zeros(shape, dtype=bool)  # an invalid configuration is in the cell itself
-        for point in invalid:
-            cell = [cell_of(grid, axes[i], point[i]) for i, grid in zip(shown, grids, strict=True)]
-            if None not in cell:
-                held[tuple(cell)] = True
+
+        def inside(points: Sequence[tuple[Any, ...]]) -> Array:
+            """The cells one of ``points`` is in, not only near."""
+            found: Array = np.zeros(shape, dtype=bool)
+            for point in points:
+                cell = [cell_of(g, axes[i], point[i]) for i, g in zip(shown, grids, strict=True)]
+                if None not in cell:
+                    found[tuple(cell)] = True
+            return found
+
+        held = inside(invalid)
         others = [k for k in range(len(axes)) if k not in shown]
         covered = np.ones(shape)
         if others:
@@ -287,10 +295,13 @@ class _Support:
         well = (count >= effects.WELL) & (covered >= effects.COVERED) & ~held
         state = np.where(well, "s", "w")
         state = np.where(count == 0, "n", state)
-        # a cell that is one configuration is invalid if one was; one that stands for many is if
-        # as many nearby were invalid as measured
-        known = held if not others else np.zeros(shape, dtype=bool)
-        state = np.where(known | ((bad > 0) & (bad >= count)), "x", state)
+        # where as many nearby were invalid as measured, a cell is invalid, unless it is one
+        # configuration: then what was found there says, and the others only make it weak
+        mostly = (bad > 0) & (bad >= count)
+        if not others:
+            state = np.where(mostly & (state == "s"), "w", state)
+            mostly = held | (mostly & ~inside(self.samples.points))
+        state = np.where(mostly, "x", state)
         return "".join(state.ravel())
 
 
@@ -299,7 +310,7 @@ def predicted(samples: Samples, fitted: Callable[[], None]) -> dict[str, Any]:
     no averages where the skill is too low to show them. ``fitted`` is called after each fit."""
     encoding = _Encoding(samples.axes)
     rows = encoding.all(samples.points)
-    some = spread_out(rows, effects.MOST_TRIALS)
+    some = spread_out(rows, effects.MOST_TRIALS, encoding.choices)
     rows = rows[some]
     values = np.array(samples.values, dtype=float)[some]
     noise = np.array(samples.uncertainties, dtype=float)[some] ** 2
@@ -316,7 +327,8 @@ def predicted(samples: Samples, fitted: Callable[[], None]) -> dict[str, Any]:
     axes = samples.axes
     curves = [axis.shown(effects.CURVE, cells=False) for axis in axes]
     surfaces = [axis.shown(effects.SURFACE, cells=True) for axis in axes]
-    paired = len(axes) <= effects.MOST_PAIRED
+    cells = sum(len(a) * len(b) for a, b in itertools.combinations(surfaces, 2))
+    paired = len(axes) <= effects.MOST_PAIRED and cells <= effects.MOST_CELLS
     one, two = model.averages(curves, surfaces if paired else [])
     support = _Support(samples, surfaces)
     result["one"] = []
