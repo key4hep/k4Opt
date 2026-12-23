@@ -17,7 +17,7 @@ import yaml
 
 from k4opt.execution import _session
 from k4opt.optimization import OptimizationError, load_results
-from tests.support import simulation
+from tests.support import simulation, stack
 from tests.support.common import scientific
 from tests.support.evaluators import cell_count
 from tests.support.studies import optimize_problem
@@ -127,6 +127,37 @@ def test_a_resume_that_reuses_the_directory_of_its_study_too_simulates_nothing_a
     assert len(fake.calls) == 3
     own = reused(output, 1)
     assert own is not None and own["run_dir"] == "."
+
+
+@needs_tracing
+@pytest.mark.parametrize(
+    ("observe", "stopped", "which"),
+    [
+        ("none", False, "gamma/simulation of trial-000000 and 2 more stages"),
+        ("libraries", False, "gamma/simulation of trial-000000 and 2 more stages"),
+        ("none", True, "gamma/simulation of trial-000000"),  # one without a result, no other
+        ("files", True, None),
+    ],
+)
+def test_a_resume_says_when_it_cannot_tell_whether_what_its_stages_read_changed(
+    tmp_path: Path,
+    problem: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    observe: str,
+    stopped: bool,
+    which: str | None,
+) -> None:
+    stack.install(monkeypatch, tmp_path)
+    output, warned = tmp_path / "s", []
+    if stopped:
+        interrupted(monkeypatch, 0, lambda: grid(problem, output, observe=observe))
+    else:
+        grid(problem, output, observe=observe)
+    # whatever the resume itself observes, what the study made before stays unknown
+    grid(problem, output, resume=True, observe=observe, warn=warned.append)
+    said = [each for each in warned if "did not record all files" in each]
+    assert len(said) == (which is not None)
+    assert which is None or f"that {which} read" in said[0]
 
 
 def test_a_study_with_nothing_to_find_again_says_nothing(

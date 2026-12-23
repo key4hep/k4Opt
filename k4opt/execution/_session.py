@@ -882,6 +882,23 @@ class EvaluationSession:
         study are :meth:`reuse`'s, with all it checks of them."""
         return sum(self._reuse.recover(run, made_for) for run, made_for in interrupted.items())
 
+    def unknown_inputs(self) -> str | None:
+        """That it is not known which files some stages of the study this session resumes read
+        (:meth:`reuse`, :meth:`recover`), so that no change of one is noticed, for a person;
+        ``None`` where all are known."""
+        unknown = self._reuse.unknown()
+        if not unknown:
+            return None
+        first, more = unknown[0], len(unknown) - 1
+        which = f"{first.task} of {first.run_dir.name}"
+        if more:
+            which += f" and {more} more {'stage' if more == 1 else 'stages'}"
+        return (
+            f"k4opt did not record all files that {which} read (see --observe), so it cannot tell "
+            "whether one changed since; if you changed one, start a new study, or this one mixes "
+            "trials made from both"
+        )
+
     def check_limits(self) -> None:
         """Raise :class:`~k4opt.execution.RunError` if this session could not keep the time
         limits of the problem's evaluations: inline, nothing stops an evaluation that runs in

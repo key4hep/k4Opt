@@ -88,7 +88,8 @@ An image of your own needs:
   library that is missing.
 - **`strace`**, for k4opt to see which files each stage reads. Without it, other studies cannot
   reuse the simulations, and a study whose parameters set values in files needs
-  `--observe libraries` (or `none`): k4opt then cannot tell whether a stage read those files.
+  `--observe libraries` (or `none`): k4opt then cannot tell whether a stage read those files, nor,
+  when you resume the study, whether one that a stage read has changed.
 - **`/usr/bin/python3`**, any version from 3.6.
 
 ## Run Slurm jobs in a container
