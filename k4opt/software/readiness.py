@@ -266,6 +266,21 @@ def _stages(summary: Mapping[str, Any]) -> Iterable[tuple[str, Mapping[str, Any]
                 yield f"{sample}/{name}", stage
 
 
+def _read_by_evaluators(summary: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
+    """The files the evaluators of a ``summary.json`` read without the problem naming them, each
+    with the identity it was read as."""
+    samples = summary.get("samples")
+    parts = [summary, *(samples.values() if isinstance(samples, Mapping) else ())]
+    for part in parts:
+        evaluations = part.get("evaluations") if isinstance(part, Mapping) else None
+        for entry in (evaluations if isinstance(evaluations, Mapping) else {}).values():
+            observed = entry.get("observed") if isinstance(entry, Mapping) else None
+            read = observed.get("undeclared") if isinstance(observed, Mapping) else None
+            for path, then in (read if isinstance(read, Mapping) else {}).items():
+                if isinstance(then, str) and not then.startswith(_LISTED):
+                    yield str(path), then
+
+
 def _footprint(stage: Mapping[str, Any]) -> object:
     """The SHA-256 of the footprint ``stage`` depends on, as its record holds it: its own, or that
     of the stage whose output it reused; ``None`` if it has none (it was not observed)."""
@@ -433,6 +448,7 @@ def requirements(
         # the study, or where it was made
         run = directory.parent / trial if summaries is None else Path(str(summary.get("run_dir")))
         expected.update((path, then) for path, then, _, _ in candidate_geometry(summary))
+        expected.update(_read_by_evaluators(summary))
         for label, stage in _stages(summary):
             observed, gap = _evidence(label, stage, run, cache)
             if gap is not None:

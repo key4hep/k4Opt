@@ -97,6 +97,38 @@ threshold = request.settings["threshold"]  # 7e-05
 A parameter can be bound to a setting, so a threshold can be optimized with the geometry
 ([Parameters and bindings](../concepts/parameters.md)).
 
+## Files it reads
+
+If the evaluator needs a calibration, a lookup table or a trained model, name the file in the
+problem. The path is relative to the workspace root:
+
+```yaml
+evaluators:
+  calo.energy:
+    implementation: evaluators/energy.py:Energy
+    stage: simulation
+    collections: {hits: ECalBarrelCollection}
+    data: {calibration: calibration/ecal.json}
+```
+
+The evaluator finds it by that name:
+
+```python
+calibration = json.loads(request.data["calibration"].read_text())
+```
+
+The study records the content of the file. It stops if the file changes while it runs, and is not
+resumed after a change, so all its trials are measured with one calibration.
+
+Only a file you name is certain to be watched. k4opt also notices most files you open in Python
+without naming them, and treats them the same way. It cannot see a file that a C++ library (ROOT,
+ONNX Runtime) or a program you start opens itself.
+
+Write everything the evaluator makes to `request.workdir`, also the output of programs it starts.
+Do not update a file that the evaluator also reads, such as a table beside its code: the result of a
+trial would depend on the trials before it, so k4opt stops the study. If you need a cache that
+outlives a trial, keep it below `~/.cache`, which k4opt does not watch.
+
 ## Test it
 
 Test an evaluator on inputs with a known answer, including the cases where it must report

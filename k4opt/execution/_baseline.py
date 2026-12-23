@@ -439,9 +439,10 @@ class Baseline:
         changed = changed_inputs(inputs)
         if other or changed:
             raise ProvenanceError(
-                f"{', '.join(other or changed)}, read by a stage, is not the file "
-                f"{'earlier candidates read' if other else 'the stage read'}; the candidates of a "
-                "session read the same files"
+                f"{', '.join(other or changed)}, read by a stage or an evaluator, is not the file "
+                f"{'earlier candidates read' if other else 'it read'}; the candidates of a session "
+                "read the same files (an evaluator that has a program make it should let it write "
+                "to request.workdir)"
             )
 
     def remember_observed(self, inputs: Mapping[str, Json]) -> None:

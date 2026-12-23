@@ -9,13 +9,14 @@ import hashlib
 import importlib
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
 
 from k4opt.errors import CodeLoadError
 from k4opt.evaluation import load_evaluator
-from k4opt.usercode import load_class, raised, source_of
+from k4opt.usercode import load_class, raised, read_at_import, source_of
 
 BOTH = """
     from k4opt.evaluation import Evaluator
@@ -127,3 +128,64 @@ def test_an_error_is_said_with_the_last_line_of_the_users_code(tmp_path: Path) -
     # raised nowhere in it: no line; k4opt's own errors say what is wrong without their type
     assert raised(KeyError(), mine) == "KeyError"
     assert raised(CodeLoadError("no such file"), mine) == "no such file"
+
+
+@pytest.mark.parametrize("form", ["module", "file"])
+def test_what_a_module_read_is_kept_for_every_class_of_it_and_of_what_imports_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    """The second class was loaded from the module as imported before, which reads nothing again:
+    what it had read was forgotten for both."""
+    monkeypatch.syspath_prepend(str(tmp_path))
+    table = tmp_path / "table.txt"
+    table.write_text("1")
+    name = f"tables_{form}"
+    (tmp_path / f"{name}.py").write_text(
+        f"from pathlib import Path\nTABLE = Path({str(table)!r}).read_text()\n"
+    )
+    source = f"from {name} import TABLE\nclass A: pass\nclass B: pass\n"
+    for each in ("one", "two"):  # both import it: the first executes it
+        (tmp_path / f"{form}_{each}.py").write_text(source)
+    time.sleep(0.02)  # a file system's clock may be this coarse
+
+    def loaded(each: str, name: str) -> type:
+        where = f"{tmp_path}/{form}_{each}.py" if form == "file" else f"{form}_{each}"
+        return load_class(f"{where}:{name}", "evaluator")
+
+    classes = [loaded("one", "A"), loaded("one", "B"), loaded("one", "A"), loaded("two", "A")]
+    for cls in classes:
+        assert list(read_at_import(cls)) == [str(table)]
+
+
+@pytest.mark.parametrize("form", ["module", "file"])
+def test_a_module_that_read_a_file_that_changed_meanwhile_is_refused_each_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    table, name = tmp_path / "table.txt", f"changing_{form}"
+    table.write_text("1")
+    (tmp_path / f"{name}_helper.py").write_text(  # the shell writes it as someone else would
+        "import subprocess\nfrom pathlib import Path\n"
+        f"TABLE = Path({str(table)!r}).read_text()\n"
+        f"subprocess.run(['sh', '-c', 'echo 200 > {table}'], check=True)\n"
+    )
+    (tmp_path / f"{name}.py").write_text(f"from {name}_helper import TABLE\nclass A: pass\n")
+    where = f"{tmp_path}/{name}.py" if form == "file" else name
+    for _ in range(2):  # Python keeps the module, and with it what it read
+        with pytest.raises(CodeLoadError, match=f"{table} changed while .*{name}.* new process"):
+            load_class(f"{where}:A", "evaluator")
+
+
+def test_modules_that_read_two_versions_of_a_file_are_refused_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    table = tmp_path / "table.txt"
+    read = f"from pathlib import Path\nTABLE = Path({str(table)!r}).read_text()\n"
+    (tmp_path / "version_one.py").write_text(f"{read}class A: pass\n")
+    (tmp_path / "version_two.py").write_text(f"import version_one\n{read}class A: pass\n")
+    table.write_text("1")
+    load_class("version_one:A", "evaluator")
+    table.write_text("200")
+    with pytest.raises(CodeLoadError, match=f"{table} changed while"):
+        load_class("version_two:A", "evaluator")
