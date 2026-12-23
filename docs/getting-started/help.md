@@ -18,6 +18,9 @@ with, without running anything.
 - A trial that is `failed` or `invalid` has a message: `k4opt study trial DIR N` shows it.
 - Each stage keeps its logs in the trial directory, for example
   `trial-000003/samples/gamma_10gev/simulation/attempts/<id>/ddsim.stderr.log`.
+- An error in your own evaluator or strategy stops the study. The message gives the file and line,
+  and the full traceback of an evaluator is in the `evaluator.log` it names, or in the terminal if it
+  names none (`k4opt evaluate` without `--workers`).
 - An interrupted study continues with `k4opt optimize STUDY --resume --output DIR`.
 - Error messages name the file and key that caused them. `k4opt problem resolve PROBLEM` shows a
   problem as k4opt reads it.

@@ -720,7 +720,7 @@ def test_with_one_job_the_session_records_its_own_peak_memory(
 
 
 @pytest.mark.parametrize(
-    ("told", "error"), [("raise", ValueError), ("contract", EvaluationContractError)]
+    ("told", "error"), [("raise", "ValueError: "), ("contract", "evaluate() failed: ")]
 )
 def test_an_exception_in_a_worker_stops_its_candidate_with_its_traceback(
     tmp_path: Path,
@@ -728,17 +728,24 @@ def test_an_exception_in_a_worker_stops_its_candidate_with_its_traceback(
     session_of: Opener,
     monkeypatch: pytest.MonkeyPatch,
     told: str,
-    error: type[Exception],
+    error: str,
 ) -> None:
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     stack.install(monkeypatch)
     probe(monkeypatch, **{"a.p": {told: "no measurement here"}})
     session = session_of(2, problem)
-    with pytest.raises(error, match="no measurement here") as raised:
+    with pytest.raises(EvaluationContractError, match="no measurement here") as raised:
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    # the line of the evaluator, and where the traceback is
+    message = str(raised.value)
+    said = re.search(r"\((/.*worker_probe\.py):(\d+)\); see (.*/evaluator\.log)$", message)
+    assert said is not None and f"{error}no measurement here" in message
+    line = Path(said[1]).read_text().splitlines()[int(said[2]) - 1]
+    assert "raise " in line or "EvaluationContractError" in line
+    log = (tmp_path / "a" / said[3]).read_text()
+    assert log.startswith("Traceback") and f"line {said[2]}, in evaluate" in log
     cause = raised.value.__cause__
-    assert isinstance(cause, _worker.RemoteTraceback)
-    assert "worker_probe.py" in str(cause) and error.__name__ in str(cause)
+    assert isinstance(cause, _worker.RemoteTraceback) and "worker_probe.py" in str(cause)
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
     # the session goes on, with the same worker processes
     assert (

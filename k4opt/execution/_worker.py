@@ -45,7 +45,7 @@ from k4opt.errors import K4OptError
 from k4opt.evaluation import load_evaluator
 from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec
-from k4opt.execution._work import execute_task
+from k4opt.execution._work import LOG_NAME, execute_task
 from k4opt.execution.errors import InfrastructureLossError, ProvenanceError, RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Known, known, learn
@@ -53,9 +53,6 @@ from k4opt.problem.plan import Kind, TaskId
 from k4opt.revision import code_fingerprint
 from k4opt.software import Software, compared_variables
 from k4opt.usercode import source_of
-
-LOG_NAME = "evaluator.log"
-"""The file in an evaluation's own directory that holds what its evaluator printed."""
 
 # what tells an implementation's source apart, and whether those are the bytes that ran
 _IDENTITY = ("path", "bytes", "sha256", "helpers", "executed")

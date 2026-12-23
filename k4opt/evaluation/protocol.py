@@ -36,6 +36,7 @@ class EvaluatorProtocol(Protocol):
         Report a scientific or execution problem through ``status`` (``invalid`` or
         ``failed``) and a ``message``, not by returning made-up measurements; raising
         :class:`EvaluationInvalid` or :class:`EvaluationFailed` does the same. Bugs and
-        misuse (a missing required input, say) may raise anything else.
+        misuse (a missing required input, say) may raise anything else, which stops the study
+        with an :class:`EvaluationContractError` that says where in the evaluator it was raised.
         """
         ...

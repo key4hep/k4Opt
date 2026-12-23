@@ -34,7 +34,7 @@ from k4opt.hashing import file_identity
 from k4opt.optimization._checkpoint import capable
 from k4opt.optimization._proposal import Strategy, StudyContext
 from k4opt.optimization.errors import OptimizationError
-from k4opt.usercode import changed_code, class_name, load_class, source_of
+from k4opt.usercode import changed_code, class_name, load_class, raised, source_of
 from k4opt.workspace import check_reference
 
 NAME = "custom"
@@ -205,7 +205,8 @@ class Custom:
             ) from exc
         except Exception as exc:
             raise OptimizationError(
-                f"strategy {self.name} could not be made for the study: {type(exc).__name__}: {exc}"
+                f"strategy {self.name} could not be made for the study: "
+                f"{raised(exc, self.strategy)}"
             ) from exc
         return made  # type: ignore[no-any-return]  # a strategy: it has the methods of one
 

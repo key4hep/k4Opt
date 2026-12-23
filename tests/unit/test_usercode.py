@@ -15,7 +15,7 @@ import pytest
 
 from k4opt.errors import CodeLoadError
 from k4opt.evaluation import load_evaluator
-from k4opt.usercode import load_class, source_of
+from k4opt.usercode import load_class, raised, source_of
 
 BOTH = """
     from k4opt.evaluation import Evaluator
@@ -102,3 +102,28 @@ def test_a_class_of_a_module_imported_before_k4opt_examined_it_is_not_identified
     finally:
         for name in [n for n in sys.modules if n.partition(".")[0] == package]:
             del sys.modules[name]
+
+
+def test_an_error_is_said_with_the_last_line_of_the_users_code(tmp_path: Path) -> None:
+    (tmp_path / "helper_of_mine.py").write_text("def scale(x):\n    return 1 / x\n")
+    path = tmp_path / "mine.py"
+    path.write_text(
+        "import json\n"
+        "from helper_of_mine import scale\n\n\n"
+        "class Mine:\n"
+        "    def in_helper(self):\n"
+        "        return scale(0)\n\n"
+        "    def in_library(self):\n"
+        "        return json.loads('')\n"
+    )
+    mine = load_class(f"{path}:Mine", "strategy")
+    with pytest.raises(ZeroDivisionError) as info:
+        mine().in_helper()
+    where = f"{tmp_path / 'helper_of_mine.py'}:2"
+    assert raised(info.value, mine) == f"ZeroDivisionError: division by zero ({where})"
+    with pytest.raises(ValueError, match="Expecting value") as inside:  # below it, a library's
+        mine().in_library()
+    assert raised(inside.value, mine).endswith(f" ({path}:10)")
+    # raised nowhere in it: no line; k4opt's own errors say what is wrong without their type
+    assert raised(KeyError(), mine) == "KeyError"
+    assert raised(CodeLoadError("no such file"), mine) == "no such file"

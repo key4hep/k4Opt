@@ -13,7 +13,9 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
+import os
 import sys
+import traceback
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -31,7 +33,7 @@ from k4opt._imports import (
     served,
     unserve,
 )
-from k4opt.errors import CodeLoadError, is_io_failure
+from k4opt.errors import CodeLoadError, K4OptError, is_io_failure
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.revision import tracked_revision
 
@@ -102,6 +104,27 @@ def source_of(cls: type) -> dict[str, Json]:
         except TypeError:
             source = {"path": None}
     return source | {"reference": _REFERENCES.get(cls)}
+
+
+def raised(error: BaseException, cls: type) -> str:
+    """``error`` as whoever wrote the class ``cls`` needs it: its message, after its type unless
+    it is an error of k4opt's, which says what is wrong as it is, and the last
+    line of their code it came through (``/work/evaluators/example.py:31``), which is in the
+    directory of the file that defines the class, or below it; no line for an error that came
+    through none (a constructor called with other arguments)."""
+    said = str(error)
+    if not isinstance(error, K4OptError):
+        said = f"{type(error).__name__}: {said}" if said else type(error).__name__
+    path = source_of(cls).get("path")
+    if not isinstance(path, str):
+        return said
+    own = os.path.join(os.path.dirname(os.path.abspath(path)), "")
+    installed = os.path.join(sys.prefix, "")  # a virtual environment may lie in the workspace
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        file = os.path.abspath(frame.filename)
+        if file.startswith(own) and not file.startswith(installed):
+            return f"{said} ({frame.filename}:{frame.lineno})"
+    return said
 
 
 def _identity(

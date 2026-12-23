@@ -51,6 +51,7 @@ from k4opt.optimization._scope import StudyScope
 from k4opt.optimization._study import looked, trial_directories, trial_directory
 from k4opt.optimization.errors import OptimizationError, RecordUnavailable
 from k4opt.record import SUMMARY_NAME, Assessment
+from k4opt.usercode import raised
 
 type Warn = Callable[[str], None]
 
@@ -230,7 +231,7 @@ def _tell(study: OpenStudy, result: TrialResult) -> None:
     except Exception as exc:
         raise OptimizationError(
             f"trial {result.number}: the strategy could not take how it ended: "
-            f"{type(exc).__name__}: {exc}"
+            f"{raised(exc, type(study.strategy))}"
         ) from exc
     study.commit()
 
@@ -252,7 +253,7 @@ def told_proposed(study: OpenStudy, number: int, commit: bool = True) -> None:
     except Exception as exc:
         raise OptimizationError(
             f"trial {number}: the strategy could not take its proposal as kept: "
-            f"{type(exc).__name__}: {exc}"
+            f"{raised(exc, type(study.strategy))}"
         ) from exc
     if commit:
         study.commit()
@@ -290,7 +291,7 @@ def replay(study: OpenStudy, results: Sequence[TrialResult], since: int = 0) -> 
         except Exception as exc:
             raise OptimizationError(
                 f"{study.document['name']}: the strategy could not be made from the study's "
-                f"trials: trial {number}: {type(exc).__name__}: {exc}"
+                f"trials: trial {number}: {raised(exc, type(study.strategy))}"
             ) from exc
         if index + 1 == len(events) or events[index + 1][0] != seq:  # took all of event seq
             study.commit(observed=seq + 1)
@@ -422,7 +423,7 @@ def settle(
             f"its record can be read, k4opt optimize --resume keeps it): {exc}"
         ) from exc
     except Exception as exc:
-        error = f"{type(exc).__name__}: {exc}"
+        error = str(exc) if isinstance(exc, K4OptError) else f"{type(exc).__name__}: {exc}"
         raise OptimizationError(
             f"trial {number} stops the study ({_failed(study, number, error)}): {error}"
         ) from exc

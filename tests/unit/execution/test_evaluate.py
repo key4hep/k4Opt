@@ -294,13 +294,14 @@ def test_non_valid_results_are_preserved(spec: ProblemSpec, status: Any) -> None
     assert record.result.status == status and record.result.measurements == ()
 
 
-def test_evaluator_exceptions_propagate(spec: ProblemSpec) -> None:
+def test_an_exception_of_the_evaluator_is_the_cause_of_what_is_raised(spec: ProblemSpec) -> None:
     class Broken(Toy):
         def evaluate(self, request: EvaluationRequest) -> EvaluationResult:
             raise RuntimeError("bug")
 
-    with pytest.raises(RuntimeError, match="bug"):
+    with pytest.raises(EvaluationContractError, match="failed: RuntimeError: bug") as info:
         evaluate_one(spec, {CELL: 5.0}, Broken())
+    assert isinstance(info.value.__cause__, RuntimeError)
 
 
 def test_non_result_return_is_rejected(spec: ProblemSpec) -> None:

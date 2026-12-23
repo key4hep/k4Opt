@@ -334,7 +334,7 @@ def test_a_strategy_that_fails_once_it_is_told_is_not_told_again(
     with pytest.raises(OptimizationError) as info:
         optimize_problem(problem, [gated], output, trials=5, workers=3, **GRID)
     assert str(info.value).startswith(
-        "trial 0 stops the study (trial-000000 is recorded): OptimizationError: trial 0: the "
+        "trial 0 stops the study (trial-000000 is recorded): trial 0: the "
         "strategy could not take how it ended: RuntimeError: the strategy lost its answer"
     )
     assert calls.count(0) == 1  # of the others, which have no result, it is told nothing

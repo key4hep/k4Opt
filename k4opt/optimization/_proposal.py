@@ -53,6 +53,7 @@ from k4opt.optimization._scope import StudyScope
 from k4opt.optimization.errors import OptimizationError
 from k4opt.problem import CandidateError, Constraint, Domain, Objective, Parameter
 from k4opt.problem.candidate import in_domain
+from k4opt.usercode import raised
 
 if TYPE_CHECKING:
     from k4opt.optimization._results import TrialResult
@@ -223,7 +224,7 @@ def exhausted(strategy: object) -> bool:
         return bool(strategy.exhausted)  # type: ignore[attr-defined]  # it has one
     except Exception as exc:
         raise OptimizationError(
-            f"the strategy could not say whether it is exhausted: {type(exc).__name__}: {exc}"
+            f"the strategy could not say whether it is exhausted: {raised(exc, type(strategy))}"
         ) from exc
 
 

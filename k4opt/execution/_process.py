@@ -36,7 +36,8 @@ from k4opt.execution._backends import Completion, Handle, claimed
 from k4opt.execution._files import portable
 from k4opt.execution._stages import stage_logs
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspace
-from k4opt.execution._worker import LOG_NAME, Failure, RefusedError, SessionSpec
+from k4opt.execution._work import LOG_NAME
+from k4opt.execution._worker import Failure, RefusedError, SessionSpec
 from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
 from k4opt.problem.plan import Kind
 from k4opt.program import crashed
