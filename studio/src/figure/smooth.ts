@@ -18,61 +18,7 @@ export interface Side {
   isSmooth: boolean;
 }
 
-/** How much the value at each place counts at another one. */
-type Shares = [index: number, share: number][];
-
 export type Point = [across: number, up: number];
-
-/** Cells beside each other that all have a value: the first and the last of them. */
-type Run = [first: number, last: number];
-
-/** What each value of `side` counts at `place`, of those in `run` alone. */
-function sharesAt({ places, isSmooth }: Side, place: number, cell: number, run: Run): Shares {
-  const [first, last] = run;
-  if (!isSmooth || first === last) return [[cell, 1]];
-  const at = (index: number) => places[index] ?? 0;
-  /** What they count in the slope at one of them: that of the parabola through it and those beside it. */
-  const slope = (index: number, times: number): Shares => {
-    const start = Math.max(first, Math.min(index - 1, last - 2));
-    const near = [start, start + 1, start + 2].filter((each) => each <= last);
-    return near.map((one) => {
-      const others = near.filter((each) => each !== one);
-      const above = others.reduce((sum, each) => {
-        const rest = others.filter((other) => other !== each);
-        return sum + rest.reduce((all, other) => all * (at(index) - at(other)), 1);
-      }, 0);
-      return [one, (times * above) / others.reduce((all, each) => all * (at(one) - at(each)), 1)];
-    });
-  };
-  // the piece it is in, or the first or last one, half a cell beyond which the surface ends
-  let to = first + 1;
-  while (to < last && at(to) < place) to += 1;
-  const from = to - 1;
-  const wide = at(to) - at(from);
-  const t = (place - at(from)) / wide;
-  if (t < 0 || t > 1) {
-    // on along the parabola there
-    const [end, next] = t < 0 ? [from, to] : [to, from];
-    const beyond = place - at(end);
-    const step = at(next) - at(end);
-    const bend = (beyond / step) ** 2;
-    return together([[end, 1 - bend], [next, bend], ...slope(end, beyond - bend * step)]);
-  }
-  const rise = t * t * (3 - 2 * t);
-  return together([
-    [from, 1 - rise],
-    [to, rise],
-    ...slope(from, wide * t * (1 - t) ** 2),
-    ...slope(to, wide * t * t * (t - 1)),
-  ]);
-}
-
-/** `shares` with each value once, which are four at most. */
-function together(shares: Shares): Shares {
-  const all = new Map<number, number>();
-  for (const [index, share] of shares) all.set(index, (all.get(index) ?? 0) + share);
-  return [...all];
-}
 
 /** Which of `cells` is at `place`; -1 if none is. */
 export const cellAt = (cells: Side["cells"], place: number) =>
@@ -80,72 +26,165 @@ export const cellAt = (cells: Side["cells"], place: number) =>
     ([from, to], i) => place >= from && (place < to || (place === to && i === cells.length - 1)),
   );
 
-/** The cells around the one at `index` up to the next gap to each side. */
-function runOf(size: number, index: number, isKnown: (index: number) => boolean): Run {
-  let [first, last] = [index, index];
-  while (first > 0 && isKnown(first - 1)) first -= 1;
-  while (last < size - 1 && isKnown(last + 1)) last += 1;
-  return [first, last];
+/** The one at `index` and those beside it up to the next gap: three if there are as many. */
+function besides(size: number, index: number, isKnown: (index: number) => boolean): number[] {
+  const near = [index];
+  for (const way of [-1, 1])
+    for (let at = index + way; Math.abs(at - index) <= 2 && at >= 0 && at < size; at += way) {
+      if (!isKnown(at)) break;
+      near.push(at);
+    }
+  near.sort((a, b) => a - b);
+  const from = Math.max(0, Math.min(near.indexOf(index) - 1, near.length - 3));
+  return near.slice(from, from + 3);
 }
 
-/** The values at each of `acrosses` and `ups`, in the order of a surface; not a number in a gap. What is
- * on the other side of a gap counts for nothing: nobody knows how the two sides go together. */
+/** What the value at each of `near` counts in the parabola through them, as the factors of 1, d and d²
+ * at the distance d from the place `index`: a line through two, a constant of one. */
+function parabola(places: number[], index: number, near: number[]): [number, number, number][] {
+  const far = near.map((each) => (places[each] ?? 0) - (places[index] ?? 0));
+  return far.map((own, i) => {
+    const others = far.filter((_, j) => j !== i);
+    const under = others.reduce((all, other) => all * (own - other), 1);
+    const [one = 0, two = 0] = others;
+    if (others.length === 0) return [1, 0, 0];
+    if (others.length === 1) return [-one / under, 1 / under, 0];
+    return [(one * two) / under, -(one + two) / under, 1 / under];
+  });
+}
+
+const FACTORS = 9; // of 1, d and d² across times 1, d and d² up
+
+/** How the surface goes on around each of its values: the factors of a parabola across times one up,
+ * through the values beside it. What is on the other side of a gap counts for nothing: nobody knows how
+ * the two sides go together. Where a corner is missing, only how the slopes change with each other is
+ * left of the product. It is the same whichever parameter is across. */
+function shapesOf({ across, up, values }: Surface): Float64Array {
+  const [columns, rows] = [across.places.length, up.places.length];
+  const shapes = new Float64Array(FACTORS * values.length);
+  const valueAt = (column: number, row: number) => values[column * rows + row] ?? null;
+  for (let column = 0; column < columns; column += 1)
+    for (let row = 0; row < rows; row += 1) {
+      const own = valueAt(column, row);
+      if (own === null) continue;
+      const start = FACTORS * (column * rows + row);
+      shapes[start] = own;
+      const add = (i: number, j: number, much: number) => {
+        shapes[start + 3 * i + j] = (shapes[start + 3 * i + j] ?? 0) + much;
+      };
+      const [beside, above] = [
+        across.isSmooth ? besides(columns, column, (at) => valueAt(at, row) !== null) : [column],
+        up.isSmooth ? besides(rows, row, (at) => valueAt(column, at) !== null) : [row],
+      ];
+      const ways = [parabola(across.places, column, beside), parabola(up.places, row, above)];
+      const [over = [], high = []] = ways;
+      over.forEach((factors, k) => {
+        for (const i of [1, 2]) add(i, 0, (factors[i] ?? 0) * (valueAt(beside[k] ?? 0, row) ?? 0));
+      });
+      high.forEach((factors, l) => {
+        for (const j of [1, 2])
+          add(0, j, (factors[j] ?? 0) * (valueAt(column, above[l] ?? 0) ?? 0));
+      });
+      if (beside.length < 2 || above.length < 2) continue;
+      if (beside.every((x) => above.every((y) => valueAt(x, y) !== null))) {
+        over.forEach((one, k) => {
+          high.forEach((two, l) => {
+            const value = valueAt(beside[k] ?? 0, above[l] ?? 0) ?? 0;
+            for (const i of [1, 2])
+              for (const j of [1, 2]) add(i, j, (one[i] ?? 0) * (two[j] ?? 0) * value);
+          });
+        });
+        continue;
+      }
+      const twists = [column - 1, column + 1].flatMap((x) =>
+        [row - 1, row + 1].flatMap((y) => {
+          if (x < 0 || x >= columns || y < 0 || y >= rows) return [];
+          const [one, two, both] = [valueAt(x, row), valueAt(column, y), valueAt(x, y)];
+          if (one === null || two === null || both === null) return [];
+          const wide = (across.places[x] ?? 0) - (across.places[column] ?? 0);
+          return [
+            (both - one - two + own) / (wide * ((up.places[y] ?? 0) - (up.places[row] ?? 0))),
+          ];
+        }),
+      );
+      if (twists.length > 0) add(1, 1, twists.reduce((sum, each) => sum + each, 0) / twists.length);
+    }
+  return shapes;
+}
+
+const known = new WeakMap<Surface, Float64Array>(); // read at every move of the pointer
+
+/** The cell of `side` a place is in, the next one to it, and what that one counts there. */
+function nextTo({ places, cells, isSmooth }: Side, place: number) {
+  const cell = cellAt(cells, place);
+  const at = places[cell] ?? 0;
+  const next = place < at ? cell - 1 : cell + 1;
+  if (!isSmooth || cell < 0 || next < 0 || next >= places.length)
+    return { cell, next: -1, share: 0 };
+  return { cell, next, share: (place - at) / ((places[next] ?? 0) - at) };
+}
+
+/** The values at each of `acrosses` and `ups`, in the order of a surface; not a number in a gap. Between
+ * values each counts the more the nearer it is, with the shape of the surface around it: a cubic curve
+ * where there is no gap. */
 export function valuesAt(surface: Surface, acrosses: number[], ups: number[]): Float64Array {
   const { across, up, values } = surface;
-  const [columns, rows] = [across.places.length, up.places.length];
-  const isKnown = (column: number, row: number) => (values[column * rows + row] ?? null) !== null;
-  const cells = ups.map((place) => cellAt(up.cells, place));
-  const found = new Float64Array(acrosses.length * ups.length).fill(Number.NaN);
-  const line = new Float64Array(rows);
-  /** For each column, which values count at each of `ups`, up to four, and how much; and for each cell,
-   * the run across it is in. */
-  const held = new Map<number, { which: Int32Array; much: Float64Array; runs: (Run | null)[] }>();
-  const heldOf = (column: number) => {
-    const known = held.get(column);
-    if (known) return known;
-    const which = new Int32Array(4 * ups.length);
-    const much = new Float64Array(4 * ups.length).fill(Number.NaN);
-    ups.forEach((place, i) => {
-      const cell = cells[i] ?? -1;
-      if (cell < 0 || !isKnown(column, cell)) return;
-      const run = runOf(rows, cell, (row) => isKnown(column, row));
-      which.fill(cell, 4 * i, 4 * i + 4);
-      much.fill(0, 4 * i, 4 * i + 4);
-      sharesAt(up, place, cell, run).forEach(([from, share], j) => {
-        which[4 * i + j] = from;
-        much[4 * i + j] = share;
-      });
-    });
-    const runs = up.places.map((_, row) =>
-      isKnown(column, row) ? runOf(columns, column, (each) => isKnown(each, row)) : null,
-    );
-    const made = { which, much, runs };
-    held.set(column, made);
-    return made;
-  };
-  acrosses.forEach((place, i) => {
-    const column = cellAt(across.cells, place);
+  const rows = up.places.length;
+  const shapes = known.get(surface) ?? shapesOf(surface);
+  known.set(surface, shapes);
+  const all = new Float64Array(acrosses.length * ups.length).fill(Number.NaN);
+  const places = ups.map((place) => nextTo(up, place));
+  const cells = Int32Array.from(places, ({ cell }) => cell);
+  const nexts = Int32Array.from(places, ({ next }) => next);
+  const shares = Float64Array.from(places, ({ share }) => share);
+  const far = (row: number, i: number) => (ups[i] ?? 0) - (up.places[row] ?? 0);
+  const fars = Float64Array.from(cells, far); // from the place of the cell, and of the next one
+  const nextFars = Float64Array.from(nexts, far);
+  /** The parabolas up of a column, at a place across: not a number where there is no value. */
+  const cut = (into: Float64Array, column: number, place: number) => {
+    into.fill(Number.NaN);
     if (column < 0) return;
-    const { which, much, runs } = heldOf(column);
-    const same = new Map<number, Shares>(); // most rows have the same run
-    runs.forEach((run, row) => {
-      if (run === null) return;
-      const key = run[0] * columns + run[1];
-      const counted = same.get(key) ?? sharesAt(across, place, column, run);
-      same.set(key, counted);
-      let sum = 0;
-      for (const [from, share] of counted) sum += share * (values[from * rows + row] ?? 0);
-      line[row] = sum;
-    });
-    const start = i * ups.length;
-    for (let row = 0; row < ups.length; row += 1) {
-      let sum = 0;
-      for (let at = 4 * row; at < 4 * row + 4; at += 1)
-        sum += (much[at] ?? 0) * (line[which[at] ?? 0] ?? 0);
-      found[start + row] = sum; // in a gap `much` is not a number, nor is this
+    const d = place - (across.places[column] ?? 0);
+    for (let row = 0; row < rows; row += 1) {
+      if ((values[column * rows + row] ?? null) === null) continue;
+      const start = FACTORS * (column * rows + row);
+      for (let j = 0; j < 3; j += 1)
+        into[3 * row + j] =
+          (shapes[start + j] ?? 0) +
+          d * ((shapes[start + 3 + j] ?? 0) + d * (shapes[start + 6 + j] ?? 0));
+    }
+  };
+  const [own, beside] = [new Float64Array(3 * rows), new Float64Array(3 * rows)];
+  const on = (cuts: Float64Array, row: number, d: number) =>
+    row < 0
+      ? Number.NaN
+      : (cuts[3 * row] ?? 0) + d * ((cuts[3 * row + 1] ?? 0) + d * (cuts[3 * row + 2] ?? 0));
+  acrosses.forEach((place, column) => {
+    const { cell, next, share } = nextTo(across, place);
+    if (cell < 0) return;
+    cut(own, cell, place);
+    cut(beside, next, place);
+    for (let i = 0; i < ups.length; i += 1) {
+      const [row, nextRow] = [cells[i] ?? -1, nexts[i] ?? -1];
+      const here = on(own, row, fars[i] ?? 0);
+      if (Number.isNaN(here)) continue;
+      const high = shares[i] ?? 0;
+      let much = (1 - share) * (1 - high);
+      let sum = much * here;
+      const count = (value: number, counts: number) => {
+        if (Number.isNaN(value)) return false;
+        much += counts;
+        sum += counts * value;
+        return true;
+      };
+      const isBeside = count(on(beside, row, fars[i] ?? 0), share * (1 - high));
+      const isAbove = count(on(own, nextRow, nextFars[i] ?? 0), (1 - share) * high);
+      // the one across the corner only if there is a way to it
+      if (isBeside || isAbove) count(on(beside, nextRow, nextFars[i] ?? 0), share * high);
+      all[column * ups.length + i] = sum / much;
     }
   });
-  return found;
+  return all;
 }
 
 const FINE = 96; // squares across and up in which a line is straight

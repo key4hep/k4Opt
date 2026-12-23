@@ -83,6 +83,68 @@ describe("a surface", () => {
       }
   });
 
+  describe("with gaps here and there", () => {
+    const isGap = (x: number, y: number) => {
+      const [i, j] = [Math.floor(16 * x), Math.floor(16 * y)];
+      return (i === 8 && j === 8) || (7 * i + 5 * j) % 23 === 0 || (i > 11 && j < 3);
+    };
+    const wavy = (x: number, y: number) => Math.sin(6 * x + 2 * y) * Math.cos(5 * x * y);
+    const some = Array.from({ length: 97 }, (_, i) => (i + 0.37) / 97);
+
+    it("is the same whichever parameter is across", () => {
+      const one = valuesAt(surfaceOf(wavy, isGap), some, some);
+      const other = valuesAt(
+        surfaceOf(
+          (x, y) => wavy(y, x),
+          (x, y) => isGap(y, x),
+        ),
+        some,
+        some,
+      );
+      some.forEach((_, i) => {
+        some.forEach((_, j) => {
+          const [here, there] = [one[i * some.length + j] ?? 0, other[j * some.length + i] ?? 0];
+          expect(Number.isNaN(there)).toBe(Number.isNaN(here));
+          if (!Number.isNaN(here)) expect(there).toBeCloseTo(here, 12);
+        });
+      });
+    });
+
+    it("has no step from one cell to the next", () => {
+      const surface = surfaceOf(wavy, isGap);
+      let compared = 0;
+      for (let border = 1; border < 32; border += 1) {
+        const ends = [border / 32 - 1e-9, border / 32 + 1e-9]; // of the cells, and their middles
+        const [across, up] = [valuesAt(surface, ends, some), valuesAt(surface, some, ends)];
+        some.forEach((_, i) => {
+          for (const [one, two] of [
+            [across[i], across[some.length + i]],
+            [up[2 * i], up[2 * i + 1]],
+          ] as [number, number][]) {
+            if (Number.isNaN(one) || Number.isNaN(two)) continue;
+            compared += 1;
+            expect(Math.abs(one - two)).toBeLessThan(1e-6);
+          }
+        });
+      }
+      expect(compared).toBeGreaterThan(4000);
+    });
+
+    it("does not change with a parameter that does nothing", () => {
+      // a bump that a grid of 16 can just hold, around the one gap
+      const bump = (y: number) => Math.exp(-((y - 0.49) ** 2) / 0.02);
+      const isHole = (x: number, y: number) => x > 0.5 && x < 0.5625 && y > 0.5 && y < 0.5625;
+      const surface = surfaceOf((_, y) => bump(y), isHole);
+      const values = some.map((x) => at(surface, x, 0.49) ?? 0);
+      expect(Math.max(...values) - Math.min(...values)).toBeLessThan(0.06);
+      const [left = 0, right = 0] = valuesAt(surface, [0.49999, 0.50001], [0.49]);
+      expect(right).toBeCloseTo(left, 3);
+      const slope = surfaceOf((_, y) => 2 * y, isHole);
+      for (const x of some)
+        for (const y of some) if (!isHole(x, y)) expect(at(slope, x, y)).toBeCloseTo(2 * y, 9);
+    });
+  });
+
   it("keeps one value for the whole of a name", () => {
     const surface = { across: side(2), up: side(2, false), values: [0, 10, 1, 20] };
     expect(at(surface, 0.25, 0.01)).toBe(0);
