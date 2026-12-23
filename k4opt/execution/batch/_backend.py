@@ -21,7 +21,13 @@ An attempt goes through these states, from what the batch system says (:meth:`Ba
   look (unless the batch system cannot be reached then), and lost if it could not be for
   :attr:`~k4opt.execution.batch.Timing.patience`. An outage so costs one unanswered submission per
   look, never one per free slot (each as long as the batch system's calls may take) before
-  anything is looked at;
+  anything is looked at. An attempt whose job the batch system answered that it takes no more of
+  for now (:class:`~k4opt.execution.batch.SubmissionRefusedError`) stays deferred too, as long as
+  it says so, as a job waits in the queue: jobs that end make room. If it does not say that this
+  passes, and no job of the owner is under way that could make room, it stays so for
+  :attr:`~k4opt.execution.batch.Timing.patience` at most. One it never takes ends its
+  attempt (:class:`~k4opt.execution.errors.RefusedLossError`), and so does a job it queued and
+  then says it will never start;
 * a job queued or running is waited for, as long as it waits in the queue; one that runs longer
   than its task's own limit and :attr:`~k4opt.execution.batch.Timing.overrun` (hung outside its
   task), or is held, is removed and its attempt lost;
@@ -88,6 +94,7 @@ from k4opt.execution.batch import (
     JobState,
     JobTags,
     SchedulerError,
+    SubmissionRefusedError,
     Timing,
     remove_owned,
 )
@@ -111,6 +118,7 @@ from k4opt.execution.errors import (
     EnvironmentLossError,
     InfrastructureLossError,
     LostError,
+    RefusedLossError,
     ResourceLossError,
     RunError,
     UnfencedLossError,
@@ -142,6 +150,8 @@ class _Attempt:
     request: JobRequest | None = None
     # why its submission had no answer, as the batch system said it
     unanswered: str | None = None
+    # what it waits for besides its turn, as the batch system said it
+    waits: str | None = None
     # since when an outcome that is no success waits for the batch system to say how its job
     # ended (a limit it went beyond is why, if it says one)
     told: float | None = None
@@ -171,7 +181,10 @@ class BatchBackend:
         self._remove: dict[str, str] = {}
         self._sweep: set[str] = set()  # attempts whose job may appear late: removed if found
         self._swept = 0.0  # when the owner's jobs were last searched for those
-        self._unanswered: float | None = None  # when a submission last had no answer
+        # when a submission last had no answer, or was refused for now
+        self._unanswered: float | None = None
+        # since when it refuses every job, not saying that this passes, with none of them under way
+        self._refused: float | None = None
         self._polled = 0.0
         self._down: SchedulerError | None = None  # why a search failed in the look under way
         # attempts whose submission had no answer and which could not be given up in their
@@ -467,30 +480,54 @@ class BatchBackend:
         now = time.monotonic()
         handle = Handle(spec.workspace, spec.task.id, spec.attempt)
         attempt = self._attempts[handle] = _Attempt(handle, spec, root, None, now, request=request)
-        if not self._deferring(now):
-            self._submit(attempt)
+        if not self._deferring(now) and (refused := self._submit(attempt)) is not None:
+            self._ended.append(refused)
         return attempt.handle
 
     def _deferring(self, now: float) -> bool:
-        """Whether a submission had no answer less than a poll ago: the next waits for a look."""
+        """Whether a submission had no answer, or was refused for now, less than a poll ago: the
+        next waits for a look."""
         return self._unanswered is not None and now - self._unanswered < self._batch.timing.poll
 
-    def _submit(self, attempt: _Attempt) -> None:
-        """Ask the batch system for the deferred ``attempt``'s job: submitted, or uncertain."""
-        request, attempt.request = attempt.request, None
+    def _submit(self, attempt: _Attempt) -> Completion | None:
+        """Ask the batch system for the deferred ``attempt``'s job: submitted, uncertain, or
+        deferred still if it takes no more for now; the attempt's end if it never takes it."""
+        request, attempt.request = attempt.request, None  # asked for, whatever comes of it
         assert request is not None
         try:
             attempt.job = self._batch.jobs.submit(request)
+        except SubmissionRefusedError as exc:  # it answered: no job of it is there
+            attempt.request = request
+            now = time.monotonic()
+            said = f"{attempt.spec.task.id.label}: {exc}"
+            if exc.passes is False:
+                return self._lost(attempt, RefusedLossError(said))
+            if exc.passes or any(each.job is not None for each in self._attempts.values()):
+                self._refused = None
+            elif self._refused is None:
+                self._refused = now
+            elif now - self._refused >= self._batch.timing.patience:
+                said += (
+                    f", and has taken none for {self._batch.timing.patience:g} s with no other job "
+                    "of this study under way: it may never take a job like this one. Check the "
+                    "account, partition and QOS of the profile, and --runtime and --memory"
+                )
+                return self._lost(attempt, RefusedLossError(said))
+            self._unanswered = now
+            attempt.waits, attempt.unknown = str(exc), None
+            return None
         except SchedulerError as exc:
+            attempt.waits = None
             # submitted or not: looked for by its tag, never submitted again. From when it had
             # no answer: a call may take longer than the time between looks
             self._unanswered = attempt.since = time.monotonic()
             attempt.looked = 0
             attempt.unanswered = str(exc)
-            return
-        self._unanswered = None
+            return None
+        self._unanswered = self._refused = attempt.waits = None
         self._states[attempt.handle] = JobState.QUEUED  # until the batch system says otherwise
         self._rehandle(attempt)
+        return None
 
     def wait(self, timeout: float) -> list[Completion]:
         ended = self._here.wait(0) + self._ended
@@ -567,14 +604,22 @@ class BatchBackend:
         return ended + self._submit_deferred(now, asking=reachable)
 
     def _submit_deferred(self, now: float, *, asking: bool) -> list[Completion]:
-        """Submit the deferred attempts (none if not ``asking``), until one has no answer: the
-        rest wait for the next look, each for its patience at most (then lost, never
-        submitted)."""
+        """Submit the deferred attempts (none if not ``asking``), until one has no answer or is
+        refused for now: the rest wait for the next look, each for its patience at most while
+        the batch system does not answer (then lost, never submitted)."""
         ended: list[Completion] = []
+        full = False  # it answered that it takes no more for now
         for attempt in [each for each in self._attempts.values() if each.request is not None]:
             if asking:
-                self._submit(attempt)  # submitted, or uncertain: looked for from now on
-                asking = attempt.job is not None
+                refused = self._submit(attempt)
+                if refused is not None:
+                    ended.append(refused)
+                    continue
+                full = attempt.request is not None
+                asking = attempt.job is not None  # uncertain: looked for from now on
+                continue
+            if full:
+                attempt.unknown = None
                 continue
             if self._out_of_patience(attempt, now):  # never asked: nothing of it can be there
                 del self._attempts[attempt.handle]
@@ -656,6 +701,11 @@ class BatchBackend:
             self._states.pop(attempt.handle, None)
             raise _AbsentError(f"the batch system knows no job {attempt.job}")
         self._states[attempt.handle] = info.state
+        attempt.waits = (
+            f"jobs wait in the queue ({info.reason})"
+            if info.state is JobState.QUEUED and info.reason
+            else None
+        )
         if info.starts > 1 or (info.state is JobState.QUEUED and info.starts > 0):
             # started again after an eviction, or waiting to: its attempt runs as a new one,
             # never twice (the claim of the attempt forbids a second execution anyway). What one
@@ -666,12 +716,11 @@ class BatchBackend:
                 return self._taken(attempt, info, now)
             if info.exceeded is not None:  # a limit the batch system says a run went beyond
                 return self._lost(attempt, self._exceeded(attempt, info))
-            where = f" on {info.host}" if info.host else ""
             return self._lost(
                 attempt,
                 InfrastructureLossError(
-                    f"{spec.task.id.label}: its job {info.id} was evicted{where} and started "
-                    "again, or would; the task runs as a new attempt instead"
+                    f"{_job(attempt, info)} was evicted and started again, or would; the task "
+                    "runs as a new attempt instead"
                 ),
             )
         if info.state in (JobState.QUEUED, JobState.RUNNING):
@@ -687,8 +736,8 @@ class BatchBackend:
                 return self._lost(
                     attempt,
                     InfrastructureLossError(
-                        f"{spec.task.id.label}: its job {info.id} ran {timing.overrun:g} s longer "
-                        f"than its task's limit ({limit:g} s), and was removed"
+                        f"{_job(attempt, info)} ran {timing.overrun:g} s longer than its task's "
+                        f"limit ({limit:g} s), and was removed (its log: {_log(attempt)})"
                     ),
                 )
             return None
@@ -699,12 +748,8 @@ class BatchBackend:
             if info.exceeded is not None:
                 return self._lost(attempt, self._exceeded(attempt, info))
             why = info.reason or "no reason given"
-            return self._lost(
-                attempt,
-                InfrastructureLossError(
-                    f"{spec.task.id.label}: its job {info.id} was held ({why}) and removed"
-                ),
-            )
+            kind = RefusedLossError if info.refused else InfrastructureLossError
+            return self._lost(attempt, kind(f"{_job(attempt, info)} was held ({why}) and removed"))
         # ended or removed: what it left is its outcome file
         if self._has_outcome(attempt):
             return self._taken(attempt, info, now)
@@ -748,10 +793,7 @@ class BatchBackend:
         candidate, and the message says what to change: an option of the resume for the memory
         and the run time, which a resume otherwise keeps as the study was started with, whatever
         the profile says now."""
-        spec, batch = attempt.spec, self._batch
-        label = spec.task.id.label
-        where = f" on {info.host}" if info.host else ""
-        said = f"{label}: its job {info.id}{where}"
+        batch, said = self._batch, _job(attempt, info)
         if info.exceeded == "memory":
             # how much a job may use is the person's to say, for the whole study: nothing is
             # raised behind their back. What it used says how much to say
@@ -797,6 +839,11 @@ class BatchBackend:
             if state in found:
                 found[state] += 1
         return {state.value: count for state, count in found.items()}
+
+    def waits(self) -> tuple[str, ...]:
+        """What jobs wait for besides their turn, as the batch system last said it, each once."""
+        said = {attempt.waits for attempt in self._attempts.values() if attempt.waits is not None}
+        return tuple(sorted(said))
 
     def _has_outcome(self, attempt: _Attempt) -> bool:
         """Whether the outcome file of ``attempt`` is there; raises the :class:`OSError` of a
@@ -1029,31 +1076,40 @@ def _unchecked(job: str, info: JobInfo, log: Path) -> str:
     )
 
 
+def _job(attempt: _Attempt, info: JobInfo) -> str:
+    """The job of ``attempt`` as a message about it begins: its task, its id, and the machine it
+    ran on, where the batch system says it."""
+    where = f" on {info.host}" if info.host else ""
+    return f"{attempt.spec.task.id.label}: its job {info.id}{where}"
+
+
+def _log(attempt: _Attempt) -> Path:
+    """What the job of ``attempt`` wrote, if it started."""
+    spec = attempt.spec
+    return attempt.root / (spec.task.directory or "") / ATTEMPTS / f"{spec.attempt}.log"
+
+
 def _ended(attempt: _Attempt, info: JobInfo) -> LostError:
     """Why ``attempt``, whose job ended as ``info`` says, left no outcome."""
-    label, job = attempt.spec.task.id.label, attempt.job
+    job, log = _job(attempt, info), _log(attempt)
     if info.state is JobState.REMOVED:
         why = info.reason or "no reason given"
-        return InfrastructureLossError(f"{label}: its job {job} was removed ({why})")
+        see = f" (its log: {log})" if info.starts else ""
+        return InfrastructureLossError(f"{job} was removed ({why}){see}")
     code = info.exit_code
     if code in _NOT_RUN:
         return EnvironmentLossError(
-            f"{label}: its job {job} could not run k4opt where it ran (exit status {code}): a job "
-            f"runs the coordinator's Python, {sys.executable}, which must be there at that path "
-            f"(see {attempt.root / (attempt.spec.task.directory or '')}/{ATTEMPTS}/"
-            f"{attempt.spec.attempt}.log)"
+            f"{job} could not run k4opt (exit status {code}): a job runs the coordinator's "
+            f"Python, {sys.executable}, which must be there at that path (its log: {log})"
         )
     if code == LOG_UNWRITABLE:
         return InfrastructureLossError(
-            f"{label}: its job {job} could not open its log in "
-            f"{attempt.root / (attempt.spec.task.directory or '')}/{ATTEMPTS} where it ran: the "
-            "run directory was not there, or could not be written"
+            f"{job} could not open its log in {log.parent}: the run directory was not there, or "
+            "could not be written"
         )
     if code == RECIPE_FAILED:
         return EnvironmentLossError(
-            f"{label}: the batch recipe failed where its job {job} ran (see "
-            f"{attempt.root / (attempt.spec.task.directory or '')}/{ATTEMPTS}/"
-            f"{attempt.spec.attempt}.log)"
+            f"{job} could not set up the environment of the profile (its log: {log})"
         )
     how = {
         CLAIMED: "started again after an eviction, its attempt claimed already",
@@ -1063,4 +1119,4 @@ def _ended(attempt: _Attempt, info: JobInfo) -> LostError:
         UNCLAIMED: "could not claim its attempt, and ran nothing",
         SESSION_UNREAD: "could not read the session's file, and ran nothing",
     }.get(code if code is not None else -1, f"exit status {code}" if code is not None else "killed")
-    return InfrastructureLossError(f"{label}: its job {job} ended without an outcome ({how})")
+    return InfrastructureLossError(f"{job} ended without an outcome: {how} (its log: {log})")

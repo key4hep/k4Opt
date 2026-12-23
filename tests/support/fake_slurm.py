@@ -18,6 +18,7 @@ environment it was given). What they do besides is said by ``ROOT/config.json``
   a caller's timeout kills it), ``"reject"`` (``sbatch`` refuses the job), ``"ambiguous"``
   (``sbatch`` makes the job, then fails as if its answer was lost), ``"late"`` (``sbatch`` fails,
   and its job is made by a later command, ``late`` seconds on);
+* ``submit_limit``: how many jobs the user may have in the queue: ``sbatch`` refuses one more;
 * ``faults``: by task label, the faults of :class:`~tests.support.batch.FakeJobs` of each
   submission;
 * ``min_job_age``: seconds an ended job stays in the queue (``null``: always);
@@ -60,6 +61,7 @@ DEFAULTS: dict[str, Any] = {
     "cluster": "fakecluster",
     "reply_cluster": False,
     "calls": {},
+    "submit_limit": None,
     "faults": {},
     "hang": 30.0,
     "late": 0.3,
@@ -232,6 +234,15 @@ class _Command:
             return 0
         if how == "reject":
             print(refusal, file=sys.stderr)
+            return 1
+        limit = self.config["submit_limit"]
+        if limit is not None and len(self.fake.live()) >= limit:
+            print(
+                "sbatch: error: Batch job submission failed: Job violates accounting/QOS policy "
+                "(job submit limit, user's size and/or time limits)\n"
+                "sbatch: error: QOSMaxSubmitJobPerUserLimit",
+                file=sys.stderr,
+            )
             return 1
         request = {"options": options, "rest": rest, "env": self.given}
         if how == "late":

@@ -16,7 +16,8 @@ killed: none is left waiting):
 * :meth:`JobManager.submit` a job, tagged with what it runs (:class:`JobTags`): its owner (the
   study), the workspace and task of the candidate, and its attempt, so that it can be found by
   them alone. A submission that raises may have created the job all the same (an answer that
-  never came): nothing is known, and the backend finds out by the attempt's tag;
+  never came): nothing is known, and the backend finds out by the attempt's tag; unless it raises
+  :class:`SubmissionRefusedError`, by which the batch system said that it took none;
 * :meth:`JobManager.query` what became of jobs, by id: from the queue, then, for those no longer
   in it, from the history;
 * :meth:`JobManager.find` the live jobs of an owner (queued, running or held: the queue alone;
@@ -59,6 +60,17 @@ class SchedulerError(RunError):
     """The batch system could not be reached, or did not answer in time, or answered so that
     nothing is known of what was asked: whether a job was submitted, what became of one, or
     whether it was removed."""
+
+
+class SubmissionRefusedError(SchedulerError):
+    """The batch system answered a submission, and took no job: none is there. ``passes`` if it
+    may take the same job later, once others ended (a limit on how many jobs a person may have);
+    if not, it never will, as the execution profile asks for it; ``None`` if it does not say
+    which of the two."""
+
+    def __init__(self, message: str, *, passes: bool | None) -> None:
+        super().__init__(message)
+        self.passes = passes
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,11 +125,13 @@ class JobInfo:
     """A job as the batch system says it is: its ``id``, ``tags`` and ``state``, the exit status of
     an ended one (``exit_code``, ``None`` if it was killed by a signal or is not known), how many
     times it started (``starts``: more than once after an eviction), when it last started
-    (``started``, seconds since the epoch, ``None`` if never), why it is held or was removed
-    (``reason``), the machine it runs or last ran on (``host``), the memory it was given and the
-    most it used (``memory``, ``peak``, bytes), and which of its limits the batch system says it
-    exceeded, if it held or removed it for that (``exceeded``: from the batch system's own codes,
-    never guessed from how the job ended)."""
+    (``started``, seconds since the epoch, ``None`` if never), why it is held or was removed, or
+    waits for something else than its turn (``reason``), the machine it runs or last ran on
+    (``host``), the memory it was given and the most it used (``memory``, ``peak``, bytes), which
+    of its limits the batch system says it exceeded, if it held or removed it for that
+    (``exceeded``: from the batch system's own codes, never guessed from how the job ended), and
+    whether the batch system says that it will never start it as it was asked for
+    (``refused``)."""
 
     id: str
     tags: JobTags
@@ -130,6 +144,7 @@ class JobInfo:
     memory: int | None = None
     peak: int | None = None
     exceeded: Exceeded | None = None
+    refused: bool = False
 
 
 class JobManager(Protocol):

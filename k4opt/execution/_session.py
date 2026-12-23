@@ -73,7 +73,6 @@ from k4opt.execution.errors import (
     InfrastructureLossError,
     LostError,
     ProvenanceError,
-    ResourceLossError,
     RunError,
     UnfencedLossError,
     as_loss,
@@ -1255,8 +1254,6 @@ class EvaluationSession:
                 f"evaluation was lost ({first.cause}: {first}), so this one's is lost with it (the "
                 f"candidate in {run.workspace.root} was not recorded)"
             )
-            if isinstance(first, ResourceLossError):  # whether it runs again stays said
-                raise ResourceLossError(said, retry=first.retry)
             raise type(first)(said)
         if missing:
             raise ProvenanceError(

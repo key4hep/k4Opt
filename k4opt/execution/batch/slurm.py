@@ -59,6 +59,7 @@ from k4opt.execution.batch import (
     JobTags,
     Scheduler,
     SchedulerError,
+    SubmissionRefusedError,
     _relay,
     register_manager,
 )
@@ -166,6 +167,17 @@ _REFUSED = (
     "Invalid generic resource",
 )
 """What ``sbatch`` says of a job it refused, which a profile's settings decide."""
+
+_POLICY = "Job violates accounting/QOS policy"
+"""What ``sbatch`` says of a job beyond any limit of an account or a QOS: how many jobs a person
+may have in the queue, which passes, or how large one may be, which does not."""
+
+_LIMIT = re.compile(r"\b(?:QOS|Assoc)[A-Z]\w+")
+"""The limit such a job is beyond, which most versions of Slurm name on a line of its own
+(``QOSMaxSubmitJobPerUserLimit``, ``AssocGrpSubmitJobsLimit``, ``QOSMaxCpuPerJobLimit``)."""
+
+_IN_TURN = ("", "None", "(null)", "Priority", "Resources", "BeginTime", "Cleaning")
+"""Reasons of a pending job that only waits for its turn."""
 
 _UNITS = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5}
 
@@ -452,7 +464,7 @@ class SlurmJobs:
             "sbatch", [*args, f"--export={export}", str(script), *request.command]
         )
         if code != 0:
-            raise SchedulerError(_refused(err) or f"sbatch failed: {_last(err, code)}")
+            raise _refusal(err) or SchedulerError(f"sbatch failed: {_last(err, code)}")
         match = re.fullmatch(
             r"([0-9]+)(?:;(\S+))?", out.strip().splitlines()[-1] if out.strip() else ""
         )
@@ -1045,6 +1057,8 @@ class SlurmJobs:
                 starts = 2
             if state is not JobState.RUNNING:
                 started = None
+            if state is JobState.QUEUED and row.reason not in _IN_TURN:
+                reason = row.reason.partition(",")[0]  # without the nodes it may go on to list
         elif word in _STILL:
             state, starts = JobState.RUNNING, 1
             self._ran.add(row.id)
@@ -1082,6 +1096,7 @@ class SlurmJobs:
             memory=row.memory,
             peak=row.peak,
             exceeded=exceeded,
+            refused=word == "PENDING" and row.reason in NEVER_STARTS,
         )
 
     def _command(self, program: str) -> str:
@@ -1244,16 +1259,30 @@ def _last(err: str, code: int) -> str:
     return lines[-1] if lines else f"exit status {code}"
 
 
-def _refused(err: str) -> str | None:
-    """What a refusal ``sbatch`` said means, if it said one a profile decides."""
-    for line in err.splitlines():
-        for known in _REFUSED:
-            if known.lower() in line.lower():
-                return (
-                    f"Slurm refused the job ({line.strip()}): check the slurm: settings of the "
-                    "profile (account, partition, qos, constraint) and --runtime and --memory"
-                )
-    return None
+def _refusal(err: str) -> SubmissionRefusedError | None:
+    """What ``err``, the errors of ``sbatch``, says of a job Slurm did not take; ``None`` if it does
+    not say that it refused it: its job may be there all the same. A limit on how many jobs
+    there may be passes; whether one Slurm does not name does (an old version says one text for
+    every limit) is not known; any other holds for every job asked for like this one."""
+    lines = [line.strip() for line in err.splitlines()]
+    said = next(
+        (line for line in lines if any(known.lower() in line.lower() for known in _REFUSED)), None
+    )
+    if said is None:
+        return None
+    named = _LIMIT.search(err)
+    if _POLICY.lower() in said.lower() and (named is None or "SubmitJob" in named.group()):
+        why = named.group() if named is not None else said
+        return SubmissionRefusedError(
+            f"Slurm takes no more jobs of yours for now ({why})",
+            passes=None if named is None else True,
+        )
+    why = f"{said}, {named.group()}" if named is not None else said
+    return SubmissionRefusedError(
+        f"Slurm refused the job ({why}): check the slurm: settings of the profile (account, "
+        "partition, qos, constraint) and --runtime and --memory",
+        passes=False,
+    )
 
 
 # --- as an execution profile configures it (k4opt.execution.profiles)

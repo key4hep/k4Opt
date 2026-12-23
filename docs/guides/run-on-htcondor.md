@@ -195,7 +195,7 @@ Every key can be left out, and all are listed in the
 
 A job that is lost to the batch system (evicted, held, removed, a machine that failed) is run
 again, up to `retries` times, and says nothing about the candidate. The record of a trial lists
-every job that was lost for it.
+every job that was lost for it, with the machine it ran on and its log.
 
 | Message | What to do |
 | --- | --- |

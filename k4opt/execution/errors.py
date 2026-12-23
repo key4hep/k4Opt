@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from k4opt.errors import K4OptError
 from k4opt.evaluation.errors import ReaderUnavailable
 from k4opt.geometry.errors import GeometryIOError
@@ -30,10 +32,13 @@ class LostError(RunError):
     that ran it, not the candidate, stopped it. It is never a result: the coordinator runs the
     task again as a new attempt, as often as its backend allows, and an optimizer evaluates the
     candidate again; nothing is recorded for the attempt that was lost. ``cause`` says which
-    kind of loss it is, its type rebuilding it from its message alone wherever it is read
-    (whether a :class:`ResourceLossError` runs again is said where it happened alone)."""
+    kind of loss it is, its type rebuilding it from its message alone wherever it is read. One
+    that is ``final`` would happen to every new attempt: the task is not run again, and whoever
+    evaluates candidates stops until a person changed something (an optimizer stops its study,
+    the trial still to be evaluated)."""
 
     cause = "unexplained"
+    final: ClassVar[bool] = False
 
 
 class InfrastructureLossError(LostError):
@@ -48,16 +53,20 @@ class ResourceLossError(InfrastructureLossError):
     """The batch system ended the attempt's job because it went beyond a limit of the batch
     system's own (its memory, its scratch disk, its run time), as the batch system said, never as
     guessed from how the job ended. It says nothing about the candidate: a limit the execution
-    profile sets is no part of what is evaluated. ``retry`` says whether another attempt can be
-    expected to fit (its job asks for more): if not, the same would happen to every attempt, and
-    whoever evaluates candidates stops until a person changed the profile (an optimizer stops its
-    study, the trial still to be evaluated). Read back from an outcome file, it does not retry."""
+    profile sets is no part of what is evaluated. It is final: the job of every new attempt
+    would ask for no more."""
 
     cause = "resources"
+    final = True
 
-    def __init__(self, message: str, *, retry: bool = False) -> None:
-        super().__init__(message)
-        self.retry = retry
+
+class RefusedLossError(InfrastructureLossError):
+    """The batch system does not take the attempt's job as it is asked for, or says it will never
+    start it: an account, a partition or a limit of the site, which the execution profile decides.
+    It is final: the job of every new attempt would be refused too."""
+
+    cause = "refused"
+    final = True
 
 
 class UnexplainedLossError(LostError):
@@ -84,6 +93,8 @@ class UnfencedLossError(InfrastructureLossError):
     write where nothing can be written: its candidate stops, without a record, and whoever
     evaluates candidates stops asking for more until a person looked (an optimizer stops its
     study, the trial still to be evaluated)."""
+
+    final = True
 
 
 def as_loss(error: Exception, where: str) -> Exception:

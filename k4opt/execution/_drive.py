@@ -86,7 +86,7 @@ from k4opt.execution.errors import (
 )
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
-from k4opt.problem.plan import Judging, Kind, Task, TaskId, represents_candidate
+from k4opt.problem.plan import ATTEMPTS, Judging, Kind, Task, TaskId, represents_candidate
 from k4opt.problem.statistics import Statistics
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.signature import SIGNATURE
@@ -196,13 +196,15 @@ class Activity:
     ``candidates`` under way, and the ``busy`` of the ``capacity`` job slots their running tasks
     hold (a simulation on several threads holds as many). On a batch system, ``jobs`` says how
     many of its jobs are ``queued``, ``running`` and ``held``, as the batch system last said
-    (``None`` where tasks run on this machine)."""
+    (``None`` where tasks run on this machine), and ``waits`` why jobs wait for something else
+    than their turn, each reason once."""
 
     candidates: int
     busy: int
     capacity: int
     jobs: Mapping[str, int] | None = None
     stages: tuple[StageCount, ...] = ()
+    waits: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +337,7 @@ def _drive(
         jobs = None if counts is None else FrozenMap(counts())
         states = getattr(backend, "states", None)  # by handle, where a batch system says
         state = {} if states is None else states()
+        reasons = getattr(backend, "waits", None)
         running: dict[str, int] = {}
         queued: dict[str, int] = {}
         for run in runs.values():
@@ -346,7 +349,8 @@ def _drive(
             StageCount(name, done.get(name, 0), count, running.get(name, 0), queued.get(name, 0))
             for name, count in total.items()
         )
-        now = Activity(len(runs), scheduler.busy, scheduler.capacity, jobs, stages)
+        why = () if reasons is None else reasons()
+        now = Activity(len(runs), scheduler.busy, scheduler.capacity, jobs, stages, why)
         if activity is not None and now != told:
             told = now
             activity(now)
@@ -637,23 +641,17 @@ def _retried(
     """``None`` if ``task`` of ``run``, whose attempt was ``lost``, runs again as a new attempt,
     as often as ``backend`` allows (the lost one kept in ``run.lost``, which its record names);
     otherwise the loss that stops its candidate, which says how many attempts were lost. Not
-    ``again``: a new attempt would be lost the same way (a worker of this machine refused the
-    session: so would the next; a job went beyond a limit of its batch system, and the next would
-    ask for no more, :class:`~k4opt.execution.errors.ResourceLossError`), and the candidate stops
-    now, however many retries remain."""
-    if isinstance(lost, ResourceLossError) and not lost.retry:
-        again = False
+    ``again``, or of a loss that is final (:class:`~k4opt.execution.errors.LostError`): a new
+    attempt would be lost the same way (a worker of this machine refused the session: so would
+    the next), and the candidate stops now, however many retries remain."""
     spec = run.specs[task]
     tried = run.lost.setdefault(task, [])
-    if again and len(tried) < backend.retries:
+    if again and not lost.final and len(tried) < backend.retries:
         tried.append({"attempt": spec.attempt, "cause": lost.cause, "message": str(lost)})
         return None
     if not tried:
         return lost
-    said = f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)"
-    if isinstance(lost, ResourceLossError):  # whether another attempt may fit stays said
-        return ResourceLossError(said, retry=lost.retry)
-    return type(lost)(said)
+    return type(lost)(f"{lost} (attempt {len(tried) + 1}; the {len(tried)} before it lost too)")
 
 
 def _refusal_lost[T](ended: T) -> T | EnvironmentLossError:
@@ -705,7 +703,7 @@ def _over(lost: ResourceLossError, taken: TaskOutcome | Exception) -> TaskOutcom
         said = str(taken)
     else:
         return taken
-    over = ResourceLossError(f"{lost} (the task ended with: {said})", retry=lost.retry)
+    over = ResourceLossError(f"{lost} (the task ended with: {said})")
     over.__cause__ = taken if isinstance(taken, Exception) else None
     return over
 
@@ -858,17 +856,20 @@ def _taken(
             f"found in {root / directory}"
         )
         return unseen, Observations()
-    if isinstance(taken, UnfencedLossError):
-        # what its job could not write where it ran, said in the outcome it wrote there: the
-        # run directory can be written, and another attempt may run where it can be
-        cause = taken.__cause__
-        taken = InfrastructureLossError(str(taken))
-        taken.__cause__ = cause
     if isinstance(taken, TaskOutcome) and (unresolved := _unresolved(taken, spec, root)):
         return unresolved, Observations()
-    run.ran[task.id] = _where(held)
+    where = run.ran[task.id] = _where(held)
     if isinstance(taken, TaskOutcome):
         run.outcomes[task.id] = sha256
+    elif isinstance(taken, LostError):
+        # an UnfencedLossError is what its job could not write where it ran, said in the outcome
+        # it wrote there: the run directory can be written, and another attempt may run where it
+        # can be
+        kind = InfrastructureLossError if isinstance(taken, UnfencedLossError) else type(taken)
+        log = root / directory / ATTEMPTS / f"{spec.attempt}.log"
+        located = kind(f"{taken} (on {where['host']}, its log: {log})" if where else str(taken))
+        located.__cause__ = taken.__cause__
+        return located, seen
     return taken, seen
 
 

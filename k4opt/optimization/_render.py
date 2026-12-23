@@ -152,6 +152,7 @@ class Progress:
         self.busy, self.capacity = 0, 1  # slots
         self.jobs: Mapping[str, int] | None = None  # a batch system's jobs, by state
         self.stages: tuple[StageCount, ...] = ()  # how far each kind of task got
+        self._waits: set[str] = set()  # what jobs were said to wait for
         self._drawn = 0  # lines the bar takes now
         self._style = Style(color)
         self._lock = threading.Lock()
@@ -209,6 +210,10 @@ class Progress:
             self.stages = activity.stages
             if activity.stages:  # the work began: what was waited for is done
                 self._step_done(True)
+            said, self._waits = self._waits, self._waits | set(activity.waits)
+        for reason in activity.waits:  # each said once: the bar counts what is queued
+            if reason not in said:
+                self.warning(reason)
 
     def warning(self, message: str) -> None:
         with self._lock:
