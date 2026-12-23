@@ -86,17 +86,18 @@ def _edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
 PROBLEM_CHANGES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "range": (
         lambda d: d["parameters"][RADIUS].update(range=[100.0, 500.0]),
-        "the study's search domains changed",
+        r"the study's search domains changed \(parameters\.[^:]*range: \[[^]]*\] before, "
+        r"\[100\.0, 500\.0\] now\).*--reuse",
     ),
     "direction": (
         lambda d: d["objectives"][0].update(direction="maximize"),
-        "the study's objectives changed",
+        r"objectives changed \(objectives\[0\]\.direction: 'minimize' before, 'maximize' now\)",
     ),
     "limit": (
         lambda d: d.update(
             constraints=[{"stage": "analysis", "metric": "a", "max": 9, "unit": "mm"}]
         ),
-        "the study's constraints changed",
+        r"the study's constraints changed \(constraints: .* before, .* now\)",
     ),
     "settings": (
         lambda d: d["evaluators"][0].update(settings={"invalid_below": 1}),
@@ -840,7 +841,7 @@ def test_resume_needs_a_study_and_a_study_needs_resume(
     ):
         run(problem, output, 1, resume=True)
     run(problem, output, 1, seed=1)
-    with pytest.raises(OptimizationError, match="is in use; resume the study in it with --resume"):
+    with pytest.raises(OptimizationError, match="holds a study; go on with it with --resume"):
         run(problem, output, 1, seed=1)
 
 

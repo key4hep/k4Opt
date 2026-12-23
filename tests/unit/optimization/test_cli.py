@@ -213,7 +213,7 @@ def test_a_study_without_a_budget_needs_one_on_the_command_line(
     # a problem is no study to optimize: it has no search domains or objectives
     problem = write_problem().with_name("problem.problem.yaml")
     code, out, err = optimize(problem, "--trials", "1", "--output", str(tmp_path / "s"))
-    assert (code, out) == (1, "") and "is not a k4opt study schema" in err
+    assert (code, out) == (1, "") and "this is a problem, not a study" in err
 
 
 def _python(code: str) -> subprocess.CompletedProcess[str]:

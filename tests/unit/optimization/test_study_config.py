@@ -418,6 +418,10 @@ REFUSED: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
     "another schema": (lambda d: d.update(schema_version="k4opt.study/v9"), "unsupported version"),
     "a problem's schema": (
         lambda d: d.update(schema_version="k4opt.problem/v1alpha1"),
+        "this is a problem, not a study",
+    ),
+    "no k4opt schema": (
+        lambda d: d.update(schema_version="v1alpha1"),
         "is not a k4opt study schema",
     ),
     "a problem going up": (lambda d: d.update(problem="../problem.yaml"), "must not go up"),

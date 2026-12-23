@@ -159,8 +159,9 @@ def _resimulated(study: StudySpec, called: Names) -> list[str]:
         }
         if reach:
             found = _listed(called.parameter(name) for name in own if name in reach)
+            verb = "reaches" if len(reach) == 1 else "reach"
             warnings.append(
-                f"{found} of an inner level reach the simulation: each of its trials simulates "
+                f"{found} of an inner level {verb} the simulation: each of its trials simulates "
                 "anew instead of sharing one"
             )
     return warnings

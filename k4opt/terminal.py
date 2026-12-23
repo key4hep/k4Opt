@@ -57,6 +57,11 @@ def size(count: int) -> str:
     return f"{count} B" if unit == "B" else f"{value:.3g} {unit}"
 
 
+def shorten(text: str, width: int) -> str:
+    """``text``, cut to ``width`` characters with an ellipsis if it is longer."""
+    return text if len(text) <= width else f"{text[: width - 1]}…"
+
+
 def printable(text: object) -> str:
     """``text`` with its control characters escaped (``\\x1b``, ``\\n``)."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in str(text))

@@ -19,7 +19,7 @@ def test_a_directory_in_use_is_refused_and_left_as_it_is(
 ) -> None:
     (tmp_path / "used").mkdir()
     (tmp_path / "used" / "notes.txt").write_text("mine")
-    with pytest.raises(OptimizationError, match="is in use; resume the study in it"):
+    with pytest.raises(OptimizationError, match="is in use, and holds no study"):
         optimize_problem(
             write_problem(), [trade_off()], tmp_path / "used", trials=1, strategy="grid", grid=GRID
         )
@@ -28,7 +28,7 @@ def test_a_directory_in_use_is_refused_and_left_as_it_is(
 
 def test_a_dangling_symlink_is_refused(tmp_path: Path, write_problem: Callable[..., Path]) -> None:
     (tmp_path / "s").symlink_to(tmp_path / "gone")
-    with pytest.raises(OptimizationError, match="is in use; resume the study in it"):
+    with pytest.raises(OptimizationError, match="is in use, and holds no study"):
         optimize_problem(
             write_problem(), [trade_off()], tmp_path / "s", trials=1, strategy="grid", grid=GRID
         )

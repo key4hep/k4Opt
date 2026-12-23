@@ -27,7 +27,7 @@ from k4opt.optimization import (
     study_map,
 )
 from k4opt.optimization._export import columns, export, to_csv
-from k4opt.optimization._show import LABEL, render_results, render_trial
+from k4opt.optimization._show import render_results, render_trial
 from k4opt.optimization._study import portable
 from k4opt.record import Assessment, ObjectiveValue
 from tests.support import simulation
@@ -380,7 +380,7 @@ def test_the_exports_and_the_trial_view_list_what_the_diagnostics_left_out(
         if trial.diagnostics:
             (entry,) = trial.diagnostics
             assert entry.label == "check" and entry.status == "failed"
-            assert shown == [f"{'diagnostics:':{LABEL}}check failed: {entry.message}"]
+            assert shown == [f"diagnostics: check failed: {entry.message}"]
         else:
             assert shown == []
     assert {row["diagnostics"] for row in rows} == {"0", "1"}  # both ways, to mean much

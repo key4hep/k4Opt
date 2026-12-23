@@ -103,8 +103,9 @@ def render_preview(preview: Preview, out: TextIO) -> None:
                 lines.append(f"  {sample}/{name}: {', '.join(made)}")
     lines += [
         "",
-        "Configuration validated: the candidate's values, the options of every stage it runs, and "
-        "every evaluator's settings and check().",
+        "Configuration validated: the candidate's values, the arguments of every stage it runs, "
+        "and every evaluator's settings and check(). ddsim checks the names and values of its own "
+        "options when it starts.",
         "No simulation executed; no evaluation output created.",
     ]
     print("\n".join(lines), file=out)
@@ -144,7 +145,7 @@ def render_outcome(outcome: RunOutcome, out: TextIO) -> None:
             reads = "; ".join(f"{role} {', '.join(items)}" for role, items in roles.items())
             print(f"roles:       {reads}", file=out)
         for m in result.measurements:
-            error = "" if m.uncertainty is None else f" +- {m.uncertainty:.6g}"
+            error = "" if m.uncertainty is None else f" ± {m.uncertainty:.6g}"
             unit = f" [{m.unit}]" if m.unit else ""
             print(f"metric:      {m.stage}/{m.metric} = {m.value:.6g}{error}{unit}", file=out)
     for sample, (read, requested) in outcome.events.items():

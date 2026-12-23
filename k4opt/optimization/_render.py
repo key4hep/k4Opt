@@ -10,6 +10,7 @@ escaped, so that it cannot move the cursor or break a line of the log.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import Counter
@@ -22,7 +23,7 @@ from k4opt.optimization._results import OUTCOMES, StudyResults, TrialResult
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
 from k4opt.record import SUMMARY_NAME
-from k4opt.terminal import Style, printable, step_done, width
+from k4opt.terminal import Style, printable, shorten, step_done, width
 
 BAR_WIDTH = 40
 MIN_BAR_WIDTH = 20
@@ -43,10 +44,23 @@ def _value(value: Any) -> str:
     return f"{value:.6g}" if isinstance(value, float) else printable(value)
 
 
+_TELLING = re.compile(r"\b\w*(?:error|exception|fatal)\b", re.IGNORECASE)
+
+
+def gist(message: str) -> str:
+    """A ``message`` of several lines (what went wrong, then the end of a program's log) in one:
+    its first line, and the last of the others that names an error, or the last."""
+    first, *rest = [line.strip() for line in message.splitlines() if line.strip()] or [""]
+    if rest:
+        telling = [line for line in rest if _TELLING.search(line)] or rest
+        first = f"{first} {shorten(telling[-1], 200)}"
+    return printable(first)
+
+
 def trial_line(trial: TrialResult, *, color: bool = False) -> str:
     """One line for a trial: its status, and its candidate and objectives or what went wrong."""
     style = Style(color)
-    head = f"trial {trial.number}:".ljust(11) + _paint(style, trial.status, trial.status.ljust(9))
+    head = f"trial {trial.number}:".ljust(11) + _paint(style, trial.status, f"{trial.status:<8} ")
     if trial.objectives is not None:
         outcome = trial.outcome
         candidate = "  ".join(
@@ -61,7 +75,7 @@ def trial_line(trial: TrialResult, *, color: bool = False) -> str:
     else:
         name = trial_directory(trial.number)
         where = f"{name}/{SUMMARY_NAME}" if trial.record else name
-        line = f"{head}{printable(trial.message or '')}  {style.dim(printable(where))}"
+        line = f"{head}{gist(trial.message or '')}  {style.dim(printable(where))}"
     if diagnostics := len(trial.diagnostics):
         noun = "diagnostic" if diagnostics == 1 else "diagnostics"
         line = f"{line}  {style.dim(f'({diagnostics} {noun} did not succeed)')}"

@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import os
+import select
 import sys
 from collections.abc import Sequence
 from typing import TextIO
@@ -91,10 +93,35 @@ def main(
     if shadowed is not None:
         Steps(err).warn(shadowed)
     try:
-        return int(args.func(args, out, err))
+        code = int(args.func(args, out, err))
+        out.flush()  # now, not as Python exits, where nothing could be said of it
+        return code
     except K4OptError as exc:
         print(error_text(str(exc), err), file=err)
         return 1
+    except BrokenPipeError:
+        if not _unread(out):
+            raise
+        return 1
+
+
+def _unread(stream: TextIO) -> bool:
+    """Whether what reads ``stream`` ended (``k4opt ... | head``), as the system says of the pipe:
+    the output that failed may be gone from Python's buffers, so that writing again would say
+    nothing. If so, what Python still writes to it as it exits goes nowhere."""
+    try:
+        pipe = stream.fileno()
+        ask = select.poll()
+        ask.register(pipe, select.POLLOUT)
+        ended = any(said & (select.POLLERR | select.POLLHUP) for _, said in ask.poll(0))
+    except (OSError, ValueError):  # no file at all
+        return False
+    if ended:
+        with contextlib.suppress(OSError):
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(nowhere, pipe)
+            os.close(nowhere)
+    return ended
 
 
 if __name__ == "__main__":  # pragma: no cover

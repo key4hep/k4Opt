@@ -14,7 +14,7 @@ from k4opt.cli import main
 from k4opt.execution import Activity
 from k4opt.frozen import FrozenMap, freeze
 from k4opt.optimization import StudyResults, TrialResult
-from k4opt.optimization._render import BAR_WIDTH, Progress, trial_line
+from k4opt.optimization._render import BAR_WIDTH, Progress, gist, trial_line
 from k4opt.optimization._show import _summary, render_results, render_trial
 from k4opt.problem.plan import Kind, TaskId
 from k4opt.record import Assessment, Limit, ObjectiveValue, RecordedTask
@@ -365,6 +365,27 @@ def test_on_a_terminal_the_command_draws_the_bar_and_colors_the_output(
     assert len(after_outline(text.splitlines())) == 5  # two trials, then the study in three
 
 
+@pytest.mark.parametrize(
+    ("message", "line"),
+    [
+        ("stopped", "stopped"),
+        ("", ""),
+        # what went wrong, then the end of a log: the line of it that names the error
+        (
+            "ddsim exited with status 1 (logs in a/b):\n"
+            "Info: reading\nError in <TGeoBBox>: Invalid dimensions dX=-0.31\nCompact INFO +++ x\n",
+            "ddsim exited with status 1 (logs in a/b): "
+            "Error in <TGeoBBox>: Invalid dimensions dX=-0.31",
+        ),
+        ("k4run failed:\n  File x\nKeyError: 'a'\n\n", "k4run failed: KeyError: 'a'"),
+        ("it failed:\none\ntwo\n", "it failed: two"),
+        ("it failed:\nerror " + "x" * 400, "it failed: error " + "x" * 193 + "…"),
+    ],
+)
+def test_a_message_of_several_lines_is_one_line_with_its_error(message: str, line: str) -> None:
+    assert gist(message) == line
+
+
 def test_a_running_study_cannot_send_the_terminal_a_control_sequence() -> None:
     esc = "\x1b[2J\nfake"  # clears the screen and starts a line, were it printed as it is
     out, err = io.StringIO(), io.StringIO()
@@ -378,7 +399,8 @@ def test_a_running_study_cannot_send_the_terminal_a_control_sequence() -> None:
         shown.warning(f"trial 1: careful{esc}")
     lines = out.getvalue().splitlines()
     assert "\x1b" not in out.getvalue() + err.getvalue() and len(lines) == 3
-    assert "".join(lines).count("\\x1b[2J\\nfake") == 5
+    assert "".join(lines).count("\\x1b[2J\\nfake") == 3
+    assert "".join(lines).count("\\x1b[2J fake") == 2  # a message of several lines, in one
     assert err.getvalue() == "k4opt: warning: trial 1: careful\\x1b[2J\\nfake\n"
 
 
