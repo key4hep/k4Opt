@@ -10,8 +10,10 @@ cd k4OptHub
 source setup.sh
 ```
 
-`setup.sh` sets up the Key4hep stack and the k4opt version the studies were validated with, both
-pinned in the repository. Source it in every new shell. That k4opt version is shown at the bottom
+`setup.sh` sets up Key4hep's current nightly build and the k4opt version the studies were validated
+with. Source it in every new shell. The k4opt version is pinned in the repository. The Key4hep build
+is not: a nightly is replaced after a week, so the repository's tests run the studies on the current
+one every night, and each run records the build it ran on. The k4opt version is shown at the bottom
 of [Explore](explore/index.md); it may be older than the one the rest of this documentation
 describes.
 

@@ -94,7 +94,7 @@ of a level below has an `id` of its own.
 | --- | --- |
 | `k4opt.problem.read_problem(path)` | Read a problem without the Key4hep stack. |
 | `k4opt.problem.load_problem(path)` | Read a problem and resolve its geometry targets against `$K4GEO`. |
-| `k4opt.record.CheckedRecord.from_summary(path)` | Read one `summary.json`, checked. |
+| `k4opt.record.CheckedRecord.from_summary(problem, summary)` | Read the content of one `summary.json`, checked against its problem ([example](outputs.md#summaryjson)). |
 | `k4opt.publication.open_publication(dir_or_url)` | Read a publication: its catalog and studies. |
 | `k4opt.publication.rerun_steps(sheet)`, `rerun_missing(sheet)` | What a rerun of a published study takes, and what of it is not published. |
 | `k4opt.evaluation.load_evaluator("FILE.py:Class")` | Load an evaluator class. |

@@ -67,7 +67,7 @@ k4opt problem [-h] ACTION ...
 
 ### `k4opt problem resolve`
 
-Print the problem composed of its files (!include, !join) and completed as k4opt reads it: every sample with each of its stages in full, every objective with the evaluation it is measured by. Its paths are still relative to the problem's workspace root: it is the configuration resolved, not a bundle of the data and code it names. Reads the problem alone: it does not check the geometry, and needs no Key4hep.
+Print the problem composed of its files (!include, !join) and completed as k4opt reads it: every sample with each of its stages in full. Its paths are still relative to the problem's workspace root: it is the configuration resolved, not a bundle of the data and code it names. Reads the problem alone: it does not check the geometry, and needs no Key4hep.
 
 ```text
 k4opt problem resolve [-h] problem

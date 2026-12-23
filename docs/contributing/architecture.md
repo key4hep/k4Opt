@@ -14,6 +14,7 @@ geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, pr
 | Component | Responsibility |
 | --- | --- |
 | `init` | Write a new workspace with one small study (`k4opt init`). |
+| `auth` | Keep a Kerberos ticket valid while a study runs (`k4opt auth`). |
 | `geometry` | Find the addressable values of a DD4hep compact geometry and write a candidate's copy. |
 | `ddsim`, `k4run` | Run one simulation or reconstruction, with protected options and logs. |
 | `software` | Identify the software a stage runs on, and observe the files it reads. |
@@ -25,8 +26,9 @@ geometry, ddsim, k4run, software, evaluation      the tools: geometry copies, pr
 | `publication` | Portable snapshots of studies, and reading them back. |
 | `visualization` | Plotly figures of studies. |
 
-Shared modules at the top level (`errors`, `yamlio`, `xmlio`, `jsonio`, `hashing`, `revision`,
-`program`, `terminal`) serve all components. A component uses another only through its public API
+Shared modules at the top level (`errors`, `fields`, `frozen`, `yamlio`, `xmlio`, `jsonio`,
+`hashing`, `revision`, `workspace`, `usercode`, `credentials`, `program`, `terminal`) serve all
+components. A component uses another only through its public API
 or its non-underscore modules. [k4Opt Studio](studio.md) (`studio/`) is not a component:
 it shows what they export.
 
@@ -75,9 +77,10 @@ see `k4opt/execution/_drive.py` and `k4opt/optimization/_tree.py`.
 
 **One scheduler, any batch system.** k4opt decides what runs when. A batch system is a
 `JobManager` with four bounded calls (submit, query, find by tag, remove,
-`k4opt/execution/batch.py`); `BatchBackend` (`_batch.py`) does the rest: intent kept before
+`k4opt/execution/batch/__init__.py`); `BatchBackend` (`batch/_backend.py`) does the rest: intent kept before
 submission, ambiguous submissions found by their attempt's tag and never resubmitted, submissions
-the batch system refuses for now asked again as jobs end, stray jobs removed under the study's lock. Jobs run in an environment made from a recipe and checked against
+the batch system refuses for now asked again as jobs end, stray jobs removed under the study's
+lock. Jobs run in an environment made from a recipe and checked against
 the study's software, with no value of the coordinator's environment sent (`k4opt/software/recipe.py`).
 The fake batch system in `tests/support/batch.py` runs the real jobs with injected faults.
 

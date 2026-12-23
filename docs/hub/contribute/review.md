@@ -13,8 +13,8 @@ Results are added to the README when the scan has run.
 
 ## Keeping studies runnable
 
-The repository pins the Key4hep stack and the k4opt version its studies are validated with
-(`setup.sh` and `requirements.txt`). When either pin moves, CI checks every problem and study
-against the new versions, and the commands of the k4OptHub pages of this documentation against
-the new k4opt; a study that no longer runs, or whose geometry changed, is updated or marked in
-its README. Results of a different geometry version are a separate study.
+The repository pins the k4opt version its studies are validated with (`requirements.txt`) and runs
+them on Key4hep's current nightly build, which changes every night. When the pin moves, and every
+night, CI checks every problem and study against the new versions, and the commands of the k4OptHub
+pages of this documentation against the pinned k4opt; a study that no longer runs, or whose
+geometry changed, is updated or marked in its README. Results of a different geometry version are a separate study.
