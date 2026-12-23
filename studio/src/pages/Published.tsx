@@ -27,11 +27,13 @@ interface About extends Snapshot {
   effects: string | null;
 }
 
-/** `averages` of the study shown, asked for once they are wanted. */
+/** `averages` of the study shown, asked for once they are wanted, and checked with the checksum `sha256` of
+ * the catalog's; of others only the digits that name them are known. */
 function useAverages(
   shown: Opened<About> | null,
   isWanted: boolean,
   newer: string | null,
+  sha256: string | null,
 ): Averages {
   const [held, setHeld] = useState<{ of: string; averages: Averages } | null>(null);
   const { about, levels } = shown ?? {};
@@ -44,7 +46,7 @@ function useAverages(
     const put = (averages: Averages) => {
       if (!request.signal.aborted) setHeld({ of: name, averages });
     };
-    fetchEffects(about, about.effects, levels, request.signal).then(
+    fetchEffects(about, sha256 ?? about.effects, levels, request.signal).then(
       (effects) => put({ state: "there", effects, newer: null }),
       (error) => put(refused(error)),
     );
@@ -100,6 +102,7 @@ export function Published() {
         effects: entry.effects?.slice(0, 16) ?? null,
       };
       const view = now()?.view ?? "study";
+      setAsked(null); // that was for the link followed before
       const went = await open((signal) => fetchStudy(about, entry.sha256, signal), about, {
         inner: null,
         trial: null,
@@ -230,7 +233,13 @@ export function Published() {
     shown === null || newest === null || newest === shown.about.effects
       ? null
       : linkTo({ ...shown.about, inner: null, trial: null, effects: newest, view: "results" });
-  const averages = useAverages(shown, shown !== null && shown.opening === wantedFor, newer);
+  const isCatalogs = isLatest && newest !== null && newest === shown?.about.effects;
+  const averages = useAverages(
+    shown,
+    shown !== null && shown.opening === wantedFor,
+    newer,
+    isCatalogs ? (current?.effects ?? null) : null,
+  );
   return (
     <Page
       theme={theme}

@@ -173,8 +173,8 @@ def with_effects(text: str, effects: Mapping[str, object]) -> str:
 
 
 def check_output(results: StudyResults, output: str | os.PathLike[str]) -> Path:
-    """The path of the new file ``output``; :class:`OptimizationError` for one that exists or is in
-    the study directory, which reading leaves as it is."""
+    """The path of the new file ``output``; :class:`OptimizationError` for one that exists, is in no
+    directory there is, or is in the study directory, which reading leaves as it is."""
     path = Path(os.path.abspath(Path(output).expanduser()))
     study = results.directory
     if study is not None and Path(os.path.realpath(path)).is_relative_to(os.path.realpath(study)):
@@ -184,6 +184,8 @@ def check_output(results: StudyResults, output: str | os.PathLike[str]) -> Path:
         )
     if os.path.lexists(path):
         raise OptimizationError(f"{path} already exists; choose a new --output")
+    if not path.parent.is_dir():
+        raise OptimizationError(f"there is no directory {path.parent}; make it first")
     return path
 
 

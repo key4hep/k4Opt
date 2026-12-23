@@ -380,6 +380,15 @@ test.describe("published averages", () => {
     );
   });
 
+  test("are checked with the whole checksum of the catalog", async ({ page }) => {
+    const { link, entry, files } = published(made(null), "made-up", averages(id));
+    const { sha256 } = entry.effects;
+    entry.effects.sha256 = `${sha256.slice(0, 16)}${"0".repeat(48)}`; // the name fits, the rest not
+    await serve(page, { "catalog.json": catalogOf([entry]), ...files });
+    await page.goto(link);
+    await expect(page.locator(".note").getByText(/their checksum differs/)).toBeVisible();
+  });
+
   test("of the next study are not asked for while its map is shown", async ({ page }) => {
     const { asked, next } = await two(page);
     await page.getByRole("button", { name: "Study", exact: true }).click();

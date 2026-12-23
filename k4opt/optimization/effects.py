@@ -417,6 +417,16 @@ def settings() -> dict[str, object]:
     }
 
 
+def _frame() -> dict[str, Any]:
+    """What the averages of any study hold, without a study."""
+    return {"made_with": made_with(), "settings": settings(), "studies": []}
+
+
+def _has_room(room: int | None) -> bool:
+    """Whether ``room`` bytes of JSON can hold any averages."""
+    return room is None or len(compact(_frame())) <= room
+
+
 class Plan:
     """What there is to average of a study (:func:`plan`)."""
 
@@ -443,8 +453,8 @@ class Plan:
         ``None`` where there is no room for any, which is known before a model is fitted."""
         names = self.results.names
         studies: dict[str, dict[str, Any]] = {}
-        made: dict[str, Any] = {"made_with": made_with(), "settings": settings(), "studies": []}
-        if room is not None and len(compact(made)) > room:
+        made = _frame()
+        if not _has_room(room):
             warn(f"no averages: {REASONS['size']}")
             return None
         entries: list[dict[str, Any]] = []
@@ -538,7 +548,7 @@ def watched(
     ``err`` each objective is a step, over a progress bar of the fits; piped, only warnings and
     what came of each objective are said."""
     planned = plan(results)
-    if planned.fits:
+    if planned.fits and _has_room(room):
         with Progress(
             planned.fits,
             err,

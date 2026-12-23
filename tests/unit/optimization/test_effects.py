@@ -223,7 +223,10 @@ def test_averages_that_would_make_the_file_too_large_are_left_out() -> None:
 def test_without_room_for_averages_no_model_is_fitted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(effects, "analyzed", lambda *args: pytest.fail("computed"))
     err = Terminal()
-    assert effects.watched(grid_study(), err, room=-5) is None
+    results = grid_study()
+    results = replace(results, trials=results.trials[:-1])  # one that needs the model
+    assert effects.watched(results, err, room=-5) is None
+    assert "fits" not in err.getvalue()  # no progress of what is not done
     assert "no averages: the file would be too large to open" in err.getvalue()
     assert "Parameter effects" not in err.getvalue()
 
@@ -653,6 +656,16 @@ def test_a_file_that_exists_is_refused_before_anything_is_computed(
     command = ["study", "export", "s", "--format", "json", "--output", str(tmp_path / "study.json")]
     assert main(command, stdout=io.StringIO(), stderr=io.StringIO()) == 1
     assert (tmp_path / "study.json").read_text() == "mine"
+
+
+def test_a_file_in_no_directory_is_refused_before_anything_is_computed(
+    tmp_path: Path, loaded: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("k4opt.optimization.cli.watched", lambda *a, **k: pytest.fail("computed"))
+    err = io.StringIO()
+    command = ["study", "export", "s", "--format", "json", "--output", str(tmp_path / "no/s.json")]
+    assert main(command, stdout=io.StringIO(), stderr=err) == 1
+    assert "there is no directory" in err.getvalue()
 
 
 def test_a_study_that_cannot_be_read_ends_its_step(monkeypatch: pytest.MonkeyPatch) -> None:
