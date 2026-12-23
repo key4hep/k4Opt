@@ -107,6 +107,8 @@ test("the effects of a grid are the means of its trials, of either objective", a
   );
   await page.getByLabel("Objective", { exact: true }).selectOption({ index: 1 });
   await expect(reading).toContainText("91.82 M");
+  await clickAt(page, "ECAL cell size", 0.12, 0.5);
+  await expect(reading).toContainText("at least 68% of combinations:");
 });
 
 test("a trial is selected in the panels, the table and the inspector alike", async ({ page }) => {

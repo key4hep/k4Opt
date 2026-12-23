@@ -47,7 +47,12 @@ export function averages(id: string, status = "predicted") {
       const support = states(of(parameter).length);
       // flat for all but the first parameter
       const mean = shown(support, (i) => 0.4 + (parameter === "size" ? 0.12 * i : 0.001 * i));
-      return { parameter, grid: of(parameter), mean, support };
+      // a band where the trials support it well
+      const ends = (way: number) =>
+        mean.map((v, i) =>
+          v === null || support[i] !== "s" || status !== "predicted" ? null : v + way * 0.05,
+        );
+      return { parameter, grid: of(parameter), mean, low: ends(-1), high: ends(2), support };
     }),
     two: names.flatMap((up, at) =>
       names.slice(0, at).map((across) => {

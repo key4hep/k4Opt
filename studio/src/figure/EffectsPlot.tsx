@@ -41,8 +41,6 @@ interface Props {
   results: Results;
   matrix: Matrix;
   kept: Kept | null;
-  /** Whether the averages are means of what was measured, not predictions. */
-  isExact: boolean;
   /** What is said of the averages, beside the panels where there is room. */
   notes: string[];
   /** What an image says above the panels, and below them before the notes. */
@@ -64,7 +62,7 @@ const FREE = { width: 240, height: 84 }; // pixels the key needs beside the curv
 /** The panels of an objective. A click on a trial selects it; one on an average says what it is and
  * which trials are near, and selects none. A panel fills the figure with its button, until Escape. */
 export function EffectsPlot(props: Props) {
-  const { results, matrix, kept, isExact, theme, label, selected, hovered } = props;
+  const { results, matrix, kept, theme, label, selected, hovered } = props;
   const { onSelect, onHover } = props;
   const node = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -140,7 +138,7 @@ export function EffectsPlot(props: Props) {
   const point = (event: PointerEvent, place: Places["boxes"][number]) => {
     if (event.pointerType === "touch") return;
     const { mark, cell } = find(event, place);
-    const reading = cell && readingOf(matrix, cell, isExact);
+    const reading = cell && readingOf(matrix, cell);
     const where = { x: event.clientX, y: event.clientY };
     setPointed(mark ? { ...where, mark } : reading ? { ...where, reading } : null);
     if ((mark?.trial.number ?? null) !== (hovered?.[1] ?? null))
@@ -174,14 +172,14 @@ export function EffectsPlot(props: Props) {
 
   const of = (ref: TrialRef | null) =>
     ref?.[0] === results.id ? matrix.marks.find((m) => m.trial.number === ref[1]) : undefined;
-  const reading = cell && readingOf(matrix, cell, isExact);
+  const reading = cell && readingOf(matrix, cell);
   const beside = (
     <>
       <Key matrix={matrix} at={at} kept={kept} />
       {reading && (
         <ReadingOf
           reading={reading}
-          isExact={isExact}
+          isExact={matrix.isExact}
           onSelect={(mark) => onSelect([results.id, mark.trial.number])}
           onClose={() => setCell(null)}
         />
@@ -294,7 +292,10 @@ export function EffectsPlot(props: Props) {
                     ...pointed.reading.at,
                     ...(pointed.reading.mean === null
                       ? []
-                      : [`${isExact ? "average" : "predicted average"} ${pointed.reading.mean}`]),
+                      : [
+                          `${matrix.isExact ? "average" : "predicted average"} ${pointed.reading.mean}`,
+                        ]),
+                    ...(pointed.reading.band === null ? [] : [pointed.reading.band]),
                     pointed.reading.state,
                   ].map((line) => <span key={line}>{line}</span>)}
             </Facts>
@@ -349,7 +350,7 @@ function ReadingOf(props: {
   onClose: () => void;
 }) {
   const { reading, isExact, onSelect, onClose } = props;
-  const { at, mean, state, nearby } = reading;
+  const { at, mean, band, state, nearby } = reading;
   return (
     <div className="reading">
       <p aria-live="polite">
@@ -359,7 +360,8 @@ function ReadingOf(props: {
             : {isExact ? "average" : "predicted average"} <strong>{mean}</strong>
           </>
         )}
-        . <span>{state}</span>
+        {band !== null && `, ${band}`}. {/* what most designs with this value reach */}
+        <span>{state}</span>
       </p>
       {nearby.length > 0 && (
         <div className="near">
@@ -420,6 +422,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
           const isDrawn = ["invalid", "rejected"].includes(trial.outcome); // the others as a circle
           return entry(called, <Shape kind={isDrawn ? trial.outcome : "none"} />);
         })}
+      {key.band && entry(key.band, <i className="swatch" data-of="band" />)}
       {key.weak && entry(KEY.weak, <i className="swatch" data-state="weak" data-of={key.weak} />)}
       {key.isBlank && entry(KEY.blank, <i className="swatch" />)}
       {key.isInvalid && entry(KEY.invalid, <i className="swatch" data-state="invalid" />)}

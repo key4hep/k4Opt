@@ -79,7 +79,7 @@ describe("the averages k4opt makes of a complete grid", () => {
     for (const trial of results.trials) {
       const across = sizes.indexOf(trial.candidate.get("ecal_cell_size") ?? "");
       const up = thresholds.indexOf(trial.candidate.get("ecal_mip_threshold") ?? "");
-      const reading = readingOf(matrix, { panel: key, across, up }, true);
+      const reading = readingOf(matrix, { panel: key, across, up });
       expect(reading?.nearby.map((mark) => mark.trial.number)).toEqual([trial.number]);
       expect(average?.mean[across * thresholds.length + up]).toBe(
         trial.objectives.get(LABEL)?.value,
@@ -251,8 +251,7 @@ describe("the panels", () => {
 
   it("say what an average is, or why there is none", () => {
     const { key } = panelOf(matrix, 0, 1);
-    const said = (across: number, up: number) =>
-      readingOf(matrix, { panel: key, across, up }, false);
+    const said = (across: number, up: number) => readingOf(matrix, { panel: key, across, up });
     expect(said(0, 0)).toMatchObject({ at: ["The size 2.5 mm", "The layers 10"], mean: "0.2" });
     expect(said(0, 2)?.state).toMatch(/may be wrong/);
     expect(said(1, 2)).toMatchObject({
@@ -284,6 +283,7 @@ describe("a range of whole numbers", () => {
       scale: { title: "", low: 0, high: 10, ticks: [] },
       shades: null,
       hasSurfaces: true,
+      isExact: false,
       unit: null,
     };
     return matrix;
@@ -291,7 +291,7 @@ describe("a range of whole numbers", () => {
 
   it("has the trials of an exact average alone, not those beside them", () => {
     const at = (isExact: boolean) =>
-      readingOf(ranged("s".repeat(11)), { panel: "n", across: 5, up: 0 }, isExact)?.nearby;
+      readingOf({ ...ranged("s".repeat(11)), isExact }, { panel: "n", across: 5, up: 0 })?.nearby;
     expect(at(true)?.map((mark) => mark.trial.number)).toEqual([5]);
     expect(at(false)?.map((mark) => mark.trial.number)).toEqual([5, 4, 6]);
   });
@@ -304,7 +304,7 @@ describe("a range of whole numbers", () => {
     invalid.trial = { ...mark.trial, number: 99, outcome: "invalid" };
     matrix.marks.push(invalid);
     const at = (isExact: boolean) =>
-      readingOf(matrix, { panel: "n", across: 5, up: 0 }, isExact)?.nearby;
+      readingOf({ ...matrix, isExact }, { panel: "n", across: 5, up: 0 })?.nearby;
     expect(at(true)?.map(({ trial }) => trial.number)).toEqual([5]);
     expect(at(false)?.map(({ trial }) => trial.number)).toEqual([5, 99, 4, 6]);
   });
@@ -316,8 +316,8 @@ describe("a range of whole numbers", () => {
 
   it("has nothing to say of a value another objective had and this one has not", () => {
     const matrix = ranged("s".repeat(11));
-    expect(readingOf(matrix, { panel: "n", across: 11, up: 0 }, false)).toBeNull();
-    expect(readingOf(matrix, { panel: "n", across: 2, up: 1 }, false)).toBeNull();
+    expect(readingOf(matrix, { panel: "n", across: 11, up: 0 })).toBeNull();
+    expect(readingOf(matrix, { panel: "n", across: 2, up: 1 })).toBeNull();
   });
 
   /** What is drawn of `matrix`: how many lines, from how many starts, and the texts. */
@@ -497,7 +497,7 @@ describe("the surfaces of a model", () => {
     for (const { level, line } of lines) {
       const [across, up] = line[Math.floor(line.length / 2)] ?? [0, 0];
       const cell = cellAt(matrix, place, [xOf(box, across), yOf(box, up)]);
-      const reading = cell && readingOf(matrix, cell, false);
+      const reading = cell && readingOf(matrix, cell);
       expect(Number(reading?.mean)).toBeCloseTo(level, 2);
       expect(reading?.at[0]).toBe(`The size ${Number((20 * across).toPrecision(4))} mm`);
       // an arrow key goes on to the averages k4opt gave
@@ -513,7 +513,7 @@ describe("the surfaces of a model", () => {
       const place = boxes.find(({ panel }) => panel.key === key);
       if (!place) throw new Error("no panel");
       const cell = cellAt(matrix, place, [xOf(place.box, across), yOf(place.box, up)]);
-      return { cell, reading: cell && readingOf(matrix, cell, false), panel: place.panel };
+      return { cell, reading: cell && readingOf(matrix, cell), panel: place.panel };
     };
     const { cell, reading, panel } = read("size × layers", 0.2, 0.11); // 13.3 layers
     expect(reading?.at).toEqual(["The size 4 mm", "The layers 13"]);
@@ -554,6 +554,94 @@ describe("the surfaces of a model", () => {
     expect(rampEnds({ low: -0.0005225, high: 0.6951 })).toEqual(["0", "0.7"]);
     expect(rampEnds({ low: 0.2464, high: 0.6533 })).toEqual(["0.246", "0.653"]);
     expect(rampEnds({ low: 0.5, high: 0.5 })).toEqual(["0.5", "0.5"]);
+  });
+});
+
+describe("the band of the other parameters", () => {
+  const curveOf = (data: Any) => data.effects.studies[0].objectives[0].one[0];
+  /** A band at a value of `curve` that is made one of the support `state`. */
+  const addTo = (curve: Any, state: string) => {
+    curve.support = curve.support.slice(0, -1) + state;
+    curve.mean[curve.mean.length - 1] = state === "w" ? 0.5 : null;
+    curve.low[curve.low.length - 1] = 0.4;
+    curve.high[curve.high.length - 1] = 0.6;
+  };
+
+  it("holds what was measured with the other settings, where all were", () => {
+    const { matrix, results } = of({ ...grid, effects: exact });
+    const [curve] = matrix.panels;
+    const [sizes = []] = curve?.average?.grids ?? [];
+    sizes.forEach((size, i) => {
+      const values = results.trials
+        .filter((trial) => trial.candidate.get("ecal_cell_size") === size)
+        .map((trial) => trial.objectives.get(LABEL)?.value ?? 0);
+      expect(curve?.average?.band?.[i]).toEqual([Math.min(...values), Math.max(...values)]);
+    });
+    const reading = readingOf(matrix, { panel: "ecal_cell_size", across: 0, up: 0 });
+    expect(reading?.band).toBe("at least 68% of combinations: 0.1062 to 0.4875");
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).band).toBe(
+      "at least 68% of combinations",
+    );
+  });
+
+  it("is on the scale, and only where trials support the curve well", () => {
+    const { matrix } = of(made());
+    const { average } = panelOf(matrix, 0, 0);
+    expect(average?.band?.map((ends) => ends !== null)).toEqual(
+      average?.support.map((state) => state === "s"),
+    );
+    for (const ends of average?.band ?? [])
+      if (ends) {
+        expect(ends[0]).toBeGreaterThan(matrix.scale.low);
+        expect(ends[1]).toBeLessThan(matrix.scale.high);
+      }
+  });
+
+  it("is called an estimate where a model made it", () => {
+    const { matrix } = of(made());
+    const reading = readingOf(matrix, { panel: "size", across: 0, up: 0 });
+    expect(reading?.band).toBe("about 68% of predictions: 0.35 to 0.5");
+    expect(keyOf(matrix, placesOf(matrix, 900, 700), null).band).toBe("about 68% of predictions");
+    // both ends in the same way: in a unit there are no prefixes
+    const average = { ...panelOf(matrix, 0, 0).average, band: [[25_000, 50_000]] };
+    const panels = matrix.panels.map((p, i) => (i === 0 ? { ...p, average } : p));
+    const said = (unit: string | null) =>
+      readingOf({ ...matrix, panels, unit } as Any, { panel: "size", across: 0, up: 0 })?.band;
+    expect(said("MeV")).toBe("about 68% of predictions: 25000 MeV to 50000 MeV");
+    expect(said(null)).toBe("about 68% of predictions: 25 k to 50 k");
+  });
+
+  it("is missing with limited evidence, and in a file made before there was one", () => {
+    const limited = of(made(averages(grid.study.id, "limited")));
+    expect(keyOf(limited.matrix, placesOf(limited.matrix, 900, 700), null).band).toBeNull();
+    expect(notesOf(limited, [], false).join()).toMatch(/No band/);
+    const old = made();
+    delete curveOf(old).low;
+    delete curveOf(old).high;
+    const read = of(old);
+    expect(read.averages.state).toBe("there");
+    expect(panelOf(read.matrix, 0, 0).average?.band).toBeUndefined();
+  });
+
+  it.each([
+    ["has one end", (curve: Any) => Object.assign(curve.low, [null])],
+    ["is upside down", (curve: Any) => Object.assign(curve.low, [9])],
+    ["is too short", (curve: Any) => curve.high.pop()],
+    ["has no upper ends", (curve: Any) => delete curve.high],
+    ["has no lower ends", (curve: Any) => delete curve.low],
+    ["is where the trials support little", (curve: Any) => addTo(curve, "w")],
+    ["is where no trial is", (curve: Any) => addTo(curve, "n")],
+    ["is where designs were invalid", (curve: Any) => addTo(curve, "x")],
+    ["is missing where trials support it", (curve: Any) => (curve.low[0] = curve.high[0] = null)],
+    ["is of limited evidence", (_: Any, effect: Any) => (effect.status = "limited")],
+    [
+      "is of two parameters",
+      (_: Any, { two }: Any) => Object.assign(two[0], { low: [], high: [] }),
+    ],
+  ])("is refused if it %s", (_, change) => {
+    const data = made();
+    change(curveOf(data), data.effects.studies[0].objectives[0]);
+    expect(of(data).averages).toMatchObject({ state: "none" });
   });
 });
 
