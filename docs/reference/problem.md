@@ -155,7 +155,7 @@ targets and records refer to this measurement. Names must differ ignoring case, 
 | `roles` | For a [combined evaluator](../guides/combine-samples.md): role → `{sample or samples, evaluator or stage}`. Excludes `stage`, `samples` and `collections`. |
 | `required` | `true`: the candidate is invalid if this evaluation does not succeed, even though no objective reads it (a geometry check). |
 | `timeout` | Seconds each evaluation may take. |
-| `data` | Name → file or directory the evaluator reads besides its stage (a calibration, a model). Identified by content and handed over as `request.data`. |
+| `data` | Name → file or directory the evaluator reads besides its stage (a calibration, a model). Identified by content and handed over as `request.data` ([example](../guides/write-an-evaluator.md#files-it-reads)). |
 
 In a study, evaluations that no objective or constraint reads and that are not `required` are
 *diagnostics*: they run and are recorded, but cannot make a candidate invalid.

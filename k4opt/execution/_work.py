@@ -16,7 +16,7 @@ import contextlib
 import os
 import time
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -65,6 +65,7 @@ from k4opt.execution.errors import (
     EnvironmentLossError,
     InfrastructureLossError,
     LostError,
+    ProvenanceError,
     RunError,
     UnexplainedLossError,
     UnfencedLossError,
@@ -79,8 +80,9 @@ from k4opt.problem.stages import stage_output
 from k4opt.program import crashed
 from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
-from k4opt.software.observe import observe
-from k4opt.usercode import raised
+from k4opt.software.observe import covered, identity, observe
+from k4opt.software.reads import Opened, below, inputs, reading
+from k4opt.usercode import raised, read_at_import
 
 LOG_NAME = "evaluator.log"
 """The file in an evaluation's own directory that holds what its evaluator prints."""
@@ -636,7 +638,8 @@ def _evaluation(
     surrounding = contextlib.nullcontext() if output is None or workdir is None else output(workdir)
     started = None
     try:
-        with surrounding:  # what its __init__ prints goes where its evaluate() prints
+        # what its __init__ prints goes where its evaluate() prints
+        with surrounding, reading() as opened:
             evaluator = _instance(bound)
             started = time.perf_counter()
             logged = None if output is None or workdir is None else portable(workdir, root)
@@ -668,6 +671,7 @@ def _evaluation(
     elapsed = time.perf_counter() - started
     _check_result(context, task, measuring, result)
     made = artifacts(task, result, workdir)
+    besides = _read_besides(context, spec, root, bound, opened, made_as)
     changed = watched()
     if changed:  # what it returned stays, as diagnostics of a failed result
         result = EvaluationResult.failed(
@@ -683,6 +687,7 @@ def _evaluation(
         result.message,
         elapsed_seconds=_since(began),
         made={name: portable_artifact(file.artifact, root) for name, file in made.items()},
+        provenance={"observed": {"undeclared": dict(besides)}} if besides else {},
         result=replace(result, artifacts=returned),
         workdir=None if workdir is None else portable(workdir, root),
         call_seconds=elapsed,
@@ -711,6 +716,61 @@ def _called(
             f"evaluator {bound.entry.binding!r}: evaluate() failed: "
             f"{raised(exc, bound.implementation)}{log}"
         ) from exc
+
+
+def _read_besides(
+    context: SessionContext,
+    spec: TaskSpec,
+    root: Path | None,
+    bound: _Bound,
+    opened: Opened,
+    given: Collection[Path],
+) -> dict[str, str]:
+    """The files the evaluator of an evaluation read besides those ``given`` to it, by path, each
+    with what it was, as the provenance of a stage says it (``undeclared``): those it ``opened`` as
+    it was called, and those its module read as it was imported. Not those of the run, nor of the
+    local software.
+
+    One that changed after it was opened, whoever changed it, is an
+    :class:`~k4opt.execution.errors.InfrastructureLossError`: that says nothing of the candidate,
+    and another attempt reads it as it is now. One that is no longer what the module read
+    is a :class:`~k4opt.execution.errors.ProvenanceError`: every attempt in this process would
+    measure with both versions."""
+    label = spec.task.id.label
+    run = [str(path) for path in (root, spec.tree) if path is not None]
+    named = [str(path) for path in given]  # watched by themselves
+
+    def besides(files: Mapping[str, str | None]) -> dict[str, str | None]:
+        return {
+            path: then
+            for path, then in files.items()
+            if not below(path, run) and not covered(path, context.local)
+        }
+
+    try:
+        read = besides(inputs(opened))
+        imported = besides(read_at_import(bound.implementation))
+        now = {path: read[path] if path in read else identity(path) for path in imported}
+    except OSError as exc:
+        raise as_loss(exc, f"{label}: a file it read cannot be identified") from exc
+    changed = [path for path, then in read.items() if then is None and not below(path, named)]
+    if changed:
+        raise InfrastructureLossError(
+            f"{label}: {_changed_during(changed)} (what the evaluator "
+            "makes belongs in request.workdir, and a cache it keeps for later in ~/.cache)"
+        )
+    other = [path for path, then in imported.items() if now[path] != then]
+    if other:
+        raise ProvenanceError(
+            f"{label}: {', '.join(other)} changed since the evaluator's module read it as it was "
+            "imported, so the evaluator may measure with two versions of it; restore it as it was "
+            "or start again, in a new process"
+        )
+    return {
+        path: then
+        for path, then in (imported | read).items()
+        if then is not None and not below(path, named)
+    }
 
 
 def _check_result(

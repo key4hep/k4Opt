@@ -16,7 +16,8 @@ import inspect
 import os
 import sys
 import traceback
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from weakref import WeakKeyDictionary
@@ -36,6 +37,7 @@ from k4opt._imports import (
 from k4opt.errors import CodeLoadError, K4OptError, is_io_failure
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.revision import tracked_revision
+from k4opt.software.reads import inputs, reading, united
 
 # by class, not module: importlib.reload() runs new code in the same module object, and the
 # classes it creates must not inherit the identity of the code they replace
@@ -55,6 +57,9 @@ _ENTRIES: WeakKeyDictionary[type, tuple[ModuleType, object]] = WeakKeyDictionary
 # first was, unless it was reloaded since (a new spec), never one of a module something else
 # imported before k4opt examined it
 _IMPORTED: dict[str, tuple[frozenset[str], ModuleType, object]] = {}
+# the files read as each module was executed, by its name (a calibration loaded at its top), as they
+# were then: those of all modules that one load executed, for each of them
+_READ: dict[str, dict[str, str | None]] = {}
 
 
 def class_name(cls: type) -> str:
@@ -211,6 +216,30 @@ def _read(
     return dict(sorted(hashes.items())), verified
 
 
+@contextmanager
+def _reading(before: Collection[str]) -> Iterator[None]:
+    """Keep the files read as modules besides those imported ``before`` are executed
+    (:func:`read_at_import`). A module imported before is not executed again."""
+    try:
+        with reading() as opened:
+            yield
+    finally:  # the modules that one that failed imported stay imported
+        read = inputs(opened)
+        _READ.update(dict.fromkeys(set(sys.modules).difference(before), read))
+
+
+def read_at_import(cls: type) -> dict[str, str | None]:
+    """The files the module the reference of ``cls`` names, and the local modules it imports, read
+    as they were imported, whatever class they were imported for, and that nothing else
+    identifies, by path, each as it was then (:func:`~k4opt.software.reads.inputs`); ``None`` for
+    one that changed meanwhile, which :func:`load_class` refuses."""
+    entry = _ENTRIES.get(cls)
+    if entry is None:
+        return {}
+    modules = [entry[0].__name__, *(module for module, _ in _HELPER_FILES[cls].values())]
+    return united(_READ.get(module, {}) for module in modules)
+
+
 def _identified(
     cls: type,
     identity: FrozenMap[str, Json],
@@ -303,14 +332,15 @@ def _planned(where: str) -> dict[str, Path]:
     return local_modules(None, file.parent, executed=located)
 
 
-def _import(where: str) -> ModuleType:
-    """Import the module ``where`` (a name), its local modules from their source where Python's
-    path finder finds them as source files."""
+def _import(where: str, before: Collection[str]) -> ModuleType:
+    """Import the module ``where`` (a name; ``before`` are the modules imported before), its local
+    modules from their source where Python's path finder finds them as source files."""
     planned = {} if where in sys.modules else _planned(where)
     _check_local(where, planned)
     added = serve(planned)
     try:
-        return importlib.import_module(where)
+        with _reading(before):
+            return importlib.import_module(where)
     except Exception as exc:
         unserve(added)
         raise CodeLoadError(f"importing {where!r} failed: {type(exc).__name__}: {exc}") from exc
@@ -400,7 +430,8 @@ def _load_file(path: Path, before: Collection[str], what: str) -> ModuleType:
         # when a same-sized edit preserves the source's timestamp.
         data = path.read_bytes()
         code = compile(data, str(path), "exec", dont_inherit=True)
-        exec(code, module.__dict__)
+        with _reading(before):
+            exec(code, module.__dict__)
         helpers, verified = _read(path.parent, local, before)
         identity = _identity(str(path), data, helpers, executed=verified)
         for value in vars(module).values():  # the classes these bytes defined
@@ -452,7 +483,7 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
         canonical = f"{path}:{attribute}"
     else:
         canonical = reference
-        module = _import(where)
+        module = _import(where, imported_before)
     cls = getattr(module, attribute, None)
     article = "an" if what[:1] in tuple("aeiou") else "a"
     if cls is None:
@@ -471,5 +502,12 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
         _identify_import(cls, where, imported_before)
     elif (known := _IMPORTED.get(where)) is not None and _same_module(known, module):
         _identify_import(cls, where, known[0])  # imported for another class, and not reloaded
+    changed = [file for file, then in read_at_import(cls).items() if then is None]
+    if changed:
+        raise CodeLoadError(
+            f"{', '.join(changed)} changed while {where} and the modules it imports read it, so "
+            "which version they hold is not known; load it in a new process (a cache it updates "
+            "itself belongs in ~/.cache)"
+        )
     _REFERENCES[cls] = canonical
     return cls

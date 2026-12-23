@@ -163,6 +163,8 @@ def _evaluation(
         "provenance": thaw(outcome.provenance),
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
+        # those it read without the problem naming them, as its evaluator's Python opened them
+        "observed": thaw(result.provenance.get("observed")) or {"undeclared": {}},
         # the attempt it ran as, and its own directory there, made just before it was called;
         # none if it was not; where it ran, and the attempts lost before it
         "attempt": attempt,
@@ -358,22 +360,24 @@ def observed_stages(summary: Mapping[str, object]) -> dict[str, Mapping[str, obj
 
 
 def recorded_inputs(summary: Mapping[str, object]) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """The undeclared inputs the stages of a ``summary.json`` read, by path: the identity each was
-    read as and the stages that read it as that (by label), as each stage that ran says
-    (``observed``) or the stage whose output it reused (``reused``); none that could not be
-    identified. Two stages that read one as different files keep the first."""
+    """The undeclared inputs the stages and evaluators of a ``summary.json`` read, by path: the
+    identity each was read as and the tasks that read it as that (by label), as each that ran
+    says (``observed``) or the stage whose output it reused (``reused``); none that could not be
+    identified. Two tasks that read one as different files keep the first."""
+    tasks: list[tuple[str, tuple[str, ...]]] = [
+        (f"{sample}/{name}", ("samples", sample, kind, name))
+        for sample in _within(summary, "samples")
+        for kind in ("stages", "evaluations")
+        for name in _within(summary, "samples", sample, kind)
+    ]
+    tasks += [(name, ("evaluations", name)) for name in _within(summary, "evaluations")]
     found: dict[str, tuple[str, tuple[str, ...]]] = {}
-    for sample in _within(summary, "samples"):
-        for name in _within(summary, "samples", sample, "stages"):
-            for key in ("observed", "reused"):
-                undeclared = _within(summary, "samples", sample, "stages", name, key, "undeclared")
-                for path, then in undeclared.items():
-                    if not isinstance(then, str):
-                        continue
-                    label = f"{sample}/{name}"
-                    first, stages = found.get(path, (then, ()))
-                    if first == then and label not in stages:
-                        found[path] = (then, (*stages, label))
+    for label, where in tasks:
+        for key in ("observed", "reused"):
+            for path, then in _within(summary, *where, key, "undeclared").items():
+                first, readers = found.get(path, (then, ()))
+                if isinstance(then, str) and first == then and label not in readers:
+                    found[path] = (then, (*readers, label))
     return found
 
 

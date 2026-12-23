@@ -14,7 +14,7 @@ Each candidate's `summary.json` holds:
 - the geometry's fingerprint and every change made to it;
 - the software: the Key4hep build, the system, and a hash of every environment variable that can
   change a result;
-- the files each stage was observed to read, with their hashes;
+- the files each stage was observed to read, and those each evaluator opened, with their hashes;
 - every measurement, with its unit and uncertainty, and how the candidate was judged.
 
 A study records the problem, the study file and the software it was started with.
