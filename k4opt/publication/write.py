@@ -142,16 +142,17 @@ def publish(
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
             text = None
-            if effects is not None and fewer_than_published(effects, directory, results.id, sha256):
-                (warn or (lambda message: None))(
-                    "the averages published before stay: those made now would be fewer"
-                )
-            elif effects is not None:  # first: the catalog names them only if they are there
+            if effects is not None:  # first, as the catalog names them only if they are there
                 try:
-                    held, content = effects_file(results.id, sha256, effects)
-                    _write_once(directory / held.path, content, written)
-                    entry = replace(entry, effects=held)
-                except PublicationError as exc:
+                    if fewer_than_published(effects, directory, results.id, sha256):
+                        (warn or (lambda message: None))(
+                            "the averages published before stay: those made now would be fewer"
+                        )
+                    else:
+                        held, content = effects_file(results.id, sha256, effects)
+                        _write_once(directory / held.path, content, written)
+                        entry = replace(entry, effects=held)
+                except (PublicationError, LookupError, TypeError, ValueError) as exc:
                     (warn or (lambda message: None))(f"the averages were not published: {exc}")
             # made and checked as a reader reads it before any other file is written: a catalog no
             # reader would read is never written, nor anything it would have named
@@ -175,13 +176,13 @@ def publish(
     return entry
 
 
-def check_target(results: StudyResults, root: str | os.PathLike[str]) -> None:
+def check_target(results: StudyResults, root: str | os.PathLike[str], snapshot: str) -> None:
     """Raise :class:`PublicationError` if :func:`publish` would refuse the directory ``root``, the
-    catalog in it, or ``results`` as an earlier state than it holds, before anything slow is made
-    for them."""
+    catalog in it, or ``results``, whose snapshot has the SHA-256 ``snapshot``, as an earlier state
+    than it holds, before anything slow is made for them."""
     directory = _directory(results, root)
     current = _read_catalog(directory).study(results.id)
-    if current is not None:
+    if current is not None and current.snapshot.sha256 != snapshot:
         _refuse_earlier(directory, current, results)
 
 

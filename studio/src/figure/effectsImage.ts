@@ -27,6 +27,8 @@ export interface Key {
   isInvalid: boolean;
   /** What the colors are of: a surface, or else the trials; `null` where only curves are shown. */
   colors: "average" | "measured" | null;
+  /** Whether every trial drawn is in those colors, which leaves the shapes to tell them apart. */
+  isColored: boolean;
 }
 
 const called = ({ group, trial }: Mark) =>
@@ -47,6 +49,7 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
     if (kept === null || kept.showsExcluded || kept.matching.has(mark.trial.number))
       groups.set(called(mark), { group: mark.group, mark, called: called(mark) });
   const order = Object.keys(GROUPS);
+  const isMeasured = matrix.shades !== null && !matrix.hasSurfaces;
   return {
     groups: [...groups.values()].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)),
     weak: has("w", [2]) ? "surface" : has("w", [1]) ? "curve" : null,
@@ -58,6 +61,7 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
         : matrix.hasSurfaces
           ? "average"
           : "measured",
+    isColored: isMeasured && at.boxes.every(({ panel }) => panel.across !== panel.up),
   };
 }
 
@@ -136,7 +140,7 @@ export function imageOf(
     entries.push({
       width: 14 + wide(called, 12),
       draw: (x, y) => {
-        dot(context, mark, [x + 5, y], 3.5, color);
+        dot(context, mark, [x + 5, y], 3.5, color, key.isColored ? shadeAt(0.6, color) : null);
         say(called, x + 14, y);
       },
     });

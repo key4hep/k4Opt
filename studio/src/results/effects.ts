@@ -209,9 +209,10 @@ function gridOf(value: unknown, reach: Domain, where: string): Scalar[] {
   const grid = list(value, where).map((v) => scalar(v, where));
   // the last of many steps from one end may miss the other by a rounding
   const near = "low" in reach ? 1e-9 * (reach.high - reach.low) : 0;
+  const listed = "values" in reach ? new Set(reach.values) : null;
   const isIn = (v: Scalar, at: number) =>
     "values" in reach
-      ? reach.values.includes(v)
+      ? listed?.has(v)
       : typeof v === "number" &&
         v >= reach.low - near &&
         v <= reach.high + near &&

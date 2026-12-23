@@ -125,7 +125,7 @@ def cmd_publish(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     release = found.release(code=code, inputs=inputs)
     effects = None
     if not args.no_effects:
-        check_target(results, args.output)
+        check_target(results, args.output, found.snapshot)
         try:
             effects = averaged(results, Path(args.output).expanduser(), found.snapshot, err)
         except KeyboardInterrupt:

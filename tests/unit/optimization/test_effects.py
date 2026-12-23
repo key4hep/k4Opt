@@ -19,7 +19,7 @@ import pytest
 from k4opt.cli import main
 from k4opt.optimization import OptimizationError, StudyResults, effects
 from k4opt.optimization import _export as exporting
-from k4opt.optimization.effects import Axis, Samples, analyzed, cell_of, needs_model, plan
+from k4opt.optimization.effects import Axis, Samples, analyzed, cells_of, needs_model, plan
 from k4opt.problem import Domain
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -585,9 +585,9 @@ def test_a_value_belongs_to_the_nearest_of_a_range_and_to_itself_of_a_list() -> 
     axis = Axis("a", Domain(range=(0.0, 10.0)))
     grid = axis.shown(5, cells=True)
     assert grid == (1.0, 3.0, 5.0, 7.0, 9.0)
-    assert [cell_of(grid, axis, v) for v in (0.0, 1.9, 2.1, 10.0)] == [0, 0, 1, 4]
+    assert cells_of(grid, axis, (0.0, 1.9, 2.1, 10.0)) == [0, 0, 1, 4]
     listed = Axis("b", Domain(values=(1.0, 4.0)))
-    assert (cell_of((1.0, 4.0), listed, 4.0), cell_of((1.0, 4.0), listed, 2.0)) == (1, None)
+    assert cells_of((1.0, 4.0), listed, (4.0, 2.0)) == [1, None]
 
 
 @pytest.mark.parametrize("span", [16, 48])

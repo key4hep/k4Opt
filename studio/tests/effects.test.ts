@@ -397,7 +397,26 @@ describe("a range of whole numbers", () => {
     const surface = matrix.panels.find((panel) => panel.across !== panel.up)?.key ?? null;
     expect(key(matrix, null)).toMatchObject({ weak: "surface", isBlank: true, colors: "average" });
     expect(key(matrix, surface).colors).toBe("average");
-    expect(key(of(made(null)).matrix, null)).toMatchObject({ weak: null, colors: "measured" });
+    const measured = of(made(null)).matrix;
+    expect(key(measured, null)).toMatchObject({ weak: null, colors: "measured", isColored: false });
+    expect(key(measured, surface).isColored).toBe(true);
+    expect(key(matrix, surface).isColored).toBe(false);
+  });
+
+  it("crosses out what is invalid also where no average of two parameters is left", () => {
+    const { matrix } = of(made());
+    /** How many lines are drawn if every average of two parameters is in `state`. */
+    const lines = (state: string) => {
+      const panels = matrix.panels.flatMap((panel) => {
+        const { average } = panel;
+        if (!average || panel.across === panel.up) return [];
+        const mean = average.mean.map(() => null);
+        return [{ ...panel, average: { ...average, mean, support: mean.map(() => state) } }];
+      });
+      const left: Any = { ...matrix, panels, marks: [], shades: null };
+      return drawn(left, 900).starts;
+    };
+    expect(lines("x")).toBeGreaterThan(lines("n"));
   });
 });
 
@@ -529,7 +548,7 @@ describe("what is said of the averages", () => {
     const { effect } = of(made());
     const curves = effect?.averages.filter((a) => a.parameters.length === 1) ?? [];
     const notes = notesOf(said({ averages: curves }), ["size"], false).join();
-    expect(notes).toMatch(/Too many parameters for averages by two/);
+    expect(notes).toMatch(/Too many parameters or values for averages by two/);
     expect(notes).not.toMatch(/two-parameter plots/);
   });
 

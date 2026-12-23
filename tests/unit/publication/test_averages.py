@@ -14,7 +14,7 @@ import pytest
 
 from k4opt.cli import main
 from k4opt.optimization import StudyResults, effects
-from k4opt.publication import Catalog, PublicationError, publish
+from k4opt.publication import Catalog, PublicationError, publish, write
 from k4opt.publication.averages import averaged, effects_file
 from k4opt.publication.catalog import CATALOG_NAME
 
@@ -82,6 +82,24 @@ def test_averages_that_cannot_be_written_do_not_stop_the_study(
     entry = publish(results, tmp_path, effects=found, warn=said.append)
     assert entry.effects is None and (tmp_path / entry.snapshot.path).is_file()
     assert any("averages were not published" in message for message in said)
+
+
+@pytest.mark.parametrize("wrong", [{"studies": [{"objectives": [{}]}]}, {"studies": [{1, 2}]}])
+def test_averages_of_another_form_are_told_and_the_study_is_published(
+    tmp_path: Path, results: StudyResults, wrong: dict[str, object]
+) -> None:
+    before = publish(results, tmp_path, effects=made(results, tmp_path))
+    said: list[str] = []
+    assert publish(results, tmp_path, effects=wrong, warn=said.append) == before
+    assert any("averages were not published" in message for message in said)
+
+
+def test_a_state_published_already_is_not_read_again_to_refuse_an_earlier_one(
+    tmp_path: Path, results: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = publish(results, tmp_path)
+    monkeypatch.setattr(write, "_refuse_earlier", lambda *a: pytest.fail("read"))
+    write.check_target(results, tmp_path, entry.snapshot.sha256)
 
 
 def test_a_catalog_from_before_the_averages_is_read(tmp_path: Path, results: StudyResults) -> None:

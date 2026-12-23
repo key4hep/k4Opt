@@ -215,11 +215,20 @@ function scaleOf(
 }
 
 /** Where `value` is on `axis`, from 0 to 1; nowhere if it is none of its values. */
+const numbered = new WeakMap<Scalar[], Map<Scalar, number>>(); // looked up at every move of the pointer
+
+/** Where each of `listed` is among them. */
+function numbersOf(listed: Scalar[]): Map<Scalar, number> {
+  const known = numbered.get(listed) ?? new Map(listed.map((value, at) => [value, at]));
+  numbered.set(listed, known);
+  return known;
+}
+
 export function placeOn({ listed, low, high }: Axis, value: Scalar | null): number | null {
   if (value === null) return null;
   if (listed) {
-    const at = listed.indexOf(value);
-    return at < 0 ? null : (at + 0.5) / listed.length;
+    const at = numbersOf(listed).get(value);
+    return at === undefined ? null : (at + 0.5) / listed.length;
   }
   if (typeof value !== "number") return null;
   return high > low ? (value - low) / (high - low) : 0.5;
@@ -547,7 +556,7 @@ function surface(
   color: Color,
 ) {
   const [x, y] = [axes[across], axes[up]];
-  if (!average || !x || !y || !shades) return;
+  if (!average || !x || !y) return;
   const [columns = [], rows = []] = average.grids;
   const [wide, high] = [cellsOf(x, columns), cellsOf(y, rows)];
   const cells = wide.flatMap(([left, right], column) =>
@@ -564,7 +573,7 @@ function surface(
     }),
   );
   for (const { cell, mean } of cells) {
-    if (mean === null) continue;
+    if (mean === null || !shades) continue; // none has one where all of them are invalid or blank
     context.fillStyle = shadeAt(strengthOf(shades, mean), color);
     context.fillRect(cell.x, cell.y, cell.width, cell.height);
   }
@@ -779,10 +788,11 @@ function written(
     context.fillStyle = color("muted");
     const slot = across.listed ? (box.width - 2 * INSET) / across.listed.length : 66;
     // names are cut to what there is room for; of so many that little would be left, some are written
-    const widest = Math.max(0, ...across.ticks.map(({ text }) => context.measureText(text).width));
-    const every = across.listed
-      ? Math.max(1, Math.ceil((Math.min(widest, LEAST_TEXT) + 6) / slot))
-      : 1;
+    const isWide = across.ticks.some(({ text }) => context.measureText(text).width >= LEAST_TEXT);
+    const widest = isWide
+      ? LEAST_TEXT
+      : across.ticks.reduce((most, { text }) => Math.max(most, context.measureText(text).width), 0);
+    const every = across.listed ? Math.max(1, Math.ceil((widest + 6) / slot)) : 1;
     let last = Number.NEGATIVE_INFINITY;
     across.ticks.forEach(({ at, text }, i) => {
       if (i % every !== 0) return;

@@ -274,15 +274,15 @@ def exact(samples: Samples) -> dict[str, object]:
     return {"one": one, "two": two}
 
 
-def cell_of(grid: Sequence[Scalar], axis: Axis, value: Scalar) -> int | None:
-    """Which value of ``grid`` stands for ``value``: that value of listed ones, the nearest of a
-    range; ``None`` if none does."""
+def cells_of(grid: Sequence[Scalar], axis: Axis, values: Sequence[Scalar]) -> list[int | None]:
+    """Which value of ``grid`` stands for each of ``values``: that value of listed ones, the
+    nearest of a range; ``None`` if none does."""
     if axis.domain.values is not None:
-        return grid.index(value) if value in grid else None
+        listed = {value: at for at, value in enumerate(grid)}
+        return [listed.get(value) for value in values]
     places = [axis.place(each) for each in grid]
-    at = axis.place(value)
     middles = [(a + b) / 2 for a, b in itertools.pairwise(places)]
-    return bisect.bisect_right(middles, at)
+    return [bisect.bisect_right(middles, axis.place(value)) for value in values]
 
 
 def analyzed(

@@ -90,7 +90,8 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
       `${invalid} of ${count(results.trials.length, "trial")} invalid: averages may include designs that do not work`,
     );
   const hasSurfaces = effect?.averages.some((a) => a.parameters.length === 2);
-  if (isShown && !hasSurfaces) notes.push("Too many parameters for averages by two of them");
+  if (isShown && !hasSurfaces)
+    notes.push("Too many parameters or values for averages by two parameters");
   if (isShown && hasSurfaces && flat.length > 0)
     notes.push(
       `Nearly flat for ${listed.format(flat)}: check the two-parameter plots for interactions`,

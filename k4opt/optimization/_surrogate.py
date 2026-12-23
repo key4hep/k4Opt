@@ -33,7 +33,7 @@ from sklearn.gaussian_process.kernels import (
 
 from k4opt.evaluation import Scalar
 from k4opt.optimization import effects
-from k4opt.optimization.effects import Axis, Samples, cell_of
+from k4opt.optimization.effects import Axis, Samples, cells_of
 
 Array = Any  # NumPy ships its types, but the checks run where it is not installed
 
@@ -314,10 +314,13 @@ class _Support:
         def inside(points: Sequence[tuple[Any, ...]]) -> Array:
             """The cells one of ``points`` is in, not only near."""
             found: Array = np.zeros(shape, dtype=bool)
-            for point in points:
-                cell = [cell_of(g, axes[i], point[i]) for i, g in zip(shown, grids, strict=True)]
+            cells = [
+                cells_of(grid, axes[i], [point[i] for point in points])
+                for i, grid in zip(shown, grids, strict=True)
+            ]
+            for cell in zip(*cells, strict=True):
                 if None not in cell:
-                    found[tuple(cell)] = True
+                    found[cell] = True
             return found
 
         held = inside(invalid)
