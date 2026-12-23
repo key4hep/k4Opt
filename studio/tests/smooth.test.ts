@@ -96,6 +96,34 @@ describe("a surface", () => {
   });
 });
 
+describe("a place in no cell", () => {
+  // two of three names, without the one in the middle
+  const up: Side = {
+    places: [1 / 6, 5 / 6],
+    cells: [
+      [0, 1 / 3],
+      [2 / 3, 1],
+    ],
+    isSmooth: false,
+  };
+  const surface = { across: side(2), up, values: [1, 2, 3, 4] };
+
+  it("has no value, nor that of another cell", () => {
+    expect(at(surface, 0.75, 0.5)).toBeNaN();
+    expect(at(surface, 0.75, 0.2)).toBe(3);
+    expect(at(surface, 0.75, 1)).toBe(4);
+    const turned = { across: up, up: side(2), values: [1, 3, 2, 4] };
+    expect(at(turned, 0.5, 0.75)).toBeNaN();
+    expect(
+      at(
+        { ...surface, up: { ...up, places: [1 / 6], cells: [[0, 1 / 3]] }, values: [1, 3] },
+        0.75,
+        0.9,
+      ),
+    ).toBeNaN();
+  });
+});
+
 describe("the lines of equal value", () => {
   it("are where the value is, each in one piece from edge to edge", () => {
     const found = contoursOf(

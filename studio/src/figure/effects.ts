@@ -277,11 +277,15 @@ export function placeOn({ listed, low, high }: Axis, value: Scalar | null): numb
 
 /** The part of `axis` each value of `grid` stands for: up to halfway to the next one. */
 export function cellsOf(axis: Axis, grid: Scalar[]): [from: number, to: number][] {
-  const places = grid.map((value) => placeOn(axis, value) ?? 0);
   if (axis.listed) {
-    const half = 0.5 / axis.listed.length;
-    return places.map((place) => [place - half, place + half]);
+    const { length } = axis.listed;
+    const numbers = numbersOf(axis.listed);
+    // each ends exactly where the next one starts
+    return grid
+      .map((value) => numbers.get(value) ?? 0)
+      .map((at) => [at / length, (at + 1) / length]);
   }
+  const places = grid.map((value) => placeOn(axis, value) ?? 0);
   const between = places.slice(1).map((place, i) => (place + (places[i] ?? 0)) / 2);
   return places.map((_, i) => [between[i - 1] ?? 0, between[i] ?? 1]);
 }
@@ -716,15 +720,22 @@ function lines(
   drawnLines.set(panel, found);
   const texts = textsOf(levels);
   context.lineJoin = "round";
-  for (const { level, line } of found) {
+  const drawn = found.map(({ level, line }) => {
     const strength = strengthOf(shades, level);
     const way = line.map(([across, up]): Point => [xOf(box, across), yOf(box, up)]);
-    rounded(context, way);
     // from the other end of the scale, to be seen on this one
-    context.strokeStyle = color(strength < 0.5 ? "ramp-6" : "ramp-1");
+    return { level, strength, way, own: color(strength < 0.5 ? "ramp-6" : "ramp-1") };
+  });
+  for (const { way, own } of drawn) {
+    rounded(context, way);
+    context.strokeStyle = own;
     context.lineWidth = isLarge ? 1.25 : 1;
     context.stroke();
-    const place = isLarge ? labelOf(way, box, taken) : null;
+  }
+  if (!isLarge) return;
+  // then the values, which no line crosses
+  for (const { level, strength, way, own } of drawn) {
+    const place = labelOf(way, box, taken);
     if (!place) continue;
     taken.push(place.at);
     context.save();
@@ -735,7 +746,7 @@ function lines(
     context.lineJoin = "round";
     context.lineWidth = 6;
     const text = texts[levels.indexOf(level)] ?? "";
-    context.fillStyle = context.strokeStyle;
+    context.fillStyle = own;
     context.strokeStyle = shadeAt(strength, color);
     context.strokeText(text, 0, 0);
     context.fillText(text, 0, 0);
@@ -946,7 +957,7 @@ export function dot(
           else context.lineTo(x + dx * size, y + dy * size);
         });
       context.strokeStyle = isGround ? color("surface") : (filled ?? own);
-      context.lineWidth = isGround ? 4 : 1.75;
+      context.lineWidth = 1.75 + (isGround ? 2 * Math.min(1.125, 0.35 * size) : 0);
       context.stroke();
     }
   };

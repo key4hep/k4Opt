@@ -525,6 +525,18 @@ describe("the surfaces of a model", () => {
     expect(named.cell?.at?.[1]).toBeCloseTo(1 / 6, 12);
   });
 
+  it("have no seam between names or listed values, however many there are", () => {
+    for (let n = 2; n <= 24; n += 1) {
+      const values = Array.from({ length: n }, (_, i) => `v${i}`);
+      const axis: Any = { listed: values, low: 0, high: n };
+      const cells = cellsOf(axis, values);
+      expect([cells[0]?.[0], cells.at(-1)?.[1]]).toEqual([0, 1]);
+      cells.slice(1).forEach(([from], i) => {
+        expect(from).toBe(cells[i]?.[1]);
+      });
+    }
+  });
+
   it("have a value on a line only where there is room for it", () => {
     const box = { x: 0, y: 0, width: 400, height: 200 };
     const way = [

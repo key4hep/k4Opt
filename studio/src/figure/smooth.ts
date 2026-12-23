@@ -74,9 +74,11 @@ function together(shares: Shares): Shares {
   return [...all];
 }
 
-/** Which of `cells` is at `place`. */
+/** Which of `cells` is at `place`; -1 if none is. */
 export const cellAt = (cells: Side["cells"], place: number) =>
-  cells.findIndex(([from, to], i) => place >= from && (place < to || i === cells.length - 1));
+  cells.findIndex(
+    ([from, to], i) => place >= from && (place < to || (place === to && i === cells.length - 1)),
+  );
 
 /** The cells around the one at `index` up to the next gap to each side. */
 function runOf(size: number, index: number, isKnown: (index: number) => boolean): Run {
@@ -105,7 +107,7 @@ export function valuesAt(surface: Surface, acrosses: number[], ups: number[]): F
     const much = new Float64Array(4 * ups.length).fill(Number.NaN);
     ups.forEach((place, i) => {
       const cell = cells[i] ?? -1;
-      if (!isKnown(column, cell)) return;
+      if (cell < 0 || !isKnown(column, cell)) return;
       const run = runOf(rows, cell, (row) => isKnown(column, row));
       which.fill(cell, 4 * i, 4 * i + 4);
       much.fill(0, 4 * i, 4 * i + 4);
