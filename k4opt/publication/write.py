@@ -27,7 +27,7 @@ from k4opt import jsonio
 from k4opt.errors import make_dirs, realpath
 from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
-from k4opt.publication.averages import effects_file
+from k4opt.publication.averages import effects_file, fewer_than_published
 from k4opt.publication.catalog import (
     CATALOG_NAME,
     MAX_CATALOG_BYTES,
@@ -67,7 +67,8 @@ def publish(
     of a study again checks what a
     rerun needs again and adds no snapshot: its software sheet says when it was last checked.
     ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
-    beside the snapshot; without them, those published of the same snapshot stay. If they cannot be
+    beside the snapshot; without them, those published of the same snapshot stay, as they do if
+    ``effects`` lack some of them because a model failed or none could be fitted. If they cannot be
     written, ``warn`` is told and the study is published without them. Raises
     :class:`PublicationError` if what would be published looks like it holds a secret (the
     software sheet included), its snapshot would not read back as a reader reads it
@@ -141,7 +142,11 @@ def publish(
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
             text = None
-            if effects is not None:  # first, as the catalog names them only if they are there
+            if effects is not None and fewer_than_published(effects, directory, results.id, sha256):
+                (warn or (lambda message: None))(
+                    "the averages published before stay: those made now would be fewer"
+                )
+            elif effects is not None:  # first: the catalog names them only if they are there
                 try:
                     held, content = effects_file(results.id, sha256, effects)
                     _write_once(directory / held.path, content, written)

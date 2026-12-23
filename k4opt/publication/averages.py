@@ -50,10 +50,10 @@ def averaged(
 ) -> dict[str, object] | None:
     """The averages to publish in ``root`` with the snapshot ``snapshot`` of ``results``, made as
     a person watches it on ``err``. ``None`` where there is nothing new to publish, and those
-    published stay: they were made of this snapshot in the same way, or those made now lack what
-    they have; or no two parameters are searched. What failed before (no memory left, say) or found
-    no scikit-learn that works may succeed now, and is made again. Whatever goes wrong is said, and
-    the study is published without new ones."""
+    published stay: they were made of this snapshot in the same way; or no two parameters are
+    searched. What failed before (no memory left, say) or found no scikit-learn that works may
+    succeed now, and is made again. Whatever goes wrong is said, and the study is published without
+    new ones."""
     try:
         return _averaged(results, root, snapshot, err)
     except Exception as exc:
@@ -69,12 +69,15 @@ def _averaged(
     if held is not None and not _lacking(held) and made_alike(held, now):
         return None
     found = watched(results, err, room=MAX_EFFECTS_BYTES - 2**10)
-    if found is None or not found["studies"]:
-        return None
-    if held is not None and _lacking(found) > _lacking(held):
-        Steps(err).warn("the averages published before stay: those made now would be fewer")
-        return None
-    return found
+    return found if found is not None and found["studies"] else None
+
+
+def fewer_than_published(effects: Mapping[str, Any], root: Path, study: str, snapshot: str) -> bool:
+    """Whether the averages ``effects`` lack what those published in ``root`` of the same snapshot
+    have, for a reason that is not the study's. To be asked while the catalog is locked: others may
+    have been published since ``effects`` were begun."""
+    held = _published(root, study, snapshot)
+    return held is not None and _lacking(effects) > _lacking(held)
 
 
 def _lacking(effects: Mapping[str, Any]) -> int:

@@ -134,11 +134,23 @@ def test_averages_that_failed_are_made_again(
     publish(results, tmp_path, effects=made(results, tmp_path))
     assert not {"failed", "unavailable"} & set(reasons(tmp_path))
     assert made(results, tmp_path) is None
-    with monkeypatch.context() as patched:  # elsewhere, later: those there are not lost
-        patched.setattr(effects, "WELL", 5)
-        assert made(results, tmp_path) is not None
-        patched.setattr(effects, "_surrogate", lambda: None)
-        assert made(results, tmp_path) is None
+
+
+def test_averages_never_replace_better_ones_also_not_those_published_meanwhile(
+    tmp_path: Path, results: StudyResults
+) -> None:
+    better = made(results, tmp_path)  # both are begun before either is published
+    assert better is not None
+    fewer = json.loads(json.dumps(better))
+    for each in fewer["studies"][0]["objectives"]:
+        each.update(status="measured", reason="unavailable", one=[], two=[])
+    before = publish(results, tmp_path, effects=better)
+    said: list[str] = []
+    after = publish(results, tmp_path, effects=fewer, warn=said.append)
+    assert after == before and before.effects is not None
+    assert said[-1] == "the averages published before stay: those made now would be fewer"
+    later = publish(results, tmp_path, effects={**better, "made_with": {}})  # as many: these
+    assert later.effects not in (None, before.effects)
 
 
 def test_software_that_cannot_be_read_stops_no_publication(
