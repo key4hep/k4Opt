@@ -18,7 +18,7 @@ import { type Averages, refused } from "../results/effects";
 import { ReadError, shortName, type TrialRef } from "../results/read";
 import { useTheme } from "../theme";
 import { useDroppedFile } from "../useDroppedFile";
-import { type Opened, selectedOf, useOpening, type View } from "../useOpening";
+import { type Opened, placeOf, selectedOf, useOpening, type View } from "../useOpening";
 
 const LOCAL = "local.html";
 
@@ -78,15 +78,8 @@ export function Published() {
   const linkShown = useCallback((): string | null => {
     const at = now();
     if (at === null) return null;
-    const inner = at.level.above === null ? null : at.level.results.id;
     const effects = at.view === "results" && isWanted.current ? at.about.effects : null;
-    return linkTo({
-      ...at.about,
-      inner,
-      trial: selectedOf(at)?.[1] ?? null,
-      effects,
-      view: at.view,
-    });
+    return linkTo({ ...at.about, ...placeOf(at), effects, view: at.view });
   }, [now]);
 
   /** Make the address name the study and trial on screen, if it names others: whichever request failed, the
@@ -240,7 +233,7 @@ export function Published() {
   const newer =
     shown === null || newest === null || newest === shown.about.effects
       ? null
-      : linkTo({ ...shown.about, inner: null, trial: null, effects: newest, view: "results" });
+      : linkTo({ ...shown.about, ...placeOf(shown), effects: newest, view: "results" });
   const isCatalogs = isLatest && newest !== null && newest === shown?.about.effects;
   const averages = useAverages(
     shown,

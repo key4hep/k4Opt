@@ -854,6 +854,11 @@ main.study[data-view="results"]:has(.matrix[data-many="true"]) {
 .swatch[data-state="weak"] {
   background: repeating-linear-gradient(135deg, var(--ramp-3) 0 3px, var(--surface) 3px 4.5px);
 }
+.swatch[data-of="curve"] {
+  height: 0;
+  border: 0;
+  border-top: 1.5px dashed var(--text);
+}
 .swatch[data-state="invalid"] {
   background:
     linear-gradient(to top right, transparent 46%, var(--muted) 46% 54%, transparent 54%),

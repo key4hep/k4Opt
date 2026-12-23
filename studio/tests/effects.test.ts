@@ -4,6 +4,7 @@ import {
   cellAt,
   cellsOf,
   chosenOf,
+  dot,
   FIRST,
   flatOf,
   inputsOf,
@@ -19,6 +20,7 @@ import {
   pointOf,
   readingOf,
 } from "../src/figure/effects";
+import { keyOf } from "../src/figure/effectsImage";
 import { explained, notesOf, reasonOf, statusOf } from "../src/figure/effectsText";
 import { fetchEffects } from "../src/publication";
 import { type Averages, averagesIn, type Effect, readEffects } from "../src/results/effects";
@@ -292,13 +294,16 @@ describe("a range of whole numbers", () => {
 
   /** What is drawn of `matrix`: how many lines, from how many starts, and the texts. */
   function drawn(matrix: Matrix, width: number) {
-    const said = { lines: 0, starts: 0, texts: [] as string[] };
+    const said = { lines: 0, starts: 0, texts: [] as string[], from: [] as number[] };
     const context: Any = new Proxy(
       {
         measureText: (text: string) => ({ width: 6 * text.length }),
         lineTo: () => said.lines++,
         moveTo: () => said.starts++,
-        fillText: (text: string) => said.texts.push(text),
+        fillText: (text: string, x: number) => {
+          said.texts.push(text);
+          said.from.push(x - 3 * text.length);
+        },
       },
       { get: (held: Any, name) => held[name] ?? (() => {}), set: () => true },
     );
@@ -325,6 +330,62 @@ describe("a range of whole numbers", () => {
     expect(texts).toContain("10");
     expect(texts.filter((text) => text.includes("…"))).toEqual([]);
   });
+
+  /** The values below a panel `width` wide, `names` to choose from or the ends of a range. */
+  function below(names: string[], width: number, isListed: boolean) {
+    const matrix = { ...ranged("s".repeat(11)), marks: [] };
+    const [axis] = matrix.axes;
+    const n = names.length;
+    const at = (i: number) => (isListed ? (i + 0.5) / n : i / (n - 1));
+    const ticks = names.map((text, i) => ({ at: at(i), text }));
+    Object.assign(axis ?? {}, {
+      listed: isListed ? names : null,
+      title: "",
+      low: 0,
+      high: n,
+      ticks,
+    });
+    const { texts, from } = drawn(matrix, width);
+    const [first] = placesOf(matrix, width, 400).boxes;
+    if (!first) throw new Error("no panel");
+    const { box } = first;
+    return {
+      box,
+      values: texts.map((text, i) => ({ text, from: from[i] ?? 0 })).filter((v) => v.text),
+    };
+  }
+
+  it.each([[["polystyrene", "lead"]], [["polystyrene", "tungsten", "lead"]]])(
+    "cuts the names of %s before it leaves any out",
+    (names) => {
+      const { values } = below(names, 128 + 84 + 58, true);
+      expect(values.map(({ text }) => text.slice(0, 3))).toEqual(names.map((n) => n.slice(0, 3)));
+    },
+  );
+
+  it("keeps long values clear of the panels beside it", () => {
+    const { box, values } = below(["10 000", "20 000"], 128 + 84 + 58, false);
+    expect(values).toHaveLength(2);
+    for (const { text, from } of values) {
+      expect(from).toBeGreaterThan(box.x - 5);
+      expect(from + 6 * text.length).toBeLessThan(box.x + box.width + 5);
+    }
+  });
+
+  it("explains only what is drawn: a curve is dashed, and has nothing blank", () => {
+    const key = (matrix: Matrix, filling: string | null) =>
+      keyOf(matrix, placesOf(matrix, 900, 700, filling), null);
+    expect(key(ranged("sswwnnsssss"), null)).toMatchObject({
+      weak: "curve",
+      isBlank: false,
+      colors: null,
+    });
+    const { matrix } = of(made());
+    const surface = matrix.panels.find((panel) => panel.across !== panel.up)?.key ?? null;
+    expect(key(matrix, null)).toMatchObject({ weak: "surface", isBlank: true, colors: "average" });
+    expect(key(matrix, surface).colors).toBe("average");
+    expect(key(of(made(null)).matrix, null)).toMatchObject({ weak: null, colors: "measured" });
+  });
 });
 
 describe("a study without averages", () => {
@@ -334,6 +395,23 @@ describe("a study without averages", () => {
     expect(matrix.hasSurfaces).toBe(false);
     expect(matrix.marks).toHaveLength(results.trials.length);
     expect(matrix.shades?.low).toBeCloseTo(0.2);
+  });
+
+  it("tells the Pareto front by its shape where the colors say what was measured", () => {
+    const shapeOf = (group: "front" | "feasible", filled: string | null) => {
+      const drawn = { circles: 0, corners: 0 };
+      const context: Any = new Proxy(
+        { arc: () => drawn.circles++, lineTo: () => drawn.corners++ },
+        { get: (held: Any, name) => held[name] ?? (() => {}), set: () => true },
+      );
+      const [mark] = of(made(null)).matrix.marks;
+      if (!mark) throw new Error("no mark");
+      dot(context, { ...mark, group }, [0, 0], 5, () => "black", filled);
+      return drawn.corners > 0 ? "diamond" : "circle";
+    };
+    expect(shapeOf("front", "blue")).toBe("diamond");
+    expect(shapeOf("feasible", "blue")).toBe("circle");
+    expect(shapeOf("front", null)).toBe("circle");
   });
 
   it("has no panel of a parameter with a single value to take", () => {

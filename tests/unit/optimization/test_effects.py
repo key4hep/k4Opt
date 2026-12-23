@@ -581,12 +581,13 @@ def test_numbers_are_in_their_order_however_they_are_listed() -> None:
     axes = (
         Axis("a", Domain(values=(20, 5, 10.5))),
         Axis("b", Domain(values=("z", "a")), True),
+        Axis("c", Domain(values=(4, 1, 2)), True),  # choices as well, as Studio draws them
     )
-    points = list(itertools.product((5, 10.5, 20), ("a", "z")))
-    found = averaged(of(axes, points, lambda a, b: a + (b == "z")))
-    a, b = found["one"]
+    points = list(itertools.product((5, 10.5, 20), ("a", "z"), (1, 2, 4)))
+    found = averaged(of(axes, points, lambda a, b, c: a + (b == "z")))
+    a, b, c = found["one"]
     assert (a["grid"], a["mean"]) == ([5, 10.5, 20], [5.5, 11.0, 20.5])
-    assert b["grid"] == ["z", "a"]
+    assert (b["grid"], c["grid"]) == (["z", "a"], [1, 2, 4])
 
 
 @pytest.mark.parametrize("limit", ["MOST_PAIRED", "MOST_CELLS"])

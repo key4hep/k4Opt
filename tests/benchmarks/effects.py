@@ -287,7 +287,7 @@ def case(name: str, count: int, design: str, noise: str, seed: int, starts: int)
     took = time.perf_counter() - began
     everywhere = encoding.all(list(zip(*(np.asarray(c).tolist() for c in dense), strict=True)))
     forest = RandomForestRegressor(300, random_state=0, n_jobs=1).fit(rows, values)
-    curves = [axis.shown(16, cells=False) for axis in varied.axes]
+    curves = [axis.shown(effects.CURVE, cells=False) for axis in varied.axes]
     surfaces = [axis.shown(effects.SURFACE, cells=True) for axis in varied.axes]
     one, two = model.averages(curves, surfaces)
     support = _surrogate._Support(varied, surfaces)

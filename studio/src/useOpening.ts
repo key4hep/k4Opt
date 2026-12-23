@@ -177,3 +177,9 @@ export function selectedOf({ level, trials }: Pick<Shown<unknown>, "level" | "tr
   const trial = trials.get(id) ?? null;
   return trial === null ? null : ([id, trial] as const);
 }
+
+/** That trial and the study it is in, as a link names them. */
+export function placeOf(shown: Pick<Shown<unknown>, "level" | "trials">) {
+  const { above, results } = shown.level;
+  return { inner: above === null ? null : results.id, trial: selectedOf(shown)?.[1] ?? null };
+}

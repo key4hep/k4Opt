@@ -88,8 +88,10 @@ export function EffectsPlot(props: Props) {
     () => placesOf(matrix, size.width, size.height, filling),
     [matrix, size, filling],
   );
-  // a panel of parameters that were put away since fills nothing any more, also once they are back
+  // a panel of parameters that were put away since fills nothing any more and is not read, also once
+  // they are back
   if (filling !== null && !matrix.panels.some(({ key }) => key === filling)) setFilling(null);
+  if (cell !== null && !matrix.panels.some(({ key }) => key === cell.panel)) setCell(null);
   const filled = at.isSingle && matrix.panels.length > 1 ? filling : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme changes the page's colors
   useEffect(() => {
@@ -154,7 +156,7 @@ export function EffectsPlot(props: Props) {
     onHover(null);
   };
   const press = (event: KeyboardEvent, panel: Panel) => {
-    if (event.key === "Escape" && (cell !== null || filled !== null)) {
+    if (event.key === "Escape" && (reading || filled !== null)) {
       event.stopPropagation();
       if (filled !== null) fill(null);
       else setCell(null);
@@ -388,9 +390,9 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
   );
   return (
     <ul className="legend" aria-label="Key">
-      {shades && key.hasColors && (
+      {shades && key.colors && (
         <li>
-          {matrix.hasSurfaces ? "average" : "measured"}
+          {key.colors}
           <small>{low}</small>
           <i
             className="ramp"
@@ -407,7 +409,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
           const isDrawn = ["invalid", "rejected"].includes(trial.outcome); // the others as a circle
           return entry(called, <Shape kind={isDrawn ? trial.outcome : "none"} />);
         })}
-      {key.isWeak && entry(KEY.weak, <i className="swatch" data-state="weak" />)}
+      {key.weak && entry(KEY.weak, <i className="swatch" data-state="weak" data-of={key.weak} />)}
       {key.isBlank && entry(KEY.blank, <i className="swatch" />)}
       {key.isInvalid && entry(KEY.invalid, <i className="swatch" data-state="invalid" />)}
     </ul>

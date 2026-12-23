@@ -262,6 +262,8 @@ const RIGHT = 58; // for the values of the last curve
 const BELOW = 42;
 const ABOVE = 6;
 const APART = 10;
+const BEYOND = 3; // how far the values below a panel may go beyond its sides
+const LEAST_TEXT = 30; // of a value below a panel, before others are left out for it
 const LEAST = { width: 128, height: 72 };
 
 /** Where the panels are in a figure of `width` × `height`, which is larger where they need more; with
@@ -676,7 +678,8 @@ function trials(
   context.globalAlpha = 1;
 }
 
-/** The mark of a trial, as the table and the other figures have it; `filled` in a color of the scale. */
+/** The mark of a trial, as the table and the other figures have it; `filled` in a color of the scale,
+ * which leaves its shape to tell the Pareto front. */
 export function dot(
   context: CanvasRenderingContext2D,
   { group, trial }: Pick<Mark, "group" | "trial">,
@@ -714,12 +717,23 @@ export function dot(
     return;
   }
   const isOpen = group === "none";
-  context.beginPath();
-  context.arc(x, y, size + (isOpen ? 0 : 1), 0, 2 * Math.PI);
+  const outline = (reach: number) => {
+    context.beginPath();
+    if (filled === null || group !== "front") {
+      context.arc(x, y, reach, 0, 2 * Math.PI);
+      return;
+    }
+    const far = 1.4 * reach;
+    context.moveTo(x, y - far);
+    context.lineTo(x + far, y);
+    context.lineTo(x, y + far);
+    context.lineTo(x - far, y);
+    context.closePath();
+  };
+  outline(size + (isOpen ? 0 : 1));
   context.fillStyle = color("surface");
   context.fill();
-  context.beginPath();
-  context.arc(x, y, size, 0, 2 * Math.PI);
+  outline(size);
   if (!isOpen) {
     context.fillStyle = filled ?? own;
     context.fill();
@@ -762,15 +776,21 @@ function written(
     context.textAlign = "center";
     context.fillStyle = color("muted");
     const slot = across.listed ? (box.width - 2 * INSET) / across.listed.length : 66;
-    // of more names than there is room for, some are written
+    // names are cut to what there is room for; of so many that little would be left, some are written
     const widest = Math.max(0, ...across.ticks.map(({ text }) => context.measureText(text).width));
-    const every = across.listed ? Math.max(1, Math.ceil((Math.min(widest, 60) + 6) / slot)) : 1;
+    const every = across.listed
+      ? Math.max(1, Math.ceil((Math.min(widest, LEAST_TEXT) + 6) / slot))
+      : 1;
     let last = Number.NEGATIVE_INFINITY;
     across.ticks.forEach(({ at, text }, i) => {
       if (i % every !== 0) return;
       const shown = cut(text, slot * every - 6);
       const half = context.measureText(shown).width / 2;
-      const x = Math.min(xOf(box, at), box.x + box.width + 14 - half);
+      // clear of those of the panels beside it
+      const x = Math.max(
+        box.x - BEYOND + half,
+        Math.min(xOf(box, at), box.x + box.width + BEYOND - half),
+      );
       if (x - half < last + 6) return;
       last = x + half;
       context.fillText(shown, x, foot + 12);

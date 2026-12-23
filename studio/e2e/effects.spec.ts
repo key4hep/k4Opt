@@ -154,6 +154,13 @@ test("cuts fade trials, and leave the averages", async ({ page }) => {
   await open(page, made());
   const drawn = () =>
     page.locator(".matrix canvas").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const isDrawn = () =>
+    page.locator(".matrix canvas").evaluate((canvas: HTMLCanvasElement) => {
+      const { data } =
+        canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height) ?? {};
+      return data?.some((part) => part > 0) ?? false;
+    });
+  await expect.poll(isDrawn).toBe(true);
   const before = await drawn();
   await page.getByRole("button", { name: /^infeasible|^no result/ }).click();
   await expect(page.getByText("Cuts fade trials but do not change the averages")).toBeVisible();
@@ -173,6 +180,19 @@ test("a panel put away while it filled the figure does not fill it once it is ba
   await expect(page.locator(".panel")).toHaveCount(6);
   await material.check();
   await expect(page.locator(".panel")).toHaveCount(10);
+});
+
+test("an average of a parameter put away is not read once it is back", async ({ page }) => {
+  await open(page, made());
+  await clickAt(page, "The thickness and The material", 0.32, 0.02);
+  await expect(page.locator(".reading")).toBeVisible();
+  await page.getByRole("button", { name: "Parameters" }).click();
+  const material = page.getByRole("checkbox", { name: "The material" });
+  await material.uncheck();
+  await expect(page.locator(".panel")).toHaveCount(6);
+  await material.check();
+  await expect(page.locator(".panel")).toHaveCount(10);
+  await expect(page.locator(".reading")).toHaveCount(0);
 });
 
 test("the parameters are chosen and put in another order", async ({ page }) => {
@@ -332,10 +352,13 @@ test.describe("published averages", () => {
     await publish(page, second);
     await page.goto(`${link}&effects=${name(first)}`);
     await expect(tab(page)).toHaveAttribute("aria-selected", "true");
+    await page.locator('tr[data-trial="3"]').click();
     await status(page).click();
     await expect(page.getByRole("dialog", { name: "Predicted averages" })).toContainText("0.61");
     await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Newer averages" }).click();
+    await expect(page).toHaveURL(new RegExp(`effects=${name(second)}`));
+    await expect(selected(page)).toHaveAttribute("data-trial", "3");
     await status(page).click();
     await expect(page.getByRole("dialog", { name: "Predicted averages" })).toContainText("0.72");
     await expect(page.getByRole("link", { name: "Newer averages" })).toHaveCount(0);

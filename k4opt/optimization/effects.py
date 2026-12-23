@@ -121,7 +121,8 @@ class Axis:
         """Every value it can take, numbers in their order; ``None`` for a range that is averaged
         as a whole."""
         if (values := self.domain.values) is not None:
-            return values if self.choices else tuple(sorted(values, key=float))
+            named = any(isinstance(value, (str, bool)) for value in values)
+            return values if named else tuple(sorted(values, key=float))
         assert self.domain.range is not None
         low, high = self.domain.range
         if self.integer and high - low < LISTED:

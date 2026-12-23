@@ -11,6 +11,7 @@ import {
   paint,
   placesOf,
 } from "./effects";
+import type { Support } from "../results/effects";
 import { linesOf, NOTE } from "./figure";
 import { shadeAt, sharpnessOf, textsOf } from "./parallel";
 import { rowsOf } from "./parallelImage";
@@ -20,11 +21,12 @@ type Color = (name: string) => string;
 /** Which marks and patterns the panels drawn have, for the key beside them. */
 export interface Key {
   groups: { group: Group; mark: Pick<Mark, "group" | "trial">; called: string }[];
-  isWeak: boolean;
+  /** What the weakly supported averages shown are: a surface is hatched, a curve is dashed. */
+  weak: "surface" | "curve" | null;
   isBlank: boolean;
   isInvalid: boolean;
-  /** Whether a surface is drawn, or trials in its colors. */
-  hasColors: boolean;
+  /** What the colors are of: a surface, or else the trials; `null` where only curves are shown. */
+  colors: "average" | "measured" | null;
 }
 
 const called = ({ group, trial }: Mark) =>
@@ -38,7 +40,8 @@ const called = ({ group, trial }: Mark) =>
 
 export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
   const averages = at.boxes.flatMap(({ panel }) => panel.average ?? []);
-  const has = (state: string) => averages.some((a) => a.support.some((s) => s === state));
+  const has = (state: Support, inputs: number[]) =>
+    averages.some((a) => inputs.includes(a.parameters.length) && a.support.includes(state));
   const groups = new Map<string, Key["groups"][number]>();
   for (const mark of matrix.marks)
     if (kept === null || kept.showsExcluded || kept.matching.has(mark.trial.number))
@@ -46,10 +49,15 @@ export function keyOf(matrix: Matrix, at: Places, kept: Kept | null): Key {
   const order = Object.keys(GROUPS);
   return {
     groups: [...groups.values()].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)),
-    isWeak: has("w"),
-    isBlank: has("n"),
-    isInvalid: has("x"),
-    hasColors: matrix.shades !== null && at.boxes.some(({ panel }) => panel.across !== panel.up),
+    weak: has("w", [2]) ? "surface" : has("w", [1]) ? "curve" : null,
+    isBlank: has("n", [2]),
+    isInvalid: has("x", [1, 2]),
+    colors:
+      matrix.shades === null || at.boxes.every(({ panel }) => panel.across === panel.up)
+        ? null
+        : matrix.hasSurfaces
+          ? "average"
+          : "measured",
   };
 }
 
@@ -102,13 +110,16 @@ export function imageOf(
   const key = keyOf(matrix, at, kept);
   const entries: { width: number; draw: (x: number, y: number) => void }[] = [];
   const { shades } = matrix;
-  if (shades && key.hasColors) {
+  const { colors } = key;
+  if (shades && colors) {
     const [low = "", high = ""] = textsOf([shades.low, shades.high]);
-    const from = wide(low, 12) + 6;
+    const before = wide(colors, 12) + 6;
+    const from = before + wide(low, 12) + 6;
     entries.push({
       width: from + 126 + wide(high, 12),
       draw: (x, y) => {
-        say(low, x, y, "muted");
+        say(colors, x, y);
+        say(low, x + before, y, "muted");
         const ramp = context.createLinearGradient(x + from, 0, x + from + 120, 0);
         for (let step = 0; step <= 10; step += 1)
           ramp.addColorStop(
@@ -146,7 +157,22 @@ export function imageOf(
         say(called, x + 24, y);
       },
     });
-  if (key.isWeak)
+  if (key.weak === "curve")
+    entries.push({
+      width: 24 + wide(KEY.weak, 12),
+      draw: (x, y) => {
+        context.strokeStyle = color("text");
+        context.lineWidth = 1.5;
+        context.setLineDash([4, 4]);
+        context.beginPath();
+        context.moveTo(x, y);
+        context.lineTo(x + 18, y);
+        context.stroke();
+        context.setLineDash([]);
+        say(KEY.weak, x + 24, y);
+      },
+    });
+  if (key.weak === "surface")
     swatch(KEY.weak, (box) => {
       context.fillStyle = color("ramp-3");
       context.fillRect(box.x, box.y, box.width, box.height);
