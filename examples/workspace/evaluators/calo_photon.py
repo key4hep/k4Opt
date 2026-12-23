@@ -46,14 +46,15 @@ def shower_center(positions, energies):
     energies; None if every cell holds too little of the energy to count."""
     lengths = np.linalg.norm(positions, axis=1)
     directions = positions / lengths[:, np.newaxis]
-    # near[i, j]: whether cell j is within CORE of the line from the vertex through cell i. The
-    # memory for it grows with the square of the number of cells: 4 MB for 500, 400 MB for 5,000.
-    # For showers with many more, fill `near @ energies` a block of rows at a time
-    angles = np.arccos(np.clip(directions @ directions.T, -1.0, 1.0))
-    near = lengths * angles <= CORE
+
+    def near(direction):
+        """Whether each cell is within CORE of the line from the vertex along the direction."""
+        return lengths * np.arccos(np.clip(directions @ direction, -1.0, 1.0)) <= CORE
+
     # the core is around the cell with most energy near it. The hottest cell may be elsewhere: one
     # strongly ionizing particle can leave more in a cell than the shower in any of its own
-    core = near[np.argmax(near @ energies)] & (energies > 0)
+    around = [energies[near(direction)].sum() for direction in directions]
+    core = near(directions[np.argmax(around)]) & (energies > 0)
     positions, energies = positions[core], energies[core]
     weights = np.maximum(0, LOG_WEIGHT + np.log(energies / energies.sum()))
     return np.average(positions, axis=0, weights=weights) if weights.any() else None
