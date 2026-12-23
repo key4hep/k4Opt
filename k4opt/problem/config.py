@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,6 +33,7 @@ from k4opt.geometry import (
     TargetError,
 )
 from k4opt.geometry import Parameter as GeometryParameter
+from k4opt.geometry.dimensions import described, read_in
 from k4opt.problem._evaluators import _evaluators
 from k4opt.problem._fields import (
     _choice,
@@ -48,6 +49,7 @@ from k4opt.problem._fields import (
 )
 from k4opt.problem._parameters import _destinations, _parameters
 from k4opt.problem._samples import _check_options, _check_pipeline, _samples, _shared_stages
+from k4opt.problem.candidate import EXPRESSION_UNITS, expression
 from k4opt.problem.errors import ProblemConfigError
 from k4opt.problem.models import (
     SCHEMA_VERSION,
@@ -182,6 +184,7 @@ def _resolve_geometry(
                 "keep one of them"
             )
         first[attribute] = reference
+        _check_unit(catalog, target, [spec.geometry_set[reference]], None, where)
         set_targets.append(target)
     owner = {attribute: f"geometry.set {by!r}" for attribute, by in first.items()}
     targets: list[GeometryParameter] = []
@@ -205,6 +208,9 @@ def _resolve_geometry(
                 f"{target.file}, which {whom} sets already"
             )
         owner[attribute] = parameter.name
+        choices = parameter.choices if parameter.kind == "categorical" else (1.0,)
+        written = [expression(value, parameter.unit) for value in choices or ()]
+        _check_unit(catalog, target, written, parameter, where)
         targets.append(target)
     defaults, unsettled = _defaults(spec, tuple(targets), problem_path)
     return ResolvedProblem(
@@ -219,6 +225,44 @@ def _resolve_geometry(
         unsettled,
         tuple(set_targets),
     )
+
+
+def _check_unit(
+    catalog: Catalog,
+    target: GeometryParameter,
+    written: Sequence[str],
+    parameter: Parameter | None,
+    where: str,
+) -> None:
+    """Raise :class:`ProblemConfigError` if one of the expressions ``written`` at ``target`` is no
+    quantity of the kind the geometry holds there: a number without a unit for ``5.1*mm``, which
+    DD4hep would read as cm, or an energy for a length. ``parameter`` is the one that writes them,
+    ``None`` for ``geometry.set``."""
+    held = catalog.dimension(target.value)
+    if not held:  # not known, or a number, which may stand for anything
+        return
+    for text in written:
+        dimension = catalog.dimension(text)
+        if dimension is None or dimension == held or not text.strip("+-0. "):  # 0 is 0 in any unit
+            continue
+        named = [*re.findall(r"[A-Za-z]+", target.value), "mm", "GeV", "deg", "ns", "tesla"]
+        alike = (u for u in named if u in EXPRESSION_UNITS and catalog.dimension(u) == held)
+        unit = next(alike, None)
+        own = parameter is not None and parameter.kind != "categorical"  # its unit is its own
+        whose = "the parameter" if own else repr(text)
+        if not dimension:
+            what = f"{whose} has no unit, so DD4hep would read it in {read_in(held)}"
+        else:
+            what = f"{whose} is {described(dimension)}"
+        if unit is None:  # an area, say
+            fix = "; use a categorical parameter, with the unit in each choice" if own else ""
+        elif own:
+            fix = f"; give the parameter one, e.g. unit: {unit}"
+        else:
+            fix = f"; write e.g. '5*{unit}'"
+        raise ProblemConfigError(
+            f"{where} is {target.value!r} in {target.file}, {described(held)}, but {what}" + fix
+        )
 
 
 def _lookup(

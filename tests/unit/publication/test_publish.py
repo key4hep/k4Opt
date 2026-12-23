@@ -241,7 +241,7 @@ def test_the_local_paths_a_snapshot_carries_are_listed_before_anything_is_publis
         6,
         implementations=[probe],
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": [300, 170],
         },
@@ -325,7 +325,7 @@ def test_a_message_that_looks_like_it_holds_a_secret_is_published_as_a_note(
         6,
         implementations=[leaky],
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": [300, 170],
         },

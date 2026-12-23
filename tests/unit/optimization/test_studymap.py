@@ -329,7 +329,7 @@ def test_a_stage_has_the_events_and_seed_its_level_s_trials_ran_with(
         ],
         objectives=[("test.cell_count", *cells.values(), "minimize")],
     )
-    document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
+    document["parameters"][RADIUS]["targets"] = {"geometry": "Study_radius"}
     document["parameters"]["x"] = {
         "type": "continuous",
         "range": [1.0, 2.0],

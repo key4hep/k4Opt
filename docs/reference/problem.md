@@ -48,7 +48,7 @@ or a mapping with the file and values written into the geometry of every candida
 | Key | Meaning |
 | --- | --- |
 | `file` | The compact file, relative to `$K4GEO`. |
-| `set` | Attribute reference → value. A reference is a constant's name or the reference `k4opt geometry inspect` prints. A value is written as text, so it may be a DD4hep expression of the constants (`2*EMBarrel_rmin*cos(InclinationAngle)`); fractional numbers need a unit (`2.5*mm`). `true`, `false` and integers are written as given. |
+| `set` | Attribute reference → value. A reference is a constant's name or the reference `k4opt geometry inspect` prints. A value is written as text, so it may be a DD4hep expression of the constants (`2*EMBarrel_rmin*cos(InclinationAngle)`); a number needs a unit (`2.5*mm`) if it is fractional or the geometry has one there. `true`, `false` and integers are written as given. |
 
 Use `set` for what follows from a parameter elsewhere in the geometry, and for what every
 candidate needs but the geometry lacks, such as making passive material sensitive. An attribute
@@ -65,7 +65,7 @@ most 64 characters. It is what studies, records and `--param` use.
 | --- | --- | --- |
 | `type` | yes | `continuous`, `integer` or `categorical`. |
 | `choices` | categorical only | The values: unique strings, booleans or numbers, not mixed. |
-| `unit` | no | The unit of the parameter's numbers (`mm`, `deg`, `GeV`). Not for categorical parameters. |
+| `unit` | if the geometry has one | The unit of the parameter's numbers: `um`, `mm`, `cm`, `m`, `mrad`, `rad`, `deg`, `MeV`, `GeV`, `TeV`, `ns`, `ms`, `s` or `tesla`. Required where the geometry holds a value with a unit (`5.1*mm`). Not for categorical parameters: write the unit into each choice (`'5*mm'`). |
 | `default` | no | The reference value. `geometry` takes the value the geometry holds at the parameter's geometry target (continuous or integer parameters). Without a default, every candidate must give a value. |
 | `targets` | yes | Where the value goes: the [parameter bindings](#targets). |
 | `title` | no | What figures and Studio show instead of the name (one line, no unit). |

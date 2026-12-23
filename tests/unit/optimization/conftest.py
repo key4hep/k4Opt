@@ -56,7 +56,7 @@ def problem_document(
     of several evaluators."""
     evaluators = evaluators or [{"name": "test.trade_off", "version": "1"}]
     parameter = copy.deepcopy(parameter) or {
-        "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+        "targets": {"geometry": "Study_radius"},
         "type": "continuous",
         "range": [100.0, 600.0],
     }
@@ -176,7 +176,7 @@ def mixed_problem(write_problem: Callable[..., Path]) -> Path:
     """A problem whose trials end every way a record can, some of them with equal values."""
     return write_problem(
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": list(OUTCOME),
         },

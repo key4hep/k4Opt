@@ -99,7 +99,7 @@ def test_a_study_reads_back_with_its_problem_and_every_trial_as_recorded(
     assert (study.name, study.id, study.directory) == (report.name, report.id, output)
     (parameter,) = study.problem.parameters
     assert (parameter.name, parameter.kind) == (RADIUS, "categorical")
-    assert parameter.targets[0].canonical_target == "constants.InnerTracker_Barrel_radius_1"  # type: ignore[union-attr]
+    assert parameter.targets[0].canonical_target == "constants.Study_radius"  # type: ignore[union-attr]
     assert parameter.choices == (300, 500, 170, 120)
     assert [(o.metric, o.direction) for o in study.study.objectives] == [
         ("a", "minimize"),
@@ -150,7 +150,7 @@ def test_one_objective_has_all_its_best_trials_on_the_front(
 ) -> None:
     problem = write_problem(
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": [300, 500, 170],
         },

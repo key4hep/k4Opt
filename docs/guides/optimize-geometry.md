@@ -37,6 +37,9 @@ k4opt writes each candidate's value into a private copy of the geometry as `<val
 original is never modified. A parameter can set several values at once
 (`geometry: [ECal_cell_size, ECal_endcap_cell_size]`).
 
+Where the geometry has a unit, the parameter needs one of the same kind: DD4hep reads a bare number
+in cm, GeV or rad, so `6.0` in place of `5.1*mm` would be a cell of 6 cm. k4opt refuses that.
+
 ## Search it
 
 ```yaml title="examples/workspace/studies/cld-ecal-granularity.yaml"

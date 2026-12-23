@@ -68,7 +68,7 @@ def nested_problem(write_problem: Callable[..., Path]) -> Path:
         objectives=[CELLS],
     )
     document = yaml.safe_load(path.read_text())
-    document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
+    document["parameters"][RADIUS]["targets"] = {"geometry": "Study_radius"}
     document["parameters"]["x"] = {
         "type": "continuous",
         "range": [1.0, 2.0],

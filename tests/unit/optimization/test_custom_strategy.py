@@ -608,7 +608,7 @@ def test_a_strategy_of_ones_own_searches_its_level_and_a_grid_the_level_below(
         objectives=[cells],
     )
     document = yaml.safe_load(path.read_text())
-    document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
+    document["parameters"][RADIUS]["targets"] = {"geometry": "Study_radius"}
     document["parameters"]["x"] = {
         "type": "continuous",
         "range": [100.0, 600.0],

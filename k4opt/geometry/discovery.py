@@ -33,6 +33,7 @@ from typing import Any, overload
 
 from lxml import etree
 
+from k4opt.geometry.dimensions import Dimension, dimension
 from k4opt.geometry.errors import AmbiguousTargetError, UnknownTargetError
 from k4opt.geometry.includes import ExternalInclude, IncludeEdge, walk_includes
 from k4opt.geometry.references import CONSTANTS_PREFIX, Step, is_name, is_value, parse_reference
@@ -231,6 +232,14 @@ class Catalog(Sequence[Parameter]):
             p
             for p in self._parameters
             if needle in p.target.lower() or needle in p.file.lower() or needle in p.value.lower()
+        )
+
+    def dimension(self, expression: str) -> Dimension | None:
+        """The dimension of ``expression`` in this geometry, ``None`` where it is not known
+        (:mod:`k4opt.geometry.dimensions`)."""
+        return dimension(
+            expression,
+            lambda name: [p.value for p in self._by_target.get(f"{CONSTANTS_PREFIX}.{name}", ())],
         )
 
     def lookup(self, target: str, file: str | None = None) -> Parameter:

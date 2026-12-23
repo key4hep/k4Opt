@@ -60,11 +60,11 @@ def traded(tmp_path: Path) -> Path:
             "radius": {
                 "type": "continuous",
                 "targets": {
-                    "geometry": "InnerTracker_Barrel_radius_1",
+                    "geometry": "Study_radius",
                     "evaluators": {"trade": "x"},
                 },
             },
-            "layers": {"type": "integer", "targets": {"geometry": "InnerTracker_Barrel_radius_0"}},
+            "layers": {"type": "integer", "targets": {"geometry": "Study_layers"}},
         },
         "evaluators": {"trade": {"implementation": "trade_off.py:TradeOff"}},
     }
@@ -183,7 +183,7 @@ def test_a_nested_study_resumed_with_other_titles_reads_back(
         "parameters": {
             "radius": {
                 "type": "continuous",
-                "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+                "targets": {"geometry": "Study_radius"},
             },
             "x": {"type": "continuous", "targets": {"evaluators": {"check": "x"}}},
         },

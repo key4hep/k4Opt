@@ -35,7 +35,7 @@ def grid_values(scope: StudyScope) -> dict[str, list[Any]]:
 def two_parameters(**world: Any) -> dict[str, Any]:
     """The trade-off problem with a second parameter, ``world``, which the geometry reads."""
     document = problem_document()
-    declared = {"targets": {"geometry": "world_side"}, "type": "integer", "range": [1, 3]}
+    declared = {"targets": {"geometry": "Study_layers"}, "type": "integer", "range": [1, 3]}
     document["parameters"]["world"] = {
         key: value for key, value in (declared | world).items() if value is not None
     }

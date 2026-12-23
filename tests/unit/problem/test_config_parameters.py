@@ -358,7 +358,7 @@ def test_an_option_written_in_the_shared_stages_points_there(doc: dict[str, Any]
         ({"simulation": "action.run"}, {}, "it takes a list of values"),
         ({"simulation": "numberOfEvents"}, {}, "an option that k4opt sets"),
         ({"simulation": "steeringFile"}, {}, "--steeringFile is not supported"),
-        ({"simulation": "physics.rangecut"}, {"unit": "s"}, "unit 's' cannot"),
+        ({"simulation": "physics.rangecut"}, {"unit": "kg"}, "unit 'kg' cannot"),
         ({"geometry": "X"}, {"unit": "inch"}, "unit 'inch' cannot be written"),
     ],
 )

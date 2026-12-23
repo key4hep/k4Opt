@@ -231,7 +231,7 @@ def test_a_categorical_parameter_is_a_category_axis() -> None:
         ("minimize",),
         [("feasible", [2]), ("feasible", [1])],
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": ["thin", "thick"],
         },

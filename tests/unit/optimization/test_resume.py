@@ -109,7 +109,7 @@ def test_a_study_does_not_resume_with_its_parameters_in_another_order(tmp_path: 
     # candidates, the sampler and evaluators (test.trade_off reads the first value) follow it
     document = problem_document()
     document["parameters"]["world"] = {
-        "targets": {"geometry": "world_side"},
+        "targets": {"geometry": "Study_layers"},
         "type": "continuous",
         "range": [1.0, 2.0],
     }
@@ -1310,7 +1310,7 @@ def rejecting(write_problem: Callable[..., Path], diagnostic: str | None = None)
     check = {"name": "test.candidate_check", "version": "1"}
     return write_problem(
         parameter={
-            "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+            "targets": {"geometry": "Study_radius"},
             "type": "categorical",
             "choices": [150, 250],
         },

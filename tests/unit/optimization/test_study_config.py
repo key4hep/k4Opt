@@ -581,7 +581,7 @@ def test_a_default_the_geometry_gives_is_held_once_known_and_checked(
         "type": "continuous",
         "unit": "mm",
         "default": "geometry",
-        "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
+        "targets": {"geometry": "Study_radius"},
     }
     study = parse(flat())
     assert study.pending == ("radius",) and "radius" not in study.fixed

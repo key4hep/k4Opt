@@ -44,7 +44,7 @@ def two_parameters(write_problem: Callable[..., Path]) -> Path:
     )
     document = yaml.safe_load(path.read_text())
     # the radius sets the geometry alone; x the setting of the check
-    document["parameters"][RADIUS]["targets"] = {"geometry": "InnerTracker_Barrel_radius_1"}
+    document["parameters"][RADIUS]["targets"] = {"geometry": "Study_radius"}
     document["parameters"]["x"] = {
         "type": "continuous",
         "range": [1.0, 2.0],
