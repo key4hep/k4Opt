@@ -20,7 +20,6 @@ from typing import Any
 import pytest
 
 from k4opt.cli import main
-from k4opt.execution import _kerberos
 from tests.support.geometry import CLD_COMPACT
 from tests.support.workspaces import copy_workspace, edit
 
@@ -64,10 +63,7 @@ def quickstart(workspace: Path, tmp_path_factory: pytest.TempPathFactory) -> Pat
     """The study directory of the quickstart, run once for the tests that read or reuse it."""
     output = tmp_path_factory.mktemp("runs") / "quickstart"
     study = workspace / "studies" / "quickstart.yaml"
-    with pytest.MonkeyPatch.context() as patch:
-        # as tests/conftest.py has it for each test, which a fixture of the module runs before
-        patch.setattr(_kerberos, "keep", lambda args, err: None)
-        run("optimize", study, "--workers", "2", "--output", output)
+    run("optimize", study, "--workers", "2", "--output", output)
     return output
 
 

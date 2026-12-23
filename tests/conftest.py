@@ -7,7 +7,20 @@ run on: they see as much memory as any number of workers needs, unless one says 
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """The tests, and every ``k4opt`` they start, find no settings of the user who runs them: no
+    batch profiles, and no key of ``k4opt auth``, which a study started by a test would otherwise
+    run with, under the user's ``k5start``."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("no-settings")))
+        patch.delenv("K4OPT_PROFILES", raising=False)  # names a file of them anywhere
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -19,11 +32,9 @@ def ample_memory(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A study runs under ``k5start`` where the user set up a key: not in the tests, which never
-    use the user's (tests/unit/execution/test_kerberos.py tests it, with a ``k5start`` of its
-    own), nor does what they are told depend on whether this machine could make one."""
-    from k4opt.execution import _kerberos, _placement
+    """What the tests are told does not depend on whether this machine could make a key, nor on
+    whether they run with a Kerberos ticket (tests/unit/execution/test_kerberos.py tests both)."""
+    from k4opt.execution import _placement
 
-    monkeypatch.setattr(_kerberos, "keep", lambda args, err: None)
     monkeypatch.setattr(_placement, "offered", lambda: False)
     monkeypatch.setattr(_placement, "needs_ticket", lambda profile, paths: False)

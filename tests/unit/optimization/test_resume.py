@@ -708,6 +708,7 @@ def test_a_variable_not_known_to_be_irrelevant_refuses_by_name(
     monkeypatch: pytest.MonkeyPatch,
     name: str,
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))  # where settings are read without XDG_CONFIG_HOME
     monkeypatch.setenv(name, "as it was made")
     problem, output = write_problem(), tmp_path / "s"
     run(problem, output, 1, seed=1)
