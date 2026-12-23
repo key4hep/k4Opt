@@ -675,13 +675,16 @@ def _base(
     notes: tuple[str, ...] = ()
     if "/nightlies/" in setup or "-nightlies." in setup:
         notes = ("a nightly: a later build overwrites its slot, and this one is then gone",)
-    heads = len(release.get("packages") or {})  # the HEAD ones: the rest are in the manifests
-    source = {"release": release.get("build", {}).get("release"), "head_packages": heads}
+    # the ones built from a repository's head, by the commit each was built from (None: its build
+    # says none): the rest are releases, which the manifests name
+    packages = cast(Mapping[str, Mapping[str, Any]], release.get("packages") or {})
+    heads = {name: package.get("revision") for name, package in packages.items()}
+    source = {"release": release.get("build", {}).get("release"), "heads": heads}
     return Requirement(
         "base",
         "base",
         f"Key4hep {build.label}",
-        f"{build.platform}, {release.get('count')} packages, {heads} built from "
+        f"{build.platform}, {release.get('count')} packages, {len(heads)} built from "
         "a repository's head, with their revisions",
         tuple(stages),
         tuple(trials),

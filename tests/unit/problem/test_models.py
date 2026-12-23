@@ -231,6 +231,16 @@ def test_aliases_that_expand_too_far_are_refused() -> None:
         freeze({"tower": _alias_tower(40)}, "p")
 
 
+def test_only_what_aliases_repeat_is_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(frozen_module, "_MAX_VALUES", 10)
+    long = freeze({"values": list(range(100))}, "p")
+    assert isinstance(long, Mapping) and len(long["values"]) == 100  # type: ignore[arg-type]
+    shared = list(range(4))
+    freeze([shared, shared, shared], "p")
+    with pytest.raises(ProblemConfigError, match="aliases expand to more than 10 values"):
+        freeze([shared, shared, shared, shared], "p")
+
+
 def test_aliases_below_the_limit_are_kept_and_shared_results_are_equal() -> None:
     frozen = freeze({"tower": _alias_tower(10)}, "p")
     assert isinstance(frozen, Mapping)
