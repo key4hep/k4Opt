@@ -117,6 +117,7 @@ export function explained(asked: Asked): Explained {
     value: count(effect.configurations, "combination"),
     ...(left && { hint: `Not used: ${left}` }),
   };
+  const hasSurfaces = effect.averages.some((a) => a.parameters.length === 2);
   const quality = effect.skill === null ? [] : [qualityOf(effect.skill)];
   if (effect.status === "measured")
     return { summary: reasonOf(asked) ?? NONE, facts: [measured, ...quality], caution: null };
@@ -133,7 +134,7 @@ export function explained(asked: Asked): Explained {
       ...quality,
       {
         name: "Well supported",
-        value: `${Math.round(100 * (effect.supported ?? 0))}% of averages`,
+        value: `${Math.round(100 * (effect.supported ?? 0))}% of ${hasSurfaces ? "two-parameter averages" : "averages"}`,
         hint: "Hatched or dashed: weakly supported. Blank: no trials nearby.",
       },
     ],

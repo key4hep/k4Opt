@@ -27,7 +27,7 @@ import math
 import warnings
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, TextIO
 
@@ -115,6 +115,12 @@ class Axis:
     domain: Domain
     choices: bool = False
     integer: bool = False
+    # the ends of its numbers, looked for once: a list can be long, and each value is placed by them
+    ends: tuple[float, float] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        numbers = [0.0] if self.choices else [float(value) for value in self.domain.edges]
+        object.__setattr__(self, "ends", (min(numbers), max(numbers)))
 
     @property
     def listed(self) -> tuple[Scalar, ...] | None:
@@ -136,12 +142,6 @@ class Axis:
             low, high = self.domain.range
             return range(int(low), int(high) + 1)
         return self.listed
-
-    @property
-    def ends(self) -> tuple[float, float]:
-        """The ends of its numbers."""
-        values = [float(value) for value in self.domain.edges]
-        return min(values), max(values)
 
     def shown(self, count: int, *, cells: bool) -> tuple[Scalar, ...]:
         """The values it is shown at: every listed one, or ``count`` of a range, from end to end or
@@ -618,9 +618,10 @@ def _summarize(results: StudyResults, found: Mapping[str, Any], err: TextIO) -> 
                 below[each["status"]] += 1
                 continue
             if each["status"] in (PREDICTED, LIMITED):
+                averages = "two-parameter averages" if each["two"] else "averages"
                 detail = (
                     f"prediction quality {each['skill']:.2f} (1 is perfect), "
-                    f"{each['supported']:.0%} well supported"
+                    f"{each['supported']:.0%} of {averages} well supported"
                 )
             elif each["status"] == EXACT:
                 detail = "every combination was measured"

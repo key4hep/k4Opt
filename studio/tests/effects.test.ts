@@ -456,7 +456,7 @@ describe("what is said of the averages", () => {
     expect(facts.map(({ name, value }) => [name, value])).toEqual([
       ["Measured", "36 combinations"],
       ["Prediction quality", "0.81"],
-      ["Well supported", "50% of averages"],
+      ["Well supported", "50% of two-parameter averages"],
     ]);
     expect(caution).toMatch(/not to rule out/);
   });

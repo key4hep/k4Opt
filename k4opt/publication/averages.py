@@ -52,7 +52,18 @@ def averaged(
     a person watches it on ``err``. ``None`` where there is nothing new to publish, and those
     published stay: they were made of this snapshot in the same way, or those made now lack what
     they have; or no two parameters are searched. What failed before (no memory left, say) or found
-    no scikit-learn that works may succeed now, and is made again."""
+    no scikit-learn that works may succeed now, and is made again. Whatever goes wrong is said, and
+    the study is published without new ones."""
+    try:
+        return _averaged(results, root, snapshot, err)
+    except Exception as exc:
+        Steps(err).warn(f"no new averages: {type(exc).__name__}: {exc}")
+        return None
+
+
+def _averaged(
+    results: StudyResults, root: Path, snapshot: str, err: TextIO
+) -> dict[str, object] | None:
     held = _published(root, results.id, snapshot)
     now = {"made_with": made_with(), "settings": settings()}
     if held is not None and not _lacking(held) and made_alike(held, now):

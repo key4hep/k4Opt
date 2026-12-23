@@ -141,6 +141,23 @@ def test_averages_that_failed_are_made_again(
         assert made(results, tmp_path) is None
 
 
+def test_software_that_cannot_be_read_stops_no_publication(
+    tmp_path: Path, results: StudyResults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable() -> dict[str, object]:
+        raise OSError("disk")
+
+    before = publish(results, tmp_path, effects=made(results, tmp_path))
+    monkeypatch.setattr("k4opt.publication.averages.made_with", unreadable)
+    monkeypatch.setattr("k4opt.publication.cli.load_results", lambda path: results)
+    err = io.StringIO()
+    command = ["publish", "s", "--output", str(tmp_path), "--yes"]
+    assert main(command, stdout=io.StringIO(), stderr=err) == 0
+    assert "no new averages: OSError: disk" in err.getvalue()
+    entry = Catalog.from_json((tmp_path / CATALOG_NAME).read_bytes()).study(results.id)
+    assert entry is not None and entry.effects == before.effects is not None
+
+
 def test_averages_say_of_which_snapshot_they_are_whatever_they_hold(results: StudyResults) -> None:
     held = {"format": "another", "snapshot": "0" * 64, "studies": []}
     data = json.loads(effects_file(results.id, "a" * 64, held)[1])
