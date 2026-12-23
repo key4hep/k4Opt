@@ -13,6 +13,9 @@ export const LARGEST = 50 * 1024 * 1024;
 /** Which trial of which study: a number alone says too little, every inner study has a trial 0. */
 export type TrialRef = readonly [studyId: string, number: number];
 
+/** What a parameter is searched in: the values listed for it, or every one between two. */
+export type Domain = { values: Scalar[] } | { low: number; high: number };
+
 export interface Parameter {
   name: string;
   called: string;
@@ -24,6 +27,8 @@ export interface Parameter {
   role: "searched" | "tuned" | "fixed";
   /** The values it is searched or tuned in, in words; none of a fixed one. */
   domain: string | null;
+  /** The values themselves. */
+  reach: Domain | null;
   held: Scalar | null;
 }
 
@@ -108,8 +113,10 @@ export interface Results {
   strategy: string;
   /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
   provenance: Fact[];
-  /** Of the study a file is the export of: its map, and the record it is a map of (map/model.ts). */
+  /** Of the study a file is the export of: its map, and the record it is a map of (map/model.ts); and
+   * the averages of its parameters, if the file holds them (effects.ts). */
   source: { map: unknown; study: Fields } | null;
+  effects: unknown;
 }
 
 export interface Fact {
@@ -159,7 +166,7 @@ function flag(value: unknown, where: string): boolean {
 }
 
 /** `value` read by `read`, or `null` where the export holds none. */
-function optional<T>(
+export function optional<T>(
   value: unknown,
   where: string,
   read: (value: unknown, where: string) => T,
@@ -167,7 +174,7 @@ function optional<T>(
   return value === undefined || value === null ? null : read(value, where);
 }
 
-function scalar(value: unknown, where: string): Scalar {
+export function scalar(value: unknown, where: string): Scalar {
   return typeof value === "string" || typeof value === "boolean" ? value : finite(value, where);
 }
 
@@ -299,6 +306,7 @@ export function readResults(data: unknown): Results {
         // as the record says, never from the values of the trials, which may agree by chance
         role: searched.includes(name) ? "searched" : held === null ? "tuned" : "fixed",
         domain: held === null ? domainOf(domain, unit, `the domain of ${name}`) : null,
+        reach: held === null ? reachOf(domain, `the domain of ${name}`) : null,
         held,
       };
     }),
@@ -316,7 +324,18 @@ export function readResults(data: unknown): Results {
     strategy: strategy(study.strategy),
     provenance: provenance(study, statistics, form.exhausted),
     source: form.map === undefined ? null : { map: form.map, study },
+    effects: form.effects ?? null,
   };
+}
+
+function reachOf(value: unknown, where: string): Domain | null {
+  const held = optional(value, where, fields);
+  if (held === null) return null;
+  if (held.values !== undefined)
+    return { values: list(held.values, where).map((v) => scalar(v, where)) };
+  const [low, high] = list(held.range, where).map((v) => finite(v, where));
+  if (low === undefined || high === undefined) return refuse(where, "has no two ends");
+  return { low, high };
 }
 
 /** The values a parameter is searched in: `5.1, 20 mm`, `16 values`, `2.5 to 10 mm`. */

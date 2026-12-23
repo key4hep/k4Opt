@@ -2,7 +2,8 @@
 
 ``k4opt study export`` writes one of them (both are in the documentation's Outputs). JSON is the
 typed form, :meth:`~k4opt.optimization.StudyResults.to_json`, with every value as recorded and no
-location, the same bytes a publication holds (:mod:`k4opt.publication`). CSV
+location, as a publication holds it (:mod:`k4opt.publication`), and with ``effects``, the averages
+of its parameters (:mod:`k4opt.optimization.effects`), if they are given. CSV
 is one row per trial, by number, with columns that only the problem decides, so that the exports
 of a study line up however many trials it has; a missing value is an empty cell, never 0 or NaN,
 a float is written with all its digits, and text with its control characters escaped. Either is
@@ -16,10 +17,11 @@ import io
 import os
 import unicodedata
 import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TextIO
 
-from k4opt.jsonio import publish
+from k4opt.jsonio import compact, publish
 from k4opt.optimization._results import StudyResults
 from k4opt.optimization._scope import limit_names
 from k4opt.optimization._study import trial_directory
@@ -27,6 +29,9 @@ from k4opt.optimization.errors import OptimizationError
 from k4opt.record import SUMMARY_NAME
 
 FORMATS = ("csv", "json")
+LARGEST = 50 * 2**20
+"""The largest file k4Opt Studio opens (``LARGEST`` in ``studio/src/results/read.ts``): averages
+never make an export larger."""
 
 
 def _stages(results: StudyResults) -> list[str]:
@@ -154,16 +159,22 @@ def to_csv(results: StudyResults) -> str:
     return buffer.getvalue()
 
 
-def export(
-    results: StudyResults, form: str, out: TextIO, output: str | os.PathLike[str] | None
-) -> None:
-    """Write the ``form`` (``csv`` or ``json``) export of ``results`` to ``out``, or to the new
-    file ``output``: published whole (:func:`k4opt.jsonio.publish`), never over an existing file
-    and never into the study directory, which reading leaves as it is."""
-    text = results.to_json() if form == "json" else to_csv(results)
-    if output is None:
-        out.write(text)
-        return
+def room_for_effects(results: StudyResults) -> int:
+    """How many bytes of averages the JSON export of ``results`` has room for; below 1, none."""
+    return LARGEST - len(results.to_json().encode()) - 2**10
+
+
+def with_effects(text: str, effects: Mapping[str, object]) -> str:
+    """The JSON form ``text`` of a study with its ``effects``, on one line: a study has thousands
+    of averages, which no one reads one by one."""
+    ending = "\n}\n"
+    assert text.endswith(ending)
+    return f'{text[: -len(ending)]},\n  "effects": {compact(effects)}{ending}'
+
+
+def check_output(results: StudyResults, output: str | os.PathLike[str]) -> Path:
+    """The path of the new file ``output``; :class:`OptimizationError` for one that exists, is in no
+    directory there is, or is in the study directory, which reading leaves as it is."""
     path = Path(os.path.abspath(Path(output).expanduser()))
     study = results.directory
     if study is not None and Path(os.path.realpath(path)).is_relative_to(os.path.realpath(study)):
@@ -171,6 +182,30 @@ def export(
             f"{path} is in the study directory {study}; reading a study adds nothing "
             "to it, so export somewhere else"
         )
+    if os.path.lexists(path):
+        raise OptimizationError(f"{path} already exists; choose a new --output")
+    if not path.parent.is_dir():
+        raise OptimizationError(f"there is no directory {path.parent}; make it first")
+    return path
+
+
+def export(
+    results: StudyResults,
+    form: str,
+    out: TextIO,
+    output: str | os.PathLike[str] | None,
+    effects: Mapping[str, object] | None = None,
+) -> None:
+    """Write the ``form`` (``csv`` or ``json``) export of ``results`` to ``out``, or to the new
+    file ``output``: published whole (:func:`k4opt.jsonio.publish`), never over an existing file
+    and never into the study directory. The JSON holds the ``effects`` given."""
+    text = results.to_json() if form == "json" else to_csv(results)
+    if form == "json" and effects is not None:
+        text = with_effects(text, effects)
+    if output is None:
+        out.write(text)
+        return
+    path = check_output(results, output)
     try:
         publish(path, text)
     except FileExistsError:

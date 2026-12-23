@@ -124,14 +124,18 @@ export function useOpening<About>() {
   );
   /** Go to the study `id` of the file that is open, as `open` does, but with nothing to wait for: a
    * file asked for meanwhile is given up. Says whether there is such a study. Its results are shown,
-   * unless another `view` is asked for. */
+   * unless another `view` is asked for, and `about` it stays what is known, unless it is given. */
   const go = useCallback(
-    (id: string, trial: number | null, view: View = "results"): boolean => {
+    (id: string, trial: number | null, view: View = "results", about?: About): boolean => {
       if (latest.current === null) return false;
       giveUp();
       try {
         const at = latest.current;
-        const { shown, problem } = arrive({ ...at, view: possible(at.top, view) }, id, trial);
+        const { shown, problem } = arrive(
+          { ...at, about: about ?? at.about, view: possible(at.top, view) },
+          id,
+          trial,
+        );
         put(shown);
         setProblem(problem);
         return true;
@@ -172,4 +176,10 @@ export function selectedOf({ level, trials }: Pick<Shown<unknown>, "level" | "tr
   const { id } = level.results;
   const trial = trials.get(id) ?? null;
   return trial === null ? null : ([id, trial] as const);
+}
+
+/** That trial and the study it is in, as a link names them. */
+export function placeOf(shown: Pick<Shown<unknown>, "level" | "trials">) {
+  const { above, results } = shown.level;
+  return { inner: above === null ? null : results.id, trial: selectedOf(shown)?.[1] ?? null };
 }

@@ -1,11 +1,14 @@
 // The published studies (`k4opt publish`), as the server of this page passes them on: their catalog,
 // and the snapshot of each, the JSON export of the study under a name its content gives.
 
+import { type Effects, readPublished } from "./results/effects";
+import type { Levels } from "./results/levels";
 import {
   fields,
   finite,
   LARGEST,
   list,
+  optional,
   parseResults,
   ReadError,
   type Results,
@@ -29,6 +32,8 @@ export interface Entry {
   /** The first digits of the SHA-256 of its current snapshot, which name it, and all of them. */
   snapshot: string;
   sha256: string;
+  /** The SHA-256 of the averages made of that snapshot last; `null` if there are none. */
+  effects: string | null;
 }
 
 /** Which snapshot of which published study. */
@@ -43,13 +48,16 @@ export interface Link extends Snapshot {
   /** The id of an inner study, looked up in the snapshot and never asked for; `null` for the study itself. */
   inner: string | null;
   trial: number | null;
+  /** The first digits of the SHA-256 of the averages that are shown, which stay those of the link when
+   * others are made later; `null` if none are. */
+  effects: string | null;
   view: View;
 }
 
 /** What a link shows unless it says otherwise: the map of a study, the results where it names a
- * trial or an inner study. */
-function viewOf({ inner, trial }: Pick<Link, "inner" | "trial">): View {
-  return inner === null && trial === null ? "study" : "results";
+ * trial, an inner study or averages. */
+function viewOf({ inner, trial, effects }: Pick<Link, "inner" | "trial" | "effects">): View {
+  return inner === null && trial === null && effects === null ? "study" : "results";
 }
 
 /** The studies of a catalog, the last published first. */
@@ -62,7 +70,10 @@ export function readCatalog(data: unknown): Entry[] {
       const held = fields(value, "a study of the catalog");
       const id = text(held.id, "a study's id");
       const digest = text(fields(held.snapshot, `${id}'s snapshot`).sha256, `${id}'s sha256`);
-      if (!ID.test(id) || !DIGEST.test(digest))
+      const effects = optional(held.effects, `${id}'s averages`, (value, where) =>
+        text(fields(value, where).sha256, `${where}' sha256`),
+      );
+      if (!ID.test(id) || !DIGEST.test(digest) || (effects !== null && !DIGEST.test(effects)))
         throw new ReadError("the catalog names a study by no id or digest of k4opt's");
       return {
         id,
@@ -74,6 +85,7 @@ export function readCatalog(data: unknown): Entry[] {
         published: text(held.published, `${id}'s publication`),
         snapshot: digest.slice(0, 16),
         sha256: digest,
+        effects,
       };
     })
     .sort((a, b) => b.published.localeCompare(a.published));
@@ -94,14 +106,14 @@ export function namesOf(entries: Entry[]): Map<string, string> {
 }
 
 /** The bytes at `path` of the publication. The path is made here, never taken from what is read. */
-async function read(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+async function read(path: string, signal?: AbortSignal, what = "study"): Promise<ArrayBuffer> {
   let response: Response;
   try {
     response = await fetch(`data/${path}`, { credentials: "omit", redirect: "error", signal });
   } catch {
     throw new ReadError("the published studies cannot be reached just now");
   }
-  if (response.status === 404) throw new ReadError("the publication holds no such study");
+  if (response.status === 404) throw new ReadError(`the publication holds no such ${what}`);
   if (!response.ok) throw new ReadError("the published studies cannot be reached just now");
   return withinLimit(response);
 }
@@ -149,10 +161,7 @@ export async function fetchStudy(
   signal?: AbortSignal,
 ): Promise<Results> {
   const bytes = await read(`studies/${id}/snapshots/${snapshot}.json`, signal);
-  if (globalThis.crypto?.subtle === undefined)
-    throw new ReadError("a published study can be checked only on a page served over HTTPS");
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const found = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const found = await digestOf(bytes);
   if (!found.startsWith(sha256) || !found.startsWith(snapshot))
     throw new ReadError("the study is not the one that was published: its checksum differs");
   const results = parseResults(new TextDecoder().decode(bytes));
@@ -160,33 +169,64 @@ export async function fetchStudy(
   return results;
 }
 
+async function digestOf(bytes: ArrayBuffer): Promise<string> {
+  if (globalThis.crypto?.subtle === undefined)
+    throw new ReadError("a published study can be checked only on a page served over HTTPS");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The averages `effects` of a snapshot, of which `levels` are the studies, once their bytes have the
+ * checksum that names them. They are never others: not of another snapshot, nor made later. */
+export async function fetchEffects(
+  { id, snapshot }: Snapshot,
+  effects: string,
+  levels: Levels,
+  signal?: AbortSignal,
+): Promise<Effects> {
+  const path = `studies/${id}/effects/${effects.slice(0, 16)}.json`;
+  const bytes = await read(path, signal, "averages");
+  if (!(await digestOf(bytes)).startsWith(effects))
+    throw new ReadError("they are not those that were published: their checksum differs");
+  let data: unknown;
+  try {
+    data = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new ReadError("they are not JSON");
+  }
+  return readPublished(data, snapshot, levels);
+}
+
 /** The link in `search`, the query of an address; `null` without one, `undefined` for one that is no
  * link to a study. */
 export function readLink(search: string): Link | null | undefined {
   const query = new URLSearchParams(search);
   if (!query.has("study")) return null;
-  const names = ["study", "snapshot", "inner", "trial", "view"];
+  const names = ["study", "snapshot", "inner", "trial", "effects", "view"];
   if (names.some((name) => query.getAll(name).length > 1)) return undefined; // which one is meant?
-  const [id = "", snapshot = "", inner, trial, view] = names.map(
+  const [id = "", snapshot = "", inner, trial, effects, view] = names.map(
     (name) => query.get(name) ?? undefined,
   );
   if (!ID.test(id) || !SNAPSHOT.test(snapshot)) return undefined;
   if (inner !== undefined && !ID.test(inner)) return undefined;
   if (trial !== undefined && !/^\d{1,9}$/.test(trial)) return undefined;
+  if (effects !== undefined && !SNAPSHOT.test(effects)) return undefined;
   if (view !== undefined && view !== "study" && view !== "results") return undefined;
   const link = {
     id,
     snapshot,
     inner: inner === undefined || inner === id ? null : inner,
     trial: trial === undefined ? null : Number(trial),
+    effects: effects ?? null,
   };
   return { ...link, view: view ?? viewOf(link) };
 }
 
-export function linkTo({ id, snapshot, inner, trial, view }: Link): string {
+export function linkTo({ id, snapshot, inner, trial, effects, view }: Link): string {
   const query = new URLSearchParams({ study: id, snapshot });
   if (inner !== null) query.set("inner", inner);
   if (trial !== null) query.set("trial", String(trial));
-  if (view !== viewOf({ inner, trial })) query.set("view", view);
+  if (effects !== null) query.set("effects", effects);
+  if (view !== viewOf({ inner, trial, effects })) query.set("view", view);
   return `?${query}`;
 }

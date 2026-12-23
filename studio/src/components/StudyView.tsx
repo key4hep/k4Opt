@@ -2,11 +2,12 @@ import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } 
 import type { Theme } from "../figure/figure";
 import { mapOf } from "../map/model";
 import { StudyMap } from "../map/StudyMap";
+import type { Averages } from "../results/effects";
 import { type Level, wayTo } from "../results/levels";
 import { type Results, shortName, type TrialRef } from "../results/read";
 import { narrow } from "../theme";
 import type { View as Shown } from "../useOpening";
-import { Explorer } from "./Explorer";
+import { type Asked, Explorer, viewAsked } from "./Explorer";
 import type { View } from "./FigurePanel";
 import { Overview } from "./Overview";
 import { Splitter } from "./Splitter";
@@ -29,7 +30,13 @@ interface Props {
   /** What is shown of it: its map, or its results. */
   view: Shown;
   onView: (view: Shown) => void;
+  averages: Averages;
+  /** The figure a link asks for, and what is told of the one shown (Explorer.tsx). */
+  asked?: Asked | null;
+  onFigure?: (view: View) => void;
 }
+
+const ignore = () => {};
 
 /** One study: what it does, on its map; or what it reached: its figure, its trials and the one
  * selected. The results are drawn when they are first shown, and kept as they are when the map is. */
@@ -41,6 +48,11 @@ export function StudyView(props: Props) {
   const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
   const [inspector, setInspector] = useState(() => !narrow.matches);
   const [view, setView] = useState<View>("scatter");
+  const [followed, setFollowed] = useState<Asked | null>(null);
+  if (props.asked && props.asked !== followed) {
+    setFollowed(props.asked);
+    setView(viewAsked(props.asked, view));
+  }
   const map = useMemo(() => mapOf(top), [top]);
   // a study whose map is refused still shows its results
   const shown = "model" in map ? props.view : "results";
@@ -76,6 +88,9 @@ export function StudyView(props: Props) {
             theme={theme}
             view={view}
             onView={setView}
+            asked={props.asked ?? null}
+            onShown={props.onFigure ?? ignore}
+            averages={props.averages}
             selected={selected}
             onSelect={onSelect}
             onGo={onGo}

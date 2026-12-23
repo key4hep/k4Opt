@@ -22,6 +22,11 @@ def write_json(path: Path, value: object) -> None:
     publish(path, json.dumps(value, indent=2, allow_nan=False) + "\n")
 
 
+def compact(value: object) -> str:
+    """``value`` as JSON on one line, each number with all its digits."""
+    return json.dumps(value, separators=(",", ":"), allow_nan=False)
+
+
 PRIVATE = 0o600
 """The permissions of a file only its owner may read (``private``)."""
 

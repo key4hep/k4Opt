@@ -1,0 +1,194 @@
+{
+ "made_with": {
+  "k4opt": "of today"
+ },
+ "settings": {
+  "average": "every value of the search domain with equal weight",
+  "model": "Gaussian process, squared exponential",
+  "noise": "independent between trials",
+  "length_scale_bounds": [
+   0.05,
+   20.0
+  ],
+  "starts": 2,
+  "seed": 0,
+  "folds": 10,
+  "length_scale_trials": 300,
+  "most_trials": 5000,
+  "least": 10,
+  "shown": 0.2,
+  "strong": 0.5,
+  "nearby": 0.125,
+  "well": 3,
+  "covered": 0.5,
+  "each_covered": 0.375
+ },
+ "studies": [
+  {
+   "id": "bde3068e-2e44-47b9-ae5c-5a947b31ff46",
+   "level": 0,
+   "objectives": [
+    {
+     "label": "pi0_50gev/pi0/reconstruction/pi0.resolved",
+     "direction": "maximize",
+     "left_out": {},
+     "status": "exact",
+     "reason": null,
+     "configurations": 12,
+     "used": 12,
+     "held": {},
+     "skill": null,
+     "supported": 1.0,
+     "one": [
+      {
+       "parameter": "ecal_cell_size",
+       "grid": [
+        2.5,
+        5.1,
+        7.5,
+        10.0
+       ],
+       "mean": [
+        0.24166666666666667,
+        0.5083333333333333,
+        0.052083333333333336,
+        0.0
+       ],
+       "support": "ssss"
+      },
+      {
+       "parameter": "ecal_mip_threshold",
+       "grid": [
+        0.1,
+        0.5,
+        1.0
+       ],
+       "mean": [
+        0.19062500000000002,
+        0.18125,
+        0.2296875
+       ],
+       "support": "sss"
+      }
+     ],
+     "two": [
+      {
+       "parameters": [
+        "ecal_cell_size",
+        "ecal_mip_threshold"
+       ],
+       "grids": [
+        [
+         2.5,
+         5.1,
+         7.5,
+         10.0
+        ],
+        [
+         0.1,
+         0.5,
+         1.0
+        ]
+       ],
+       "mean": [
+        0.10625,
+        0.13125,
+        0.4875,
+        0.5875,
+        0.53125,
+        0.40625,
+        0.06875,
+        0.0625,
+        0.025,
+        0.0,
+        0.0,
+        0.0
+       ],
+       "support": "ssssssssssss"
+      }
+     ]
+    },
+    {
+     "label": "readout/geometry/ecal_barrel.channels",
+     "direction": "minimize",
+     "left_out": {},
+     "status": "exact",
+     "reason": null,
+     "configurations": 12,
+     "used": 12,
+     "held": {},
+     "skill": null,
+     "supported": 1.0,
+     "one": [
+      {
+       "parameter": "ecal_cell_size",
+       "grid": [
+        2.5,
+        5.1,
+        7.5,
+        10.0
+       ],
+       "mean": [
+        382138303.8344166,
+        91824851.94021933,
+        42459811.53715741,
+        23883643.98965104
+       ],
+       "support": "ssss"
+      },
+      {
+       "parameter": "ecal_mip_threshold",
+       "grid": [
+        0.1,
+        0.5,
+        1.0
+       ],
+       "mean": [
+        135076652.8253611,
+        135076652.8253611,
+        135076652.8253611
+       ],
+       "support": "sss"
+      }
+     ],
+     "two": [
+      {
+       "parameters": [
+        "ecal_cell_size",
+        "ecal_mip_threshold"
+       ],
+       "grids": [
+        [
+         2.5,
+         5.1,
+         7.5,
+         10.0
+        ],
+        [
+         0.1,
+         0.5,
+         1.0
+        ]
+       ],
+       "mean": [
+        382138303.8344166,
+        382138303.8344166,
+        382138303.8344166,
+        91824851.94021931,
+        91824851.94021931,
+        91824851.94021931,
+        42459811.53715741,
+        42459811.53715741,
+        42459811.53715741,
+        23883643.98965104,
+        23883643.98965104,
+        23883643.98965104
+       ],
+       "support": "ssssssssssss"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

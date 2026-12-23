@@ -70,7 +70,7 @@ one, in order from the top: its best settings are found first, then what the stu
 - What you select on the map and in the results stays apart: switching between **Study** and **Results** leaves
   both as they were.
 
-**Scatter and parallel coordinates.** The tabs above the figure choose between two views of the same trials.
+**Scatter and parallel coordinates.** The tabs above the figure choose the view of the trials.
 *Scatter* compares two quantities. *Parallel coordinates* shows many at once: each trial is a line, which
 crosses an axis for every parameter and objective at the value it has there. A study has this view if it has at
 least three of them.
@@ -88,6 +88,38 @@ least three of them.
 - Point at a line to read its trial, and click it to select the trial.
 
 Lines that run together show that trials have values in common, not that one causes the other.
+
+**Parameter effects.** This tab shows how one objective changes with one parameter (on the diagonal) or two
+(below it), averaged over the full ranges of the other parameters. Click a curve or a cell to read its value and
+the nearest trials. The label above the figure says how far to trust it:
+
+| Label | Meaning |
+| --- | --- |
+| ● **Exact averages** | Every combination was measured. Each average is a plain mean. |
+| ≈ **Predicted averages** | A model (a Gaussian process) fitted to the trials predicts what was not measured. |
+| ◐ **Predicted, limited evidence** | The same, but the prediction is weak or few trials support it. |
+| ○ **Measurements only** | No averages. The text beside the figure says why. |
+
+Click the label for the details:
+
+- **Prediction quality** compares the model with trials left out of its fit. 1 is perfect, 0 no better than the
+  mean. It is tested only where there are trials: after a search that concentrated on good designs, it can be too
+  optimistic elsewhere.
+- **Well supported** is the share of the two-parameter averages (of the curves, if there are no others) with enough trials nearby that also vary the other parameters.
+  The others are hatched or dashed, blank where there are none, and crossed out where designs were invalid.
+- **A parameter that never varied** is named beside the figure. The averages hold only at its one value: predicted
+  ones are then limited evidence at most.
+
+Use predicted averages to choose what to measure next, not to rule out designs:
+
+- A flat curve can hide an effect: a parameter can help at one value of another and hurt at another. The
+  two-parameter panels can show that, but only if enough trials cover both. A few dozen trials can miss it even
+  with a prediction quality near 1.
+- Every value of the other parameters counts the same, also designs that the search avoided or that do not work.
+- The model takes the uncertainties of the trials as independent. Trials that share simulated events are not quite.
+
+The averages are made by `k4opt study export --format json` and `k4opt publish`, with scikit-learn. The Key4hep
+stack has it; elsewhere, `pip install scikit-learn`. `--no-effects` leaves them out.
 
 **Which trials match.** **+ Cut** keeps the trials with a value in a range, or with some of the choices of a
 parameter: every design with at least half of the photons resolved and no more than 150 M channels, say. Write
@@ -112,8 +144,8 @@ below the name of the study.
 - The line below the name of the study then says what they were tried for, such as *cld-pi0-nested › Trial 3 ›
   Settings tried, for ECAL cell size 8.867 mm*. **Back to trial 3** leads back, and so does each name in the line.
 - All axes, cuts, the order and the selected trial are kept while the file is open, so that you find the
-  comparison as you left it. Another study or file starts with its own; only the choice between *Scatter* and
-  *Parallel coordinates* stays.
+  comparison as you left it. Another study or file starts with its own; only the choice
+  of the tab stays.
 - *best, used for trial 3* marks the settings that were chosen. Looking at others changes nothing of the result.
 - The best settings are measured twice: when they were chosen among the others, and again for the trial that
   uses them, on independent events. The two values can differ, and the first tends to look better than it is

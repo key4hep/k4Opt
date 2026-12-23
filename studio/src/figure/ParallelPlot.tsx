@@ -101,14 +101,7 @@ export function ParallelPlot(props: Props) {
         const { parallel, ...shown } = latest.current;
         const { clientWidth: width, clientHeight: height } = node.current ?? document.body;
         const image = imageOf(parallel, { ...shown, color: pageColors(), width, height });
-        image.toBlob((blob) => {
-          if (!blob) return;
-          const link = document.createElement("a");
-          link.href = URL.createObjectURL(blob);
-          link.download = `${name}.png`;
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-        });
+        save(image, name);
       },
     });
     return () => latest.current.onReady(null);
@@ -189,9 +182,24 @@ export function ParallelPlot(props: Props) {
   );
 }
 
+/** Hand `image` to the reader as a file. */
+export function save(image: HTMLCanvasElement, name: string): void {
+  image.toBlob((blob) => {
+    if (!blob) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${name}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  });
+}
+
 /** The context of `canvas`, cleared, as sharp as the screen: less so where a figure is wide enough to
  * reach what a browser allows a canvas. */
-function prepared(canvas: HTMLCanvasElement | null, at: Places): CanvasRenderingContext2D | null {
+export function prepared(
+  canvas: HTMLCanvasElement | null,
+  at: Pick<Places, "width" | "height">,
+): CanvasRenderingContext2D | null {
   const context = canvas?.getContext("2d") ?? null;
   if (!canvas || !context || at.width === 0 || at.height === 0) return null;
   const sharp = sharpnessOf(at.width, at.height, window.devicePixelRatio || 1);
@@ -219,7 +227,7 @@ function Way({ line, at, kind }: { line: Line; at: Places; kind: "selected" | "h
 
 /** What there is to know of the line pointed at, beside the pointer and within the window, whichever
  * part of the figure is in sight. */
-function Facts({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+export function Facts({ x, y, children }: { x: number; y: number; children: ReactNode }) {
   const tip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!tip.current) return;

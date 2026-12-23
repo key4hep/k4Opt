@@ -12,18 +12,19 @@ needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
 
 | Page | Shows | May connect to |
 | --- | --- | --- |
-| `index.html` | the published studies | its own server, for the catalog and the snapshots |
+| `index.html` | the published studies | its own server, for the catalog, the snapshots and the parameter effects |
 | `local.html` | results someone opens from their disk | nothing, not even its own server |
 
 The browser enforces this: each page has a content security policy of its own, written into it by the
 build (`studio/vite.config.ts`). So a private file is never opened on the first page, which leads to the
 second.
 
-A published study is shown only if its bytes have the checksum the catalog names. The address names the
-study, its snapshot and the selected trial, so a link keeps showing what it showed:
-`?study=ID&snapshot=DIGITS&inner=ID&trial=N&view=study`. `inner` is there for a trial of an inner study alone, and
-names the study that holds it. `view` is there only where it differs from what the link shows by itself: the
-map without a trial or `inner`, the results with one.
+A published study is shown only if its bytes have the checksum the catalog names. The address names the study,
+its snapshot and the selected trial, so a link keeps showing what it showed:
+`?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=DIGITS&view=study`. `inner` is there for a trial of an inner
+study alone, and names the study that holds it. `effects` is there while the parameter effects are shown, and
+names the averages. `view` is there only where it differs from what the link shows by itself: the map without a
+trial, `inner` or `effects`, the results with one.
 
 ## The map of a study
 
@@ -57,12 +58,25 @@ them once, with the same reader, and finds them by their ids (`src/results/level
 - On the published page, a change of level is an entry of the browser's history, and a selection replaces the
   entry. Neither reads the snapshot again. On the page for private files neither touches the address.
 
+## Parameter effects
+
+k4opt averages (`k4opt/optimization/effects.py`), and Studio draws (`src/figure/effects.ts`):
+
+- An export holds the averages as `effects`. A publication holds them in a file of its own, `effects/`, since they
+  can be made again for the same snapshot. The page asks for that file once the tab is opened.
+- `src/results/effects.ts` checks them against the study before they are drawn. If they do not fit, they are refused
+  alone, and the trials are shown.
+- `src/figure/effectsText.ts` holds what is said of them, for the page and for the image alike.
+
+`tests/benchmarks/effects.py` measures how well the averages describe known functions. Run it after a change of the
+model or of what decides whether averages are shown: `python tests/benchmarks/effects.py --help`.
+
 ## What is Python's and what is Studio's
 
 - **Python** reads and checks studies, judges trials, finds the Pareto front, and measures.
 - **Studio** shows what was recorded: it draws the trials on the axes a reader chooses, sorts the table,
   and says which trial is which. It works out no scientific value. An analysis that does, such as the
-  importance of parameters, belongs in `k4opt.visualization`.
+  importance of parameters or their effects, belongs in Python.
 
 Four things are in both languages, because Studio needs them for files Python has not seen. Change them
 together; the tests compare Studio with Python:
@@ -102,7 +116,8 @@ K4OPT_STUDIO_IMAGE=k4opt-studio python -m pytest tests/unit/test_studio_containe
 Node.js builds the files and an unprivileged Nginx serves them on port 8080, as any user and with
 nothing writable but `/tmp`. `/healthz` answers the probes.
 
-Nginx passes on two kinds of files, below `/data/`: the catalog, and the snapshots of studies. It asks for
+Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots of studies, and their parameter
+effects. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
 

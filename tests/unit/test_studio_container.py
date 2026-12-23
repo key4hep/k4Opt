@@ -103,7 +103,9 @@ def ask(path: str, method: str = "GET", **headers: str) -> tuple[int, str, http.
 def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_path: Path) -> None:
     study = f"studies/{uuid.uuid4()}"
     snapshot = f"{study}/snapshots/0123456789abcdef.json"
-    files = {"catalog.json": "{}", snapshot: '{"a": "study"}', "private/notes.json": "secret"}
+    effects = f"{study}/effects/fedcba9876543210.json"
+    files = {"catalog.json": "{}", snapshot: '{"a": "study"}', effects: '{"its": "averages"}'}
+    files["private/notes.json"] = "secret"
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
@@ -130,6 +132,7 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             assert (status, text) == (200, files[snapshot])
             assert headers["Cache-Control"] == "public, max-age=31536000, immutable"
             assert "Set-Cookie" not in headers
+            assert ask(f"/data/{effects}")[:2] == (200, files[effects])
 
             for other in (
                 "",

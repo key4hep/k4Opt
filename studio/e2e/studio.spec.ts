@@ -1334,7 +1334,7 @@ test("the view stays for another study, its cuts and axes do not, and one of two
   for (const trial of study.trials) trial.assessment.objectives.length = 1;
   await open(page, json("two.json", study));
   await expect(points(page)).toHaveCount(2);
-  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveText(["Scatter", "Parameter effects"]);
 });
 
 test("the lines are downloaded with what is said beside them", async ({ page }) => {

@@ -206,13 +206,13 @@ export function textsOf(values: number[]): string[] {
 const spread = (at: number, count: number) => (count > 1 ? at / (count - 1) : 0.5);
 
 /** The next larger of 1, 2, 5, 10 ... at least `rough`. */
-function roundStep(rough: number): number {
+export function roundStep(rough: number): number {
   const power = 10 ** Math.floor(Math.log10(rough));
   return ([1, 2, 5].find((factor) => factor * power >= rough * 0.999) ?? 10) * power;
 }
 
 /** `value` without what counting in steps that are no binary fraction leaves at its end. */
-const clean = (value: number) => Number(value.toPrecision(15));
+export const clean = (value: number) => Number(value.toPrecision(15));
 
 /** Where `value` is on `axis`, from 0 to 1. */
 export function placeOf(axis: Axis, value: Scalar | null): number | null {

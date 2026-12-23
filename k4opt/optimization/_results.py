@@ -357,7 +357,8 @@ class StudyResults:
 
     def to_json(self) -> str:
         """:meth:`to_dict` as indented JSON text: the same study gives the same text every time;
-        what ``k4opt study export --format json`` writes and a publication holds."""
+        what a publication holds, and ``k4opt study export --format json`` writes with the averages
+        of its parameters (:mod:`k4opt.optimization.effects`) added as ``effects``."""
         return json.dumps(self.to_dict(), indent=2, allow_nan=False) + "\n"
 
     @classmethod
@@ -372,7 +373,8 @@ class StudyResults:
         measurements against what their evaluators declare and a valid one must carry, and the
         trial's status and message against its required tasks; its assessment, judged again from
         those measurements; and the outcome counts and the Pareto front, recomputed. That the
-        measurements were made as they say only the records show, which the form does not hold.
+        measurements were made as they say only the records show, which the form does not hold. An
+        export's ``effects`` are left aside: they are averages of what the form holds.
         Raises :class:`OptimizationError` naming what does not hold up. The study has no
         ``directory`` and no ``warnings``.
         """
@@ -793,6 +795,10 @@ def _from_dict(data: object, *, mapped: bool = True) -> StudyResults:
     """:meth:`StudyResults.from_dict`; of a study of a level below the top (not ``mapped``),
     which has no map of its own. The map is what the study's definition makes of it, and is made
     anew from it: it is checked to be an object, and nothing it says is taken."""
+    if mapped and isinstance(data, Mapping) and "effects" in data:
+        # averages an export adds: made from what follows, so nothing is taken from them
+        _mapping(data["effects"], "effects", None)
+        data = {key: value for key, value in data.items() if key != "effects"}
     keys = _MAPPED if mapped else _KEYS
     form = _mapping(freeze(data, "the JSON form of a study", OptimizationError), "it", keys)
     if mapped:

@@ -749,6 +749,195 @@ button.tick[aria-pressed="false"] {
   pointer-events: none;
 }
 
+/* The effect of each parameter: painted on one canvas, below what is pointed at and written over it */
+.effects {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.matrix {
+  position: relative;
+  overflow: hidden;
+}
+.matrix > canvas,
+.matrix > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.matrix :is(circle, rect) {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.matrix .ground {
+  stroke: var(--surface);
+  stroke-width: 5;
+}
+.panel {
+  position: absolute;
+  cursor: crosshair;
+}
+.panel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.panel > .button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 24px;
+  height: 24px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  opacity: 0;
+}
+.panel:hover > .button,
+.panel > .button[data-filled="true"],
+.panel > .button:focus-visible {
+  opacity: 1;
+}
+.beside {
+  display: flex;
+  position: absolute;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  font-size: 12.5px;
+  scrollbar-width: thin;
+}
+.beside .note {
+  margin: 0;
+  font-size: 12px;
+}
+.beside.below {
+  position: static;
+  flex: none;
+  gap: 4px;
+  max-height: 40%;
+  padding: 4px 16px 8px;
+}
+/* many panels need the room more than the table, which scrolls; until the reader says otherwise */
+main.study[data-view="results"]:has(.matrix[data-many="true"]) {
+  grid-template-rows: auto minmax(300px, 1fr) var(
+      --trials,
+      fit-content(calc(var(--footer) + 132px))
+    );
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legend li {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.legend small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.legend .ramp {
+  width: 100px;
+  height: 8px;
+  border-radius: 2px;
+}
+.swatch {
+  width: 18px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+}
+.swatch[data-state="weak"] {
+  background: repeating-linear-gradient(135deg, var(--ramp-3) 0 3px, var(--surface) 3px 4.5px);
+}
+.swatch[data-of="curve"] {
+  height: 0;
+  border: 0;
+  border-top: 1.5px dashed var(--text);
+}
+.swatch[data-state="invalid"] {
+  background:
+    linear-gradient(to top right, transparent 46%, var(--muted) 46% 54%, transparent 54%),
+    linear-gradient(to bottom right, transparent 46%, var(--muted) 46% 54%, transparent 54%),
+    var(--sunken);
+}
+.reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+  align-items: start;
+  padding: 8px 6px 8px 10px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.reading p {
+  margin: 0;
+}
+.reading p span,
+.reading .near {
+  color: var(--muted);
+}
+.reading .near {
+  display: flex;
+  grid-row: 2;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.reading .small,
+.effect-status {
+  margin-right: 0;
+}
+.effect-status b {
+  color: var(--accent);
+  font-size: 14px;
+}
+.effect-status[data-status="limited"] b {
+  color: var(--bad);
+}
+.effect-status[data-status="measured"] b {
+  color: var(--muted);
+}
+span.effect-status {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.sheet.editor.explained {
+  width: min(480px, calc(100vw - 24px));
+}
+.explained h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.explained > p {
+  margin: 8px 0 0;
+}
+.explained dl {
+  margin: 10px 0 0;
+}
+.explained dd small {
+  display: block;
+  color: var(--muted);
+}
+.explained details {
+  margin-top: 12px;
+}
+.explained summary {
+  cursor: pointer;
+}
+.input {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+
 /* Which trials are kept: one line above the plot */
 .cuts {
   --chip: 24px;
@@ -1378,6 +1567,9 @@ code {
     grid-template: auto auto auto auto / minmax(0, 1fr);
     grid-template-areas: "overview" "figure" "inspector" "trials";
   }
+  main.study[data-view="results"]:has(.matrix[data-many="true"]) {
+    grid-template-rows: auto auto auto auto;
+  }
   main.study[data-view="study"] {
     grid-template: auto auto / minmax(0, 1fr);
     grid-template-areas: "overview" "map";
@@ -1448,6 +1640,11 @@ code {
   .square {
     width: 40px;
   }
+  .panel > .button {
+    width: 32px;
+    height: 32px;
+    opacity: 1; /* nothing points at a panel before it is touched */
+  }
   .small {
     height: 32px;
   }
@@ -1456,6 +1653,12 @@ code {
   }
 }
 @media (max-width: 560px) {
+  .tabs .icon {
+    display: none;
+  }
+  .tabs button {
+    padding: 0 8px;
+  }
   .header .quiet {
     display: none; /* the name of Studio leads to the published studies as well */
   }

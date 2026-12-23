@@ -403,7 +403,7 @@ class Progress:
             parts.append((5, running, style.cyan(running)))
             slots = f"{self.busy}/{self.capacity} slots"
             parts.append((4, slots, style.dim(slots)))
-        if self.per_trial is not None:
+        if self.per_trial is not None and self.per_trial >= 1:
             each = f"{_duration(self.per_trial)}/{one}"
             parts.append((3, each, style.dim(each)))
         counts = [(o, f"{self.outcomes[o]} {o}") for o in OUTCOMES if self.outcomes[o]]

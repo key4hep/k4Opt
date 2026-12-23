@@ -1,11 +1,13 @@
-import { useCallback, useDeferredValue, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { type Choice, firstAxes, type Kept, type Quantity, quantitiesOf } from "../figure/draw";
+import { inputsOf } from "../figure/effects";
 import type { Theme } from "../figure/figure";
-import { axesOf, shadeOf } from "../figure/parallel";
+import { axesOf, hasLines, shadeOf } from "../figure/parallel";
 import { EVERYTHING, type Filter, matchingOf } from "../filter";
 import type { Sorting } from "../results/columns";
+import type { Averages } from "../results/effects";
 import { type Level, placeOf } from "../results/levels";
-import { type TrialRef, trialOf } from "../results/read";
+import { type Results, type TrialRef, trialOf } from "../results/read";
 import { FigurePanel, type View } from "./FigurePanel";
 import { Inspector } from "./Inspector";
 import { TrialTable } from "./TrialTable";
@@ -17,6 +19,9 @@ export interface Exploration extends Choice {
   axes: string[];
   /** The quantity that shades the lines; none tells them apart by outcome. The marks have their own. */
   shade: string | null;
+  /** The objective whose averages are shown, and by which parameters: the first ones until chosen. */
+  effectOn: string | null;
+  inputs: string[] | null;
   filter: Filter;
   sorting: Sorting;
 }
@@ -25,9 +30,14 @@ interface Props {
   level: Level;
   opening: number;
   theme: Theme;
-  /** The view chosen last, in which a study not seen before starts. */
+  /** The view chosen last, or asked for since, in which a study not seen before starts. */
   view: View;
   onView: (view: View) => void;
+  /** What a link asks for: anew each time a link is followed. */
+  asked: Asked | null;
+  /** Called with the view that is shown, of whichever study. */
+  onShown: (view: View) => void;
+  averages: Averages;
   selected: TrialRef | null;
   onSelect: (ref: TrialRef) => void;
   onGo: (study: string, trial: number | null) => void;
@@ -35,24 +45,44 @@ interface Props {
   onInspector: () => void;
 }
 
+/** The view a link asks for; `null` for any but that of averages, which it would name. */
+export interface Asked {
+  view: View | null;
+}
+
+/** The view after `asked` was followed, which was `view` before. */
+export const viewAsked = (asked: Asked, view: View): View =>
+  asked.view ?? (view === "effects" ? "scatter" : view);
+
 /** The levels of one file, one at a time, each as the reader left it. Nothing here outlives the file:
  * the next one starts whole. */
-export function Explorer({ view, onView, ...props }: Props) {
+export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
   const { results } = props.level;
   const { id } = results;
   const quantities = useMemo(() => quantitiesOf(results), [results]);
   const [explored, setExplored] = useState<ReadonlyMap<string, Exploration>>(() => new Map());
+  const [followed, setFollowed] = useState(asked);
+  const views = useMemo(() => viewsOf(results, quantities), [results, quantities]);
   const chosen = explored.get(id) ?? {
     ...firstAxes(quantities),
     color: null,
     view,
     axes: axesOf(quantities),
     shade: shadeOf(quantities),
+    effectOn: null,
+    inputs: null,
     filter: EVERYTHING,
     sorting: { key: "number", descending: false },
   };
   // kept from the start, so that no choice made at another level changes how this one was left
   if (!explored.has(id)) setExplored(new Map(explored).set(id, chosen));
+  if (asked !== followed) {
+    setFollowed(asked);
+    if (asked)
+      setExplored(new Map(explored).set(id, { ...chosen, view: viewAsked(asked, chosen.view) }));
+  }
+  const shown = views.includes(chosen.view) ? chosen.view : "scatter";
+  useEffect(() => onShown(shown), [onShown, shown]);
   const change = useCallback(
     (part: Partial<Exploration>) => {
       if (part.view) onView(part.view);
@@ -63,11 +93,32 @@ export function Explorer({ view, onView, ...props }: Props) {
     },
     [id, onView],
   );
-  return <Trials key={id} {...props} quantities={quantities} chosen={chosen} onChange={change} />;
+  return (
+    <Trials
+      key={id}
+      {...props}
+      quantities={quantities}
+      views={views}
+      chosen={shown === chosen.view ? chosen : { ...chosen, view: shown }}
+      onChange={change}
+    />
+  );
 }
 
-interface TrialsProps extends Omit<Props, "view" | "onView"> {
+/** The ways there are to look at the trials of `results`: lines say no more than two axes of a study of
+ * one parameter and one objective, and one that searches nothing has no parameter to see the effect of. */
+function viewsOf(results: Results, quantities: Quantity[]): View[] {
+  const hasEffects = results.objectives.length > 0 && inputsOf(results, null).length > 0;
+  return [
+    "scatter",
+    ...(hasLines(quantities) ? (["parallel"] as const) : []),
+    ...(hasEffects ? (["effects"] as const) : []),
+  ];
+}
+
+interface TrialsProps extends Omit<Props, "view" | "onView" | "asked" | "onShown"> {
   quantities: Quantity[];
+  views: View[];
   chosen: Exploration;
   onChange: (part: Partial<Exploration>) => void;
 }
@@ -76,7 +127,7 @@ interface TrialsProps extends Omit<Props, "view" | "onView"> {
  * anew for another one: what is pointed at, dragged or still to be drawn here never gets there. */
 function Trials(props: TrialsProps) {
   const { level, opening, theme, quantities, chosen, onChange, selected, onSelect, onGo } = props;
-  const { inspector, onInspector } = props;
+  const { views, averages, inspector, onInspector } = props;
   const { results } = level;
   const [hovered, setHovered] = useState<TrialRef | null>(null);
   const { filter } = chosen;
@@ -94,6 +145,8 @@ function Trials(props: TrialsProps) {
         {...shared}
         kept={kept}
         place={placeOf(level)}
+        views={views}
+        averages={averages}
         quantities={quantities}
         chosen={chosen}
         onChange={onChange}

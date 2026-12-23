@@ -18,7 +18,7 @@ import contextlib
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +27,7 @@ from k4opt import jsonio
 from k4opt.errors import make_dirs, realpath
 from k4opt.optimization import OptimizationError, StudyResults
 from k4opt.publication.artifacts import Release, bundled, offer, public_form, still_public
+from k4opt.publication.averages import effects_file, fewer_than_published
 from k4opt.publication.catalog import (
     CATALOG_NAME,
     MAX_CATALOG_BYTES,
@@ -51,6 +52,7 @@ def publish(
     *,
     warn: Callable[[str], None] | None = None,
     release: Release | None = None,
+    effects: Mapping[str, object] | None = None,
 ) -> CatalogEntry:
     """Publish ``results`` in the publication directory ``root``; its catalog entry.
 
@@ -63,7 +65,11 @@ def publish(
     withheld. With a release, its offer said so to the author, and is not said again. ``warn`` is
     always told of what an earlier publication made public and stays so. Publishing the same state
     of a study again checks what a
-    rerun needs again and adds no snapshot: its software sheet says when it was last checked. Raises
+    rerun needs again and adds no snapshot: its software sheet says when it was last checked.
+    ``effects`` are the averages of its parameters (:mod:`k4opt.optimization.effects`), published
+    beside the snapshot; without them, those published of the same snapshot stay, as they do if
+    ``effects`` lack some of them because a model failed or none could be fitted. If they cannot be
+    written, ``warn`` is told and the study is published without them. Raises
     :class:`PublicationError` if what would be published looks like it holds a secret (the
     software sheet included), its snapshot would not read back as a reader reads it
     (:meth:`~k4opt.optimization.StudyResults.from_dict`, within the size and the number of JSON
@@ -73,19 +79,7 @@ def publish(
     level: an inner study's count too): a publisher that read the study earlier never takes it back
     to that state.
     """
-    directory = Path(os.path.abspath(Path(root).expanduser()))
-    study = results.directory
-    try:  # where both lead: a link that cannot be read now would leave one unresolved
-        inside = study is not None and Path(realpath(directory)).is_relative_to(realpath(study))
-    except OSError as exc:
-        raise PublicationUnavailableError(
-            f"cannot say where {directory} leads: {exc.strerror or exc}"
-        ) from exc
-    if inside:
-        raise PublicationError(
-            f"{directory} is in the study directory {study}; publishing adds nothing to a study, "
-            "so publish somewhere else"
-        )
+    directory = _directory(results, root)
     public = public_snapshot(results)
     data = public.data
     if len(data) > MAX_SNAPSHOT_BYTES:  # a reader refuses it: none is written
@@ -128,15 +122,7 @@ def publish(
         entry = CatalogEntry.of(results, snapshot, made)
         if current is not None and current.snapshot != snapshot:
             # before anything is written: a refused publication leaves nothing to read
-            then, now = _published_progress(directory, current), _progress(results)
-            if any(n < t for n, t in zip(now, then, strict=True)):
-                raise PublicationError(
-                    f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
-                    f"{then[0]} trials, {then[1]} ended, {then[2]} selected, {then[3]} exhausted "
-                    f"strategies, at every level (published {current.published}), not {now[0]}, "
-                    f"{now[1]}, {now[2]} and {now[3]}; read the study again and publish what it "
-                    "holds now"
-                )
+            _refuse_earlier(directory, current, results)
         artifacts = bundled(results.id, approved.pieces)
         sheet = _sheet(  # made and checked before any file is written
             directory,
@@ -153,11 +139,25 @@ def publish(
         else:  # its JSON form says nothing of its software: what was published of it stays
             software = current.software if same and current is not None else None
         entry = replace(current if same and current is not None else entry, software=software)
-        # made and checked as a reader reads it before any file is written: a catalog no reader
-        # would read is never written, nor anything it would have named
-        text = None if entry == current else _checked_catalog(catalog.with_entry(entry), results)
         written: list[Path] = []
         try:  # all of it or nothing: a file of a failed publication is never left to be read
+            text = None
+            if effects is not None:  # first, as the catalog names them only if they are there
+                try:
+                    if fewer_than_published(effects, directory, results.id, sha256):
+                        (warn or (lambda message: None))(
+                            "the averages published before stay: those made now would be fewer"
+                        )
+                    else:
+                        held, content = effects_file(results.id, sha256, effects)
+                        _write_once(directory / held.path, content, written)
+                        entry = replace(entry, effects=held)
+                except (PublicationError, LookupError, TypeError, ValueError) as exc:
+                    (warn or (lambda message: None))(f"the averages were not published: {exc}")
+            # made and checked as a reader reads it before any other file is written: a catalog no
+            # reader would read is never written, nor anything it would have named
+            if entry != current:
+                text = _checked_catalog(catalog.with_entry(entry), results)
             _write_once(directory / snapshot.path, data, written)
             for artifact, content in artifacts:
                 _write_once(directory / artifact.path, content, written)
@@ -174,6 +174,48 @@ def publish(
                     made_now.unlink(missing_ok=True)
             raise
     return entry
+
+
+def check_target(results: StudyResults, root: str | os.PathLike[str], snapshot: str) -> None:
+    """Raise :class:`PublicationError` if :func:`publish` would refuse the directory ``root``, the
+    catalog in it, or ``results``, whose snapshot has the SHA-256 ``snapshot``, as an earlier state
+    than it holds, before anything slow is made for them."""
+    directory = _directory(results, root)
+    current = _read_catalog(directory).study(results.id)
+    if current is not None and current.snapshot.sha256 != snapshot:
+        _refuse_earlier(directory, current, results)
+
+
+def _refuse_earlier(directory: Path, current: CatalogEntry, results: StudyResults) -> None:
+    """Raise :class:`PublicationError` if ``results`` are an earlier state of their study than the
+    catalog of ``directory`` holds (``current``)."""
+    then, now = _published_progress(directory, current), _progress(results)
+    if any(n < t for n, t in zip(now, then, strict=True)):
+        raise PublicationError(
+            f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
+            f"{then[0]} trials, {then[1]} ended, {then[2]} selected, {then[3]} exhausted "
+            f"strategies, at every level (published {current.published}), not {now[0]}, "
+            f"{now[1]}, {now[2]} and {now[3]}; read the study again and publish what it "
+            "holds now"
+        )
+
+
+def _directory(results: StudyResults, root: str | os.PathLike[str]) -> Path:
+    """The publication directory ``root``, which is not in the study directory."""
+    directory = Path(os.path.abspath(Path(root).expanduser()))
+    study = results.directory
+    try:  # where both lead: a link that cannot be read now would leave one unresolved
+        inside = study is not None and Path(realpath(directory)).is_relative_to(realpath(study))
+    except OSError as exc:
+        raise PublicationUnavailableError(
+            f"cannot say where {directory} leads: {exc.strerror or exc}"
+        ) from exc
+    if inside:
+        raise PublicationError(
+            f"{directory} is in the study directory {study}; publishing adds nothing to a study, "
+            "so publish somewhere else"
+        )
+    return directory
 
 
 def _checked_catalog(catalog: Catalog, results: StudyResults) -> bytes:
