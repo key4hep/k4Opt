@@ -59,7 +59,7 @@ type Output = Callable[[Path], AbstractContextManager[object]]
 GEOMETRY_TIMEOUT = 600.0
 """How many seconds the task that makes a candidate's geometry may run in a worker process. It is
 k4opt's own work on files (seconds, normally), which no physics makes long: only a stalled
-filesystem would, and then the geometry fails, recorded, rather than hold its worker forever. The
+filesystem would, and then the attempt is lost rather than hold its worker forever. The
 problem's ``timeout`` limits its stages and evaluations, not this."""
 
 

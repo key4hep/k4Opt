@@ -24,6 +24,23 @@ def is_io_failure(error: OSError) -> bool:
     return not isinstance(error, named) and error.errno != errno.ELOOP
 
 
+FULL = (errno.ENOSPC, errno.EDQUOT)
+"""The errors of a disk that takes no more: it is full, or its user's quota is."""
+
+MACHINE = (
+    *FULL,
+    errno.EIO,
+    *((errno.EREMOTEIO,) if hasattr(errno, "EREMOTEIO") else ()),  # Linux alone has it
+    errno.ESTALE,
+    errno.ENOTCONN,
+    errno.ETIMEDOUT,
+    errno.ENOMEM,
+)
+"""The errors only a machine, its filesystems or its network make, whoever's code met them: also
+those are full, an I/O error, a mount that went (AFS, EOS, CVMFS), no answer in time, and no
+memory for a new process. A permission is none of them: code may lack one it should not need."""
+
+
 def _status(path: str | os.PathLike[str], follow: bool) -> os.stat_result | None:
     try:
         return os.stat(path) if follow else os.lstat(path)

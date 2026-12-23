@@ -30,6 +30,7 @@ import errno
 import hashlib
 import math
 import os
+import re
 import resource
 import select
 import shutil
@@ -44,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
-from k4opt.errors import K4OptError, is_file, is_io_failure
+from k4opt.errors import FULL, MACHINE, K4OptError, is_file, is_io_failure
 from k4opt.jsonio import write_json
 
 LOG_TAIL = 15
@@ -129,9 +130,10 @@ class ProgramRun:
 
     ``infrastructure`` tells the errors of the machine from those of the program: it is true
     when the program never ran (it was not found, could not be started, its logs could not be
-    opened) or when what it left could not be kept (its command could not be recorded). Such an
-    ``error`` says nothing about what the program was given. A program that ran and exited with
-    a status of its own, or ran out of its time, is the program's: ``infrastructure`` is false.
+    opened), when what it left could not be kept (its command could not be recorded), or when its
+    logs say that the machine failed it (:func:`failed_by_machine`). Such an ``error`` says
+    nothing about what the program was given. A program that exited with a status of its own for
+    any other reason, or ran out of its time, is the program's: ``infrastructure`` is false.
     """
 
     argv: tuple[str, ...]
@@ -248,7 +250,6 @@ CRASHES = frozenset(
     {
         signal.SIGSEGV,
         signal.SIGABRT,
-        signal.SIGBUS,
         signal.SIGFPE,
         signal.SIGILL,
         signal.SIGSYS,
@@ -257,14 +258,56 @@ CRASHES = frozenset(
 )
 """The signals a process gets from its own fault: a crash of its code, which fails its task. Any
 other signal came from outside (the kernel out of memory, a batch system, a person), which says
-nothing about the candidate."""
+nothing about the candidate; so does SIGBUS, which the kernel sends when a file mapped into memory
+(a library, a ROOT file) cannot be read or written: the filesystem failing, or full."""
+
+
+_STANDARD = frozenset(number for number in signal.Signals if number < 32)
+"""The signals that end programs: not the real-time ones, which no shell or batch system sends."""
+
+
+def _signal(status: int) -> int | None:
+    """The signal that ended a process with ``status``: a negative one, or 128 and one of
+    :data:`_STANDARD`, with which a shell script and Gaudi exit when one ended what they ran (a
+    program may choose such a status itself, which nothing tells apart); ``None`` for a status of
+    the process's own."""
+    if status < 0:
+        return -status
+    return status - 128 if status - 128 in _STANDARD else None
 
 
 def crashed(status: int) -> bool:
     """Whether a process that ended with ``status`` (as :class:`subprocess.Popen` gives it) ended
     by itself: an exit status, or a crash signal (:data:`CRASHES`); not if a signal from outside
     killed it."""
-    return status >= 0 or -status in CRASHES
+    killed = _signal(status)
+    return killed is None or killed in CRASHES
+
+
+_LINE = 300  # characters quoted of one line of a log
+
+_SAID = {
+    codes: re.compile(b"|".join(re.escape(os.strerror(code).encode()) for code in codes))
+    for codes in (FULL, MACHINE)
+}
+"""How a program's log says one of these errors: in the words of the system."""
+
+
+def failed_by_machine(status: int, stdout: Path, stderr: Path) -> str | None:
+    """The line of the logs of a program that ended with ``status`` which says that the machine
+    failed it (:data:`~k4opt.errors.MACHINE`: a full disk, an I/O error), ``None`` if none does. One
+    that succeeded is taken at its word, unless its errors say that a disk took no more: ROOT
+    says so, goes on, and leaves a file cut short."""
+    said = _SAID[MACHINE if status else FULL]
+    for log in (stderr, stdout) if status else (stderr,):
+        try:
+            with log.open("rb") as handle:
+                found = next((line for line in handle if said.search(line)), None)
+        except OSError:
+            continue
+        if found is not None:
+            return found.decode(errors="replace").strip()[:_LINE]
+    return None
 
 
 def ended(returncode: int) -> str:
@@ -272,7 +315,9 @@ def ended(returncode: int) -> str:
     ``was killed by SIGKILL`` for a negative status (a signal); a SIGKILL that k4opt did not
     send is most often the kernel's, out of memory."""
     if returncode >= 0:
-        return f"exited with status {returncode}"
+        killed = _signal(returncode)
+        why = "" if killed is None else f" ({signal.Signals(killed).name})"
+        return f"exited with status {returncode}{why}"
     try:
         name = signal.Signals(-returncode).name
     except ValueError:
@@ -621,7 +666,11 @@ def run(
             shutil.rmtree(trace, ignore_errors=True)
         return unstarted(argv, f"{name} could not be started: {hidden}")
     error, unkept = None, False
-    if returncode is None:
+    broken = None if returncode is None else failed_by_machine(returncode, stdout, stderr)
+    if broken is not None and returncode is not None:
+        how = ended(returncode) if returncode else "could not write its output"
+        error = f"the machine failed {name}, which {how} (logs in {workdir}): {broken}"
+    elif returncode is None:
         error = f"{name} ran longer than {timeout:g} s and was killed (logs in {workdir}):\n"
         error += tail(stderr)
     elif returncode != 0:
@@ -646,6 +695,7 @@ def run(
         failure = f"cannot record {name} command in {command}: {exc}"
         error = failure if error is None else f"{error}\n{failure}"
         unkept = True  # it ran, but what it left cannot be kept: the filesystem's doing
+    unkept = unkept or broken is not None
     return ProgramRun(
         argv, here, returncode, stdout, stderr, command, error, peak, observed, trace, unkept
     )

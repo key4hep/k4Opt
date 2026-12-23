@@ -4,19 +4,18 @@ which no monkeypatch reaches. Reads the simulation stage (none of its collection
 
 What else it does is said by the environment variable ``PYTEST_WORKER_PROBE``, a JSON object keyed
 by the binding, by ``<sample>/<binding>`` for one sample alone, and by ``<run>.<binding>`` for one
-run directory alone (a worker keeps the environment it started with): ``mark`` writes a file
-first, ``await`` waits until each file of a list exists, ``allocate`` holds that many MiB for a
-moment, ``print`` prints that text to stdout and stderr, ``raise`` raises a
-``ValueError`` with that text, ``contract`` an ``EvaluationContractError``, ``kill`` sends its
-own process SIGKILL, or the signal it names (only the first time if ``once`` names a file, which
-it then creates),
-``crash`` crashes it (SIGSEGV), ``stall`` writes the start of an answer to the coordinator and never
-the rest, ``sleep`` sleeps that many seconds, ``ignore_term`` ignores SIGTERM first (so that only
-SIGKILL ends it), ``child`` starts a ``sleep`` program that would outlive it, writing its pid to
-that file, ``setenv`` sets the variables it maps in its process. Under the key ``init``,
-``sleep``, ``print`` and ``allocate`` do the same while any
-instance is created. In a worker process that loaded it, ``{"materialize": {"sleep": S}}`` makes
-every candidate's geometry take S seconds more to make: k4opt's own work hanging there."""
+run directory alone (a worker keeps the environment it started with): ``mark`` writes a file first,
+``await`` waits until each file of a list exists, ``allocate`` holds that many MiB for a moment,
+``print`` prints that text to stdout and stderr, ``raise`` raises a ``ValueError`` with that text,
+``errno`` the ``OSError`` of that number, ``contract`` an ``EvaluationContractError``, ``kill``
+sends its own process SIGKILL, or the signal it names (only the first time if ``once`` names a file,
+which it then creates), ``crash`` crashes it (SIGSEGV), ``stall`` writes the start of an answer to
+the coordinator and never the rest, ``sleep`` sleeps that many seconds, ``ignore_term`` ignores
+SIGTERM first (so that only SIGKILL ends it), ``child`` starts a ``sleep`` program that would
+outlive it, writing its pid to that file, ``setenv`` sets the variables it maps in its process.
+Under the key ``init``, ``sleep``, ``print`` and ``allocate`` do the same while any instance is
+created. In a worker process that loaded it, ``{"materialize": {"sleep": S}}`` makes every
+candidate's geometry take S seconds more to make: k4opt's own work hanging there."""
 
 import json
 import os
@@ -96,6 +95,8 @@ class WorkerProbe(Evaluator):
             print(told["print"], file=sys.stderr, flush=True)
         if "raise" in told:
             raise ValueError(told["raise"])
+        if "errno" in told:
+            raise OSError(told["errno"], os.strerror(told["errno"]), "/eos/cells.csv")
         if "contract" in told:
             raise EvaluationContractError(told["contract"])
         if "kill" in told and "once" in told:

@@ -17,7 +17,8 @@ append to it, if it may; ``connect`` tries to connect to that port of this host;
 the first time if ``once`` names a file, which it then creates; ``crash`` crashes it (SIGSEGV);
 ``sleep`` sleeps that many seconds; ``burn`` keeps a processor busy that many seconds of its
 time; ``allocate`` holds that many MiB for a moment; ``hits``
-gives the cells of each event; ``exit`` is its exit status.
+gives the cells of each event; ``say`` is what it writes to its standard error; ``exit`` is its
+exit status.
 """
 
 import contextlib
@@ -98,4 +99,6 @@ events = told.get("hits") or [[1]] * int(options.get("numberOfEvents", "1"))
 Path(options["outputFile"]).write_text(json.dumps({"events": events}))
 if marks is not None:
     (marks / f"{run}.{sample}.ended").write_text(str(os.getpid()))
+if "say" in told:
+    print(told["say"], file=sys.stderr)
 sys.exit(told.get("exit", 0))

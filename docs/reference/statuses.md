@@ -31,7 +31,9 @@ An evaluation that stops without a verdict on its candidate gives no status at a
 evaluated again, with the same values and events, and its strategy hears nothing of it. That is
 what happens when you stop a study (Ctrl-C) or it crashes, and when the machine fails the work: a
 task's process is killed from outside (most often by the kernel, out of memory), a program cannot
-be started, a file cannot be read or written, a batch system loses its job. A task is first
+be started, a disk or your quota is full, a file system such as EOS or CVMFS does not respond, a
+batch system loses its job. k4opt also reads the log of a program that failed: one that says
+`No space left on device` or `Input/output error` was failed by the machine. A task is first
 retried twice; a trial whose evaluation is lost three times in one session stops the study, and
 `--resume` evaluates it again. If the study's directory cannot be written, the study stops at
 once. No trial counts towards `--trials` until it has a result.

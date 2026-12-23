@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from k4opt.errors import exists, is_dir
+from k4opt.errors import MACHINE, exists, is_dir
 from k4opt.evaluation import (
     Artifact,
     CandidateRejected,
@@ -516,8 +516,12 @@ def _stage(
         if outcome.prepared:
             outcome = _opened(outcome, opened, context.observe == "files", task.label)
         unknown = _whatinputs(summary)
-        if unknown and outcome.error is None:  # as for a file of the problem that changed
-            outcome = replace(outcome, error=_changed_during(unknown))
+        if unknown and outcome.error is None:
+            # another program wrote it meanwhile, whatever the candidate: no verdict on it
+            raise InfrastructureLossError(
+                f"{task.label}: {_changed_during(unknown)} (if it changes all the time and does "
+                "not matter to the result, --observe libraries leaves it out)"
+            )
     error = outcome.error
     made: dict[str, Artifact] = {}
     stats: dict[str, Stat] = {}
@@ -638,6 +642,13 @@ def _evaluation(
             result = EvaluationResult.failed(str(exc))
         else:
             result = EvaluationResult.invalid(str(exc))
+    except OSError as exc:
+        if exc.errno not in MACHINE:  # a mistake of the evaluator's, or a file that is not there
+            raise
+        raise InfrastructureLossError(
+            f"{task.label}: the machine failed its evaluator: {exc.strerror or exc}"
+            + (f" ({exc.filename})" if exc.filename else "")
+        ) from exc
     except CandidateRejected as exc:
         raise EvaluationContractError(
             f"evaluator {bound.entry.binding!r}: evaluate() rejected the candidate ({exc}); a "

@@ -17,7 +17,8 @@ import yaml
 
 from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
-from k4opt.problem.plan import GEOMETRY
+from k4opt.execution.errors import InfrastructureLossError
+from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import accepted
 from tests.support.problems import statistics
@@ -172,38 +173,18 @@ def test_only_the_task_that_ran_out_of_time_fails(
     assert results["pion/test.cell_count"] == results["gamma/test.cell_count"] == Status.VALID
 
 
-def test_a_geometry_that_runs_too_long_is_a_recorded_failure(
+def test_a_geometry_that_takes_too_long_is_lost_never_failed(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # no option sets it: k4opt's own work on files, limited so that a stall holds no worker
     monkeypatch.setattr(_describe, "GEOMETRY_TIMEOUT", 1.0)
     probe(monkeypatch, materialize={"sleep": 600})
-    outcome = evaluated(session(), tmp_path / "a")
-    geometry = outcome.candidate.results[GEOMETRY]
-    assert geometry.status == Status.FAILED
-    assert "ran longer than the time limit of a geometry (1 s)" in (geometry.message or "")
-    # nothing that reads it ran (a particle gun reads no geometry), and the record holds up
-    # without changes or a fingerprint
-    for task in outcome.candidate.plan.tasks:
-        status = outcome.candidate.results[task.id].status
-        assert status == (Status.BLOCKED if GEOMETRY in task.needs else status)
-        assert status != Status.VALID
-    summary = verified(outcome)
-    assert summary["status"] == "failed" and outcome.geometry_fingerprint is None
-    assert set(summary["geometry"]) == {
-        "status",
-        "message",
-        "attempt",
-        "ran",
-        "varies",
-        "elapsed_seconds",
-        "peak_memory_bytes",
-    }
-    # the attempt it ran as, which the session accepted, with the outcome it left
-    held = json.loads((tmp_path / "a" / "geometry" / "accepted.json").read_text())
-    assert summary["geometry"]["attempt"] == held["attempt"]
-    outcome_file = tmp_path / "a" / "geometry" / "attempts" / f"{held['attempt']}.outcome.json"
-    assert json.loads(outcome_file.read_text())["outcome"]["status"] == "failed"
+    opened = session()
+    says = "geometry: k4opt's own work on its files had not ended after 1 s"
+    with pytest.raises(InfrastructureLossError, match=says) as raised:
+        opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
+    assert "attempt 3" in str(raised.value)  # tried again before
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # no record, no verdict
 
 
 def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(
@@ -225,10 +206,11 @@ def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker
     # ddsim ended in time, but reading its output never does: the worker's own deadline stops it
     monkeypatch.setattr(_process, "_BACKSTOP", 0.5)
     monkeypatch.setenv("PYTEST_FAKE_PODIO_SLEEP", "600")  # the output of every sample's simulation
-    outcome = evaluated(session(default=1.0, workers=2), tmp_path / "a")
-    assert outcome.candidate.status == Status.FAILED
-    simulated = verified(outcome)["samples"]["gamma"]["stages"]["simulation"]
-    assert "ran longer than the stage timeout (1 s) and was stopped" in simulated["message"]
+    opened = session(default=1.0, workers=2)
+    says = r"simulation: k4opt's own work .* after its timeout of 1 s and 0.5 s more"
+    with pytest.raises(InfrastructureLossError, match=says):
+        opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
+    assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # ddsim ended well: no verdict
 
 
 def test_the_problem_s_timeout_limits_every_stage_and_evaluation_without_one_of_its_own(
