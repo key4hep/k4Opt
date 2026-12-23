@@ -67,6 +67,8 @@ GATED = """
                 time.sleep(0.01)
             if run in told.get("raise", []):
                 raise ValueError(f"{run} is broken")
+            if run in told.get("fail", []):
+                self.fail(f"{run} failed")
             x = request.settings["x"]
             return {("analysis", "a"): x, ("analysis", "b"): 1 / x}
 """
@@ -183,6 +185,20 @@ def test_a_trial_that_stops_the_study_leaves_the_trials_still_running_for_a_resu
         assert (output / f"trial-{number:06d}").is_dir()
         assert not (output / f"trial-{number:06d}" / "summary.json").exists()
     stopped(output, marks)
+
+
+def test_failures_that_end_before_the_first_trial_do_not_stop_the_study(
+    tmp_path: Path,
+    write_problem: Callable[..., Path],
+    marks: Path,
+    gated: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failing = [f"trial-{number:06d}" for number in range(1, 7)]
+    first = {"trial-000000": str(marks / f"{failing[-1]}.started")}  # it ends when they have
+    gate(monkeypatch, marks, **{"await": first, "fail": failing})
+    report = optimize_problem(write_problem(), [gated], tmp_path / "s", trials=7, workers=2, **GRID)
+    assert [t.status for t in report.trials] == ["valid", *["failed"] * 6]
 
 
 def _failing_once(monkeypatch: pytest.MonkeyPatch, module: Any, name: str, error: Any) -> None:

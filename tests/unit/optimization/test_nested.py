@@ -7,6 +7,7 @@ import copy
 import io
 import json
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -280,6 +281,30 @@ def test_a_top_trial_without_a_feasible_inner_trial_is_unscored_and_says_why(
     assert StudyResults.from_dict(json.loads(study.to_json())).to_dict() == study.to_dict()
 
 
+@pytest.mark.parametrize("fails", ["selected", "inner"])
+def test_a_nested_study_whose_first_trials_all_fail_stops(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    simulation.install(monkeypatch, returncode=1)
+    if fails == "inner":  # tuned by what the simulation gives: no trial of the inner study works
+        document = yaml.safe_load(nested.read_text())
+        evaluator, stage, metric, direction = CELLS
+        document["optimization"]["inner"]["objective"] = {
+            "sample": "gamma",
+            "evaluator": evaluator,
+            "stage": stage,
+            "metric": metric,
+            "direction": direction,
+        }
+        nested.write_text(yaml.safe_dump(document))
+    with pytest.raises(OptimizationError, match="its first 5 trials all failed"):
+        run(nested, tmp_path / "s", 7)
+    study = load_results(tmp_path / "s")
+    assert [t.status for t in study.trials] == (
+        ["unscored"] * 5 if fails == "inner" else ["failed"] * 5
+    )
+
+
 def test_a_selection_infeasible_on_new_events_makes_its_top_trial_infeasible(
     tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, strategy: str
 ) -> None:
@@ -328,6 +353,33 @@ def three_levels(nested: Path) -> Path:
     document["objectives"][0]["sample"] = "gamma"
     nested.write_text(yaml.safe_dump(document))
     return nested
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_study_of_three_levels_stops_only_if_all_that_ran_at_the_bottom_failed(
+    tmp_path: Path, nested: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The trials of the middle level are then ``unscored``, which says nothing of why."""
+    simulation.install(monkeypatch, returncode=1 if fails else 0)
+    document = yaml.safe_load(three_levels(nested).read_text())
+    evaluator, stage, metric, direction = CELLS
+    cells = {"sample": "gamma", "evaluator": evaluator, "stage": stage, "metric": metric}
+    middle = document["optimization"]["inner"]
+    for level in (middle, middle["inner"]):
+        level["objective"] = cells | {"direction": direction}
+    if not fails:  # it works, and no candidate keeps the limit
+        document["constraints"] = [cells | {"max": 0}]
+    nested.write_text(yaml.safe_dump(document))
+    implementations = [cell_count(), candidate_check(), trade_off()]
+    kwargs = chosen("optuna")
+    stops = pytest.raises(OptimizationError, match="its first 5 trials all failed")
+    with stops if fails else nullcontext():
+        optimize_problem(nested, implementations, tmp_path / "s", trials=6, **kwargs)
+    trials = load_results(tmp_path / "s").trials
+    assert [t.status for t in trials] == ["unscored"] * (5 if fails else 6)
+    assert {t.status for t in trials[0].inner.trials} == {"unscored"}
+    bottom = {t.status for t in trials[0].inner.trials[0].inner.trials}
+    assert bottom == {"failed" if fails else "valid"}
 
 
 def test_three_levels_each_select_on_events_the_level_below_did_not_tune_on(

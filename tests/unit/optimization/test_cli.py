@@ -70,7 +70,7 @@ def test_the_command_prints_each_trial_and_the_study(
     assert code == 0 and out.splitlines()[0].startswith("trial 3:")
 
 
-def test_failed_candidates_are_reported_and_the_command_succeeds(
+def test_a_study_without_a_valid_trial_is_reported_and_the_command_fails(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     pytest.importorskip("optuna")
@@ -78,8 +78,8 @@ def test_failed_candidates_are_reported_and_the_command_succeeds(
     problem = write_problem(
         evaluators=[{"name": "test.trade_off", "version": "1", "settings": settings}]
     )
-    code, out, _ = optimize(seeded(problem), "--trials", "2", "--output", str(tmp_path / "s"))
-    assert code == 0  # the budget was spent, whatever the candidates were
+    code, out, err = optimize(seeded(problem), "--trials", "2", "--output", str(tmp_path / "s"))
+    assert code == 1 and err.endswith("the study has no valid trial, so it has no result\n")
     first, _, *summary = after_outline(out.splitlines())
     assert first.startswith("trial 0:   failed   test.trade_off failed: x = ")
     assert first.endswith("trial-000000/summary.json")

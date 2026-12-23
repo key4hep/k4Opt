@@ -22,7 +22,7 @@ how; ``evaluate`` runs one that optimizes nothing, its one candidate. Thin wrapp
 evaluation required, no criteria judged) or one ``--dry-run`` checked; 1 for a candidate that is
 not valid or that an evaluator rejected (nothing is created for it). ``optimize`` exits 0 when
 the study has as many trials as asked for in all (or its strategy has nothing more to
-propose), whatever its candidates' statuses, and 1 when the study cannot start or resume, a trial
+propose) and one of them is valid, and 1 when none is, the study cannot start or resume, a trial
 stops it, or it is interrupted; a
 new study first prints what it will do, as ``k4opt explain`` does: its parameters, its search and
 what each candidate runs (:mod:`k4opt.optimization._outline`). ``explain`` reads the files alone
@@ -375,6 +375,8 @@ def cmd_optimize(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         )
         return 1
     render_study(report, out, color=color(out))
+    if not any(trial.status == "valid" for trial in report.trials):
+        raise OptimizationError("the study has no valid trial, so it has no result")
     return 0
 
 

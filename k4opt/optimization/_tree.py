@@ -162,6 +162,9 @@ class _Node:
     held: bool = False
     # its strategy has nothing more to propose
     exhausted: bool = False
+    # how the trials of the studies below ended that its ``unscored`` trials stand for, at the
+    # level where something ran
+    below: set[str] = field(default_factory=set)
     parent: _Node | None = None
 
 
@@ -326,6 +329,9 @@ class Tree:
         # those of the trials without a record, with the study and the number of each
         self._unrecorded: dict[Path, dict[str, Any]] = {}
         self.recovered = 0  # the stages found finished in them, to be reused if they hold up
+        # the failed trials of a new study in which nothing worked yet; None once something did,
+        # and for a resumed one: who resumes it has seen how its trials ended
+        self._failures: set[int] | None = None if resume else set()
         with self._opening():
             ledger = read_study_ledger(directory, document) if resume else None
             validated = self._validate(directory, document, scope, ledger, resume, made=strategy)
@@ -751,8 +757,11 @@ class Tree:
             told = unscore(parent, number, no_best_trial(results))
             self._release(node, number)
             self._exhausted(node)
+            ended = below.below | {trial.status for trial in results} - {"unscored"}
+            node.below |= ended
             if node is self._root:
                 self._progress(told)
+                self._judge(number, ended)
             return None
         selected = {
             "study": inner.document["id"],
@@ -812,6 +821,36 @@ class Tree:
         self._exhausted(node)  # what it was told may end its search: kept, asked again or not
         if node is self._root:
             self._progress(told)
+            self._judge(number, [told.status])
+
+    def _judge(self, number: int, statuses: Iterable[str]) -> None:
+        """Stop a new study whose first :data:`FIRST_FAILURES` trials all failed, once trial
+        ``number`` of the top study ended: with ``statuses``, its own, or those of all trials of
+        the studies below it, at every level, if none of them was feasible. The first by number,
+        with none before them still under way: of trials that run at once, those that fail end
+        first."""
+        if self._failures is None:
+            return
+        found = set(statuses) - {"rejected", "malformed"}  # nothing ran: they say nothing
+        if found - {"failed"}:
+            self._failures = None
+        elif found:
+            self._failures.add(number)
+        if self._failures is None or len(self._failures) < FIRST_FAILURES:
+            return
+        root = self._root
+        running = {*root.in_flight, *root.open, *root.pending}
+        first = sorted(self._failures)[:FIRST_FAILURES]
+        if min(running, default=first[-1]) < first[-1]:
+            return
+        if running or (root.budget > 0 and not root.exhausted):  # it would go on
+            where = root.study.directory
+            raise OptimizationError(
+                f"{root.study.document['name']} stopped: its first {FIRST_FAILURES} trials all "
+                f"failed. See why with: k4opt study trial {where} {first[-1]}. Once that is "
+                "corrected, start a new study; if only these candidates fail, --resume goes on "
+                "with the others"
+            )
 
     def _lost(self, node: _Node, number: int, lost: LostError, selected: bool) -> None:
         """The evaluation of trial ``number`` of ``node`` was ``lost``: kept in its ledger, and
@@ -908,6 +947,11 @@ MAX_LOSSES = 3
 """How many evaluations of one trial a session may lose before it stops: each was retried by
 the session already (:attr:`~k4opt.execution._backends.Backend.retries`), so the cause lasts, and
 a person should look at it; the trial stays running, and a resume evaluates it again."""
+
+
+FIRST_FAILURES = 5
+"""How many trials of a new study may fail, before any did not, until it stops: a mistake in the
+problem or the setup fails every candidate, and the rest would only spend the computing time."""
 
 
 def _quiet(result: TrialResult) -> None:

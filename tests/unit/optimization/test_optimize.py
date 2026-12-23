@@ -167,13 +167,35 @@ def test_invalid_and_failed_candidates_are_told_without_values_and_the_study_goe
     assert {t.status for t in report.trials} == {"valid", "invalid", "failed"}
 
 
-def test_a_study_of_nothing_but_failures_runs_to_its_end_with_an_empty_front(
+def test_a_study_whose_first_trials_all_fail_stops_and_goes_on_when_resumed(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    problem = write_problem(evaluators=[TRADE | {"settings": {"failed_below": 700}}])
+    with pytest.raises(OptimizationError, match=r"its first 5 trials all failed.*/s 4\. ") as stop:
+        study(problem, tmp_path / "s", trials=8)
+    assert "--resume" in str(stop.value)
+    assert [t.status for t in load_results(tmp_path / "s").trials] == ["failed"] * 5
+    report = study(problem, tmp_path / "s", trials=3, resume=True)  # three more
+    assert [t.status for t in report.trials] == ["failed"] * 8
+    assert report.pareto == ()
+
+
+def test_a_study_of_as_few_trials_as_may_fail_ends_as_any_other(
     tmp_path: Path, write_problem: Callable[..., Path]
 ) -> None:
     problem = write_problem(evaluators=[TRADE | {"settings": {"failed_below": 700}}])
     report = study(problem, tmp_path / "s", trials=5)
     assert [t.status for t in report.trials] == ["failed"] * 5
     assert report.pareto == ()
+
+
+def test_failures_after_a_trial_that_worked_do_not_stop_the_study(
+    tmp_path: Path, write_problem: Callable[..., Path]
+) -> None:
+    problem = write_problem(evaluators=[TRADE | {"settings": {"failed_below": 700}}])
+    radii = [701.0, *range(200, 207)]
+    report = study(problem, tmp_path / "s", 8, strategy="grid", grid={"radius": radii})
+    assert [t.status for t in report.trials] == ["valid", *["failed"] * 7]
 
 
 def test_without_a_feasible_candidate_the_front_is_empty(
