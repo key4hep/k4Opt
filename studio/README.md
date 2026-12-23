@@ -39,8 +39,8 @@ The tests need no network. `STUDIO_PUBLICATION=https://... npm run dev` shows an
 | --- | --- |
 | `index.html`, `src/pages/Published.tsx` | the published studies |
 | `local.html`, `src/pages/Local.tsx` | results from the reader's disk, on a page without any connection |
-| `src/publication.ts` | asking for the catalog and the studies: the one place that connects |
-| `src/results/` | reading an export, finding its inner studies (`levels.ts`), naming and wording its values, the table's columns; no React |
+| `src/publication.ts` | asking for the catalog, the studies and their averages: the one place that connects |
+| `src/results/` | reading an export, finding its inner studies (`levels.ts`), naming and wording its values, the table's columns; the averages of the parameter effects (`effects.ts`); no React |
 | `src/filter.ts` | which trials the reader keeps, for the figure, the table and the counts alike; no React |
 | `src/figure/` | drawing the trials: as marks (`draw.ts`) with Plotly, which `Plot.tsx` alone calls, as lines (`parallel.ts`) and as parameter effects (`effects.ts`) on a canvas |
 | `src/components/` | the parts of a page |

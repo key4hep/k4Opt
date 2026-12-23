@@ -793,6 +793,7 @@ button.tick[aria-pressed="false"] {
   opacity: 0;
 }
 .panel:hover > .button,
+.panel > .button[data-filled="true"],
 .panel > .button:focus-visible {
   opacity: 1;
 }
@@ -817,7 +818,7 @@ button.tick[aria-pressed="false"] {
   padding: 4px 16px 8px;
 }
 /* many panels need the room more than the table, which scrolls; until the reader says otherwise */
-main.study:has(.matrix[data-many="true"]) {
+main.study[data-view="results"]:has(.matrix[data-many="true"]) {
   grid-template-rows: auto minmax(300px, 1fr) var(
       --trials,
       fit-content(calc(var(--footer) + 132px))
@@ -881,6 +882,10 @@ main.study:has(.matrix[data-many="true"]) {
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+}
+.reading .small,
+.effect-status {
+  margin-right: 0;
 }
 .effect-status b {
   color: var(--accent);
@@ -1557,7 +1562,7 @@ code {
     grid-template: auto auto auto auto / minmax(0, 1fr);
     grid-template-areas: "overview" "figure" "inspector" "trials";
   }
-  main.study:has(.matrix[data-many="true"]) {
+  main.study[data-view="results"]:has(.matrix[data-many="true"]) {
     grid-template-rows: auto auto auto auto;
   }
   main.study[data-view="study"] {

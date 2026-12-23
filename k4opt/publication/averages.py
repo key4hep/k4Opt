@@ -12,7 +12,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from k4opt.jsonio import compact
 from k4opt.optimization import StudyResults
@@ -25,6 +25,7 @@ from k4opt.publication.catalog import (
     effects_path,
 )
 from k4opt.publication.errors import PublicationError
+from k4opt.terminal import Steps
 
 EFFECTS_FORMAT = "k4opt.effects/1"
 
@@ -48,30 +49,40 @@ def averaged(
     results: StudyResults, root: Path, snapshot: str, err: TextIO
 ) -> dict[str, object] | None:
     """The averages to publish in ``root`` with the snapshot ``snapshot`` of ``results``, made as
-    a person watches it on ``err``. ``None`` where there is nothing new to publish: those published
-    were made of this snapshot in the same way, or no two parameters are searched."""
-    if _published(root, results.id, snapshot):
+    a person watches it on ``err``. ``None`` where there is nothing new to publish, and those
+    published stay: they were made of this snapshot in the same way, or those made now lack what
+    they have; or no two parameters are searched. What failed before (no memory left, say) or found
+    no scikit-learn that works may succeed now, and is made again."""
+    held = _published(root, results.id, snapshot)
+    now = {"made_with": made_with(), "settings": settings()}
+    if held is not None and not _lacking(held) and made_alike(held, now):
         return None
     found = watched(results, err, room=MAX_EFFECTS_BYTES - 2**10)
-    return found if found is not None and found["studies"] else None
+    if found is None or not found["studies"]:
+        return None
+    if held is not None and _lacking(found) > _lacking(held):
+        Steps(err).warn("the averages published before stay: those made now would be fewer")
+        return None
+    return found
 
 
-def _published(root: Path, study: str, snapshot: str) -> bool:
-    """Whether the averages the catalog in ``root`` names are those that would be made now; not if
-    anything about them is in doubt, and then they are made. What failed (no memory left, say)
-    or found no scikit-learn that works may succeed now, and is made again too."""
+def _lacking(effects: Mapping[str, Any]) -> int:
+    """How many objectives have no averages for a reason that is not the study's."""
+    reasons = [o["reason"] for study in effects["studies"] for o in study["objectives"]]
+    return sum(reason in ("failed", "unavailable") for reason in reasons)
+
+
+def _published(root: Path, study: str, snapshot: str) -> dict[str, Any] | None:
+    """The averages of ``snapshot`` that the catalog in ``root`` names; ``None`` if there are none,
+    or anything about them is in doubt."""
     try:
         entry = Catalog.from_json((root / CATALOG_NAME).read_bytes()).study(study)
         if entry is None or entry.effects is None or entry.snapshot.sha256 != snapshot:
-            return False
+            return None
         data = (root / entry.effects.path).read_bytes()
-        held = json.loads(data)
-        reasons = {o["reason"] for s in held["studies"] for o in s["objectives"]}
+        held: dict[str, Any] = json.loads(data)
+        _lacking(held)
+        intact = hashlib.sha256(data).hexdigest() == entry.effects.sha256
+        return held if intact and held["snapshot"] == snapshot else None
     except (OSError, ValueError, KeyError, TypeError, PublicationError):
-        return False
-    return (
-        reasons.isdisjoint(("failed", "unavailable"))
-        and hashlib.sha256(data).hexdigest() == entry.effects.sha256
-        and held.get("snapshot") == snapshot
-        and made_alike(held, {"made_with": made_with(), "settings": settings()})
-    )
+        return None

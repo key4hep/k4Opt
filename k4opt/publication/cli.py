@@ -88,7 +88,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     parser.add_argument(
         "--no-effects",
         action="store_true",
-        help="publish without the parameter effects k4Opt Studio shows",
+        help="publish without making the parameter effects k4Opt Studio shows; those published of "
+        "the same state stay",
     )
     parser.set_defaults(func=cmd_publish)
 

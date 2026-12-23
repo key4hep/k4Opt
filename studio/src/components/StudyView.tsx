@@ -7,7 +7,7 @@ import { type Level, wayTo } from "../results/levels";
 import { type Results, shortName, type TrialRef } from "../results/read";
 import { narrow } from "../theme";
 import type { View as Shown } from "../useOpening";
-import { Explorer } from "./Explorer";
+import { type Asked, Explorer, viewAsked } from "./Explorer";
 import type { View } from "./FigurePanel";
 import { Overview } from "./Overview";
 import { Splitter } from "./Splitter";
@@ -32,7 +32,7 @@ interface Props {
   onView: (view: Shown) => void;
   averages: Averages;
   /** The figure a link asks for, and what is told of the one shown (Explorer.tsx). */
-  asked?: { view: View } | null;
+  asked?: Asked | null;
   onFigure?: (view: View) => void;
 }
 
@@ -48,10 +48,10 @@ export function StudyView(props: Props) {
   const [overview, setOverview] = useState(() => narrow.matches || window.innerHeight >= 800);
   const [inspector, setInspector] = useState(() => !narrow.matches);
   const [view, setView] = useState<View>("scatter");
-  const [followed, setFollowed] = useState<Props["asked"]>(null);
+  const [followed, setFollowed] = useState<Asked | null>(null);
   if (props.asked && props.asked !== followed) {
     setFollowed(props.asked);
-    setView(props.asked.view);
+    setView(viewAsked(props.asked, view));
   }
   const map = useMemo(() => mapOf(top), [top]);
   // a study whose map is refused still shows its results

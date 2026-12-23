@@ -132,8 +132,13 @@ def test_averages_that_failed_are_made_again(
         publish(results, tmp_path, effects=made(results, tmp_path))
     assert reasons(tmp_path) == ["unavailable", "unavailable"]
     publish(results, tmp_path, effects=made(results, tmp_path))
-    assert "failed" not in reasons(tmp_path)
+    assert not {"failed", "unavailable"} & set(reasons(tmp_path))
     assert made(results, tmp_path) is None
+    with monkeypatch.context() as patched:  # elsewhere, later: those there are not lost
+        patched.setattr(effects, "WELL", 5)
+        assert made(results, tmp_path) is not None
+        patched.setattr(effects, "_surrogate", lambda: None)
+        assert made(results, tmp_path) is None
 
 
 def test_averages_say_of_which_snapshot_they_are_whatever_they_hold(results: StudyResults) -> None:
@@ -147,8 +152,14 @@ def test_a_catalog_that_is_refused_is_refused_before_anything_is_computed(
 ) -> None:
     monkeypatch.setattr("k4opt.publication.cli.load_results", lambda path: results)
     monkeypatch.setattr("k4opt.publication.cli.averaged", lambda *a: pytest.fail("computed"))
+    command = ["publish", "s", "--output", str(tmp_path), "--yes"]
+    publish(replace(results, exhausted=True), tmp_path)
+    earlier = replace(results, exhausted=False)
+    monkeypatch.setattr("k4opt.publication.cli.load_results", lambda path: earlier)
+    err = io.StringIO()
+    assert main(command, stdout=io.StringIO(), stderr=err) == 1
+    assert "holds a later state" in err.getvalue()
     (tmp_path / CATALOG_NAME).write_text("{")
     err = io.StringIO()
-    command = ["publish", "s", "--output", str(tmp_path), "--yes"]
     assert main(command, stdout=io.StringIO(), stderr=err) == 1
     assert "is left as it is" in err.getvalue()

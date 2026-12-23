@@ -66,7 +66,7 @@ k4opt averages (`k4opt/optimization/effects.py`), and Studio draws (`src/figure/
   can be made again for the same snapshot. The page asks for that file once the tab is opened.
 - `src/results/effects.ts` checks them against the study before they are drawn. If they do not fit, they are refused
   alone, and the trials are shown.
-- `effectsText.ts` holds what is said of them, for the page and for the image alike.
+- `src/figure/effectsText.ts` holds what is said of them, for the page and for the image alike.
 
 `tests/benchmarks/effects.py` measures how well the averages describe known functions. Run it after a change of the
 model or of what decides whether averages are shown: `python tests/benchmarks/effects.py --help`.

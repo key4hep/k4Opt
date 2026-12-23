@@ -97,7 +97,7 @@ REASONS = {
     "few": f"fewer than {LEAST} combinations measured",
     "constant": "every trial gave the same value",
     "skill": "a model cannot predict these trials well enough",
-    "unavailable": "scikit-learn is missing",
+    "unavailable": "scikit-learn is missing or does not work",
     "failed": "no model could be fitted",
     "size": "the file would be too large to open",
 }
@@ -118,9 +118,10 @@ class Axis:
 
     @property
     def listed(self) -> tuple[Scalar, ...] | None:
-        """Every value it can take, ``None`` for a range that is averaged as a whole."""
-        if self.domain.values is not None:
-            return self.domain.values
+        """Every value it can take, numbers in their order; ``None`` for a range that is averaged
+        as a whole."""
+        if (values := self.domain.values) is not None:
+            return values if self.choices else tuple(sorted(values, key=float))
         assert self.domain.range is not None
         low, high = self.domain.range
         if self.integer and high - low < LISTED:
@@ -133,7 +134,7 @@ class Axis:
         if self.integer and self.domain.range is not None:
             low, high = self.domain.range
             return range(int(low), int(high) + 1)
-        return self.domain.values
+        return self.listed
 
     @property
     def ends(self) -> tuple[float, float]:
@@ -152,7 +153,10 @@ class Axis:
             values = [low + (high - low) * (i + 0.5) / count for i in range(count)]
         else:
             values = [low + (high - low) * i / (count - 1) for i in range(count)]
-        return tuple(dict.fromkeys(round(v) for v in values)) if self.integer else tuple(values)
+        if not self.integer:
+            return tuple(values)
+        # halves go up, all of them: round() takes them to the even one, two cells to one integer
+        return tuple(dict.fromkeys(math.floor(v + 0.5) for v in values))
 
     def place(self, value: Scalar) -> float:
         """Where ``value``, a number, is between the ends: 0 to 1."""
@@ -498,7 +502,9 @@ class Plan:
                 task.study.id, {"id": task.study.id, "level": task.study.scope.level}
             )
             study.setdefault("objectives", []).append(entry)
-        if missing:
+        if missing and (problem := _broken()) is not None:
+            warn(f"no predicted averages: scikit-learn does not work here ({problem})")
+        elif missing:
             warn(
                 "No predicted averages: scikit-learn is missing\n"
                 "All measured results are there.\n"
@@ -540,6 +546,19 @@ def _surrogate() -> Any:
     except Exception:
         return None
     return _surrogate
+
+
+def _broken() -> str | None:
+    """Why scikit-learn, or what it needs, does not work here; ``None`` where it is missing."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import sklearn.gaussian_process  # noqa: F401
+    except ModuleNotFoundError:
+        return None
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return None
 
 
 def watched(

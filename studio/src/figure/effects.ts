@@ -67,13 +67,14 @@ export interface Matrix {
   scale: Scale;
   /** What the colors of the surfaces say; or, where there are no averages, those of the trials. */
   shades: Shades | null;
-  hasAverages: boolean;
+  /** Whether the panels of two parameters have averages: a study of many has curves alone. */
+  hasSurfaces: boolean;
   unit: string | null;
 }
 
 /** The parameters of `results` that can be an axis: those it searched that had more than one value,
  * whether or not a trial with the other one gave a result; never one with a single value to take. Those
- * the averages of `effect` are by, if there are any. */
+ * the averages of `effect` are by, if it has any. */
 export function inputsOf(results: Results, effect: Effect | null): Parameter[] {
   const varied = results.parameters.filter((p) => {
     if (p.role !== "searched" || p.reach === null) return false;
@@ -82,8 +83,8 @@ export function inputsOf(results: Results, effect: Effect | null): Parameter[] {
     values.delete(undefined);
     return values.size > 1;
   });
-  const averaged = varied.filter((p) => !effect?.held.has(p.name));
-  return averaged.length > 0 ? averaged : varied;
+  if (effect === null || effect.status === "measured") return varied;
+  return varied.filter((p) => !effect.held.has(p.name));
 }
 
 /** `inputs` as the reader chose them, by their names and in that order, or the first ones. */
@@ -119,11 +120,10 @@ export function matrixOf(
       places: axes.map((axis) => placeOn(axis, trial.candidate.get(axis.parameter.name) ?? null)),
     };
   });
-  const hasAverages = found.size > 0;
+  const surfaces = [...found.values()].filter((a) => a.parameters.length === 2);
+  const hasSurfaces = surfaces.length > 0;
   const measured = reachOf(objective, results.trials);
-  const shown = hasAverages
-    ? endsOf([...found.values()].filter((a) => a.parameters.length === 2).flatMap((a) => a.mean))
-    : measured;
+  const shown = hasSurfaces ? endsOf(surfaces.flatMap((a) => a.mean)) : measured;
   const unit = marks.flatMap(({ trial, value }) => (value === null ? [] : [trial]))[0];
   return {
     axes,
@@ -135,7 +135,7 @@ export function matrixOf(
       high: shown[1],
       wanted: objective.direction === "minimize" ? "low" : "high",
     },
-    hasAverages,
+    hasSurfaces,
     unit: unit ? objective.unit(unit) : null,
   };
 }
@@ -420,6 +420,8 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
   const average = panel?.average;
   if (!panel || !average) return null;
   const [columns = [], rows] = average.grids;
+  // of another objective, or made again, it may have fewer values
+  if (cell.across >= columns.length || cell.up >= (rows?.length ?? 1)) return null;
   const index = cell.across * (rows?.length ?? 1) + cell.up;
   const shown = [...new Set([panel.across, panel.up])].map((place, i) => {
     const axis = matrix.axes[place] as Axis;
@@ -616,12 +618,14 @@ function curve(
   if (!axis.listed)
     for (const isWeak of [true, false])
       stroke(isWeak, () => {
+        let last = -1; // a line goes on from it: dashes begin anew wherever another one starts
         points.slice(1).forEach((to, i) => {
           const from = points[i];
           const weak = average.support[i] === "w" || average.support[i + 1] === "w";
           if (!from || !to || weak !== isWeak) return;
-          context.moveTo(from.x, from.y);
+          if (last !== i) context.moveTo(from.x, from.y);
           context.lineTo(to.x, to.y);
+          last = i + 1;
         });
       });
   cells.forEach(([from, to], i) => {
@@ -639,7 +643,7 @@ function trials(
   color: Color,
   kept: Kept | null,
 ) {
-  const { shades, hasAverages, marks, scale } = matrix;
+  const { shades, hasSurfaces, marks, scale } = matrix;
   const order: Group[] = ["none", "infeasible", "feasible", "front"];
   const matches = ({ trial }: Mark) => kept === null || kept.matching.has(trial.number);
   const drawn = marks
@@ -648,7 +652,7 @@ function trials(
       (a, b) =>
         Number(matches(a)) - Number(matches(b)) || order.indexOf(a.group) - order.indexOf(b.group),
     );
-  const size = drawn.length > MANY ? 2 : hasAverages || panel.across === panel.up ? DOT : 5;
+  const size = drawn.length > MANY ? 2 : hasSurfaces || panel.across === panel.up ? DOT : 5;
   for (const mark of drawn) {
     const point = pointOf(matrix, panel, box, mark);
     if (!point) continue;
@@ -665,7 +669,7 @@ function trials(
       context.stroke();
     }
     const isShaded =
-      !hasAverages && shades !== null && mark.value !== null && panel.across !== panel.up;
+      !hasSurfaces && shades !== null && mark.value !== null && panel.across !== panel.up;
     const filled = isShaded ? shadeAt(strengthOf(shades, mark.value ?? 0), color) : null;
     dot(context, mark, point, size, color, filled);
   }
@@ -757,16 +761,14 @@ function written(
     font(11);
     context.textAlign = "center";
     context.fillStyle = color("muted");
-    const room = across.listed ? (box.width - 2 * INSET) / across.listed.length - 6 : 60;
+    const slot = across.listed ? (box.width - 2 * INSET) / across.listed.length : 66;
     // of more names than there is room for, some are written
     const widest = Math.max(0, ...across.ticks.map(({ text }) => context.measureText(text).width));
-    const every = across.listed
-      ? Math.max(1, Math.ceil(Math.min(widest, 60) / Math.max(room, 1)))
-      : 1;
+    const every = across.listed ? Math.max(1, Math.ceil((Math.min(widest, 60) + 6) / slot)) : 1;
     let last = Number.NEGATIVE_INFINITY;
     across.ticks.forEach(({ at, text }, i) => {
       if (i % every !== 0) return;
-      const shown = cut(text, room * every);
+      const shown = cut(text, slot * every - 6);
       const half = context.measureText(shown).width / 2;
       const x = Math.min(xOf(box, at), box.x + box.width + 14 - half);
       if (x - half < last + 6) return;

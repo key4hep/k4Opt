@@ -18,7 +18,7 @@ test.afterEach(() => expect(problems).toEqual([]));
 
 const tab = (page: Page) => page.getByRole("tab", { name: "Parameter effects" });
 const panel = (page: Page, name: string) => page.getByRole("group", { name, exact: true });
-const status = (page: Page) => page.locator(".effect-status");
+const status = (page: Page) => page.locator("button.effect-status"); // not before the averages are there
 const selected = (page: Page) => page.locator("tr[aria-selected=true]");
 
 /** Open `content` as a file of the reader's own, at the effects of its parameters. */
@@ -123,8 +123,9 @@ test("a click on an average says what it is, and selects a trial only if asked",
   const reading = page.locator(".reading");
   await expect(reading).toContainText("predicted average");
   expect(await selected(page).getAttribute("data-trial")).toBe(before);
-  const near = reading.getByRole("button", { name: /^Select trial/ }).first();
+  const near = reading.getByRole("button", { name: /^Select trial/ }).nth(1);
   const number = (await near.textContent()) ?? "";
+  expect(number).not.toBe(before);
   await near.click();
   await expect(selected(page)).toHaveAttribute("data-trial", number);
   await reading.getByRole("button", { name: /^Close/ }).click();
@@ -156,8 +157,22 @@ test("cuts fade trials, and leave the averages", async ({ page }) => {
   const before = await drawn();
   await page.getByRole("button", { name: /^infeasible|^no result/ }).click();
   await expect(page.getByText("Cuts fade trials but do not change the averages")).toBeVisible();
-  expect(await drawn()).not.toBe(before);
+  await expect.poll(drawn).not.toBe(before);
   await expect(status(page)).toHaveText(/Predicted averages/);
+});
+
+test("a panel put away while it filled the figure does not fill it once it is back", async ({
+  page,
+}) => {
+  await open(page, made());
+  await page.getByRole("button", { name: "Enlarge The size and The material" }).click();
+  await expect(page.getByRole("button", { name: "Show all panels" })).toHaveCSS("opacity", "1");
+  await page.getByRole("button", { name: "Parameters" }).click();
+  const material = page.getByRole("checkbox", { name: "The material" });
+  await material.uncheck();
+  await expect(page.locator(".panel")).toHaveCount(6);
+  await material.check();
+  await expect(page.locator(".panel")).toHaveCount(10);
 });
 
 test("the parameters are chosen and put in another order", async ({ page }) => {
@@ -387,6 +402,25 @@ test.describe("published averages", () => {
     await serve(page, { "catalog.json": catalogOf([entry]), ...files });
     await page.goto(link);
     await expect(page.locator(".note").getByText(/their checksum differs/)).toBeVisible();
+  });
+
+  test("are left again by Back, and the address names what is shown", async ({ page }) => {
+    const { next } = await two(page);
+    await page.getByRole("tab", { name: "Scatter" }).click();
+    const before = page.url();
+    expect(before).not.toContain("effects=");
+    await next();
+    await tab(page).click();
+    await expect(page).toHaveURL(/effects=/);
+    await page.goBack();
+    await expect(page).toHaveURL(before);
+    await expect(page.getByRole("tab", { name: "Scatter" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page.goForward();
+    await expect(page).toHaveURL(/effects=/);
+    await expect(tab(page)).toHaveAttribute("aria-selected", "true");
   });
 
   test("of the next study are not asked for while its map is shown", async ({ page }) => {

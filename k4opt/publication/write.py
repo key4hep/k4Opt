@@ -121,15 +121,7 @@ def publish(
         entry = CatalogEntry.of(results, snapshot, made)
         if current is not None and current.snapshot != snapshot:
             # before anything is written: a refused publication leaves nothing to read
-            then, now = _published_progress(directory, current), _progress(results)
-            if any(n < t for n, t in zip(now, then, strict=True)):
-                raise PublicationError(
-                    f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
-                    f"{then[0]} trials, {then[1]} ended, {then[2]} selected, {then[3]} exhausted "
-                    f"strategies, at every level (published {current.published}), not {now[0]}, "
-                    f"{now[1]}, {now[2]} and {now[3]}; read the study again and publish what it "
-                    "holds now"
-                )
+            _refuse_earlier(directory, current, results)
         artifacts = bundled(results.id, approved.pieces)
         sheet = _sheet(  # made and checked before any file is written
             directory,
@@ -179,9 +171,27 @@ def publish(
 
 
 def check_target(results: StudyResults, root: str | os.PathLike[str]) -> None:
-    """Raise :class:`PublicationError` if :func:`publish` would refuse the directory ``root`` or
-    the catalog in it, before anything slow is made for them."""
-    _read_catalog(_directory(results, root))
+    """Raise :class:`PublicationError` if :func:`publish` would refuse the directory ``root``, the
+    catalog in it, or ``results`` as an earlier state than it holds, before anything slow is made
+    for them."""
+    directory = _directory(results, root)
+    current = _read_catalog(directory).study(results.id)
+    if current is not None:
+        _refuse_earlier(directory, current, results)
+
+
+def _refuse_earlier(directory: Path, current: CatalogEntry, results: StudyResults) -> None:
+    """Raise :class:`PublicationError` if ``results`` are an earlier state of their study than the
+    catalog of ``directory`` holds (``current``)."""
+    then, now = _published_progress(directory, current), _progress(results)
+    if any(n < t for n, t in zip(now, then, strict=True)):
+        raise PublicationError(
+            f"{directory / CATALOG_NAME} holds a later state of study {results.name}: "
+            f"{then[0]} trials, {then[1]} ended, {then[2]} selected, {then[3]} exhausted "
+            f"strategies, at every level (published {current.published}), not {now[0]}, "
+            f"{now[1]}, {now[2]} and {now[3]}; read the study again and publish what it "
+            "holds now"
+        )
 
 
 def _directory(results: StudyResults, root: str | os.PathLike[str]) -> Path:

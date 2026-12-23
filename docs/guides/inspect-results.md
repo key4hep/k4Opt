@@ -106,7 +106,7 @@ Click the label for the details:
   mean. It is tested only where there are trials: after a search that concentrated on good designs, it can be too
   optimistic elsewhere.
 - **Well supported** is the share of the averages with enough trials nearby that also vary the other parameters.
-  The others are hatched or dashed, and blank where there are none.
+  The others are hatched or dashed, blank where there are none, and crossed out where designs were invalid.
 - **A parameter that never varied** is named beside the figure. The averages hold only at its one value: predicted
   ones are then limited evidence at most.
 

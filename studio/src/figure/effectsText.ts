@@ -15,10 +15,12 @@ export const STATUS: Record<Status, { mark: string; name: string }> = {
 
 /** Why there are measurements only, by the reasons k4opt gives. */
 const REASONS: Record<string, string> = {
+  one: "No averages: only one parameter varied in the trials with a result.",
   few: "No averages: too few combinations were measured.",
   constant: "No averages: every trial gave the same value.",
   skill: "No averages: a model cannot predict these trials well enough.",
-  unavailable: "No averages: scikit-learn was missing. Install it and export or publish again.",
+  unavailable:
+    "No averages: scikit-learn was missing or did not work. Install it and export or publish again.",
   failed: "No averages: no model could be fitted to the trials.",
   size: "No averages: they would make the file too large to open.",
 };
@@ -46,7 +48,8 @@ export function reasonOf({ averages, effect, inputs }: Asked): string | null {
   if (averages.state === "none") return averages.said;
   if (effect === null) return NONE;
   if (effect.status !== "measured") return null;
-  return REASONS[effect.reason ?? ""] ?? NONE;
+  const { reason } = effect;
+  return (reason !== null && Object.hasOwn(REASONS, reason) && REASONS[reason]) || NONE;
 }
 
 const NONE = "No averages for this study.";
@@ -76,7 +79,7 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
   }
   for (const [name, value] of effect?.held ?? []) {
     const parameter = results.parameters.find((p) => p.name === name);
-    if (parameter)
+    if (parameter && (isShown || !asked.inputs.includes(parameter)))
       notes.push(
         `${parameter.called} was always ${parameterText(parameter, value)}: effect unknown`,
       );
@@ -86,7 +89,9 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
     notes.push(
       `${invalid} of ${count(results.trials.length, "trial")} invalid: averages may include designs that do not work`,
     );
-  if (isShown && flat.length > 0)
+  const hasSurfaces = effect?.averages.some((a) => a.parameters.length === 2);
+  if (isShown && !hasSurfaces) notes.push("Too many parameters for averages by two of them");
+  if (isShown && hasSurfaces && flat.length > 0)
     notes.push(
       `Nearly flat for ${listed.format(flat)}: check the two-parameter plots for interactions`,
     );

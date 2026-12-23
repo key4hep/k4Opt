@@ -12,9 +12,12 @@ interface Props {
 }
 
 /** Which parameters have a panel, and in which order. */
-export function Inputs({ inputs, shown, onChange }: Props) {
+export function Inputs(props: Props) {
+  return props.inputs.length < 2 ? null : <Choice {...props} />;
+}
+
+function Choice({ inputs, shown, onChange }: Props) {
   const { panel, open } = useMenu();
-  if (inputs.length < 2) return null;
   const names = shown.map((p) => p.name);
   const others = inputs.filter((p) => !names.includes(p.name));
   const first = inputs.slice(0, FIRST).map((p) => p.name);

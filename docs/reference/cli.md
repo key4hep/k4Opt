@@ -204,7 +204,7 @@ k4opt publish [-h] --output PUBLICATION [--yes] [--include-inputs NAME] [--inclu
 | `--include NAME` | offer code that is held back (untracked and not used, binary); may be repeated (repeatable) |
 | `--exclude NAME` | leave out this file or package, which is then named as on request; may be repeated (repeatable) |
 | `--include-large` | publish also what passes the budget of 10 MB per group |
-| `--no-effects` | publish without the parameter effects k4Opt Studio shows |
+| `--no-effects` | publish without making the parameter effects k4Opt Studio shows; those published of the same state stay |
 
 ## `k4opt auth`
 

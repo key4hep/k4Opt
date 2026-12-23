@@ -88,7 +88,8 @@ export function EffectsPlot(props: Props) {
     () => placesOf(matrix, size.width, size.height, filling),
     [matrix, size, filling],
   );
-  // a panel of parameters that were put away since fills nothing any more
+  // a panel of parameters that were put away since fills nothing any more, also once they are back
+  if (filling !== null && !matrix.panels.some(({ key }) => key === filling)) setFilling(null);
   const filled = at.isSingle && matrix.panels.length > 1 ? filling : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the theme changes the page's colors
   useEffect(() => {
@@ -206,7 +207,7 @@ export function EffectsPlot(props: Props) {
           <svg width={at.width} height={at.height} aria-hidden="true">
             {at.boxes.map((place) => (
               <g key={place.panel.key}>
-                <Outline matrix={matrix} place={place} cell={cell} />
+                <Outline matrix={matrix} place={place} cell={reading ? cell : null} />
                 {(["selected", "hovered"] as const).map((kind) => {
                   const mark = of(kind === "selected" ? selected : hovered);
                   const to = mark && pointOf(matrix, place.panel, place.box, mark);
@@ -246,6 +247,7 @@ export function EffectsPlot(props: Props) {
                   <button
                     type="button"
                     className="button square quiet"
+                    data-filled={filled !== null}
                     aria-label={filled ? "Show all panels" : `Enlarge ${names}`}
                     title={filled ? "Show all panels (Esc)" : "Enlarge"}
                     onClick={(event) => {
@@ -388,7 +390,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
     <ul className="legend" aria-label="Key">
       {shades && key.hasColors && (
         <li>
-          {matrix.hasAverages ? "average" : "measured"}
+          {matrix.hasSurfaces ? "average" : "measured"}
           <small>{low}</small>
           <i
             className="ramp"

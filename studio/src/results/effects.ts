@@ -149,6 +149,7 @@ function effectOf(value: unknown, searched: ReadonlyMap<string, Parameter>): Eff
     }),
     ...list(held.two, `${at} by two parameters`).map((entry) => {
       const { parameters, grids, ...rest } = fields(entry, at);
+      if (list(parameters, at).length !== 2) throw wrong(at, "do not say by which parameters");
       return averageOf(list(parameters, at), list(grids, at), rest, searched, at);
     }),
   ];

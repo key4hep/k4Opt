@@ -92,7 +92,10 @@ def test_a_range_of_integers_that_was_measured_whole_is_a_complete_grid() -> Non
     "axes",
     [
         # more integers than are averaged one by one where a model is needed
-        (Axis("n", Domain(range=(0, 1000)), integer=True), Axis("c", Domain(values=("u", "v")))),
+        (
+            Axis("n", Domain(range=(0, 1000)), integer=True),
+            Axis("c", Domain(values=("u", "v")), True),
+        ),
         # a parameter given a single value is no question left open
         (
             Axis("n", Domain(values=tuple(range(11)))),
@@ -203,6 +206,19 @@ def test_without_scikit_learn_the_measurements_stay(monkeypatch: pytest.MonkeyPa
     assert [o["reason"] for o in made["studies"][0]["objectives"]] == ["unavailable"] * 2  # type: ignore[index]
     assert len(said) == 1 and said[0].endswith("pip install scikit-learn")
     assert plan(results).run()["studies"][0]["objectives"][0]["status"] == "exact"  # type: ignore[index]
+
+
+def test_scikit_learn_that_does_not_work_is_not_said_to_be_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(effects, "_surrogate", lambda: None)
+    monkeypatch.setattr(effects, "_broken", lambda: "ImportError: libgomp.so.1")
+    said: list[str] = []
+    results = grid_study()
+    plan(replace(results, trials=results.trials[:-1])).run(warn=said.append)
+    assert said == [
+        "no predicted averages: scikit-learn does not work here (ImportError: libgomp.so.1)"
+    ]
 
 
 def test_averages_that_would_make_the_file_too_large_are_left_out() -> None:
@@ -551,6 +567,37 @@ def test_a_value_belongs_to_the_nearest_of_a_range_and_to_itself_of_a_list() -> 
     assert [cell_of(grid, axis, v) for v in (0.0, 1.9, 2.1, 10.0)] == [0, 0, 1, 4]
     listed = Axis("b", Domain(values=(1.0, 4.0)))
     assert (cell_of((1.0, 4.0), listed, 4.0), cell_of((1.0, 4.0), listed, 2.0)) == (1, None)
+
+
+@pytest.mark.parametrize("span", [16, 48])
+def test_the_cells_of_a_range_of_integers_are_equally_far_apart(span: int) -> None:
+    """Where the middle of each is between two integers."""
+    grid = Axis("n", Domain(range=(1, 1 + span)), integer=True).shown(16, cells=True)
+    assert len(grid) == 16
+    assert {b - a for a, b in itertools.pairwise(grid)} == {span // 16}  # type: ignore[operator]
+
+
+def test_numbers_are_in_their_order_however_they_are_listed() -> None:
+    axes = (
+        Axis("a", Domain(values=(20, 5, 10.5))),
+        Axis("b", Domain(values=("z", "a")), True),
+    )
+    points = list(itertools.product((5, 10.5, 20), ("a", "z")))
+    found = averaged(of(axes, points, lambda a, b: a + (b == "z")))
+    a, b = found["one"]
+    assert (a["grid"], a["mean"]) == ([5, 10.5, 20], [5.5, 11.0, 20.5])
+    assert b["grid"] == ["z", "a"]
+
+
+@pytest.mark.parametrize("limit", ["MOST_PAIRED", "MOST_CELLS"])
+def test_a_study_of_many_parameters_has_curves_alone(
+    monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    pytest.importorskip("sklearn")
+    monkeypatch.setattr(effects, limit, 2)
+    found = averaged(of(unit(3), scattered(40, 3), lambda a, b, c: a + b))
+    assert len(found["one"]) == 3 and found["two"] == []
+    assert found["supported"] > 0
 
 
 def test_every_study_has_something_to_show() -> None:

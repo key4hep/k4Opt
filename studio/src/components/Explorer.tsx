@@ -33,8 +33,8 @@ interface Props {
   /** The view chosen last, or asked for since, in which a study not seen before starts. */
   view: View;
   onView: (view: View) => void;
-  /** A view a link asks for: a new one each time a link is followed, `null` for none. */
-  asked: { view: View } | null;
+  /** What a link asks for: anew each time a link is followed. */
+  asked: Asked | null;
   /** Called with the view that is shown, of whichever study. */
   onShown: (view: View) => void;
   averages: Averages;
@@ -44,6 +44,15 @@ interface Props {
   inspector: boolean;
   onInspector: () => void;
 }
+
+/** The view a link asks for; `null` for any but that of averages, which it would name. */
+export interface Asked {
+  view: View | null;
+}
+
+/** The view after `asked` was followed, which was `view` before. */
+export const viewAsked = (asked: Asked, view: View): View =>
+  asked.view ?? (view === "effects" ? "scatter" : view);
 
 /** The levels of one file, one at a time, each as the reader left it. Nothing here outlives the file:
  * the next one starts whole. */
@@ -69,7 +78,8 @@ export function Explorer({ view, onView, asked, onShown, ...props }: Props) {
   if (!explored.has(id)) setExplored(new Map(explored).set(id, chosen));
   if (asked !== followed) {
     setFollowed(asked);
-    if (asked) setExplored(new Map(explored).set(id, { ...chosen, view: asked.view }));
+    if (asked)
+      setExplored(new Map(explored).set(id, { ...chosen, view: viewAsked(asked, chosen.view) }));
   }
   const shown = views.includes(chosen.view) ? chosen.view : "scatter";
   useEffect(() => onShown(shown), [onShown, shown]);

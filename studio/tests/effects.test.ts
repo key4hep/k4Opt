@@ -116,7 +116,7 @@ describe("averages that are not of the study they are with", () => {
   it("leave the study whole, and say why", () => {
     const { averages: held, effect, matrix, results, inputs } = of(made({ studies: 1 }));
     expect(held.state).toBe("none");
-    expect(matrix.hasAverages).toBe(false);
+    expect(matrix.hasSurfaces).toBe(false);
     expect(reasonOf({ averages: held, effect, results, inputs })).toMatch(
       /not shown: .*not a list/,
     );
@@ -216,6 +216,18 @@ describe("the panels", () => {
       markAt(matrix, place, point, { matching: others, showsExcluded });
     expect(find(true)).toBe(mark);
     expect(find(false)).not.toBe(mark);
+    // at the same place, the one that is kept
+    const kept = { ...mark, trial: { ...mark.trial, number: 999 } };
+    for (const marks of [
+      [mark, kept],
+      [kept, mark],
+    ])
+      expect(
+        markAt({ ...matrix, marks }, place, point, {
+          matching: new Set([999]),
+          showsExcluded: true,
+        }),
+      ).toBe(kept);
   });
 
   it("go from average to average, and stop at the last", () => {
@@ -259,7 +271,7 @@ describe("a range of whole numbers", () => {
       marks,
       scale: { title: "", low: 0, high: 10, ticks: [] },
       shades: null,
-      hasAverages: true,
+      hasSurfaces: true,
       unit: null,
     };
     return matrix;
@@ -272,19 +284,46 @@ describe("a range of whole numbers", () => {
     expect(at(false)?.map((mark) => mark.trial.number)).toEqual([5, 4, 6]);
   });
 
-  it.each([
-    ["ssssssssssn", 9], // a line from each to the next
-    ["snnsnnwnnns", 4], // a bar for each: nothing is beside any
-    ["ssnnsnnnnnn", 2],
-  ])("draws every average there is: %s", (support, strokes) => {
-    const matrix = { ...ranged(support), marks: [] };
-    let lines = 0;
+  it("has nothing to say of a value another objective had and this one has not", () => {
+    const matrix = ranged("s".repeat(11));
+    expect(readingOf(matrix, { panel: "n", across: 11, up: 0 }, false)).toBeNull();
+    expect(readingOf(matrix, { panel: "n", across: 2, up: 1 }, false)).toBeNull();
+  });
+
+  /** What is drawn of `matrix`: how many lines, from how many starts, and the texts. */
+  function drawn(matrix: Matrix, width: number) {
+    const said = { lines: 0, starts: 0, texts: [] as string[] };
     const context: Any = new Proxy(
-      { measureText: () => ({ width: 10 }), lineTo: () => lines++ },
+      {
+        measureText: (text: string) => ({ width: 6 * text.length }),
+        lineTo: () => said.lines++,
+        moveTo: () => said.starts++,
+        fillText: (text: string) => said.texts.push(text),
+      },
       { get: (held: Any, name) => held[name] ?? (() => {}), set: () => true },
     );
-    paint(context, matrix, placesOf(matrix, 600, 400), () => "black", null);
-    expect(lines).toBe(strokes);
+    paint(context, matrix, placesOf(matrix, width, 400), () => "black", null);
+    return said;
+  }
+
+  it.each([
+    ["ssssssssssn", 9, 1], // one line, whose dashes would begin anew at every start
+    ["snnsnnwnnns", 4, 4], // a bar for each: nothing is beside any
+    ["ssnnsnnnnnn", 2, 2],
+    ["sssswwwwsss", 10, 3],
+  ])("draws every average there is: %s", (support, lines, starts) => {
+    expect(drawn({ ...ranged(support), marks: [] }, 600)).toMatchObject({ lines, starts });
+  });
+
+  it("has its values below the panel, some of them where there are many", () => {
+    const listed = Array.from({ length: 24 }, (_, n) => n + 10);
+    const ticks = listed.map((n, i) => ({ at: (i + 0.5) / 24, text: String(n) }));
+    const matrix = { ...ranged("s".repeat(11)), marks: [] };
+    const [axis] = matrix.axes;
+    Object.assign(axis ?? {}, { listed, low: 0, high: 24, ticks });
+    const { texts } = drawn(matrix, 230);
+    expect(texts).toContain("10");
+    expect(texts.filter((text) => text.includes("…"))).toEqual([]);
   });
 });
 
@@ -292,7 +331,7 @@ describe("a study without averages", () => {
   it("shows its trials in the same panels, in the colors of what they measured", () => {
     const { matrix, results } = of(made(null));
     expect(matrix.panels).toHaveLength(10);
-    expect(matrix.hasAverages).toBe(false);
+    expect(matrix.hasSurfaces).toBe(false);
     expect(matrix.marks).toHaveLength(results.trials.length);
     expect(matrix.shades?.low).toBeCloseTo(0.2);
   });
@@ -376,6 +415,31 @@ describe("what is said of the averages", () => {
     const { inputs, matrix } = of(made(data));
     expect(inputs).toHaveLength(4);
     expect(placesOf(matrix, 800, 600).width).toBeGreaterThan(0);
+  });
+
+  it("shows a parameter that varied in invalid trials alone, where there are no averages", () => {
+    const data = averages(grid.study.id, "measured");
+    const [effect] = data.studies[0]?.objectives ?? [];
+    Object.assign(effect ?? {}, { reason: "one", held: { size: 0 }, one: [], two: [] });
+    const { inputs, averages: held, effect: read, results } = of(made(data));
+    expect(inputs.map((p) => p.name)).toContain("size");
+    const asked = { averages: held, effect: read, inputs, results };
+    expect(notesOf(asked, [], false)).toEqual([
+      "No averages: only one parameter varied in the trials with a result.",
+    ]);
+  });
+
+  it("knows no reason but those k4opt gives", () => {
+    const only = said({ status: "measured", reason: "toString", averages: [] });
+    expect(reasonOf(only)).toBe("No averages for this study.");
+  });
+
+  it("says that a study of many parameters has curves alone", () => {
+    const { effect } = of(made());
+    const curves = effect?.averages.filter((a) => a.parameters.length === 1) ?? [];
+    const notes = notesOf(said({ averages: curves }), ["size"], false).join();
+    expect(notes).toMatch(/Too many parameters for averages by two/);
+    expect(notes).not.toMatch(/two-parameter plots/);
   });
 
   it("names a parameter that never changed, and a part of the trials that was used", () => {

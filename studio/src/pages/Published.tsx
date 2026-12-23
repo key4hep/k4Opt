@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Asked } from "../components/Explorer";
 import type { View as Figure } from "../components/FigurePanel";
 import { Page } from "../components/Page";
 import { StudyList, StudyMenu } from "../components/StudyList";
@@ -25,6 +26,8 @@ const LOCAL = "local.html";
  * of the catalog. */
 interface About extends Snapshot {
   effects: string | null;
+  /** What the link followed asks for, if one was. */
+  asked: Asked | null;
 }
 
 /** `averages` of the study shown, asked for once they are wanted, and checked with the checksum `sha256` of
@@ -46,9 +49,11 @@ function useAverages(
     const put = (averages: Averages) => {
       if (!request.signal.aborted) setHeld({ of: name, averages });
     };
+    setHeld(null); // on their way, also after they could not be read
     fetchEffects(about, sha256 ?? about.effects, levels, request.signal).then(
       (effects) => put({ state: "there", effects, newer: null }),
-      (error) => put(refused(error)),
+      (error) =>
+        put(refused(error instanceof ReadError ? error : new ReadError("they could not be read"))),
     );
     return () => request.abort();
   }, [isWanted, name, levels]);
@@ -65,7 +70,6 @@ export function Published() {
   const { shown, now, problem, setProblem, isBusy, open, go, see, select, close } =
     useOpening<About>();
   const [wantedFor, setWantedFor] = useState<number | null>(null); // the opening that shows averages
-  const [asked, setAsked] = useState<{ view: Figure } | null>(null);
   const isWanted = useRef(false); // whether they are shown, also between two drawings of the page
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [isOut, setOut] = useState(false);
@@ -100,9 +104,9 @@ export function Published() {
         id: entry.id,
         snapshot: entry.snapshot,
         effects: entry.effects?.slice(0, 16) ?? null,
+        asked: null,
       };
       const view = now()?.view ?? "study";
-      setAsked(null); // that was for the link followed before
       const went = await open((signal) => fetchStudy(about, entry.sha256, signal), about, {
         inner: null,
         trial: null,
@@ -128,20 +132,24 @@ export function Published() {
         setProblem("the address names no study as Studio names one");
       } else {
         const { id, snapshot } = link;
-        const about = now()?.about;
-        const isAnother = link.effects !== null && link.effects !== about?.effects;
-        setAsked(link.effects === null ? null : { view: "effects" });
-        if (about?.id === id && about.snapshot === snapshot && !isAnother) {
-          // it is here already: another study or trial of it
-          if (!go(link.inner ?? id, link.trial, link.view)) close();
+        const current = known.find((e) => e.id === id && e.snapshot === snapshot);
+        const about = {
+          id,
+          snapshot,
+          effects: link.effects ?? current?.effects?.slice(0, 16) ?? null,
+          // the map says nothing of the figure, which stays as it was left
+          asked:
+            link.view === "study"
+              ? null
+              : { view: link.effects === null ? null : ("effects" as const) },
+        };
+        const shown = now()?.about;
+        if (shown?.id === id && shown.snapshot === snapshot) {
+          // it is here already: another study or trial of it, or other averages
+          if (!go(link.inner ?? id, link.trial, link.view, about)) close();
           return;
         }
-        const current = known.find((e) => e.id === id && e.snapshot === snapshot);
-        const went = await open(
-          (signal) => fetchStudy(link, current?.sha256, signal),
-          { id, snapshot, effects: link.effects ?? current?.effects?.slice(0, 16) ?? null },
-          link,
-        );
+        const went = await open((signal) => fetchStudy(link, current?.sha256, signal), about, link);
         if (went === "failed") close();
       }
     },
@@ -261,7 +269,7 @@ export function Published() {
           view={shown.view}
           onView={switchTo}
           averages={averages}
-          asked={asked}
+          asked={shown.about.asked}
           onFigure={seeFigure}
           theme={theme}
           selected={selectedOf(shown)}
