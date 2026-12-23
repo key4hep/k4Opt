@@ -31,7 +31,7 @@ from k4opt.record.results import recorded_message
 from tests.support.common import tree_digest
 from tests.support.evaluators import trade_off
 from tests.support.software import LABEL
-from tests.support.studies import TRADE, mixed_study, optimize_problem, study
+from tests.support.studies import TRADE, mixed_study, nested_study, optimize_problem, study
 from tests.unit.optimization.conftest import evaluator_from
 
 
@@ -788,3 +788,28 @@ def test_an_earlier_state_of_a_nested_study_that_had_selected_nothing_yet_is_ref
     with pytest.raises(PublicationError, match=r"holds a later state .* 1 selected"):
         publish(earlier, tmp_path / "pub")
     assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()).studies == (first,)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_state_from_before_the_strategy_was_exhausted_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested: bool
+) -> None:
+    # as many trials ended in both; only the later one says that the search is over
+    made = nested_study(tmp_path / "s", monkeypatch) if nested else mixed_study(tmp_path / "s", 2)
+    results = load_results(made)
+
+    def state(exhausted: bool) -> StudyResults:
+        if not nested:
+            return dataclasses.replace(results, exhausted=exhausted)
+        first, *others = results.trials
+        assert first.inner is not None
+        inner = dataclasses.replace(first.inner, exhausted=exhausted)
+        return dataclasses.replace(
+            results, trials=(dataclasses.replace(first, inner=inner), *others)
+        )
+
+    publish(state(False), tmp_path / "pub")
+    later = publish(state(True), tmp_path / "pub")
+    with pytest.raises(PublicationError, match=r"holds a later state .* exhausted strategies"):
+        publish(state(False), tmp_path / "pub")
+    assert Catalog.from_json((tmp_path / "pub" / CATALOG_NAME).read_bytes()).studies == (later,)

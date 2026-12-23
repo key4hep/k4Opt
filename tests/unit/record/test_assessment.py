@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, ClassVar, NamedTuple
 
 import pytest
 import yaml
@@ -82,6 +82,7 @@ class Fixed:
 
     name = "test.fixed"
     version = "1"
+    metrics: ClassVar = {("analysis", "a"): "mrad", ("analysis", "b"): "mrad"}
 
     def __init__(self, result: EvaluationResult) -> None:
         self.result = result
@@ -198,7 +199,7 @@ def test_without_constraints_a_valid_evaluation_is_feasible() -> None:
 
 def test_the_objectives_are_in_the_order_of_the_problem() -> None:
     case = problem(objectives=(("analysis", "b"), ("analysis", "a")))
-    assessment = judged(case, a(1.0), Measurement("analysis", "b", 2.0))
+    assessment = judged(case, a(1.0), Measurement("analysis", "b", 2.0, "mrad"))
     assert assessment.objectives is not None
     assert [o.label for o in assessment.objectives] == [
         "test.fixed/analysis/b",
@@ -503,12 +504,6 @@ def _other_declared_unit(data: dict[str, Any]) -> None:
     data["implementations"]["test.echo"]["metrics"][0]["unit"] = "mm"
 
 
-def _undeclared_unit(data: dict[str, Any]) -> None:
-    """As :func:`_other_declared_unit`, for an evaluator that declares no metrics."""
-    _other_unit(data)
-    data["implementations"]["test.echo"]["metrics"] = None
-
-
 def _failed_with_reason(data: dict[str, Any]) -> None:
     data["evaluations"]["test.echo"]["status"] = "failed"
     data["evaluations"]["test.echo"]["message"] = "ddsim crashed"
@@ -583,7 +578,10 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
             _other_declared_unit,
             "declares unit '1' but evaluator 'test.echo' measures it in 'mm'",
         ),
-        (_undeclared_unit, "declares unit '1' but the measurement has unit 'mm'"),
+        (
+            _set("implementations/test.echo/metrics", None),
+            "evaluator 'test.echo' does not say in which unit it measures analysis/candidate",
+        ),
         (
             _set("implementations/test.echo/metrics", []),
             "evaluator 'test.echo' does not measure analysis/candidate.first_value",

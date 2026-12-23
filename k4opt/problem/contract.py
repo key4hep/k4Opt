@@ -20,7 +20,7 @@ from collections.abc import Collection, Mapping, Sequence
 
 from k4opt.errors import K4OptError
 from k4opt.evaluation import Declaration, Measurement, Status
-from k4opt.problem.models import Constraint, Criteria, ProblemSpec, measured
+from k4opt.problem.models import Criteria, ProblemSpec, measured
 from k4opt.problem.plan import TaskId, evaluator_task, reference_task
 
 type MetricKey = tuple[str, str]
@@ -78,17 +78,16 @@ def check_bindings(
     tasks: Mapping[TaskId, Declaration] | None = None,
 ) -> dict[TaskId, tuple[MetricKey, ...]]:
     """Each metric that ``criteria`` name (all a candidate may be judged by: a study's at each of
-    its levels; none for a standalone evaluation) is one its evaluator measures, if that one
-    declares its ``metrics``, and a constraint ``unit`` is the unit it declares for it; otherwise
-    the result decides. Each
-    combined evaluator gets for its roles what its implementation declares: every role and no
-    other, one item unless the role reads ``many``, evaluations where the role reads them (of
-    evaluators that declare the metrics and artifacts it reads) and the files of its stage
-    otherwise. Returns what a ``valid`` result of each evaluation must carry: the metrics of it
-    ``measured`` names, then those the roles read. With ``tasks``, what each evaluation declares
-    (an evaluator whose metrics depend on its settings, ``metrics_for``, may declare others for
-    each sample), a metric is checked against the evaluation that measures it; otherwise against
-    its binding's ``declarations``. Raises ``error``."""
+    its levels; none for a standalone evaluation) is one its evaluator declares among its
+    ``metrics``, so that every candidate is judged by it in one unit, and a constraint ``unit`` is
+    that unit. Each combined evaluator gets for its roles what its implementation declares: every
+    role and no other, one item unless the role reads ``many``, evaluations where the role reads
+    them (of evaluators that declare the metrics and artifacts it reads) and the files of its
+    stage otherwise. Returns what a ``valid`` result of each evaluation must carry: the metrics
+    of it ``measured`` names, then those the roles read. With ``tasks``, what each evaluation
+    declares (an evaluator whose metrics depend on its settings, ``metrics_for``, may declare
+    others for each sample), a metric is checked against the evaluation that measures it;
+    otherwise against its binding's ``declarations``. Raises ``error``."""
     of = {entry.binding: declarations[entry.binding] for entry in spec.evaluators}
 
     def declaration_of(binding: str, sample: str | None) -> Declaration:
@@ -97,18 +96,25 @@ def check_bindings(
 
     refs = measured(criteria)
     for ref in refs:
-        metrics = declaration_of(ref.evaluator, ref.sample).metrics
-        if metrics is not None and (ref.stage, ref.metric) not in metrics:
+        declaration = declaration_of(ref.evaluator, ref.sample)
+        metrics = declaration.metrics
+        if metrics is None:
+            key = ref.metric if declaration.stage == ref.stage else (ref.stage, ref.metric)
+            raise error(
+                f"evaluator {ref.evaluator!r} does not say in which unit it measures "
+                f"{ref.stage}/{ref.metric}, so candidates cannot be compared by it; add "
+                f"metrics = {{{key!r}: '<unit>'}} to its class ('1' without a unit)"
+            )
+        if (ref.stage, ref.metric) not in metrics:
             raise error(
                 f"evaluator {ref.evaluator!r} does not measure {ref.stage}/{ref.metric}; "
                 f"supported: {show(sorted(metrics))}"
             )
     for constraint in dict.fromkeys(c for each in criteria for c in each.constraints):
         metrics = declaration_of(constraint.evaluator, constraint.sample).metrics
-        if metrics is None or constraint.unit is None:
-            continue
+        assert metrics is not None  # or refused above
         unit = metrics[(constraint.stage, constraint.metric)]
-        if constraint.unit != unit:
+        if constraint.unit not in (None, unit):
             raise error(
                 f"constraint on {constraint.label} declares unit {constraint.unit!r} but "
                 f"evaluator {constraint.evaluator!r} measures it in {unit!r}"
@@ -177,13 +183,11 @@ def check_result(
     measurements: Sequence[Measurement],
     artifacts: Collection[str],
     error: type[K4OptError],
-    constraints: Sequence[Constraint] = (),
 ) -> None:
     """The result of the evaluation ``task``, by the implementation ``declaration`` says,
     returned with ``status``, ``measurements`` and the ``artifacts`` named: its measurements
-    (:func:`check_measurements`, with the ``constraints`` it may be judged by) and its artifacts
-    (:func:`check_artifacts`). Raises ``error``."""
-    check_measurements(spec, task, declaration, demanded, status, measurements, error, constraints)
+    (:func:`check_measurements`) and its artifacts (:func:`check_artifacts`). Raises ``error``."""
+    check_measurements(spec, task, declaration, demanded, status, measurements, error)
     check_artifacts(task, declaration, status, artifacts, error)
 
 
@@ -195,14 +199,13 @@ def check_measurements(
     status: Status,
     measurements: Sequence[Measurement],
     error: type[K4OptError],
-    constraints: Sequence[Constraint] = (),
 ) -> None:
     """The measurements the evaluation ``task`` returned with ``status``, by the implementation
     ``declaration`` says: every measurement of a metric it declares carries the declared unit,
     whatever the status (diagnostic values of an ``invalid`` result are recorded too). A
     ``valid`` one carries every metric ``demanded`` of it (:func:`check_bindings`: those the
-    criteria name and those the roles read), a constraint's metric in the unit it declares. What a
-    study's JSON form, which names no artifact, is checked with as well. Raises ``error``."""
+    criteria name and those the roles read). What a study's JSON form, which names no artifact,
+    is checked with as well. Raises ``error``."""
     declared = declaration.metrics
     if declared is not None:
         for m in measurements:
@@ -214,22 +217,13 @@ def check_measurements(
                 )
     if status is not Status.VALID:
         return
-    measured = {(m.stage, m.metric): m for m in measurements}
+    measured = {(m.stage, m.metric) for m in measurements}
     missing = [key for key in dict.fromkeys(demanded) if key not in measured]
     if missing:
         raise error(
             f"evaluator {task.label!r} returned a valid result without required metric(s): "
             f"{show(missing)}"
         )
-    for constraint in constraints:
-        if constraint.ref.invocation != task.label:
-            continue
-        unit = measured[(constraint.stage, constraint.metric)].unit
-        if constraint.unit is not None and unit != constraint.unit:
-            raise error(
-                f"constraint on {constraint.label} declares unit {constraint.unit!r} but the "
-                f"measurement has unit {unit!r}"
-            )
 
 
 def check_artifacts(

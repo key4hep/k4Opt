@@ -58,7 +58,6 @@ from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import MetricKey, check_bindings, check_entries
 from k4opt.problem.models import (
-    Constraint,
     EvaluatorSpec,
     FileDestination,
     Parameter,
@@ -356,8 +355,6 @@ class _Binding:
     # each value in a file of a stage that runs that a parameter sets, where the session found it,
     # in problem order
     edits: tuple[Resolved, ...] = ()
-    # the constraints of every judging, whose metrics' units a valid result must have
-    constraints: tuple[Constraint, ...] = ()
     # the files each binding's evaluator reads beyond the stages (its data), by name, resolved
     # once, when the session opened: those it identified
     data: Mapping[str, Mapping[str, Path]] = FrozenMap({})
@@ -530,7 +527,6 @@ def _bind_problem(
             {key: rejecting(each, spec.samples, spec.parameters) for key, each in plans.items()}
         ),
         edits,
-        tuple(dict.fromkeys(c for each in criteria for c in each.constraints)),
         FrozenMap({entry.binding: _evaluator_data(entry, root) for entry in spec.evaluators}),
     )
 
@@ -602,7 +598,6 @@ def _context(
                     # one unit in every evaluation of a binding
                     bound.binding_declaration,
                     binding.demands.get(task, ()),
-                    binding.constraints,
                 )
                 for task, bound in binding.evaluations
             }

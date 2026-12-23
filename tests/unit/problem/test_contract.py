@@ -40,6 +40,7 @@ JUDGING = Judging(
         (Constraint("test.echo", *ECHO, max=500, unit="1"),),
     )
 )
+LIMITED = Judging(Criteria((), JUDGING.criteria.constraints))  # by its limit alone
 ECHOED = "evaluations/test.echo"  # the work of the test.echo binding in a record
 DECLARED = "implementations/test.echo"  # what its implementation declares, in a record
 
@@ -115,14 +116,6 @@ def _measured_in(unit: str) -> Callable[[dict[str, Any]], None]:
     return _set(f"{ECHOED}/measurements/0/unit", unit)
 
 
-def _undeclared_metrics_measured_in(unit: str) -> Callable[[dict[str, Any]], None]:
-    def change(data: dict[str, Any]) -> None:
-        _set(f"{DECLARED}/metrics", None)(data)
-        _measured_in(unit)(data)
-
-    return change
-
-
 # (what the live implementation declares or does, how the record is edited to say the same)
 CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
     "another version": ({"version": "2"}, _set(f"{DECLARED}/version", "2")),
@@ -136,10 +129,7 @@ CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
         _set(f"{DECLARED}/metrics/0/unit", "mm"),
     ),
     "a measurement in another unit than declared": ({"unit": "mm"}, _measured_in("mm")),
-    "a measurement in another unit than a constraint's": (
-        {"metrics": None, "unit": "mm"},
-        _undeclared_metrics_measured_in("mm"),
-    ),
+    "an objective metric without a unit": ({"metrics": None}, _set(f"{DECLARED}/metrics", None)),
     "a valid result without the metric the problem names": (
         {"evaluate": Silent.evaluate},
         _set(f"{ECHOED}/measurements", []),
@@ -207,3 +197,19 @@ def test_a_record_is_read_back_without_its_implementation(
     assert summary["implementations"]["test.echo"]["source"]["path"] == str(source)
     assessment = CheckedRecord.from_summary(spec, summary).assessment
     assert assessment.to_dict() == summary["assessment"] and assessment.feasible is True
+
+
+@pytest.mark.parametrize("judging", [JUDGING, LIMITED])
+def test_a_metric_without_a_unit_is_refused_when_a_study_opens_and_the_message_says_what_to_add(
+    problem_file: Path, judging: Judging
+) -> None:
+    """Or one candidate could be measured in mm, the next in cm, and 40 cm count as less than
+    100 mm. Evaluated alone, a candidate is compared with none."""
+
+    class Free(Echo):
+        metrics = None
+
+    with pytest.raises(EvaluationContractError) as refused:
+        EvaluationSession.open(problem_file, [Free], judgings=[judging])
+    assert f"add metrics = {{{ECHO!r}: '<unit>'}} to its class" in str(refused.value)
+    EvaluationSession.open(problem_file, [Free]).close()

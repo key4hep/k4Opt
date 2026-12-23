@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
@@ -48,7 +48,6 @@ from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import Demands, MetricKey, check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
-    Constraint,
     Criteria,
     EvaluatorSpec,
     MetricRef,
@@ -606,7 +605,6 @@ def _evaluations(
     declared: Mapping[str, Declaration],
     demands: Demands,
     plan: Plan,
-    constraints: Sequence[Constraint] = (),
 ) -> dict[TaskId, _Evaluator]:
     """Each evaluation of the record, in plan order, checked as a live result is: of the
     implementation the problem binds it to, with the settings the problem and its candidate give it
@@ -705,7 +703,6 @@ def _evaluations(
                 list(own.values()),
                 list(files),
                 RecordError,
-                constraints,
             )
         evaluators[task] = _Evaluator(status, fragment.message, own, fragment)
     return evaluators
@@ -1147,10 +1144,7 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     demands = check_bindings(spec, declared, RecordError, judged)
     samples = _samples(spec, record)
     plan = judged_plan(spec, Judging(criteria, diagnosed), supplied)
-    constraints = () if criteria is None else criteria.constraints
-    evaluators = _evaluations(
-        spec, configuration, record, samples, declared, demands, plan, constraints
-    )
+    evaluators = _evaluations(spec, configuration, record, samples, declared, demands, plan)
     results = _results(spec, configuration, record, samples, supplied, evaluators, plan)
     _check_signatures(configuration, record, plan)
     required = [task.id.label for task in plan.tasks if task.required]
