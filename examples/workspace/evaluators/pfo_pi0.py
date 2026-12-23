@@ -117,9 +117,10 @@ class PfoPi0(Evaluator):
             main = {main_origin(shares.get(key(p), {})) for p in found} - {None}
             # resolved: each generated photon is the main origin of a reconstructed photon of its
             # own; two fragments of one photon do not count, however many there are
-            resolved.append(1.0 if main == wanted else 0.0)
+            resolved.append(main == wanted)
             photons_found.append(len(found))
         if not resolved:
             self.invalid("no neutral pion decayed into two photons that reached the calorimeter")
-        # lists are averaged: their mean with the standard error becomes the measurement
+        # a list of True and False becomes an efficiency, one of numbers their mean, each with its
+        # uncertainty
         return {"pi0.resolved": resolved, "pi0.photons": photons_found}

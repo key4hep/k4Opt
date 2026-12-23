@@ -68,6 +68,21 @@ def _real(value: object, what: str) -> int | float:
     return number
 
 
+def _is_boolean(value: object) -> bool:
+    """Whether ``value`` is a boolean of Python or of numpy, which is not imported for it."""
+    return isinstance(value, bool) or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+
+
+def _efficiency(passed: int, total: int) -> tuple[float, float]:
+    """The fraction ``passed / total`` with its uncertainty: the standard deviation of what the
+    true efficiency may be after these counts, each efficiency as likely before them (a Beta
+    distribution; T. Ullrich and Z. Xu, physics/0701199). It is ``sqrt(p (1 - p) / N)`` where both
+    counts are large, and not zero where all passed or none did."""
+    n, k = total, passed
+    variance = (k + 1) * (n - k + 1) / ((n + 2) ** 2 * (n + 3))
+    return k / n, math.sqrt(variance)
+
+
 def _paths(value: Mapping[str, Path], what: str) -> FrozenMap[str, Path]:
     if not isinstance(value, Mapping):
         raise EvaluationContractError(f"{what} must be a mapping of names to paths")
@@ -201,6 +216,8 @@ class Measurement:
         cls, stage: str, metric: str, values: Sequence[int | float], unit: str | None = None
     ) -> Measurement:
         """The unweighted mean of ``values`` (one per event, say) with its statistical uncertainty.
+        Values that are all ``True`` or ``False`` (an event passed, or not) give the efficiency:
+        the fraction that is ``True``, with an uncertainty that is never zero.
 
         Every value counts once, so weighted events (signed weights included) need an estimate
         of the evaluator's own. The uncertainty is the standard error of the mean, ``s / sqrt(N)``
@@ -209,6 +226,9 @@ class Measurement:
         where = f"measurement {stage}/{metric}"
         if len(values) == 0:
             raise EvaluationContractError(f"{where}: no values to average")
+        if all(map(_is_boolean, values)):
+            fraction, spread = _efficiency(sum(map(bool, values)), len(values))
+            return cls(stage, metric, fraction, unit, spread)
         reals = [_real(value, f"{where}: value") for value in values]
         try:
             mean = statistics.fmean(reals)

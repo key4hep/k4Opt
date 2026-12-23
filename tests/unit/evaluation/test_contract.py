@@ -24,6 +24,7 @@ from k4opt.evaluation import (
     Status,
     result_from,
 )
+from k4opt.evaluation.models import _efficiency
 
 M = Measurement("s", "m", 1)  # any measurement, for results that only need to be valid
 
@@ -154,6 +155,39 @@ def test_from_values_of_one_value_has_no_uncertainty_not_a_zero_one() -> None:
 
 def test_from_values_of_identical_values_has_a_zero_uncertainty() -> None:
     assert Measurement.from_values("s", "m", [5, 5, 5]).uncertainty == 0
+
+
+def test_from_values_of_true_and_false_is_an_efficiency_with_an_uncertainty() -> None:
+    half = Measurement.from_values("s", "m", [True, False] * 500, unit="1")
+    assert (half.value, half.unit) == (0.5, "1")
+    assert half.uncertainty == pytest.approx(math.sqrt(0.25 / 1000), rel=0.01)
+    for passed in (True, False):  # every event or none: never known for certain
+        m = Measurement.from_values("s", "m", [passed] * 50)
+        assert (m.value, m.uncertainty) == (float(passed), pytest.approx(0.0189, abs=1e-4))
+    assert Measurement.from_values("s", "m", [True]).uncertainty == pytest.approx(math.sqrt(1 / 18))
+    with pytest.raises(EvaluationContractError, match="must be a number, got True"):
+        Measurement.from_values("s", "m", [True, 0.5])  # one or the other
+
+
+@pytest.mark.parametrize("total", [10**3, 10**8, 10**9, 10**15])
+def test_the_uncertainty_of_an_efficiency_holds_for_any_number_of_entries(total: int) -> None:
+    for passed in (0, 1, total - 1, total):  # 1 / total and sqrt(2) / total
+        _, uncertainty = _efficiency(passed, total)
+        expected = math.sqrt(2 if passed in (1, total - 1) else 1) / total
+        assert uncertainty == pytest.approx(expected, rel=0.01)
+
+
+@pytest.mark.parametrize("true", [0.003, 0.01, 0.5, 0.95, 0.997])
+def test_the_uncertainty_of_an_efficiency_covers_the_truth_as_often_as_it_says(
+    true: float,
+) -> None:
+    covered = 0.0
+    for passed in range(143):
+        m = Measurement.from_values("s", "m", [True] * passed + [False] * (142 - passed))
+        assert m.uncertainty is not None
+        if abs(m.value - true) <= m.uncertainty:
+            covered += math.comb(142, passed) * true**passed * (1 - true) ** (142 - passed)
+    assert covered > 0.63  # of 0.68; s / sqrt(N) covers 0.28 of the outermost two
 
 
 def test_from_values_needs_values_and_finite_ones() -> None:

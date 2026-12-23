@@ -218,6 +218,8 @@ def test_per_event_values_may_be_a_numpy_array() -> None:
     np = pytest.importorskip("numpy")
     measurement = result_from(Counter(), {"cells": np.array([1, 2, 3])}).measurements[0]
     assert measurement.value == 2 and type(measurement.value) is float
+    passed = result_from(Counter(), {"cells": np.array([1, 2, 3]) > 1}).measurements[0]
+    assert passed.value == 2 / 3 and passed.uncertainty == pytest.approx(0.2)  # an efficiency
 
 
 def test_a_value_that_cannot_be_iterated_after_all_is_a_contract_error() -> None:
