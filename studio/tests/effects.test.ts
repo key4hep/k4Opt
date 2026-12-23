@@ -8,6 +8,7 @@ import {
   FIRST,
   flatOf,
   inputsOf,
+  labelOf,
   type Matrix,
   MOST,
   markAt,
@@ -19,9 +20,12 @@ import {
   placesOf,
   pointOf,
   readingOf,
+  xOf,
+  yOf,
 } from "../src/figure/effects";
 import { keyOf, rampEnds } from "../src/figure/effectsImage";
 import { explained, notesOf, reasonOf, statusOf } from "../src/figure/effectsText";
+import { contoursOf, valuesAt } from "../src/figure/smooth";
 import { fetchEffects } from "../src/publication";
 import { type Averages, averagesIn, type Effect, readEffects } from "../src/results/effects";
 import { levelsOf } from "../src/results/levels";
@@ -191,7 +195,7 @@ describe("the panels", () => {
       const mark = matrix.marks[5];
       const point = mark && pointOf(matrix, place.panel, place.box, mark);
       expect(point && markAt(matrix, place, point, null)).not.toBeNull();
-      expect(cellAt(matrix, place, [x + 1, y + high - 1])).toEqual({
+      expect(cellAt(matrix, place, [x + 1, y + high - 1])).toMatchObject({
         panel: place.panel.key,
         across: 0,
         up: 0,
@@ -477,6 +481,61 @@ describe("the surfaces of a model", () => {
     expect(levels[0]).toBe(0.25); // the lowest average is 0.2
     expect(levels.at(-1)).toBe(0.55);
     expect(keyOf(matrix, placesOf(matrix, 900, 700), null).lines).toBe("a line every 0.05");
+  });
+
+  it("are read where the pointer is, so that a line has the value written on it", () => {
+    const data = made();
+    data.study.problem.definition.parameters.layers.type = "continuous";
+    const { matrix } = of(data, ["size", "layers"]);
+    const { boxes } = placesOf(matrix, 900, 700);
+    const place = boxes.find(({ panel }) => panel.surface);
+    const surface = place?.panel.surface;
+    if (!place || !surface) throw new Error("no surface");
+    const { box } = place;
+    const lines = contoursOf(surface, matrix.contours?.levels ?? []);
+    expect(lines.length).toBeGreaterThan(2);
+    for (const { level, line } of lines) {
+      const [across, up] = line[Math.floor(line.length / 2)] ?? [0, 0];
+      const cell = cellAt(matrix, place, [xOf(box, across), yOf(box, up)]);
+      const reading = cell && readingOf(matrix, cell, false);
+      expect(Number(reading?.mean)).toBeCloseTo(level, 2);
+      expect(reading?.at[0]).toBe(`The size ${Number((20 * across).toPrecision(4))} mm`);
+      // an arrow key goes on to the averages k4opt gave
+      const next = cell && moved(place.panel, cell, 0, 0);
+      expect(next).toEqual({ panel: cell?.panel, across: cell?.across, up: cell?.up });
+    }
+  });
+
+  it("are read at a whole number, and at a name or listed value itself", () => {
+    const { matrix } = of(made(), ["size", "layers", "material"]);
+    const { boxes } = placesOf(matrix, 900, 700);
+    const read = (key: string, across: number, up: number) => {
+      const place = boxes.find(({ panel }) => panel.key === key);
+      if (!place) throw new Error("no panel");
+      const cell = cellAt(matrix, place, [xOf(place.box, across), yOf(place.box, up)]);
+      return { cell, reading: cell && readingOf(matrix, cell, false), panel: place.panel };
+    };
+    const { cell, reading, panel } = read("size × layers", 0.2, 0.11); // 13.3 layers
+    expect(reading?.at).toEqual(["The size 4 mm", "The layers 13"]);
+    expect(cell?.at?.[1]).toBeCloseTo(0.1, 12);
+    const drawn = panel.surface && valuesAt(panel.surface, [0.2], [0.1])[0];
+    expect(Number(reading?.mean)).toBeCloseTo(drawn ?? Number.NaN, 3);
+    const named = read("size × material", 0.2, 0.05);
+    expect(named.reading?.at).toEqual(["The size 4 mm", "The material W"]);
+    expect(named.cell?.at?.[1]).toBeCloseTo(1 / 6, 12);
+  });
+
+  it("have a value on a line only where there is room for it", () => {
+    const box = { x: 0, y: 0, width: 400, height: 200 };
+    const way = [
+      [0, 100],
+      [400, 100],
+    ] as [number, number][];
+    expect(labelOf(way, box, [])?.at).toEqual([200, 100]);
+    expect(labelOf(way, box, [[200, 100]])?.at).not.toEqual([200, 100]);
+    // trials all along it, more of them than a function takes arguments
+    const taken = Array.from({ length: 200_000 }, (_, i): [number, number] => [i % 400, 104]);
+    expect(labelOf(way, box, taken)).toBeNull();
   });
 
   it("have a key no more precise than its colors", () => {

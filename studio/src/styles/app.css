@@ -766,12 +766,12 @@ button.tick[aria-pressed="false"] {
   height: 100%;
   pointer-events: none;
 }
-.matrix :is(circle, rect) {
+.matrix > svg :is(circle, rect, path) {
   fill: none;
   stroke: var(--text);
   stroke-width: 2;
 }
-.matrix .ground {
+.matrix > svg .ground {
   stroke: var(--surface);
   stroke-width: 5;
 }

@@ -23,15 +23,18 @@ type Shares = [index: number, share: number][];
 
 export type Point = [across: number, up: number];
 
-/** What each value of `side` counts at `place`. */
-function sharesAt({ places, cells, isSmooth }: Side, place: number): Shares {
-  const last = places.length - 1;
-  if (!isSmooth || last < 1) return [[Math.max(0, cellAt(cells, place)), 1]];
+/** Cells beside each other that all have a value: the first and the last of them. */
+type Run = [first: number, last: number];
+
+/** What each value of `side` counts at `place`, of those in `run` alone. */
+function sharesAt({ places, isSmooth }: Side, place: number, cell: number, run: Run): Shares {
+  const [first, last] = run;
+  if (!isSmooth || first === last) return [[cell, 1]];
   const at = (index: number) => places[index] ?? 0;
   /** What they count in the slope at one of them: that of the parabola through it and those beside it. */
   const slope = (index: number, times: number): Shares => {
-    const first = Math.min(Math.max(0, index - 1), Math.max(0, last - 2));
-    const near = [first, first + 1, first + 2].filter((each) => each <= last);
+    const start = Math.max(first, Math.min(index - 1, last - 2));
+    const near = [start, start + 1, start + 2].filter((each) => each <= last);
     return near.map((one) => {
       const others = near.filter((each) => each !== one);
       const above = others.reduce((sum, each) => {
@@ -42,7 +45,7 @@ function sharesAt({ places, cells, isSmooth }: Side, place: number): Shares {
     });
   };
   // the piece it is in, or the first or last one, half a cell beyond which the surface ends
-  let to = 1;
+  let to = first + 1;
   while (to < last && at(to) < place) to += 1;
   const from = to - 1;
   const wide = at(to) - at(from);
@@ -53,80 +56,93 @@ function sharesAt({ places, cells, isSmooth }: Side, place: number): Shares {
     const beyond = place - at(end);
     const step = at(next) - at(end);
     const bend = (beyond / step) ** 2;
-    return [[end, 1 - bend], [next, bend], ...slope(end, beyond - bend * step)];
+    return together([[end, 1 - bend], [next, bend], ...slope(end, beyond - bend * step)]);
   }
   const rise = t * t * (3 - 2 * t);
-  const all = new Map([
+  return together([
     [from, 1 - rise],
     [to, rise],
-  ]);
-  for (const [index, share] of [
     ...slope(from, wide * t * (1 - t) ** 2),
     ...slope(to, wide * t * t * (t - 1)),
-  ])
-    all.set(index, (all.get(index) ?? 0) + share);
-  return [...all]; // each once: there are as many sums as pixels
+  ]);
 }
 
-const cellAt = (cells: Side["cells"], place: number) =>
+/** `shares` with each value once, which are four at most. */
+function together(shares: Shares): Shares {
+  const all = new Map<number, number>();
+  for (const [index, share] of shares) all.set(index, (all.get(index) ?? 0) + share);
+  return [...all];
+}
+
+/** Which of `cells` is at `place`. */
+export const cellAt = (cells: Side["cells"], place: number) =>
   cells.findIndex(([from, to], i) => place >= from && (place < to || i === cells.length - 1));
 
-/** `values` with one everywhere, so that those beside a gap have neighbors: straight on from the values
- * next to it, step by step. What is in a gap is never shown. */
-function filled({ across, up, values }: Surface): number[] {
-  const rows = up.places.length;
-  const all = [...values];
-  const ways = [
-    ...(across.isSmooth ? [rows, -rows] : []),
-    ...(up.isSmooth ? [1, -1] : []), // from one step to the next nothing goes on
-  ];
-  const near = (from: number, way: number) => {
-    const to = from + way;
-    const isWithin = Math.abs(way) !== 1 || Math.floor(from / rows) === Math.floor(to / rows);
-    return isWithin && to >= 0 && to < all.length ? to : null;
-  };
-  for (;;) {
-    const found = all.flatMap((value, index): [number, number][] => {
-      if (value !== null) return [];
-      const guesses = ways.flatMap((way) => {
-        const one = near(index, way);
-        const known = one === null ? null : all[one];
-        if (one === null || known === null || known === undefined) return [];
-        const two = near(one, way);
-        const next = two === null ? null : all[two];
-        return [next !== null && next !== undefined ? 2 * known - next : known];
-      });
-      const sum = guesses.reduce((total, each) => total + each, 0);
-      return guesses.length > 0 ? [[index, sum / guesses.length]] : [];
-    });
-    if (found.length === 0) return all.map((value) => value ?? 0);
-    for (const [index, value] of found) all[index] = value;
-  }
+/** The cells around the one at `index` up to the next gap to each side. */
+function runOf(size: number, index: number, isKnown: (index: number) => boolean): Run {
+  let [first, last] = [index, index];
+  while (first > 0 && isKnown(first - 1)) first -= 1;
+  while (last < size - 1 && isKnown(last + 1)) last += 1;
+  return [first, last];
 }
 
-/** The values at each of `acrosses` and `ups`, in the order of a surface; not a number in a gap. */
+/** The values at each of `acrosses` and `ups`, in the order of a surface; not a number in a gap. What is
+ * on the other side of a gap counts for nothing: nobody knows how the two sides go together. */
 export function valuesAt(surface: Surface, acrosses: number[], ups: number[]): Float64Array {
   const { across, up, values } = surface;
-  const known = filled(surface);
-  const rows = up.places.length;
+  const [columns, rows] = [across.places.length, up.places.length];
+  const isKnown = (column: number, row: number) => (values[column * rows + row] ?? null) !== null;
   const cells = ups.map((place) => cellAt(up.cells, place));
-  const shares = ups.map((place) => sharesAt(up, place));
   const found = new Float64Array(acrosses.length * ups.length).fill(Number.NaN);
   const line = new Float64Array(rows);
-  let index = 0;
-  for (const place of acrosses) {
-    const column = cellAt(across.cells, place) * rows;
-    line.fill(0);
-    for (const [from, share] of sharesAt(across, place))
-      for (let row = 0; row < rows; row += 1)
-        line[row] = (line[row] ?? 0) + share * (known[from * rows + row] ?? 0);
-    for (let row = 0; row < ups.length; row += 1, index += 1) {
-      if ((values[column + (cells[row] ?? 0)] ?? null) === null) continue;
+  /** For each column, which values count at each of `ups`, up to four, and how much; and for each cell,
+   * the run across it is in. */
+  const held = new Map<number, { which: Int32Array; much: Float64Array; runs: (Run | null)[] }>();
+  const heldOf = (column: number) => {
+    const known = held.get(column);
+    if (known) return known;
+    const which = new Int32Array(4 * ups.length);
+    const much = new Float64Array(4 * ups.length).fill(Number.NaN);
+    ups.forEach((place, i) => {
+      const cell = cells[i] ?? -1;
+      if (!isKnown(column, cell)) return;
+      const run = runOf(rows, cell, (row) => isKnown(column, row));
+      which.fill(cell, 4 * i, 4 * i + 4);
+      much.fill(0, 4 * i, 4 * i + 4);
+      sharesAt(up, place, cell, run).forEach(([from, share], j) => {
+        which[4 * i + j] = from;
+        much[4 * i + j] = share;
+      });
+    });
+    const runs = up.places.map((_, row) =>
+      isKnown(column, row) ? runOf(columns, column, (each) => isKnown(each, row)) : null,
+    );
+    const made = { which, much, runs };
+    held.set(column, made);
+    return made;
+  };
+  acrosses.forEach((place, i) => {
+    const column = cellAt(across.cells, place);
+    if (column < 0) return;
+    const { which, much, runs } = heldOf(column);
+    const same = new Map<number, Shares>(); // most rows have the same run
+    runs.forEach((run, row) => {
+      if (run === null) return;
+      const key = run[0] * columns + run[1];
+      const counted = same.get(key) ?? sharesAt(across, place, column, run);
+      same.set(key, counted);
       let sum = 0;
-      for (const [from, share] of shares[row] ?? []) sum += share * (line[from] ?? 0);
-      found[index] = sum;
+      for (const [from, share] of counted) sum += share * (values[from * rows + row] ?? 0);
+      line[row] = sum;
+    });
+    const start = i * ups.length;
+    for (let row = 0; row < ups.length; row += 1) {
+      let sum = 0;
+      for (let at = 4 * row; at < 4 * row + 4; at += 1)
+        sum += (much[at] ?? 0) * (line[which[at] ?? 0] ?? 0);
+      found[start + row] = sum; // in a gap `much` is not a number, nor is this
     }
-  }
+  });
   return found;
 }
 

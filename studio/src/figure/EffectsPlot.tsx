@@ -306,12 +306,22 @@ export function EffectsPlot(props: Props) {
   );
 }
 
-/** The frame of the average that is read. */
+/** The frame of the average that is read, or the place in a surface. */
 function Outline(props: { matrix: Matrix; place: Places["boxes"][number]; cell: Cell | null }) {
   const { matrix, cell } = props;
   const { panel, box } = props.place;
   const [across, up] = [matrix.axes[panel.across], matrix.axes[panel.up]];
   if (!cell || cell.panel !== panel.key || !panel.average || !across || !up) return null;
+  if (cell.at) {
+    const [x, y] = [xOf(box, cell.at[0]), yOf(box, cell.at[1])];
+    const cross = `M${x - 7} ${y}h14M${x} ${y - 7}v14`;
+    return (
+      <>
+        <path className="ground" d={cross} />
+        <path d={cross} />
+      </>
+    );
+  }
   const [columns = [], rows] = panel.average.grids;
   const [left, right] = cellsOf(across, columns)[cell.across] ?? [0, 0];
   const [bottom, top] = rows ? (cellsOf(up, rows)[cell.up] ?? [0, 0]) : [0, 1];

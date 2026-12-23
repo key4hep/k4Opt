@@ -12,7 +12,7 @@ import type { Parameter, Results, Trial } from "../results/read";
 import { FAINT, GROUPS, type Group, groupOf, type Kept, type Quantity, reachOf } from "./draw";
 import { clean, mixedAt, roundStep, shadeAt, textsOf } from "./parallel";
 import { titleLines } from "./parallelImage";
-import { contoursOf, type Point, type Surface, valuesAt } from "./smooth";
+import { contoursOf, cellAt as indexAt, type Point, type Surface, valuesAt } from "./smooth";
 
 /** So many parameters at first, and at most: with more, the panels are too small to read. */
 export const FIRST = 4;
@@ -414,6 +414,8 @@ export interface Cell {
   panel: string;
   across: number;
   up: number;
+  /** The very place that was pointed at, from 0 to 1, where a surface has values between its averages. */
+  at?: Point;
 }
 
 export function cellAt(
@@ -425,26 +427,38 @@ export function cellAt(
   const [across, up] = [axes[panel.across], axes[panel.up]];
   if (!average || !across || !up) return null;
   const within = (place: number) => Math.min(1, Math.max(0, place));
-  const find = (axis: Axis, grid: Scalar[] | undefined, place: number) =>
-    cellsOf(axis, grid ?? []).findIndex(([from, to]) => place >= from && place <= to);
-  const column = find(
-    across,
-    average.grids[0],
+  const at: Point = [
     within((x - xOf(box, 0)) / (xOf(box, 1) - xOf(box, 0))),
-  );
-  const row =
-    panel.across === panel.up
-      ? 0
-      : find(up, average.grids[1], within((y - yOf(box, 0)) / (yOf(box, 1) - yOf(box, 0))));
-  return column < 0 || row < 0 ? null : { panel: panel.key, across: column, up: row };
+    within((y - yOf(box, 0)) / (yOf(box, 1) - yOf(box, 0))),
+  ];
+  const { surface } = panel;
+  const isBetween = surface !== null && (surface.across.isSmooth || surface.up.isSmooth);
+  if (isBetween) {
+    if (surface.across.isSmooth) at[0] = wholeAt(across, at[0]);
+    if (surface.up.isSmooth) at[1] = wholeAt(up, at[1]);
+  }
+  const column = indexAt(cellsOf(across, average.grids[0] ?? []), at[0]);
+  const row = panel.across === panel.up ? 0 : indexAt(cellsOf(up, average.grids[1] ?? []), at[1]);
+  if (column < 0 || row < 0) return null;
+  const cell = { panel: panel.key, across: column, up: row };
+  if (!isBetween) return cell;
+  if (!surface.across.isSmooth) at[0] = surface.across.places[column] ?? at[0];
+  if (!surface.up.isSmooth) at[1] = surface.up.places[row] ?? at[1];
+  return { ...cell, at };
 }
 
-/** `cell` moved by so many steps, within its panel. */
+/** `place`, or that of the nearest whole number on an axis of whole numbers. */
+function wholeAt({ parameter, low, high }: Axis, place: number): number {
+  if (!parameter.isInteger || !(high > low)) return place;
+  return (Math.round(low + place * (high - low)) - low) / (high - low);
+}
+
+/** The average so many steps from `cell`, within its panel. */
 export function moved(panel: Panel, cell: Cell, across: number, up: number): Cell {
   const [columns = [], rows = [0]] = panel.average?.grids ?? [];
   const within = (at: number, size: number) => Math.min(size - 1, Math.max(0, at));
   return {
-    ...cell,
+    panel: cell.panel,
     across: within(cell.across + across, columns.length),
     up: within(cell.up + up, rows.length),
   };
@@ -466,7 +480,8 @@ export interface Reading {
 
 export const NEARBY = 1 / 8; // as in k4opt/optimization/effects.py
 
-/** What there is to say of `cell`: its average, how the trials support it, and the nearest of them. */
+/** What there is to say of `cell`: its average, or that at the very place in it, how the trials support
+ * it, and the nearest of them. */
 export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading | null {
   const panel = matrix.panels.find((each) => each.key === cell.panel);
   const average = panel?.average;
@@ -477,9 +492,15 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
   const index = cell.across * (rows?.length ?? 1) + cell.up;
   const shown = [...new Set([panel.across, panel.up])].map((place, i) => {
     const axis = matrix.axes[place] as Axis;
-    return { place, axis, value: (i === 0 ? columns[cell.across] : rows?.[cell.up]) as Scalar };
+    const value = (i === 0 ? columns[cell.across] : rows?.[cell.up]) as Scalar;
+    const at = cell.at?.[i];
+    if (at === undefined || axis.listed) return { place, axis, value };
+    const between = axis.low + at * (axis.high - axis.low);
+    return { place, axis, value: axis.parameter.isInteger ? Math.round(between) : between };
   });
-  const mean = average.mean[index] ?? null;
+  const { surface } = panel;
+  const drawn = cell.at && surface ? valuesAt(surface, [cell.at[0]], [cell.at[1]])[0] : undefined;
+  const mean = drawn === undefined ? (average.mean[index] ?? null) : drawn;
   const far = (mark: Mark) =>
     Math.max(
       ...shown.map(({ place, axis, value }) => {
@@ -500,7 +521,7 @@ export function readingOf(matrix: Matrix, cell: Cell, isExact: boolean): Reading
     at: shown.map(
       ({ axis, value }) => `${axis.parameter.called} ${parameterText(axis.parameter, value)}`,
     ),
-    mean: mean === null ? null : number(mean, matrix.unit),
+    mean: mean === null || Number.isNaN(mean) ? null : number(mean, matrix.unit),
     state: isExact
       ? "Mean of the combinations with these values."
       : STATES[average.support[index] ?? "n"],
@@ -739,11 +760,16 @@ function rounded(context: CanvasRenderingContext2D, way: Point[]) {
 }
 
 const LABELED = 120; // pixels a line needs for its value
-const CLEAR = 24; // around it
+const CLEAR = 24; // around it, where there is room
+const TIGHT = 15; // the least: a value is not written over a trial or another value
 
 /** Where the value of the line `way` is written, away from what is `taken` and near the middle, and how it
- * is turned to be read. */
-function labelOf(way: Point[], box: Box, taken: Point[]): { at: Point; turn: number } | null {
+ * is turned to be read; nowhere if there is no room. */
+export function labelOf(
+  way: Point[],
+  box: Box,
+  taken: Point[],
+): { at: Point; turn: number } | null {
   const lengths = way.slice(1).map(([x, y], i) => {
     const [fromX, fromY] = way[i] ?? [x, y];
     return Math.hypot(x - fromX, y - fromY);
@@ -764,16 +790,11 @@ function labelOf(way: Point[], box: Box, taken: Point[]): { at: Point; turn: num
   let best = { far: 0.5 * whole, free: Number.NEGATIVE_INFINITY };
   for (const share of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82]) {
     const [x, y] = along(share * whole);
-    const free = Math.min(
-      CLEAR,
-      x - box.x,
-      box.x + box.width - x,
-      y - box.y,
-      box.y + box.height - y,
-      ...taken.map(([otherX, otherY]) => Math.hypot(otherX - x, otherY - y)),
-    );
+    let free = Math.min(CLEAR, x - box.x, box.x + box.width - x, y - box.y, box.y + box.height - y);
+    for (const [otherX, otherY] of taken) free = Math.min(free, Math.hypot(otherX - x, otherY - y));
     if (free > best.free) best = { far: share * whole, free };
   }
+  if (best.free < TIGHT) return null;
   const [before, after] = [along(best.far - 14), along(best.far + 14)];
   const turn = Math.atan2(after[1] - before[1], after[0] - before[0]);
   const upright = Math.abs(turn) > Math.PI / 2 ? turn - Math.sign(turn) * Math.PI : turn;

@@ -52,6 +52,37 @@ describe("a surface", () => {
     expect(at(surface, 0.99, 0.49)).toBeCloseTo(1.48, 3);
   });
 
+  it("learns nothing from the other side of a gap", () => {
+    // two flat regions, and nobody knows how it goes from one to the other
+    const surface = surfaceOf(
+      (x) => (x < 0.5 ? 0 : 1),
+      (x) => x > 0.5 && x < 0.5625,
+    );
+    for (let i = 0; i <= 200; i += 1) {
+      const x = i / 200;
+      const value = at(surface, x, 0.3);
+      if (x < 0.5) expect(value).toBeCloseTo(0, 12);
+      else if (x < 0.5625) expect(value).toBeNaN();
+      else expect(value).toBeCloseTo(1, 12);
+    }
+    expect(contoursOf(surface, [0.1, 0.2, 0.5, 0.8, 0.9])).toEqual([]);
+    // and the same up
+    const { across, up, values } = surface;
+    const turned = { across, up, values: values.map((_, i) => values[(i % 16) * 16] ?? null) };
+    expect(contoursOf(turned, [0.1, 0.5, 0.9])).toEqual([]);
+  });
+
+  it("is as good as whole beside a gap", () => {
+    const smooth = (x: number, y: number) => Math.sin(3 * x) * Math.cos(2 * y);
+    const surface = surfaceOf(smooth, (x, y) => Math.hypot(x - 0.5, y - 0.5) < 0.2);
+    for (let i = 0; i <= 60; i += 1)
+      for (let j = 0; j <= 60; j += 1) {
+        const [x, y] = [i / 60, j / 60];
+        const value = at(surface, x, y) ?? 0;
+        if (!Number.isNaN(value)) expect(Math.abs(value - smooth(x, y))).toBeLessThan(0.004);
+      }
+  });
+
   it("keeps one value for the whole of a name", () => {
     const surface = { across: side(2), up: side(2, false), values: [0, 10, 1, 20] };
     expect(at(surface, 0.25, 0.01)).toBe(0);
