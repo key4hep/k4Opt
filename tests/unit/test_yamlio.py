@@ -153,6 +153,51 @@ def test_join_takes_a_list_of_what_it_joins(root: Path) -> None:
     assert "!join takes a list of what it joins" in refused(entry, root)
 
 
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("1e-3", 0.001),
+        ("1e3", 1000.0),
+        ("1.0E3", 1000.0),
+        ("-.5", -0.5),
+        ("5.", 5.0),
+        ("010", 10),  # not 8, as PyYAML reads it
+        ("+7", 7),
+        ("0x1F", 31),
+        ("0o17", 15),
+        ("-.inf", float("-inf")),
+        # no numbers: a text, not 90, 3600.5 and 1000
+        ("1:30", "1:30"),
+        ("1:00:00.5", "1:00:00.5"),
+        ("1_000", "1_000"),
+        ("1e", "1e"),
+        ("1.2.3", "1.2.3"),
+        (".", "."),
+        ("-", None),  # an empty item of a list
+        ("'1e-3'", "1e-3"),
+    ],
+)
+def test_a_number_is_read_as_people_write_it(root: Path, text: str, value: object) -> None:
+    data = compose(write(root, "p.yaml", f"x:\n  {text}\n"), root).data
+    assert isinstance(data, dict)
+    read = data["x"]
+    if text == "-":
+        read = read[0]
+    assert read == value and type(read) is type(value)
+
+
+def test_what_is_dumped_reads_back_the_same(root: Path) -> None:
+    document = {
+        "texts": ["1e-3", "010", "1:30", "1_000", "true", "10", "é"],
+        "numbers": [1e-3, 1e-7, 1e22, 10, -3, 0.5, float("inf")],
+        "others": [True, None],
+    }
+    data = compose(write(root, "p.yaml", yamlio.dump(document)), root).data
+    assert data == document
+    assert isinstance(data, dict)
+    assert [type(n) for n in data["numbers"]] == [type(n) for n in document["numbers"]]
+
+
 def test_aliases_are_expanded_as_plain_data(root: Path) -> None:
     entry = write(root, "p.yaml", "a: &gun {particle: pi0}\nb: *gun\n")
     data = compose(entry, root).data
@@ -204,6 +249,11 @@ def test_a_cycle_of_includes_is_refused_with_the_chain(root: Path) -> None:
 def test_a_file_that_includes_itself_is_a_cycle(root: Path) -> None:
     entry = write(root, "p.yaml", "me: !include p.yaml\n")
     assert "included again by what it includes: p.yaml -> p.yaml" in refused(entry, root)
+
+
+def test_a_control_character_is_refused_by_its_place(root: Path) -> None:
+    entry = write(root, "p.yaml", "name: a\bb\n")
+    assert "p.yaml: invalid YAML: unacceptable character #x0008" in refused(entry, root)
 
 
 def test_a_recursive_alias_is_refused(root: Path) -> None:
