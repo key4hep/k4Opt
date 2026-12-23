@@ -602,6 +602,14 @@ describe("the band of the other parameters", () => {
     const reading = readingOf(matrix, { panel: "size", across: 0, up: 0 }, false);
     expect(reading?.band).toBe("about 68% of predictions: 0.35 to 0.5");
     expect(keyOf(matrix, placesOf(matrix, 900, 700), null).band).toBe("about 68% of predictions");
+    // both ends in the same way: in a unit there are no prefixes
+    const average = { ...panelOf(matrix, 0, 0).average, band: [[25_000, 50_000]] };
+    const panels = matrix.panels.map((p, i) => (i === 0 ? { ...p, average } : p));
+    const said = (unit: string | null) =>
+      readingOf({ ...matrix, panels, unit } as Any, { panel: "size", across: 0, up: 0 }, false)
+        ?.band;
+    expect(said("MeV")).toBe("about 68% of predictions: 25000 MeV to 50000 MeV");
+    expect(said(null)).toBe("about 68% of predictions: 25 k to 50 k");
   });
 
   it("is missing with limited evidence, and in a file made before there was one", () => {

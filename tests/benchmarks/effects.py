@@ -341,7 +341,7 @@ def case(name: str, count: int, design: str, noise: str, seed: int, starts: int)
         "forest": r2(truth, forest.predict(everywhere)),
         "curve": float(np.sqrt(np.mean(errors))) / spread,
         "band": float(np.sqrt(np.mean(off_band))) / spread if off_band else None,
-        "wide": sum(widths) / sum(true_widths) if off_band else None,
+        "wide": sum(widths) / sum(true_widths) if sum(true_widths) > 0 else None,
         "narrowest": min(
             (w / t for w, t in zip(widths, true_widths, strict=True) if t > 0.1 * spread),
             default=None,

@@ -546,7 +546,8 @@ export const bandCalled = ({ isExact }: Matrix) =>
   isExact ? "at least 68% of combinations" : "about 68% of predictions";
 
 const bandText = (band: Band, matrix: Matrix) =>
-  band && `${bandCalled(matrix)}: ${number(band[0])} to ${number(band[1], matrix.unit)}`;
+  band &&
+  `${bandCalled(matrix)}: ${number(band[0], matrix.unit)} to ${number(band[1], matrix.unit)}`;
 
 /** How far two values are from each other, as a share of what is searched. */
 function distance({ listed, low, high }: Axis, one: Scalar | undefined, two: Scalar): number {
