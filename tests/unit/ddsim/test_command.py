@@ -276,6 +276,8 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"ui.commands": "/run/verbose 1; /control/shell rm x"}, "/control/shell is not"),
         ({"ui.commandsPostRun": "/control/loop m.mac i 0 3 1"}, "/control/loop is not"),
         ({"dumpParameter": True}, "exits without simulating"),
+        ({"physicsList": "QGSP_BERT"}, "overrides physics.list; write physics.list"),
+        ({"physicsL": "QGSP_BERT"}, "overrides physics.list; write physics.list"),
         ({"numberOfEvents": 3}, "the events are the study's"),
         ({"numberOf": 3}, "the events are the study's"),
         ({"random.seed": 3}, "derived from the study's seed"),
