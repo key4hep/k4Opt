@@ -769,7 +769,6 @@ def _check_result(
         result.measurements,
         list(result.artifacts),
         EvaluationContractError,
-        measuring.constraints,
     )
 
 
