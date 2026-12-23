@@ -442,6 +442,10 @@ def ddsim_arguments(
     translated by :func:`option_args`; one that sets an option managed by k4opt raises
     :class:`DdsimError` instead of silently winning or losing. ``events`` must be a positive
     integer and ``seed`` an integer or ``None``.
+
+    With a ``seed``, each event starts from one of its own, made of the seed and the event's
+    number (``--random.enableEventSeed``). Candidates simulated with one seed then get the same
+    primaries, event by event, whatever each does with its random numbers.
     """
     _check_run(events, seed, particle_gun, input_file)
     user = option_args(options)
@@ -456,7 +460,7 @@ def ddsim_arguments(
         ),
     ]
     if seed is not None:
-        managed.append(f"--random.seed={seed}")
+        managed += [f"--random.seed={seed}", "--random.enableEventSeed"]
     return (*managed, *user)
 
 
