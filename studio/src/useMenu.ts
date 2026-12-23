@@ -1,13 +1,16 @@
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 /** A panel over the page that stays in the window: below what opened it, or above, or where there is
- * room, and again once it has become longer. */
+ * room, and again once it has become longer. What opened it closes it as well. */
 export function useMenu(): {
   panel: RefObject<HTMLDivElement | null>;
   open: (from: HTMLElement) => void;
 } {
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement>(null);
+  // whether what opened the panel was pressed while it was open: the browser closes it for that press,
+  // and the click that follows would open it again
+  const isClosing = useRef(false);
   const place = useCallback(() => {
     const box = opener.current?.getBoundingClientRect();
     const element = panel.current;
@@ -29,8 +32,22 @@ export function useMenu(): {
       window.removeEventListener("resize", place);
     };
   }, [place]);
+  useEffect(() => {
+    const pressed = ({ target }: PointerEvent) => {
+      const isOpen = panel.current?.matches(":popover-open") ?? false;
+      isClosing.current = isOpen && target instanceof Node && !!opener.current?.contains(target);
+    };
+    window.addEventListener("pointerdown", pressed, true);
+    return () => window.removeEventListener("pointerdown", pressed, true);
+  }, []);
   const open = useCallback(
     (from: HTMLElement) => {
+      const isOpen = isClosing.current || panel.current?.matches(":popover-open");
+      isClosing.current = false;
+      if (isOpen && opener.current === from) {
+        panel.current?.hidePopover();
+        return;
+      }
       opener.current = from;
       panel.current?.showPopover();
       place();

@@ -845,6 +845,31 @@ test("choices are kept one by one, and a cut is changed where it stands", async 
   await expect(matches(page)).toHaveText("2 of 8 trials match");
 });
 
+test("what opened a panel closes it as well, and another opens its own", async ({ page }) => {
+  await choose(page, "trade");
+  const cut = page.getByRole("button", { name: "Cut", exact: true });
+  const editor = page.getByRole("dialog", { name: "Cut" });
+  for (const _ of ["once", "and again"]) {
+    await cut.click();
+    await expect(editor).toBeVisible();
+    await cut.click();
+    await expect(editor).toBeHidden();
+  }
+  await cut.press("Enter");
+  await expect(editor).toBeVisible();
+  await cut.press("Enter");
+  await expect(editor).toBeHidden();
+  await keep(page, "a", "300", "400");
+  await cut.click();
+  await page.getByTitle("Change this cut").click(); // from one straight to another
+  await expect(editor).toBeVisible();
+  await expect(editor.getByLabel(/^From/)).toHaveValue("300");
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await cut.click();
+  await expect(editor).toBeVisible();
+});
+
 test("what is no range is refused where it is written, and none matching is said", async ({
   page,
 }) => {
